@@ -21,6 +21,7 @@ pub(in crate::code) fn repository() -> tempfile::TempDir {
     run(&["config", "user.email", "test@sovra.invalid"]);
     run(&["config", "commit.gpgsign", "false"]);
     run(&["config", "core.hooksPath", ".git/no-hooks"]);
+    run(&["config", "core.excludesFile", ".git/no-excludes"]);
     std::fs::write(temp.path().join("README.md"), "hello\n").expect("write");
     run(&["add", "README.md"]);
     run(&["commit", "--quiet", "-m", "First"]);

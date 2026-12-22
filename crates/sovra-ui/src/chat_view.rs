@@ -20,7 +20,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, FollowMode, InteractiveElement as _,
-    IntoElement, ListAlignment, ListState, ParentElement as _, Rems, Render, Role, ScrollHandle,
+    IntoElement, ListAlignment, ListState, ParentElement as _, Rems, Render, Role,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
@@ -72,7 +72,7 @@ struct MarkdownMessage {
 struct ThinkingView {
     text: SegmentedText,
     /// Keeps the capped reasoning panel pinned to its newest line while it streams.
-    scroll: ScrollHandle,
+    scroll: crate::follow_end::EndScroll,
 }
 
 /// One virtualized list row: a user message, one segment of a reply, or the
@@ -111,7 +111,7 @@ pub(crate) struct ChatPresentation {
     pub(crate) terminal_expanded: HashSet<String>,
     /// Where each expanded card's output is scrolled to, so a running command
     /// can keep its newest lines in view.
-    pub(crate) terminal_scroll: HashMap<String, ScrollHandle>,
+    pub(crate) terminal_scroll: HashMap<String, crate::follow_end::EndScroll>,
     session_id: String,
     /// When each conversation's running turn started, for the "Thinking… 12s"
     /// timer. By conversation: a turn keeps running while another chat is open.
@@ -238,7 +238,7 @@ impl ThinkingView {
     fn new() -> Self {
         Self {
             text: SegmentedText::new(),
-            scroll: ScrollHandle::new(),
+            scroll: crate::follow_end::EndScroll::default(),
         }
     }
 }
@@ -394,7 +394,25 @@ impl ChatPresentation {
             .filter(|(_, view)| view.call.session_id == state.session_id)
             .collect();
         let mut placed = vec![false; terminal.len()];
+        // Reviews are stored separately in creation order. Anchor each one
+        // before the next user turn so later replies remain at the bottom.
+        let mut outbound = state
+            .connections
+            .outbound_messages
+            .iter()
+            .enumerate()
+            .filter(|(_, draft)| draft.session_id == state.session_id)
+            .peekable();
         for (index, message) in state.messages.iter().enumerate() {
+            if message.role == MessageRole::User
+                && let Some(at) = message.occurred_at
+            {
+                while let Some((index, _)) =
+                    outbound.next_if(|(_, draft)| draft.created_at.0 < at.0)
+                {
+                    rows.push(Row::Outbound { index });
+                }
+            }
             let segments = match message.role {
                 MessageRole::User => 1,
                 MessageRole::Assistant => self
@@ -415,15 +433,7 @@ impl ChatPresentation {
                 }
             }
         }
-        rows.extend(
-            state
-                .connections
-                .outbound_messages
-                .iter()
-                .enumerate()
-                .filter(|(_, message)| message.session_id == state.session_id)
-                .map(|(index, _)| Row::Outbound { index }),
-        );
+        rows.extend(outbound.map(|(index, _)| Row::Outbound { index }));
         // Cards whose turn is not in this conversation's messages keep the old place.
         rows.extend(
             terminal
@@ -600,15 +610,24 @@ pub(crate) fn render_chat_column(
     shell: &Shell,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    if let Some(setup) = shell.render_phone_install_chat(cx) {
+        return setup;
+    }
     let Shell {
         state, transcript, ..
     } = shell;
     let t = design::tokens(cx);
-    let welcome = !state
-        .connections
-        .outbound_messages
-        .iter()
-        .any(|m| m.session_id == state.session_id)
+    let help = shell
+        .skill_menu
+        .help
+        .as_deref()
+        .and_then(|name| shell.skills.find(name));
+    let welcome = help.is_none()
+        && !state
+            .connections
+            .outbound_messages
+            .iter()
+            .any(|m| m.session_id == state.session_id)
         && state.terminal.calls_for(&state.session_id).next().is_none()
         && state.messages.is_empty()
         && shell.composer_input.read(cx).value().is_empty()
@@ -621,6 +640,7 @@ pub(crate) fn render_chat_column(
     // The empty list yields its height to the welcome block.
     area.flex_grow = Some(if welcome { 0. } else { 1. });
     area.flex_basis = Some(px(0.).into());
+    let drop_highlight = cx.theme().accent;
     v_flex()
         .id("sovra-chat-main")
         .test_support()
@@ -631,8 +651,15 @@ pub(crate) fn render_chat_column(
         .px(t.space.large)
         .pb(t.space.medium)
         .overflow_hidden()
+        .drag_over::<gpui_kit::ExternalPaths>(move |style, _, _, _| style.bg(drop_highlight))
+        .on_drop(
+            cx.listener(|shell, paths: &gpui_kit::ExternalPaths, _, cx| {
+                shell.drop_on_chat(paths.paths().to_vec(), cx);
+            }),
+        )
         .children(welcome.then(|| render_welcome(state, cx)))
-        .child(transcript.clone().cached(area))
+        .children(help.is_none().then(|| transcript.clone().cached(area)))
+        .children(help.map(|skill| crate::skill_help::render(shell, skill, cx)))
         .children(crate::skill_menu::render(shell, cx).map(|menu| {
             // The menu yields to the message box. A fixed menu plus the thinking
             // row pushed the box below a short window at large text size. One row
@@ -653,6 +680,7 @@ pub(crate) fn render_chat_column(
                 .justify_center()
                 .child(column(cx).child(render_composer(shell, cx))),
         )
+        .into_any_element()
 }
 
 /// Starters for people who don't know what to ask an AI yet.
@@ -1250,16 +1278,14 @@ fn render_thinking(
             ),
         );
     if open {
-        if live {
-            thinking.scroll.scroll_to_bottom();
-        }
+        // Stays on the newest thought while it is being written, unless the
+        // reader scrolled up in the box; the wheel moves the box, not the chat.
         block = block.child(
-            div()
-                .id(("thinking-body", index))
-                .test_support()
+            thinking
+                .scroll
+                .attach(div().id(("thinking-body", index)).test_support(), cx)
                 .max_h(t.chat.thinking_max_height)
                 .overflow_y_scroll()
-                .track_scroll(&thinking.scroll)
                 .pl(t.space.small)
                 .border_l_2()
                 .border_color(t.chat.thinking_rule)
@@ -1785,6 +1811,50 @@ mod tests {
     use sovra_core::Event;
     use sovra_core::models::{UiLanguage, chrome};
     use sovra_runtime::Client;
+
+    #[gpui_kit::test]
+    fn old_reviews_do_not_cover_the_next_report(cx: &mut TestAppContext) {
+        use sovra_core::communications::{MessageDelivery, OutboundMessage};
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        cx.update_window(window.into(), |_, _, cx| {
+            shell.update(cx, |shell, cx| {
+                let state = &mut shell.state;
+                state.connections.outbound_messages.push(OutboundMessage {
+                    id: "old".into(),
+                    session_id: state.session_id.clone(),
+                    channel: sovra_core::connections::ChannelKind::WhatsApp,
+                    sender: "Me".into(),
+                    recipient: "123".into(),
+                    recipient_label: "Test".into(),
+                    text: "Earlier draft".into(),
+                    delivery: MessageDelivery::Expired,
+                    created_at: sovra_core::Timestamp(1),
+                    expires_at: sovra_core::Timestamp(2),
+                });
+                let mut question = ChatMessage::user("ask", "Research", "Now");
+                question.occurred_at = Some(sovra_core::Timestamp(3));
+                state.messages = vec![
+                    question,
+                    ChatMessage::assistant("report", "Findings", "Now", vec![]),
+                ];
+                shell.chat.sync(state, cx);
+                assert_eq!(shell.chat.rows.first(), Some(&Row::Outbound { index: 0 }));
+                assert!(matches!(
+                    shell.chat.rows.last(),
+                    Some(Row::Message { message: 1, .. })
+                ));
+            });
+        })
+        .unwrap();
+    }
 
     #[gpui_kit::test]
     fn empty_chat_welcomes_and_starters_only_fill_the_composer(cx: &mut TestAppContext) {

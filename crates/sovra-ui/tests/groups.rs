@@ -28,10 +28,10 @@ impl SignatureVerifier for AcceptAll {
     }
 }
 
-const MUM: DeviceId = DeviceId([1; 32]);
-const DAD: DeviceId = DeviceId([2; 32]);
+pub(crate) const MUM: DeviceId = DeviceId([1; 32]);
+pub(crate) const DAD: DeviceId = DeviceId([2; 32]);
 
-fn family() -> GroupState {
+pub(crate) fn family() -> GroupState {
     let (group, ops) = family_ops();
     fold(group, &ops, &AcceptAll)
 }
@@ -181,6 +181,8 @@ fn a_computer_outside_a_group_can_start_one_or_join_one(cx: &mut TestAppContext)
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
+        assert!(window.try_find("groups-intro").is_none());
+        press(window, cx, "groups-explain");
         assert!(
             window.find("groups-intro").visible(),
             "it says what a group is"
@@ -196,6 +198,7 @@ fn a_computer_outside_a_group_can_start_one_or_join_one(cx: &mut TestAppContext)
         window.click("groups-choose-start", cx);
         window.render_frame(cx);
         assert!(window.find("groups-start-name").visible());
+        assert!(window.try_find("groups-intro").is_none());
         window.click("groups-create", cx);
         window.click("groups-setup-back", cx);
         window.render_frame(cx);
@@ -514,7 +517,7 @@ fn the_owner_sees_this_computers_checked_history(cx: &mut TestAppContext) {
     .expect("window open");
 }
 
-fn dads_list() -> SharedArtifact {
+pub(crate) fn dads_list() -> SharedArtifact {
     SharedArtifact {
         id: OpHash([8; 32]),
         title: "Shopping list".into(),
@@ -681,6 +684,7 @@ fn group_members_can_ask_each_others_memories_with_consent_and_a_log(cx: &mut Te
         window.click("groups-federated-answer", cx);
         window.click("groups-ask-input", cx);
         window.input("who is our dentist", cx);
+        window.render_frame(cx);
         window.click("groups-ask", cx);
     })
     .expect("window open");
@@ -1190,6 +1194,8 @@ fn leaving_asks_twice_and_getting_started_opens_the_right_page(cx: &mut TestAppC
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
         // Nothing shared yet and Dad is not an admin: both are still to do.
+        assert!(window.try_find("groups-first-steps").is_none());
+        press(window, cx, "groups-explain");
         assert!(window.find("groups-first-steps").visible());
         assert_eq!(
             window.find(("groups-step", 2usize)).label(),
@@ -1201,6 +1207,7 @@ fn leaving_asks_twice_and_getting_started_opens_the_right_page(cx: &mut TestAppC
             window.find("groups-pane-people").visible(),
             "Make a second admin opens People"
         );
+        assert!(window.try_find("groups-intro").is_none());
         window.click("groups-leave-ask", cx);
         window.render_frame(cx);
         assert!(window.find("groups-leave-confirm").visible());
@@ -2058,6 +2065,14 @@ fn joining_and_connection_status_fit_the_minimum_window_a_wide_window_and_double
                     ],
                     &what,
                 );
+                press(window, cx, "groups-switch-toggle");
+                for index in 0..7usize {
+                    let bounds = window.find(("groups-switch", index)).bounds();
+                    assert!(
+                        bounds.right() <= window.find("groups-column").bounds().right() + px(1.)
+                    );
+                }
+                press(window, cx, "groups-switch-toggle");
                 page(window, cx, "people");
                 inside_column(window, &["groups-roster"], &what);
                 page(window, cx, "invite");
@@ -2196,6 +2211,8 @@ fn your_groups_are_listed_and_you_can_switch_or_start_another(cx: &mut TestAppCo
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
         assert_eq!(window.find("groups-switcher").label(), Some("Your groups"));
+        assert!(window.try_find(("groups-switch", 1usize)).is_none());
+        press(window, cx, "groups-switch-toggle");
         assert_eq!(
             window.find(("groups-switch", 0usize)).label(),
             Some("Family, the group you are looking at")
@@ -2324,14 +2341,16 @@ fn a_large_group_is_searchable_and_its_notes_come_a_page_at_a_time(cx: &mut Test
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
         assert!(window.try_find("groups-find-note").is_none());
-        // A group still getting started shows the steps; they fold away on request.
+        // The form comes first. Each page has its own step-by-step help.
+        assert!(window.try_find("groups-pane-how").is_none());
+        press(window, cx, "groups-how-toggle");
         assert!(window.find("groups-pane-how").visible());
         press(window, cx, "groups-how-toggle");
         assert!(window.try_find("groups-pane-how").is_none());
         press(window, cx, "groups-how-toggle");
-        assert!(window.find("groups-pane-how").visible());
         page(window, cx, "people");
         assert!(window.try_find("groups-find-person").is_none());
+        assert!(window.try_find("groups-pane-how").is_none());
     })
     .expect("window open");
 }
@@ -2679,6 +2698,9 @@ fn viewers_read_only_and_are_told_so(cx: &mut TestAppContext) {
         assert!(window.find("groups-role-notice").visible());
         assert!(window.find(("groups-detail", 0usize)).visible(), "can read");
         assert!(window.try_find("groups-share-input").is_none());
+        assert!(window.try_find("groups-note-list").is_none());
+        press(window, cx, "groups-how-toggle");
+        assert!(window.find("groups-pane-how").visible());
         assert!(window.try_find(("groups-correct", 0usize)).is_none());
         assert!(window.try_find(("groups-agree", 0usize)).is_none());
     })
@@ -2695,6 +2717,7 @@ fn your_own_relay_is_typed_checked_and_can_be_undone(cx: &mut TestAppContext) {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
         assert!(window.try_find("groups-relay").is_none(), "tucked away");
+        press(window, cx, "groups-network-details");
         press(window, cx, "groups-relay-toggle");
         assert!(
             window
@@ -2723,6 +2746,7 @@ fn your_own_relay_is_typed_checked_and_can_be_undone(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
+        press(window, cx, "groups-network-details");
         press(window, cx, "groups-relay-toggle");
         press(window, cx, "groups-relay-input");
         window.input("relay.example.com", cx);
@@ -2807,6 +2831,7 @@ fn roles_corrections_relays_and_problems_fit_every_window_and_double_text(cx: &m
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 press(window, cx, ("groups-correct", 0usize).into_id());
+                press(window, cx, "groups-network-details");
                 press(window, cx, "groups-relay-toggle");
                 inside_column(
                     window,
@@ -3132,4 +3157,124 @@ fn an_existing_circle_is_found_by_its_name_and_the_form_waits_for_the_save(
             .any(|command| matches!(command, Command::Group(GroupCommand::SetDepartment { .. }))),
         "a saved circle empties the form"
     );
+}
+
+#[gpui_kit::test]
+fn group_starters_make_editable_drafts_without_sending(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (window, shell, commands, events) = open(cx, width, height);
+        in_group_as(&events, MUM, family());
+        settle(cx);
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::from_percent(scale), cx));
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+            window.render_frame(cx);
+            drain(&commands);
+            assert_eq!(window.find("groups-header").label(), Some("Family"));
+            let column = window.find("groups-column").bounds();
+            for id in [
+                "groups-note-meeting",
+                "groups-note-list",
+                "groups-how-toggle",
+                "groups-network-details",
+            ] {
+                let bounds = window.find(id).bounds();
+                assert!(bounds.left() >= column.left() - px(1.));
+                assert!(bounds.right() <= column.right() + px(1.));
+            }
+            press(window, cx, ("groups-share-just", 0usize));
+            press(window, cx, "groups-note-list");
+            assert!(window.try_find("groups-note-meeting").is_none());
+            window.input("milk", cx);
+            window.render_frame(cx);
+            page(window, cx, "ask");
+            assert_eq!(window.find("groups-ask").disabled(), Some(true));
+            assert!(window.find("groups-ask-contact").bounds().right() <= column.right() + px(1.));
+            press(window, cx, "groups-ask-date");
+            assert!(window.try_find("groups-ask-contact").is_none());
+            assert!(!drain(&commands).iter().any(|command| matches!(
+                command,
+                Command::Group(GroupCommand::Share { .. } | GroupCommand::AskGroup { .. })
+            )));
+            press(window, cx, "groups-ask");
+            assert_eq!(window.find("groups-ask").disabled(), Some(true));
+            page(window, cx, "notes");
+            press(window, cx, "groups-share");
+        })
+        .expect("window open");
+        let sent = drain(&commands);
+        assert!(sent.contains(&Command::Group(GroupCommand::AskGroup {
+            question: "When is our next meeting?".into(),
+        })));
+        assert!(sent.contains(&Command::Group(GroupCommand::Share {
+            text: "Please pick up milk".into(),
+            about: Vec::new(),
+            with: Some(PersonId([20; 32])),
+        })));
+    }
+}
+
+#[gpui_kit::test]
+fn switching_groups_keeps_private_drafts_and_their_recipient_together(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    let show = |family_shown| {
+        group_event(
+            &events,
+            GroupEvent::Memberships(vec![
+                membership("Family", 0, 2, family_shown),
+                membership("Work", 7, 2, !family_shown),
+            ]),
+        );
+        let mut group = family();
+        if !family_shown {
+            group.group = GroupId([7; 32]);
+            group.name = "Work".into();
+        }
+        in_group_as(&events, MUM, group);
+    };
+    show(true);
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        press(window, cx, ("groups-share-just", 0usize));
+        press(window, cx, "groups-share-input");
+        window.input("Surprise party", cx);
+        page(window, cx, "ask");
+        press(window, cx, "groups-ask-contact");
+        press(window, cx, "groups-switch-toggle");
+        press(window, cx, ("groups-switch", 1usize));
+    })
+    .expect("window open");
+    show(false);
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("groups-header").label(), Some("Work"));
+        assert_eq!(window.find("groups-share").disabled(), Some(true));
+        page(window, cx, "ask");
+        assert_eq!(window.find("groups-ask").disabled(), Some(true));
+        press(window, cx, "groups-switch-toggle");
+        press(window, cx, ("groups-switch", 0usize));
+    })
+    .expect("window open");
+    show(true);
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        press(window, cx, "groups-share");
+        page(window, cx, "ask");
+        press(window, cx, "groups-ask");
+    })
+    .expect("window open");
+    let sent = drain(&commands);
+    assert!(sent.contains(&Command::Group(GroupCommand::Share {
+        text: "Surprise party".into(),
+        about: Vec::new(),
+        with: Some(PersonId([20; 32])),
+    })));
+    assert!(sent.contains(&Command::Group(GroupCommand::AskGroup {
+        question: "Who is our plumber?".into(),
+    })));
 }

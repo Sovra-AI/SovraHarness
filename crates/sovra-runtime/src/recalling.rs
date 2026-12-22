@@ -15,6 +15,11 @@ const RELATED_DEADLINE: Duration = Duration::from_millis(200);
 const FINAL_POLICY_RESERVE: Duration = Duration::from_millis(100);
 const EVIDENCE_RESERVE: Duration = Duration::from_millis(400);
 const KEYWORD_READ_CONCURRENCY: usize = 4;
+/// Matches checked against their sources before the best are used.
+const FUSED: usize = 72;
+const BACKGROUND_USED: usize = 8;
+/// Recent details looked through when some belong to projects.
+const RECENT_WITH_PROJECTS: usize = 40;
 
 async fn read_before<T>(
     deadline: Instant,
@@ -82,6 +87,8 @@ impl StandingCache {
 struct Reader {
     semantics: Option<Arc<crate::memory_semantic::SemanticMemory>>,
     store: Arc<dyn MemoryStore>,
+    /// Whose reading this is; details kept to a project are left out for others.
+    viewer: crate::projects::Viewer,
     control: MemoryControl,
     epoch: u64,
     revision: u64,
@@ -96,6 +103,7 @@ struct Reuse {
     query: MemorySearch,
     generation: u64,
     revision: u64,
+    projects: Arc<sovra_core::projects::ProjectBook>,
     context: MemoryContext,
 }
 
@@ -126,6 +134,7 @@ pub(crate) fn reader(
     store: Option<&Arc<dyn MemoryStore>>,
     control: &MemoryControl,
     semantics: Option<Arc<crate::memory_semantic::SemanticMemory>>,
+    viewer: crate::projects::Viewer,
 ) -> Option<Arc<dyn MemoryReader>> {
     if !control.enabled() {
         return None;
@@ -134,6 +143,7 @@ pub(crate) fn reader(
         Arc::new(Reader {
             semantics,
             store: store.clone(),
+            viewer,
             control: control.clone(),
             epoch: control.pause_epoch(),
             revision: control.recall_revision(),
@@ -155,12 +165,14 @@ impl Reader {
         if !policy.enabled || !self.allowed() {
             return Ok(MemoryContext::default());
         }
+        let projects = self.projects().await?;
         if revision != 0
             && let Ok(last) = self.last.lock()
             && let Some(reuse) = last.as_ref()
             && reuse.query == query
             && reuse.generation == policy.generation
             && reuse.revision == revision
+            && Arc::ptr_eq(&reuse.projects, &projects)
         {
             return Ok(reuse.context.clone());
         }
@@ -173,10 +185,19 @@ impl Reader {
                 query,
                 generation: policy.generation,
                 revision,
+                projects,
                 context: context.clone(),
             });
         }
         Ok(context)
+    }
+
+    async fn projects(&self) -> Result<Arc<sovra_core::projects::ProjectBook>, MemoryError> {
+        self.control
+            .projects()
+            .book()
+            .await
+            .map_err(MemoryError::Backend)
     }
 
     fn allowed(&self) -> bool {
@@ -232,6 +253,14 @@ impl Reader {
             return Ok(MemoryContext::default());
         }
         let now = crate::now();
+        let projects = self.projects().await?;
+        let readable =
+            |session: &str| crate::projects::may_recall(&projects, &self.viewer, session);
+        // Whether any saved detail could be one this reader may not see.
+        let separated = projects
+            .all()
+            .iter()
+            .any(|project| !project.chats.is_empty());
         let revision = self.store.memory_revision().await?;
         let semantic = async {
             match &self.semantics {
@@ -246,12 +275,15 @@ impl Reader {
         };
         let read_deadline = deadline - FINAL_POLICY_RESERVE - EVIDENCE_RESERVE;
         let standing = async {
-            let Some(recent) = include_background
+            let Some(mut recent) = include_background
                 .then(|| query.background_query(now))
                 .flatten()
             else {
                 return Ok(Standing::default());
             };
+            if separated {
+                recent.limit = RECENT_WITH_PROJECTS;
+            }
             // Who the person is and what they said lately do not depend on the
             // question, so one read serves every turn until a detail changes.
             let shared = query.entity.is_none() && revision != 0;
@@ -311,11 +343,12 @@ impl Reader {
         for source in sources
             .unwrap_or_default()
             .into_iter()
-            .filter(|source| !source.is_helper_absence_report())
+            .filter(|source| readable(&source.conversation) && !source.is_helper_absence_report())
         {
             context.push_source(source);
         }
-        let hits = fuse_rrf(legs, 24);
+        // More than are used: details kept to another project drop out below.
+        let hits = fuse_rrf(legs, FUSED);
         let Standing {
             background,
             profile,
@@ -323,8 +356,14 @@ impl Reader {
         let background = background
             .into_iter()
             .filter(|hit| query.accepts(&hit.fact, now))
-            .take(8)
             .collect::<Vec<_>>();
+        let profile = if separated {
+            self.readable_profile(profile, deadline, &readable)
+                .await
+                .unwrap_or_default()
+        } else {
+            profile
+        };
         let profile = sovra_core::rank_profile(profile, now);
         let mut ids = Vec::new();
         for id in hits
@@ -353,6 +392,26 @@ impl Reader {
         {
             context.notice.get_or_insert_with(|| "Some saved details were omitted because their sources are unavailable or not permitted. They may still be available for review in Knowledge.".into());
         }
+        // The one place a detail gets in: without its source here it is not shown.
+        let evidence: Vec<Episode> = evidence
+            .into_iter()
+            .filter(|source| readable(&source.session_id))
+            .collect();
+        let known = |fact: &Fact| {
+            evidence
+                .iter()
+                .any(|source| Some(&source.id) == fact.source.as_ref())
+        };
+        let hits: Vec<RecalledFact> = hits
+            .into_iter()
+            .filter(|hit| known(&hit.fact))
+            .take(24)
+            .collect();
+        let background: Vec<RecalledFact> = background
+            .into_iter()
+            .filter(|hit| known(&hit.fact))
+            .take(BACKGROUND_USED)
+            .collect();
         let mut seeds = Vec::new();
         let mut deferred = Vec::new();
         for hit in hits {
@@ -376,7 +435,7 @@ impl Reader {
             .min(RELATED_DEADLINE);
         if !extra_time.is_zero()
             && let Ok(Ok(related)) =
-                tokio::time::timeout(extra_time, self.related(&query, &seeds, now)).await
+                tokio::time::timeout(extra_time, self.related(&query, &seeds, now, &readable)).await
         {
             for (fact, source) in related {
                 context.push(&fact, &source);
@@ -425,11 +484,39 @@ impl Reader {
         Ok(context)
     }
 
+    /// "About you" holds a few details, so those kept to another project are
+    /// taken out before the few are chosen.
+    async fn readable_profile(
+        &self,
+        mut profile: Vec<Fact>,
+        deadline: Instant,
+        readable: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Vec<Fact>, MemoryError> {
+        let mut ids: Vec<sovra_core::EpisodeId> = profile
+            .iter()
+            .filter_map(|fact| fact.source.clone())
+            .collect();
+        ids.sort_by(|a, b| a.0.cmp(&b.0));
+        ids.dedup();
+        let sources = read_before(
+            deadline - FINAL_POLICY_RESERVE,
+            self.store.memory_episodes(&ids),
+        )
+        .await?;
+        profile.retain(|fact| {
+            sources.iter().any(|source| {
+                Some(&source.id) == fact.source.as_ref() && readable(&source.session_id)
+            })
+        });
+        Ok(profile)
+    }
+
     async fn related(
         &self,
         search: &MemorySearch,
         seeds: &[Fact],
         now: Timestamp,
+        readable: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Vec<(Fact, Episode)>, MemoryError> {
         let mut candidates = Vec::new();
         for query in search.related_queries(seeds, now) {
@@ -461,10 +548,9 @@ impl Reader {
             if !self.allowed() {
                 return Ok(Vec::new());
             }
-            if let Some(source) = sources
-                .iter()
-                .find(|source| Some(&source.id) == fact.source.as_ref())
-            {
+            if let Some(source) = sources.iter().find(|source| {
+                Some(&source.id) == fact.source.as_ref() && readable(&source.session_id)
+            }) {
                 related.push((fact, source.clone()));
             }
         }

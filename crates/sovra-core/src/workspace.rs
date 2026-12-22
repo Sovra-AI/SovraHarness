@@ -50,11 +50,14 @@ pub enum NavTab {
     /// Add-ons from GitHub or a catalog: skills plus suggested connections, so
     /// neither the Skills nor the Connections page alone describes them.
     Plugins,
+    /// Chats, files and notes kept together for one piece of work.
+    Projects,
 }
 
 impl NavTab {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Chat,
+        Self::Projects,
         Self::Code,
         Self::Team,
         Self::Artifacts,
@@ -86,6 +89,7 @@ impl NavTab {
             Self::Groups => "Groups",
             Self::Training => "Training",
             Self::Plugins => "Plugins",
+            Self::Projects => "Projects",
         }
     }
 
@@ -105,6 +109,7 @@ impl NavTab {
             Self::Groups => crate::models::ChromeKey::NavGroups,
             Self::Training => crate::models::ChromeKey::NavTraining,
             Self::Plugins => crate::models::ChromeKey::NavPlugins,
+            Self::Projects => crate::models::ChromeKey::NavProjects,
         }
     }
 
@@ -124,6 +129,7 @@ impl NavTab {
             Self::Groups => crate::models::ChromeKey::NavGroupsTooltip,
             Self::Training => crate::models::ChromeKey::NavTrainingTooltip,
             Self::Plugins => crate::models::ChromeKey::NavPluginsTooltip,
+            Self::Projects => crate::models::ChromeKey::NavProjectsTooltip,
         }
     }
 
@@ -189,13 +195,16 @@ pub enum TourStep {
     /// Settings: personal instructions, language, look and text size.
     MakeItYours,
     Training,
+    /// Projects: chats, files and notes for one thing, kept together.
+    Projects,
 }
 
 impl TourStep {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Welcome,
         Self::ConnectAi,
         Self::AskAnything,
+        Self::Projects,
         Self::Skills,
         Self::Plugins,
         Self::Knowledge,
@@ -217,17 +226,18 @@ impl TourStep {
             Self::Welcome => 0,
             Self::ConnectAi => 1,
             Self::AskAnything => 2,
-            Self::Skills => 3,
-            Self::Plugins => 4,
-            Self::Knowledge => 5,
-            Self::Connections => 6,
-            Self::Team => 7,
-            Self::Code => 8,
-            Self::Schedules => 9,
-            Self::SavedWork => 10,
-            Self::Groups => 11,
-            Self::Training => 12,
-            Self::MakeItYours => 13,
+            Self::Projects => 3,
+            Self::Skills => 4,
+            Self::Plugins => 5,
+            Self::Knowledge => 6,
+            Self::Connections => 7,
+            Self::Team => 8,
+            Self::Code => 9,
+            Self::Schedules => 10,
+            Self::SavedWork => 11,
+            Self::Groups => 12,
+            Self::Training => 13,
+            Self::MakeItYours => 14,
         }
     }
 
@@ -240,6 +250,7 @@ impl TourStep {
         match self {
             Self::Welcome | Self::AskAnything => NavTab::Chat,
             Self::ConnectAi => NavTab::Models,
+            Self::Projects => NavTab::Projects,
             Self::Skills => NavTab::Skills,
             Self::Plugins => NavTab::Plugins,
             Self::Knowledge => NavTab::Knowledge,
@@ -259,6 +270,7 @@ impl TourStep {
             Self::Welcome => "Welcome to Sovra",
             Self::ConnectAi => "Give Sovra a brain",
             Self::AskAnything => "Ask anything",
+            Self::Projects => "Keep one thing together",
             Self::Skills => "See everything Sovra can do",
             Self::Plugins => "Add more from others",
             Self::Knowledge => "Sovra remembers for you",
@@ -284,6 +296,9 @@ impl TourStep {
             }
             Self::AskAnything => {
                 "Type in the box at the bottom and press Enter. Ask the way you would ask a friend. The answer appears as it is written. Type / in the box to see shortcuts, or /help to see every skill."
+            }
+            Self::Projects => {
+                "Doing up a kitchen, taking a course or planning a trip? Give it a name here, then add its files, folders and notes. Every chat you start inside can use them, and what you say in a project stays in that project."
             }
             Self::Skills => {
                 "Each card is one thing Sovra can do for you, from searching the web to tidying a folder. You never need special words: just ask in chat. If you are not sure what to ask, press Try an example on any card."
@@ -330,6 +345,9 @@ impl TourStep {
             ),
             Self::AskAnything => {
                 Some("Press Try a question to fill in an example, then press Enter.")
+            }
+            Self::Projects => {
+                Some("Type a name, like \"Kitchen refit\", and press Create project.")
             }
             Self::Skills => Some("Try: \"Find the best-rated pizza places near me.\""),
             Self::Knowledge => {
@@ -475,6 +493,8 @@ pub struct WorkspaceState {
     pub decisions: std::sync::Arc<crate::decisions::DecisionBook>,
     /// The other company records, shared with their page the same way.
     pub records: std::sync::Arc<crate::records::RecordBook>,
+    /// Projects and which one the Projects page shows.
+    pub projects: crate::projects::ProjectsState,
     /// Personal channel connections (`WhatsApp` Personal companion state, QR pairing, bridged messages).
     pub connections: crate::connections::ConnectionsState,
     /// The Google account, folded from [`Event::Google`].
@@ -575,6 +595,7 @@ impl WorkspaceState {
             artifacts: crate::artifacts::ArtifactLibrary::default(),
             decisions: std::sync::Arc::default(),
             records: std::sync::Arc::default(),
+            projects: crate::projects::ProjectsState::default(),
             connections: crate::connections::ConnectionsState::default(),
             google: crate::google::GoogleConnection::default(),
             github: crate::github::GitHubConnection::default(),
@@ -819,11 +840,9 @@ impl WorkspaceState {
         self.history_filter = ChatHistoryFilter::Chats;
         self.active_tab = NavTab::Chat;
         self.renaming_thread_id = None;
-        if let Some(existing_draft) = self
-            .threads
-            .iter()
-            .find(|t| t.is_active() && t.is_untouched_draft())
-        {
+        if let Some(existing_draft) = self.threads.iter().find(|t| {
+            t.is_active() && t.is_untouched_draft() && self.projects.book.of_chat(&t.id).is_none()
+        }) {
             let draft = existing_draft.clone();
             self.focus_conversation(&draft);
             return draft;
@@ -834,6 +853,51 @@ impl WorkspaceState {
         self.threads.push(thread.clone());
         self.focus_conversation(&thread);
         thread
+    }
+
+    /// Opens an empty chat in a project: the one already waiting there, or a new one.
+    pub fn start_project_chat(&mut self, project_id: &str) -> Option<ChatThread> {
+        let project = self
+            .projects
+            .book
+            .get(project_id)
+            .filter(|project| project.is_active())?;
+        let waiting = self
+            .threads
+            .iter()
+            .find(|thread| {
+                thread.is_active()
+                    && thread.is_untouched_draft()
+                    && project.chats.contains(&thread.id)
+            })
+            .map(|thread| thread.id.clone());
+        if let Some(waiting) = waiting {
+            self.select_thread(&waiting);
+            return self.active_thread().cloned();
+        }
+        let thread = self.open_another_chat();
+        let _ = self
+            .projects
+            .book
+            .add_chat(project_id, &thread.id, self.observed_at);
+        Some(thread)
+    }
+
+    /// An ID no other project has, for a project the window is about to create.
+    pub fn fresh_project_id(&self) -> String {
+        let mut number = self.projects.book.all().len();
+        loop {
+            let id = format!("project-{:032x}-{number}", self.session_namespace);
+            if self.projects.book.get(&id).is_none() {
+                return id;
+            }
+            number += 1;
+        }
+    }
+
+    /// The project the open chat is in.
+    pub fn chat_project(&self) -> Option<&crate::projects::Project> {
+        self.projects.book.of_chat(&self.session_id)
     }
 
     /// Switches the active conversation to `session_id`.
@@ -1526,6 +1590,7 @@ impl WorkspaceState {
             )
             // The window decides whether to show an alert; nothing to keep.
             | Event::Notifications(crate::notifications::NotificationEvent::Alert(_))
+            | Event::PhoneInstall(_)
             | Event::FilePrepared(_) => None,
             Event::Teams(team_event) => {
                 self.team.apply(team_event);
@@ -1541,6 +1606,10 @@ impl WorkspaceState {
             }
             Event::Records(event) => {
                 std::sync::Arc::make_mut(&mut self.records).apply(event);
+                None
+            }
+            Event::Projects(event) => {
+                self.projects.apply(event);
                 None
             }
             Event::Connections(connection_event) => {

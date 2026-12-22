@@ -52,6 +52,8 @@ fn sovra(data: &Path, arguments: &[&str]) -> Output {
         .env("SOVRA_DEV", "1")
         .env("SOVRA_DATA_DIR", data)
         .env("SOVRA_SECOND_DEVELOPMENT", "0")
+        // Removing DISPLAY alone cannot prevent a native macOS dialog.
+        .env("SOVRA_TEST_NO_DIALOG", "1")
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .stdin(Stdio::null())
@@ -120,7 +122,14 @@ fn status_prints_one_line_and_stop_agents_ends_the_running_copy() {
     );
 
     let running = start(data.path(), WindowState::Closed);
-    let status = sovra(data.path(), &["--status"]);
+    // Window updates cross the runtime channel asynchronously.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let status = loop {
+        let status = sovra(data.path(), &["--status"]);
+        if !said(&status).starts_with("Sovra is starting.") || Instant::now() >= deadline {
+            break status;
+        }
+    };
     assert_eq!(status.status.code(), Some(0), "{status:?}");
     assert_eq!(
         said(&status),
@@ -157,10 +166,11 @@ fn a_silent_copy_is_reported_and_no_second_one_starts() {
     let data = tempfile::tempdir().unwrap();
     // It has the folder and a window that never answers.
     let running = start(data.path(), WindowState::Open);
-    let began = Instant::now();
+    // `SOVRA_TEST_NO_DIALOG` makes this process exit. A native dialog would
+    // block in `output()` instead. A loaded machine can take longer than a
+    // fixed 15s to reach that exit, so the clock is not the check.
     let second = sovra(data.path(), &[]);
     assert_eq!(second.status.code(), Some(3), "{second:?}");
-    assert!(began.elapsed() < Duration::from_secs(15));
     assert!(String::from_utf8_lossy(&second.stderr).contains("does not answer"));
     nothing_started(data.path());
     running.client.shutdown_blocking().unwrap();

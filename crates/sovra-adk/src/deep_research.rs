@@ -97,22 +97,26 @@ impl AdkHarness {
             None => return,
         };
 
-        let parsed = parse_research_plan(&plan_text);
-        let goals: Vec<_> = if parsed.is_empty() {
-            vec![
+        let mut plan = capped_plan(parse_research_plan(&plan_text));
+        // A planner can return only a writing task. Always gather evidence
+        // before attempting that task, keeping its original goal id intact.
+        if plan
+            .iter()
+            .all(|goal| goal.kind == ResearchGoalKind::Deliverable)
+        {
+            plan.insert(
+                0,
                 ParsedResearchGoal {
-                    index: 0,
+                    index: plan.len(),
                     kind: ResearchGoalKind::Research,
                     text: run.question.trim().to_owned(),
-                }
-                .into_goal(),
-            ]
-        } else {
-            capped_plan(parsed)
-                .into_iter()
-                .map(ParsedResearchGoal::into_goal)
-                .collect()
-        };
+                },
+            );
+        }
+        let goals: Vec<_> = plan
+            .into_iter()
+            .map(ParsedResearchGoal::into_goal)
+            .collect();
 
         {
             let mut board = run
@@ -437,7 +441,7 @@ impl ResearchRun<'_> {
         // the runtime needs to spawn this run.
         let mut tasks: Vec<futures::future::BoxFuture<'_, _>> = Vec::with_capacity(goals.len());
         let instruction = research_instruction(self.depth);
-        for goal in goals {
+        for (index, goal) in goals.iter().enumerate() {
             let goal_id = goal.id.clone();
             let goal_text = goal.text.clone();
             let prompt = format!(
@@ -448,24 +452,21 @@ impl ResearchRun<'_> {
                 let result = self
                     .collect_text(&goal_id, instruction, &prompt, true)
                     .await;
-                (goal_id, goal_text, result)
+                (index, goal_id, goal_text, result)
             }));
         }
 
-        // `buffered` keeps plan order, so the board updates stay deterministic.
-        let results: Vec<_> = futures::stream::iter(tasks)
-            .buffered(MAX_PARALLEL_GOALS)
-            .collect()
-            .await;
+        // A slow first goal must not hide completed work or starve the
+        // quiet deadline. Restore plan order only when assembling the report.
+        let mut results = futures::stream::iter(tasks).buffer_unordered(MAX_PARALLEL_GOALS);
         let mut findings = Vec::new();
         let mut failed = Vec::new();
         let mut first_error = None;
-        let mut alive = true;
-        for (goal_id, goal_text, result) in results {
+        while let Some((index, goal_id, goal_text, result)) = results.next().await {
             match result {
                 Some(Ok(text)) if text.trim().is_empty() => {
                     first_error.get_or_insert_with(|| "a helper returned nothing".to_owned());
-                    failed.push(goal_text);
+                    failed.push((index, goal_text));
                     self.set_goal(&goal_id, ResearchGoalState::Failed);
                 }
                 Some(Ok(text)) => {
@@ -473,26 +474,33 @@ impl ResearchRun<'_> {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .set_note(&goal_id, finding_note(&text));
-                    findings.push(ResearchFinding {
-                        goal: goal_text,
-                        text,
-                    });
+                    findings.push((
+                        index,
+                        ResearchFinding {
+                            goal: goal_text,
+                            text,
+                        },
+                    ));
                     self.set_goal(&goal_id, ResearchGoalState::Done);
                 }
                 Some(Err(message)) => {
                     first_error.get_or_insert(message);
-                    failed.push(goal_text);
+                    failed.push((index, goal_text));
                     self.set_goal(&goal_id, ResearchGoalState::Failed);
                 }
-                None => {
-                    alive = false;
-                }
+                None => return None,
             }
-            if alive && !self.snapshot().await {
-                alive = false;
+            if !self.snapshot().await {
+                return None;
             }
         }
-        alive.then_some((findings, failed, first_error))
+        findings.sort_by_key(|(index, _)| *index);
+        failed.sort_by_key(|(index, _)| *index);
+        Some((
+            findings.into_iter().map(|(_, finding)| finding).collect(),
+            failed.into_iter().map(|(_, goal)| goal).collect(),
+            first_error,
+        ))
     }
 
     /// Runs one isolated helper and returns its full answer text (not streamed to chat).
@@ -963,6 +971,41 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn finished_report_survives_the_chat_and_phone_history_path() {
+        let outcome = run_research(Script::default()).await;
+        let mut workspace = sovra_core::WorkspaceState::new(0);
+        workspace.session_id = "chat".into();
+        workspace.submit_prompt("/deep-research Compare heat pumps");
+        for event in &outcome.events {
+            workspace.apply_event(event);
+        }
+        assert!(!workspace.is_generating);
+        let thread = workspace.active_thread().expect("recorded chat");
+        let report = &outcome.saved_bodies[0];
+        let closing = thread.messages.last().expect("report");
+        assert!(closing.text.contains(report));
+        assert!(
+            closing
+                .widgets
+                .iter()
+                .any(|widget| matches!(widget, AgUiWidget::ArtifactSaved { .. }))
+        );
+        let page = sovra_core::remote_control::data::messages(thread, None, Some(1), &[]);
+        assert_eq!(page["messages"][0]["text"], closing.text);
+    }
+
+    #[tokio::test]
+    async fn deliverable_only_plan_still_researches_the_question() {
+        let outcome = run_research(Script {
+            plan: Some("- [DELIVERABLE] Write a homeowner summary table".into()),
+            ..Script::default()
+        })
+        .await;
+        assert!(outcome.searches > 0);
+        assert_eq!(outcome.saved, 1);
+    }
+
     /// Regression: research helpers were given no tools at all, because the
     /// harness never stores the web tools the runner looked for. They answered
     /// from memory while the person was told the web had been searched.
@@ -1208,7 +1251,7 @@ mod tests {
             text_messages[0]
         );
         assert!(
-            text_messages[0].contains("Open it below"),
+            text_messages[0].contains("A copy is saved in Artifacts."),
             "{text_messages:?}"
         );
         let board = last_board(&events);
@@ -1341,7 +1384,10 @@ mod tests {
         assert!(body.contains("https://example.test/running-cost"), "{body}");
         let closing = closing_text(&done.events);
         assert!(closing.contains("COP of 2.4"), "{closing}");
-        assert!(closing.contains("Open it below"), "{closing}");
+        assert!(
+            closing.contains("A copy is saved in Artifacts."),
+            "{closing}"
+        );
     }
 
     #[tokio::test]

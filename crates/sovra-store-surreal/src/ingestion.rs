@@ -379,10 +379,12 @@ impl SurrealStore {
                         LET $direct = (SELECT id, created_at FROM fact WHERE content = $write.data.content
                             AND array::sort(array::distinct(entities)) = array::sort(array::distinct($write.data.entities))
                             AND ($write.match_valid_at IS NONE OR valid_at = $write.match_valid_at)
+                            AND ((->derived_from->episode.session_id)[0] ?? '') NOT IN $apart
                             ORDER BY created_at DESC LIMIT 1)[0];
                         LET $alias = (SELECT fact AS id, created_at FROM memory_alias WHERE content = $write.data.content
                             AND array::sort(array::distinct(entities)) = array::sort(array::distinct($write.data.entities))
                             AND ($write.match_valid_at IS NONE OR valid_at = $write.match_valid_at)
+                            AND ((fact->derived_from->episode.session_id)[0] ?? '') NOT IN $apart
                             ORDER BY created_at DESC LIMIT 1)[0];
                         IF $alias.id IS NOT NONE AND ($direct.id IS NONE OR $alias.created_at > $direct.created_at) {{ $alias.id }} ELSE {{ $direct.id }}
                     }};
@@ -423,6 +425,7 @@ impl SurrealStore {
                     model: model.into(),
                     now: at.millis(),
                     writes,
+                    apart: claim.apart.clone(),
                 },
             )
             .await?,
@@ -620,6 +623,7 @@ impl ClaimRow {
             generation: self.generation,
             attempt: self.attempts,
             lease_until: Timestamp(self.lease_until),
+            apart: Vec::new(),
         })
     }
 }
@@ -695,6 +699,7 @@ struct FinishBindings {
     fingerprint: String,
     now: i64,
     writes: Vec<facts::FactWrite>,
+    apart: Vec<String>,
 }
 #[derive(Debug, SurrealValue)]
 struct ExtendBindings {

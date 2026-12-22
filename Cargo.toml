@@ -4,7 +4,7 @@ members = ["crates/*", "xtask"]
 default-members = ["crates/sovra-app"]
 
 [workspace.package]
-version = "0.50.2"
+version = "0.54.0"
 edition = "2024"
 rust-version = "1.99.1"
 license = "LicenseRef-SustainableUse-1.0"
@@ -87,7 +87,7 @@ if-addrs = "0.15.0"
 iroh = { version = "1.4.1", default-features = false, features = ["tls-ring", "portmapper"] }
 # Fleet-wide broadcast of signed audit checkpoints over the same iroh endpoint
 # (MIT OR Apache-2.0). Metrics off, like iroh: nothing reports out.
-iroh-gossip = { version = "=0.102.0", default-features = false, features = ["net"] }
+iroh-gossip = { version = "=0.103.0", default-features = false, features = ["net"] }
 # Local training for the sovereign swarm (MIT OR Apache-2.0). Pure-Rust CPU (flex) with
 # autodiff by default; `sovra-train/gpu`, which the app enables, adds Burn's CubeCL
 # wgpu backend for training on a graphics card. `simd` and
@@ -96,7 +96,7 @@ burn = { version = "=0.22.1", default-features = false, features = ["std", "auto
 directories = "6.0.0"
 futures = "0.3.32"
 # Official MCP server SDK; stdio only, owned by sovra-runtime.
-rmcp = { version = "=3.9.0", default-features = false, features = ["server", "transport-io"] }
+rmcp = { version = "=3.13.0", default-features = false, features = ["server", "transport-io"] }
 cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"
 # Code tab searches: gitignore-aware walks and regex search (ripgrep's own crates).
@@ -172,7 +172,7 @@ gdkx11 = "=0.19.0"
 # crate-private, so saved-work code installs this pair and resolves colours from the
 # theme GPUI already built for light and dark.
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
-two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 gpui-bidi = "=0.1.2"
 serde = { version = "1.0.230", features = ["derive"] }
 # Persisted optimizer moments must decode to the exact original f64 values.

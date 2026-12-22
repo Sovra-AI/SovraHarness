@@ -17,8 +17,11 @@ pub enum Command {
     Decisions(crate::decisions::DecisionCommand),
     /// Outside parties, pieces of work, packs, plans and the language of record.
     Records(crate::records::RecordCommand),
+    /// One named place for the chats, files and notes of one piece of work.
+    Projects(crate::projects::ProjectCommand),
     Training(crate::training::TrainingCommand),
     RemoteControl(crate::remote_control::RemoteCommand),
+    PhoneInstall(crate::phone_install::PhoneInstallCommand),
     Development(crate::development::DevelopmentCommand),
     /// The bell's list: mark read, dismiss, clear.
     Notifications(crate::notifications::NotificationCommand),
@@ -123,8 +126,10 @@ pub enum Event {
     Code(crate::code::CodeEvent),
     Decisions(crate::decisions::DecisionEvent),
     Records(crate::records::RecordEvent),
+    Projects(crate::projects::ProjectEvent),
     Training(crate::training::TrainingEvent),
     RemoteControl(Box<crate::remote_control::RemoteEvent>),
+    PhoneInstall(Box<crate::phone_install::PhoneInstallEvent>),
     Development(crate::development::DevelopmentEvent),
     Notifications(crate::notifications::NotificationEvent),
     Updates(crate::updates::UpdateEvent),
@@ -250,8 +255,10 @@ impl Event {
             Self::FilePrepared(prepared) => Some(&prepared.session_id),
             Self::Code(_)
             | Self::RemoteControl(_)
+            | Self::PhoneInstall(_)
             | Self::Decisions(_)
             | Self::Records(_)
+            | Self::Projects(_)
             | Self::Development(_)
             | Self::Notifications(_)
             | Self::Updates(_)

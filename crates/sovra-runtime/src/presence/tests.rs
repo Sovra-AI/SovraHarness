@@ -138,10 +138,21 @@ async fn status_and_stop_end_in_order_and_free_the_folder() {
     let first = Copy::start();
     first.window(WindowState::Open);
     first.until_listening().await;
-    let directory = first.directory.clone();
-    let Running::Yes(copy) = blocking(move || status(&directory)).await.unwrap() else {
-        panic!("it answers")
-    };
+    // The endpoint can listen before the window command reaches the service.
+    let copy = tokio::time::timeout(WAIT, async {
+        loop {
+            let directory = first.directory.clone();
+            let Running::Yes(copy) = blocking(move || status(&directory)).await.unwrap() else {
+                panic!("it answers")
+            };
+            if copy.window != WindowState::Starting {
+                break copy;
+            }
+            tokio::time::sleep(LOOK_AGAIN).await;
+        }
+    })
+    .await
+    .expect("the window reports its state");
     assert_eq!(copy.window, WindowState::Open);
     assert_eq!(copy.line(), "Sovra is open. Nothing is running.");
 

@@ -45,6 +45,7 @@ impl Skill {
             "index-folder" => "Connect folders on your computer",
             "help" => "Browse all skills & shortcuts",
             "new" => "Start a fresh chat",
+            "projects" => "Keep chats and files for one thing together",
             "models" => "Choose or connect your AI",
             "explore-knowledge" => "Explore your connected sources",
             "knowledge" => "See what Sovra remembers",
@@ -71,7 +72,7 @@ impl Skill {
             "plugins" => "Add extra tools, charts and planning boards",
             "install-plugin" => "Add a plugin from GitHub or your computer",
             "connections" => "Link the things Sovra can use",
-            "groups" => "Share with your family or team",
+            "groups" => "Sovra Groups for family or work",
             "share-artifact" => "Share a document or list with your group",
             "share-memory" => "Share something Sovra remembers with your group",
             "ask-group" => "Ask your family or team's memories",
@@ -136,7 +137,7 @@ impl Skill {
         .to_owned();
 
         let summary = if self.name == "deep-research" {
-            "Looks into your question, shows the work on a board, and saves a report with the sources it found. You can choose a short overview, a detailed report, or a very detailed one.".to_owned()
+            "Looks into your question, shows the work on a board, and puts the full report and sources in chat. A copy is saved in Artifacts. You can choose a short overview, a detailed report, or a very detailed one.".to_owned()
         } else {
             self.description
                 .strip_prefix("Consult this specialist when you need help with: ")
@@ -189,6 +190,10 @@ impl Skill {
                 "Opens this Skills & Shortcuts guide anytime.".to_owned(),
                 "/help ".to_owned(),
             ),
+            "projects" => (
+                "Start a project called Kitchen refit, add the folder with the quotes and plans, then ask which quote is the best value.".to_owned(),
+                "/projects Kitchen refit".to_owned(),
+            ),
             "new" => (
                 "Starts a clean conversation right away.".to_owned(),
                 "/new ".to_owned(),
@@ -224,6 +229,14 @@ impl Skill {
             "agents" => (
                 "Open My AIs, turn on Choose an AI by how hard the question is, pick a strong AI that thinks hard for complex questions, then try: Think hard: plan a week of dinners for a family of four on a budget.".to_owned(),
                 "/my-ais ".to_owned(),
+            ),
+            "install-android" => (
+                "Help me put Sovra on my Android phone, so I can read my chats away from my desk.".to_owned(),
+                "/install-android".to_owned(),
+            ),
+            "install-iphone" => (
+                "Help me put Sovra on my iPhone, so I can pick up a chat from the sofa.".to_owned(),
+                "/install-iphone".to_owned(),
             ),
             "remote-control" => (
                 "Let me use Sovra from my phone.".to_owned(),
@@ -347,7 +360,7 @@ impl Skill {
                 "/correct-note ".to_owned(),
             ),
             "own-relay" => (
-                "Opens Groups. Under how this computer is connected, press Relay settings…, paste your relay's address, like https://relay.example.com, and press Use this relay. Use the standard relays again goes back at any time.".to_owned(),
+                "Opens Groups. Open Connection details, press Relay settings…, paste your relay's address, like https://relay.example.com, and press Use this relay. Use the standard relays again goes back at any time.".to_owned(),
                 "/own-relay ".to_owned(),
             ),
             "ask-group" => (
@@ -568,6 +581,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Choose files to read and discuss in chat. You can also drag files or paste a copied picture or file into the message box.",
             SkillAction::AddFiles,
             &["file-system", "attach"],
+        ),
+        action(
+            "projects",
+            "Projects",
+            "Name what you are working on and keep its chats, files and notes together. What you say in a project stays in it.",
+            SkillAction::Projects,
+            &["new-project", "my-projects"],
         ),
         action(
             "code",
@@ -799,6 +819,20 @@ pub fn builtin_skills() -> Vec<Skill> {
             "See which version you have and get the newest one. Sovra downloads new versions by itself; one click restarts it into the new one, and your chats stay as they are.",
             SkillAction::Updates,
             &["updates", "upgrade", "new-version", "check-for-updates"],
+        ),
+        action(
+            "install-android",
+            "Install Sovra on Android",
+            "Look for the official Android app and show you how to get it on your phone. Installing on a real phone is untested.",
+            SkillAction::InstallPhone(crate::phone_install::PhonePlatform::Android),
+            &[],
+        ),
+        action(
+            "install-iphone",
+            "Install Sovra on iPhone",
+            "Look for the official iPhone or iPad app and show you how to get it on your device. Installing on a real phone is untested.",
+            SkillAction::InstallPhone(crate::phone_install::PhonePlatform::IPhone),
+            &["install-ios"],
         ),
         action(
             "remote-control",

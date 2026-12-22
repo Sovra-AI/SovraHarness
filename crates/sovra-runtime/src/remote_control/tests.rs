@@ -1145,6 +1145,19 @@ async fn a_paired_phone_reads_records_without_the_window() {
     else {
         panic!("website content")
     };
+    let RemoteResponse::Result { value: groups } = phone
+        .call(data(
+            sequence + 3,
+            generation,
+            session,
+            DataQuery::Groups {},
+        ))
+        .await
+    else {
+        panic!("group summary")
+    };
+    assert!(groups["summary"].as_str().unwrap().contains("groups"));
+    assert_eq!(groups.as_object().unwrap().len(), 1);
     assert_eq!(value["text"], html);
     assert!(value["next"].is_null());
     stop(&client, &fixture).await;

@@ -137,6 +137,19 @@ the reading position during further updates, and resumes at the bottom or via
 Jump to latest. Sending a new message also resumes following. This uses the
 native list's layout/scroll state rather than estimated text heights or timers.
 
+In Code, More and the terminal take at most half the room left above the message box.
+
+Code remembers a separate reading position for each agent. Other logs follow the same rule through
+`crates/sovra-ui/src/follow_end.rs`: a command's output,
+the Code terminal, a thinking box, an expanded terminal card and the training
+talk transcript. Only the reader's own scrolling leaves the end or comes back
+to it. Text that arrives, a box whose height lands a frame late, or less room
+for the same text is not the reader leaving, so the view returns to the end on
+every frame. Scrolling up stops it; reaching the very end starts it again; the
+reader's own message and another conversation start at the end. Turning the
+wheel inside one of these boxes moves the box, not the page around it. A new
+log uses `FollowEnd` or `EndScroll` instead of its own scroll check.
+
 
 ## Workspace composition
 
@@ -247,7 +260,7 @@ Radii are pixels (GPUI buttons take `Pixels`) multiplied by the live root. Only
 | Concern | Decision | Source |
 | --- | --- | --- |
 | Display density | Lay out in logical pixels/rems only. GPUI converts with `scale_factor()` and snaps to device pixels. | [Windows: effective pixels and scaling](https://learn.microsoft.com/en-us/windows/apps/design/layout/screen-sizes-and-breakpoints-for-responsive-design) |
-| User text size | macOS has no Dynamic Type for Mac apps, so Sovra provides **Text size** 75–200% (Settings, View menu, ⌘= ⌘- ⌘0), persisted as `InterfaceScale`. `design::set_interface_scale` rewrites both registered theme configs, so mode switches keep it. | [Apple HIG: Typography](https://developer.apple.com/design/human-interface-guidelines/typography), [Accessibility (200% text)](https://developer.apple.com/design/human-interface-guidelines/accessibility), [Zed `ui_font_size`](https://zed.dev/docs/reference/all-settings) |
+| User text size | macOS has no Dynamic Type for Mac apps, so Sovra provides **Text size** 75–200% (Settings, Ctrl+wheel, View menu, ⌘= ⌘- ⌘0), persisted as `InterfaceScale`. `design::set_interface_scale` rewrites both registered theme configs, so mode switches keep it. | [Apple HIG: Typography](https://developer.apple.com/design/human-interface-guidelines/typography), [Accessibility (200% text)](https://developer.apple.com/design/human-interface-guidelines/accessibility), [Zed `ui_font_size`](https://zed.dev/docs/reference/all-settings) |
 | Breakpoints | `WidthClass` uses Material 3 window classes in rems: compact <37.5, medium <52.5, expanded <75, large <100, extra-large. Because they are rems, zooming in moves a window into a narrower class, like `em` media queries. | [Material 3 window size classes](https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes) |
 | Container, not device | Only the shell (the window root) reads the window. Nested views use `design::width_probe`, a `canvas` that measures the parent's bounds in prepaint and notifies only when the class changes. This is Zed's centre-pane measurement pattern. | [Apple HIG: Layout](https://developer.apple.com/design/human-interface-guidelines/layout), [MDN: container queries](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Containment/Container_queries) |
 | Pane order | Below Large, the Knowledge inspector undocks; the model detail pane undocks when the models pane itself is below Expanded. Below Expanded, the sidebar becomes an icon rail with an overlay. The user's explicit collapse still wins. | [Apple HIG: Sidebars](https://developer.apple.com/design/human-interface-guidelines/sidebars), [Material canonical layouts](https://developer.android.com/develop/ui/compose/layouts/adaptive/canonical-layouts), [Windows responsive techniques](https://learn.microsoft.com/en-us/windows/apps/design/layout/responsive-design) |

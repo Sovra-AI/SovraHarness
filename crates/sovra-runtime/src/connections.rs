@@ -31,6 +31,16 @@ enum Input {
     /// The memory store, once the runtime has opened it.
     Store(Option<Arc<dyn MemoryStore>>),
     Command(ConnectionCommand),
+    PhoneReviews {
+        chat: String,
+        reply: tokio::sync::oneshot::Sender<Vec<serde_json::Value>>,
+    },
+    PhoneDecision {
+        chat: String,
+        id: String,
+        choice: String,
+        reply: tokio::sync::oneshot::Sender<bool>,
+    },
     /// An event from a link's session, tagged with the session's generation so
     /// one from a session that was since stopped or replaced is dropped.
     Channel(ChannelKind, u64, ChannelEvent),
@@ -561,6 +571,7 @@ impl Actor {
             {
                 self.end_people_burst().await;
             }
+            let expiry = self.next_review_expiry();
             let input = tokio::select! {
                 // Finished sends first: the id of a reply must be known before
                 // its own echo is looked at.
@@ -591,6 +602,10 @@ impl Actor {
                     }
                     continue;
                 }
+                () = tokio::time::sleep(expiry.unwrap_or_default()), if expiry.is_some() => {
+                    self.expire_reviews(crate::now()).await;
+                    continue;
+                }
                 input = inbox.recv() => {
                     let Ok(input) = input else {
                         self.stop_contact_pull();
@@ -606,6 +621,19 @@ impl Actor {
                     self.resume_saved_links().await;
                 }
                 Input::Command(command) => self.command(command).await,
+                Input::PhoneReviews { chat, reply } => {
+                    let _ = reply.send(self.phone_reviews(&chat));
+                }
+                Input::PhoneDecision {
+                    chat,
+                    id,
+                    choice,
+                    reply,
+                } => {
+                    if !reply.is_closed() {
+                        let _ = reply.send(self.phone_decision(&chat, &id, &choice).await);
+                    }
+                }
                 Input::Channel(kind, generation, event) => {
                     // Whatever a stopped or replaced session still says is not
                     // about the link that exists now.
@@ -1040,11 +1068,16 @@ impl Actor {
 
     async fn command(&mut self, command: ConnectionCommand) {
         match command {
+            ConnectionCommand::RenewReview { id, session_id } => {
+                self.renew_review(&id, &session_id).await;
+            }
             ConnectionCommand::ReviewMessage {
                 id,
                 session_id,
                 send,
-            } => self.review_message(&id, &session_id, send).await,
+            } => {
+                self.review_message(&id, &session_id, send).await;
+            }
             ConnectionCommand::TrustRecipient {
                 channel,
                 recipient,
@@ -1742,8 +1775,10 @@ impl Actor {
             | Event::Screens(_)
             | Event::Decisions(_)
             | Event::Records(_)
+            | Event::Projects(_)
             | Event::Connections(_)
             | Event::RemoteControl(_)
+            | Event::PhoneInstall(_)
             | Event::Development(_)
             | Event::Notifications(_)
             | Event::Updates(_)

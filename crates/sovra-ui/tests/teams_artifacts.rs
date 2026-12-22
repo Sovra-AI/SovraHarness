@@ -1054,7 +1054,7 @@ fn deep_research_board_and_document_card_stay_in_chat(cx: &mut TestAppContext) {
         },
         AgUiEvent::TextMessageContent {
             message_id: "research-1-closing".into(),
-            delta: "Cold-climate heat pumps keep a COP of 2.4 at -7C. A heat pump costs about 40 percent less to run than a gas boiler.\n\nThe full report is saved. Open it below.".into(),
+            delta: "Cold-climate heat pumps keep a COP of 2.4 at -7C. A heat pump costs about 40 percent less to run than a gas boiler.\n\nA copy is saved in Artifacts.".into(),
         },
         AgUiEvent::TextMessageEnd {
             message_id: "research-1-closing".into(),
@@ -1121,7 +1121,11 @@ fn deep_research_board_and_document_card_stay_in_chat(cx: &mut TestAppContext) {
             "the closing includes report substance: {}",
             closing.text
         );
-        assert!(closing.text.contains("Open it below"), "{}", closing.text);
+        assert!(
+            closing.text.contains("A copy is saved in Artifacts."),
+            "{}",
+            closing.text
+        );
         let status = owned_label(window, ("research-board-status", board_msg * 10));
         assert!(status.contains("saved"), "{status}");
         let note = owned_label(

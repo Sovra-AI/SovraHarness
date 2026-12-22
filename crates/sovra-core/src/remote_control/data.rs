@@ -45,8 +45,8 @@ pub enum DataQuery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<usize>,
     },
-    /// Answer one waiting terminal card in that chat. `choice` is a button id
-    /// from the chat's `approvals` list (`allow_once`, `always_allow`, `deny`).
+    /// Answer one waiting card in that chat. `choice` is a button id
+    /// from the chat's terminal or messaging `approvals` list (`allow_once`, `always_allow`, `deny`).
     Approval {
         chat: String,
         id: String,
@@ -72,6 +72,8 @@ pub enum DataQuery {
     },
     Schedules {},
     Skills {},
+    /// Read only the names shown by Groups help on the paired computer.
+    Groups {},
     /// Every coding agent on this computer, what needs the person first.
     Agents {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -99,6 +101,7 @@ impl DataQuery {
             | Self::Notifications { limit } => *limit,
             Self::Schedules {}
             | Self::Skills {}
+            | Self::Groups {}
             | Self::Outputs { .. }
             | Self::Output { .. }
             | Self::Attachment { .. }
@@ -463,6 +466,10 @@ pub fn skills(skills: &[Skill]) -> Value {
                 "title": skill.title,
                 "description": skill.description,
                 "argument_hint": skill.argument_hint,
+                "aliases": skill.aliases,
+                "help": skill.help(),
+                "examples": skill.examples(),
+                "desktop_action": matches!(skill.kind, crate::skills::SkillKind::Action(_)),
                 "workspace": match &skill.kind {
                     crate::skills::SkillKind::Workspace { plugin_id } => Some(plugin_id.as_str()),
                     crate::skills::SkillKind::Action(_) | crate::skills::SkillKind::Procedure => None,
@@ -933,6 +940,24 @@ mod tests {
             serde_json::to_value(DataQuery::Skills {}).unwrap(),
             json!({"kind": "skills"})
         );
+    }
+
+    #[test]
+    fn groups_reply_and_skill_help_match_the_phone_contract() {
+        let summary = crate::group::group_summary(["Family", "Garden club"]);
+        assert_eq!(
+            json!({ "summary": summary }),
+            serde_json::from_str::<Value>(include_str!("fixtures/groups-response.json")).unwrap()
+        );
+        let catalog = crate::skills::SkillCatalog::default();
+        let groups = catalog.find("groups").unwrap();
+        let row = &skills(std::slice::from_ref(groups))["skills"][0];
+        assert_eq!(row["help"], groups.help());
+        assert_eq!(row["examples"], json!(groups.examples()));
+        assert_eq!(row["aliases"], json!(groups.aliases));
+        assert_eq!(row["desktop_action"], true);
+        assert!(row.get("instructions").is_none());
+        assert!(row.get("summary").is_none());
     }
 
     #[test]

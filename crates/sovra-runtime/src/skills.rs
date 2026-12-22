@@ -524,11 +524,15 @@ pub(crate) fn resolve(
 
 pub(crate) fn web_requested(catalog: &SkillCatalog, prompt: &str) -> bool {
     match catalog.resolve(prompt) {
-        Ok(Some(invocation)) => invocation
-            .skill
-            .tools
-            .iter()
-            .any(|tool| tool == "web_search" || tool == sovra_core::WEB_SEARCH_AGENT_ID),
+        Ok(Some(invocation)) => {
+            sovra_core::is_deep_research_skill(&invocation.skill.name)
+                || sovra_core::skill_requests_deep_research(&invocation.skill.tools)
+                || invocation
+                    .skill
+                    .tools
+                    .iter()
+                    .any(|tool| tool == "web_search" || tool == sovra_core::WEB_SEARCH_AGENT_ID)
+        }
         Ok(None) => sovra_core::is_explicit_web_search(prompt),
         Err(_) => false,
     }
@@ -578,6 +582,27 @@ mod tests {
         assert_eq!(
             resolve(&SkillCatalog::default(), "/Users/me/document.txt").unwrap(),
             (None, "/Users/me/document.txt".into())
+        );
+    }
+
+    #[test]
+    fn research_runs_even_after_a_chat_has_files() {
+        let catalog = SkillCatalog::default();
+        for prompt in [
+            "/deep-research home batteries",
+            "Please do deep research on home batteries",
+        ] {
+            assert!(web_without_files(&catalog, prompt));
+            let (skill, question) = resolve(&catalog, prompt).unwrap();
+            assert_eq!(skill.unwrap().name, "deep-research");
+            assert_eq!(question, "home batteries");
+        }
+        assert!(resolve(&catalog, "/deep-research").is_err());
+        assert!(
+            resolve(&catalog, "Explain deep research")
+                .unwrap()
+                .0
+                .is_none()
         );
     }
 

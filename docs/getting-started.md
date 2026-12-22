@@ -55,7 +55,11 @@ For a source checkout, follow [Native development](development.md) to install
 the build prerequisites and run `cargo xtask dev`. The interface starts in
 English. On the sign-in screen,
 **English** and **العربية** switch the language; Arabic uses a right-to-left
-layout. Other languages, and **Text size** from 75–200%, are in **Settings**.
+layout. Other languages and **Text size** are in **Settings**.
+
+Hold **Ctrl** and roll the mouse wheel up to make Sovra larger or down to
+make it smaller. Release Ctrl to scroll normally. Sovra remembers your size
+from 75% to 200%. To return to 100%, click the percentage beside **Text size**.
 **View → Zoom In**, **Zoom Out** and **Actual Size** change that same text size.
 
 If you see **Continue with Google**, select it and sign in with Google in your
@@ -79,8 +83,8 @@ limits are documented in [development](development.md#sign-in-integration-status
 ## The guided tour
 
 The first time you sign in, on an empty Chat page, a guided tour opens above
-the page and walks you through Sovra in 14 short steps: what Sovra is, giving
-it an AI, asking a question, **Skills**, **Plugins**, **Knowledge**,
+the page and walks you through Sovra in 15 short steps: what Sovra is, giving
+it an AI, asking a question, **Projects**, **Skills**, **Plugins**, **Knowledge**,
 **Connections**, the AI **Team**, **Code**, **Schedules**, saved work
 (**Artifacts**), **Groups**, **Training** and **Settings**. Each step says
 what the page is for in everyday words and suggests one thing to try.
@@ -122,8 +126,9 @@ into the box.
    then **Use this model**. If the model still needs a key, press **Add your key**.
 3. Ask a simple question in Chat. A successful connection check alone does not
    prove that the provider allows inference or has available credit.
-4. Open **Skills** to find capabilities in plain words. **Try in chat** or
-   **Try the example** starts one.
+4. Open **Skills** and choose **Help & examples**. Pick a suggestion, edit
+   the words and press Send. You can also type `group` in Chat to see what you
+   can do with [Groups](groups.md), even before connecting an AI.
 
 The [Models guide](models.md) explains keys, discovery, costs and capabilities.
 Install Ollama once; Sovra starts its local server when you test, refresh,
@@ -176,6 +181,7 @@ group does not help. See [Teach a real AI model](training.md#teach-a-real-ai-mod
 | --- | --- |
 | See or change your chat AI | [My AIs](models.md#my-ais) |
 | Attach a document, picture or recording | [Files in chat](files.md) |
+| Keep the chats and files for one thing together | [Projects](projects.md) |
 | Read or search a folder | [Skills and file knowledge](skills-and-file-knowledge.md) |
 | See what Sovra remembers and where it came from | [Reviewing knowledge](knowledge.md) |
 | Ask several helpers together or keep a reply | [Teams and artifacts](teams-and-artifacts.md) |

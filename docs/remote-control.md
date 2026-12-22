@@ -10,6 +10,48 @@ list with a `notifications` data request while connected
 ([Notifications and updates](notifications.md#phones)). This guide documents
 the desktop protocol they implement.
 
+## Install the phone app
+
+In Sovra on Windows, macOS or Linux, open **Connections → Sovra on your phone** and
+choose **Install on Android** or **Install on iPhone or iPad**. You can also open
+the matching skill or use `/install-android` or `/install-iphone`. Chat checks the
+latest stable public release and shows a code to scan with your phone's camera.
+If you can't scan it, choose **Copy install link** and open the link on your phone.
+This flow works without a cable or a GitHub account. Connections, Skills and Chat
+mark installation as untested on a real phone.
+
+Follow the install prompt on your phone. Android uses Google Play when the official
+release links to it. A direct Android download may ask you to allow installation
+from your browser. On iPhone or iPad, Apple handles the install through the App
+Store or TestFlight. Once Sovra is installed, choose **Pair my phone after installing**
+and scan the new pairing code inside the Sovra app. This is when the phone gains
+access to your computer.
+
+Chat says when an install is unavailable or the check fails. Choose **Check again**
+to retry. If you already have Sovra on your phone, choose **Pair a phone with Sovra
+installed**. **Back to chat** returns you to your open conversation and draft.
+
+### Publish an installable release
+
+- [Android releases](https://github.com/Sovra-AI/SovraAndroid/releases) can link to
+  the live Play listing with the exact line
+  `Sovra Android install: https://play.google.com/store/apps/details?id=ai.sovra.remote`.
+  To distribute directly, publish a production-signed, standalone
+  `sovra-android.apk` on the latest stable release. Use a distribution key that
+  preserves updates and check that the APK works on a supported phone. A Play
+  upload key and a Play app-signing key can be different.
+- For iPhone and iPad, publish the native build through Apple, then publish the
+  matching release record in the [public SovraiOS repository](https://github.com/Sovra-AI/SovraiOS/releases).
+  In its release notes, put one line starting with `Sovra iOS install: `
+  followed by the live App Store URL in the form `https://apps.apple.com/app/id123456789`
+  or the public TestFlight invite in the form `https://testflight.apple.com/join/AbCd1234`.
+  Verify the link on a phone without developer access. TestFlight links need an
+  active build and available tester places. Use the App Store for general distribution.
+
+Publish these records after the linked build is available. Drafts and prereleases
+are excluded from the latest-release lookup. The desktop only hands off the link
+and cannot confirm whether the phone completed the install.
+
 ## Enable and stop access
 
 Open **Skills → Use Sovra from your phone** or use `/remote-control`. The action
@@ -199,7 +241,7 @@ input or pairing.
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
 | Attach photo | Generation, session, sequence, observed revision, chat ID and bounded JPEG | Queued for preparation in the open draft. Inspect for readiness or a reading error before sending. |
-| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `schedules`, `skills`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal card (see *Record reads*) |
+| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `schedules`, `skills`, `groups`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card (see *Record reads*) |
 | Agent | Generation, session, sequence and one action on a coding agent | `{accepted: true}`, or a typed refusal (see *Coding agents*) |
 
 The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
@@ -344,10 +386,11 @@ new phone is being paired. `query.kind` is one of:
 | Query | Fields | `result.value` |
 | --- | --- | --- |
 | `chats` | `limit` (1–200, default 50) | `chats`: `[{id, title, kind: "chat"\|"scheduled", pinned, updated_at_ms, preview, messages}]` pinned first then newest first, without untouched drafts; `total` counts them all; `open`: the id of the conversation the window shows, where typed text goes, or null before there is one (it may be a new, empty chat not in the list) |
-| `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning; `approvals`: `[{id, command, reason, choices: [{id, label}]}]` for terminal cards that chat is still waiting on (empty when none are waiting; the same list on an older page). The choices are the ones the desktop card shows, so **Always allow** is absent when that card has no rule to save. An older computer omits `approvals`; treat that as no cards. |
+| `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning; `approvals`: `[{id, command, reason, choices: [{id, label}]}]` for terminal and message cards that chat is still waiting on (empty when none are waiting; the same list on an older page). The choices are the ones the desktop card shows, so **Always allow** is absent when that card has no rule to save. An older computer omits `approvals`; treat that as no cards. |
 | `approval` | `chat`, `id` (the card's id), `choice` (`allow_once`, `always_allow` or `deny`) | `{applied: true}` only when that card is still waiting in that chat and it offers `choice`. The decision is the same one the desktop card's buttons use. `{applied: false}` does not run a command and does not change another card. |
 | `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
-| `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace}]`, enabled ones only. `workspace` is the plugin id when the skill opens a plugin workspace, otherwise `null` |
+| `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace, aliases, help, examples, desktop_action}]`, enabled ones only. `workspace` is the plugin id or `null`. New fields are optional for older computers. Examples are editable drafts including the shortcut. A desktop action runs on the computer when submitted. |
+| `groups` | none | `summary` is plain text with up to 20 group names or guidance when empty, loading or unavailable. Request only for Groups help on computers that supply the skill’s `help` field. |
 | `notifications` | `limit` (1–200, default 50) | `notifications`: `[{key, kind: "update"\|"schedule"\|"general"\|"agent", priority: "low"\|"normal"\|"high", title, body, at_ms, read, count, action: {label, detail}\|null}]` newest first; `unread` (the bell's count: unread normal and high items); `total`; `update`: `{current, status, summary}` or null |
 | `agents` | `limit` (1–200, default 50) | `agents`: one card per coding agent, the ones that need the person first: `id`, `number` (the agent's own number on the Agents page, or null), `title`, `project`, `branch`, `helper`, `own_copy`, `state` (`needs_you`, `stuck`, `finished`, `working` or `quiet`), `label` (the word to show), `since_ms` (when it entered that state), `last_active_ms` (when the agent itself last did something, or null when the computer does not know), `doing`, `steps`, `plan` (`{done, total}` or null), `files_changed`, `changing_now` (how many files it is changing in the request that is running; 0 when none runs), `shared_files`, `waiting` (messages for it that go out by themselves: steered ones at its next step, queued ones when its turn ends), `held` (messages held for the person to pass on: from other agents, or kept from a turn that was stopped), `next` (the message `send_waiting` sends, or null: `{id, held, text}`, where `text` is its full words made safe to show; a very long one ends with a sentence saying how many characters are not shown), `last_words`, `asks` and, only for an agent started under an overall goal it shares with others, `feature` (`{id, goal}`: agents with the same `id` belong together, and `goal` is the goal in the person's words). An app that does not know `changing_now`, `waiting`, `held`, `next` or `feature` ignores them. Also `total`, `needs_you`, `working`, `projects` (`{folder, name, busy, can_copy}`; `can_copy` is optional: true when an agent can be given its own copy of that project now, false when the folder has no starting point saved yet, and left out while the computer does not know), `helpers` (`{id, name}`, where a null id is Sovra's own; only helpers an agent can be started with now), `helpers_to_set_up` (optional; `{id, name, state, label}` for each helper that is not ready, with `state` `needs_sign_in` or `not_installed` and `label` the words to show; never offer these as a choice) and `loading`, true while the computer still reads its sessions |
 | `folders` | `path` (optional; the person's own folder when left out) | The folders inside `path`, to choose where a project is or goes: `path`, `name`, `parent` (null at the top), `repository`, `folders` (`{path, name, repository}`, at most 500, by name, hidden ones left out), `more` when the list was cut, and `places` (`{path, name}`): the person's folder, where their projects are, other disks. Never files. A folder that cannot be opened is `invalid_request` with words for the person, or `storage_unavailable` when `path` was left out |
@@ -363,6 +406,12 @@ version can refresh the list and read the latest one. Clients present the frame
 at the matching preview notice in the Code transcript.
 
 The current inspect reply can include `chat_session` and `code_session`, the opaque ids of the current chat and Code project conversation. An older computer can omit it. Treat it as a record id. The computer decides which saved files it can return.
+
+Message cards carry the service, sender and recipient in `command` and the exact
+body in `reason`. For a `send:` card, `allow_once` means **Send** and `deny`
+means **Cancel**. The eight most recent expired drafts offer **Review again**
+with `allow_once` on a separate `renew:` card. This only prepares a fresh card.
+A successful Send decision starts sending. The desktop receipt reports the outcome.
 
 A paired phone shows those `approvals` on the chat and sends `approval` for the
 choice the person picks. It can answer a card that is already waiting, and only
@@ -639,6 +688,12 @@ message scrolls out of the desktop window. Saved message records carry the same 
 and card fields. Cards contain a title, status and bounded rows of visible
 labels. The phone treats them as read-only content. Computers running an
 older version omit the fields and the phone still displays the conversation.
+
+A long reply is drawn on the computer in parts, split at its code blocks, and
+only the first part is the message element. When that part has scrolled out of
+the desktop window, the first part still on screen is sent as the message
+element instead, with the whole reply as its text and the same `message_id`.
+The phone therefore keeps the full reply while the computer shows its end.
 
 ## Photos and voice in phone chat
 

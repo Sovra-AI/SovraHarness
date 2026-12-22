@@ -194,6 +194,11 @@ fn main() -> anyhow::Result<ExitCode> {
                     "Sovra is already running but does not answer. Nothing was started, so \
                      your work is safe. Try again in a moment."
                 )?;
+                // Process tests have no person to dismiss the native recovery dialog.
+                #[cfg(debug_assertions)]
+                if std::env::var_os("SOVRA_TEST_NO_DIALOG").is_some_and(|value| value == "1") {
+                    return Ok(ExitCode::from(3));
+                }
                 return Ok(if sovra_ui::run_silent(silent_actions(&running)) {
                     ExitCode::SUCCESS
                 } else {
@@ -421,6 +426,7 @@ fn main() -> anyhow::Result<ExitCode> {
             ))),
             schedule_search: None,
             notifications: Some(data_dir.as_path().join("notifications")),
+            projects: Some(data_dir.as_path().join("projects")),
             screen_packages: Some(data_dir.as_path().join("screen-packages")),
             updates: Some(sovra_runtime::UpdatesConfig {
                 updater: Arc::new(updater::VelopackUpdater::new(read_update_feed())),

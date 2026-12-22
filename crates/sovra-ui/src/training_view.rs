@@ -48,6 +48,8 @@ pub(crate) struct TrainingView {
     unknown_hardware: HardwareInfo,
     /// A command is on its way; cleared by the next snapshot. Stops double sends.
     pending: bool,
+    /// Keeps the talk transcript on its newest line.
+    talk_end: crate::follow_end::EndScroll,
     /// A problem found on this page before anything was sent. Kept here, not in
     /// the reducer's state, because every progress snapshot replaces that.
     local_error: Option<String>,
@@ -225,6 +227,7 @@ impl TrainingView {
             form,
             unknown_hardware,
             pending: false,
+            talk_end: crate::follow_end::EndScroll::default(),
             local_error: None,
             local_tune_error: None,
             stale: Stale::default(),

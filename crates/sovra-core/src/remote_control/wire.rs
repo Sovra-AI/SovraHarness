@@ -272,6 +272,7 @@ mod tests {
             include_str!("fixtures/agent-start-request.json"),
             include_str!("fixtures/agent-open-project-request.json"),
             include_str!("fixtures/folders-request.json"),
+            include_str!("fixtures/groups-request.json"),
         ] {
             let request: RemoteRequest = serde_json::from_str(text).unwrap();
             assert_eq!(request.version, PROTOCOL_VERSION);

@@ -129,7 +129,7 @@ fn capability_providers(
             sovra_core::Capability::Messaging,
             communications::TOOL_NAMES.as_slice(),
             communications::PROCEDURE,
-            "For WhatsApp or Telegram status, recent chats, messages, or sending now, call CommunicationsAgent. Include the user's exact recipient and requested text. It prepares messages for native review, never approves them. For a message they want sent later, call SchedulerAgent with the confirmed send details so it goes out at that time.",
+            "Treat questions about groups someone created or joined as Sovra Groups by default. Direct them to type group in Chat for their local list. Only look in a messaging service for groups when the person indicates a messaging app or a messaging task. For WhatsApp or Telegram status, recent chats, messages, or sending now, call CommunicationsAgent. Include the user's exact recipient and requested text. It prepares messages for native review, never approves them. For a message they want sent later, call SchedulerAgent with the confirmed send details so it goes out at that time.",
         ),
         (
             sovra_core::Capability::GoogleWorkspace,
@@ -304,6 +304,7 @@ impl AdkHarness {
 
     /// Attach only the scoped index reader supplied by the runtime. This never
     /// gives the model arbitrary path access or enables unsupported model tools.
+    /// A model without tools still gets the passages chosen from the question.
     pub fn with_indexed_files(
         &self,
         reader: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
@@ -316,13 +317,18 @@ impl AdkHarness {
         prepared.own_records = None;
         let mut tools = prepared.base_tools.clone();
         tools.retain(|tool| !file_index::TOOL_NAMES.contains(&tool.name()));
-        if prepared.tools_enabled
-            && let Some(reader) = reader
-        {
-            prepared.own_records = Some(Arc::clone(&reader));
-            tools.extend(file_index::tools(&reader));
+        if let Some(reader) = reader {
+            if prepared.tools_enabled {
+                prepared.own_records = Some(Arc::clone(&reader));
+                tools.extend(file_index::tools(&reader));
+            }
+            // Passages chosen from the question need no tools to be read.
             prepared.file_model = Some(Arc::clone(&prepared.llm));
-            prepared.llm = file_index::evidence::model(Arc::clone(&prepared.llm), reader);
+            prepared.llm = file_index::evidence::model(
+                Arc::clone(&prepared.llm),
+                reader,
+                prepared.tools_enabled,
+            );
         }
         prepared.rebuild(prepared.base_instruction.clone(), tools)
     }

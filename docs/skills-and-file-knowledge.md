@@ -6,6 +6,17 @@ Neither an imported skill nor a model's request grants access to new files or to
 
 ## Find and use a skill
 
+Choose **Help & examples** on a skill to see what it does in Chat. You can
+also type its name, such as `table`, or use `/help table` or `/table help`.
+Choose **Use example** to fill the message box. You can change the words
+before pressing Enter. A skill that opens just one page also offers a related
+next step. **Close** returns to the conversation and keeps an existing draft.
+**Replace draft** changes the words in the box. Undo restores them.
+
+Try `group` or “Can you see the group I created?” to see the [Groups](groups.md)
+on this computer. The guide stays out of conversation history and works
+without connecting an AI. If you want to search a WhatsApp group, say WhatsApp.
+
 1. Open **Skills** and search or browse the capability cards.
 2. Choose **Try in chat** to put most skills in your draft as a pill with the skill's
    title and icon. **Try the example** also fills a sample request when the card shows
@@ -208,7 +219,8 @@ For progress and classification, see [File understanding](file-ontology.md).
   more distinctive words that matches nothing is retried with any of them,
   ranked so passages with more of the words come first. Every timestamp in a
   file tool result also has a `<name>_utc` copy in plain UTC.
-- Matching passages are inserted just before the latest question. For Ollama,
+- Matching passages are inserted just before the latest question, for every AI. One that
+  cannot use tools gets the passages alone and is told it cannot search further. For Ollama,
   OpenAI-compatible servers and OpenRouter, Sovra then sends one leading system
   message and turns any later system entry into a user-role note. Some servers
   keep only the first system message or reject later ones.

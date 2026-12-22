@@ -13,6 +13,107 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.54.0] — 2026-12-21
+
+- **Groups use iroh-gossip 0.103.0.** Groups still send the same messages.
+
+- **Install the phone app from Connections or Skills.** Chat checks for the official release, shows the link to scan on your phone, and guides you to pairing. Installation on a real phone is marked untested.
+
+- **Connected helpers use rmcp 3.13.0.** Programs and built-in helpers that talk to Sovra still connect, list what they can do, and answer the same way.
+
+- **Small library updates.** Compression, dates, the async runtime, and the WebAssembly checker move to their latest compatible fixes. Sovra works the same way.
+
+- **Code colours stay the same with two-face 0.5.3.** Saved work still colours code the same way after the two-face 0.5.3 update.
+
+- **Tests that write WebAssembly by hand use wat 1.264.0.** Only that test helper changed. Sovra works the same way.
+
+## [0.53.2] — 2026-12-21
+
+## [0.53.1] — 2026-12-21
+
+- **Short windows keep the newest Code message in view.** Opening More shares the space above the message box with the conversation.
+
+- **The Code conversation stays on its newest line.** It follows a reply while it is written,
+  steps as they arrive and less room above it, and opens each project at its end. Scrolling
+  up leaves you where you are reading; going back to the end follows again.
+- **Output boxes show their newest lines.** A command's output and the training talk
+  transcript now stay on the last lines instead of the first.
+- **The Code terminal shows its prompt.** In a short window the last rows, where you type,
+  were cut off below the panel. The panel now stays on them.
+- **Scrolling inside a box no longer moves the chat.** Turning the wheel in a thinking box, an
+  expanded terminal card or a command's output moves that box, so the conversation around it
+  keeps following.
+- **A long reply no longer disappears from the phone.** A reply with code blocks vanished from
+  a paired phone once its beginning scrolled off the top of the computer's window, which is
+  where the computer is while it follows the newest line. The phone now keeps the whole reply.
+
+## [0.53.0] — 2026-12-21
+
+- **Read the full Deep Research report in chat**, including on a paired phone. Earlier drafts stay with their turn. A chat with previous attachments can start a new web report.
+- **Review WhatsApp and Telegram drafts on the computer or a paired phone.** Choose **Review again** after a review expires, then check the details before pressing **Send**.
+
+## [0.52.0] — 2026-12-21
+
+- **A file dropped straight after typing is taken.** Dragging a file in from another
+  program right after pressing a key was ignored until the mouse moved. It now works
+  in a project, in a chat and on the message box.
+
+- **Every AI can answer from your files, including small ones on your own computer.**
+  An AI that cannot use tools was given nothing from your connected folders or from a
+  project's files and notes, so it answered as if they were not there. It now gets the
+  passages that match your question, the same way other AIs do.
+
+- Code tests now use their own Git ignore settings so personal rules for Python files cannot hide test fixtures.
+
+- Desktop tests check the command-line response from a busy copy without leaving a recovery window open on macOS.
+
+- **Projects can be used with the keyboard alone.** After creating or opening a project,
+  closing a panel or removing something, Tab and Escape keep working: focus moves to
+  the page when the control that was pressed is gone.
+- **Add and Share say whether they are open.** A screen reader now hears whether the
+  panel under each button is showing, as it already did for More.
+- **Screen readers hear page titles and help text.** Every page now announces its title
+  and its one-line description, and Projects announces its hints and explanations.
+- **Screen readers hear where the keyboard landed.** After opening a project or closing a
+  panel, a screen reader says "The project" and its name, or "Projects" on the list.
+- **Screen readers hear messages in Projects.** A warning or confirmation is read out when it
+  appears, without moving the cursor. Other pages are on the roadmap.
+- **Typing carries on from the end.** Rename, Instructions and a suggested project name put the
+  cursor after the words already there, not in front of them.
+
+- **Projects keep the chats, files and notes for one thing together.** Open
+  **Projects**, type a name and start a chat. Add files, folders, notes or a chat you
+  already had, or drag them onto the page. Every chat in the project can use them, and a
+  switch above the message box turns each one on or off. What is said in a project is
+  not used in your other chats. Deleting a project puts its chats away with it, and
+  **Recently deleted** brings everything back. Type `/projects` in a chat to open the page.
+  See [Projects](docs/projects.md).
+- **Share a project with your group.** Press **Share** in a project, tick the saved work
+  and chats they may read, look at the exact text, then send it. Anything switched off stays with you. Others press **Add to my
+  projects**, and **Get it** when you share a newer version. Files stay on your computer;
+  only their names are sent.
+- **Adding a folder while another is being read no longer fails.** Sovra could report
+  "database is locked" and leave the folder unread. It now waits for its turn.
+- **Search skills by the words on their cards.** Typing part of a skill's title on the
+  **Skills** page now finds it.
+
+- **Desktop builds pass the unused-field check on macOS.** The Code page uses named stop modes so the Linux process controls also compile cleanly on other systems.
+
+## [0.51.1] — 2026-12-21
+
+- **Hold Ctrl and roll the mouse wheel** up to make Sovra larger or down
+  to make it smaller. Sovra remembers the size. To zoom just the memory
+  graph, use Alt and the wheel or its + and − buttons.
+
+## [0.51.0] — 2026-12-21
+
+- **Explore skills in Chat.** Type `group` to see your Sovra groups and what
+  you can do with them, or choose **Help & examples** on any skill. Pick an
+  example to edit before sending. Paired phones can show the same guide.
+- **Find everyday tasks faster in Groups.** Open instructions when you need
+  them and try a note or question from an example. Each group keeps its own
+  unfinished note, recipient, question and invitation while you switch.
+
 ## [0.50.2] — 2026-12-21
 
 - **Chat retries when the connection drops.** If the AI service disconnects before
@@ -5543,7 +5644,14 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.2...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.54.0...HEAD
+[0.54.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.2...v0.54.0
+[0.53.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.1...v0.53.2
+[0.53.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.0...v0.53.1
+[0.53.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.52.0...v0.53.0
+[0.52.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.51.1...v0.52.0
+[0.51.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.51.0...v0.51.1
+[0.51.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.2...v0.51.0
 [0.50.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.1...v0.50.2
 [0.50.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.50.0...v0.50.1
 [0.50.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.49.0...v0.50.0

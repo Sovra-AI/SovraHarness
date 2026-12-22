@@ -162,6 +162,33 @@ impl GitHubAdapter {
 
 #[async_trait::async_trait]
 impl GitHubConnector for GitHubAdapter {
+    async fn phone_release(
+        &self,
+        platform: sovra_core::phone_install::PhonePlatform,
+    ) -> Result<
+        Option<sovra_core::phone_install::PhoneDownload>,
+        sovra_core::phone_install::PhoneLookupError,
+    > {
+        use sovra_core::phone_install::{PhoneLookupError, select_download};
+
+        let url = format!(
+            "{}/repos/{}/releases/latest",
+            self.endpoints.api,
+            platform.repository()
+        );
+        let request = self
+            .http
+            .get(url)
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        match http::read_json(request).await {
+            Ok(release) => select_download(platform, &release),
+            Err(http::CallError::NotFound) => Ok(None),
+            Err(http::CallError::Busy) => Err(PhoneLookupError::Busy),
+            Err(_) => Err(PhoneLookupError::Unavailable),
+        }
+    }
+
     fn device_sign_in(&self) -> bool {
         self.client_id.is_some()
     }

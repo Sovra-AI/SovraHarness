@@ -256,6 +256,8 @@ pub enum ChromeKey {
     LoginNamePlaceholder,
     NavPlugins,
     NavPluginsTooltip,
+    NavProjects,
+    NavProjectsTooltip,
     LoginContinueGuest,
     LoginGuestHint,
 }
@@ -286,7 +288,7 @@ impl ChromeKey {
         CHROME_PLACES[self as usize] as usize
     }
 
-    pub const ALL: [Self; 101] = [
+    pub const ALL: [Self; 103] = [
         Self::LoginWelcomeTitle,
         Self::LoginWelcomeSubtitle,
         Self::LoginCreateTitle,
@@ -379,6 +381,8 @@ impl ChromeKey {
         Self::LoginName,
         Self::LoginNamePlaceholder,
         Self::ChatWelcomeHelpHint,
+        Self::NavProjects,
+        Self::NavProjectsTooltip,
         Self::NavTraining,
         Self::NavTrainingTooltip,
         Self::NavCode,
@@ -1145,6 +1149,8 @@ fn arabic(key: ChromeKey) -> &'static str {
         ChromeKey::LoginPasswordPlaceholder => "أدخل كلمة المرور",
         ChromeKey::NavCode => "البرمجة",
         ChromeKey::NavCodeTooltip => "العمل على ملفات مشروع على هذا الكمبيوتر",
+        ChromeKey::NavProjects => "المشاريع",
+        ChromeKey::NavProjectsTooltip => "اجمع محادثات وملفات موضوع واحد في مكان واحد",
         ChromeKey::NavTraining => "التدريب",
         ChromeKey::NavTrainingTooltip => "علّم نموذج ذكاء اصطناعي خاصاً بك، مع مجموعتك",
         ChromeKey::NavPlugins => "الإضافات",
@@ -1265,6 +1271,8 @@ fn english(key: ChromeKey) -> &'static str {
         ChromeKey::LoginPasswordPlaceholder => "Enter your password",
         ChromeKey::NavCode => "Code",
         ChromeKey::NavCodeTooltip => "Work on a project on this computer",
+        ChromeKey::NavProjects => "Projects",
+        ChromeKey::NavProjectsTooltip => "Keep the chats and files for one thing together",
         ChromeKey::NavTraining => "Training",
         ChromeKey::NavTrainingTooltip => "Teach your own AI model, with your group",
         ChromeKey::NavPlugins => "Plugins",

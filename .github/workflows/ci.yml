@@ -173,7 +173,7 @@ jobs:
           # PR caches are scoped to that PR's merge ref, so untrusted branches
           # cannot populate the default-branch cache. Reuse them on later pushes.
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny@0.20.2,cargo-shear@1.14.0
       - run: cargo fmt --all --check
@@ -224,10 +224,10 @@ jobs:
           # PR caches are scoped to that PR's merge ref, so untrusted branches
           # cannot populate the default-branch cache. Reuse them on later pushes.
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest@0.9.149
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         if: inputs.full_gate == true
         with:
           tool: cargo-deny@0.20.2,cargo-shear@1.14.0
@@ -268,7 +268,7 @@ jobs:
           # PR caches are scoped to that PR's merge ref, so untrusted branches
           # cannot populate the default-branch cache. Reuse them on later pushes.
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest@0.9.149
       # The profile runs two tests: one in sovra-mesh's unit tests (`--lib`) and one
@@ -316,7 +316,7 @@ jobs:
         run: |
           docker run --rm --volume "$PWD:/repo:ro" --workdir /repo \
             rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: zizmor@1.32.0
       - name: zizmor

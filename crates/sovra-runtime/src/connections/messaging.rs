@@ -102,6 +102,39 @@ struct Caller {
 }
 
 impl ConnectionsRuntime {
+    pub(crate) async fn phone_reviews(&self, chat: String) -> Vec<Value> {
+        let (reply, answer) = oneshot::channel();
+        if self
+            .inbox
+            .try_send(Input::PhoneReviews { chat, reply })
+            .is_err()
+        {
+            return Vec::new();
+        }
+        tokio::time::timeout(Duration::from_secs(2), answer)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default()
+    }
+
+    pub(crate) async fn phone_decision(&self, chat: String, id: String, choice: String) -> bool {
+        let (reply, answer) = oneshot::channel();
+        if self
+            .inbox
+            .try_send(Input::PhoneDecision {
+                chat,
+                id,
+                choice,
+                reply,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        answer.await.unwrap_or(false)
+    }
+
     pub(crate) fn messaging(&self, session_id: &str) -> Option<Arc<dyn MessagingAccess>> {
         if !self.messaging_available || channel_of_session(session_id).is_some() {
             return None;
@@ -226,7 +259,7 @@ impl Actor {
             MessagingRequest::Status => Ok(json!({
                 "whatsapp": {"connected": self.state.whatsapp.is_linked(), "online": self.state.whatsapp.is_connected()},
                 "telegram": {"connected": self.state.telegram.is_linked(), "online": self.state.telegram.is_connected()},
-                "guidance":"Connect or reconnect in Settings. Sending needs review in this desktop chat. Recent messages are a limited local snapshot, not the whole phone history.",
+                "guidance":"Connect or reconnect in Settings. Review drafts in this chat on the computer or a paired phone. Recent messages are a limited local snapshot, not the whole phone history.",
             })),
             MessagingRequest::RecentChats { channel } => {
                 self.connected(channel)?;
@@ -332,6 +365,26 @@ impl Actor {
         let (session, own) = self.connected(channel)?;
         let (recipient, recipient_label) =
             resolve_recipient(&self.state, channel, recipient, &own)?;
+        self.prepare_resolved(
+            session_id,
+            turn,
+            channel,
+            (recipient, recipient_label),
+            text,
+            (session, own),
+        )
+        .await
+    }
+
+    async fn prepare_resolved(
+        &mut self,
+        session_id: &str,
+        turn: u64,
+        channel: ChannelKind,
+        (recipient, recipient_label): (String, String),
+        text: String,
+        (session, own): (Arc<dyn ChannelSession>, String),
+    ) -> Result<Value, ChannelError> {
         let now = crate::now();
         self.expire_reviews(now).await;
         // A waiting review stays one review. A cancelled, accepted, or expired
@@ -475,7 +528,110 @@ impl Actor {
         self.save().await;
     }
 
-    pub(super) async fn review_message(&mut self, id: &str, session_id: &str, send: bool) {
+    pub(super) fn phone_reviews(&self, chat: &str) -> Vec<Value> {
+        use sovra_core::terminal::{CHOICE_ALLOW_ONCE, CHOICE_DENY};
+        let now = crate::now();
+        let mut cards = Vec::new();
+        let mut expired = 0;
+        for m in self
+            .state
+            .outbound_messages
+            .iter()
+            .rev()
+            .filter(|m| m.session_id == chat)
+        {
+            let (id, choices) = match m.delivery {
+                MessageDelivery::Review if m.may_review(chat, now) => (
+                    format!("send:{}", m.id),
+                    json!([{"id":CHOICE_ALLOW_ONCE,"label":"Send"},{"id":CHOICE_DENY,"label":"Cancel"}]),
+                ),
+                MessageDelivery::Expired | MessageDelivery::Review if expired < 8 => {
+                    expired += 1;
+                    (
+                        format!("renew:{}", m.id),
+                        json!([{"id":CHOICE_ALLOW_ONCE,"label":"Review again"}]),
+                    )
+                }
+                _ => continue,
+            };
+            cards.push(json!({
+                "id":id,
+                "command":format!("{} message\nFrom: {}\nTo: {} ({})",m.channel.label(),m.sender,m.recipient_label,m.recipient_display()),
+                "reason":m.text, "choices":choices,
+            }));
+        }
+        cards.reverse();
+        cards
+    }
+
+    pub(super) async fn phone_decision(&mut self, chat: &str, id: &str, choice: &str) -> bool {
+        use sovra_core::terminal::{CHOICE_ALLOW_ONCE, CHOICE_DENY};
+        match (id.split_once(':'), choice) {
+            (Some(("renew", id)), CHOICE_ALLOW_ONCE) => self.renew_review(id, chat).await,
+            (Some(("send", id)), CHOICE_ALLOW_ONCE | CHOICE_DENY) => {
+                self.review_message(id, chat, choice == CHOICE_ALLOW_ONCE)
+                    .await
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn next_review_expiry(&self) -> Option<Duration> {
+        self.state
+            .outbound_messages
+            .iter()
+            .filter(|m| m.delivery == MessageDelivery::Review)
+            .map(|m| m.expires_at.0)
+            .min()
+            .map(|end| {
+                Duration::from_millis(
+                    u64::try_from(end.saturating_sub(crate::now().0)).unwrap_or_default(),
+                )
+            })
+    }
+
+    pub(super) async fn renew_review(&mut self, id: &str, chat: &str) -> bool {
+        self.expire_reviews(crate::now()).await;
+        let Some(mut draft) = self
+            .state
+            .outbound_messages
+            .iter()
+            .find(|m| m.id == id && m.session_id == chat && m.delivery == MessageDelivery::Expired)
+            .cloned()
+        else {
+            return false;
+        };
+        let (session, own) = match self.connected(draft.channel) {
+            Ok(pair) => pair,
+            Err(error) => {
+                self.emit(ConnectionEvent::Notice(error.to_string())).await;
+                return false;
+            }
+        };
+        // Keep the exact address, even if the contact has since been renamed.
+        // A new id makes every old Send command permanently invalid.
+        if let Err(error) = self
+            .prepare_resolved(
+                chat,
+                0,
+                draft.channel,
+                (draft.recipient.clone(), draft.recipient_label.clone()),
+                draft.text.clone(),
+                (session, own),
+            )
+            .await
+        {
+            self.emit(ConnectionEvent::Notice(error.to_string())).await;
+            return false;
+        }
+        if self.state.outbound_messages.iter().any(|m| m.id == id) {
+            draft.delivery = MessageDelivery::Cancelled;
+            self.publish_message(draft).await;
+        }
+        true
+    }
+
+    pub(super) async fn review_message(&mut self, id: &str, session_id: &str, send: bool) -> bool {
         let now = crate::now();
         self.expire_reviews(now).await;
         let Some(mut message) = self
@@ -485,17 +641,17 @@ impl Actor {
             .find(|m| m.id == id && m.may_review(session_id, now))
             .cloned()
         else {
-            return;
+            return false;
         };
         if !send {
             message.delivery = MessageDelivery::Cancelled;
             self.publish_message(message).await;
-            return;
+            return true;
         }
         let Ok((session, _)) = self.connected(message.channel) else {
             message.delivery = MessageDelivery::Expired;
             self.publish_message(message).await;
-            return;
+            return false;
         };
         if !self
             .messaging
@@ -505,7 +661,7 @@ impl Actor {
         {
             message.delivery = MessageDelivery::Expired;
             self.publish_message(message).await;
-            return;
+            return false;
         }
         // Consume the review before starting IO. Duplicate clicks and stale commands
         // cannot enter the transport a second time, including after a timeout.
@@ -513,9 +669,10 @@ impl Actor {
         if !self.publish_message(message.clone()).await {
             message.delivery = MessageDelivery::NotSent;
             self.publish_message(message).await;
-            return;
+            return false;
         }
         self.spawn_send(message.id, message.recipient, message.text, session, None);
+        true
     }
 
     pub(super) async fn send_scheduled(
@@ -773,7 +930,7 @@ impl Actor {
         persisted
     }
 
-    async fn expire_reviews(&mut self, now: sovra_core::Timestamp) {
+    pub(super) async fn expire_reviews(&mut self, now: sovra_core::Timestamp) {
         let expired: Vec<_> = self
             .state
             .outbound_messages
@@ -1429,6 +1586,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn phone_cards_bind_the_chat_action_and_exact_draft() {
+        use sovra_core::terminal::{CHOICE_ALLOW_ONCE, CHOICE_ALWAYS_ALLOW, CHOICE_DENY};
+        let mut actor = actor(Arc::new(Session::default()));
+        actor
+            .messaging_request("chat", 1, prepare(ChannelKind::WhatsApp))
+            .await
+            .unwrap();
+        assert_eq!(actor.phone_reviews("wrong"), Vec::<Value>::new());
+        let card = &actor.phone_reviews("chat")[0];
+        assert_eq!(card["reason"], "Fixture message");
+        assert_eq!(card["choices"][0]["label"], "Send");
+        let id = card["id"].as_str().unwrap();
+        assert!(!actor.phone_decision("wrong", id, CHOICE_ALLOW_ONCE).await);
+        assert!(!actor.phone_decision("chat", id, CHOICE_ALWAYS_ALLOW).await);
+        actor.state.outbound_messages[0].expires_at = Timestamp(0);
+        assert!(!actor.phone_decision("chat", id, CHOICE_ALLOW_ONCE).await);
+        let expired = &actor.phone_reviews("chat")[0];
+        assert_eq!(expired["choices"][0]["label"], "Review again");
+        let renew = expired["id"].as_str().unwrap();
+        assert!(actor.phone_decision("chat", renew, CHOICE_ALLOW_ONCE).await);
+        assert!(!actor.phone_decision("chat", renew, CHOICE_ALLOW_ONCE).await);
+        let next = &actor.phone_reviews("chat")[0];
+        assert!(
+            actor
+                .phone_decision("chat", next["id"].as_str().unwrap(), CHOICE_DENY)
+                .await
+        );
+        assert_eq!(actor.phone_reviews("chat"), Vec::<Value>::new());
+        assert!(actor.messaging.sends.is_empty());
+    }
+
+    #[tokio::test]
+    async fn expired_review_requires_a_new_explicit_single_use_decision() {
+        let session = Arc::new(Session::default());
+        let mut actor = actor(session.clone());
+        let channel = ChannelKind::WhatsApp;
+        actor
+            .messaging_request("desktop", 1, prepare(channel))
+            .await
+            .unwrap();
+        let old = actor.state.outbound_messages[0].id.clone();
+        actor.state.outbound_messages[0].expires_at = Timestamp(0);
+        assert!(!actor.review_message(&old, "desktop", true).await);
+        assert!(!actor.renew_review(&old, "other").await);
+        assert!(actor.renew_review(&old, "desktop").await);
+        assert!(!actor.renew_review(&old, "desktop").await);
+        let fresh = actor.state.outbound_messages.last().unwrap().clone();
+        assert_ne!(fresh.id, old);
+        assert_eq!(fresh.text, "Fixture message");
+        assert_eq!(fresh.delivery, MessageDelivery::Review);
+        assert!(!actor.review_message(&old, "desktop", true).await);
+        assert!(actor.messaging.sends.is_empty());
+        assert!(actor.review_message(&fresh.id, "desktop", true).await);
+        assert!(!actor.review_message(&fresh.id, "desktop", true).await);
+        let (_, sent) = actor.messaging.sends.join_next().await.unwrap().unwrap();
+        sent.unwrap();
+        assert_eq!(session.sent.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn messaging_reviews_deduplicate_revalidate_links_and_report_uncertain_sends() {
         for channel in [ChannelKind::WhatsApp, ChannelKind::Telegram] {
             let session = Arc::new(Session {
@@ -1525,7 +1742,9 @@ mod tests {
                 MessageDelivery::Review
             );
             match finish {
-                Finish::Cancel => actor.review_message(&first, "desktop", false).await,
+                Finish::Cancel => {
+                    actor.review_message(&first, "desktop", false).await;
+                }
                 Finish::Accept => {
                     actor.review_message(&first, "desktop", true).await;
                     let (sent_id, result) =

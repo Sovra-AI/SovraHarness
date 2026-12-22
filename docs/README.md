@@ -19,6 +19,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Task | Guide |
 | --- | --- |
 | Discover capabilities and create reusable instructions | [Skills and folder knowledge](skills-and-file-knowledge.md) |
+| Keep the chats and files for one thing together | [Projects](projects.md) |
 | Read documents, images, or recordings | [Files in chat](files.md) |
 | Review and correct saved knowledge | [Knowledge](knowledge.md) |
 | Find patterns in what you have already done | [What has happened](knowledge.md#what-has-happened) |
@@ -33,7 +34,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Use Gmail drafts, Calendar, Drive, Contacts, or Tasks | [Google](google.md) |
 | Connect Outlook, OneDrive and other Microsoft services | [Microsoft 365](microsoft-365.md) |
 | Dictate a draft or listen to a message | [Voice](voice.md) |
-| Pair a phone and control this computer | [Phone access](remote-control.md#enable-and-stop-access) |
+| Install Sovra on a phone and pair it with this computer | [Phone access](remote-control.md#install-the-phone-app) |
 | Let a helper change code in a project folder | [Code tab](code-tab.md) |
 | Run many coding agents at once and keep track of them | [Many coding agents at once](coding-agents.md) |
 | Report a crash or bug | [Bug reports](bug-reports.md) |

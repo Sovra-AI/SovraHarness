@@ -28,7 +28,7 @@ use sovra_core::file_index::{
     ScanObserver,
 };
 
-use super::{db_error, digest, io_error, now, save_root};
+use super::{db_error, digest, io_error, now, save_root, writing};
 
 mod activity;
 mod read;
@@ -153,7 +153,7 @@ fn run_observed(
     // Failed files retain observed metadata but revoke readable text. A traversal
     // error returns before this point, preserving the unvisited subtree.
     let _work = observer.working(0, ScanPhase::CheckingRemoved, None);
-    let tx = scan.db.transaction().map_err(|e| db_error(&e))?;
+    let tx = writing(scan.db)?;
     let missing = {
         let mut statement = tx
             .prepare(
@@ -535,7 +535,7 @@ impl Scan<'_> {
         };
         // Counters, issues and notices describe saved rows: if the batch rolls back, so do they.
         let (progress, issues, pending) = (root.progress.clone(), root.issues.len(), notices.len());
-        let saved = db.transaction().map_err(|e| db_error(&e)).and_then(|tx| {
+        let saved = writing(db).and_then(|tx| {
             for outcome in batch.drain(..) {
                 let path = match &outcome {
                     Outcome::Notice { path, .. } | Outcome::Metadata { path, .. } => path,
@@ -591,7 +591,7 @@ impl Scan<'_> {
             self.root.progress.failed += 1;
             self.notice(NoticeKind::Failed, &path, &error.to_string())?;
             let writer = Writer::of(self);
-            let tx = self.db.transaction().map_err(|e| db_error(&e))?;
+            let tx = writing(self.db)?;
             writer.metadata_only(
                 &tx,
                 &path,
@@ -627,7 +627,7 @@ impl Scan<'_> {
                 source_limit / (1024 * 1024)
             );
             let writer = Writer::of(self);
-            let tx = self.db.transaction().map_err(|e| db_error(&e))?;
+            let tx = writing(self.db)?;
             writer.metadata_only(&tx, path, before, ExtractionState::MetadataOnly, &note)?;
             tx.commit().map_err(|e| db_error(&e))?;
             self.root.progress.skipped += 1;
@@ -675,7 +675,7 @@ impl Scan<'_> {
         let Self {
             db, root, notices, ..
         } = self;
-        let tx = db.transaction().map_err(|e| db_error(&e))?;
+        let tx = writing(db)?;
         let media_type = writer.read(&tx, root, notices, read)?;
         tx.commit().map_err(|e| db_error(&e))?;
         Ok(media_type)

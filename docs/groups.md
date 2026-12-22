@@ -1,14 +1,18 @@
 # Groups of people and computers
 
-The **Groups** tab connects the computers in a family or a small team and
-lets each person explicitly share details, memories, documents, helpers,
-skills and schedules that the helpers on those computers can use — with the
-whole group or just one person — ask each other's memories, and let a computer
-with no AI use a free one's. A **group** is those people and their computers. A
-[team](teams-and-artifacts.md) is the AI helpers inside one chat. A WhatsApp
-group, described in [messaging](communications.md), is a chat id (`…@g.us`)
-and a subject; it is never turned into a saved person and it is never answered
-automatically.
+A **Sovra group** links people and their computers. Use it to share a shopping
+list with family, keep a team up to date or ask a question about something
+someone saved. Choose who gets each note. You can also share documents,
+helpers, skills and schedules, or borrow another computer's AI.
+
+Type `group` in Chat and press Enter to see your Sovra groups and what you can
+do with them. **Open Groups** takes you to the page. Choose an example to fill
+in a shortcut, such as `/groups people`. You can edit it before you press
+Enter. Opening a page never sends a note or invitation.
+
+If you mean a [WhatsApp group](communications.md), name WhatsApp in your
+request. Sovra keeps messaging chats separate from Groups. A
+[team](teams-and-artifacts.md) is a set of AI helpers inside one chat.
 
 ## Start or join
 
@@ -31,8 +35,12 @@ automatically.
    of them answers. **Stop trying** ends it.
    Same-room pairing asks both people to compare the four pictures and the
    numbers, then press **Yes, they match** on both screens.
-4. Use the **Getting started** list to invite someone, share a note, and make a
-   second admin if appropriate.
+4. Your group's name, your role and the number of people and computers appear
+   at the top. A new group opens on **Invite someone**. Once other people join,
+   **Shared notes** is the usual starting point. **Groups help** explains the choices and shows **Getting started** while there are still steps to take.
+
+Choose **Show steps** next to the task name for instructions. **More…** reveals
+**Shared helpers**, **Borrow an AI**, **Smaller circles** and **History**.
 
 An admin can create an invitation link under **Invite someone**, after typing
 the person's name and choosing what they can do (**Member** unless changed; see
@@ -87,6 +95,13 @@ If two admin computers both cannot reach the inviter, each can admit the same
 link until it hears that the other has already spent it. There is no fixed
 wait for that notice. Cancel a link that went to the wrong person.
 
+## Share a project
+
+Open a [project](projects.md#share-it-with-a-group) and press **Share**. It sends the
+project's instructions and notes, and the saved work and chats you tick, as one shared
+document. Files are named but not sent. Others press **Add to my projects** on their own
+**Projects** page.
+
 ## Who can do what
 
 | Role | Can do |
@@ -124,7 +139,7 @@ the page shows how this computer is connected:
 | **No internet right now** | The relay cannot be reached. Sovra keeps trying. Shares are saved and sent later. |
 | **Same network only** | Sovra was started with `SOVRA_GROUP_REACH=local`. |
 
-**Relay settings…** under the same card says which relay this computer uses
+**Connection details → Relay settings…** shows which relay this computer uses
 and has **Use my own relay**: paste the address of a relay you run
 (`packaging/relay`), such as `https://relay.example.com`, and press **Use this
 relay**. The card reads **Using Sovra's standard relays (run by n0). Nothing
@@ -140,8 +155,9 @@ address names the relay its computer uses. A computer started with
 only**, and **Relay settings…** hides the address form and says **This
 computer was started in same-network mode, so it doesn't use a relay at all.**
 
-The same card says how many of the other computers are online, when this
-computer last caught up, and has **Check now**. Under **People** a computer
+The status shows how many other computers are online. Press **Check now** to
+look for updates, or open **Connection details** to see when this computer
+last caught up. Under **People** a computer
 heard from in the last minute shows **Online now · direct connection** or
 **Online now · connected through a relay (still private, a little slower)**.
 One not heard from in that minute shows when it was last seen, then **it will
@@ -167,14 +183,15 @@ promise.
 
 ## Several groups
 
-**Your group:** or **Your groups:** at the top of the page lists every group
-this computer is in. Press one to look at it. Each button starts with 🏠 and
-then the group's name, how many people, and how many new items, for example
-**🏠 Family · 4 people · 2 new**. **＋ Start or join another group** shows the
-choice again without leaving any group; pressing a group there goes back. The
-groups that are not on screen keep catching up and receiving in the
-background until the group is opened. Sovra opens on the group that was
-looked at last.
+With several groups, press **Switch group** under the current group's name.
+The list shows each group's name, size and any new items, such as **Family ·
+4 people · 2 new**. Pick a name to open it. **Start or join** shows the setup
+choices without leaving any group. You can pick a group there to go back.
+
+While Sovra is running, each group keeps its own note draft and audience,
+question and invitation details when you switch. Check the group name and
+recipient before sharing. Other groups keep receiving updates in the background.
+Sovra opens on the last group you viewed.
 
 Leaving a group leaves only that one. A link to a group this computer is
 already in is refused here, before it is used: **This computer is already in
@@ -195,9 +212,10 @@ every group.
   A longer one becomes a shared document titled with its first line, cut to
   59 characters plus an ellipsis when that line is longer than 60.
 
-- In **Shared notes**, write a detail, choose **Everyone**, a person, or a smaller
-  circle, then press **Share**. Wait for confirmation before assuming it is saved.
-  The draft stays available on failure; **Write another note** clears a confirmed draft.
+- In **Shared notes**, type a note or choose **Meeting** or **Shopping list**
+  to fill the empty box. Edit the words, choose **Everyone**, a person or a
+  smaller circle, then press **Share**. Wait for confirmation. If sharing
+  fails, your draft stays available. **Write another note** clears a confirmed draft.
 - **✏️ Correct** under a note opens its words in place. **Save correction**
   shares the right words as a correction (`GroupCommand::Correct`): everyone sees
   the new note and helpers stop using the old one, which stays in history. On a
@@ -227,7 +245,9 @@ Private chat history and files are not automatically copied to Shared notes.
 
 ## Ask the group or borrow an AI
 
-**Ask my group** sends a question to participating computers. **Answer questions
+Open **Ask the group**. Type a question or choose **Meeting time** or
+**Contact** to fill the empty box. Edit the question before you press
+**Ask my group** to send it to participating computers. **Answer questions
 from my group** lets this computer answer from its memory; **Ask the group while
 I chat** permits asking during chat. Both switches start off. Questions answered
 by this computer are visible in the group history/requests views.
@@ -255,8 +275,7 @@ reported and is not started again.
 eight people gets a **Find a person** box, and the list shows twenty people at
 a time (**Show N more**). **Shared notes** gets a **Search the notes** box above
 eight notes and shows twenty at a time the same way.
-The numbered steps on each page show while a group is getting started and
-fold behind **How do I use this page?** afterwards. Admins choose each
+Admins choose each
 person's role under their name (see [Who can do what](#who-can-do-what)) or
 remove people/computers after confirmation. The last admin cannot
 leave other people without an admin: appoint another first. If you are alone,

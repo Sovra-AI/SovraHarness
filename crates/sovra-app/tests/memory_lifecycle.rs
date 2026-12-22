@@ -30,6 +30,8 @@ mod live;
 mod knowledge;
 #[path = "memory_lifecycle/performance.rs"]
 mod performance;
+#[path = "memory_lifecycle/projects.rs"]
+mod projects;
 #[path = "memory_lifecycle/sources.rs"]
 mod sources;
 
@@ -65,7 +67,9 @@ impl Fixture {
     fn new() -> Self {
         let server = Server::new(|request| {
             if request.path == "/v1/models" {
-                return Reply::json(&json!({"data":[{"id":"memory-fixture"}]}));
+                return Reply::json(
+                    &json!({"data":[{"id":"memory-fixture","supported_parameters":["tools"]}]}),
+                );
             }
             let output = if is_extraction(request) {
                 let data = request.body["messages"]
@@ -164,26 +168,28 @@ impl Fixture {
         index: Option<Arc<dyn sovra_core::file_index::FileIndex>>,
     ) -> Driver {
         let config = StoreConfig::on_disk(self.root.join("memory"));
-        let client = sovra_runtime::start_with_file_index(
+        let client = sovra_runtime::start_with_services(
             "memory-composition-test",
             AgentConfig::default(),
-            Some(Box::new(move || {
-                Box::pin(async move {
-                    SurrealStore::open(config)
-                        .await
-                        .map_err(|error| panic!("fixture database must open: {error}"))
-                        .map(|store| Arc::new(store) as Arc<dyn MemoryStore>)
-                })
-            })),
-            Some(ModelsConfig {
-                laya: None,
-                readiness: None,
-                repository: self.repository.clone(),
-                providers: vec![Arc::new(CompatibleProvider)],
-            }),
-            None,
-            None,
-            index,
+            sovra_runtime::RuntimeServices {
+                memory: Some(Box::new(move || {
+                    Box::pin(async move {
+                        SurrealStore::open(config)
+                            .await
+                            .map_err(|error| panic!("fixture database must open: {error}"))
+                            .map(|store| Arc::new(store) as Arc<dyn MemoryStore>)
+                    })
+                })),
+                models: Some(ModelsConfig {
+                    laya: None,
+                    readiness: None,
+                    repository: self.repository.clone(),
+                    providers: vec![Arc::new(CompatibleProvider)],
+                }),
+                index,
+                projects: Some(self.root.join("projects")),
+                ..Default::default()
+            },
         )
         .unwrap();
         let mut driver = Driver::new(client);

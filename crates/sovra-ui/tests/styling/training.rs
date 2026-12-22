@@ -1567,6 +1567,29 @@ mod real_models {
                     }
                 );
 
+                // A long talk stays on its end without scrolling: with the comparison on,
+                // that is the original model's answer under the newest turn.
+                if let Some(talk) = state.tune.talk.as_mut() {
+                    for n in 0..12 {
+                        talk.push(ChatTurn {
+                            speaker: Speaker::Model,
+                            text: format!("Turn {n}. ") + &"More words to fill the box. ".repeat(6),
+                        });
+                    }
+                }
+                publish(&events, &state, cx);
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    window.render_frame(cx);
+                    let talk = window.find("tune-talk-transcript").bounds();
+                    let last = window.find("tune-talk-original").bounds();
+                    assert!(
+                        last.bottom() <= talk.bottom() + px(1.) && last.bottom() > talk.top(),
+                        "the end of the talk is out of the box: {last:?} in {talk:?}"
+                    );
+                })
+                .expect("window open");
+
                 // Removing a download asks twice.
                 publish(&events, &state, cx);
                 cx.update_window(window.into(), |_, window, cx| {

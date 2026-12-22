@@ -3,6 +3,7 @@
 //! executing agent.
 
 mod builtin;
+mod help;
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +37,8 @@ pub enum SkillAction {
     /// `/install-plugin <GitHub address or folder>` adds a plugin of your own.
     InstallPlugin,
     NewChat,
+    /// Opens Projects; words after `/projects` become the new one's name.
+    Projects,
     Models,
     Training,
     Code,
@@ -99,6 +102,7 @@ pub enum SkillAction {
     RemoteControl,
     /// What closing Sovra does, what is running, and the way to stop it all.
     Closing,
+    InstallPhone(crate::phone_install::PhonePlatform),
     /// Opens the bell's list of notifications.
     Notifications,
     /// Opens the list and looks for a new version of Sovra now.
@@ -332,7 +336,7 @@ impl SkillCatalog {
         })
     }
 
-    /// Stable SRX ranking: exact, prefix, alias, title, substring, description.
+    /// Stable SRX ranking: exact, prefix, alias, title, substring, description, card.
     pub fn search(&self, query: &str) -> Vec<&Skill> {
         self.search_all(query)
             .into_iter()
@@ -351,9 +355,34 @@ impl SkillCatalog {
         matches.into_iter().map(|(_, skill)| skill).collect()
     }
 
-    /// Only a leading command is executable; paths, URLs, prose and code stay literal.
+    /// Resolve a leading shortcut or an explicit request to do deep research.
     pub fn resolve<'a>(&self, text: &'a str) -> Result<Option<SkillInvocation<'a>>, SkillError> {
-        let Some(tail) = text.trim_start().strip_prefix('/') else {
+        let text = text.trim_start();
+        let Some(tail) = text.strip_prefix('/') else {
+            // Only a direct request starts the research team. Mentioning the
+            // feature in a question or in pasted text stays ordinary chat.
+            for prefix in [
+                "deep research on ",
+                "deep research: ",
+                "do deep research on ",
+                "please do deep research on ",
+                "can you do deep research on ",
+            ] {
+                if let Some(head) = text.get(..prefix.len())
+                    && head.eq_ignore_ascii_case(prefix)
+                    && let Some(skill) = self.find(crate::DEEP_RESEARCH_SKILL)
+                    && skill.enabled
+                    && skill.builtin
+                {
+                    let arguments = text[prefix.len()..].trim();
+                    if !arguments.is_empty() {
+                        return Ok(Some(SkillInvocation {
+                            skill: skill.clone(),
+                            arguments,
+                        }));
+                    }
+                }
+            }
             return Ok(None);
         };
         let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
@@ -387,10 +416,18 @@ impl SkillCatalog {
                 skill.name, skill.argument_hint
             )));
         }
-        Ok(Some(SkillInvocation {
-            skill: skill.clone(),
-            arguments,
-        }))
+        let mut skill = skill.clone();
+        let mut arguments = arguments;
+        if skill.name == "groups"
+            && matches!(skill.kind, SkillKind::Action(SkillAction::Groups(_)))
+            && let Some(page) = crate::group::GroupPage::ALL
+                .into_iter()
+                .find(|page| page.id().eq_ignore_ascii_case(arguments))
+        {
+            skill.kind = SkillKind::Action(SkillAction::Groups(page));
+            arguments = "";
+        }
+        Ok(Some(SkillInvocation { skill, arguments }))
     }
 
     /// Standing instruction naming the procedures the model may apply without a `/` command.
@@ -602,7 +639,10 @@ pub fn slash_query(text: &str, caret: usize) -> Option<&str> {
 
 fn score(skill: &Skill, query: &str) -> Option<u8> {
     let title = skill.title.to_lowercase();
-    if query.is_empty() || skill.name == query {
+    if query.is_empty()
+        || skill.name == query
+        || (skill.name == "groups" && help::group_discovery(query))
+    {
         Some(0)
     } else if skill.name.starts_with(query) {
         Some(1)
@@ -616,6 +656,13 @@ fn score(skill: &Skill, query: &str) -> Option<u8> {
         && crate::text_search::Needle::new(query).found_in(&skill.description)
     {
         Some(5)
+    } else if query.len() >= 3 && {
+        // The words on the skill's card are the ones a person has seen.
+        let card = skill.friendly_card_copy();
+        let needle = crate::text_search::Needle::new(query);
+        needle.found_in(&card.friendly_title) || needle.found_in(&card.summary)
+    } {
+        Some(6)
     } else {
         None
     }

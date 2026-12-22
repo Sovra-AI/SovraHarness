@@ -229,6 +229,11 @@ it. If the computer does not show Sovra's notices, only opening Sovra or
 Evidence: [window life](../crates/sovra-ui/src/window_host.rs),
 [notices](../crates/sovra-ui/src/system_notices.rs),
 [tests](../crates/sovra-ui/tests/window_life.rs).
+**Phone app distribution.** The desktop checks the latest stable public release
+from one fixed GitHub repository per platform on request. It accepts the exact
+Android APK asset path, the Sovra Google Play listing, or a supported Apple
+distribution URL from the official publication record. The camera handoff
+carries a public URL. The phone handles the install and pairing separately.
 
 **Phone control: layered authorization and replay defenses.**
 The runtime ties requests to the transport-reported peer and live activation.
@@ -523,7 +528,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Call a connected tool | App → external service or local process | Its credentials and implementation define additional access |
 | Enable plugin network access | WebAssembly → approved destinations | Sandboxing does not prevent disclosure to a destination deliberately allowed |
 | Ask for mined patterns | Plugin → local activity recorded for that plugin | The answer is measures and status for that plugin's own in-scope activity, including groups, unusual steps, recurrence, change, out-of-date steps, and flow. Raw records, other plugins, and excluded activity are not returned. Discovery stays on this computer |
-| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, and answering a terminal card that is already waiting, only with a choice that card offers |
+| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, and answering waiting terminal and messaging cards, only with a choice that card offers |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
 | Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
@@ -558,6 +563,27 @@ through its confined media reader, and stores decoded and re-encoded pixels.
 Static previews use visible project files recorded by Code’s successful writes.
 The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
+
+### Projects
+
+A [project](projects.md) limits what Sovra's own look-ups may return in a chat.
+Files, notes and folders added to a project, and details learned from its chats, are
+returned only in that project's chats, unless the folder is also connected in
+**Knowledge**. The runtime checks this on every read, in `sovra-core` rules that do not
+depend on the AI's instructions. If the saved projects cannot be read, look-ups are
+refused. Deleting a project keeps its contents held back until it is restored; it does
+not erase them.
+
+This is a boundary between one person's own chats, not between people using the same
+computer. Approved terminal commands, plugins and connected services are not limited by
+it, and anyone who can read the data folder can read the copied files there. What a chat
+looks up is still sent to the AI that chat uses.
+
+Sharing a project with a group sends one text document. The person sees its text first;
+the preview stops after 6,000 characters and says how many more words are sent. It holds
+the project's instructions and switched-on notes, and the saved work and chats the person
+ticked. Names of switched-on files and folders are included. Their contents, their locations and remembered details are
+not. It then follows the rules for every document shared with that group.
 
 ### Many coding agents
 
@@ -656,9 +682,16 @@ In desktop chat, dropping files or pasting copied files or pictures stages them
 for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
+A paired phone can read help and suggested drafts for enabled skills. The
+separate Groups help request returns up to 20 group names from the paired
+computer. It carries no member names, notes, invitation codes or keys. Opening
+help does not consult messaging accounts or submit a prompt.
+
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 
 A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
+
+A paired phone can read the exact sender, recipient and body of a waiting WhatsApp or Telegram draft and reopen expired drafts in the same chat. Reopening creates a new review with a new ID and never sends. Send consumes one live review after checking its chat, deadline and linked session. A phone cannot grant ongoing trust through this operation. Neither phone app automatically retries an approval after a lost reply.
 
 A paired phone can answer a terminal card that is already waiting in a chat, and only with a choice that card offers. Allow once runs that command once. Always allow saves the same rule the desktop card would save. Don't allow declines it. A choice the card does not offer does not run the command and does not change another card.
 

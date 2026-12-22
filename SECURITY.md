@@ -222,11 +222,44 @@ In desktop chat, dropping files or pasting copied files or pictures stages them
 for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
+A paired phone can read help and suggested drafts for enabled skills. The
+separate Groups help request returns up to 20 group names from the paired
+computer. It carries no member names, notes, invitation codes or keys. Opening
+help does not consult messaging accounts or submit a prompt.
+
+The phone installation action reads public metadata from the fixed official
+GitHub repositories without account credentials. The install QR code contains
+only the selected public download or store link. The phone handles download,
+signature checks and installation. Pairing requires a separate invitation.
+
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 
 A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
 
+A paired phone can read the exact sender, recipient and body of a waiting WhatsApp or Telegram draft and reopen expired drafts in the same chat. Reopening creates a new review with a new ID and never sends. Send consumes one live review after checking its chat, deadline and linked session. A phone cannot grant ongoing trust through this operation. Neither phone app automatically retries an approval after a lost reply.
+
 A paired phone can answer a terminal card that is already waiting in a chat, and only with a choice that card offers. Allow once runs that command once. Always allow saves the same rule the desktop card would save. Don't allow declines it. A choice the card does not offer does not run the command and does not change another card.
+
+### Projects
+
+A [project](docs/projects.md) limits what Sovra's own look-ups may return in a chat.
+Files, notes and folders added to a project, and details learned from its chats, are
+returned only in that project's chats, unless the folder is also connected in
+**Knowledge**. The runtime checks this on every read, in `sovra-core` rules that do not
+depend on the AI's instructions. If the saved projects cannot be read, look-ups are
+refused. Deleting a project keeps its contents held back until it is restored; it does
+not erase them.
+
+This is a boundary between one person's own chats, not between people using the same
+computer. Approved terminal commands, plugins and connected services are not limited by
+it, and anyone who can read the data folder can read the copied files there. What a chat
+looks up is still sent to the AI that chat uses.
+
+Sharing a project with a group sends one text document. The person sees its text first;
+the preview stops after 6,000 characters and says how many more words are sent. It holds
+the project's instructions and switched-on notes, and the saved work and chats the person
+ticked. Names of switched-on files and folders are included. Their contents, their locations and remembered details are
+not. It then follows the rules for every document shared with that group.
 
 ### Many coding agents
 

@@ -65,7 +65,7 @@ pub(super) async fn stop(
         .filter(|run| Some(*run) != current)
         .map(|run| run_mark(run, session))
         .collect();
-    let signal = |how: Option<Hard>| {
+    let signal = |how: Option<StopMode>| {
         let (marks, programs) = (marks.clone(), programs.clone());
         async move {
             tokio::task::spawn_blocking(move || linux::signal(&marks, &programs, how))
@@ -73,13 +73,13 @@ pub(super) async fn stop(
                 .map_err(|_| "Stopping the programs stopped unexpectedly.".to_owned())?
         }
     };
-    if signal(Some(Hard(false))).await? == 0 {
+    if signal(Some(StopMode::Request)).await? == 0 {
         return Ok(());
     }
     // A polite request first; what is still there after a moment is ended.
     for round in 0..40 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let how = (round == 25).then_some(Hard(true));
+        let how = (round == 25).then_some(StopMode::Force);
         if signal(how).await? == 0 {
             return Ok(());
         }
@@ -89,7 +89,10 @@ pub(super) async fn stop(
 
 /// Whether a program is ended outright rather than asked to stop.
 #[derive(Debug, Clone, Copy)]
-struct Hard(bool);
+enum StopMode {
+    Request,
+    Force,
+}
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -291,7 +294,7 @@ mod linux {
     pub(super) fn signal(
         marks: &[String],
         programs: &[EarlierProgram],
-        how: Option<super::Hard>,
+        how: Option<super::StopMode>,
     ) -> Result<usize, String> {
         use nix::sys::signal::{Signal, kill};
         let found = marked(marks);
@@ -337,14 +340,13 @@ mod linux {
             if !same {
                 continue;
             }
-            let Some(super::Hard(hard)) = how else {
+            let Some(mode) = how else {
                 signalled += 1;
                 continue;
             };
-            let signal = if hard {
-                Signal::SIGKILL
-            } else {
-                Signal::SIGTERM
+            let signal = match mode {
+                super::StopMode::Request => Signal::SIGTERM,
+                super::StopMode::Force => Signal::SIGKILL,
             };
             match kill(nix::unistd::Pid::from_raw(raw), signal) {
                 Ok(()) => signalled += 1,
@@ -374,7 +376,7 @@ mod linux {
     pub(super) fn signal(
         _marks: &[String],
         _programs: &[EarlierProgram],
-        _how: Option<super::Hard>,
+        _how: Option<super::StopMode>,
     ) -> Result<usize, String> {
         Err("Sovra can't stop programs from an earlier run on this computer.".into())
     }
