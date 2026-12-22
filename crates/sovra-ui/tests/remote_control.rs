@@ -1,6 +1,6 @@
 //! Phone input uses native controls while Development mode remains off.
 use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, TestAppContext, px, size};
 use sovra_core::{
     Command, Event,
@@ -252,6 +252,50 @@ fn phone_photo_targets_the_open_chat_and_appears_in_the_draft(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn settings_restores_the_name_and_keeps_a_draft_across_phone_updates(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+    });
+    let state = RemoteState {
+        computer_name: Some("Home".into()),
+        ..RemoteState::default()
+    };
+    deliver(cx, &events, RemoteEvent::State(state.clone()));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        crate::nav::click_in_sidebar(window, "nav-settings", cx);
+        window.render_frame(cx);
+        window.click("settings-this-computer", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find_by_label("Computer name").value(), Some("Home"));
+        window.click("remote-computer-name", cx);
+        window.press("end", cx);
+        window.input(" office", cx);
+    })
+    .unwrap();
+    deliver(cx, &events, RemoteEvent::State(state));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("remote-save-name", cx);
+        window.render_frame(cx);
+        assert!(window.find("remote-control-section").visible());
+    })
+    .unwrap();
+    let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::RemoteControl(command) => Some(command),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [RemoteCommand::SaveComputerName("Home office".into())]
+    );
+}
+
+#[gpui_kit::test]
 fn remote_control_skill_starts_without_a_model(cx: &mut TestAppContext) {
     let (client, commands, _) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));
@@ -275,10 +319,16 @@ fn remote_control_skill_starts_without_a_model(cx: &mut TestAppContext) {
         assert!(window.find("remote-control-section").visible());
         window.click("remote-computer-name", cx);
         window.input("Work", cx);
+        window.click("remote-save-name", cx);
         window.click("remote-control-toggle", cx);
     })
     .unwrap();
     let commands: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(
+        commands.contains(&Command::RemoteControl(RemoteCommand::SaveComputerName(
+            "Work".into()
+        )))
+    );
     assert!(commands.contains(&Command::RemoteControl(RemoteCommand::Start)));
     assert!(
         commands.contains(&Command::RemoteControl(RemoteCommand::NamedPairing(

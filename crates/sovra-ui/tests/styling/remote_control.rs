@@ -85,6 +85,10 @@ fn phone_badge_and_disconnect_fit_all_supported_sizes(cx: &mut TestAppContext) {
                 window.render_frame(cx);
                 let qr = window.find("remote-control-qr-grid").bounds();
                 let pane = window.find("settings-sections").bounds();
+                for id in ["remote-computer-name", "remote-save-name"] {
+                    let bounds = window.find(id).bounds();
+                    assert!(bounds.left() >= pane.left() && bounds.right() <= pane.right());
+                }
                 assert!((f32::from(qr.size.width - qr.size.height)).abs() < 1.);
                 assert!(qr.left() >= pane.left());
                 assert!(

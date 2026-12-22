@@ -845,6 +845,58 @@ fn a_reply_allows_a_slow_link_but_bounds_stalled_writes() {
 }
 
 #[tokio::test]
+async fn failed_name_save_keeps_the_current_code_and_allows_retry() {
+    let fixture = Fixture::new();
+    let (client, _endpoints) = fixture.start();
+    state(&client).await;
+    send(&client, RemoteCommand::Start);
+    let before = state(&client).await;
+    let path = fixture.0.join(storage::NAME_FILE);
+    std::fs::create_dir(&path).unwrap();
+    send(&client, RemoteCommand::SaveComputerName("Home".into()));
+    let failed = state(&client).await;
+    assert!(failed.name_error.is_some());
+    assert_eq!(failed.computer_name, None);
+    assert_eq!(failed.invitation, before.invitation);
+    std::fs::remove_dir(path).unwrap();
+    send(&client, RemoteCommand::SaveComputerName("Home".into()));
+    let saved = state(&client).await;
+    assert!(saved.name_error.is_none());
+    assert_eq!(saved.invitation.unwrap().computer_name, "Home");
+    stop(&client, &fixture).await;
+}
+
+#[tokio::test]
+async fn saving_a_computer_name_does_not_enable_access_and_survives_restart() {
+    let fixture = Fixture::new();
+    let (client, endpoints) = fixture.start();
+    assert_eq!(state(&client).await.computer_name, None);
+    send(&client, RemoteCommand::SaveComputerName("  Home  ".into()));
+    let saved = state(&client).await;
+    assert_eq!(saved.computer_name.as_deref(), Some("Home"));
+    assert!(saved.generation.is_none() && endpoints.is_empty());
+    for invalid in ["a\nb".into(), "é".repeat(41)] {
+        send(&client, RemoteCommand::SaveComputerName(invalid));
+        let failed = state(&client).await;
+        assert!(failed.name_error.is_some());
+        assert_eq!(failed.computer_name, saved.computer_name);
+    }
+    stop(&client, &fixture).await;
+    let (client, _endpoints) = fixture.start();
+    assert_eq!(state(&client).await.computer_name, saved.computer_name);
+    send(&client, RemoteCommand::Start);
+    let ticket = state(&client).await.invitation.unwrap();
+    assert_eq!(ticket.computer_name, "Home");
+    send(&client, RemoteCommand::SaveComputerName(String::new()));
+    let reset = state(&client).await;
+    assert_eq!(reset.computer_name.as_deref(), Some(""));
+    let replacement = reset.invitation.unwrap();
+    assert_eq!(replacement.computer_name, "");
+    assert_ne!(replacement.secret, ticket.secret);
+    stop(&client, &fixture).await;
+}
+
+#[tokio::test]
 async fn hello_says_where_the_computer_is_and_an_explicit_stop_holds_across_restarts() {
     // A public address the router mapped, and a loopback one that ranks last.
     let fixture =
@@ -870,9 +922,19 @@ async fn hello_says_where_the_computer_is_and_an_explicit_stop_holds_across_rest
         RemoteResponse::Paired {}
     );
     state(&client).await;
-    let RemoteResponse::Ready { address, .. } = phone.call(RemoteOperation::Hello {}).await else {
+    send(&client, RemoteCommand::SaveComputerName("Studio".into()));
+    let renamed = state(&client).await;
+    assert!(renamed.invitation.is_none());
+    assert_eq!(renamed.phones[0].device, peer);
+    let RemoteResponse::Ready {
+        address,
+        computer_name,
+        ..
+    } = phone.call(RemoteOperation::Hello {}).await
+    else {
         panic!("ready")
     };
+    assert_eq!(computer_name.as_deref(), Some("Studio"));
     assert_eq!(address.device, DeviceId([7; 32]));
     assert_eq!(
         address.addrs,

@@ -258,6 +258,8 @@ distribution URL from the official publication record. The camera handoff
 carries a public URL. The phone handles the install and pairing separately.
 
 **Phone control: layered authorization and replay defenses.**
+The optional computer name is a display label in the pairing code and authenticated Hello reply. Sovra stores it separately from the phone list. Clearing or changing it leaves the desktop key and permissions intact.
+
 The runtime ties requests to the transport-reported peer and live activation.
 The session guard requires the exact activation, connection session and next
 sequence, refusing repeats, gaps and old sessions. It renews after 4096 requests

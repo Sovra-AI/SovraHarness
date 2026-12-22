@@ -19,6 +19,15 @@ fn paired() -> RemoteAccess {
 }
 
 #[test]
+fn computer_labels_follow_ticket_limits_and_allow_reset() {
+    assert_eq!(computer_label("  Home ").unwrap(), "Home");
+    assert_eq!(computer_label("   ").unwrap(), "");
+    assert!(computer_label("Home\n").is_err());
+    assert!(computer_label(&"é".repeat(40)).is_ok());
+    assert!(computer_label(&"é".repeat(41)).is_err());
+}
+
+#[test]
 fn identity_generation_and_activation_are_independent_gates() {
     let mut access = paired();
     assert_eq!(access.authorize(1, PHONE, &GENERATION), Ok(()));

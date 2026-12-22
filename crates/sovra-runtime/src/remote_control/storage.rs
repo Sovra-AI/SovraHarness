@@ -3,6 +3,28 @@ use crate::private_storage::{io_error, private_directory, private_file, read_pri
 use sovra_core::remote_control::RemoteAccess;
 use std::{fs::File, path::Path};
 
+pub(super) const NAME_FILE: &str = "computer-name.json";
+
+pub(super) async fn computer_name(directory: &Path) -> Result<Option<String>, String> {
+    match tokio::fs::symlink_metadata(directory.join(NAME_FILE)).await {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(io_error(&error)),
+        Ok(_) => {}
+    }
+    let bytes = read_private(directory, NAME_FILE).await?;
+    serde_json::from_slice::<String>(&bytes)
+        .ok()
+        .and_then(|name| {
+            sovra_core::remote_control::computer_label(&name)
+                .ok()
+                .map(str::to_owned)
+        })
+        .map(Some)
+        .ok_or_else(|| {
+            "Couldn’t read this computer’s name. Enter it again and choose Save name.".into()
+        })
+}
+
 /// Holds a JSON `true` while access should start with the app.
 pub(super) const KEEP_ON_FILE: &str = "keep-on.json";
 

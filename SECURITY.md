@@ -105,6 +105,7 @@ prompt, read a conversation or operate the window. See
 Closing the window while agents or other work are running leaves Sovra running, with the
 permissions already given. Steps that need permission still wait for the person, in Sovra
 or on a paired phone: a computer notice only opens the agent and cannot allow anything.
+Sovra saves the computer name locally and shares it in pairing codes and with paired phones when they connect. Choose a name you are comfortable sharing. Renaming grants no access.
 Phone access that is on keeps Sovra running and reachable by paired phones with no window
 open, until it is turned off or Sovra quits. **Settings → When you close Sovra** shows what is running and
 stops it. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).

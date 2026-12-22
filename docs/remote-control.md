@@ -59,16 +59,25 @@ works without a model and opens the pairing card. The computer must be running
 Sovra. Pairing is explicit; remembered clients can reconnect while access
 is enabled.
 
-Give each computer a short **Name on your phone**, like **Work** or **Personal**.
-If a code is already showing, choose **Update pairing code** and scan the new one.
-Leave the name blank for an older phone app.
+On each computer, open **Settings → This computer**. Enter a **Computer name**
+like **Home** or **Work** and choose **Save name**. This changes the name in
+Sovra only. Saving it works even with phone control off. If saving fails, your
+previous name stays in use. Correct the name or retry the save.
 
-On your phone, open **Settings → Add a computer** to scan another code.
-Choose **Switch to Work** or **Switch to Personal** in Settings whenever you like.
-Only the selected computer opens. If it is offline, you can still switch back.
-Each computer keeps its own chats and work. Unsent text stays separate while
-the app is running. Computers with the same name get a number, like **Work (2)**.
-To change the name on a paired phone, scan a fresh code with the new name.
+Under **Use Sovra from your phone**, choose **Start phone control** if needed.
+If another phone is already paired, choose **Pair another phone**.
+If a code is showing when you save a name, scan the new code. Leave the name
+blank and save to use the default or pair with an older app.
+
+On Android or iPhone, tap the computer name and choose **Add a computer**.
+Scan the code on the other computer. Tap the name again to switch between
+computers, even if one is offline. Only the selected computer opens. Each
+keeps its own chats and work. Unsent text stays separate while the app is
+running. Computers with the same name get a number, like **Work (2)**.
+
+To rename a computer, change **Computer name** and choose **Save name** there.
+Updated phone apps pick up the name the next time they connect. Switch away
+and back to reconnect without scanning another code.
 
 Choose **Disconnect** beside a phone on the computer or in **Settings** on
 the phone. One tap removes that pairing. Disconnecting the last phone also
@@ -198,8 +207,9 @@ do not promise remote first-time pairing without an existing trusted channel.
 
 Persist desktop and phone private keys in their platform secure stores. On the
 desktop, use the existing release keychain policy and approved development-store
-exception. Persist only paired public keys and display names in an owner-private,
-atomically replaced file. A failed save must not grant a phone. A failed revoke
+exception. Keep only paired public keys and phone names in the owner-private,
+atomically replaced phone list. Save the optional computer name separately in
+`remote-control/computer-name.json` with the same protections. A failed save must not grant a phone. A failed revoke
 save must stop remote access and report the failure rather than silently restore
 the phone on restart. Corrupt pairing storage fails closed; it is not silently
 replaced with an empty success state.
@@ -236,7 +246,7 @@ input or pairing.
 | --- | --- | --- |
 | Pair | Invitation secret, phone display name; identity comes from TLS | Paired acknowledgment after durable save |
 | Disconnect | Version and `{"op":"disconnect"}` only. The authenticated peer can remove only itself, even without a control session. | After durable removal the desktop closes this phone’s connections with QUIC application code `0x5356`. An already absent phone gets `not_paired`. Both signals clear the saved pairing. A timeout or ordinary close cannot confirm removal. |
-| Hello | Version; identity comes from TLS | Current activation generation, fresh connection session, protocol limits and `address`: where the computer is now (its key, relay and direct addresses in pairing-code order). Save it after every Hello and dial it next time: that is how a phone follows the computer to a new network with no lookup service. The key is pinned, so only the computer itself can move. |
+| Hello | Version; identity comes from TLS | Current activation generation, fresh connection session, protocol limits and `address`: where the computer is now (its key, relay and direct addresses in pairing-code order). Save it after every Hello and dial it next time: that is how a phone follows the computer to a new network with no lookup service. The key is pinned, so only the computer itself can move. Optional `computer_name` updates the saved label for that key. An empty string restores the default and an absent field keeps the existing label. |
 | Inspect | Generation, session and sequence; optionally the `view` already held | Bounded native control snapshot, observed target IDs, revision and view, or `unchanged` when the held view is still current |
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |

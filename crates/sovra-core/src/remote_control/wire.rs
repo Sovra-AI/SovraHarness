@@ -88,6 +88,8 @@ pub enum ErrorCode {
 pub enum RemoteResponse {
     Paired {},
     Ready {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer_name: Option<String>,
         version: u16,
         generation: DeviceId,
         session: DeviceId,
@@ -287,6 +289,7 @@ mod tests {
         }
         for text in [
             include_str!("fixtures/ready-response.json"),
+            include_str!("fixtures/named-ready-response.json"),
             include_str!("fixtures/error-response.json"),
         ] {
             let response: RemoteResponse = serde_json::from_str(text).unwrap();

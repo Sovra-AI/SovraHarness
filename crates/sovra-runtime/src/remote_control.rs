@@ -563,7 +563,6 @@ struct Actor {
     events: Sender<Event>,
     policy: RemoteAccess,
     state: RemoteState,
-    computer_name: String,
     origin: Instant,
     endpoint: Option<Arc<dyn RemoteEndpoint>>,
     tasks: JoinSet<u64>,
@@ -601,7 +600,17 @@ impl Actor {
             Ok((lock, policy)) => (lock, policy, None),
             Err(error) => (None, RemoteAccess::default(), Some(error)),
         };
+        // A damaged label must never change which phones are allowed to connect.
+        let (computer_name, name_error) = match config.as_ref().filter(|_| lock.is_some()) {
+            Some(config) => match storage::computer_name(&config.directory).await {
+                Ok(name) => (name, None),
+                Err(error) => (None, Some(error)),
+            },
+            None => (None, None),
+        };
         let state = RemoteState {
+            computer_name,
+            name_error,
             phones: policy.phones().to_vec(),
             error: error.clone(),
             ..RemoteState::default()
@@ -615,7 +624,6 @@ impl Actor {
             events,
             policy,
             state,
-            computer_name: String::new(),
             origin: Instant::now(),
             endpoint: None,
             tasks: JoinSet::new(),
@@ -871,16 +879,31 @@ impl Actor {
         }
     }
 
+    async fn save_computer_name(&mut self, name: &str) -> Result<(), String> {
+        let label = sovra_core::remote_control::computer_label(name)
+            .map_err(|_| "Choose a shorter name on one line, like Home or Work.".to_owned())?;
+        if let Some(error) = &self.storage_error {
+            return Err(error.clone());
+        }
+        let config = self
+            .config
+            .as_ref()
+            .ok_or("Computer names are unavailable in this session.")?;
+        crate::private_storage::write_private(&config.directory, storage::NAME_FILE, &label)
+            .await
+            .map_err(|error| format!("Couldn’t save the name. Try again. {error}"))?;
+        self.state.computer_name = Some(label.to_owned());
+        Ok(())
+    }
+
     async fn command(&mut self, command: RemoteCommand) {
-        if let RemoteCommand::NamedPairing(name) = &command {
-            if name.len() > sovra_core::remote_control::MAX_PHONE_NAME_BYTES
-                || name.chars().any(char::is_control)
-            {
-                self.state.error = Some("Use a shorter computer name on one line.".into());
+        if let RemoteCommand::NamedPairing(name) | RemoteCommand::SaveComputerName(name) = &command
+        {
+            self.state.name_error = self.save_computer_name(name).await.err();
+            if self.state.name_error.is_some() {
                 self.publish().await;
                 return;
             }
-            name.trim().clone_into(&mut self.computer_name);
         }
         let command = match command {
             RemoteCommand::NamedPairing(_) if self.endpoint.is_some() => RemoteCommand::PairAnother,
@@ -920,6 +943,17 @@ impl Actor {
                 self.state.error = self.save_keep_on().await.err().map(|error| {
                     format!("Phone access stopped, but may come back after a restart: {error}")
                 });
+                self.publish().await;
+            }
+            RemoteCommand::SaveComputerName(_) => {
+                // Refresh only an already visible code. A rename must never start
+                // listening, create an invitation or interrupt a paired session.
+                if self.state.invitation.is_some() {
+                    self.clear_invitation();
+                    if let Err(error) = self.invite() {
+                        self.state.error = Some(error);
+                    }
+                }
                 self.publish().await;
             }
             RemoteCommand::CancelPairing => {
@@ -1042,7 +1076,7 @@ impl Actor {
         // addresses than a pairing code holds; keep the ones a phone can reach.
         PairingTicket::fit_addresses(&mut address.addrs);
         let ticket = PairingTicket {
-            computer_name: self.computer_name.clone(),
+            computer_name: self.state.computer_name.clone().unwrap_or_default(),
             version: PROTOCOL_VERSION,
             address,
             secret,
@@ -1551,6 +1585,7 @@ impl Actor {
         self.state.session = Some(session);
         self.publish().await;
         RemoteResponse::Ready {
+            computer_name: self.state.computer_name.clone(),
             version: PROTOCOL_VERSION,
             generation,
             session,

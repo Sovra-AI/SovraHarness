@@ -285,6 +285,18 @@ impl RemoteAccess {
     }
 }
 
+/// The empty setting clears a label. Reject controls before trimming spaces.
+pub fn computer_label(name: &str) -> Result<&str, AccessError> {
+    if name.chars().any(char::is_control) {
+        return Err(AccessError::InvalidName);
+    }
+    let label = name.trim();
+    if !label.is_empty() {
+        validate_name(label)?;
+    }
+    Ok(label)
+}
+
 fn validate_name(name: &str) -> Result<(), AccessError> {
     if name.trim().is_empty()
         || name.len() > MAX_PHONE_NAME_BYTES
