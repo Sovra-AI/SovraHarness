@@ -13,7 +13,7 @@ use sovra_core::code::starting_point::StartingPoint;
 impl CodeView {
     /// Opens New agent.
     pub(crate) fn show_new_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_agent.own_copy = None;
+        self.new_agent.reset_project_defaults();
         self.new_agent.problem = None;
         self.new_agent.elsewhere = false;
         self.new_agent.nudged = false;
@@ -25,7 +25,6 @@ impl CodeView {
         if !self.rail_fits() {
             self.rail_open = None;
         }
-        self.new_agent.refresh = true;
         self.new_agent
             .prompt
             .read(cx)
@@ -88,6 +87,9 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.target(cx).is_some_and(|previous| previous != folder) {
+            self.new_agent.reset_project_defaults();
+        }
         self.new_agent.elsewhere = true;
         self.new_agent.own_copy = None;
         self.new_agent.folder.update(cx, |input, cx| {
@@ -150,23 +152,26 @@ impl CodeView {
             // The projects are still being read; they come with the next event.
             return;
         }
-        self.new_agent.refresh = false;
         let known: Vec<_> = snapshot
             .projects
             .iter()
             .map(|entry| entry.folder.clone())
             .collect();
+        if self
+            .new_agent
+            .project
+            .as_ref()
+            .is_some_and(|old| !known.contains(old))
+        {
+            self.new_agent.reset_project_defaults();
+            self.new_agent.project = None;
+        }
         if known.is_empty() {
             // The first project: its folder is asked for here.
             self.new_agent.elsewhere = true;
             self.new_agent.project = None;
         }
-        if self
-            .new_agent
-            .project
-            .as_ref()
-            .is_none_or(|project| !known.contains(project))
-        {
+        if self.new_agent.project.is_none() {
             // A new agent starts in the project in front.
             self.new_agent.project = self
                 .project_here(&known, cx)
@@ -179,6 +184,7 @@ impl CodeView {
                 })
                 .or_else(|| known.first().cloned());
         }
+        self.new_agent.refresh = false;
         // Keep the distinguishing part visible even in a narrow picker. Only
         // the label is shortened, never the folder used to start the agent.
         let projects: Vec<Choice> = snapshot
@@ -199,6 +205,11 @@ impl CodeView {
         let found = snapshot.engines_found.clone().unwrap_or_default();
         // The last agent here was set up the way this person works in this project.
         let last = self.shell.upgrade().and_then(|shell| {
+            // While browsing another folder the picker still remembers the
+            // previous project, so the person can go back to it.
+            if self.new_agent.elsewhere {
+                return None;
+            }
             shell
                 .read(cx)
                 .state
@@ -215,13 +226,13 @@ impl CodeView {
                 .unwrap_or_else(|| BUILT_IN_HELPER.to_owned())
         });
         self.new_agent.engine = Some(engine);
-        let mode = last.map_or(PermissionMode::Manual, |session| session.mode);
-        let mode = if mode.available(snapshot.sandboxed) {
-            mode
-        } else {
-            PermissionMode::Manual
-        };
-        self.new_agent.mode = mode;
+        let mode = self
+            .new_agent
+            .mode
+            .or_else(|| last.map(|session| session.mode))
+            .unwrap_or_default()
+            .effective(snapshot.sandboxed);
+        self.new_agent.mode = Some(mode);
         let modes: Vec<Choice> = PermissionMode::ALL
             .into_iter()
             .filter(|mode| mode.available(snapshot.sandboxed))
@@ -301,7 +312,7 @@ impl CodeView {
                 folder,
                 prompt,
                 engine,
-                mode: self.new_agent.mode,
+                mode: self.new_agent.mode.unwrap_or_default(),
                 own_copy,
                 // The person is asked before a starting point is saved.
                 starting_point: StartingPoint::Ask,
@@ -678,7 +689,7 @@ impl CodeView {
                             .id("code-new-agent-mode")
                             .accessibility_label(format!(
                                 "How much it asks first: {}",
-                                self.new_agent.mode.label()
+                                self.new_agent.mode.unwrap_or_default().label()
                             ))
                             .size_full(),
                         cx,
@@ -701,7 +712,7 @@ impl CodeView {
                                 // The folder box stays behind the chooser, so a path
                                 // can be typed if nothing is picked there.
                                 view.new_agent.elsewhere = true;
-                                view.new_agent.own_copy = None;
+                                view.new_agent.reset_project_defaults();
                                 view.new_agent
                                     .folder
                                     .read(cx)
@@ -719,7 +730,7 @@ impl CodeView {
                                 .tooltip("Back to the projects you already use")
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.new_agent.elsewhere = false;
-                                    view.new_agent.own_copy = None;
+                                    view.new_agent.reset_project_defaults();
                                     cx.notify();
                                 }))
                         }),
@@ -1093,7 +1104,7 @@ pub(super) struct NewAgent {
     elsewhere: bool,
     pub(super) folder: Entity<InputState>,
     engine: Option<String>,
-    pub(super) mode: PermissionMode,
+    mode: Option<PermissionMode>,
     /// The person's own choice; `None` decides from who else is working there.
     pub(super) own_copy: Option<bool>,
     pub(super) refresh: bool,
@@ -1114,6 +1125,15 @@ pub(super) struct NewAgent {
 }
 
 impl NewAgent {
+    /// A new destination gets its own defaults. A refresh of the helper list
+    /// within one project must leave the person's choices alone.
+    fn reset_project_defaults(&mut self) {
+        self.engine = None;
+        self.mode = None;
+        self.own_copy = None;
+        self.refresh = true;
+    }
+
     pub(super) fn new(window: &mut Window, cx: &mut Context<CodeView>) -> Self {
         Self {
             prompt: cx.new(|cx| {
@@ -1132,7 +1152,7 @@ impl NewAgent {
             elsewhere: false,
             folder: cx.new(|cx| InputState::new(window, cx).placeholder("~/Projects/my-app")),
             engine: None,
-            mode: PermissionMode::Manual,
+            mode: None,
             own_copy: None,
             refresh: true,
             started: None,
@@ -1180,9 +1200,11 @@ impl NewAgent {
                 },
             ),
             cx.subscribe(&self.projects, |view, _, event, cx| {
-                if let SelectEvent::Confirm(Some(value)) = event {
+                if let SelectEvent::Confirm(Some(value)) = event
+                    && view.new_agent.project.as_ref() != Some(value)
+                {
                     view.new_agent.project = Some(value.clone());
-                    view.new_agent.own_copy = None;
+                    view.new_agent.reset_project_defaults();
                     cx.notify();
                 }
             }),
@@ -1192,7 +1214,7 @@ impl NewAgent {
                         .into_iter()
                         .find(|mode| mode_slug(*mode) == value)
                 {
-                    view.new_agent.mode = mode;
+                    view.new_agent.mode = Some(mode);
                     cx.notify();
                 }
             }),

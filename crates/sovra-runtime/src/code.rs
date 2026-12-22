@@ -3109,6 +3109,26 @@ impl Actor {
 
     async fn set_mode(&mut self, session_id: String, mode: PermissionMode) -> Result<(), String> {
         let index = self.index(&session_id)?;
+        let session = &self.book.sessions[index];
+        let helper = session
+            .engine
+            .as_deref()
+            .and_then(sovra_core::code::engine::engine);
+        if self.busy(&session_id)
+            && let Some(engine) = helper
+            && !engine.can_change_mode_live(session.mode, mode)
+        {
+            let current = session.mode;
+            self.emit(CodeEvent::ModeChanged {
+                session_id,
+                mode: current,
+            })
+            .await;
+            return Err(format!(
+                "Wait for {} to finish or stop it before switching into or out of Plan only.",
+                engine.name
+            ));
+        }
         let mut next = self.book.clone();
         next.sessions[index].mode = mode;
         self.save(next).await?;
@@ -3119,6 +3139,7 @@ impl Actor {
             // it asks Sovra at all. One that is not working hears it with its next
             // request.
             if live.run.is_some()
+                && helper.is_none_or(|known| known.required_mode(mode).is_none())
                 && let Some(engine) = live.engine_session()
             {
                 let careful = live.shared.careful();

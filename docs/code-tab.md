@@ -270,8 +270,10 @@ does the coding** lists it beside **Claude** (Anthropic), **Codex** (OpenAI),
 **Grok** (xAI), **OpenCode** and [**Antigravity** (Google)](#google-antigravity).
 
 The quickest way is to type it: `/coding-helper Claude` in chat or in Code's own
-message box chooses Claude for the open project (`/coding-helper` on its own shows
-the choice, and `/coding-helper Sovra` goes back).
+message box chooses Claude for the open agent (`/coding-helper` on its own shows
+the choice, and `/coding-helper Sovra` goes back). After switching projects, open
+an agent in the selected project before using the shortcut in chat. The shortcut
+leaves agents in other projects alone.
 
 If that helper is not on this computer yet, what happens depends on the helper:
 
@@ -409,6 +411,8 @@ SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignore
 Antigravity uses your Google account, quota, tools and
 [permission settings](https://antigravity.google/docs/ide/extensions/acp/).
 Sovra requests Plan mode for planning and Default mode for other work.
+Wait for Antigravity to finish or press **Stop** before switching into or out of
+**Plan only**. This keeps the displayed mode in sync with the current request.
 Sovra can only ask about steps that Antigravity sends for permission.
 [Google’s own defaults](https://antigravity.google/docs/permissions/?tab=cli)
 can allow project edits and sandboxed commands without prompting. Review
@@ -419,7 +423,8 @@ required mode or guarantee review after an uncertain interruption.
 
 You don't have to wait for a step to end to change how the helper works:
 
-- **How much it asks** (the first button under the box) applies at once. The next
+- **How much it asks** (the first button under the box) applies at once, except for
+  switching [Antigravity](#google-antigravity) into or out of Plan only. The next
   step is judged by the new mode, and a step already waiting on its card runs straight
   away when the new mode allows it (picking **Edits allowed** while an edit waits lets
   that edit through). A step the new mode still asks about keeps waiting for you;

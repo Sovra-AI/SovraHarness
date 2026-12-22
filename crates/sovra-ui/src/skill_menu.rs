@@ -366,7 +366,23 @@ impl Shell {
                 let signing_in = self.code_view.update(cx, |view, cx| {
                     view.sign_in_by_words(arguments, helpers, window, cx)
                 });
-                let session = self.state.code.active_session().cloned();
+                // Switching projects keeps the previous conversation open in
+                // the background. Chat must never change that hidden agent.
+                let session = self
+                    .state
+                    .code
+                    .active_session()
+                    .filter(|session| self.state.code.is_here(&session.id))
+                    .cloned();
+                // Opening Code starts a load that clears old notices. Show
+                // the next step after requesting that load so it survives.
+                if !signing_in && session.is_none() {
+                    self.select_tab(NavTab::Code, cx);
+                    self.code_view.update(cx, |view, cx| {
+                        view.choose_helper(None, None, arguments, cx);
+                    });
+                    return;
+                }
                 let found = self.state.code.engines_found.clone();
                 let missing = if signing_in {
                     None
@@ -1273,6 +1289,60 @@ mod tests {
                 .any(|command| matches!(command, Command::Plugins(_))),
             "nothing is installed for a helper that is already here: {sent:?}"
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_helper_skill_cannot_switch_a_hidden_projects_agent(cx: &mut TestAppContext) {
+        use sovra_core::code::{CodeCommand, CodeEvent, projects::ProjectChoice};
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            open_project(&shell, &["antigravity"], cx);
+            let _ = sent(&commands);
+            shell.update(cx, |shell, cx| {
+                let mut project = ProjectChoice::default();
+                project.choose("/home/ada/shop");
+                shell.state.code.apply(&CodeEvent::Projects(project));
+                assert!(shell.state.code.active_session().is_some());
+                assert!(!shell.state.code.is_here("p1"));
+                shell.run_skill_action(SkillAction::CodeHelper, "antigravity", window, cx);
+                // As in the app, answer the load issued on entering Code before
+                // looking for guidance beneath the temporary loading message.
+                let loaded = CodeEvent::Loaded {
+                    sessions: shell.state.code.sessions.clone(),
+                    sandboxed: false,
+                };
+                shell.state.code.apply(&loaded);
+                shell
+                    .code_view
+                    .update(cx, |view, cx| view.observed(&loaded, &shell.state.code, cx));
+            });
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Code);
+            assert_eq!(
+                window.find("code-error").label(),
+                Some("Open an agent in this project first, then choose who does the coding.")
+            );
+            shell.update(cx, |shell, cx| {
+                let opened = CodeEvent::Opened(shell.state.code.sessions[0].clone());
+                shell
+                    .code_view
+                    .update(cx, |view, cx| view.open_agent("p1", cx));
+                shell.state.code.apply(&opened);
+                shell
+                    .code_view
+                    .update(cx, |view, cx| view.observed(&opened, &shell.state.code, cx));
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("code-error").is_none());
+        })
+        .unwrap();
+        assert!(!sent(&commands).iter().any(|command| matches!(
+            command,
+            Command::Code(CodeCommand::SetEngine { .. } | CodeCommand::InstallEngine { .. })
+                | Command::Plugins(_)
+        )));
     }
 
     #[gpui_kit::test]

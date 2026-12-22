@@ -707,8 +707,11 @@ project** (which changes nothing when the work does not fit), ask the agent to f
 work to the project or update its copy, and save the project's unsaved changes after
 confirming the list it was shown, as above. It cannot remove an agent's copy. It can read the names of this computer's folders, never of files, to
 choose where a project is, make one new folder for a new project, and start an agent in
-any folder you can open. It cannot choose "always allow", change a permission mode, or
-start an agent that acts without asking first. Anyone holding an unlocked paired phone can do these things; remove a lost
+any folder you can open. The agent controls cannot choose "always allow" or
+change a permission mode. New agents start in **Ask first**. A paired phone can
+switch an idle agent to Sovra or a ready helper by ID. This preserves the agent’s
+permissions and can change which service receives later requests. External helpers
+such as Antigravity can act under their own rules without asking Sovra. Anyone holding an unlocked paired phone can do these things; remove a lost
 phone under **Remote control**.
 
 ### Concurrent development windows

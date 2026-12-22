@@ -63,6 +63,8 @@ use agents::SessionRow;
 
 /// The picker's value for Sovra's own helper; every other value is an engine id.
 const BUILT_IN_HELPER: &str = "sovra";
+const OPEN_AGENT_FIRST: &str =
+    "Open an agent in this project first, then choose who does the coding.";
 /// Ids for the chosen helper's own choices, in the order it offers them.
 const ENGINE_CHOICE_FIELDS: [(&str, &str); 2] = [
     ("code-helper-choice-1-field", "code-helper-choice-1"),
@@ -1215,7 +1217,7 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> Option<&'static str> {
         let Some(session) = session else {
-            self.notice = Some("Open a project first, then choose who does its coding.".to_owned());
+            self.notice = Some(OPEN_AGENT_FIRST.to_owned());
             cx.notify();
             return None;
         };
@@ -1388,6 +1390,7 @@ impl CodeView {
                 // so a request from chat is never sent to an old project.
                 if chosen {
                     self.page = Page::Session;
+                    self.notice.take_if(|message| message == OPEN_AGENT_FIRST);
                 }
                 self.panels.rename = false;
                 self.refresh.selection = true;

@@ -356,6 +356,54 @@ fn agents_started_from_a_phone_ask_first() {
 }
 
 #[test]
+fn changing_a_helper_targets_only_an_idle_agent_and_a_ready_helper() {
+    let mut board = board();
+    let action = |agent: &str, helper: &str| {
+        serde_json::from_value::<AgentOperation>(json!({
+            "act":"set_helper", "agent":agent, "helper":helper
+        }))
+        .unwrap()
+    };
+    for (id, helper) in [("", "claude"), ("tests", "bad"), ("tests", "")] {
+        assert!(action(id, helper).validate().is_err());
+    }
+    for id in ["missing", "search", "login"] {
+        assert!(action(id, "claude").command(&board).is_err());
+    }
+    let request = action("tests", "antigravity");
+    assert!(request.validate().is_ok());
+    assert!(request.command(&board).is_err());
+    board.apply(
+        &CodeEvent::EnginesFound {
+            engines: vec!["antigravity".into()],
+        },
+        Timestamp(1),
+    );
+    assert_eq!(
+        request.command(&board),
+        Ok(CodeCommand::SetEngine {
+            session_id: "tests".into(),
+            engine: Some("antigravity".into())
+        })
+    );
+    board.apply(
+        &CodeEvent::EngineSignIn {
+            engine: "antigravity".into(),
+            sign_in: Some(engine::EngineSignIn::Needed),
+        },
+        Timestamp(2),
+    );
+    assert!(request.command(&board).is_err());
+    assert_eq!(
+        action("tests", "sovra").command(&board),
+        Ok(CodeCommand::SetEngine {
+            session_id: "tests".into(),
+            engine: None
+        })
+    );
+}
+
+#[test]
 fn antigravity_can_be_started_only_when_the_desktop_offers_it() {
     let mut board = board();
     let start = AgentOperation::Start {

@@ -32,6 +32,11 @@ pub enum AgentOperation {
     Open {
         agent: String,
     },
+    /// Change one idle agent's helper directly, without typing into the desktop.
+    SetHelper {
+        agent: String,
+        helper: String,
+    },
     /// Its news has been read on the phone.
     Seen {
         agent: String,
@@ -116,6 +121,9 @@ impl AgentOperation {
             | Self::SendWaiting { agent, .. }
             | Self::BringIn { agent }
             | Self::FitToProject { agent } => id(agent),
+            Self::SetHelper { agent, helper } => {
+                id(agent) && (helper == "sovra" || engine::engine(helper).is_some())
+            }
             Self::SaveProjectChanges { agent, files } => {
                 id(agent)
                     && (1..=MAX_SAVE_FILES).contains(&files.len())
@@ -170,6 +178,7 @@ impl AgentOperation {
                 ..
             } => Some((folder, new_folder.as_deref())),
             Self::Open { .. }
+            | Self::SetHelper { .. }
             | Self::Seen { .. }
             | Self::Answer { .. }
             | Self::Reply { .. }
@@ -199,6 +208,27 @@ impl AgentOperation {
                 known(agent)?;
                 CodeCommand::Resume {
                     session_id: agent.clone(),
+                }
+            }
+            Self::SetHelper { agent, helper } => {
+                if matches!(
+                    known(agent)?.state,
+                    AgentState::Working | AgentState::NeedsYou
+                ) {
+                    return Err(
+                        "Wait for this agent to finish or stop it before changing helpers.",
+                    );
+                }
+                let engine = if helper == "sovra" {
+                    None
+                } else if board.ready_helpers().any(|ready| ready.id == helper) {
+                    Some(helper.clone())
+                } else {
+                    return Err("That helper is no longer ready. Check it on the computer.");
+                };
+                CodeCommand::SetEngine {
+                    session_id: agent.clone(),
+                    engine,
                 }
             }
             Self::Seen { agent } => {

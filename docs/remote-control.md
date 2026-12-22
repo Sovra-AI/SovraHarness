@@ -274,7 +274,7 @@ current app and sends observed target IDs for clicks, not arbitrary coordinates
 or internal commands. Phone controls must support composing chats, sending,
 viewing replies and stopping ongoing work through real app controls. Coding agents
 are the one exception, because a person running several must reach one that is not on
-screen: a phone sends one of eight typed actions, described under *Coding agents*. Sensitive
+screen: a phone sends one of the typed actions, described under *Coding agents*. Sensitive
 entry retains desktop masking. This is not a general filesystem, shell, raw
 `Command` or credential API; existing confirmations remain visible and required.
 
@@ -439,6 +439,7 @@ Installation and sign-in happen on the computer. The helper ID is `antigravity`.
 | --- | --- | --- |
 | `open` | `agent` | Opens it in the window; the phone then shows it as [Code](#code-on-a-phone) |
 | `seen` | `agent` | Marks its news as read |
+| `set_helper` | `agent`, `helper` | Switches the named idle agent to a ready helper ID or `sovra` for the built-in helper. Leaves permissions unchanged. An older computer can refuse with `invalid_request`. Check the agent again before showing the new helper. |
 | `answer` | `agent`, `call`, `allow` | Allows one waiting step once, or declines it |
 | `reply` | `agent`, `call`, `answers` (a list of answers per question) | Answers its question |
 | `send` | `agent`, `text` | Sends it a message, as the person |
@@ -568,7 +569,11 @@ model as it was. When the computer has no other model, the list holds a `Note` s
 `Show more models` brings the next thirty, and the model in use is always among them.
 After the list closes, `Code session model: <choice>` still says what the project uses.
 
-An open picker for language, how much the helper thinks, how much it asks, who does the coding, the helper style,
+**Who does the coding** uses `set_helper` with the specific agent and helper IDs.
+It never types a helper name into the desktop. If the computer does not support
+the action, choose the helper on the computer.
+
+An open picker for language, how much the helper thinks, how much it asks, the helper style,
 or which board a project runs on reports its search box (`Search...`) but not its
 choices: a phone chooses by typing the choice there and pressing Enter, and reads the
 picker's name again to see what it is now set to.

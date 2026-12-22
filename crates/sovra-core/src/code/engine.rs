@@ -723,6 +723,12 @@ impl CodeEngine {
         })
     }
 
+    /// A mode that must be acknowledged before a prompt cannot safely be
+    /// switched mid-request. This includes the time spent starting the helper.
+    pub fn can_change_mode_live(&self, from: PermissionMode, to: PermissionMode) -> bool {
+        self.required_mode(from) == self.required_mode(to)
+    }
+
     /// Keep the helper's independent permission switch out of the model picker.
     pub fn offers_option(&self, option: &str) -> bool {
         self.id != "antigravity" || option != "mode"
@@ -1045,6 +1051,14 @@ mod tests {
         assert!(!agy.offers_option("mode"));
         assert_eq!(agy.required_mode(PermissionMode::Auto), Some("default"));
         assert_eq!(agy.required_mode(PermissionMode::Plan), Some("plan"));
+        assert!(!agy.can_change_mode_live(PermissionMode::Manual, PermissionMode::Plan));
+        assert!(!agy.can_change_mode_live(PermissionMode::Plan, PermissionMode::Auto));
+        assert!(agy.can_change_mode_live(PermissionMode::Auto, PermissionMode::Manual));
+        assert!(
+            engine("claude")
+                .unwrap()
+                .can_change_mode_live(PermissionMode::Manual, PermissionMode::Plan)
+        );
         assert_eq!(engine_for_plugin(""), None);
         for alias in [
             "anti gravity",

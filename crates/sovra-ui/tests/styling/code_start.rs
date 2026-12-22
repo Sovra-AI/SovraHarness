@@ -792,3 +792,105 @@ fn new_agent_shows_the_same_distinct_folder_as_the_project_list(cx: &mut TestApp
         );
     });
 }
+
+#[gpui_kit::test]
+fn switching_project_in_new_agent_uses_its_own_helper_and_permissions(cx: &mut TestAppContext) {
+    let mut first = numbered(1, "one", "Catalog", Some("claude"));
+    first.mode = PermissionMode::Auto;
+    let mut second = numbered(2, "two", "Search", Some("codex"));
+    second.folder = "/projects/shop".into();
+    let desk = desk_with(cx, SIZES[2], &[first, second]);
+    open_new_agent(&desk, cx);
+    desk.draw(cx, |window, cx| {
+        assert_eq!(
+            label(window, "code-new-agent-mode"),
+            "How much it asks first: Auto"
+        );
+        window.input("Add a photo page", cx);
+        window.click("code-new-agent-project", cx);
+        window.render_frame(cx);
+        window.input("shop", cx);
+        window.render_frame(cx);
+        window.press("enter", cx);
+    });
+    desk.draw(cx, |window, cx| {
+        assert_eq!(label(window, "code-new-agent-project"), "Project: shop");
+        assert_eq!(
+            label(window, "code-new-agent-mode"),
+            "How much it asks first: Ask first"
+        );
+        window.click("code-new-agent-start", cx);
+    });
+    assert_eq!(
+        take(&desk.commands),
+        CodeCommand::StartAgent(AgentStart {
+            folder: "/projects/shop".into(),
+            engine: Some("codex".into()),
+            ..start(false, StartingPoint::Ask)
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn picking_a_new_folder_does_not_carry_auto_or_an_external_helper(cx: &mut TestAppContext) {
+    let mut first = numbered(1, "one", "Catalog", Some("claude"));
+    first.mode = PermissionMode::Auto;
+    let desk = desk_with(cx, SIZES[2], &[first]);
+    open_new_agent(&desk, cx);
+    desk.draw(cx, |window, cx| {
+        window.input("Add a photo page", cx);
+        window.click("code-new-agent-folder", cx);
+    });
+    cx.simulate_path_prompt_response(|_| Some(vec!["/projects/new".into()]));
+    settle(cx);
+    desk.draw(cx, |window, cx| {
+        assert_eq!(
+            label(window, "code-new-agent-mode"),
+            "How much it asks first: Ask first"
+        );
+        window.click("code-new-agent-start", cx);
+    });
+    assert_eq!(
+        take(&desk.commands),
+        CodeCommand::StartAgent(AgentStart {
+            folder: "/projects/new".into(),
+            ..start(false, StartingPoint::Ask)
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn helper_discovery_keeps_the_mode_and_helper_chosen_for_this_project(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[2]);
+    open_new_agent(&desk, cx);
+    desk.draw(cx, |window, cx| {
+        window.input("Add a photo page", cx);
+        window.click("code-new-agent-who-codex", cx);
+        window.click("code-new-agent-mode", cx);
+        window.render_frame(cx);
+        window.input("Plan only", cx);
+        window.render_frame(cx);
+        window.press("enter", cx);
+    });
+    desk.deliver(
+        CodeEvent::EnginesFound {
+            engines: vec!["claude".into(), "codex".into(), "grok".into()],
+        },
+        cx,
+    );
+    desk.draw(cx, |window, cx| {
+        assert_eq!(
+            label(window, "code-new-agent-mode"),
+            "How much it asks first: Plan only"
+        );
+        window.click("code-new-agent-start", cx);
+    });
+    assert_eq!(
+        take(&desk.commands),
+        CodeCommand::StartAgent(AgentStart {
+            mode: PermissionMode::Plan,
+            engine: Some("codex".into()),
+            ..start(false, StartingPoint::Ask)
+        })
+    );
+}

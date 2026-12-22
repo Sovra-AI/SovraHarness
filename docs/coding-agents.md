@@ -10,8 +10,10 @@ what was decided and what is still open. The rest of the Code tab is in
 ## Using it
 
 1. **New agent** (⌘⇧N, or Ctrl+Shift+N). Say what it should do, pick who does the
-   work, and press **Start**. The project and how much the agent asks first are filled
-   in from the last agent in that project. **Start and add another** keeps the page
+   work, and press **Start**. Check the project before you start. Choosing a different
+   project fills in its last agent’s helper and permission setting. **Another folder…**
+   starts with **Sovra** and **Ask first**. You can change both here.
+   **Start and add another** keeps the page
    open for the next one. `/new-agent fix the login page` does the same from chat or
    from Code's own message box.
    With no project yet, the same page asks for its folder. **Another folder…** opens
@@ -260,7 +262,8 @@ answer a sign-in it offered, Sovra goes on to the tool's own login command.
 Otherwise Sovra runs the tool's own login command in a terminal shown on the same
 page, in your home folder, and you answer the tool's questions there. **Close**
 stops it, and Sovra then asks the helper whether you are signed in. The terminal
-goes away when the sign-in ends. When the login command ends without signing
+goes away when the sign-in ends. Sovra waits for the login program’s result, even
+if the terminal stops showing output first. When the login command ends without signing
 anybody in, the helper's row says so ("Signing in to Grok didn't work: its sign-in
 ended before it was finished. Press Sign in to try again.") instead of only
 showing the button again. A sign-in is started from the computer itself, never
