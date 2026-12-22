@@ -22,6 +22,8 @@ pub(crate) const CHANGE_PAGE: usize = 30;
 pub(crate) struct ListedChatModel {
     pub(crate) key: ModelKey,
     pub(crate) name: String,
+    pub(crate) choice_label: String,
+    pub(crate) search_text: String,
     price: String,
     good_for: String,
 }
@@ -231,30 +233,49 @@ impl ModelsView {
     }
 
     fn build_switchable_chat_models(&self) -> Vec<ListedChatModel> {
-        let mut models = Vec::new();
+        let mut choices = Vec::new();
         for connection in self
             .state
             .connections
             .iter()
             .filter(|connection| connection.is_ready())
         {
-            let Some(catalog) = self.state.catalogs.get(&connection.id) else {
-                continue;
-            };
-            for info in catalog
-                .snapshot
-                .models
-                .iter()
-                .filter(|info| info.can_chat())
-            {
-                models.push(ListedChatModel {
-                    key: info.key(&connection.id),
-                    name: info.name.clone(),
-                    price: info.plain_price(),
-                    good_for: info.plain_good_for(),
-                });
+            if let Some(catalog) = self.state.catalogs.get(&connection.id) {
+                choices.extend(
+                    catalog
+                        .snapshot
+                        .models
+                        .iter()
+                        .filter(|info| info.can_chat())
+                        .map(|info| (connection, info)),
+                );
             }
         }
+        // Disambiguate before filtering so a choice keeps its name as the query changes.
+        let labels = sovra_core::code::readout::distinct_choice_names(
+            &choices
+                .iter()
+                .map(|(connection, info)| (info.name.as_str(), connection.name.as_str()))
+                .collect::<Vec<_>>(),
+        );
+        let mut models: Vec<_> = choices
+            .into_iter()
+            .zip(labels)
+            .map(|((connection, info), choice_label)| ListedChatModel {
+                key: info.key(&connection.id),
+                name: info.name.clone(),
+                search_text: format!(
+                    "{} {} {}",
+                    choice_label,
+                    connection.name,
+                    connection.kind.label()
+                )
+                .to_lowercase(),
+                choice_label,
+                price: info.plain_price(),
+                good_for: info.plain_good_for(),
+            })
+            .collect();
         models.sort_by(|left, right| {
             (&left.name, &left.key.connection_id, &left.key.model_id).cmp(&(
                 &right.name,
@@ -645,6 +666,7 @@ impl ModelsView {
                                             name,
                                             price,
                                             good_for,
+                                            ..
                                         } = listed;
                                         let accessible =
                                             format!("Use {name}. {price}. {good_for}");

@@ -492,14 +492,23 @@ so below the settings' window the two overlap on paper.
 The chat model and the Code project's model are named choices, the same way the
 permission list is. On the chat message box, a button named `<name>. Change the chat model`
 (`No chat model yet. Change the chat model` when none is in use) opens a `RadioGroup`
-named `Chat models`. Under More, `Change the Code model` opens a `RadioGroup` named
+named `Chat models` inside a `ScrollView` named `Chat model choices`. While open,
+the picker fills the chat pane. A `Status` named `Current model: <name>`, the
+`Cancel change` button and the `Search chat models` text input stay above the list.
+Search matches model and provider names across the whole catalog. Changing the
+query resets the scroll position and page. An empty search result shows the
+`Note` `No matching models. Try another name.` Clear the field to browse again.
+Scroll the named view to reveal an offscreen choice before pressing it.
+
+Under More, `Change the Code model` opens a `RadioGroup` named
 `Code session models`. Each choice is a `Button` named with the name a person would
 recognize (`Use the chat model` is one of the Code choices). When two models share a
 name, the connection is added after ` · `. The one in use is `checked`. Pressing a
 choice sets it and closes the list. `Cancel change` closes the list and leaves the
 model as it was. When the computer has no other model, the list holds a `Note` saying
 `No other models are listed yet.` The open list shows thirty names at a time;
-`Show more models` brings the next thirty, and the model in use is always among them.
+`Show more models` brings the next thirty. The model in use is included when
+it matches the search, even if it sorts past the current page.
 After the list closes, `Code session model: <choice>` still says what the project uses.
 
 An open picker for language, how much the helper thinks, who does the coding, the agent,

@@ -1439,6 +1439,71 @@ fn the_folder_picker_never_opens_for_a_phone(cx: &mut TestAppContext) {
     }));
 }
 
+#[gpui_kit::test]
+fn chat_model_search_reaches_past_the_first_page(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 640., 420.);
+    let catalog: Vec<_> = (0..65).map(|i| format!("Writer {i:02}")).collect();
+    desk.offer_models(
+        cx,
+        &catalog.iter().map(String::as_str).collect::<Vec<_>>(),
+        "Writer 00",
+    );
+    cx.update_window(desk.window, |_, window, cx| {
+        desk.shell.read(cx).models().update(cx, |models, cx| {
+            models.open_for_purpose(sovra_core::files::ModelPurpose::Images, window, cx);
+        });
+    })
+    .unwrap();
+    let chip = readout::chat_model_chip_label("Writer 00");
+    let search = "Search chat models";
+    let open = desk.press(cx, "Button", &chip);
+    assert!(
+        found(&open, "TextInput", search).is_some(),
+        "{}",
+        names(&open)
+    );
+    assert!(found(&open, "ScrollView", "Chat model choices").is_some());
+    assert_eq!(
+        found(&open, "Button", "Writer 00").unwrap()["checked"],
+        true
+    );
+    assert!(!has(&open, "Button", "Writer 64"));
+    let more = desk.press(cx, "Button", readout::SHOW_MORE_MODELS);
+    assert!(has(&more, "Button", "Writer 59"));
+    desk.fill(cx, search, "  oLLaMa ");
+    let provider = desk.look(cx);
+    assert!(found(&provider, "Button", "Writer 00").is_some());
+    assert!(!has(&provider, "Button", "Writer 59"));
+    desk.fill(cx, search, "unknown");
+    let empty = desk.look(cx);
+    assert!(has(&empty, "Note", "No matching models. Try another name."));
+    let group = found(&empty, "RadioGroup", readout::CHAT_MODELS).unwrap();
+    assert!(
+        elements(&empty)
+            .iter()
+            .all(|row| row["role"] != "Button" || !center_in(group, row)),
+        "{}",
+        names(&empty)
+    );
+    desk.press(cx, "Button", readout::CANCEL_MODEL_CHANGE);
+    assert_eq!(desk.activated(), [] as [ModelKey; 0]);
+    let reopened = desk.press(cx, "Button", &chip);
+    assert!(found(&reopened, "Button", "Writer 00").is_some());
+    desk.fill(cx, search, "wRitER 64");
+    let filtered = desk.look(cx);
+    assert!(found(&filtered, "Button", "Writer 64").is_some());
+    assert!(found(&filtered, "Status", "Current model: Writer 00").is_some());
+    assert!(!has(&filtered, "Button", readout::SHOW_MORE_MODELS));
+    desk.press(cx, "Button", "Writer 64");
+    assert_eq!(
+        desk.activated(),
+        [ModelKey {
+            connection_id: "local".into(),
+            model_id: "Writer 64".into(),
+        }]
+    );
+}
+
 /// A phone changes the chat model, and a Code project's model, by pressing the
 /// name the computer offers. Backing out leaves the model as it was.
 #[gpui_kit::test]
