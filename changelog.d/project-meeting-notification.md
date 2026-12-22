@@ -1,1 +1,0 @@
-- Desktop automation can follow a reminder from the notification bell to the project board.

@@ -13,6 +13,23 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.56.0] — 2026-12-22
+
+- **See what a project can use.** Ask about linked files and check document
+  references on desktop or a paired phone. Track cards in chat or on a board,
+  open linked coding workspaces and review exactly what a chosen group receives.
+  Updating a shared note keeps your edits and respects its on or off switch.
+
+- Project lookups keep the question as their chat title. Document references
+  also recognise hyphenated amounts when matching a reply to a passage.
+  Searching Skills for “one thing together” still finds Projects.
+
+- Desktop automation can follow a reminder from the notification bell to the project board.
+
+- Take meeting notes in a project or on a paired phone. Preview actions before
+  saving them as to-dos, set reminders and see progress when you reopen the meeting.
+  Type `@` in chat to choose a project and add a to-do in one message.
+
 ## [0.55.0] — 2026-12-22
 
 - **Switch coding helpers safely from your phone.** A choice goes to the selected
@@ -5796,7 +5813,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.55.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.56.0...HEAD
+[0.56.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.55.0...v0.56.0
 [0.55.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.2...v0.54.0
 [0.53.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.53.1...v0.53.2
