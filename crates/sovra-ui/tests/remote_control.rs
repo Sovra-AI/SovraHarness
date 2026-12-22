@@ -661,3 +661,108 @@ fn phone_inspection_updates_a_team_card_even_before_the_reply(cx: &mut TestAppCo
     assert_eq!(reply["speaker"]["name"], "Priya");
     assert_eq!(reply["label"], "Make a welcome sign.");
 }
+
+#[gpui_kit::test]
+fn phone_refresh_cannot_pull_desktop_back_to_a_failed_chat(cx: &mut TestAppContext) {
+    use sovra_core::NavTab;
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(1400.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    deliver(cx, &events, RemoteEvent::State(active()));
+    let session_id = cx
+        .update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.send_prompt_text("What can you do?", window, cx);
+            });
+            shell.read(cx).workspace().session_id.clone()
+        })
+        .unwrap();
+    events
+        .send_blocking(Event::AgentError {
+            session_id: session_id.clone(),
+            message: "model.unavailable: OpenRouter chat stream could not be read".into(),
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    let phone_click = |cx: &mut TestAppContext, label: &str| {
+        let view = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+        let button = view["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["role"] == "Button" && e["label"] == label && e["visible"] == true)
+            .expect("visible sidebar button");
+        request(
+            cx,
+            &events,
+            &commands,
+            view["revision"].as_str(),
+            UiRequest::Click {
+                target: button["target"].as_str().unwrap().to_owned(),
+            },
+        )
+    };
+    for (target, tab) in [
+        ("nav-settings", NavTab::Settings),
+        ("nav-skills", NavTab::Skills),
+    ] {
+        let chat = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+        assert_eq!(chat["photo_input"], true);
+        cx.update_window(window.into(), |_, window, cx| {
+            crate::nav::click_in_sidebar(window, target, cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).workspace().active_tab, tab);
+        })
+        .unwrap();
+        // A phone left on Chat inspects again and clicks Chat once when it loses the composer.
+        cx.executor().advance_clock(Duration::from_secs(2));
+        let result = phone_click(cx, "Chat");
+        cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, tab));
+        assert_eq!(result.unwrap_err().code, ErrorCode::InvalidRequest);
+        // A second, deliberate visit still works.
+        phone_click(cx, "Chat").unwrap();
+        cx.update(|cx| {
+            let state = shell.read(cx).workspace();
+            assert_eq!(state.active_tab, NavTab::Chat);
+            assert_eq!(state.session_id, session_id);
+            assert!(state.messages.last().unwrap().text.contains("OpenRouter"));
+        });
+    }
+    // A phone-driven switch is never treated as competing with the desktop.
+    phone_click(cx, "Skills").unwrap();
+    phone_click(cx, "Chat").unwrap();
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
+
+    // Code has the same automatic return. The phone controls must stay reachable.
+    phone_click(cx, "Code").unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("remote-control-badge", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(
+        phone_click(cx, "Code").unwrap_err().code,
+        ErrorCode::InvalidRequest
+    );
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings));
+
+    phone_click(cx, "Chat").unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        crate::nav::click_in_sidebar(window, "nav-projects", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    // A later tap needs no retry even if the phone never tried an automatic return.
+    cx.executor().advance_clock(Duration::from_secs(30));
+    phone_click(cx, "Chat").unwrap();
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
+}

@@ -211,6 +211,7 @@ pub struct Shell {
     /// The conversation last reported to the runtime as the one on screen, so a paired
     /// phone reads the chat its typing goes into; sent again only when it changes.
     announced_open_chat: Option<String>,
+    phone_navigation: crate::remote_control_view::PhoneNavigation,
     /// The People list's last search, reused while nothing it reads changed.
     pub(crate) people_list: std::cell::RefCell<crate::knowledge_view::PeopleListCache>,
     _people_search_events: Subscription,
@@ -1567,6 +1568,7 @@ impl Shell {
             people_groups_shown: sovra_core::PEOPLE_PAGE,
             people_revision: 0,
             announced_open_chat: None,
+            phone_navigation: crate::remote_control_view::PhoneNavigation::default(),
             people_list: std::cell::RefCell::default(),
             _people_search_events: people_search_events,
             people_open_review: None,
@@ -2051,6 +2053,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .phone_navigation
+            .decline_return(tab, self.state.remote_control.session, cx)
+        {
+            return;
+        }
         // Native buttons preserve mouse focus. Release the old page's input so
         // Tab reaches controls on the newly opened page.
         self.focus_handle.focus(window, cx);
@@ -2064,6 +2072,12 @@ impl Shell {
     pub fn select_tab(&mut self, tab: NavTab, cx: &mut Context<Self>) {
         self.knowledge_map.close();
         self.explorer.reading_personal_source = false;
+        self.phone_navigation.changing_tab(
+            self.state.active_tab,
+            tab,
+            self.state.remote_control.session,
+            cx,
+        );
         self.state.select_tab(tab);
         if tab == NavTab::Code {
             self.code_view.update(cx, crate::code_view::CodeView::load);

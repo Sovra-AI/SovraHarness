@@ -79,6 +79,13 @@ To rename a computer, change **Computer name** and choose **Save name** there.
 Updated phone apps pick up the name the next time they connect. Switch away
 and back to reconnect without scanning another code.
 
+If you leave **Chat** or **Code** on your computer, a connected phone may try
+to reopen it automatically. For ten seconds, Sovra declines the first request
+from that phone session to switch back through the sidebar. Your chosen page
+stays open, including **Settings** after a failed reply. If you meant to switch
+back, tap the page on your phone again. You can always switch back immediately
+on the computer.
+
 Choose **Disconnect** beside a phone on the computer or in **Settings** on
 the phone. One tap removes that pairing. Disconnecting the last phone also
 closes the pairing code and turns phone control off. Other phones stay paired.

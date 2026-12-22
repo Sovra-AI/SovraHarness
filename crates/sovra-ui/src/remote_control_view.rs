@@ -11,21 +11,79 @@ use gpui_kit::{App, Context, IntoElement, ParentElement as _, Styled as _, Windo
 use sovra_core::{
     Command, NavTab,
     development::UiRequest,
+    group::DeviceId,
     remote_control::{ErrorCode, RemoteCommand, RemoteFailure},
 };
 use std::hash::{Hash as _, Hasher as _};
 
 #[derive(Default)]
-struct RemoteInput(bool);
+enum RemoteInput {
+    #[default]
+    Local,
+    Phone,
+    NavigationDeclined,
+}
 impl gpui_kit::Global for RemoteInput {}
 
 pub(crate) fn is_remote_input(cx: &App) -> bool {
-    cx.try_global::<RemoteInput>().is_some_and(|input| input.0)
+    matches!(
+        cx.try_global::<RemoteInput>(),
+        Some(RemoteInput::Phone | RemoteInput::NavigationDeclined)
+    )
 }
 
-#[cfg(test)]
 pub(crate) fn set_remote_input(on: bool, cx: &mut App) {
-    cx.set_global(RemoteInput(on));
+    cx.set_global(if on {
+        RemoteInput::Phone
+    } else {
+        RemoteInput::Local
+    });
+}
+
+// Older phones click Chat or Code once when a refresh finds that page gone.
+// That click looks like a tap. Protect only the page just left, for the same
+// phone session, and let an immediate second tap through.
+#[derive(Default)]
+pub(crate) struct PhoneNavigation {
+    left: Option<(DeviceId, NavTab, std::time::Instant)>,
+}
+
+impl PhoneNavigation {
+    pub(crate) fn changing_tab(
+        &mut self,
+        from: NavTab,
+        to: NavTab,
+        session: Option<DeviceId>,
+        cx: &App,
+    ) {
+        if is_remote_input(cx) {
+            self.left = None;
+        } else if from != to && matches!(from, NavTab::Chat | NavTab::Code) {
+            self.left = session.map(|id| (id, from, cx.background_executor().now()));
+        } else if self.left.is_some_and(|(_, tab, _)| tab == to) {
+            self.left = None;
+        }
+    }
+
+    pub(crate) fn decline_return(
+        &mut self,
+        tab: NavTab,
+        session: Option<DeviceId>,
+        cx: &mut App,
+    ) -> bool {
+        // Allow time for the two-second poll and its round trips over a relay.
+        const REFRESH_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+        if is_remote_input(cx)
+            && let Some((owner, previous, at)) = self.left.take()
+            && Some(owner) == session
+            && previous == tab
+            && cx.background_executor().now().duration_since(at) < REFRESH_WINDOW
+        {
+            cx.set_global(RemoteInput::NavigationDeclined);
+            return true;
+        }
+        false
+    }
 }
 
 impl Shell {
@@ -547,8 +605,15 @@ pub(crate) fn execute(
             lines,
         },
     };
-    cx.set_global(RemoteInput(true));
+    set_remote_input(true, cx);
     let output = native(request, prefix, viewport, window, cx);
-    cx.set_global(RemoteInput(false));
+    let declined = matches!(cx.global::<RemoteInput>(), RemoteInput::NavigationDeclined);
+    set_remote_input(false, cx);
+    if declined {
+        return Err(failure(
+            ErrorCode::InvalidRequest,
+            "Another page just opened on your computer. Tap again to switch back.",
+        ));
+    }
     output.map_err(|error| failure(ErrorCode::OutcomeUnknown, &error))
 }
