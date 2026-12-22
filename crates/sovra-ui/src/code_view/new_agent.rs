@@ -56,21 +56,6 @@ impl CodeView {
         self.show_new_agent(window, cx);
     }
 
-    /// The same folders offered by Projects, including ones without an active agent.
-    fn known_projects(&self, cx: &App) -> Vec<String> {
-        let Some(shell) = self.shell.upgrade() else {
-            return Vec::new();
-        };
-        shell
-            .read(cx)
-            .state
-            .code
-            .project_entries()
-            .into_iter()
-            .map(|entry| entry.folder)
-            .collect()
-    }
-
     /// The project in front, as New agent's picker names it.
     fn project_here(&self, known: &[String], cx: &App) -> Option<String> {
         let here = self
@@ -166,7 +151,11 @@ impl CodeView {
             return;
         }
         self.new_agent.refresh = false;
-        let known = self.known_projects(cx);
+        let known: Vec<_> = snapshot
+            .projects
+            .iter()
+            .map(|entry| entry.folder.clone())
+            .collect();
         if known.is_empty() {
             // The first project: its folder is asked for here.
             self.new_agent.elsewhere = true;
@@ -190,12 +179,15 @@ impl CodeView {
                 })
                 .or_else(|| known.first().cloned());
         }
-        let projects: Vec<Choice> = known
+        // Keep the distinguishing part visible even in a narrow picker. Only
+        // the label is shortened, never the folder used to start the agent.
+        let projects: Vec<Choice> = snapshot
+            .projects
             .iter()
-            .map(|folder| {
+            .map(|entry| {
                 Choice::new(
-                    folder,
-                    &format!("{} · {folder}", board::folder_name(folder)),
+                    &entry.folder,
+                    &format!("{} · {}", entry.heading(), entry.folder),
                 )
             })
             .collect();
@@ -560,7 +552,7 @@ impl CodeView {
 
     pub(super) fn new_agent_page(
         &mut self,
-        _: &Snapshot,
+        snapshot: &Snapshot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -663,10 +655,15 @@ impl CodeView {
                                 .id("code-new-agent-project")
                                 .accessibility_label(format!(
                                     "Project: {}",
-                                    self.new_agent
-                                        .project
-                                        .as_deref()
-                                        .map_or("none", board::folder_name)
+                                    snapshot
+                                        .projects
+                                        .iter()
+                                        .find(|entry| Some(&entry.folder)
+                                            == self.new_agent.project.as_ref())
+                                        .map_or_else(
+                                            || "none".to_owned(),
+                                            sovra_core::code::projects::ProjectEntry::heading
+                                        )
                                 ))
                                 .size_full(),
                             cx,

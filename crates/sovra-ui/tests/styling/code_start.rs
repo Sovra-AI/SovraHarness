@@ -770,3 +770,19 @@ fn a_question_about_a_start_is_never_missed_or_dropped(cx: &mut TestAppContext) 
         );
     }
 }
+
+#[gpui_kit::test]
+fn new_agent_shows_the_same_distinct_folder_as_the_project_list(cx: &mut TestAppContext) {
+    let mut north = numbered(1, "north", "Catalog", None);
+    north.folder = "/home/sam/work/clients/north/shop".into();
+    let mut south = numbered(2, "south", "Search", None);
+    south.folder = "/home/sam/work/clients/south/shop".into();
+    let desk = desk_with(cx, SIZES[2], &[north, south]);
+    open_new_agent(&desk, cx);
+    desk.draw(cx, |window, _| {
+        assert_eq!(
+            label(window, "code-new-agent-project"),
+            "Project: north/shop"
+        );
+    });
+}
