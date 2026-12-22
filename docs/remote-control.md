@@ -548,6 +548,8 @@ Search matches model and provider names across the whole catalog. Changing the
 query resets the scroll position and page. An empty search result shows the
 `Note` `No matching models. Try another name.` Clear the field to browse again.
 Scroll the named view to reveal an offscreen choice before pressing it.
+Selecting **Chat** again keeps the picker open so a phone can return to the
+same search. **New chat** closes the picker and opens a fresh conversation.
 
 Under More, `Change the Code model` opens a `RadioGroup` named
 `Code session models`. Each choice is a `Button` named with the name a person would

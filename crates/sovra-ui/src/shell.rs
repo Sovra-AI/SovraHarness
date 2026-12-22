@@ -2034,6 +2034,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Older phones reselect Chat when the picker hides the message box.
+        // Keep the search and its keyboard focus until the person chooses or cancels.
+        if tab == NavTab::Chat && self.state.active_tab == tab && self.chat_model_picker.is_some() {
+            self.history_overlay_open = false;
+            cx.notify();
+            return;
+        }
         // Native buttons preserve mouse focus. Release the old page's input so
         // Tab reaches controls on the newly opened page.
         self.focus_handle.focus(window, cx);
@@ -4546,6 +4553,37 @@ mod tests {
     }
 
     /// New chat leaves the message box focused, from another page and from another field.
+    #[gpui_kit::test]
+    fn reselecting_chat_keeps_the_model_picker_until_new_chat(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let window = cx.open_window(size(px(1280.), px(1200.)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            Root::new(shell, window, cx)
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("chat-model-chip", cx);
+            window.render_frame(cx);
+            window.click("nav-chat", cx);
+            window.render_frame(cx);
+            assert!(window.find("chat-model-cancel").visible());
+        })
+        .unwrap();
+        cx.simulate_keystrokes(window.into(), "escape");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("chat-model-picker").is_none());
+            window.click("chat-model-chip", cx);
+            window.render_frame(cx);
+            window.click("chat-new-btn", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("chat-model-picker").is_none());
+            assert!(window.find("chat-model-chip").visible());
+        })
+        .unwrap();
+    }
+
     #[gpui_kit::test]
     fn new_chat_focuses_the_message_box(cx: &mut TestAppContext) {
         let (client, _commands, _events) = Client::loopback();
