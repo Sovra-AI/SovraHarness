@@ -13,6 +13,12 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.58.0] — 2026-12-22
+
+- **Tell development windows apart by session name.** Click **Development
+  mode** to see the tool, session name, Sovra process ID, goal and what to
+  test. These details appear only in development builds.
+
 ## [0.57.1] — 2026-12-22
 
 - **Stay on the page you choose.** A paired phone left on Chat or Code can no
@@ -5826,7 +5832,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.58.0...HEAD
+[0.58.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.1...v0.58.0
 [0.57.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.0...v0.57.1
 [0.57.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.55.0...v0.56.0
