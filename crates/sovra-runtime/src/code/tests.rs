@@ -87,9 +87,20 @@ async fn next_matching(client: &crate::Client, want: fn(&CodeEvent) -> bool) -> 
 /// opened agent is looked at on its own (`projects_tests`).
 async fn next(client: &crate::Client) -> CodeEvent {
     next_matching(client, |event| {
-        !is_git(event) && !matches!(event, CodeEvent::Projects(_))
+        !is_git(event) && !matches!(event, CodeEvent::Projects(_) | CodeEvent::ModelInUse { .. })
     })
     .await
+}
+
+/// A new agent takes its name from the first request, even if setup then fails.
+async fn first_title(client: &crate::Client, session: &CodeSessionSummary, prompt: &str) {
+    assert_eq!(
+        next(client).await,
+        CodeEvent::Renamed {
+            session_id: session.id.clone(),
+            title: sovra_core::code::board::title_for(prompt),
+        }
+    );
 }
 
 async fn next_git(client: &crate::Client) -> CodeEvent {
@@ -222,6 +233,7 @@ async fn invalid_policy_is_visible_and_blocks_opening_or_sending_until_repaired(
             prompt: "Do nothing".into(),
         },
     );
+    first_title(&client, &session, "Do nothing").await;
     assert!(
         matches!(next(&client).await, CodeEvent::Error(message) if message.contains("opencode.json"))
     );
@@ -738,6 +750,7 @@ async fn sending_without_file_access_explains_the_problem() {
             prompt: "Explain this project".into(),
         },
     );
+    first_title(&client, &session, "Explain this project").await;
     // Without project file access the helper can't start; the reason is shown.
     let event = next(&client).await;
     assert!(
@@ -980,14 +993,17 @@ async fn config_changes_revoke_commands_in_an_already_live_session() {
     let client = client(&temp.path().join("code"));
     let session = open(&client, &project).await;
     assert_eq!(next_slash(&client).await.len(), 1);
-    for (effect, expected) in [
+    for (index, (effect, expected)) in [
         ("allow", "Result: allowed."),
         (
             "deny",
             "Result: `echo allowed` (not run: this session asks before such commands).",
         ),
         ("allow", "Result: allowed."),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         std::fs::write(
             &config,
             format!(r#"{{"permissions":[{{"action":"shell","effect":"{effect}"}}]}}"#),
@@ -1001,6 +1017,9 @@ async fn config_changes_revoke_commands_in_an_already_live_session() {
                 arguments: String::new(),
             },
         );
+        if index == 0 {
+            first_title(&client, &session, expected).await;
+        }
         let CodeEvent::TurnStarted { prompt, .. } = next(&client).await else {
             panic!("Expected expanded prompt");
         };
@@ -1050,6 +1069,7 @@ async fn slash_commands_are_listed_expanded_and_sent_with_safe_blocks_run() {
             arguments: "src/lib.rs now".into(),
         },
     );
+    first_title(&client, &session, "Review src/lib.rs now").await;
     let CodeEvent::TurnStarted { prompt, .. } = next(&client).await else {
         panic!("Expected the expanded request to start a turn");
     };
@@ -1095,6 +1115,7 @@ async fn a_failed_turn_cannot_revert_unrelated_editor_changes() {
             prompt: "Change a.txt".into(),
         },
     );
+    first_title(&client, &session, "Change a.txt").await;
     assert!(matches!(next(&client).await, CodeEvent::TurnStarted { .. }));
     assert!(matches!(next(&client).await, CodeEvent::TurnEnded { .. }));
     // These changes happen after a failed request and do not belong to it.
@@ -1438,7 +1459,7 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
     }
     assert_eq!(
         exported,
-        ["garden-conversation.md", "garden-conversation-2.md"]
+        ["new-agent-conversation.md", "new-agent-conversation-2.md"]
     );
     // The export is a real project file: it opens like any other.
     send(
@@ -1450,7 +1471,7 @@ async fn the_files_pane_lists_folders_opens_files_and_finds_paths() {
     );
     assert!(matches!(
         next(&client).await,
-        CodeEvent::FileOpened { text, .. } if text.starts_with("# garden\n")
+        CodeEvent::FileOpened { text, .. } if text.starts_with("# New agent\n")
     ));
     send(
         &client,
@@ -1613,7 +1634,8 @@ async fn opening_a_folder_that_does_not_exist_yet_creates_it() {
     assert!(!project.exists());
     let session = open(&client, &project).await;
     assert!(project.is_dir(), "the folder was created");
-    assert_eq!(session.title, "stock-tracker");
+    assert_eq!(session.title, "New agent");
+    assert_eq!(Path::new(&session.folder), project.canonicalize().unwrap());
     stop(client).await;
 }
 

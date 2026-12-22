@@ -6,6 +6,21 @@ use super::*;
 use sovra_core::code::starting_point::{self, NoCopy, StartingPoint};
 use sovra_core::code::{AgentStart, PermissionMode};
 
+/// Keep the short test prompts as names. A naming request must neither trigger
+/// tool calls nor count as a turn when checking what the coding helper heard.
+pub(super) fn naming_reply(request: &http::Request) -> Option<http::Reply> {
+    let message = request.body["messages"].as_array()?.last()?;
+    let content = &message["content"];
+    let prompt = content.as_str().or_else(|| content[0]["text"].as_str())?;
+    let (_, body) = prompt.split_once("<message>\n")?;
+    let (title, _) = body.split_once("\n</message>")?;
+    Some(reply(
+        &json!({"role":"assistant","content":title}),
+        "stop",
+        request.body["stream"] == true,
+    ))
+}
+
 /// "Write the API" answers at once; "Tell them" looks up the other agent and writes
 /// to it; an agent that was written to says it has read it.
 fn office() -> http::Server {
@@ -14,6 +29,9 @@ fn office() -> http::Server {
             return http::Reply::json(
                 &json!({"data":[{"id":"goal-model","supported_parameters":["tools"]}]}),
             );
+        }
+        if let Some(title) = naming_reply(request) {
+            return title;
         }
         let messages = request.body["messages"].to_string();
         let stream = request.body["stream"] == true;

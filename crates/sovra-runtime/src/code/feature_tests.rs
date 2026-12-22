@@ -17,7 +17,7 @@ use sovra_core::code::{AgentStart, CallState, CodeAnswer, PermissionMode};
 /// - "Write shared": writes `shared.txt` and says what came of it;
 /// - anything else: "Done.".
 ///
-/// Every request it was sent is kept in `heard`.
+/// Every coding request it was sent is kept in `heard`.
 /// What ends a streamed reply.
 const END: &str = "data: [DONE]\n\n";
 
@@ -30,6 +30,9 @@ fn helper(
             return http::Reply::json(
                 &json!({"data":[{"id":"goal-model","supported_parameters":["tools"]}]}),
             );
+        }
+        if let Some(title) = agents::naming_reply(request) {
+            return title;
         }
         let stream = request.body["stream"] == true;
         let mut said = String::new();
@@ -67,14 +70,6 @@ fn helper(
                 stream,
             )
         };
-        // Only the helper's own requests carry tools; one that names the session
-        // from its first words does not, and must not wait.
-        let works = request.body["tools"]
-            .as_array()
-            .is_some_and(|tools| !tools.is_empty());
-        if !works {
-            return says("Done.");
-        }
         if asked == "Hold on" {
             if results > 0 {
                 return says("Held on.");
