@@ -38,6 +38,7 @@ pub(super) enum RailItem {
     /// The goal several agents share, over them.
     Goal(several::GoalHead),
     Row(Box<SessionRow>),
+    Terminal(terminal_agents::Row),
 }
 
 /// What the person pressed × on, while the list asks what that does.
@@ -224,8 +225,11 @@ impl SessionRow {
 
 /// Every session of the project in front: the ones on the board in its order, then
 /// the archived ones. Other projects' agents are not drawn at all.
-pub(super) fn rows(state: &CodeState, models: &ModelsState) -> Vec<SessionRow> {
-    let board = state.project_board();
+pub(super) fn rows(
+    state: &CodeState,
+    board: &sovra_core::code::board::AgentBoard,
+    models: &ModelsState,
+) -> Vec<SessionRow> {
     let shown = board.cards();
     let archived = state
         .sessions
@@ -266,20 +270,36 @@ fn model_words(
 }
 
 /// `2 need you · 1 working`, or `None` when nothing is going on.
-pub(super) fn summary(rows: &[SessionRow]) -> Option<String> {
-    summary_of(rows.iter().filter(|row| !row.archived).map(|row| row.state))
+pub(super) fn summary(snapshot: &Snapshot) -> Option<String> {
+    summary_of(
+        snapshot
+            .rows
+            .iter()
+            .filter(|row| !row.archived)
+            .map(|row| row.state),
+        &snapshot.terminal,
+    )
 }
 
 /// The same words for every project's agents: what the top bar's **Agents** says,
 /// whichever project is shown.
 pub(super) fn summary_everywhere(board: &sovra_core::code::board::AgentBoard) -> Option<String> {
-    summary_of(board.cards().into_iter().map(|card| card.state))
+    summary_of(
+        board.cards().into_iter().map(|card| card.state),
+        &board.terminal,
+    )
 }
 
-fn summary_of(states: impl Iterator<Item = AgentState>) -> Option<String> {
-    let states: Vec<AgentState> = states.collect();
+fn summary_of(
+    states: impl Iterator<Item = AgentState>,
+    terminals: &sovra_core::code::terminal_agents::Snapshot,
+) -> Option<String> {
+    let waiting = terminal_agents::waiting(terminals);
+    let states: Vec<AgentState> = states
+        .chain(std::iter::repeat_n(AgentState::NeedsYou, waiting))
+        .collect();
     let count = |state| states.iter().filter(|shown| **shown == state).count();
-    let parts: Vec<String> = [
+    let mut parts: Vec<String> = [
         (AgentState::NeedsYou, "needs you", "need you"),
         (AgentState::Stuck, "couldn't finish", "couldn't finish"),
         (AgentState::Finished, "finished", "finished"),
@@ -292,6 +312,12 @@ fn summary_of(states: impl Iterator<Item = AgentState>) -> Option<String> {
         count => Some(format!("{count} {many}")),
     })
     .collect();
+    if !terminals.agents.is_empty() {
+        parts.push(match terminals.agents.len() {
+            1 => "1 in a terminal".to_owned(),
+            count => format!("{count} in terminals"),
+        });
+    }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
@@ -345,6 +371,7 @@ impl CodeView {
 
     /// Puts the Agents page in front, leaving the pane it attends to as it is.
     pub(super) fn enter_agents(&mut self, cx: &mut Context<Self>) {
+        self.close_dashboard(cx);
         self.removing = None;
         if let Some(carried) = &mut self.carried {
             carried.send = false;
@@ -439,7 +466,14 @@ impl CodeView {
             })
             .cloned()
             .collect();
-        let empty = rows.is_empty();
+        let terminals = snapshot
+            .terminal
+            .agents
+            .iter()
+            .filter(|agent| !self.archived && terminal_agents::matches(agent, &query))
+            .map(terminal_agents::Row::new)
+            .collect::<Vec<_>>();
+        let empty = rows.is_empty() && terminals.is_empty();
         let any_archived = snapshot.rows.iter().any(|row| row.archived);
         // Headings appear once something is going on; a plain list needs none.
         let grouped = !self.archived && rows.iter().any(|row| row.state != AgentState::Quiet);
@@ -469,6 +503,7 @@ impl CodeView {
         if !snapshot.projects.is_empty() {
             items.push(RailItem::AgentsHead);
         }
+        items.extend(terminals.into_iter().map(RailItem::Terminal));
         let mut group = None;
         let counts = AgentState::ALL
             .map(|state| (state, rows.iter().filter(|row| row.state == state).count()));
@@ -596,6 +631,7 @@ impl CodeView {
                 ),
                 RailItem::Group(state, count) => format!("{state:?}{count}"),
                 RailItem::Goal(head) => head.key(),
+                RailItem::Terminal(row) => row.key(),
                 RailItem::Row(row) => row.key(&self.expanded),
             })
             .collect();
@@ -645,6 +681,7 @@ impl CodeView {
                         }
                         Some(RailItem::Group(state, count)) => group_heading(*state, *count, cx),
                         Some(RailItem::Goal(head)) => several::goal_heading("list", head, cx),
+                        Some(RailItem::Terminal(row)) => row.link("rail", cx),
                         Some(RailItem::Row(row)) => {
                             view.session_row(row, active.as_deref() == Some(&row.id), cx)
                         }

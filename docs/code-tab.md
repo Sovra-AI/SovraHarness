@@ -157,9 +157,9 @@ button there shows the ones you put away; its box (**Find an agent or project**)
 one by name or folder. It stays open where there is room. Sovra keeps up to 512 agents,
 archived ones included; once it holds that many, no new agent starts and it says so.
 
-A paired phone shows Code as a screen of its own and can do the same things from it:
-start in a project, follow the helper as it works, allow or decline a step, answer its
-questions, stop it, undo its changes, and read the files and what it changed. What the
+For agents started through Sovra, a paired phone can start in a project, follow
+the helper, allow or decline a step, answer its questions, stop it, undo its
+changes and read the files. External terminal approvals stay on the computer. What the
 phone reads of this page is in [Code on a phone](remote-control.md#code-on-a-phone).
 
 While Code works on a visual task, a compatible paired phone shows the latest
@@ -907,6 +907,11 @@ their tools and read the documents they offer, and their prompts appear in the `
 menu as `/<service>:<prompt>`. If the project's `opencode.json` lists services
 (`mcp.servers`), More shows them with **Add to Connections**; nothing starts until you
 add one, and a program asks you first.
+
+Already running a coding helper in another terminal on Linux or macOS?
+Open its folder in **Projects** and choose **Agents**. Expand its **Terminal**
+row to see where it works. On Linux, **Agents → Terminals** can connect future
+approval requests. See [Agents in other terminals](coding-agents.md#agents-in-other-terminals).
 
 **Terminal** in the bar (under More in a narrow window) opens your own shell in the
 project folder (`/code-terminal`, or **Type commands in your project yourself** on

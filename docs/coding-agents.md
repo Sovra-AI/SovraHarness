@@ -7,6 +7,8 @@ using it, then records the plan behind it: what was wrong, what was researched,
 what was decided and what is still open. The rest of the Code tab is in
 [Code tab](code-tab.md).
 
+Already running a helper in a terminal? [Find it in your project](#agents-in-other-terminals).
+
 ## Using it
 
 1. **New agent** (⌘⇧N, or Ctrl+Shift+N). Say what it should do, pick who does the
@@ -45,12 +47,12 @@ what was decided and what is still open. The rest of the Code tab is in
    Each question takes the keyboard when it opens: Tab reaches its answers, Enter
    presses the one in focus, and Esc starts nothing. Enter alone does not answer,
    so a second press of Enter after **Start** saves nothing.
-3. **Agents** (⌘⇧A, or Ctrl+Shift+A, or `/coding-agents`) shows every agent of
-   the project in front side by side, each in its own live pane: what it is writing and doing, what it waits
-   for, and a box to write to it. You need not open an agent to follow it, answer
-   it or steer it. See [The Agents page](#the-agents-page).
-4. **Notifications.** The bell, the computer's own notification and a connected
-   phone say when an agent needs your OK, has a question, finished or got stuck.
+3. **Agents** (⌘⇧A, Ctrl+Shift+A or `/coding-agents`) shows the current
+   project's agents. Each agent started in Sovra has a pane with its progress,
+   requests and a message box. [Terminal rows](#agents-in-other-terminals)
+   show helpers you started elsewhere.
+4. **Notifications.** For agents started in Sovra, the bell, the computer and a
+   connected phone say when one needs your OK, has a question, finished or got stuck.
    Clicking one opens that agent, and switches to its project when it is another
    one. Looking at an agent clears its news.
 5. **Bring into project.** Offered each time an agent in its own copy finishes, on
@@ -404,7 +406,8 @@ Sovra's data folder.
 ## The Agents page
 
 The page shows the agents in your selected project. Choose **All projects** to
-see them together.
+see them together. [Agents in other terminals](#agents-in-other-terminals)
+have their own rows. The numbered panes below are for agents Sovra started.
 
 - **Starting with one agent.** With one agent and no open terminals, its pane
   sits in the middle of the page. **Ready for a task** means you can type in
@@ -418,7 +421,7 @@ see them together.
   details open automatically unless it needs your answer. You can hide or show
   them without leaving the page or losing your draft.
 
-- **Every agent has a number.** It gets the lowest free number when it starts and
+- **Each agent started in Sovra has a number.** It gets the lowest free number when it starts and
   keeps it, also after Sovra restarts, until you archive it. Panes stand in number
   order. The first nine agents by number always have a pane, and no pane changes
   its place in that order because an agent starts working or needs you; a row only
@@ -565,24 +568,78 @@ When the control that had the keyboard goes away (the **Allow** you pressed with
 Enter, a pane you archived), the keyboard goes to the pane you are on, so these
 keys keep working without a click.
 
-### What still needs a terminal
+### Agents in other terminals
 
-The page replaces a terminal window full of agents. It does not replace all of a
-terminal:
+On Linux or macOS, choose the folder under **Code → Projects**. For a folder
+you haven't opened, choose **New project → Choose a folder…**. Open **Agents**
+or use `/coding-agents`. Leave your helper running in its original terminal.
+
+Sovra checks about every five seconds for interactive Claude Code, Codex, Grok,
+Antigravity, Gemini CLI and OpenCode sessions under your computer account.
+Expand a **Terminal** row to check the folder and process number. The branch
+appears when available. **Git** also links to the helper from its worktree.
+A project includes its subfolders and corresponding folders in linked Git
+worktrees. A checkout opened directly takes priority.
+
+If a row is missing, try **All projects** and **Find terminal agents again**.
+Check the helper's working folder. Scripts, remote machines, sessions without
+a terminal and some launchers may be invisible. Windows has no discovery.
+The row disappears when the process ends. Sovra never imports its conversation
+or stops that process when you quit.
+
+**Open the helper's own view.** These buttons run the installed program in the
+working folder. Its list may include other projects. Check the session before
+acting. Choose **Back to agents** to close the view.
+
+| Button | What opens |
+| --- | --- |
+| **Open Claude** | A verified background job on Linux when available, otherwise [Claude's agent view](https://code.claude.com/docs/en/agent-view). Use the original terminal for foreground sessions. |
+| **Open Codex agents** | Sessions sharing the Codex background service. |
+| **Open Grok dashboard** | Grok's list, which can omit separately started sessions. |
+| **Open Agent View** | [Antigravity's sessions](https://antigravity.google/docs/cli/agent-view/). Only shared sessions are interactive. |
+
+**Review future requests on Linux**
+
+1. Choose **Agents → Terminals**, then **Connect** beside the helper. Review the
+   change and confirm **Connect**. It adds a command to the helper's settings
+   for your entire computer account. Sovra can show requests for **all** projects
+   on your list, including ones out of sight.
+2. Check the hook in the helper (`/hooks` where available). Trust it only if
+   you recognise the Sovra program. Restart the helper if needed. An existing
+   prompt stays in its terminal.
+3. When **Review a request** appears, expand the row. Check the folder, tool
+   and full arguments before choosing **Allow once** or **Decline**.
+   Ctrl+Shift+U also finds waiting requests. Check the terminal for the result.
+4. To remove Sovra's hook, choose **Terminals → Disconnect**, confirm and
+   restart the helper. Do this before moving or removing the Sovra program.
+
+[Claude Code](https://code.claude.com/docs/en/hooks#permissionrequest) and
+[Codex](https://developers.openai.com/codex/hooks#permissionrequest) send
+supported permission prompts. [Antigravity](https://antigravity.google/docs/hooks/?tab=cli)
+can ask before **every** `run_command` call, even one it normally runs without
+asking. Its explicit rules still apply.
+
+After 90 seconds without an answer, or if Sovra can't match the request
+to one session, the helper's normal rules apply. This can mean a prompt or
+automatic execution. The same applies if Sovra is closed. Answer in the
+terminal for other helpers, questions, large or sensitive inputs and anything
+that doesn't appear here. If setup fails, check the helper's settings for
+another Sovra hook or a file permission error before trying again.
+
+### What still needs a terminal
 
 - **Terminals that outlive Sovra.** A terminal pane keeps running when Sovra's
   window closes, and ends when Sovra itself quits or restarts. Keep a server that
   must survive that in a terminal outside Sovra.
-- **Agents stop when Sovra itself ends.** Closing the window does not stop them while
+- **Agents started by Sovra stop when it ends.** Closing the window does not stop them while
   they work ([what carries on](#close-the-window-and-agents-carry-on)). Quitting, a
   crash, an update, signing out of the computer, restarting it or turning it off stops
-  every agent, command and shell. Their conversations are kept, and each one can
+  the agents and shells it started. Their conversations are kept, and each agent can
   [carry on](#carry-on-after-sovra-stopped) when you open Sovra again.
 - **Programs an interrupted agent left going** are covered in
   [Carry on after Sovra stopped](#carry-on-after-sovra-stopped).
-- **Sessions started outside Sovra cannot be brought in.** An agent already running
-  in a separate coding helper in a terminal stays there. Start it from **New
-  agent** to see it on the page.
+- **Messages to a helper you started elsewhere.** Keep using its own terminal
+  for messages, full history and stopping the session.
 - **Careful reading.** A pane is plain text without formatting or the changes to
   each file. Open the agent to review its work.
 - **You cannot yet pick the model when starting** an external helper; they start
@@ -590,7 +647,9 @@ terminal:
 
 ### Close the window and agents carry on
 
-Closing Sovra's window while something is running closes only the window. Type
+This table covers work started in Sovra. A helper you started in another terminal
+doesn't keep Sovra open. Closing Sovra's window while its own work is running
+closes only the window. Type
 `/keep-working` in chat, or open **Settings → When you close Sovra**, to see what is
 running now.
 
@@ -720,7 +779,8 @@ What is still lost:
 
 ### What agents know about each other
 
-With every request, each agent is told who else is working on the same project.
+Agents started in Sovra get a note with each request about the others it
+started on the same project. External terminal sessions stay out of these notes.
 You do not have to ask for it, and it does not matter which agent started first:
 an agent that began alone learns about the others at its next request. This is
 the same for Claude, Codex, Grok, OpenCode, Antigravity and Sovra's own helper (OpenRouter and
@@ -849,7 +909,7 @@ The shortcut and the card send nothing: they open the panel.
    go to several agents: a message starting with `/` or `!` is a command for one
    agent, so the panel says to type it in that agent's own box and **Send** stays
    off.
-2. Tick the agents. Nobody is ticked for you. Every agent of the project has a row
+2. Tick the agents. Nobody is ticked for you. Each agent Sovra started in the project has a row
    with a tick box, its number, title and helper, and under it what the message
    will do to it. Press the box or the words to tick or clear one.
    **Everyone working in this project** ticks every agent that is working or
@@ -976,8 +1036,9 @@ agent and the next time Sovra opens.
 
 ### On a phone
 
-A paired phone reads the same list and can answer, message, stop, open or start an
-agent. Each agent on it says how many messages wait for it (`waiting`: they go out by
+A paired phone lists agents started through Sovra and can answer, message, stop,
+open or start one. [External terminal approvals](remote-control.md#coding-agents)
+stay on the computer. Each agent on the phone says how many messages wait for it (`waiting`: they go out by
 themselves) and how many are held for you to pass on (`held`), and shows the next one in
 full: the oldest held one, else the oldest that waits for its turn to end. The phone can
 send that message now, as **Send now** beside it does on the computer. Only the message

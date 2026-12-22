@@ -16,6 +16,7 @@ mod new_agent;
 mod panes;
 mod review;
 mod several;
+mod terminal_agents;
 mod transcript;
 pub(crate) mod unfinished;
 mod waiting;
@@ -61,6 +62,10 @@ use crate::{
     widgets::select::{Choice, Selector, selector},
 };
 use agents::SessionRow;
+
+pub(crate) fn waiting_for_you(board: &sovra_core::code::board::AgentBoard) -> usize {
+    board.wants_a_look() + terminal_agents::waiting(&board.terminal)
+}
 
 /// The picker's value for Sovra's own helper; every other value is an engine id.
 const BUILT_IN_HELPER: &str = "sovra";
@@ -298,6 +303,7 @@ struct Snapshot {
     active_here: bool,
     /// The agents of the project in front only.
     rows: Vec<SessionRow>,
+    terminal: std::sync::Arc<sovra_core::code::terminal_agents::Snapshot>,
     /// Every project, the one in front marked.
     projects: Vec<sovra_core::code::projects::ProjectEntry>,
     here: Option<agents::Here>,
@@ -455,6 +461,7 @@ pub(crate) struct CodeView {
     panels: OpenPanels,
     page: Page,
     git_map: git_map::View,
+    terminals: terminal_agents::View,
     /// The list of agents: `None` follows the room there is, `Some` is the person's
     /// own choice.
     rail_open: Option<bool>,
@@ -893,6 +900,7 @@ impl CodeView {
         let mut view = Self {
             shell,
             git_map,
+            terminals: terminal_agents::View::default(),
             width_class: design::WidthClass::Compact,
             panels: OpenPanels::default(),
             page: Page::Session,
@@ -1070,7 +1078,17 @@ impl CodeView {
                 || default_model.clone(),
                 |key| sovra_core::code::code_model_words(Some(key), None, models),
             );
-        let projects = state.project_entries();
+        let board = state.project_board();
+        let mut projects = state.project_entries();
+        for agent in &state.board.terminal.agents {
+            if let Some(project) = projects
+                .iter_mut()
+                .find(|entry| sovra_core::code::projects::same(&entry.folder, &agent.project))
+            {
+                project.agents += 1;
+                project.needs_you += usize::from(!agent.approvals.is_empty());
+            }
+        }
         let here = if state.all_projects() {
             Some(agents::Here::All)
         } else {
@@ -1126,11 +1144,12 @@ impl CodeView {
                 .as_ref()
                 .is_none_or(|session| state.is_here(&session.id)),
             active,
-            rows: agents::rows(state, shell.read(cx).models_state(cx)),
+            rows: agents::rows(state, &board, shell.read(cx).models_state(cx)),
+            terminal: board.terminal,
             projects,
             here,
             summary_all: agents::summary_everywhere(&state.board),
-            agents_all: state.board.cards().len(),
+            agents_all: state.board.cards().len() + state.board.terminal.agents.len(),
             sandboxed: state.sandboxed,
             loaded: state.loaded,
             error: state.error.clone(),
@@ -1392,6 +1411,7 @@ impl CodeView {
             }
             // The page follows on its next frame: another project's agent is
             // never left on screen (see `render`).
+            CodeEvent::TerminalAgents(terminal) => self.terminals.observe(terminal),
             CodeEvent::Projects(_) => self.shown_sessions.clear(),
             CodeEvent::FolderMissing { folder } => {
                 if self.page == Page::Start {
@@ -4808,7 +4828,8 @@ impl CodeView {
             .rows
             .iter()
             .filter(|row| row.state == sovra_core::code::board::AgentState::NeedsYou)
-            .count();
+            .count()
+            + terminal_agents::waiting(&snapshot.terminal);
         // Words beside the icons only where they don't crowd the project's name.
         let wordless = self.width_class < design::WidthClass::Large;
         let badge = |cx: &App| {
@@ -4880,7 +4901,7 @@ impl CodeView {
                 design::button("code-agents-open", "Agents", cx)
                     .ghost()
                     .icon(IconName::LayoutGrid)
-                    .accessibility_label(agents::summary(&snapshot.rows).map_or_else(
+                    .accessibility_label(agents::summary(snapshot).map_or_else(
                         || "Agents".to_owned(),
                         |summary| format!("Agents: {summary}"),
                     ))
@@ -5182,6 +5203,13 @@ impl Render for CodeView {
         // project's agents instead.
         if self.page == Page::Session && !snapshot.active_here {
             self.page = Page::Agents;
+        }
+        if let Some(id) = &self.terminals.dashboard
+            && (self.page != Page::Agents
+                || self.terminals.open.as_ref() != Some(id)
+                || !snapshot.terminal.agents.iter().any(|agent| agent.id == *id))
+        {
+            self.close_dashboard(cx);
         }
         self.sync_controls(&snapshot, window, cx);
         self.fit_boxes(cx);

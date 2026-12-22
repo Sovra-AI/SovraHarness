@@ -694,6 +694,7 @@ impl AgentCard {
 /// Every session's card.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentBoard {
+    pub terminal: std::sync::Arc<super::terminal_agents::Snapshot>,
     /// Latest review or progress, shared with paired devices. Never stores instructions.
     pub integration: Option<std::sync::Arc<super::integration::Report>>,
     cards: BTreeMap<String, AgentCard>,
@@ -729,6 +730,7 @@ impl AgentBoard {
                 .integration
                 .clone()
                 .filter(|r| same_folder(&r.project, project)),
+            terminal: self.terminal.in_project(project),
             loaded: self.loaded,
             helpers: self.helpers.clone(),
             signed_out: self.signed_out.clone(),
@@ -1033,6 +1035,10 @@ impl AgentBoard {
     /// Folds one event. Returns the session whose card may have changed.
     pub fn apply<'e>(&mut self, event: &'e CodeEvent, now: Timestamp) -> Option<&'e str> {
         match event {
+            CodeEvent::TerminalAgents(snapshot) => {
+                self.terminal = snapshot.clone();
+                None
+            }
             CodeEvent::Integration(report) => {
                 self.integration = Some(report.clone());
                 None

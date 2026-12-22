@@ -312,9 +312,29 @@ trusting the agent with the person's account. See
 [Auto](docs/code-tab.md#four-steps) and
 [`catastrophe.rs`](crates/sovra-core/src/code/catastrophe.rs).
 
+### Helpers in other terminals
+
+On Linux and macOS, Code checks local processes under your account, including
+launch arguments and working folders, to find [helpers in known projects](docs/coding-agents.md#agents-in-other-terminals).
+It reads Git worktree information and can check Claude's local session records
+on Linux. It doesn't read your terminal screen or import chat history. Opening
+a helper's view runs its installed program with your account's permissions.
+It may connect to its service and show sessions from other projects.
+
+On Linux, **Agents → Terminals → Connect** adds a hook for your whole computer
+account. The hook passes requests to Sovra locally, including arguments that
+can contain secrets. Only matching requests appear for review. Check the full
+action before allowing it once. A timeout or missing connection leaves the
+helper's own rules in effect, which can allow an action. **Disconnect** removes
+the hook. Restart the helper to reload its settings. A paired phone cannot
+answer these requests. A trusted Development MCP client can interact with
+the window while Development mode is on.
+
 ### Many coding agents
 
-Coding agents can list the other agents in their project and send them short messages.
+Agents started through Sovra can list others it started in the same project and
+send them short messages. External terminal sessions are excluded from this
+exchange and the project notes below.
 Each agent's connection to Sovra's local tool server has its own secret, so the sender
 is known and cannot be claimed. A message is labelled as another agent's words and never
 as the person's approval. It stays inside one project, cannot wake an agent the person
@@ -326,7 +346,7 @@ can still be persuaded by what another one writes, within its own permission mod
 With every request, each agent is also given a note about the other agents on the same
 project: name, state, the start of its first request, plan items, the start of its
 latest reply, changed file names and whether it works in the same folder. This reaches
-every agent on the project without anyone sending it, including one that may act
+every agent Sovra started on the project without anyone sending it, including one that may act
 without asking, and it is not held for the person. So one agent's request and reply
 text reach the other agents' models, and the outside programs' providers with them.
 Sovra bounds each piece (500 characters of the request, 6 KB for the note, 6 agents),

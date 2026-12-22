@@ -53,6 +53,7 @@ pub mod start_check;
 pub mod starting_point;
 pub mod subagent;
 pub mod tail;
+pub mod terminal_agents;
 pub mod text_calls;
 pub mod title;
 mod tools;
@@ -706,6 +707,21 @@ pub enum CodeCommand {
         /// The exact model ([`crate::raspberry_pi::Board`] id) when the person chose one.
         exact: Option<String>,
     },
+    RefreshTerminalAgents,
+    TerminalSetup {
+        provider: terminal_agents::Provider,
+        enable: bool,
+    },
+    TerminalDecision {
+        agent: String,
+        request: String,
+        allow: bool,
+    },
+    TerminalDashboard {
+        agent: String,
+        cols: u16,
+        rows: u16,
+    },
     Integrate(Box<integration::Request>),
     /// List branches and worktrees of a known project, without changing Git.
     GitMap {
@@ -840,6 +856,7 @@ pub enum CodeCommand {
 pub enum CodeEvent {
     /// Which project is in front and which were taken off the list, as saved.
     Projects(projects::ProjectChoice),
+    TerminalAgents(std::sync::Arc<terminal_agents::Snapshot>),
     Integration(std::sync::Arc<integration::Report>),
     /// The newest requested project overview. It belongs to a folder, not an agent.
     GitMap(std::sync::Arc<git_map::Report>),
@@ -1818,7 +1835,8 @@ impl CodeState {
             }
             // A suggested folder fills the Start page's folder box; no project
             // changes until the person accepts a folder.
-            CodeEvent::Integration(_)
+            CodeEvent::TerminalAgents(_)
+            | CodeEvent::Integration(_)
             | CodeEvent::SessionIdle { .. }
             | CodeEvent::FolderSuggested { .. }
             | CodeEvent::FolderMissing { .. }

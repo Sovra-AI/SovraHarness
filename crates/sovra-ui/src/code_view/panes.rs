@@ -184,9 +184,10 @@ impl CodeView {
     /// Gives one agent's pane the keyboard and brings it into view, opening the
     /// Agents page when another page is in front.
     pub(super) fn focus_pane(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page != Page::Agents {
+        if self.page != Page::Agents || self.terminals.dashboard.is_some() {
             self.enter_agents(cx);
         }
+        self.terminals.open = None;
         self.panes.focus = Some(id.to_owned());
         self.panes.reveal = Some(id.to_owned());
         self.info = None;
@@ -300,18 +301,59 @@ impl CodeView {
 
     /// The next agent that waits for the person, after the one attended to.
     pub(super) fn go_to_needing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let from = self.current_agent(cx);
+        let from = if self.page == Page::Agents && self.terminals.open.is_some() {
+            self.terminals.open.clone()
+        } else {
+            self.current_agent(cx)
+        };
         let next = self.shell.upgrade().and_then(|shell| {
-            shell
-                .read(cx)
-                .state
-                .code
-                .board
-                .next_needing_you(from.as_deref())
-                .map(|card| card.id.clone())
+            let code = &shell.read(cx).state.code;
+            let board = &code.board;
+            // Keep the existing number order, then visit every terminal with a request.
+            let managed = board.by_number();
+            let terminals = &board.terminal.agents;
+            let all =
+                managed
+                    .iter()
+                    .map(|card| {
+                        (
+                            &card.id,
+                            None,
+                            card.state == AgentState::NeedsYou || card.unfinished.is_some(),
+                        )
+                    })
+                    .chain(terminals.iter().map(|agent| {
+                        (&agent.id, Some(&agent.project), !agent.approvals.is_empty())
+                    }));
+            let start = all
+                .clone()
+                .position(|(id, _, _)| Some(id) == from.as_ref())
+                .map_or(0, |at| at + 1);
+            all.cycle()
+                .skip(start)
+                .take(managed.len() + terminals.len())
+                .find(|(_, _, waiting)| *waiting)
+                .map(|(id, project, _)| {
+                    let target = project.filter(|p| {
+                        !code.all_projects()
+                            && code.current_project().is_none_or(|current| {
+                                !sovra_core::code::projects::same(&current, p)
+                            })
+                    });
+                    (id.clone(), project.is_some(), target.cloned())
+                })
         });
         match next {
-            Some(id) => self.visit_agent(&id, window, cx),
+            Some((id, true, target)) => {
+                if let Some(project) = target {
+                    self.choose_project(&project, window, cx);
+                }
+                self.open_terminal_agent(&id, cx);
+            }
+            Some((id, false, _)) => {
+                self.terminals.open = None;
+                self.visit_agent(&id, window, cx);
+            }
             None => self.say("Nobody needs you.".to_owned(), cx),
         }
     }
@@ -319,14 +361,7 @@ impl CodeView {
     /// The button for [`Self::go_to_needing`], shown while anyone waits: the count
     /// in the heading and the window title says how many, this goes to them.
     fn go_to_needing_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let waiting = self
-            .shell
-            .upgrade()?
-            .read(cx)
-            .state
-            .code
-            .board
-            .wants_a_look();
+        let waiting = waiting_for_you(&self.shell.upgrade()?.read(cx).state.code.board);
         let (label, says) = match waiting {
             0 => return None,
             1 => (
@@ -535,6 +570,15 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        if let Some(id) = &self.terminals.dashboard
+            && let Some(agent) = snapshot
+                .terminal
+                .agents
+                .iter()
+                .find(|agent| agent.id == *id)
+        {
+            return self.provider_dashboard(agent, window, cx);
+        }
         // Number order, which never changes while agents work.
         let (order, sessions): (Vec<String>, Vec<CodeSessionSummary>) = self
             .shell
@@ -609,7 +653,7 @@ impl CodeView {
             agents::Here::One(name) => name.clone(),
             agents::Here::All => "All projects".to_owned(),
         });
-        let heading = summary(&snapshot.rows).unwrap_or_else(|| {
+        let heading = summary(snapshot).unwrap_or_else(|| {
             if all.is_empty() {
                 "Start one and watch it work. Start as many as you like.".to_owned()
             } else if all.len() == 1 {
@@ -687,6 +731,7 @@ impl CodeView {
             )
             .children(self.carry_on_all(cx))
             .children(self.go_to_needing_button(cx))
+            .children(self.terminal_tools(snapshot, cx))
             .children(self.tell_several_button(all.len(), cx))
             .child(
                 design::primary_button("code-agents-new", "New agent", cx)
@@ -709,11 +754,24 @@ impl CodeView {
             .overflow_y_scroll()
             .track_scroll(&self.panes.scroll)
             .child(header);
-        if all.is_empty() {
-            page = page.child(Self::no_agents_here(here.as_deref(), cx));
-        }
-        // Children of the page so far, so a pane's row can be scrolled to.
+        // Count the terminal rows too so keyboard navigation always reveals the requested pane.
         let mut children = 1;
+        if let Some(settings) = self.terminal_settings(&snapshot.terminal, cx) {
+            page = page.child(settings);
+            children += 1;
+        }
+        for agent in &snapshot.terminal.agents {
+            if self.terminals.reveal.as_ref() == Some(&agent.id) {
+                self.panes.scroll.scroll_to_item(children);
+                self.terminals.reveal = None;
+            }
+            page = page.child(self.terminal_card(agent, snapshot, cx));
+            children += 1;
+        }
+        if all.is_empty() && snapshot.terminal.agents.is_empty() {
+            page = page.child(Self::no_agents_here(here.as_deref(), cx));
+            children += 1;
+        }
         if let Some(panel) = self.tell_several_panel(window, cx) {
             page = page.child(panel);
             children += 1;

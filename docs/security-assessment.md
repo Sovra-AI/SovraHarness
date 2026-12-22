@@ -630,9 +630,52 @@ These selections can contain quoted file text or sensitive information. Review e
 page. Sovra rechecks membership, permission, recipient and the previous version
 under the group write lock. Group document rules apply after sending.
 
+### External terminal sessions
+
+[Discovery](../crates/sovra-runtime/src/code/terminal_agents/discovery.rs)
+examines same-user processes via Linux `/proc` or macOS `ps` and `lsof`.
+Arguments, paths and Git worktree metadata can be read before a project matches.
+Linux also checks Claude session records against process ID, start time and
+folder. Matching includes known, visible projects even when another project
+is selected. The rows are transient. Process names and session files are
+hints. A same-user program can imitate them.
+
+Opening a dashboard runs a fixed helper command resolved on the user's search
+path in the detected folder. It runs unsandboxed and may use its own network,
+configuration and credentials. Its sessions can span projects. A paired phone
+may see row metadata through window inspection. [Window control](../crates/sovra-ui/src/remote_control_view.rs)
+is blocked while a dashboard or approval details are visible. Development MCP
+remains privileged.
+
+On Linux, confirming **Connect** registers the current Sovra executable in
+the helper's account-wide settings. **Disconnect** removes the matching entry.
+[Settings edits](../crates/sovra-core/src/code/terminal_agents/settings.rs)
+rewrite JSON and refuse duplicate keys and conflicting Sovra registrations.
+The default paths are `~/.claude/settings.json`, `~/.codex/hooks.json` and
+`~/.gemini/config/hooks.json`. Absolute `CLAUDE_CONFIG_DIR` and `CODEX_HOME`
+override the first two directories. Protect the executable and its path.
+Disconnect before changing builds.
+
+The [local bridge](../crates/sovra-runtime/src/code/terminal_agents/bridge.rs)
+checks peer user ID and executable identity on a private Unix socket. Hook
+events up to 64 KiB may reach the bridge before project filtering. It requires
+a matching provider, working folder and terminal ancestor. For a shared Codex
+service it requires one matching terminal. [Request checks](../crates/sovra-core/src/code/terminal_agents/hooks.rs)
+defer oversized arguments and common credential patterns. Other secrets may
+still appear in the review. A random request ID binds one decision to the
+waiting connection. No standing grant is created.
+
+Claude Code and Codex send `PermissionRequest`. Antigravity's `PreToolUse`
+covers `run_command`, including calls it would normally allow. **Allow once**
+returns `auto_approve` for that call subject to explicit rules. An ambiguous
+match, disconnection or 90-second timeout yields no decision. This leaves
+the provider's policy in force and cannot guarantee a prompt.
+
 ### Many coding agents
 
-Coding agents can list the other agents in their project and send them short messages.
+Agents started through Sovra can list others it started in the same project and
+send them short messages. External terminal sessions are excluded from this
+exchange and the project notes below.
 Each agent's connection to Sovra's local tool server has its own secret, so the sender
 is known and cannot be claimed. A message is labelled as another agent's words and never
 as the person's approval. It stays inside one project, cannot wake an agent the person
@@ -644,7 +687,7 @@ can still be persuaded by what another one writes, within its own permission mod
 With every request, each agent is also given a note about the other agents on the same
 project: name, state, the start of its first request, plan items, the start of its
 latest reply, changed file names and whether it works in the same folder. This reaches
-every agent on the project without anyone sending it, including one that may act
+every agent Sovra started on the project without anyone sending it, including one that may act
 without asking, and it is not held for the person. So one agent's request and reply
 text reach the other agents' models, and the outside programs' providers with them.
 Sovra bounds each piece (500 characters of the request, 6 KB for the note, 6 agents),

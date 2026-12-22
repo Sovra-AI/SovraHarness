@@ -28,6 +28,9 @@ mod sign_ins;
 mod skill_files;
 mod slash;
 mod store;
+mod terminal_agents;
+#[cfg(target_os = "linux")]
+pub use terminal_agents::run_terminal_hook;
 mod tool_output;
 mod turn;
 mod unfinished;
@@ -455,6 +458,10 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::SetDevice { .. }
         | CodeCommand::NewBoardProject { .. }
         | CodeCommand::Integrate(_)
+        | CodeCommand::TerminalDashboard { .. }
+        | CodeCommand::RefreshTerminalAgents
+        | CodeCommand::TerminalDecision { .. }
+        | CodeCommand::TerminalSetup { .. }
         | CodeCommand::GitMap { .. }
         | CodeCommand::GitRefresh { .. }
         // A git action of its own, which refuses while an agent works in the folder.
@@ -675,7 +682,9 @@ impl CodeRuntime {
             .map_err(|error| tracing::warn!(%error, "engine tool server unavailable"))
             .ok();
             let spawner_records = spawner.spawn(events.clone().keep_records());
+            let (terminal, terminal_news) = terminal_agents::Monitor::new(config.as_ref());
             let mut actor = Actor {
+                terminal,
                 spawner,
                 config,
                 services,
@@ -720,6 +729,8 @@ impl CodeRuntime {
                 serial: Arc::new(AtomicU64::new(1)),
                 goals: goal::Work::new(reviewed),
             };
+            let mut terminal_tick = tokio::time::interval(std::time::Duration::from_secs(5));
+            terminal_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut goal_tick = tokio::time::interval(std::time::Duration::from_secs(1));
             goal_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut save_tick = tokio::time::interval(saving::LOOK);
@@ -734,6 +745,14 @@ impl CodeRuntime {
                         Ok(command) => command,
                         Err(_) => break,
                     },
+                    _ = terminal_tick.tick() => {
+                        actor.scan_terminals(false);
+                        continue;
+                    }
+                    Ok(change) = terminal_news.recv() => {
+                        actor.terminal_update(change).await;
+                        continue;
+                    }
                     Ok(done) = done.recv() => {
                         actor.finished(done).await;
                         continue;
@@ -772,7 +791,33 @@ impl CodeRuntime {
                         continue;
                     }
                 };
+                let refresh = matches!(
+                    command,
+                    CodeCommand::Load
+                        | CodeCommand::ChooseProject { .. }
+                        | CodeCommand::RefreshTerminalAgents
+                );
+                // Terminal keystrokes and resizes can arrive in bursts. Only
+                // commands that change which projects are open need a rescan.
+                let follow = refresh
+                    || matches!(
+                        command,
+                        CodeCommand::ListProjects
+                            | CodeCommand::OpenLinked { .. }
+                            | CodeCommand::Open { .. }
+                            | CodeCommand::OpenTyped { .. }
+                            | CodeCommand::StartAgent(_)
+                            | CodeCommand::HideProject { .. }
+                            | CodeCommand::ShowAllProjects
+                            | CodeCommand::Archive { .. }
+                            | CodeCommand::Resume { .. }
+                            | CodeCommand::NewWorktree { .. }
+                            | CodeCommand::RemoveWorktree { .. }
+                    );
                 actor.dispatch(command).await;
+                if follow {
+                    actor.follow_terminal_projects(refresh).await;
+                }
             }
             actor.stop_all().await;
             actor.save_worked().await;
@@ -882,6 +927,7 @@ impl Running {
 }
 
 struct Actor {
+    terminal: terminal_agents::Monitor,
     /// Turns are owned tasks on the runtime, aborted on Stop and shutdown.
     spawner: tokio::runtime::Handle,
     config: Option<CodeConfig>,
@@ -2271,6 +2317,21 @@ impl Actor {
                     Some(shown),
                 )
                 .await?;
+            }
+            CodeCommand::RefreshTerminalAgents => {}
+            CodeCommand::TerminalSetup { provider, enable } => {
+                self.terminal.configure(provider, enable)?;
+            }
+            CodeCommand::TerminalDecision {
+                agent,
+                request,
+                allow,
+            } => {
+                self.terminal.decide(&agent, &request, allow)?;
+                self.publish_terminals().await;
+            }
+            CodeCommand::TerminalDashboard { agent, cols, rows } => {
+                self.open_dashboard(agent, cols, rows).await;
             }
             CodeCommand::Integrate(request) => self.integrate(*request),
             CodeCommand::GitMap { project, request } => self.git_map(project, request),
@@ -5826,7 +5887,7 @@ impl Actor {
             Ok(()) => console::Console::run(
                 console::Program {
                     command: program,
-                    args,
+                    args: args.iter().map(std::ffi::OsString::from).collect(),
                     variables,
                     after,
                 },

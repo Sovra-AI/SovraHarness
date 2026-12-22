@@ -15,6 +15,8 @@ pub use chrome::run_chrome_relay;
 pub use chrome::{CHROME_RELAY_FLAG, install_chrome_plugin};
 mod code;
 mod server;
+#[cfg(target_os = "linux")]
+pub use code::run_terminal_hook;
 pub use code::{CodeConfig, run_code_headless};
 mod connections;
 mod decisions;

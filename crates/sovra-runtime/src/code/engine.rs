@@ -71,7 +71,7 @@ pub(super) async fn found(
 /// Where programs are looked for: the person's `PATH`, then the folders these
 /// helpers install themselves into, which a `PATH` read when Sovra started does
 /// not have yet for a helper set up a moment ago.
-async fn search_path(
+pub(super) async fn search_path(
     environment: Option<&LoginEnvironment>,
     home: Option<&std::path::Path>,
 ) -> Option<OsString> {

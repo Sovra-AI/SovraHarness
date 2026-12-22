@@ -81,8 +81,8 @@ impl CodeView {
             cx.notify();
             return;
         }
-        let (cols, rows) = self.sign_in_size();
-        Self::sign_in_wanted(sign_in_terminal(engine.id), cx);
+        let (cols, rows) = self.provider_size();
+        Self::focus_provider_console(sign_in_terminal(engine.id), cx);
         self.dispatch(
             CodeCommand::SignInEngine {
                 engine: engine.id.to_owned(),
@@ -161,7 +161,7 @@ impl CodeView {
             && sign_in_terminal_engine(&terminal).is_some()
             && state.consoles.contains_key(&terminal)
         {
-            self.close_sign_in(&terminal, cx);
+            self.close_provider_console(&terminal, cx);
         }
     }
 
@@ -403,7 +403,7 @@ impl CodeView {
                         "Stops the sign-in. Sovra then asks the helper whether you are signed in.",
                     )
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.close_sign_in(&sign_in_terminal(id), cx);
+                        view.close_provider_console(&sign_in_terminal(id), cx);
                     })),
             );
         }
@@ -448,7 +448,7 @@ impl CodeView {
             );
         if terminal {
             let mark = SIGN_IN_MARK + ENGINES.iter().position(|known| known.id == id).unwrap_or(0);
-            panel = panel.children(self.sign_in_console(&sign_in_terminal(id), mark, window, cx));
+            panel = panel.children(self.provider_console(&sign_in_terminal(id), mark, window, cx));
         }
         panel.into_any_element()
     }

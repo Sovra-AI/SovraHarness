@@ -23,6 +23,20 @@ fn main() -> anyhow::Result<ExitCode> {
     // Must run first: handles Velopack install/update/uninstall hooks and may exit.
     velopack::VelopackApp::build().run();
 
+    // An approval hook must emit nothing on failure so the provider can
+    // continue with its own prompt, even if the desktop is no longer open.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--terminal-agent-hook"))
+    {
+        let mut args = std::env::args_os().skip(2);
+        if let (Some(provider), Some(endpoint), None) = (args.next(), args.next(), args.next())
+            && let Some(provider) = provider.to_str()
+        {
+            sovra_runtime::run_terminal_hook(provider, &std::path::PathBuf::from(endpoint));
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+
     // Chrome starts this for the helper in its window. Nothing but messages may
     // reach its output, so it runs before logging and everything else.
     #[cfg(unix)]

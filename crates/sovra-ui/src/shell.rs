@@ -4186,7 +4186,7 @@ impl Shell {
             self.state.active_tab,
             crate::WINDOW_BRAND,
             &self.state.language,
-            self.state.code.board.wants_a_look(),
+            crate::code_view::waiting_for_you(&self.state.code.board),
         );
         if title != self.window_title {
             window.set_window_title(&title);

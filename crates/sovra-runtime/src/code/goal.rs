@@ -590,6 +590,7 @@ mod tests {
 
     async fn actor(directory: &std::path::Path) -> Actor {
         let mut actor = Actor {
+            terminal: super::super::terminal_agents::Monitor::new(None).0,
             spawner: tokio::runtime::Handle::current(),
             config: Some(CodeConfig {
                 directory: directory.join("book"),

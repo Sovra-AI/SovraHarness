@@ -24,7 +24,11 @@ fn deliver(cx: &mut TestAppContext, events: &async_channel::Sender<Event>, event
     cx.run_until_parked();
 }
 
-fn request(
+pub(super) fn pair(cx: &mut TestAppContext, events: &async_channel::Sender<Event>) {
+    deliver(cx, events, RemoteEvent::State(active()));
+}
+
+pub(super) fn request(
     cx: &mut TestAppContext,
     events: &async_channel::Sender<Event>,
     commands: &async_channel::Receiver<Command>,
