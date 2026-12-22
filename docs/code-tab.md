@@ -19,8 +19,9 @@ Developer words (diff, commit, subagent) are used on the Code tab only.
 1. **Start.** On the Code page press **Choose a folder…** (an empty folder is fine). You are
    in the workspace; the chat model does the work. **More** holds the model and the
    language for new code, and the button in the message box says how much the helper
-   asks, if you want to change them. When you
-   ask for something in chat instead (a request to build or change something, or
+   asks, if you want to change them. When you include folder lookup or research
+   in a new project request, [Chat handles those steps first](#getting-there).
+   For a direct request in chat (build or change something, or
    `/goal` with something to do), Code opens on **Where should this be saved?**
    with a new folder already suggested under `Sovra Projects`, named after your
    words and never one that exists. Press **Start here** to make it and start, type
@@ -694,8 +695,24 @@ Code desktop app, with no extra program to install.
 
 ### Getting there
 
-Asking in chat to build or change a website, app or program takes you to **Code** by
-itself, carrying your words. The first thing it asks is where to save the new project:
+You can ask Chat to prepare a project first. Try “Find the Sovra testing
+folder, then search the web for the latest React setup and start a new React
+project called System Monitoring.”
+
+1. Chat looks for a matching folder on this computer. It can match
+   `SovraTesting` to “Sovra testing”. If it finds several, choose one.
+   If it misses yours, use **Choose folder…** to browse for the parent folder.
+2. When you ask for research, Chat searches for the public topic once the
+   location is settled. If search is off or nothing relevant comes back,
+   Chat pauses. You can **Try again** or **Cancel** to edit your words.
+3. In **Review your project**, check the suggested subfolder, helper and
+   editable request. The request includes recent chat context and any research
+   with its sources. Remove anything you don’t want to share before pressing
+   **Start**. Confirm making the new folder when asked. If you have another
+   draft in Code, finish it first and use **Review in Code** from Chat.
+
+For a direct request to build or change a website, app or program, **Code**
+opens with your words and asks where to save the new project.
 a folder of its own is already suggested, so press **Start here**, type another place,
 or choose a folder, and the helper starts. A project that was already open is only
 used if you press **Keep working on …**. `/goal` with something to do works the same
@@ -720,7 +737,8 @@ remains available.
 
 Each folder you open is a project. Press **Projects** and choose a folder to
 see just its agents. Other agents keep working. **All projects** groups them by
-folder. See [Projects](coding-agents.md#projects).
+folder. Open **Git** to see the selected project’s branches, worktrees and
+agents together. See [Projects](coding-agents.md#projects).
 
 To add one, press **Projects → New project → Choose a folder…** and browse for a
 folder or Git repository. You can also type a full path and press **Open folder**.

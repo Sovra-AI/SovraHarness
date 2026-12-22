@@ -238,3 +238,73 @@ fn an_agent_waiting_in_another_project_can_be_reached_without_showing_everyone(
         assert!(window.try_find("code-session-one").is_none());
     });
 }
+
+#[gpui_kit::test]
+fn git_tab_follows_the_project_and_filters_local_branches(cx: &mut TestAppContext) {
+    use sovra_core::code::git_map::{Report, Repository};
+    for at in SIZES {
+        let desk = two_projects(cx, at);
+        desk.draw(cx, |window, cx| {
+            window.click("code-git-map", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("code-git-heading").label(),
+                Some("Git · garden"),
+                "{at:?}"
+            );
+        });
+        let CodeCommand::GitMap { project, request } = take(&desk.commands) else {
+            panic!("expected a request for the project's branches")
+        };
+        assert_eq!(project, PROJECT);
+        let repo = Repository::parse(
+            PROJECT,
+            "worktree /projects/garden\0HEAD abc\0branch refs/heads/main\0\0",
+            "main\0abc\0\0\0First\nother\0def\0\0\0Second\n",
+        )
+        .unwrap();
+        desk.deliver(
+            CodeEvent::GitMap(std::sync::Arc::new(Report {
+                project,
+                request,
+                result: Ok(Some(repo)),
+            })),
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            reveal(window, "code-git-scroll", "code-git-summary", cx);
+            assert_eq!(
+                window.find("code-git-summary").label(),
+                Some("1 worktree · 2 local branches"),
+                "{at:?}"
+            );
+            if at == SIZES[2] {
+                assert_eq!(
+                    window.find("code-git-agent-one").label(),
+                    Some("Open agent Fix the login page")
+                );
+                assert!(window.try_find("code-git-agent-soup").is_none());
+                window.click("code-git-filter-other", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("code-git-branch-0").is_none());
+                window.click("code-git-branch-1", cx);
+                window.render_frame(cx);
+                assert_eq!(window.find("code-git-tip-1").label(), Some("def · Second"));
+            }
+        });
+        desk.drain();
+        desk.deliver(chosen(RECIPES), cx);
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-git-tip-1").is_none());
+            assert_eq!(
+                window.find("code-git-heading").label(),
+                Some("Git · recipes")
+            );
+        });
+        assert!(
+            matches!(take(&desk.commands),CodeCommand::GitMap {project, ..} if project == RECIPES)
+        );
+    }
+}

@@ -1394,6 +1394,7 @@ impl AgentBoard {
                 None
             }
             CodeEvent::GoalAccepted { .. }
+            | CodeEvent::GitMap(_)
             | CodeEvent::Projects(_)
             | CodeEvent::FolderMissing { .. }
             | CodeEvent::Peeked { .. }

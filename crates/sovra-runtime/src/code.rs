@@ -115,6 +115,7 @@ enum Browse {
 /// Which in-flight request a new one replaces.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum BrowseSlot {
+    GitMap,
     Folder(String),
     Find,
     File(String),
@@ -448,6 +449,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Answer { .. }
         | CodeCommand::SetDevice { .. }
         | CodeCommand::NewBoardProject { .. }
+        | CodeCommand::GitMap { .. }
         | CodeCommand::GitRefresh { .. }
         // A git action of its own, which refuses while an agent works in the folder.
         | CodeCommand::SaveProjectChanges { .. }
@@ -2251,6 +2253,7 @@ impl Actor {
                 )
                 .await?;
             }
+            CodeCommand::GitMap { project, request } => self.git_map(project, request),
             CodeCommand::GitRefresh { session_id } => {
                 self.index(&session_id)?;
                 self.start_git(&session_id, GitAction::Refresh);
@@ -2732,6 +2735,56 @@ impl Actor {
         })
         .await;
         Ok(())
+    }
+
+    /// There is one Git tab. A new request replaces the old one even if the
+    /// project changed, and exits with the other folder readers on shutdown.
+    fn git_map(&mut self, project: String, request: u64) {
+        let key = (String::new(), BrowseSlot::GitMap);
+        if let Some(previous) = self.browse.remove(&key) {
+            previous.abort();
+        }
+        let known = self
+            .book
+            .sessions
+            .iter()
+            .map(sovra_core::code::board::project_of)
+            .chain(
+                self.projects
+                    .iter()
+                    .flat_map(|saved| saved.choice.known.iter().cloned()),
+            )
+            .find(|folder| sovra_core::code::projects::same(folder, &project));
+        let checkouts: Vec<_> = self
+            .book
+            .sessions
+            .iter()
+            .filter(|session| !session.archived)
+            .map(|session| {
+                session
+                    .worktree_root
+                    .as_ref()
+                    .unwrap_or(&session.folder)
+                    .clone()
+            })
+            .collect();
+        let events = self.events.clone();
+        let task = self.spawner.spawn(async move {
+            let result = if let Some(known) = known {
+                git::overview(Path::new(&known), &checkouts).await
+            } else {
+                Err("Open the project folder before checking Git.".to_owned())
+            };
+            let report = sovra_core::code::git_map::Report {
+                project,
+                request,
+                result,
+            };
+            let _ = events
+                .send(Event::Code(CodeEvent::GitMap(Arc::new(report))))
+                .await;
+        });
+        self.browse.insert(key, task);
     }
 
     /// Answers the Files pane off the runtime thread; only the newest request per

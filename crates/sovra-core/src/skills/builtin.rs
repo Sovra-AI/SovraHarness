@@ -28,6 +28,7 @@ impl Skill {
             "code-init" => "Explain my project to the coding helper",
             "code-review" => "Check my code changes for mistakes",
             "code-agent" => "Choose how the coding helper works",
+            "project-git" => "See project branches and worktrees",
             "coding-agents" => "Watch all your coding helpers work side by side",
             "code-terminal" => "Type commands in your project yourself",
             "new-agent" => "Start another coding helper on a task",
@@ -161,6 +162,7 @@ impl Skill {
             "code-init" => ("Read my garden club website project and write down how it is built and tested, so the helper gets it right next time.".into(), "/code-init".into()),
             "code-review" => ("Look over the changes I made to my garden club website today and tell me if anything is broken.".into(), "/code-review".into()),
             "code-agent" => ("Let the careful reviewer my project describes do the work on my garden club website.".into(), "/code-agent".into()),
+            "project-git" => ("Show me the different copies of this project and who is working in each.".into(), "/project-git".into()),
             "coding-agents" => ("Show me all the helpers working on my garden club website side by side, so I can watch them and answer the one that is waiting for me.".into(), "/coding-agents".into()),
             "code-terminal" => ("Open a command line in my garden club website's folder so I can start the website on my computer and watch what it prints.".into(), "/code-terminal".into()),
             "new-agent" => ("Have another helper make my garden club website easier to read on phones while the first one adds the photo page.".into(), "/new-agent Make my garden club website easier to read on phones.".into()),
@@ -592,7 +594,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code",
             "Work on a software project",
-            "Say it in chat in your own words, like \"start a new coding project\" or, after talking about your Pi, \"a project on it\": Code opens, asks where to save it and sets up the board. Type /code to start empty and choose a folder. Open a folder or connect a Raspberry Pi by its address. Edit files, run tests and see previews on a paired phone. You can keep typing while it works; it reads your message at its next step. Multi-file changes use one approval and apply together or not at all. Start a line with ! to run a command and show the output. Paste a picture into the box or press + to attach pictures and files for Sovra's own helper. Undo puts files back; Redo brings back what Go back took away. Ask for wiring drawings, web research, or a search of Sovra's saved knowledge. Follow project skills. Choose Sovra, Claude, Codex, Grok, OpenCode or Antigravity under More; /coding-helper switches, and Sovra can set one up. Choose a board on Plugins, then Deploy to send and start the project.",
+            "Ask Chat to start a coding project or use /code to choose a folder. Ask to find a folder and search the web first, then review the request and sources before starting. You can also use a Raspberry Pi by its address. Edit files, run tests and see previews on a paired phone. Keep typing while it works. It reads your message at its next step. Multi-file changes use one approval and apply together or not at all. Start a line with ! to run a command and show the output. Paste a picture into the box or press + to attach pictures and files for Sovra's own helper. Undo restores files. Redo reapplies changes. Ask for wiring drawings, web research, or a search of Sovra's saved knowledge. Follow project skills. Choose Sovra, Claude, Codex, Grok, OpenCode or Antigravity under More or use /coding-helper. Choose a board on Plugins, then Deploy to send and start the project.",
             SkillAction::Code,
             &[],
         ),
@@ -630,6 +632,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "In Code, pick the agent the helper works as: Build to make changes, Plan to only plan, or one your project adds, such as a careful reviewer. Type @ and a helper's name in a request to hand that part of the work to it.",
             SkillAction::CodeAgent,
             &["code-agents"],
+        ),
+        action(
+            "project-git",
+            "See project branches and worktrees",
+            "Open Git in Code to see the branches of your project, which folders use them, and which helpers are working there.",
+            SkillAction::CodeGit,
+            &["code-git"],
         ),
         action(
             "coding-agents",

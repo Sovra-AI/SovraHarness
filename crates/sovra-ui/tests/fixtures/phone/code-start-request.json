@@ -115,12 +115,25 @@
       }
     },
     {
+      "target": "8f1f1427d6de604c",
+      "label": "Git",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 511.0,
+        "y": 42.0,
+        "width": 82.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "13fb4e7af1079a07",
       "label": "New agent",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 511.0,
+        "x": 601.0,
         "y": 42.0,
         "width": 132.0,
         "height": 36.0
@@ -915,13 +928,13 @@
       }
     }
   ],
-  "total": 82,
+  "total": 83,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
   "code_session": "garden",
-  "revision": "8378c162a874bdfd",
-  "view": "66b6b866623320a4"
+  "revision": "bdf8d4f105731e2c",
+  "view": "9defba010a300d73"
 }

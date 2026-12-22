@@ -381,6 +381,19 @@ asks it to open a conversation; no prompt is sent. A sign-in that waits on the h
 can be stopped by the person, which ends the helper's program, and one press waits
 at most five minutes. A phone cannot start a sign-in.
 
+When Chat prepares a new coding project, a named folder lookup scans local
+directory names under the home folder, up to five levels deep. It skips hidden
+directories and symbolic links while scanning. An explicit path or picked
+folder is checked directly. The lookup reads no project file contents. Requested
+web research uses the web search setting and skill. The query is built from
+recognized public topics, without sending the folder path or conversation to
+search engines. Sovra can also read public setup guides for that topic.
+The proposed path and results appear in chat history. Check the editable
+request before starting. The chosen helper receives the included chat context
+and web excerpts, which should be treated as untrusted references.
+The Git view reads local branch, worktree and commit information without
+fetching from a remote or switching branches.
+
 A paired phone can read the list of agents (titles, full project and worktree paths, branches, file names and the
 start of each reply, how many messages wait for each, and the full words of the next
 one) and allow or decline one waiting step, answer, message, stop or start an agent, or

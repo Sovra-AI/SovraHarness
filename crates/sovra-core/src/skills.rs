@@ -53,6 +53,8 @@ pub enum SkillAction {
     CodeAgent,
     /// Opens Code's Agents page: every coding agent at a glance.
     CodeAgents,
+    /// Explore the project’s branches, worktrees and coding agents.
+    CodeGit,
     /// Opens Code's Terminal for the open agent: a shell in its project folder.
     CodeTerminal,
     /// Opens New agent with the words in its box: `/new-agent fix the login page`.

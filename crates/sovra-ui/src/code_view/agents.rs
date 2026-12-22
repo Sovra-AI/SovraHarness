@@ -84,6 +84,8 @@ pub(super) struct SessionRow {
     pub(super) id: String,
     pub(super) title: String,
     pub(super) folder: String,
+    /// A project can be one subfolder of an agent's worktree.
+    pub(super) worktree_root: Option<String>,
     pub(super) archived: bool,
     /// A turn is running.
     pub(super) running: bool,
@@ -137,6 +139,7 @@ impl SessionRow {
             id: card.id.clone(),
             title: card.title.clone(),
             folder: card.folder.clone(),
+            worktree_root: session.and_then(|session| session.worktree_root.clone()),
             archived: card.archived,
             running: transcript.is_some_and(|transcript| transcript.running),
             state: card.state,
@@ -1048,7 +1051,7 @@ impl CodeView {
             },
             cx,
         );
-        self.enter_agents(cx);
+        self.after_project_selection(cx);
     }
 
     /// **All projects**: every agent shows, each under its project's name.
@@ -1058,7 +1061,7 @@ impl CodeView {
         self.panes.focus = None;
         self.archived = false;
         self.dispatch(CodeCommand::ShowAllProjects, cx);
-        self.enter_agents(cx);
+        self.after_project_selection(cx);
     }
 
     /// The first row of the projects: every project at once.
@@ -2158,6 +2161,7 @@ mod tests {
             id: "three".into(),
             title: "Tidy the styles".into(),
             folder: "/projects/garden".into(),
+            worktree_root: None,
             archived: false,
             running: state == AgentState::Working,
             state,

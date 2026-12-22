@@ -287,6 +287,7 @@ impl Shell {
                 | SkillAction::CodeInit
                 | SkillAction::CodeReview
                 | SkillAction::CodeAgent
+                | SkillAction::CodeGit
                 | SkillAction::CodeAgents
                 | SkillAction::CodeTerminal
                 | SkillAction::CodeNewAgent
@@ -337,6 +338,10 @@ impl Shell {
             SkillAction::Code => {
                 // The words go to Code; the chat box is left empty behind them.
                 let request = arguments.trim().to_owned();
+                if let Some(plan) = sovra_core::code_preparation::plan(&request) {
+                    self.prepare_project(request, plan, window, cx);
+                    return;
+                }
                 self.clear_composer(window, cx);
                 if request.is_empty() {
                     self.open_empty_code(cx);
@@ -409,6 +414,12 @@ impl Shell {
             }
             SkillAction::CodeReview => {
                 self.continue_in_code(format!("/review {arguments}").trim_end().to_owned(), cx);
+            }
+            SkillAction::CodeGit => {
+                self.clear_composer(window, cx);
+                self.select_tab(NavTab::Code, cx);
+                self.code_view
+                    .update(cx, crate::code_view::CodeView::show_git_map);
             }
             SkillAction::CodeAgents => {
                 self.clear_composer(window, cx);
@@ -815,12 +826,18 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
 
 #[cfg(test)]
 mod tests {
+    mod project;
+
     use super::*;
     use gpui_kit::component::{Root, Theme, ThemeMode};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, px, size};
     use sovra_core::{Command, models::InterfaceScale};
     use sovra_runtime::Client;
+
+    fn viewport(width: f32, height: f32) -> gpui_kit::Size<gpui_kit::Pixels> {
+        size(px(width), px(height))
+    }
 
     fn open(
         cx: &mut TestAppContext,
@@ -853,7 +870,7 @@ mod tests {
     ) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.read(cx).models().update(cx, |models, cx| {
                 models.apply_group_event(
@@ -910,7 +927,7 @@ mod tests {
     fn help_from_skills_keeps_the_draft_and_chat_help_fits_both_themes(cx: &mut TestAppContext) {
         let (client, _commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "keep these words", window, cx);
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
@@ -985,7 +1002,7 @@ mod tests {
     fn mcp_list_example_and_try_in_chat_reach_the_server_list(cx: &mut TestAppContext) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             for action in ["skill-try-example", "skill-use"] {
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
@@ -1022,7 +1039,7 @@ mod tests {
         use sovra_core::mcp::{McpService, McpState};
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.read(cx).models().update(cx, |models, _| {
                 models.services = McpState {
@@ -1109,7 +1126,7 @@ mod tests {
     fn the_connections_skill_takes_its_words_out_of_the_message_box(cx: &mut TestAppContext) {
         let (client, _commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/connections photos", window, cx);
             shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
@@ -1142,7 +1159,7 @@ mod tests {
         use sovra_core::plugins::{PluginCommand, PluginEvent};
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(
                 &shell,
@@ -1235,7 +1252,7 @@ mod tests {
     fn an_action_typed_in_code_keeps_what_was_being_written_in_chat(cx: &mut TestAppContext) {
         let (client, _commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             open_project(&shell, &[], cx);
             shell.update(cx, |shell, cx| {
@@ -1262,7 +1279,7 @@ mod tests {
         use sovra_core::code::CodeCommand;
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             open_project(&shell, &["grok"], cx);
             let _ = sent(&commands);
@@ -1296,7 +1313,7 @@ mod tests {
         use sovra_core::code::{CodeCommand, CodeEvent, projects::ProjectChoice};
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             open_project(&shell, &["antigravity"], cx);
             let _ = sent(&commands);
@@ -1352,7 +1369,7 @@ mod tests {
         use sovra_core::code::CodeCommand;
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             open_project(&shell, &["antigravity"], cx);
             let _ = sent(&commands);
@@ -1384,7 +1401,7 @@ mod tests {
         use sovra_core::plugins::PluginCommand;
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             open_project(&shell, &[], cx);
             let _ = sent(&commands);
@@ -1440,7 +1457,7 @@ mod tests {
         use sovra_core::code::CodeCommand;
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             open_project(&shell, &[], cx);
             let _ = sent(&commands);
@@ -1483,7 +1500,7 @@ mod tests {
         use sovra_core::code::CodeCommand;
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             let _ = sent(&commands);
             // No project is open.
@@ -1515,7 +1532,7 @@ mod tests {
         use sovra_core::code::CodeCommand;
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             open_project(&shell, &["grok"], cx);
             let _ = sent(&commands);
@@ -1564,7 +1581,7 @@ mod tests {
     fn goal_skill_opens_code_without_starting_work(cx: &mut TestAppContext) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.run_skill_action(
@@ -1595,7 +1612,7 @@ mod tests {
     fn slash_keyboard_completion_never_submits_and_actions_stay_local(cx: &mut TestAppContext) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/web", window, cx);
         })
@@ -1649,7 +1666,7 @@ mod tests {
     fn workspace_skill_opens_directly_and_keeps_the_composer_draft(cx: &mut TestAppContext) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         let (entry, bytes) = sovra_core::plugins::WorkspaceExample::StockChart
             .package()
             .unwrap();
@@ -1683,7 +1700,7 @@ mod tests {
     fn every_catalogue_skill_can_be_staged_without_running_it(cx: &mut TestAppContext) {
         let (client, _, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             let mut skills = sovra_core::skills::builtin_skills();
             let mut plugin = personal_skill();
@@ -1723,7 +1740,7 @@ mod tests {
     fn typed_skill_alias_is_a_pill_in_the_draft_and_sent_message(cx: &mut TestAppContext) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         let mut custom = personal_skill();
         custom.aliases.push("soup".into());
         let request = "/SoUp café **menu**
@@ -1788,7 +1805,7 @@ for two";
     fn backspace_removes_a_skill_as_one_unit_and_undo_restores_it(cx: &mut TestAppContext) {
         let (client, _, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/table keep these words", window, cx);
             shell
@@ -1833,7 +1850,7 @@ for two";
     fn cancelling_file_skill_picker_preserves_entire_draft(cx: &mut TestAppContext) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/file-system compare these", window, cx);
             shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
@@ -1869,7 +1886,7 @@ for two";
     ) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/team compare two plans", window, cx);
             shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
@@ -1897,7 +1914,7 @@ for two";
     fn arrows_wrap_and_tab_accepts_the_selected_skill(cx: &mut TestAppContext) {
         let (client, _commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/", window, cx);
             assert!(window.find(("menu-skill-pill", 0usize)).visible());
@@ -1929,7 +1946,7 @@ for two";
     ) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             draft(&shell, "/index-file-system project notes", window, cx);
             shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
@@ -2021,7 +2038,7 @@ for two";
         for entry in ["/sign-in", "/advanced-sign-in", "card"] {
             let (client, commands, _events) = Client::loopback();
             cx.update(|cx| crate::init(client, cx));
-            let (shell, window) = open(cx, size(px(1280.), px(820.)));
+            let (shell, window) = open(cx, viewport(1280., 820.));
             cx.update_window(window.into(), |_, window, cx| {
                 if entry.starts_with('/') {
                     draft(&shell, entry, window, cx);
@@ -2075,7 +2092,7 @@ for two";
     ) {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
             window.render_frame(cx);
@@ -2297,7 +2314,7 @@ for two";
     fn saving_a_skill_waits_for_confirmation_and_keeps_a_failed_draft(cx: &mut TestAppContext) {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
             window.render_frame(cx);
@@ -2420,7 +2437,7 @@ for two";
     ) {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
             window.render_frame(cx);
@@ -2724,7 +2741,7 @@ for two";
     fn coding_card_try_in_chat_uses_a_spoken_sentence(cx: &mut TestAppContext) {
         let (client, _commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, size(px(1280.), px(820.)));
+        let (shell, window) = open(cx, viewport(1280., 820.));
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| {
                 shell

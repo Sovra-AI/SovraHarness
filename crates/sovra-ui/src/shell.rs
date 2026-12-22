@@ -134,6 +134,7 @@ pub(crate) struct ChatPiReference {
 pub struct Shell {
     pub(crate) state: WorkspaceState,
     pub(crate) chat: ChatPresentation,
+    pub(crate) preparation: crate::project_prep::PreparationView,
     focus_handle: FocusHandle,
     history_compact: bool,
     history_overlay_open: bool,
@@ -1167,6 +1168,9 @@ impl Shell {
                         {
                             shell.close_plugin_workspace();
                         }
+                        if let sovra_core::Event::ProjectPrepared(response) = &event {
+                            shell.project_prepared(response, cx);
+                        }
                         if let sovra_core::Event::Code(event) = &event {
                             shell.code_view.update(cx, |view, cx| view.observed(event, &shell.state.code, cx));
                         }
@@ -1488,6 +1492,7 @@ impl Shell {
             file_picker: None,
             next_attachment_id: 0,
             chat: ChatPresentation::new(cx),
+            preparation: crate::project_prep::PreparationView::default(),
             _composer_events: composer_events,
             _history_search_events: history_search_events,
             _models_events: models_events,
@@ -2292,6 +2297,7 @@ impl Shell {
     }
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {
+        self.cancel_preparation(cx);
         self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
         self.voice.open = false;
         self.login_create_account = false;
@@ -2404,6 +2410,12 @@ impl Shell {
             // The last few messages say what "it" is in "start a project on it".
             let earlier = self.earlier_for_code_entry();
             let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
+            if let Some((_, plan)) =
+                sovra_core::code_preparation::project_entry(&text, &earlier, coding_enabled)
+            {
+                self.prepare_project(text, plan, window, cx);
+                return;
+            }
             match sovra_core::code::entry::code_entry(&text, &earlier, coding_enabled) {
                 Some(sovra_core::code::entry::CodeEntry::Open) => {
                     self.clear_composer(window, cx);
@@ -2812,6 +2824,7 @@ impl Shell {
     }
 
     pub fn start_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_preparation(cx);
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
@@ -3095,6 +3108,7 @@ impl Shell {
         if self.state.select_thread(session_id) {
             // Each conversation keeps its own unsent words.
             if previous != self.state.session_id {
+                self.cancel_preparation(cx);
                 self.keep_text_draft(&previous, cx);
                 self.pending_composer_text = Some(
                     self.text_drafts

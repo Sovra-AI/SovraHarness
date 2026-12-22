@@ -137,27 +137,27 @@
       }
     },
     {
+      "target": "8f1f1427d6de604c",
+      "label": "Git",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 468.0,
+        "y": 42.0,
+        "width": 82.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "13fb4e7af1079a07",
       "label": "New agent",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 468.0,
+        "x": 558.0,
         "y": 42.0,
         "width": 132.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "de4cd705474654b3",
-      "label": "Files",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 608.0,
-        "y": 42.0,
-        "width": 32.0,
         "height": 36.0
       }
     },
@@ -174,12 +174,25 @@
       }
     },
     {
+      "target": "de4cd705474654b3",
+      "label": "Files",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 64.0,
+        "y": 86.0,
+        "width": 32.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "19e5867729d50d5b",
       "label": "Project garden-site. Copy its folder path",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 64.0,
+        "x": 104.0,
         "y": 86.0,
         "width": 125.0,
         "height": 36.0
@@ -676,7 +689,7 @@
       }
     },
     {
-      "target": "166ed6e9f8795d10",
+      "target": "68139fe3b5e4dc67",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -688,7 +701,7 @@
       }
     },
     {
-      "target": "24ecc466d0700d82",
+      "target": "80e6190633403ebd",
       "visible": true,
       "bounds": {
         "x": 89.0,
@@ -894,13 +907,13 @@
       }
     }
   ],
-  "total": 77,
+  "total": 78,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
   "code_session": "garden",
-  "revision": "2593210c4df7de46",
-  "view": "c2bf83ef172e3828"
+  "revision": "22e8ded5a7335eff",
+  "view": "747cddf560526b39"
 }

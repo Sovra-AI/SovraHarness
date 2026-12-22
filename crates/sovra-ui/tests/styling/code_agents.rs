@@ -3498,3 +3498,103 @@ fn every_agents_card_names_its_model_at_every_size(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[gpui_kit::test]
+fn a_lone_idle_agent_keeps_its_folder_settings_and_editable_examples_near_the_box(
+    cx: &mut TestAppContext,
+) {
+    for (at, mode) in SIZES.into_iter().chain([(1600., 2100., 100)]).zip([
+        ThemeMode::Light,
+        ThemeMode::Dark,
+        ThemeMode::Light,
+        ThemeMode::Dark,
+        ThemeMode::Dark,
+    ]) {
+        let desk = desk_with(cx, at, &[numbered(1, "one", "New agent", None)]);
+        cx.update(|cx| Theme::change(mode, None, cx));
+        desk.draw(cx, show_panes);
+        desk.deliver(
+            CodeEvent::Peeked {
+                session_id: "one".into(),
+                transcript: None,
+                error: None,
+            },
+            cx,
+        );
+        desk.drain();
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            let card = window.find(pane("one")).bounds();
+            let page = window.find("code-agents").bounds();
+            let rem = window.rem_size();
+            assert!(
+                card.left() >= page.left() && card.right() <= page.right() + px(1.),
+                "{at:?}"
+            );
+            if at.0 >= 1600. {
+                assert!(
+                    card.size.height < page.size.height * 0.75,
+                    "no screen-sized empty card at {at:?}: {card:?}"
+                );
+                assert!(
+                    (card.center().x - page.center().x).abs() < rem,
+                    "a single agent is centred"
+                );
+            }
+            if window.try_find("code-agent-folder-one").is_none() {
+                reveal(window, "code-agents", "code-agent-details-one", cx);
+                window.click("code-agent-details-one", cx);
+                window.render_frame(cx);
+            }
+            assert_eq!(
+                window.find("code-agent-folder-one").label(),
+                Some("Folder · /projects/garden")
+            );
+            assert_eq!(
+                window.find("code-agent-permission-one").label(),
+                Some("Permissions · Ask first")
+            );
+            reveal(window, "code-agents", "code-agent-explain-one", cx);
+            window.click("code-agent-explain-one", cx);
+            window.render_frame(cx);
+        });
+        let sent = desk.drain();
+        assert!(sent.iter().any(|command| matches!(command, Command::Code(CodeCommand::SaveDraft{session_id, draft}) if session_id=="one" && draft.starts_with("Explain this project"))), "example saved at {at:?}: {sent:?}");
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, Command::Code(CodeCommand::Send { .. }))),
+            "an example never starts work"
+        );
+        desk.draw(cx, |window, cx| {
+            reveal(window, "code-agents", "code-agent-send-one", cx);
+            window.click("code-agent-send-one", cx);
+        });
+        assert!(desk.drain().iter().any(|command| matches!(command, Command::Code(CodeCommand::Send{session_id, prompt}) if session_id=="one" && prompt.starts_with("Explain this project"))));
+    }
+}
+
+#[gpui_kit::test]
+fn expanding_agent_details_preserves_a_draft_and_shows_the_request(cx: &mut TestAppContext) {
+    let desk = desk(cx, SIZES[2]);
+    desk.starts("two", cx);
+    desk.draw(cx, |window, cx| {
+        show_panes(window, cx);
+        window.click("code-agent-draft-one", cx);
+        window.input("Keep this draft", cx);
+        window.click("code-agent-details-two", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("code-agent-task-two").label(),
+            Some("First request · Go")
+        );
+        window.click("code-agent-details-two", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("code-agent-task-two").is_none());
+        window.click("code-agent-send-one", cx);
+    });
+    assert!(desk.drain().contains(&Command::Code(CodeCommand::Send {
+        session_id: "one".into(),
+        prompt: "Keep this draft".into()
+    })));
+}

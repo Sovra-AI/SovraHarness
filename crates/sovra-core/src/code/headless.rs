@@ -440,6 +440,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::FileFailed { session_id, .. }
         | CodeEvent::Notice { session_id, .. } => Some(session_id),
         CodeEvent::Loaded { .. }
+        | CodeEvent::GitMap(_)
         | CodeEvent::Projects(_)
         | CodeEvent::FolderMissing { .. }
         | CodeEvent::FolderSuggested { .. }

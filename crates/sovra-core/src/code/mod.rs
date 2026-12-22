@@ -26,6 +26,7 @@ pub mod entry;
 pub mod feature;
 mod formatter;
 mod git;
+pub mod git_map;
 mod glob;
 pub mod goal;
 mod headless;
@@ -696,6 +697,11 @@ pub enum CodeCommand {
         /// The exact model ([`crate::raspberry_pi::Board`] id) when the person chose one.
         exact: Option<String>,
     },
+    /// List branches and worktrees of a known project, without changing Git.
+    GitMap {
+        project: String,
+        request: u64,
+    },
     /// Re-reads the git status of the session's folder.
     GitRefresh {
         session_id: String,
@@ -824,6 +830,8 @@ pub enum CodeCommand {
 pub enum CodeEvent {
     /// Which project is in front and which were taken off the list, as saved.
     Projects(projects::ProjectChoice),
+    /// The newest requested project overview. It belongs to a folder, not an agent.
+    GitMap(std::sync::Arc<git_map::Report>),
     /// A typed folder does not exist. `folder` is the full path, `~` expanded, to
     /// show the person before [`CodeCommand::Open`] makes it.
     FolderMissing {
@@ -1265,6 +1273,7 @@ pub struct CodeState {
     pub transcripts: Transcripts,
     pub goals: BTreeMap<String, goal::GoalState>,
     pub git: BTreeMap<String, SessionGit>,
+    pub git_map: Option<std::sync::Arc<git_map::Report>>,
     /// Rules saved with "Always allow this" during this run, per session.
     pub approvals: BTreeMap<String, Vec<PermissionRule>>,
     /// Slash commands from files, per session.
@@ -1439,6 +1448,11 @@ impl CodeState {
         self.board.apply(event, self.clock);
         match event {
             CodeEvent::Projects(choice) => self.projects = choice.clone(),
+            CodeEvent::GitMap(report) => {
+                if self.git_map.as_ref().is_none_or(|current| current.request <= report.request) {
+                    self.git_map = Some(report.clone());
+                }
+            }
             CodeEvent::BroughtIn { session_id, .. } => {
                 self.git.entry(session_id.clone()).or_default().error = None;
                 let said = self.board.get(session_id).map_or_else(

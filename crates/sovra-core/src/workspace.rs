@@ -1310,6 +1310,21 @@ impl WorkspaceState {
         self.sync_active_thread();
     }
 
+    /// Local preparation has no model stream and must not queue the request
+    /// for model setup or accidentally send it again on the next turn.
+    pub fn record_project_request(&mut self, prompt: &str) {
+        self.append_user_turn(prompt);
+        self.is_generating = false;
+        self.sync_active_thread();
+    }
+
+    pub fn record_project_result(&mut self, text: &str) {
+        let id = self.fresh_message_id("assistant");
+        self.messages
+            .push(ChatMessage::assistant(id, text, "Just now", Vec::new()));
+        self.sync_active_thread();
+    }
+
     pub fn toggle_schedule(&mut self, schedule_id: &str) {
         let mut book = self.schedule_book();
         let paused = book
@@ -1578,6 +1593,7 @@ impl WorkspaceState {
             | Event::Screens(_)
             | Event::Voice(_)
             | Event::KnowledgeMapped { .. }
+            | Event::ProjectPrepared(_)
             | Event::Explored { .. }
             | Event::FileIndex(_)
             | Event::Pong

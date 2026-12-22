@@ -345,6 +345,18 @@ to see them together.
 
 ### How projects and Git fit together
 
+Choose **Git** in Code or type `/project-git` in Chat. If **All projects** is
+selected, pick a project. The view follows your selection in **Projects**.
+
+- **Worktrees** shows each checked-out copy with its folder, branch and
+  related agents. Open an agent to continue the conversation.
+- **Other branches** shows local branches without a worktree. Search by
+  branch or folder, then expand a row for the latest commit and tracking
+  details. Copy a branch name or folder path from the row.
+- **Refresh** reads the local repository again. It leaves files and branches
+  alone and does not contact a remote. Tracking information reflects the
+  last fetch. Change details are available for folders open in Sovra.
+
 When two helpers work on one feature, give both the same **Overall goal**.
 To keep their edits separate, give each an **Own copy**. Check the branch
 on the agent and open **More** for its full folder. Two folders can belong
@@ -365,7 +377,20 @@ Sovra's data folder.
 
 ## The Agents page
 
-The page fills the Code pane with one pane per agent.
+The page shows the agents in your selected project. Choose **All projects** to
+see them together.
+
+- **Starting with one agent.** With one agent and no open terminals, its pane
+  sits in the middle of the page. **Ready for a task** means you can type in
+  the box or choose **Explain project** or **Review changes** to fill it with
+  an example. The examples only appear when the box is empty. Edit the message
+  and press **Send** when you want the agent to start.
+- **Details** shows the working folder, the project folder if it differs,
+  permissions and the model. As the agent works, look here for its first request,
+  the current step in its plan and up to three files it changed. Select the
+  agent's title to see the whole conversation. On wider screens a single agent's
+  details open automatically unless it needs your answer. You can hide or show
+  them without leaving the page or losing your draft.
 
 - **Every agent has a number.** It gets the lowest free number when it starts and
   keeps it, also after Sovra restarts, until you archive it. Panes stand in number
@@ -409,7 +434,7 @@ The page fills the Code pane with one pane per agent.
 - **What a pane shows.** Its number, title, who does the work and on which AI
   model (*Sovra · Claude Haiku 5.5*, *Grok · Grok 4*; the list at the left says the
   same), the project and branch, and its state in words: **Needs you**, **Couldn't finish**,
-  **Finished**, **Working** or **Earlier**. Below that is what the agent wrote and
+  **Finished**, **Working**, **Idle** or **Ready for a task**. Below that is what the agent wrote and
   did, newest last. It is plain text: you can scroll it, select it and copy it. It
   scrolls inside the pane, so a long conversation never makes a pane taller. It
   follows the newest line unless you scrolled up to read. A pane holds the newest
@@ -417,7 +442,7 @@ The page fills the Code pane with one pane per agent.
   Sovra's own helper names the model its request really runs on: the one chosen
   for it, the project's or the chat model in Models. A model chosen while it works
   is named once it takes hold at the next step. Another helper's model is named
-  once that helper reports it, and nothing is said until then. The note about
+  once that helper reports it. Until then, **Details** says **Not reported yet**. The note about
   project settings that Code ignores stays in the conversation and is not shown
   here.
   Open the agent for the whole conversation with its formatting and changes.

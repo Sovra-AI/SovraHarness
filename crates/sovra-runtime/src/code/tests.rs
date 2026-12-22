@@ -2479,3 +2479,73 @@ async fn restored_agents_report_their_branch_without_reopening_a_conversation() 
     assert_eq!(status.unwrap().branch.as_deref(), Some("main"));
     stop(restored).await;
 }
+
+#[tokio::test]
+async fn git_map_reads_local_records_and_only_checks_open_folders() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = super::git::tests::repository();
+    let other = temp.path().join("another worktree");
+    for args in [
+        vec!["branch", "unused"],
+        vec![
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "try/page",
+            other.to_str().unwrap(),
+        ],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo.path())
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, repo.path()).await;
+    std::fs::write(repo.path().join("README.md"), "changed\n").unwrap();
+    for (request, project) in [
+        (1, session.folder),
+        (2, other.to_string_lossy().into_owned()),
+    ] {
+        send(
+            &client,
+            CodeCommand::GitMap {
+                project: project.clone(),
+                request,
+            },
+        );
+        let CodeEvent::GitMap(report) =
+            next_matching(&client, |event| matches!(event, CodeEvent::GitMap(_))).await
+        else {
+            panic!("expected the Git overview")
+        };
+        assert_eq!(report.project, project);
+        assert_eq!(report.request, request);
+        if request == 2 {
+            assert!(
+                report.result.is_err(),
+                "an unopened folder cannot be queried directly"
+            );
+            continue;
+        }
+        let map = report.result.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!((map.worktrees, map.branches, map.rows.len()), (2, 3, 3));
+        assert_eq!(map.rows[0].branch.as_deref(), Some("main"));
+        assert_eq!(map.rows[0].subject, "First");
+        assert_eq!(map.rows[0].changes.as_deref(), Some("1 changed file"));
+        assert_eq!(map.rows[1].branch.as_deref(), Some("try/page"));
+        assert!(
+            map.rows[1].changes.is_none(),
+            "listing a path does not grant access"
+        );
+        assert_eq!(map.rows[2].branch.as_deref(), Some("unused"));
+        assert!(map.rows[2].worktree.is_none());
+    }
+    stop(client).await;
+}

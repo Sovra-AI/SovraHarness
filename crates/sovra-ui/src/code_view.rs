@@ -8,6 +8,7 @@ mod box_size;
 mod console;
 mod files;
 mod git;
+mod git_map;
 mod goal;
 mod helpers;
 mod inbox;
@@ -365,6 +366,7 @@ enum Page {
     Start,
     /// Every agent at a glance.
     Agents,
+    Git,
     /// Say what a new agent should do.
     New,
 }
@@ -452,6 +454,7 @@ pub(crate) struct CodeView {
     width_class: design::WidthClass,
     panels: OpenPanels,
     page: Page,
+    git_map: git_map::View,
     /// The list of agents: `None` follows the room there is, `Some` is the person's
     /// own choice.
     rail_open: Option<bool>,
@@ -878,8 +881,18 @@ impl CodeView {
         subscriptions.extend(new_agent.events(window, cx));
         let several = several::Several::new(window, cx);
         subscriptions.push(several.events(cx));
+        let git_map = git_map::View::new(window, cx);
+        subscriptions.push(
+            cx.subscribe(&git_map.search, |view, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.git_map.reset_results();
+                    cx.notify();
+                }
+            }),
+        );
         let mut view = Self {
             shell,
+            git_map,
             width_class: design::WidthClass::Compact,
             panels: OpenPanels::default(),
             page: Page::Session,
@@ -1525,6 +1538,7 @@ impl CodeView {
             | CodeEvent::Folder { .. }
             | CodeEvent::FilesFound { .. }
             | CodeEvent::FileFailed { .. }
+            | CodeEvent::GitMap(_)
             | CodeEvent::Git { .. }
             | CodeEvent::GitFailed { .. }
             | CodeEvent::Reviewed { .. }
@@ -2971,6 +2985,7 @@ impl CodeView {
     ) -> AnyElement {
         let t = design::tokens(cx);
         match self.page {
+            Page::Git => return self.git_map_page(snapshot, window, cx),
             Page::Agents => return self.agents_page(snapshot, window, cx),
             Page::New => return self.new_agent_page(snapshot, window, cx),
             Page::Start | Page::Session => {}
@@ -4849,19 +4864,41 @@ impl CodeView {
                         }
                     })),
             );
-            if self.page != Page::Agents {
-                bar = bar.child(
-                    design::button("code-new-agent-open", "New agent", cx)
-                        .ghost()
-                        .icon(IconName::Plus)
-                        .accessibility_label("New agent")
-                        .tooltip("Give a new agent something to do")
-                        .selected(self.page == Page::New)
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.show_new_agent(window, cx)),
-                        ),
-                );
-            }
+        }
+        bar = bar.child(
+            design::button(
+                "code-git-map",
+                if compact && session.is_some() {
+                    ""
+                } else {
+                    "Git"
+                },
+                cx,
+            )
+            .ghost()
+            .icon(IconName::GitBranch)
+            .accessibility_label("Git")
+            .tooltip("See this project’s branches and worktrees")
+            .selected(self.page == Page::Git)
+            .toggled(self.page == Page::Git)
+            .on_click(cx.listener(|view, _, _, cx| {
+                if view.page == Page::Git {
+                    view.show_agents(cx);
+                } else {
+                    view.show_git_map(cx);
+                }
+            })),
+        );
+        if !compact && self.page != Page::Agents {
+            bar = bar.child(
+                design::button("code-new-agent-open", "New agent", cx)
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .accessibility_label("New agent")
+                    .tooltip("Give a new agent something to do")
+                    .selected(self.page == Page::New)
+                    .on_click(cx.listener(|view, _, window, cx| view.show_new_agent(window, cx))),
+            );
         }
         let Some(session) = session else {
             return bar.into_any_element();
@@ -5103,6 +5140,7 @@ impl CodeView {
 
 impl Render for CodeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.show_prepared_project(window, cx);
         let t = design::tokens(cx);
         let snapshot = self.snapshot(cx);
         // Another project's agent is never on screen: the page shows this

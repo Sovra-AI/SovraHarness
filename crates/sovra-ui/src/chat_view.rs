@@ -659,6 +659,12 @@ pub(crate) fn render_chat_column(
         )
         .children(welcome.then(|| render_welcome(state, cx)))
         .children(help.is_none().then(|| transcript.clone().cached(area)))
+        .children(crate::project_prep::render(shell, cx).map(|card| {
+            h_flex()
+                .w_full()
+                .justify_center()
+                .child(column(cx).child(card))
+        }))
         .children(help.map(|skill| crate::skill_help::render(shell, skill, cx)))
         .children(crate::skill_menu::render(shell, cx).map(|menu| {
             // The menu yields to the message box. A fixed menu plus the thinking

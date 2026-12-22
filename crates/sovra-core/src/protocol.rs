@@ -12,6 +12,7 @@ use crate::routing_tree::{DecisionBackend, RouteEvaluation, SelectionMode};
 /// A request from the UI to the runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    PrepareProject(crate::project_prep::Request),
     Voice(crate::voice::VoiceCommand),
     Code(crate::code::CodeCommand),
     Decisions(crate::decisions::DecisionCommand),
@@ -122,6 +123,7 @@ pub enum Command {
 /// A notification from the runtime to the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    ProjectPrepared(crate::project_prep::Response),
     Voice(crate::voice::VoiceEvent),
     Code(crate::code::CodeEvent),
     Decisions(crate::decisions::DecisionEvent),
@@ -268,6 +270,7 @@ impl Event {
             | Self::Memory(_)
             | Self::Models(_)
             | Self::KnowledgeMapped { .. }
+            | Self::ProjectPrepared(_)
             | Self::Explored { .. }
             | Self::FileIndex(_)
             | Self::Skills(_)

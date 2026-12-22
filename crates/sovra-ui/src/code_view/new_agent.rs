@@ -11,15 +11,54 @@ use sovra_core::code::start_check::{
 use sovra_core::code::starting_point::StartingPoint;
 
 impl CodeView {
+    pub(crate) fn has_agent_draft(&self, cx: &App) -> bool {
+        matches!(self.new_agent.brief, ProjectBrief::Pending(..))
+            || self.new_agent.started.is_some()
+            || self.new_agent.question.is_some()
+            || self.new_agent.give_back.is_some()
+            || !self.new_agent.prompt.read(cx).value().trim().is_empty()
+            || !self.new_agent.goal.read(cx).value().trim().is_empty()
+    }
+
+    /// Keep the whole brief editable and use the same Start control and
+    /// confirmations as a hand-written request. Opening Code alone runs nothing.
+    pub(crate) fn review_chat_project(
+        &mut self,
+        folder: String,
+        brief: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.new_agent.brief = ProjectBrief::Pending(folder, brief);
+        cx.notify();
+    }
+
+    pub(super) fn show_prepared_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.new_agent.brief, ProjectBrief::Pending(..))
+            && let ProjectBrief::Pending(folder, brief) = std::mem::take(&mut self.new_agent.brief)
+        {
+            self.carried = None;
+            self.forget_suggestion();
+            self.new_agent_with(&brief, window, cx);
+            self.new_agent_in(&folder, window, cx);
+            self.new_agent.brief = ProjectBrief::Reviewing;
+        }
+    }
+
     /// Opens New agent.
     pub(crate) fn show_new_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_agent.reset_project_defaults();
-        self.new_agent.problem = None;
-        self.new_agent.elsewhere = false;
-        self.new_agent.nudged = false;
-        self.new_agent.saved = None;
-        // Chosen again from the project in front each time the page opens.
-        self.new_agent.project = None;
+        // A request from Chat and its proposed destination are a single draft.
+        // Browsing Git or another agent must not redirect it to that project.
+        if !matches!(self.new_agent.brief, ProjectBrief::Reviewing)
+            || self.new_agent.prompt.read(cx).value().trim().is_empty()
+        {
+            self.new_agent.brief = ProjectBrief::Manual;
+            self.new_agent.reset_project_defaults();
+            self.new_agent.problem = None;
+            self.new_agent.elsewhere = false;
+            self.new_agent.nudged = false;
+            self.new_agent.saved = None;
+            self.new_agent.project = None;
+        }
         self.page = Page::New;
         self.panels.strip = Strip::None;
         if !self.rail_fits() {
@@ -48,6 +87,7 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) {
         if !prompt.trim().is_empty() {
+            self.new_agent.brief = ProjectBrief::Manual;
             self.new_agent.prompt.update(cx, |input, cx| {
                 input.set_value(prompt.trim().to_owned(), window, cx);
             });
@@ -529,6 +569,7 @@ impl CodeView {
         {
             // Its folder is one of the projects now.
             self.new_agent.elsewhere = false;
+            self.new_agent.brief = ProjectBrief::Manual;
             self.new_agent.problem = None;
             self.new_agent.project = Some(board::project_of(session));
             self.new_agent.refresh = true;
@@ -601,6 +642,12 @@ impl CodeView {
             .clone()
             .map(|asked| self.start_question(&asked, window, cx));
         let asking = question.is_some();
+        let reviewing = matches!(self.new_agent.brief, ProjectBrief::Reviewing);
+        let title = if reviewing {
+            "Review your project"
+        } else {
+            "What should it do?"
+        };
         let body = v_flex()
             .w_full()
             .max_w(t.layout.reading_width)
@@ -612,11 +659,39 @@ impl CodeView {
                     .id("code-new-agent-title")
                     .test_support()
                     .role(Role::Heading)
-                    .aria_label("What should it do?")
+                    .aria_label(title)
                     .whitespace_normal()
                     .sovra_text(TextRole::PageTitle, cx)
-                    .child("What should it do?"),
+                    .child(title),
             )
+            .children(reviewing.then(|| {
+                let folder = self
+                    .target(cx)
+                    .unwrap_or_else(|| "Choose a project folder".into());
+                let path = sovra_core::code::visible::visible(&folder).into_owned();
+                let hint =
+                    "Edit the request from Chat below. Nothing starts until you choose Start.";
+                v_flex()
+                    .id("code-project-brief")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(format!("Project folder · {path}. {hint}"))
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Body, cx)
+                            .child(format!("Project folder · {path}")),
+                    )
+                    .child(
+                        div()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Caption, cx)
+                            .child(hint),
+                    )
+            }))
             .child(self.new_agent_box(cx))
             // While a question is open it says the reason itself.
             .children(
@@ -1089,8 +1164,17 @@ struct Asked {
     unfocused: bool,
 }
 
+#[derive(Default)]
+enum ProjectBrief {
+    #[default]
+    Manual,
+    Pending(String, String),
+    Reviewing,
+}
+
 /// The New agent page's own state: nothing here is saved.
 pub(super) struct NewAgent {
+    brief: ProjectBrief,
     pub(super) prompt: Entity<TextareaState>,
     /// The overall goal the next agents share; empty for none.
     goal: Entity<InputState>,
@@ -1136,6 +1220,7 @@ impl NewAgent {
 
     pub(super) fn new(window: &mut Window, cx: &mut Context<CodeView>) -> Self {
         Self {
+            brief: ProjectBrief::Manual,
             prompt: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .placeholder("Make the sign-up page work on phones…")
