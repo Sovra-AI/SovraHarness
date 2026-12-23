@@ -13,6 +13,49 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.62.0] — 2026-12-23
+
+- **Find Chrome from chat setup.** Choosing **Open Plugins** now shows
+  the Chrome card and its current status even when Chrome is the only
+  search result. The plugin count includes that card.
+
+- **More reliable setup cards in Chat and on phones.** Sovra checks the
+  source of the database and Raspberry Pi plugins before showing them as
+  ready or turning them on. Voice setup opens the download and enable controls.
+  Pressing Enter again leaves setup running without restarting it.
+
+- **Check setup from a paired phone.** The Voice card now reflects the
+  computer’s built-in Voice setting. Tapping setup again shows progress
+  without starting another installation.
+
+- **Open a desktop page from a paired phone.** Choosing **Open Groups**
+  goes straight to Groups on the computer. Sovra checks that a requested
+  connection belongs to an enabled skill before showing or starting setup.
+
+- **Bare `/<skill>` shows plain-language help, capability highlights, and clean skill staging in Chat.**
+  Typing `/groups`, `/browse-the-web`, `/google-workspace`, or any other `/<skill>`
+  with no arguments and pressing Enter opens that skill's plain-language explanation
+  and concise capability highlights in Chat without dumping hardcoded example text
+  into your draft. Choosing **Use skill** stages only the clean skill pill in the
+  composer with a greyed-out example hint that disappears as soon as you type, while
+  `/groups` lists all eight group pages with **Open**. Phrasings like “I just asked
+  if it can see a group I creat” also stay on local Sovra Groups help instead of
+  looking through WhatsApp, while messages that name WhatsApp, Telegram, or another
+  chat app still go to that app.
+- **In-chat connector prompts and live AG-UI setup progress.** Skills that require a
+  connector or official plugin (Chrome helper, Google, Microsoft 365, GitHub, local
+  database plugin, Raspberry Pi plugin, messaging, storage, or Voice) now show an
+  AG-UI setup card directly in Chat and on paired phones with live step-by-step
+  progress, error recovery, and a link to Connections or Plugins.
+  Paired phones can check setup with `connector_status` and start setup for
+  supported built-in connectors and official plugins with `install_connector`.
+
+- **Get help with project and coding shortcuts in Chat.** Choose **Use skill**
+  to write a note, task or meeting in your own words. In a project chat,
+  `/project-help` still shows the commands immediately. Recording always
+  needs confirmation on the computer. Older coding shortcuts show the
+  same session actions as the new names.
+
 ## [0.61.0] — 2026-12-23
 
 - **Archived work stays separate in Projects.** Putting a session away keeps
@@ -5904,7 +5947,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.61.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.62.0...HEAD
+[0.62.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.61.0...v0.62.0
 [0.61.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.60.0...v0.61.0
 [0.60.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.58.1...v0.59.0
