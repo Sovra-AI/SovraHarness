@@ -95,7 +95,10 @@ All tests run locally through the harness built-in MCP server.
    titled after the first commit. From a fork, open it on GitHub and fill in the
    template. Record the tests run locally through the harness built-in MCP server,
    and any failures.
-5. Do not merge until those local tests have passed. If GitHub reports a conflict, rebase and push again.
+5. Owner-tested desktop PRs are merge-only. Verify the reviewed head, base, approvals,
+   mergeability and required GitHub checks. Do not repeat builds, CI, Development MCP
+   or phone tests on the merge machine. If fixes change the code, return the new
+   revision for testing on the development machine. Keep the version and site steps.
 
 Do not force-push `main`. Do not commit to `main` on your laptop except for
 an agreed hotfix; even then, run all tests locally through the harness built-in

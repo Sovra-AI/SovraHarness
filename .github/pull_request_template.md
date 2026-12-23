@@ -13,7 +13,7 @@ changes, describe Development MCP verification. Mark inapplicable items N/A. -->
 
 ## Checklist
 
-- [ ] All tests run locally through the harness built-in MCP server (Development mode, `sovra --development-mcp`).
+- [ ] CI and Development MCP completed on the development machine before opening this PR
 - [ ] Changelog entry added as `changelog.d/<topic>.md`, or the `skip-changelog` label for a docs-only change
 - [ ] `README.md` updated if a user-visible feature, tab, or command changed
 - [ ] Version follows these levels. Every new merge should at least be a patch.
@@ -25,5 +25,4 @@ changes, describe Development MCP verification. Mark inapplicable items N/A. -->
 - [ ] No secrets, keys, or machine-specific paths
 
 <!-- `cargo xtask pr` pushes the branch and opens this pull request. It leaves
-the pull request open. All tests run locally through the harness built-in MCP
-server (`sovra --development-mcp`). -->
+the pull request open. Merge owner-tested desktop PRs without repeating tests. -->

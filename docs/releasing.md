@@ -33,6 +33,17 @@ Record user-facing notes under **Unreleased** in the changelog or in
 for an offline reminder about waiting changes; its first line does not decide
 the version level for the current change.
 
+## Merge an owner-tested desktop PR
+
+The owner completes CI and live verification before opening the PR on another
+machine. On the merge machine, verify the reviewed head, base, approvals,
+mergeability and required checks. Merge with the expected head, verify the
+result on main and sync the clean local branch. Skip repeated builds and
+device tests. If conflict resolution or fixes change the code, flag it for
+testing on the development machine. Keep the source version and site steps
+below. For an outstanding version-only commit run check-release and check-docs
+without repeating the full CI gate. Report where testing happened.
+
 ## Push a tested source version
 
 1. Work in the task's linked worktree on a branch based on current `origin/main`.

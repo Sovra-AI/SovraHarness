@@ -173,7 +173,10 @@ fn fix() -> anyhow::Result<()> {
 
 pub(crate) fn step(name: &str, f: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
     println!("\n==> {name}");
-    f().with_context(|| format!("`{name}` failed"))
+    let started = std::time::Instant::now();
+    let result = f().with_context(|| format!("`{name}` failed"));
+    println!("    {name} took {:.2?}", started.elapsed());
+    result
 }
 
 /// Shared target directories can supply a binary compiled in another checkout.

@@ -81,11 +81,8 @@ impl Gate {
 
 pub(crate) fn run(root: &Path, gate: Gate) -> anyhow::Result<()> {
     let before = disk::Usage::now(root);
-    // With the model present the tests that compare it with its reference run too.
-    embedder::fetch_or_warn(root);
     let env = gate.env();
     step("fmt", || cargo_with_env(&["fmt", "--all", "--check"], &[]))?;
-    step("clippy", || cargo_with_env(CLIPPY, env))?;
     step("check-deps", || deps::check(root))?;
     step("check-tests", || test_layout::check(root))?;
     step("check-styles", || styles::check(root))?;
@@ -96,6 +93,9 @@ pub(crate) fn run(root: &Path, gate: Gate) -> anyhow::Result<()> {
         cargo_with_env(&["deny", "--all-features", "check"], &[])
     })?;
     step("shear", || cargo_with_env(&["shear"], &[]))?;
+    // With the model present the tests that compare it with its reference run too.
+    embedder::fetch_or_warn(root);
+    step("clippy", || cargo_with_env(CLIPPY, env))?;
     step("test", || {
         cargo_with_env(gate.test_args(has_cargo_subcommand("nextest")), env)
     })?;

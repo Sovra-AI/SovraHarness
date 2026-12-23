@@ -133,7 +133,18 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Prepare a source version | `cargo xtask release` (version, lockfile, README, changelog; then commit and push) |
 | Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
-**Definition of done:** all tests run locally through the harness built-in MCP server.
+**Desktop PR handoff.** The owner runs tests on another machine before opening
+a desktop PR. When asked to merge such a PR, use the owner's pre-PR testing.
+Skip repeat CI, development launches and phone tests on the merge machine.
+Verify the intended head, base, mergeability, approvals and required checks.
+Merge the reviewed head only, verify it reached main and report the pre-PR
+testing separately from any local checks. No extra test receipt is required.
+If code needs fixing or conflicts require edits, flag that the resulting code
+needs testing on the development machine. Keep the version and site duties
+below. A generated version-only follow-up needs the release and docs checks,
+without rerunning the full test suite. Never bypass repository protections.
+
+**Definition of done for new work before PR creation:** run tests locally through the harness built-in MCP server.
 There are two steps, and both must pass.
 
 1. `cargo xtask ci` on the exact tree that has the changes.
@@ -141,7 +152,7 @@ There are two steps, and both must pass.
    tests the changes in it through the built-in MCP server (`sovra --development-mcp`,
    see [Development MCP](docs/development-mcp.md)).
 
-Never report a task complete without running both; if they fail, say so and show the output.
+Never report new development complete without running both; if they fail, say so and show the output.
 There is no GitHub pipeline: do not start one, wait for one or report its state. Users build
 Sovra from source for now.
 
@@ -217,7 +228,7 @@ are the source users build. Every agent owns keeping the source version and chan
   1. `cargo xtask release` (`--dry-run` to look first). Choose the level from the rules
      above: patch, minor, or major. It updates the README source version too.
   2. `cargo xtask check-release`, `cargo xtask check-docs`, and `cargo xtask ci` on
-     this exact candidate.
+     this exact candidate. For a pretested desktop PR follow the handoff above.
   3. `git add Cargo.toml Cargo.lock README.md CHANGELOG.md changelog.d`
   4. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
   5. `git push origin HEAD:main` (a fast-forward; never force). This pushes source only;
