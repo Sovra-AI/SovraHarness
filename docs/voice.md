@@ -42,9 +42,11 @@ spoken languages; recognition and pronunciation quality vary with language,
 noise, and names.
 
 Find **Speak instead of typing** and **Listen to a message** in **Skills**.
-Their shortcuts are `/dictate` (alias `/voice`) and
-`/read-aloud Dinner will be ready at seven.` (alias `/speak`). Without words,
-`/read-aloud` reads the latest message in the current chat that has words.
+Send `/dictate` (or `/voice`) and choose **Start recording**. If you need to set up
+Voice first, choose **Open Plugins**. To listen, send
+`/read-aloud Dinner will be ready at seven.` (alias `/speak`). Send
+`/read-aloud` alone and choose **Read aloud** to hear the latest message in
+the current chat that has words.
 
 In Plugins, **Turn off** releases audio devices and keeps the downloads.
 **Turn on Voice** starts it again. **Remove** (or **Remove downloads**),
@@ -64,7 +66,7 @@ An existing enabled GitHub installation exposes the shortcuts as soon as an
 updated Sovra build opens. The text stays in your draft so you can edit it or
 play it again. The reading panel has **Pause**, **Resume** and **Stop**.
 
-If Voice has never been set up, your first `/say` downloads it and reads the
+If Voice has never been set up, your first `/say` with text downloads it and reads the
 pending passage when ready. Choose **Cancel setup** to keep your draft and
 stop the pending reading, or **Download Voice** to retry a failed download.
 If you turned Voice off, choose **Turn on Voice** to resume. Setup and loading

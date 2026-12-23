@@ -44,14 +44,15 @@ stays until you close it.
 
 ### Chrome
 
-**Install Chrome** on the Chrome card, or `/install-chrome-plugin`, does all of
-the setup. Sovra adds Google Chrome when it is missing, opens a separate Chrome
+Choose **Install Chrome** on the Chrome card or send `/install-chrome-plugin` in
+Chat and choose **Install Chrome helper**. Sovra adds Google Chrome when it is missing, opens a separate Chrome
 window with its own helper, and waits until that window has connected. **Ready**
 means the connection was made, not only that files were written. On Linux, adding
 Chrome itself uses Google's package and needs the computer password; the desktop
 asks for it, and Sovra does not see it. An installed Chrome is never replaced.
 
-Then ask for a web task in chat, or use `/browse-the-web`. A plain site name such
+Then ask for a web task in chat, or send `/browse-the-web`, choose **Use skill**
+and type your request. A plain site name such
 as `en.wikipedia.org` is enough. Sovra opens the page, reads it from what is on
 screen downwards, types in ordinary boxes, follows links and scrolls while you
 watch. When the request names the steps, as in "open books.toscrape.com, click

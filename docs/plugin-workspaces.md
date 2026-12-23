@@ -6,8 +6,9 @@ their existing behavior. Saved HTML is still previewed as source or opened in an
 external browser; saving an artifact never makes it an executable plugin.
 
 Open **Skills → Add extra tools, charts and planning boards → Try the example**,
-or type `/plugins` or `/workspaces`. **Try in chat** prepares the same shortcut;
-press **Send** to open it. In Plugins, try **Sample price chart** or **Project board**.
+or send `/plugins` or `/workspaces` in Chat and choose **Open Plugins**.
+**Try in chat** prepares the shortcut for you. In Plugins, try **Sample price
+chart** or **Project board**.
 These examples are included in Sovra and need no account, model or download.
 Review the permission card, choose **Allow and turn on**, and the sample opens.
 The price chart uses invented companies and prices; it has no trading or brokerage

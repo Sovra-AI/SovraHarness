@@ -48,9 +48,10 @@ WhatsApp.
 3. You can also type `/` in the message box. Use Tab to complete a shortcut,
    then type your request. Press Enter on the full shortcut alone to see help.
 
-Press **New Chat** (or type `/new`) and the cursor is already in the empty
-message box, so you can type `/help` immediately. Every new chat also shows an animated reminder
-to type `/help` to browse all skills, even before you connect an AI. That
+Press **New Chat** or send `/new` and choose **Start fresh chat**.
+The cursor goes to the empty message box. Send `/help` and choose
+**Browse all skills**. Every new chat also shows an animated reminder
+to try `/help`, even before you connect an AI. That
 shortcut is drawn as a book icon in a pill.
 The reminder stops when you start a draft; reduced-motion settings show the
 complete reminder without animation.
@@ -196,7 +197,8 @@ to select the screen for [review](projects.md#record-a-meeting). Only
 
 ## Add and read folders
 
-1. Open **Knowledge → Files** and add folders, or use `/index-folder` in chat.
+1. Open **Knowledge → Files** and add folders, or send `/index-folder` in chat
+   and choose **Connect folder**.
 2. Select one or more folders in the native picker. Cancelling keeps your chat draft.
 3. Wait for scan progress and review the **Scan report** for unreadable, skipped,
    or partially read files. Registration alone does not mean a folder is fully read.

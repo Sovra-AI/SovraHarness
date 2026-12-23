@@ -109,7 +109,8 @@ On an empty Chat, before an AI is ready, Sovra shows **First, connect an AI**.
 
 Press **New Chat** at the top of the chat list, the plus button when the
 sidebar is only a narrow rail, or **Start your first chat** when that list is
-empty. You can also type `/new` or `/new-chat`. Chat opens with an empty
+empty. You can also send `/new` or `/new-chat` and choose **Start fresh chat**.
+Chat opens with an empty
 message box, and the cursor is in that box, so the next keys you type go there
 even if you were on another page or in another field. An empty chat that still
 has the title **New chat**, has no messages, and is not a helper chat is used
