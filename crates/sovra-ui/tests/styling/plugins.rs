@@ -1104,7 +1104,7 @@ fn a_catalog_plugin_with_the_same_id_stays_under_your_plugins(cx: &mut TestAppCo
     let window = cx.open_window(size(px(1280.), px(900.)), |window, cx| {
         let view = cx.new(|cx| Shell::new(0, window, cx));
         view.update(cx, |shell, cx| {
-            shell.select_tab(sovra_core::NavTab::Plugins, cx)
+            shell.select_tab(sovra_core::NavTab::Plugins, cx);
         });
         Root::new(view, window, cx)
     });
