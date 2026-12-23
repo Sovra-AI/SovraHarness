@@ -83,21 +83,28 @@ From [Models](models.md).
 ## Workflows
 
 From the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md),
-a design dated 2026-12-23 with its [research](superpowers/plans/2026-12-23-agentic-workflows-research.md).
-None of it is built. Sovra has no workflow engine: a [schedule](schedules.md)
-runs one action, nothing resumes by itself after a restart, and a question to
-a person is lost when Sovra closes.
+a design dated 2026-12-23 and combined on 2026-12-24 with three outside
+reports, the owner's Claude Doc and an
+[attack review](superpowers/plans/2026-12-24-workflow-attack-review.md) of its
+safety rules. Its [research](superpowers/plans/2026-12-23-agentic-workflows-research.md)
+marks what was checked and what was not. None of it is built. Sovra has no
+workflow engine: a [schedule](schedules.md) runs one action, nothing resumes
+by itself after a restart, and a question to a person is lost when Sovra
+closes.
 
-- **Owner decisions.** Eight choices in the plan wait for the owner, among them the name on screen, what happens to Schedules, and how an always-on computer is delivered and managed.
+- **Owner decisions.** Twenty-one choices in the plan wait for the owner. Five are needed now: the name on screen, a list or a free diagram, formulas or none, where the run history is stored, and how many new crates.
 - **Move My AIs into Models.** The saved chat AI, thinking level and per-difficulty AIs become the top of Models, and the freed sidebar place becomes Workflows. The paired-phone entry and the guides move with it.
-- **Workflows that survive a restart.** A typed, versioned list of steps with a journal, started by hand or at a time, with questions that wait across restarts and reach the bell and paired phones.
-- **One gate for every effect.** Declared classes for tools (reads, repeat-safe, can be undone, final), per-step tools, labels for outside and private data, and **Put it back**. No step that lets a model cause an effect ships before this gate. The same gate then covers chat, where tools from connected services run today with no approval card.
+- **Workflows that survive a restart.** A typed, versioned list of steps with a journal, started by hand or at a time, with questions that wait across restarts and reach the bell and paired phones. One event starts at most one run.
+- **One gate for every effect.** A class for each call (reads, repeat-safe, can be undone, final), per-step tools, labels for outside and private data that stay with saved work, a floor that no setting loosens, checked undo, and **Put it back**. No step that lets a model cause an effect ships before this gate with the fifteen rules from the attack review. The same gate then covers chat, where tools from connected services run today with no approval card.
+- **Approvals tied to the exact action.** The approval covers the arguments, file contents and recipients, is checked again at the action, and can require a passkey, a second person, or a signature with a meaning.
 - **A record others can check.** Run, step, approval and refusal events in the signed history that Groups use, with export.
-- **Describe it, try it, document it.** Building from a description through checked operations, a try run that changes nothing, a document written from the workflow, a written procedure as the starting point, and proposed repairs a person reviews.
-- **An always-on computer.** Starting with the computer, a windowless mode managed from the desktop and paired phones, and one owning device per workflow.
-- **Home devices.** A local Home Assistant connection for device events and actions, with locks, doors, alarms and heating asking every time by default.
-- **Company controls.** A signed policy file, a second person to turn a workflow on, a signature mode with a re-entered password, retention, an offline switch, store encryption, a component list and signed offline updates.
-- **Checks before building.** Whether a committed journal entry in the embedded store survives a power cut, whether the binary starts with no display, whether the label rules stop written injection cases, and whether people who do not program can build with the step list.
+- **Describe it, try it, document it.** Building from a description through checked operations, a try run that changes nothing, a document written from the workflow, a written procedure as the starting point, proposed repairs a person reviews, and running a changed version alongside the current one.
+- **An always-on computer.** Starting with the computer, a second build with no interface managed from the desktop and paired phones, and one owning device per workflow. Nine pieces that live in the interface today have to move first.
+- **Deploying to a server.** A runner built and signed once, a signed bundle per workflow, a secret store that works without a keychain, and a Linux service before a container image. It depends on signed releases resuming.
+- **Home devices.** A local Home Assistant connection for device events and actions, four device classes, and one rule for locks, doors and alarms.
+- **Company controls.** The signed rules file extended to workflows, a second person to turn a workflow on, retention, an offline switch, store encryption, a component list and signed offline updates. Organisation rules with signing and a second signature exist as uncommitted work in another checkout and are not in `main`.
+- **Regulation documents as controls.** Clauses with anchors, obligations a model proposes and a named person ratifies, a test per control, coverage, and an out-of-date mark when the regulation changes.
+- **Checks before building.** Whether a committed journal entry survives a power cut (in progress), whether people who do not program can build with the step list, whether a passkey can sign an action from a native app, and what a hub build weighs and runs on.
 
 ## Screen readers
 

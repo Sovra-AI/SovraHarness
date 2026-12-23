@@ -52,7 +52,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 ## Develop and test
 
 - [Roadmap](roadmap.md): the only list of work that is still open. No dates.
-- [Agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md): a design dated 2026-12-23 for durable workflows, safety enforced by design, undo, approvals, deployment and regulated use, with its [research](superpowers/plans/2026-12-23-agentic-workflows-research.md). Not built.
+- [Agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md): a design dated 2026-12-23 and combined on 2026-12-24 for durable workflows, safety enforced by design, undo, approvals, deployment and regulated use, with its [research](superpowers/plans/2026-12-23-agentic-workflows-research.md) and an [attack review](superpowers/plans/2026-12-24-workflow-attack-review.md) of its safety rules. Not built.
 - [Contributing](../CONTRIBUTING.md): issues, branches, pull requests, and required checks.
 - [Native development](development.md): prerequisites, manual launch, and build caches.
 - [Performance](performance.md): measure speed, find what is slow, and keep it fast. Local benchmarks and profiles, not a product speed guarantee.

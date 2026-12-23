@@ -1,8 +1,11 @@
 # Spike 3 on paper: twenty attacks on the workflow safety rules
 
 Date: 2026-12-24. This reviews the [agentic workflows plan](2026-12-23-agentic-workflows-plan.md)
-as first written. Nothing here was built or run. The proposed rules are not yet
-in the plan.
+as first written (commit `4d167c02`), so the section names and quotations
+below are from that version. Nothing here was built or run. The fifteen
+proposed rules were folded into the plan later the same day; the plan has a
+table showing where each one went. The verdicts below are therefore a record
+of the first version, not of the plan as it stands.
 
 ## Method
 

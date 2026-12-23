@@ -1,9 +1,15 @@
 # Agentic workflows research
 
-Date: 2026-12-23. Baseline: Sovra `main` at `4442c3f2` (0.62.0). This is the
-evidence behind the [agentic workflows plan](2026-12-23-agentic-workflows-plan.md).
-It is a dated record. Sources were read on that day; versions, drafts and
-advisories will move. Recheck anything here before repeating it as current.
+Date: 2026-12-23, extended on 2026-12-24. Baseline: Sovra `main` at `4442c3f2`
+(0.62.0). This is the evidence behind the
+[agentic workflows plan](2026-12-23-agentic-workflows-plan.md). It is a dated
+record. Sources were read on those days; versions, drafts and advisories will
+move. Recheck anything here before repeating it as current.
+
+Two kinds of evidence are kept apart in this file. Everything in
+[From the outside reports, not verified by us](#from-the-outside-reports-not-verified-by-us)
+was only read in someone else's report. Everything else was checked by this
+project against a source or against Sovra's code, to the confidence shown.
 
 ## How this was gathered
 
@@ -20,6 +26,17 @@ advisories will move. Recheck anything here before repeating it as current.
   systems, deployment and home automation.
 - Three agents read Sovra's own code at the baseline commit. Nothing was built
   or run for that reading.
+- On 2026-12-24 a search of this computer found three research reports on the
+  same feature in `Documents/sovra/research/` (`claude.md`, `grokBot.md`,
+  `chatGPT.md`, all saved on the evening of 2026-12-23), the owner's Claude
+  Doc "Sovra workflows: engineering plan", and uncommitted organisation-rules
+  work in the `SovraHarness-regulations` checkout. The reports and the Doc
+  were read in full. Of the regulations work, the two main source files, the
+  module outlines and the changelog notes were read. The files do not record
+  who or what wrote the three reports, and this file does not say.
+  `chatGPT.md` links a fuller plan that was not found on this computer.
+- Four checks were made on Sovra itself and are recorded under
+  [Checks made on Sovra itself](#checks-made-on-sovra-itself).
 
 Confidence: **High** means the primary text was read on the day. **Medium**
 means an abstract, a summary, a secondary source, or well-known text not
@@ -65,7 +82,7 @@ Read from source at the baseline commit.
 | Temporal replays full history and fails on non-deterministic code. Inngest memoises steps by hashed ID. Azure Durable Task and Cloudflare Workflows carry the same determinism rule. | [Temporal](https://docs.temporal.io/workflow-definition); [Inngest](https://www.inngest.com/docs/learn/how-functions-are-executed); [Azure](https://learn.microsoft.com/azure/azure-functions/durable/durable-functions-code-constraints); [Cloudflare](https://developers.cloudflare.com/workflows/build/rules-of-workflows) | High |
 | Rust libraries that journal to SQLite exist: `durare` (single author, first published July 2026) and Microsoft's `duroxide` (0.2.1, "in preview"). Both add a second database and depend on `tokio`. Their guarantees are self-reported. | [durare](https://docs.rs/durare); [duroxide](https://docs.rs/crate/duroxide/latest) | Medium |
 | SQLite in WAL mode with `synchronous=NORMAL` can lose recent commits on power loss without corruption; `FULL` is needed for a journal. | [SQLite WAL](https://www.sqlite.org/wal.html) | High |
-| Crash-consistency of embedded SurrealKV was not researched. | | Open |
+| Crash-consistency of embedded SurrealKV is being tested, with no result yet. Two outside reports make opposite claims about its default. See [Checks made on Sovra itself](#checks-made-on-sovra-itself). | | Open |
 
 One claim was refuted three votes to none: that the MCP revision of 2025-11-25
 made durable tasks a protocol feature. The plan does not rely on MCP for
@@ -240,7 +257,7 @@ chains.
 | Tailscale ships a GUI app and a separate daemon, the second recommended only for unattended installs. | [Tailscale](https://tailscale.com/docs/concepts/macos-variants) | High |
 | Syncthing runs windowless with a page on this computer only and ships system and user service files. | [Syncthing](https://docs.syncthing.net/users/autostart) | High |
 | A common hardening baseline for a Linux service: its own user, a read-only system with one writable folder, no new privileges, private temporary files, a system-call filter. | Community guides; `systemd.exec(5)` is authoritative | Medium |
-| A window and graphics stack probably cannot be fully static, so "one binary" for a hub may mean one codebase with a windowless build. | Inference | Not confirmed |
+| The desktop program needs its window, web-view and sound libraries to load at all, so a hub has to be a second build without the interface. Whether that build can be one static file is not known. | [Checks made on Sovra itself](#checks-made-on-sovra-itself) | High for the first sentence (read from code and from an older build); the second is not confirmed |
 | Home Assistant's WebSocket interface offers event subscription and service calls over one authenticated local connection. Long-lived tokens last ten years. | [Home Assistant developer docs](https://developers.home-assistant.io/docs/api/websocket) | High |
 | Home Assistant's MCP server (since 2025.2) reaches only exposed entities through its Assist interface and does not support notifications, so it cannot push device events. | [Home Assistant](https://www.home-assistant.io/integrations/mcp_server/) | High |
 | Locks and alarm panels are not exposed to voice assistants by default; garage doors and gates are. | [Home Assistant](https://www.home-assistant.io/voice_control/voice_remote_expose_devices/) | High |
@@ -281,6 +298,136 @@ that runs it. This is a reading of sources, not legal advice.
 | US federal and defence | Cloud authorisation schemes cover cloud services, not installed software. Controlled information requires validated cryptography modules. | Deployer | Law and programme rules | Medium |
 | Consumer device rules | ETSI EN 303 645 and the UK product-security law cover connectable hardware. Software that only talks to an existing hub is outside them. | | | Medium |
 
+## Checks made on Sovra itself
+
+### Can Sovra run with no window? (spike 2)
+
+Answered on 2026-12-23 by reading the code at the baseline commit and by
+inspecting an older x86_64 debug build of the main checkout with `ldd`.
+Nothing was built or launched for it, and no computer without a desktop was
+tried.
+
+| Finding | Where | Confidence |
+| --- | --- | --- |
+| The built program links WebKitGTK, JavaScriptCore, GTK, GDK, libsoup, xcb, xkbcommon and ALSA directly. A program that needs them at load time cannot start any mode, `--status` included, where they are missing. | `ldd` on the older build: 16 direct libraries, 127 lines | High for that build |
+| GTK, WebKit and xkbcommon arrive only through `sovra-ui`, and ALSA only through `sovra-audio`. `sovra-runtime` depends on neither. | `cargo tree`, no build | High |
+| `--code-headless` starts the same services as the desktop: store, providers, messaging, phone access, groups, schedules. | `crates/sovra-app/src/main.rs`, `crates/sovra-runtime/src/code/headless.rs` | High |
+| No windowless mode was found to open a display, a web view, sound or a graphics device at start. | Reading | Medium |
+| No Cargo feature removes the interface. A second binary target in `sovra-app` does not help, because dependencies are per package. A new crate needs a row in `xtask/src/deps.rs`. | `crates/sovra-app/Cargo.toml`, `xtask/src/deps.rs` | High |
+| Chats from scheduled runs are created in interface state and saved by the shell. | `crates/sovra-core/src/workspace.rs`, `crates/sovra-ui/src/shell.rs` | High |
+| The event channel is unbounded and needs a reader. | `crates/sovra-runtime/src/lib.rs` | High |
+| Connected services load only on the interface's first `Load`. | `crates/sovra-ui/src/shell.rs`, `crates/sovra-runtime/src/mcp.rs` | High |
+| Window state is reported by the interface; without it `--status` reports "starting" and a second launch waits about 20 seconds. | `crates/sovra-runtime/src/presence.rs` | High |
+| The stay-alive rule does not count schedules or messaging, and the quit-after-close logic is in the interface. | `crates/sovra-core/src/residency.rs`, `crates/sovra-ui/src/window_host.rs` | High |
+| Release builds keep secrets in the operating system's keychain; file storage is for debug builds only. | `crates/sovra-app/src/main.rs` | High |
+| No service file or start-at-sign-in code exists. | Search | Medium |
+| A paired phone's transport, pairing and authorisation are in the runtime. Reading data, approvals, coding-agent actions and plugin pages work without a window. Inspect, screenshot, click, type, scroll and ordinary chat sending go through the window. | `crates/sovra-runtime/src/remote_control.rs`, `crates/sovra-ui/src/shell.rs` | High |
+| No Sovra runs on a Raspberry Pi. `--raspberry-pi-mcp` is a helper on the desktop that reaches a Pi over SSH. | [Raspberry Pi](../../raspberry-pi.md) | High |
+| The older debug build is 934 MB with debug data. | `ls -l` | Not a hub size or a release size |
+| The release tooling maps Linux arm64 to an AppImage; no musl or static target was found; `ring`, `aws-lc-sys`, SQLite and `lz4-sys` compile C code. | `xtask/src/dist.rs`, `Cargo.lock` | High for what exists; whether a static hub builds is not confirmed |
+
+### Do the safety rules hold? (spike 3, on paper)
+
+Twenty written attacks were applied to the plan's rules as first written:
+[attack review](2026-12-24-workflow-attack-review.md). Five ended with a
+person being asked, nine got through, four were unclear because the plan was
+silent, two were mixed, and none was stopped outright. The review notes that
+its cases were aimed at gaps, so this is not a pass rate. It proposed fifteen
+rules, which the plan now contains. Nothing was run, and two of its factual
+premises come from general knowledge.
+
+### What the store does today (for spike 1)
+
+| Finding | Where | Confidence |
+| --- | --- | --- |
+| The workspace depends on `surrealdb` 3.3.4 with the `kv-mem` and `kv-surrealkv` features; the lockfile holds `surrealkv` 0.21.4. | `Cargo.toml`, `Cargo.lock` | High |
+| `sovra-store-surreal` opens the store from a `surrealkv://` path. No sync or durability option is set anywhere under `crates/` or `xtask/`. | Search for sync and durability settings on 2026-12-24 | High |
+| `rusqlite` 0.39 with bundled SQLite is already a workspace dependency. | `Cargo.toml` | High |
+| A crash test is being written on the branch `test/workflow-journal-durability`. | Uncommitted | No result |
+
+What the default therefore does in a power cut is not known to this project.
+
+### Organisation rules that exist outside `main`
+
+Read as files on 2026-12-24 in the `SovraHarness-regulations` checkout, whose
+branch points at a commit of 2026-12-15 and whose working files appear
+uncommitted. Nothing was built, run, copied or changed.
+
+| Finding | Where in that checkout |
+| --- | --- |
+| A rule file, version 1, at most 128 KiB: a list of allow or deny rules over 27 named operations. Every rule must name a source. An operation with no allowing rule is denied, and a denial overrides every allowance. A rule for reading the web can name one exact host. Unknown operations and unknown fields make the whole file invalid. | `crates/sovra-core/src/regulations.rs` |
+| A `RegulationCheck` port in core. | Same file |
+| Three sources for the rules: a protected local file; a signed file with a publisher key, an optional second approver key and a minimum revision; a signed feed polled from an organisation's HTTPS address, with a cache. | `crates/sovra-runtime/src/managed_policy.rs`, `managed_policy/feed.rs` |
+| When the rules cannot be loaded or verified, the answer is "could not be verified" and the action does not run. | `managed_policy.rs` |
+| A bounded local record of each decision: the authority, the revision, the operation and the outcome, with no request data. Optional delivery of those records, and of a heartbeat with the active revision, to a collector. | `managed_policy/audit.rs`, `decision_report.rs`, `report.rs` |
+| Changelog notes describe a second person's signature on the exact policy, expiry of a feed bundle, a plugin skill that drafts rules from regulation documents, and a review page showing what a draft allows or blocks with the source of each rule. | `changelog.d/regulations-*.md`, `examples/regulations-plugin/` |
+
+It decides per operation. It has no workflow, step, label, destination or
+undo. Whether its record is hash-chained was not checked.
+
+## From the outside reports, not verified by us
+
+Read on 2026-12-24 in `claude.md`, `grokBot.md` and `chatGPT.md` (in
+`Documents/sovra/research/`, not in this repository) and in the owner's
+Claude Doc "Sovra workflows: engineering plan". **This project fetched none
+of the sources behind these statements.** Each is recorded so that the plan's
+use of it is visible. `claude.md` itself lists many of its own facts as
+resting on secondary sources or on memory.
+
+Facts the plan mentions:
+
+| Statement | From | How the plan uses it |
+| --- | --- | --- |
+| The `surrealkv` crate defaults to commits that do not wait for the disk; SurrealDB 3 defaults its SurrealKV backend to syncing every commit in ordinary builds; the 2.x line did not. | `claude.md`; the first part also in the Claude Doc | Stated as a claim; decision 4 stays open until the crash test |
+| SurrealKV gives ACID transactions with immediate durability. | `grokBot.md` | Stated as a contradicting claim |
+| Appending a bundle to a program file invalidates macOS code signatures and Windows Authenticode. | `claude.md`, Claude Doc | Stated as a claim in decision 14 |
+| The `libsui` crate injects a bundle into sections of a program file and keeps native code signing; notarisation still needs platform tools. | `grokBot.md` | Stated as a contradicting claim |
+| "The Attacker Moves Second" (arXiv 2510.09023): twelve published defences broken by adaptive attacks, most at over 90% success. | `claude.md`, Claude Doc | One sentence in "The threat", marked unchecked |
+| The MAST study: failure rates of 41% to 86.7% across seven multi-agent frameworks, mostly from system design. | `claude.md`, `grokBot.md`, Claude Doc | One sentence, marked unchecked |
+| Wasmtime advisories of 9 April 2026 included two critical sandbox escapes in compiler backends. | `claude.md`, Claude Doc | Supports staying on `wasmi`, marked unchecked |
+| DIFC Data Protection Regulations, Regulation 10, consolidated version 3, in force 22 December 2026: human-defined or approved purposes, a system register, an oversight owner, notice on first use. Clause 10.3.3 is ambiguously drafted. | `claude.md`, Claude Doc | A row in the UAE table, marked unchecked |
+| ADGM Data Protection Regulations 2021, section 20: no solely automated decisions with legal or similarly significant effect; written notice and a one-month reconsideration route. | `claude.md`, Claude Doc | Same |
+| UAE Personal Data Protection Law (Decree-Law 45/2021), Article 18: human review of automated decisions on request. Free zones with their own law are excluded. | `claude.md`, Claude Doc | Same |
+| EU GMP draft Annex 22 says generative models should not be used in critical manufacturing applications. | `claude.md`, Claude Doc | Same. This project confirmed only that the annex is a draft |
+| A passkey can sign a challenge made from an action's hash; most authenticators cannot display the action. | `claude.md`, `grokBot.md`, Claude Doc | The passkey answer strength; spike 5 |
+| OpenID CIBA can carry an approval request through an organisation's sign-in system; one provider caps its message at 64 characters. | `claude.md`, `grokBot.md` | Named as a later adapter |
+| WhatsApp reply buttons are limited to three of 20 characters; Telegram callback data to 64 bytes. | `grokBot.md` | Not stated in the plan; background to decision 10 |
+| A container image can be written without Docker; signing with cosign version 3 uses a bundle format; a cluster can refuse unsigned images through an admission controller. | `claude.md`, `grokBot.md`, Claude Doc | "Deploying to a server", marked unchecked as a whole |
+| In a cluster, one copy with its own disk is the simple form; more than one engine needs a lease and a check that rejects writes from an old leader. | `claude.md`, `chatGPT.md`, Claude Doc | Mentioned as not planned |
+| The United States Food and Drug Administration's predetermined change control plan. | `claude.md`, Claude Doc | Named as the model for pre-agreed changes |
+| SurrealDB is under the Business Source Licence 1.1. | `claude.md`, Claude Doc | The plan says only "source-available"; decision 20 asks for a legal reading |
+| A model's reading of a legal text is not accurate enough to enforce unreviewed; two 2026 papers report 50.3% strict correctness for staged extraction and 92.6% authorisation accuracy for rules compiled to Cedar. | `claude.md` for the position; `grokBot.md` for the figures | The position is adopted as a design rule; the figures are not used |
+
+Facts in the reports that the plan does not use: release dates and speed
+claims for Wasmi 2.0, engine benchmark figures, a 100-fold cost reduction from
+fixed orchestration, a runner size of 15 to 30 MB, studies of blocks against
+graphs and a Node-RED survey, the state of GPUI accessibility and graph
+crates, Home Assistant's renaming of add-ons, and version numbers for
+`cedar-policy-symcc`, `libsui` and cosign.
+
+Design ideas taken from them, which are choices and not facts: a failed undo
+as its own state; a named hold on what a step touched; saving a step's intent
+before it acts; layout kept out of the version hash; approvals that name who
+may answer, forbid the requester, expire, and are never satisfied by silence;
+re-entering one key fact before a Final action; counting very fast approvals;
+four stop levels; a runner signed once plus a signed bundle; a revocation
+list with an expiry; a secret store behind a port; regulation clauses as
+ratified controls with anchors, coverage and an out-of-date mark; a generated
+document that carries the workflow's hash; running a changed version
+alongside the current one; four device classes at home; the first narrow
+slice; scoring injection tests on forbidden effects.
+
+Where the reports disagree with each other or with this plan, the plan's
+"Decisions for the owner" lists the choice: journal storage, tree or graph,
+formulas, a separate or sealed bundle, the policy language, chat-message
+approvals, and the number of new crates.
+
+Other files found by the same search were not folded in and were read only in
+part: a self-healing proposal and a multi-agent context-sharing plan in
+`Documents/sovra/DocsForNotebookLM/`, a regulations plugin report in
+`SovraSRXProduction/reports/`, and two research notes from 2026-12-21 in the
+owner's meeting folder.
+
 ## Not confirmed
 
 These were not confirmed on the day and are not used as evidence in the plan:
@@ -288,9 +435,19 @@ These were not confirmed on the day and are not used as evidence in the plan:
 - n8n advisories after February 2026 listed only on a competitor's tracker.
 - The primary write-ups for EchoLeak and the 10.0-rated n8n flaw; mechanics
   come from secondary and academic analyses.
-- Whether a window and graphics stack can be statically linked for a hub
-  build, and whether Sovra's binary starts with no display.
-- Crash-consistency of embedded SurrealKV.
+- Whether a hub build without the interface can be statically linked, whether
+  it builds for arm64, and its size and memory use. None was built.
+- Behaviour of any windowless mode on a computer with no keychain service.
+- Crash-consistency of embedded SurrealKV. A test is in progress.
+- Whether a native desktop app and the phone apps can ask a passkey to sign a
+  hash that Sovra chose.
+- Every fact in
+  [From the outside reports, not verified by us](#from-the-outside-reports-not-verified-by-us).
+- That Telegram fetches links to build previews and that some mail programs
+  load remote images in drafts. The attack review relies on both from general
+  knowledge.
+- Whether the uncommitted regulations work builds or passes its tests. It was
+  read, not run.
 - The current status of several drafts: the JTC 21 standards, the HIPAA
   proposal, EU GMP Annex 11 and Annex 22, the NIST agent overlay, the GDPR
   changes in the Digital Omnibus, and whether pure on-premises licences fall
@@ -318,3 +475,16 @@ These were not confirmed on the day and are not used as evidence in the plan:
 - That Cedar's Rust code is formally verified, or that its deeper analysis
   ships inside the binary.
 - That the product is compliant with any regulation.
+- That any fact from `claude.md`, `grokBot.md`, `chatGPT.md` or the Claude Doc
+  has been checked.
+- That the embedded store keeps, or loses, a committed entry in a power cut.
+- That a passkey signature proves what the person was shown.
+- That a bundle can be sealed into a program file without breaking the
+  operating system's signature, or that it cannot.
+- That a hub is small, static, or runs on a Raspberry Pi. No hub has been
+  built.
+- That the safety rules stop the twenty reviewed attacks. They were changed
+  to answer them on paper, and nothing was run.
+- That the regulations work is part of Sovra. It is uncommitted work in
+  another checkout.
+- That the UAE rules say what the reports say they say.
