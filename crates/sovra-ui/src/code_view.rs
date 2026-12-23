@@ -1094,12 +1094,9 @@ impl CodeView {
         let board = state.project_board();
         let mut projects = state.project_entries();
         let mut saved_by_project = HashMap::new();
-        let mut saved_all = state
-            .sessions
-            .iter()
-            .filter_map(|session| state.board.get(&session.id))
-            .filter(|card| card.archived)
-            .count();
+        // Archived work has its own list. Only saved provider sessions need
+        // adding to the existing project totals.
+        let mut saved_all = 0;
         let mut live = 0;
         for agent in session_list::roots(&state.board.terminal.agents) {
             if agent.saved {

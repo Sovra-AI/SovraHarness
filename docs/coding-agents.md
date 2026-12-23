@@ -310,10 +310,12 @@ first request fails, and then shows **Sign in**.
 A project is a folder your agents work in. Open **Projects** to switch
 folders or choose **All projects** to see sessions from every folder.
 
-- **Choose a project.** Each folder counts a session and its helpers once.
-  Select a folder to see its recent sessions in the side list. Open
-  **Sessions → Saved** to see saved conversations, including archived work.
-  Agents in other projects keep working.
+- **Choose a project.** Folder counts include saved terminal conversations.
+  A session and its helpers count once. Work you put away stays out of the
+  count. Select a folder to see its recent sessions in the side list or
+  choose **Archived** for work you put away. Open **Sessions → Saved** to
+  see both saved conversations and archived work. Agents in other projects
+  keep working.
 - **Something waiting elsewhere.** A project where an agent needs you, could not
   finish or finished shows a bell mark and a few words beside its name, such as
   *1 needs you*. The bell in the top bar and the computer's own notification say what
@@ -338,9 +340,9 @@ folders or choose **All projects** to see sessions from every folder.
 - **A long list.** With more than six projects the list shows the one in front, every
   one where something waits, and others up to six, then **Show all projects**. The
   **Find a session or project** box searches by name or folder.
-- **Tidy the list.** A project with no session on the list (only archived ones, or none)
-  has an **×** that takes it off. Nothing in its folder changes, and its archived
-  sessions stay. Opening a session there again brings it back.
+- **Tidy the list.** An unselected project with no recent or live sessions
+  has an **×** that takes it off. Nothing in its folder changes. Its saved
+  and archived sessions stay. Opening a session there again brings it back.
 - **Which project is in front** shows beside **Sessions** on the Sessions page. Pressing
   it opens the list of projects, also in a narrow window where the list is folded away.
 

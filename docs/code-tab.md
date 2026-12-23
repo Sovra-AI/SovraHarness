@@ -752,7 +752,8 @@ remains available.
 
 Each folder you open is a project. Press **Projects** and choose a folder to
 see just its sessions. Work continues in the other projects. **All projects** shows
-sessions from every folder. Each count includes saved sessions and counts a team once.
+sessions from every folder. Project counts include saved terminal sessions and
+count a team once. Sessions you put away are listed separately under **Archived**.
 Open **Git** to see the selected project’s branches, worktrees and
 sessions together. Choose **Review merge** to see what a feature will change,
 or **Pull updates…** to bring in remote work. See

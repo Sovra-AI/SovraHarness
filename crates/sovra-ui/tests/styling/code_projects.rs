@@ -560,7 +560,14 @@ fn project_counts_include_saved_sessions_once_per_team(cx: &mut TestAppContext) 
     let desk = desk_with(
         cx,
         SIZES[2],
-        &[numbered(1, "one", "Water the garden", None)],
+        &[
+            numbered(1, "one", "Water the garden", None),
+            CodeSessionSummary {
+                number: None,
+                archived: true,
+                ..in_recipes(2, "old", "Last year's menu")
+            },
+        ],
     );
     desk.deliver(chosen(RECIPES), cx);
     let saved = |id: &str, project: &str| Agent {

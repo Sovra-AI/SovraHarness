@@ -288,7 +288,7 @@ pub(super) fn summary(snapshot: &Snapshot) -> Option<String> {
     )
 }
 
-/// The All projects row counts the same conversations as the unfiltered overview.
+/// The All projects row includes saved provider conversations, excluding Archived.
 pub(super) fn summary_everywhere(
     board: &sovra_core::code::board::AgentBoard,
     live: usize,
@@ -483,7 +483,7 @@ impl CodeView {
             .collect::<Vec<_>>();
         let empty = rows.is_empty() && terminals.is_empty();
         let any_archived = snapshot.rows.iter().any(|row| row.archived);
-        let has_saved = any_archived || snapshot.terminal.agents.iter().any(|a| a.saved);
+        let has_saved = snapshot.terminal.agents.iter().any(|a| a.saved);
         // Headings appear once something is going on; a plain list needs none.
         let grouped = !self.archived && rows.iter().any(|row| row.state != AgentState::Quiet);
         let mut items = vec![RailItem::Header, RailItem::ProjectsHead];
@@ -496,12 +496,11 @@ impl CodeView {
             items.push(RailItem::AllProjects);
         }
         for project in projects {
-            let saved = project.archived
-                + snapshot
-                    .saved_by_project
-                    .get(&project.folder)
-                    .copied()
-                    .unwrap_or_default();
+            let saved = snapshot
+                .saved_by_project
+                .get(&project.folder)
+                .copied()
+                .unwrap_or_default();
             items.push(RailItem::Project(Box::new(project.clone()), saved));
             if let Some(removing @ Removing::Project { folder, .. }) = &self.removing
                 && *folder == project.folder
@@ -835,7 +834,9 @@ impl CodeView {
         let waiting = project.waiting();
         // Only a question or a problem rings the bell; finished work gets a calm tick.
         let calls_you = project.calls_you();
-        let (line, label) = if saved == 0 {
+        let (line, label) = if saved == 0 && project.agents == 0 && project.archived > 0 {
+            (format!("{} archived", project.archived), project.label())
+        } else if saved == 0 {
             (project.line(), project.label())
         } else {
             let summary = project
@@ -1073,6 +1074,8 @@ impl CodeView {
                         "Nothing is archived."
                     } else if has_saved {
                         "Open Sessions to see saved work."
+                    } else if any_archived {
+                        "Choose Archived to see older sessions."
                     } else if matches!(project, Some(Here::All)) {
                         "No sessions yet."
                     } else {
@@ -2222,7 +2225,7 @@ fn project_line(summary: Option<String>, current: usize, saved: usize) -> String
         return format!("{saved} saved");
     }
     let line = summary.unwrap_or_else(|| match current + saved {
-        0 => "No sessions yet".to_owned(),
+        0 => "No recent sessions".to_owned(),
         1 => "1 session".to_owned(),
         count => format!("{count} sessions"),
     });
