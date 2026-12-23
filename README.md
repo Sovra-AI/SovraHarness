@@ -276,6 +276,21 @@ choose **Continue with Google** on the welcome screen. Sign in with Google in yo
 browser and Sovra brings your workspace forward. Your account appears in **Connections → Google**, where you can choose which Google services to allow.
 See [verification status](docs/advanced-sign-in.md).
 
+## Writing a PR
+
+Use [write-pr](.agents/skills/write-pr/SKILL.md) to check for parallel harness
+work, record exact dependencies, verify the published body, report results and
+release task-owned resources. The watcher installer also installs this skill.
+
+## PR watcher
+
+Use [start-harness-pr-watcher](.agents/skills/start-harness-pr-watcher/SKILL.md) in an active coding
+session. It syncs main, pauses for one ready PR and runs this repository's
+PR workflow through the agent. It resumes after verifying the merge on GitHub
+and local main. Keep the session open. On failure inspect the paused PR.
+For clients without repository skill discovery, run
+`python3 scripts/install_pr_watchers.py` from this repository once per computer.
+
 </details>
 
 ## Help and contributing
@@ -294,18 +309,3 @@ It applies only to source on `main`. Files with `.ee.` in the name, or `.ee` in 
   <img src="crates/sovra-ui/assets/branding/sovra-logo.svg" alt="Sovra logo" width="56"><br>
   <sub>Your AI. Your computer. Your rules.</sub>
 </p>
-
-## Writing a PR
-
-Use [write-pr](.agents/skills/write-pr/SKILL.md) to check for parallel harness
-work, record exact dependencies, verify the published body, report results and
-release task-owned resources. The watcher installer also installs this skill.
-
-## PR watcher
-
-Use [start-harness-pr-watcher](.agents/skills/start-harness-pr-watcher/SKILL.md) in an active coding
-session. It syncs main, pauses for one ready PR and runs this repository's
-PR workflow through the agent. It resumes after verifying the merge on GitHub
-and local main. Keep the session open. On failure inspect the paused PR.
-For clients without repository skill discovery, run
-`python3 scripts/install_pr_watchers.py` from this repository once per computer.
