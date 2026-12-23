@@ -316,6 +316,22 @@ fn a_one_click_official_install_says_it_is_ready_not_that_it_is_off() {
         enabled,
     };
     let mut state = PluginState::default();
+    let mut entry = PluginCatalog::parse(CATALOG).unwrap().plugins.remove(0);
+    entry.id = official.id();
+    state.library.installed.push(InstalledPlugin {
+        entry,
+        catalog_url: "https://example.org/catalog.json".into(),
+        enabled: true,
+        github: None,
+    });
+    state.apply(&added(official.id(), true));
+    assert!(state.notice.starts_with(official.repository));
+    let item = &mut state.library.installed[0];
+    item.catalog_url = official.github().web_url();
+    item.github = Some(GitHubPin {
+        repository: official.github(),
+        commit: "b".repeat(40),
+    });
     state.apply(&added(official.id(), true));
     assert!(
         state

@@ -156,6 +156,13 @@ programs you choose, such as your own training scripts, on your computers. Offic
 plugins stay in **Made by Sovra** once installed, with **Turn off**,
 **Check for update** and **Remove** on their cards.
 
+Sovra checks the saved GitHub owner, repository and pinned revision before
+treating an installed plugin as official. If a different plugin uses the
+same identifier, the official card says **Check Your plugins**. Open **Your
+plugins** to review the existing item and its source. Sovra leaves it in
+place and disables installation from the official card while the conflict
+remains.
+
 For Supabase, press **Start on this computer** on its plugin card, or use
 `/start-supabase` from Skills. Sovra installs/enables the official plugin, starts
 an installed Docker, downloads a pinned and checksum-verified Supabase tool,

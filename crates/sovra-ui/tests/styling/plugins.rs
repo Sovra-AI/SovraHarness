@@ -1097,6 +1097,40 @@ fn official_plugin(enabled: bool) -> (InstalledPlugin, sovra_core::plugins::Plug
 }
 
 #[gpui_kit::test]
+fn a_catalog_plugin_with_the_same_id_stays_under_your_plugins(cx: &mut TestAppContext) {
+    let (index, _) = pool();
+    let (client, _commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(900.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        view.update(cx, |shell, cx| {
+            shell.select_tab(sovra_core::NavTab::Plugins, cx)
+        });
+        Root::new(view, window, cx)
+    });
+    let (mut item, _) = official_plugin(true);
+    item.github = None;
+    item.catalog_url = "https://example.org/catalog.json".into();
+    events
+        .send_blocking(Event::Plugins(PluginEvent::Loaded(PluginLibrary {
+            catalog_url: None,
+            installed: vec![item],
+        })))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_filter_count(window, "plugin-tab-yours", 1);
+        assert!(window.try_find(("plugin-official-try", index)).is_none());
+        assert!(window.try_find(("plugin-official-manage", index)).is_none());
+        assert!(accessible(window, ("plugin-official-card", index)).contains("Check Your plugins"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn an_official_plugin_installs_with_one_click_then_offers_to_try_it(cx: &mut TestAppContext) {
     let (pool, official) = pool();
     for sizing in SIZES {

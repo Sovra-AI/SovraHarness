@@ -391,8 +391,13 @@ impl PluginState {
                         format!("{contents} and an interactive workspace")
                     };
                 }
-                let title =
-                    official_plugin(id).map_or(package.title.as_str(), |plugin| plugin.title);
+                let title = self
+                    .library
+                    .installed
+                    .iter()
+                    .find(|item| item.entry.id == *id)
+                    .and_then(InstalledPlugin::official)
+                    .map_or(package.title.as_str(), |plugin| plugin.title);
                 self.notice = if *enabled {
                     format!(
                         "{title} is installed and on. Its {contents} are ready in chat and on the Skills page.{skipped}"

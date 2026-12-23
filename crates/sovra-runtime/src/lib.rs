@@ -1035,12 +1035,10 @@ async fn serve(
                     Ok(())
                 }
                 ConnectorId::Supabase | ConnectorId::RaspberryPi => {
-                    let Some(id) = id.official_plugin_id().and_then(|repo| {
-                        sovra_core::plugins::OFFICIAL_PLUGINS
-                            .iter()
-                            .find(|plugin| plugin.repository == repo)
-                            .map(sovra_core::plugins::OfficialPlugin::id)
-                    }) else {
+                    let Some(id) = id
+                        .official_plugin()
+                        .map(sovra_core::plugins::OfficialPlugin::id)
+                    else {
                         return Err("Official plugin not found.".to_owned());
                     };
                     commands_for_install
@@ -1211,11 +1209,10 @@ async fn serve(
                         sovra_core::skills::ConnectorId::Supabase,
                         sovra_core::skills::ConnectorId::RaspberryPi,
                     ] {
-                        if connector.official_plugin_id().is_some_and(|repo| {
-                            repo == id.as_str()
-                                || sovra_core::plugins::official_plugin(id)
-                                    .is_some_and(|p| p.repository == repo)
-                        }) {
+                        if connector
+                            .official_plugin()
+                            .is_some_and(|plugin| plugin.id() == *id)
+                        {
                             connector_hub.mark_installing(connector);
                         }
                     }

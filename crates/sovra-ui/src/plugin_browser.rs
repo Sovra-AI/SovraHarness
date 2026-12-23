@@ -348,16 +348,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if let Some(id) = self.plugins.start_after_install.as_ref() {
-            let ready = match event {
-                PluginEvent::Added {
-                    id: added, enabled, ..
-                } => added == id && *enabled,
-                PluginEvent::Loaded(library) => library
-                    .installed
-                    .iter()
-                    .any(|item| &item.entry.id == id && item.enabled),
-                _ => false,
-            };
+            let ready = matches!(event, PluginEvent::Loaded(library)
+                if official_plugin(id)
+                    .and_then(|plugin| plugin.installed_in(library).ok().flatten())
+                    .is_some_and(|item| item.enabled));
             if ready {
                 if let Some(id) = self.plugins.start_after_install.take()
                     && let Some(plugin) = official_plugin(&id)
@@ -633,18 +627,47 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn show_connector_plugin(
+        &mut self,
+        id: sovra_core::skills::ConnectorId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(plugin) = id.official_plugin() {
+            if plugin.installed_in(&self.plugins.state.library).is_err() {
+                // A search for the official title can hide the conflicting entry.
+                self.focus_plugin(PluginFilter::Yours, plugin.id(), window, cx);
+            } else {
+                self.focus_plugin(PluginFilter::Official, plugin.title.into(), window, cx);
+            }
+        } else {
+            self.focus_plugin(PluginFilter::Official, id.title().into(), window, cx);
+        }
+    }
+
+    fn focus_plugin(
+        &mut self,
+        filter: PluginFilter,
+        query: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_tab(sovra_core::NavTab::Plugins, cx);
+        self.plugins.filter = filter;
+        self.plugins.installed_page = 0;
+        self.plugins
+            .search
+            .update(cx, |input, cx| input.set_value(query, window, cx));
+        self.plugins.scroll.set_offset(gpui_kit::Point::default());
+    }
+
     pub(crate) fn start_local_plugin(
         &mut self,
         plugin: &'static OfficialPlugin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_tab(sovra_core::NavTab::Plugins, cx);
-        self.plugins.filter = PluginFilter::Official;
-        self.plugins
-            .search
-            .update(cx, |input, cx| input.set_value(plugin.title, window, cx));
-        self.plugins.scroll.set_offset(gpui_kit::Point::default());
+        self.focus_plugin(PluginFilter::Official, plugin.title.into(), window, cx);
         if self.plugins.state.busy {
             return;
         }
@@ -655,13 +678,9 @@ impl Shell {
             return;
         };
         let id = plugin.id();
-        if self
-            .plugins
-            .state
-            .library
-            .installed
-            .iter()
-            .any(|item| item.entry.id == id && item.enabled)
+        if plugin
+            .installed_in(&self.plugins.state.library)
+            .is_ok_and(|item| item.is_some_and(|item| item.enabled))
         {
             let _ = cx
                 .global::<RuntimeClient>()
@@ -1349,7 +1368,7 @@ fn shown_filter(shell: &Shell) -> PluginFilter {
 
 /// A plugin the person added, not one made by Sovra (those stay on their own cards).
 fn personal(plugin: &InstalledPlugin) -> bool {
-    official_plugin(&plugin.entry.id).is_none()
+    plugin.official().is_none()
 }
 
 /// The example offer is the empty library, not a plugin, so it is not in the counts.
@@ -1811,14 +1830,14 @@ fn source(plugin: &InstalledPlugin) -> String {
     }
     match &plugin.github {
         None => format!("From a catalog · version {}", plugin.entry.version),
-        Some(_) if official_plugin(&plugin.entry.id).is_some() => "Made by Sovra".to_owned(),
+        Some(_) if plugin.official().is_some() => "Made by Sovra".to_owned(),
         Some(_) => "From GitHub".to_owned(),
     }
 }
 
 /// The name a plugin goes by: an official plugin's everyday name, else its own title.
 fn display_title(plugin: &InstalledPlugin) -> String {
-    official_plugin(&plugin.entry.id).map_or_else(
+    plugin.official().map_or_else(
         || plugin.entry.title.clone(),
         |official| official.title.into(),
     )
@@ -1926,13 +1945,10 @@ fn official_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .collect();
     for (index, plugin) in &shown {
         let managed = shell.plugins.managing.as_deref() == Some(plugin.id().as_str());
-        let installed = shell
-            .plugins
-            .state
-            .library
-            .installed
-            .iter()
-            .find(|installed| installed.entry.id == plugin.id());
+        let installed = plugin
+            .installed_in(&shell.plugins.state.library)
+            .ok()
+            .flatten();
         match installed.filter(|_| managed) {
             Some(installed) => cards.push(manage_card(*index, plugin, installed, shell, cx)),
             None => cards.push(official_card(*index, plugin, shell, cx).into_any_element()),
@@ -2082,21 +2098,20 @@ fn official_card(
     let t = design::tokens(cx);
     let browser = &shell.plugins;
     let state = &browser.state;
-    let busy = state.busy;
     let id = plugin.id();
-    let installed = state
-        .library
-        .installed
-        .iter()
-        .find(|installed| installed.entry.id == id);
+    let lookup = plugin.installed_in(&state.library);
+    let conflict = lookup.is_err();
+    let busy = state.busy || conflict;
+    let installed = lookup.ok().flatten();
     let enabled = installed.is_some_and(|installed| installed.enabled);
-    let installing = busy && browser.installing.as_deref() == Some(id.as_str());
+    let installing = state.busy && browser.installing.as_deref() == Some(id.as_str());
     let title = plugin.title;
 
-    let status = match (installed.is_some(), enabled) {
-        (true, true) => "On",
-        (true, false) => "Off",
-        (false, _) => "Not added",
+    let status = match installed {
+        Some(item) if item.enabled => "On",
+        Some(_) => "Off",
+        None if conflict => "Check Your plugins",
+        None => "Not added",
     };
     let mut does = v_flex()
         .id(("plugin-official-about", index))

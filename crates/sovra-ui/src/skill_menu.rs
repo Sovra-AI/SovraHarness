@@ -1245,6 +1245,38 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn voice_setup_from_chat_opens_the_actual_voice_controls(cx: &mut TestAppContext) {
+        let (client, commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, viewport(1280., 1000.));
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Plugins, cx));
+            window.render_frame(cx);
+            window.click("plugin-tab-yours", cx);
+            window.render_frame(cx);
+            window.click("plugin-search", cx);
+            window.input("unrelated", cx);
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
+            draft(&shell, "/dictate", window, cx);
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            window.render_frame(cx);
+            window.click(("connector-setup-fallback", 0usize), cx);
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).state.active_tab, NavTab::Plugins);
+            assert!(window.find("plugin-voice-card").visible());
+            assert!(window.try_find("voice-install").is_some());
+        })
+        .unwrap();
+        assert!(!sent(&commands).iter().any(|cmd| matches!(
+            cmd,
+            Command::Voice(
+                sovra_core::voice::VoiceCommand::Install
+                    | sovra_core::voice::VoiceCommand::Record { .. }
+            )
+        )));
+    }
+
+    #[gpui_kit::test]
     fn bare_connector_skill_shows_agui_install_card_and_tracks_progress(cx: &mut TestAppContext) {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
@@ -1259,6 +1291,8 @@ mod tests {
             assert!(window.find(("connector-setup-install", 0usize)).visible());
 
             window.click(("connector-setup-install", 0usize), cx);
+            // Enter while the card is working must not start a second installation.
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
             window.render_frame(cx);
             assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
             assert!(window.find(("connector-setup-progress", 0usize)).visible());
@@ -1292,10 +1326,16 @@ mod tests {
             );
         })
         .unwrap();
-        assert!(sent(&commands).iter().any(|cmd| matches!(
-            cmd,
-            Command::Chrome(sovra_core::chrome_helper::ChromeCommand::Prepare)
-        )));
+        assert_eq!(
+            sent(&commands)
+                .iter()
+                .filter(|cmd| matches!(
+                    cmd,
+                    Command::Chrome(sovra_core::chrome_helper::ChromeCommand::Prepare)
+                ))
+                .count(),
+            1
+        );
     }
 
     #[gpui_kit::test]

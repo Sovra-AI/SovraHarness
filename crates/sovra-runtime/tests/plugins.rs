@@ -1190,6 +1190,27 @@ async fn official_plugin_installs_switched_on_in_one_step() {
         requests.lock().unwrap().is_empty(),
         "the one-click path never reads a repository outside the official list"
     );
+
+    // A catalogue can use the same identifier. Turning it on must never be
+    // a side effect of asking for Sovra's plugin.
+    let mut other = store.load().unwrap();
+    let item = &mut other.installed[0];
+    item.enabled = false;
+    item.github = None;
+    item.catalog_url = "https://example.org/catalog.json".to_owned();
+    other.validate().unwrap();
+    store.save(&other).unwrap();
+    send(PluginCommand::InstallOfficial { id });
+    let refused = until(&client, |event| {
+        matches!(event, PluginEvent::Error(_) | PluginEvent::Loaded(_))
+    })
+    .await;
+    assert!(matches!(
+        refused.last(),
+        Some(Event::Plugins(PluginEvent::Error(_)))
+    ));
+    assert_eq!(store.load().unwrap(), other);
+    assert!(requests.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

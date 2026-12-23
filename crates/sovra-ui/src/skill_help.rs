@@ -25,54 +25,59 @@ impl Shell {
     /// Starts installing or connecting an allowlisted built-in connector right
     /// inside Chat, leaving the user on the AG-UI progress card.
     pub(crate) fn start_connector_install(&mut self, id: ConnectorId, cx: &mut Context<Self>) {
-        self.skill_menu.connector_errors.remove(&id);
-        self.skill_menu.connector_installing.insert(id);
-        let client = &cx.global::<RuntimeClient>().0;
-        match id {
+        let command = match id {
             ConnectorId::Chrome => {
-                self.plugins.begin_chrome_install();
-                let _ = client.send(Command::Chrome(
-                    sovra_core::chrome_helper::ChromeCommand::Prepare,
-                ));
+                Command::Chrome(sovra_core::chrome_helper::ChromeCommand::Prepare)
             }
             ConnectorId::Supabase | ConnectorId::RaspberryPi => {
-                if let Some(id) = id.official_plugin_id().and_then(|repo| {
-                    sovra_core::plugins::OFFICIAL_PLUGINS
-                        .iter()
-                        .find(|plugin| plugin.repository == repo)
-                        .map(sovra_core::plugins::OfficialPlugin::id)
-                }) {
-                    let _ = client.send(Command::Plugins(
-                        sovra_core::plugins::PluginCommand::InstallOfficial { id },
-                    ));
-                }
+                let Some(plugin) = id.official_plugin() else {
+                    return;
+                };
+                Command::Plugins(sovra_core::plugins::PluginCommand::InstallOfficial {
+                    id: plugin.id(),
+                })
             }
-            ConnectorId::Google => {
-                let _ = client.send(Command::Google(sovra_core::google::GoogleCommand::Connect));
-            }
+            ConnectorId::Google => Command::Google(sovra_core::google::GoogleCommand::Connect),
             ConnectorId::Microsoft => {
-                let _ = client.send(Command::Microsoft(
-                    sovra_core::microsoft::MicrosoftCommand::Connect,
-                ));
+                Command::Microsoft(sovra_core::microsoft::MicrosoftCommand::Connect)
             }
-            ConnectorId::GitHub => {
-                let _ = client.send(Command::GitHub(sovra_core::github::GitHubCommand::Connect));
-            }
-            ConnectorId::Storage | ConnectorId::Messaging | ConnectorId::Voice => {
-                self.skill_menu.connector_installing.remove(&id);
-                self.open_connector_fallback(id.fallback_tab(), cx);
-                return;
-            }
+            ConnectorId::GitHub => Command::GitHub(sovra_core::github::GitHubCommand::Connect),
+            ConnectorId::Storage | ConnectorId::Messaging | ConnectorId::Voice => return,
+        };
+        if !self.skill_menu.connector_installing.insert(id) {
+            return;
+        }
+        self.skill_menu.connector_errors.remove(&id);
+        if cx.global::<RuntimeClient>().0.send(command).is_err() {
+            self.skill_menu.connector_installing.remove(&id);
+            self.skill_menu
+                .connector_errors
+                .insert(id, "Could not start setup. Try again.".into());
+        } else if id == ConnectorId::Chrome {
+            self.plugins.begin_chrome_install();
         }
         cx.notify();
     }
 
-    pub(crate) fn open_connector_fallback(&mut self, tab: &str, cx: &mut Context<Self>) {
+    pub(crate) fn open_connector_fallback(
+        &mut self,
+        id: ConnectorId,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
         self.skill_menu.help = None;
-        match tab {
-            "plugins" => self.select_tab(NavTab::Plugins, cx),
-            "settings" => self.select_tab(NavTab::Settings, cx),
-            _ => self.select_tab(NavTab::Connections, cx),
+        match id {
+            ConnectorId::Voice
+            | ConnectorId::Chrome
+            | ConnectorId::Supabase
+            | ConnectorId::RaspberryPi => {
+                self.show_connector_plugin(id, window, cx);
+            }
+            ConnectorId::Google
+            | ConnectorId::Microsoft
+            | ConnectorId::GitHub
+            | ConnectorId::Messaging
+            | ConnectorId::Storage => self.select_tab(NavTab::Connections, cx),
         }
     }
 
@@ -89,7 +94,7 @@ impl Shell {
             .get(&id)
             .map(String::as_str);
         let models = self.models().read(cx);
-        let setup = match id {
+        let mut setup = match id {
             ConnectorId::Chrome => ConnectorSetup::from_chrome_status(
                 &skill.name,
                 self.plugins.chrome_status.as_ref(),
@@ -105,33 +110,13 @@ impl Shell {
             ConnectorId::GitHub => {
                 ConnectorSetup::from_github_state(&skill.name, &models.github.state, error)
             }
-            ConnectorId::Supabase | ConnectorId::RaspberryPi => {
-                let plugin = id.official_plugin_id().and_then(|repo| {
-                    let official_id = sovra_core::plugins::OFFICIAL_PLUGINS
-                        .iter()
-                        .find(|p| p.repository == repo)
-                        .map(sovra_core::plugins::OfficialPlugin::id);
-                    self.plugins.state.library.installed.iter().find(|item| {
-                        official_id.as_deref() == Some(item.entry.id.as_str())
-                            || item.entry.id == repo
-                            || item.github.as_ref().is_some_and(|pin| {
-                                format!("{}/{}", pin.repository.owner, pin.repository.name)
-                                    .eq_ignore_ascii_case(repo)
-                            })
-                            || item.catalog_url.contains(repo)
-                    })
-                });
-                let installed = plugin.is_some();
-                let enabled = plugin.is_some_and(|item| item.enabled);
-                ConnectorSetup::from_plugin_state(
-                    id,
-                    &skill.name,
-                    installed,
-                    enabled,
-                    installing,
-                    error,
-                )
-            }
+            ConnectorId::Supabase | ConnectorId::RaspberryPi => ConnectorSetup::from_plugin_state(
+                id,
+                &skill.name,
+                &self.plugins.state.library,
+                installing,
+                error,
+            ),
             ConnectorId::Messaging => {
                 let wa = matches!(
                     models.connections.whatsapp,
@@ -146,17 +131,11 @@ impl Shell {
             ConnectorId::Storage => {
                 ConnectorSetup::from_storage(&skill.name, models.storage.places.len())
             }
-            ConnectorId::Voice => {
-                let ready = self.voice.state.ready()
-                    || self.plugins.state.library.installed.iter().any(|item| {
-                        item.enabled
-                            && (item.entry.id.contains("say")
-                                || item.entry.id.contains("voice")
-                                || item.entry.title.eq_ignore_ascii_case("voice"))
-                    });
-                ConnectorSetup::from_voice(&skill.name, ready)
-            }
+            ConnectorId::Voice => ConnectorSetup::from_voice(&skill.name, self.voice.state.ready()),
         };
+        if installing && setup.phase == sovra_core::skills::ConnectorPhase::NotConnected {
+            setup.phase = sovra_core::skills::ConnectorPhase::Installing;
+        }
         Some(setup)
     }
 }

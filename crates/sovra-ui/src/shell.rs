@@ -745,15 +745,14 @@ impl Shell {
                         if let sovra_core::Event::Plugins(event) = &event {
                             shell.plugins.state.apply(event);
                             match event {
-                                sovra_core::plugins::PluginEvent::Added { id, .. } => {
+                                // A re-enable publishes the updated library without an Added event.
+                                sovra_core::plugins::PluginEvent::Loaded(library) => {
                                     for connector in [
                                         sovra_core::skills::ConnectorId::Supabase,
                                         sovra_core::skills::ConnectorId::RaspberryPi,
                                     ] {
-                                        if connector.official_plugin_id().is_some_and(|repo| {
-                                            repo == id.as_str()
-                                                || sovra_core::plugins::official_plugin(id)
-                                                    .is_some_and(|p| p.repository == repo)
+                                        if connector.official_plugin().is_some_and(|plugin| {
+                                            plugin.installed_in(library).is_ok_and(|item| item.is_some())
                                         }) {
                                             shell
                                                 .skill_menu
@@ -2506,12 +2505,14 @@ impl Shell {
             if let Some(setup) = self.live_connector_setup(&skill, cx)
                 && !setup.ready
             {
-                if setup.can_install_in_chat
-                    && let Some(id) = sovra_core::skills::ConnectorId::from_slug(&setup.id)
+                if setup.phase != sovra_core::skills::ConnectorPhase::Installing
+                    && let Some(id) = skill.required_connector()
                 {
-                    self.start_connector_install(id, cx);
-                } else {
-                    self.open_connector_fallback(&setup.fallback_tab, cx);
+                    if setup.can_install_in_chat {
+                        self.start_connector_install(id, cx);
+                    } else {
+                        self.open_connector_fallback(id, window, cx);
+                    }
                 }
                 return;
             }

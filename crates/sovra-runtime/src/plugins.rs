@@ -274,7 +274,7 @@ pub(crate) async fn handle(
     if let PluginCommand::InstallExample(example) = command {
         return examples::install(example, store).await;
     }
-    let (command, enable_on_add) = resolve_official(command, &store).await?;
+    let (command, official_install) = resolve_official(command, &store).await?;
     let mut discovered = None;
     let mut downloaded = None;
     let root = match &command {
@@ -647,7 +647,7 @@ pub(crate) async fn handle(
                         if existing.entry.sha256 != next.entry.sha256 { *existing = next; }
                     } else { library.installed.push(next); }
                 }
-                let switched_on = adding && enable_on_add && turns_on_at_install(&entry);
+                let switched_on = adding && official_install && turns_on_at_install(&entry);
                 let mut plugin = InstalledPlugin {
                     entry,
                     catalog_url,
@@ -692,6 +692,11 @@ pub(crate) async fn handle(
                 dependencies::closure(&plugin.entry.id, &library, store.as_ref())?;
             }
             PluginCommand::SetEnabled { id, enabled } => {
+                // Check the same snapshot that will be changed, even if the
+                // library was replaced after resolving the one-click request.
+                if official_install && require_official(&id)?.installed_in(&library)?.is_none() {
+                    return Err(SkillError("This plugin is no longer installed. Try again.".into()));
+                }
                 if !enabled { dependencies::protect_dependents(&id, &library, store.as_ref())?; }
                 library.set_enabled(&id, enabled)?;
                 if enabled { dependencies::require_enabled(&id, &library, store.as_ref())?; }

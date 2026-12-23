@@ -972,3 +972,52 @@ fn every_skill_offers_help_and_distinct_resolvable_drafts() {
         );
     }
 }
+
+#[test]
+fn connector_setup_uses_the_pinned_repository_even_when_ids_collide() {
+    use crate::plugins::{
+        GitHubPin, GitHubRepository, InstalledPlugin, PluginCatalog, PluginLibrary,
+    };
+
+    for id in [ConnectorId::Supabase, ConnectorId::RaspberryPi] {
+        let official = id.official_plugin().unwrap();
+        let mut library = PluginLibrary::default();
+        let status = |library| ConnectorSetup::from_plugin_state(id, "test", library, false, None);
+        assert_eq!(status(&library).phase, ConnectorPhase::NotConnected);
+        let mut entry =
+            PluginCatalog::parse(include_bytes!("../../../../examples/plugins/catalog.json"))
+                .unwrap()
+                .plugins
+                .remove(0);
+        entry.id = official.id();
+        let mut repository = official.github();
+        repository.owner.make_ascii_lowercase();
+        library.installed.push(InstalledPlugin {
+            entry,
+            catalog_url: repository.web_url(),
+            github: Some(GitHubPin {
+                repository,
+                commit: "a".repeat(40),
+            }),
+            enabled: false,
+        });
+        library.validate().unwrap();
+        let disabled = status(&library);
+        assert_eq!(disabled.phase, ConnectorPhase::NeedsSetup);
+        assert!(disabled.can_install_in_chat);
+        library.installed[0].enabled = true;
+        assert!(status(&library).ready);
+
+        // GitHub names that differ in punctuation can generate the same local ID.
+        let other =
+            GitHubRepository::parse(&official.repository.replace("sovra-", "sovra_")).unwrap();
+        assert_eq!(other.plugin_id(), official.id());
+        library.installed[0].catalog_url = other.web_url();
+        library.installed[0].github.as_mut().unwrap().repository = other;
+        library.validate().unwrap();
+        let conflict = status(&library);
+        assert!(!conflict.ready);
+        assert!(!conflict.can_install_in_chat);
+        assert_eq!(conflict.fallback_tab, "plugins");
+    }
+}

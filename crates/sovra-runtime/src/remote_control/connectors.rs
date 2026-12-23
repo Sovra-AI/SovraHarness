@@ -47,19 +47,7 @@ impl Snapshot {
             }
             ConnectorId::GitHub => ConnectorSetup::from_github_state(skill, &self.github, error),
             ConnectorId::Supabase | ConnectorId::RaspberryPi => {
-                let plugin = id.official_plugin_id().and_then(|repo| {
-                    self.plugins.installed.iter().find(|item| {
-                        item.entry.id == repo
-                            || item.github.as_ref().is_some_and(|pin| {
-                                format!("{}/{}", pin.repository.owner, pin.repository.name)
-                                    .eq_ignore_ascii_case(repo)
-                            })
-                            || item.catalog_url.contains(repo)
-                    })
-                });
-                let installed = plugin.is_some();
-                let enabled = plugin.is_some_and(|item| item.enabled);
-                ConnectorSetup::from_plugin_state(id, skill, installed, enabled, installing, error)
+                ConnectorSetup::from_plugin_state(id, skill, &self.plugins, installing, error)
             }
             ConnectorId::Messaging => ConnectorSetup::from_messaging_status(
                 skill,
@@ -67,16 +55,7 @@ impl Snapshot {
                 self.telegram_linked,
             ),
             ConnectorId::Storage => ConnectorSetup::from_storage(skill, self.storage_places),
-            ConnectorId::Voice => {
-                let voice_ready = self.native_voice_ready
-                    || self.plugins.installed.iter().any(|item| {
-                        item.enabled
-                            && (item.entry.id.contains("say")
-                                || item.entry.id.contains("voice")
-                                || item.entry.title.eq_ignore_ascii_case("voice"))
-                    });
-                ConnectorSetup::from_voice(skill, voice_ready)
-            }
+            ConnectorId::Voice => ConnectorSetup::from_voice(skill, self.native_voice_ready),
         };
         // Account commands are queued before the provider reports progress.
         if installing && setup.phase == ConnectorPhase::NotConnected {
@@ -180,30 +159,13 @@ impl ConnectorHub {
             Event::Plugins(PluginEvent::Loaded(library)) => {
                 snap.plugins = library.clone();
                 for id in [ConnectorId::Supabase, ConnectorId::RaspberryPi] {
-                    if let Some(repo) = id.official_plugin_id()
-                        && library.installed.iter().any(|item| {
-                            item.entry.id == repo
-                                || item.github.as_ref().is_some_and(|pin| {
-                                    format!("{}/{}", pin.repository.owner, pin.repository.name)
-                                        .eq_ignore_ascii_case(repo)
-                                })
-                                || item.catalog_url.contains(repo)
-                        })
-                    {
+                    if id.official_plugin().is_some_and(|plugin| {
+                        plugin
+                            .installed_in(library)
+                            .is_ok_and(|item| item.is_some())
+                    }) {
                         snap.installing.remove(&id);
                         snap.errors.remove(&id);
-                    }
-                }
-            }
-            Event::Plugins(PluginEvent::Added { id, .. }) => {
-                for connector in [ConnectorId::Supabase, ConnectorId::RaspberryPi] {
-                    if connector.official_plugin_id().is_some_and(|repo| {
-                        repo == id.as_str()
-                            || sovra_core::plugins::official_plugin(id)
-                                .is_some_and(|p| p.repository == repo)
-                    }) {
-                        snap.installing.remove(&connector);
-                        snap.errors.remove(&connector);
                     }
                 }
             }
@@ -328,6 +290,38 @@ mod tests {
             Ok(())
         });
         (hub, calls)
+    }
+
+    #[test]
+    fn unrelated_catalog_entries_cannot_make_voice_or_official_plugins_ready() {
+        use sovra_core::plugins::{InstalledPlugin, PluginCatalog};
+
+        let hub = ConnectorHub::new();
+        let mut entry =
+            PluginCatalog::parse(include_bytes!("../../../../examples/plugins/catalog.json"))
+                .unwrap()
+                .plugins
+                .remove(0);
+        entry.id = "org.example.essay".into();
+        entry.title = "Voice".into();
+        let mut library = PluginLibrary::default();
+        library.installed.push(InstalledPlugin {
+            entry,
+            catalog_url: "https://example.org/Sovra-AI/sovra-supabase-extra/catalog.json".into(),
+            enabled: true,
+            github: None,
+        });
+        library.validate().unwrap();
+        hub.observe_event(&Event::Plugins(PluginEvent::Loaded(library.clone())));
+        assert!(!hub.status(ConnectorId::Voice, "dictate").ready);
+        let id = ConnectorId::Supabase;
+        assert!(!hub.status(id, "start-supabase").ready);
+        hub.mark_installing(id);
+        hub.observe_event(&Event::Plugins(PluginEvent::Loaded(library)));
+        assert_eq!(
+            hub.status(id, "start-supabase").phase,
+            ConnectorPhase::Installing
+        );
     }
 
     #[test]

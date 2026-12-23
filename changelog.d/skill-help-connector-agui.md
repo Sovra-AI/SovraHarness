@@ -12,6 +12,6 @@
   connector or official plugin (Chrome helper, Google, Microsoft 365, GitHub, local
   database plugin, Raspberry Pi plugin, messaging, storage, or Voice) now show an
   AG-UI setup card directly in Chat and on paired phones with live step-by-step
-  progress, error/retry states, and a fallback link to Connections, Plugins, or
-  Settings. Only allowlisted built-in connectors and official plugins can be started
-  through the new `connector_status` and `install_connector` remote-control queries.
+  progress, error recovery, and a link to Connections or Plugins.
+  Paired phones can check setup with `connector_status` and start setup for
+  supported built-in connectors and official plugins with `install_connector`.

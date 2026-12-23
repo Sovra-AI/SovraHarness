@@ -240,6 +240,11 @@ from Sovra's UI (`chrome`, `google`, `microsoft`, `github`, `supabase`,
 arbitrary URLs, commands, or credentials, and is never automatically replayed
 after a lost reply.
 
+For official plugin setup, the saved GitHub pin must match the allowlisted
+repository, installed ID and source address. Sovra checks this again when
+turning on an existing plugin through an official install request. A matching
+catalog ID or a repository name in a URL cannot authorize that action.
+
 The phone installation action reads public metadata from the fixed official
 GitHub repositories without account credentials. The install QR code contains
 only the selected public download or store link. The phone handles download,

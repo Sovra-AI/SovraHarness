@@ -132,7 +132,6 @@ pub(crate) fn render_connector_setup_card(
         ConnectorPhase::NeedsSetup | ConnectorPhase::NotConnected => IconName::Plug,
     };
     let connector_id = ConnectorId::from_slug(&setup.id);
-    let fallback_tab = setup.fallback_tab.clone();
     let can_primary =
         !setup.ready && setup.can_install_in_chat && setup.phase != ConnectorPhase::Installing;
     let primary_label = if setup.phase == ConnectorPhase::Failed {
@@ -282,9 +281,11 @@ pub(crate) fn render_connector_setup_card(
         );
     }
 
-    if !setup.ready {
+    if !setup.ready
+        && let Some(id) = connector_id
+    {
         let mut actions = h_flex().w_full().flex_wrap().gap(t.space.small);
-        if can_primary && let Some(id) = connector_id {
+        if can_primary {
             actions = actions.child(
                 design::primary_button(
                     ("connector-setup-install", index),
@@ -306,8 +307,8 @@ pub(crate) fn render_connector_setup_card(
             )
             .ghost()
             .accessibility_label(format!("{fallback_label} for {}", setup.title))
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.open_connector_fallback(&fallback_tab, cx);
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.open_connector_fallback(id, window, cx);
             })),
         );
         card = card.child(actions);

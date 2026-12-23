@@ -12,6 +12,7 @@ use crate::chrome_helper::{ChromeStatus, SetupGap};
 use crate::github::GitHubState;
 use crate::google::GoogleState;
 use crate::microsoft::MicrosoftState;
+use crate::plugins::{OFFICIAL_PLUGINS, OfficialPlugin, PluginLibrary};
 
 /// Built-in connectors and official plugins that a skill may require.
 /// Only these allowlisted IDs can be triggered by an in-chat install/connect action.
@@ -109,31 +110,32 @@ impl ConnectorId {
         )
     }
 
-    pub const fn official_plugin_id(self) -> Option<&'static str> {
-        match self {
-            Self::Supabase => Some("Sovra-AI/sovra-supabase"),
-            Self::RaspberryPi => Some("Sovra-AI/sovra-raspberry-pi"),
-            _ => None,
-        }
+    pub fn official_plugin(self) -> Option<&'static OfficialPlugin> {
+        let repository = match self {
+            Self::Supabase => "Sovra-AI/sovra-supabase",
+            Self::RaspberryPi => "Sovra-AI/sovra-raspberry-pi",
+            _ => return None,
+        };
+        OFFICIAL_PLUGINS
+            .iter()
+            .find(|plugin| plugin.repository == repository)
     }
 
     pub const fn fallback_tab(self) -> &'static str {
         match self {
-            Self::Chrome | Self::Supabase | Self::RaspberryPi => "plugins",
+            Self::Chrome | Self::Supabase | Self::RaspberryPi | Self::Voice => "plugins",
             Self::Google | Self::Microsoft | Self::GitHub | Self::Storage | Self::Messaging => {
                 "connections"
             }
-            Self::Voice => "settings",
         }
     }
 
     pub const fn fallback_label(self) -> &'static str {
         match self {
-            Self::Chrome | Self::Supabase | Self::RaspberryPi => "Open Plugins",
+            Self::Chrome | Self::Supabase | Self::RaspberryPi | Self::Voice => "Open Plugins",
             Self::Google | Self::Microsoft | Self::GitHub | Self::Storage | Self::Messaging => {
                 "Open Connections"
             }
-            Self::Voice => "Open Settings",
         }
     }
 
@@ -392,12 +394,25 @@ impl ConnectorSetup {
     pub fn from_plugin_state(
         id: ConnectorId,
         skill_name: &str,
-        installed: bool,
-        enabled: bool,
+        library: &PluginLibrary,
         installing: bool,
         error: Option<&str>,
     ) -> Self {
         let mut setup = Self::default_for(id, skill_name);
+        let Some(official) = id.official_plugin() else {
+            setup.can_install_in_chat = false;
+            return setup;
+        };
+        let installed = match official.installed_in(library) {
+            Ok(installed) => installed,
+            Err(problem) => {
+                setup.phase = ConnectorPhase::NeedsSetup;
+                setup.can_install_in_chat = false;
+                setup.summary = problem.to_string();
+                setup.steps.clear();
+                return setup;
+            }
+        };
         if let Some(error) = error {
             setup.phase = ConnectorPhase::Failed;
             setup.error = Some(error.to_owned());
@@ -427,7 +442,7 @@ impl ConnectorSetup {
             ];
             return setup;
         }
-        if installed && enabled {
+        if installed.is_some_and(|plugin| plugin.enabled) {
             setup.phase = ConnectorPhase::Connected;
             setup.ready = true;
             setup.percent = Some(100);
@@ -444,7 +459,7 @@ impl ConnectorSetup {
                     "Ready to use.",
                 ),
             ];
-        } else if installed {
+        } else if installed.is_some() {
             setup.phase = ConnectorPhase::NeedsSetup;
             setup.percent = Some(66);
             setup.summary = format!(
@@ -919,7 +934,7 @@ fn default_steps(id: ConnectorId) -> Vec<ConnectorStep> {
         ConnectorId::Voice => vec![ConnectorStep::new(
             "Enable Voice plugin",
             ConnectorStepState::Pending,
-            "Turn on Voice in Settings or Plugins.",
+            "Open Plugins to download or turn on Voice.",
         )],
     }
 }

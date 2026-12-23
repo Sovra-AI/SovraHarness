@@ -7,7 +7,9 @@
 //! One may name the online service its skills work through, so its card can offer
 //! **Connect** right after **Install** instead of leaving that under *What's included*.
 
-use super::{GitHubRepository, LocalHost, PluginEntry, skill_command_prefix};
+use super::{
+    GitHubRepository, InstalledPlugin, LocalHost, PluginEntry, PluginLibrary, skill_command_prefix,
+};
 use crate::skills::SkillError;
 
 /// One plugin made and kept working by the Sovra team.
@@ -413,6 +415,28 @@ impl OfficialPlugin {
         self.github().plugin_id()
     }
 
+    /// Only a matching GitHub pin identifies the repository. A catalog can use
+    /// the same ID, and distinct repository names can normalize to one ID.
+    pub fn installed_in<'a>(
+        &self,
+        library: &'a PluginLibrary,
+    ) -> Result<Option<&'a InstalledPlugin>, SkillError> {
+        let id = self.id();
+        let Some(item) = library.installed.iter().find(|item| item.entry.id == id) else {
+            return Ok(None);
+        };
+        if item
+            .official()
+            .is_some_and(|plugin| plugin.repository == self.repository)
+        {
+            return Ok(Some(item));
+        }
+        Err(SkillError(format!(
+            "Another plugin uses the same identifier as {}. Open Plugins and check Your plugins before continuing.",
+            self.title
+        )))
+    }
+
     /// The starting point, offered as **Try it in chat**.
     pub fn starter(&self) -> &'static OfficialAction {
         &self.actions[0]
@@ -424,7 +448,20 @@ impl OfficialPlugin {
     }
 }
 
-/// The official plugin installed under `id`, if any.
+impl InstalledPlugin {
+    /// Verify the saved repository before presenting an installation as made by Sovra.
+    pub fn official(&self) -> Option<&'static OfficialPlugin> {
+        let pin = self.github.as_ref()?;
+        pin.validate(self).ok()?;
+        let plugin = official_plugin(&self.entry.id)?;
+        let expected = plugin.github();
+        (pin.repository.owner.eq_ignore_ascii_case(&expected.owner)
+            && pin.repository.name.eq_ignore_ascii_case(&expected.name))
+        .then_some(plugin)
+    }
+}
+
+/// The official definition for an ID. Use `InstalledPlugin::official` to check a saved item.
 pub fn official_plugin(id: &str) -> Option<&'static OfficialPlugin> {
     OFFICIAL_PLUGINS.iter().find(|plugin| plugin.id() == id)
 }

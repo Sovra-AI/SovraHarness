@@ -769,9 +769,18 @@ In desktop chat, dropping files or pasting copied files or pictures stages them
 for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
-A paired phone can read help and suggested drafts for enabled skills. The
-separate Groups help request returns up to 20 group names from the paired
-computer. It carries no member names, notes, invitation codes or keys. Opening
+A paired phone can read help, connector status and suggested drafts for
+enabled skills. It can request setup of the Chrome helper, Google, Microsoft,
+GitHub, or the official Supabase and Raspberry Pi plugins. The computer chooses
+the setup action. A phone cannot supply a plugin address or credentials.
+For an existing official plugin, Sovra checks the saved GitHub owner and
+repository against the allowlist and validates the pin against the installed
+record before enabling it. An unrelated catalog entry with the same ID stays
+under **Your plugins**. This source check does not grant permission to run
+plugin code.
+
+The separate Groups help request returns up to 20 group names from the
+paired computer. It carries no member names, notes, invitation codes or keys. Opening
 help does not consult messaging accounts or submit a prompt.
 
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.

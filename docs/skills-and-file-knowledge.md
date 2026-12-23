@@ -23,10 +23,15 @@ as Chrome helper, Google, Microsoft 365, GitHub, local database plugin,
 Raspberry Pi plugin, WhatsApp/Telegram, online storage, or Voice), Chat shows
 an inline setup card asking whether to connect or install it right there, with
 live step-by-step progress, retry on error, and a fallback button to open
-**Connections**, **Plugins**, or **Settings**. On a paired phone, tapping
-setup again while it runs shows the current progress, even if another skill
-started it. The Voice card follows the computer’s built-in Voice setting
-or an enabled Voice plugin.
+**Connections** or **Plugins**. While setup runs, pressing Enter again or
+tapping setup on a paired phone shows progress without restarting the task.
+For Voice, choose **Open Plugins** to reach **Download Voice** or **Turn on
+Voice**. Voice is ready when the computer supports it, its download has finished
+and Voice is installed and turned on. The Say shortcuts use the same Voice setup.
+
+The local database and Raspberry Pi cards check which repository supplied
+the installed plugin. If another plugin uses the same identifier, choose
+**Open Plugins** and check **Your plugins**. Sovra leaves that plugin alone.
 
 Try `group`, `/groups`, or “Can you see the group I created?” to see the
 [Groups](groups.md) on this computer. The guide stays out of conversation history
