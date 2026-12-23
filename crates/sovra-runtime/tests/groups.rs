@@ -54,6 +54,7 @@ struct Network {
     off: Mutex<BTreeSet<DeviceId>>,
     /// Computers showing a same-room code, with its hint.
     pairing: Mutex<BTreeMap<DeviceId, u8>>,
+    no_discovery: bool,
     /// Broadcast subscribers: who joined which topic, and where to deliver.
     gossip: Mutex<BTreeMap<DeviceId, Subscriber>>,
     deduplicate_gossip: bool,
@@ -220,6 +221,10 @@ impl GroupTransport for LoopTransport {
 
     fn cipher(&self) -> Arc<dyn sovra_core::group::GroupCipher> {
         self.cipher.clone()
+    }
+
+    fn supports_nearby_pairing(&self) -> bool {
+        !self.net.no_discovery
     }
 
     fn set_pairing_open(&self, hint: Option<u8>) {
@@ -4525,4 +4530,63 @@ async fn project_publication_targets_a_background_group_and_refuses_stale_or_wid
     assert_eq!(mum.artifacts(|_| true).await.len(), 0);
     sam.send(GroupCommand::Load);
     assert_eq!(sam.artifacts(|_| true).await.len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn silent_discovery_reports_the_invite_link_and_the_same_session_can_join() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 61).await;
+    let dad = Computer::start(&net, 62);
+    mum.send(dad_invite());
+    let code = mum.short_code().await;
+    // Model a network that accepted the announcement but delivered nothing.
+    net.pairing.lock().expect("not poisoned").clear();
+    dad.send(GroupCommand::JoinWithCode {
+        code,
+        computer_name: "Desktop".into(),
+    });
+    dad.wait(|event| match event {
+        GroupEvent::Pairing(sovra_core::group::PairingStep::Failed(
+            sovra_core::group::PairingFailure::Unreachable,
+        )) => Some(()),
+        _ => None,
+    })
+    .await;
+    let message = dad
+        .wait(|event| match event {
+            GroupEvent::Problem(problem) => Some(problem.message().to_string()),
+            _ => None,
+        })
+        .await;
+    assert!(message.contains("Invite link"), "{message}");
+    mum.send(invite("Dad"));
+    dad.send(GroupCommand::Join {
+        link: mum.link().await,
+        computer_name: "Desktop".into(),
+    });
+    dad.roster(|state| state.admits(&dad.device)).await;
+    mum.roster(|state| state.admits(&dad.device)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn missing_discovery_offers_an_explicit_link_instead_of_a_useless_code() {
+    let net = Arc::new(Network {
+        no_discovery: true,
+        ..Network::default()
+    });
+    let mum = founded(&net, 61).await;
+    mum.send(dad_invite());
+    let message = mum
+        .wait(|event| match event {
+            GroupEvent::Problem(problem) => Some(problem.message().to_owned()),
+            GroupEvent::ShortCodeReady { .. } | GroupEvent::InviteReady { .. } => {
+                panic!("neither a code nor an unsolicited link should be issued")
+            }
+            _ => None,
+        })
+        .await;
+    assert!(message.contains("Create invite link"), "{message}");
+    assert_eq!(*net.pairing.lock().expect("not poisoned"), BTreeMap::new());
+    mum.send(invite("Dad"));
+    assert!(mum.link().await.starts_with("sovra://join/"));
 }

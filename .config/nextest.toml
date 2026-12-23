@@ -8,27 +8,15 @@ mesh-network = { max-threads = 1 }
 filter = 'package(sovra-mesh) | (package(sovra-app) & binary(integration) & test(/^(two_computers|training_grid)::/))'
 test-group = 'mesh-network'
 
-# Same-room codes find computers by multicast on the local network. They stay in
-# their own job (`--profile nearby`) so one fixture cannot hide another's
-# announcement inside the full suite. The full suite runs on the free Linux
-# runner with `--profile ci`. Locally both run as usual.
-#
-# GitHub's macOS 15 runners block multicast for every process the runner starts
-# (Apple's Local Network privacy, which a runner cannot be granted). Ordinary
-# CI no longer uses that runner: GitHub bills it as Actions macOS 3-core.
-#
-# Both CI profiles also:
-# - run every test after a failure, so one run names every broken test. Stopping at
-#   the first one left hundreds unrun and each later push found the next failure.
-# - stop a test five minutes in and report it by name. The slowest test takes about
-#   75 seconds. Without this a hung test would hold the runner until the job's
-#   three-hour limit and the log would not say which test it was.
+# cargo xtask ci runs the portable suite. cargo xtask check-nearby selects
+# both live fixtures explicitly and requires a match for each. Unqualified
+# cargo nextest run still runs the combined suite.
 [profile.ci]
-default-filter = 'not test(/same_room_join_by_code|showing_a_code_is_found_on_the_same_network/)'
+default-filter = 'not (test(=two_computers::two_computers_in_the_same_room_join_by_code_and_matching_pictures) | test(=tests::a_computer_showing_a_code_is_found_on_the_same_network))'
 fail-fast = false
 slow-timeout = { period = "60s", terminate-after = 5 }
 
 [profile.nearby]
-default-filter = 'test(/same_room_join_by_code|showing_a_code_is_found_on_the_same_network/)'
+default-filter = '(test(=two_computers::two_computers_in_the_same_room_join_by_code_and_matching_pictures) | test(=tests::a_computer_showing_a_code_is_found_on_the_same_network))'
 fail-fast = false
 slow-timeout = { period = "60s", terminate-after = 5 }

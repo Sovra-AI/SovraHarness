@@ -3428,6 +3428,14 @@ impl Groups {
                 .await;
             return;
         }
+        if !self.transport.supports_nearby_pairing() {
+            drop(inner);
+            self.emit(GroupEvent::Problem(GroupProblem::Other(
+                "Nearby discovery is unavailable. Choose Create invite link and share the link privately instead.".into(),
+            )))
+            .await;
+            return;
+        }
         let Some(random) = random::<4>() else {
             drop(inner);
             self.emit(GroupEvent::Problem(GroupProblem::Other(
@@ -3497,19 +3505,9 @@ impl Groups {
             .transport
             .nearby_pairing(code_hint(&digits), NEARBY_LISTEN_MS)
             .await;
-        if nearby.is_empty() {
-            self.emit(GroupEvent::Pairing(PairingStep::Failed(
-                PairingFailure::Unreachable,
-            )))
-            .await;
-            self.emit(GroupEvent::Problem(GroupProblem::Other(
-                "No computer nearby is showing a code. Check both computers are on the same Wi-Fi, then try again.".into(),
-            )))
-            .await;
-            return;
-        }
         let me = self.me();
         let secret = short_code_secret(&digits);
+        let mut answered = false;
         for candidate in nearby {
             let request = PeerRequest::JoinByCode {
                 proof: invite_proof(&secret, &code_transcript(&candidate.device, &me)),
@@ -3517,7 +3515,11 @@ impl Groups {
                 computer_name: computer_name.clone(),
                 from: self.transport.address(),
             };
-            if let Ok(PeerResponse::CodeCheck { group, .. }) = self.ask(&candidate, request).await {
+            let Ok(response) = self.ask(&candidate, request).await else {
+                continue;
+            };
+            answered = true;
+            if let PeerResponse::CodeCheck { group, .. } = response {
                 let pictures = short_auth_string(
                     &join_transcript(&candidate.device, &me, &group),
                     &candidate.device,
@@ -3535,12 +3537,27 @@ impl Groups {
                 return;
             }
         }
+        if !answered {
+            self.discovery_unavailable().await;
+            return;
+        }
         self.emit(GroupEvent::Pairing(PairingStep::Failed(
             PairingFailure::Refused,
         )))
         .await;
         self.emit(GroupEvent::Problem(GroupProblem::Other(
             "That code didn't match. Ask for a new code and type it again.".into(),
+        )))
+        .await;
+    }
+
+    async fn discovery_unavailable(&self) {
+        self.emit(GroupEvent::Pairing(PairingStep::Failed(
+            PairingFailure::Unreachable,
+        )))
+        .await;
+        self.emit(GroupEvent::Problem(GroupProblem::Other(
+            "Couldn't find the other computer. This network may block nearby discovery. Ask for an invite link, then select Invite link and paste it here.".into(),
         )))
         .await;
     }

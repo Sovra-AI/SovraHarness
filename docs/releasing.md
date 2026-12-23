@@ -2,10 +2,10 @@
 
 Sovra is distributed from source for now. Users build Sovra from this
 repository; binary installers, Velopack feeds and GitHub release publishing are
-paused. Run every check locally through
-`cargo xtask ci` and the harness built-in Development MCP server.
-All tests run locally through the harness built-in MCP server in Development
-mode with `sovra --development-mcp`.
+paused. Verify new work before opening the PR with `cargo xtask ci` and
+Development MCP on the development machine. All tests run locally through the harness built-in MCP server. See the
+[desktop PR handoff](../AGENTS.md#desktop-pr-handoff) before starting a build on
+the merge machine.
 
 The source version is shown near the top of the [README](../README.md). It is
 kept in sync with `version` under `[workspace.package]` in the root
@@ -33,6 +33,20 @@ Record user-facing notes under **Unreleased** in the changelog or in
 for an offline reminder about waiting changes; its first line does not decide
 the version level for the current change.
 
+## Merge an owner-tested desktop PR
+
+The owner completes CI and live verification before opening the PR on another
+machine. On the merge machine, verify the reviewed head, base, approvals,
+mergeability and required checks. Run `python3 scripts/pr_merge_check.py <main-sha> <pr-head-sha>`
+from a trusted checkout. A matching tree means the merge introduces no
+additional source changes. Recheck changed integration code before landing.
+Merge with the expected head, verify the
+result on main and sync the clean local branch. Skip repeated builds and
+device tests. If conflict resolution or fixes change the code, flag it for
+testing on the development machine. Keep the source version and site steps
+below. For an outstanding version-only commit run check-release and check-docs
+without repeating the full CI gate. Report where testing happened.
+
 ## Push a tested source version
 
 1. Work in the task's linked worktree on a branch based on current `origin/main`.
@@ -55,7 +69,7 @@ the version level for the current change.
    source only; do not create a release tag, binary installer, update feed or
    GitHub release.
 
-After the Development MCP checks, maintainers can use `cargo xtask ship patch`
+For new, locally tested work only, maintainers can use `cargo xtask ship patch`
 from a clean worktree that contains `origin/main`. Choose the version level as
 above. The command runs the local CI gate, records the source version and pushes
 it to `main`. Add `--dry-run` to preview the bump. Then sync the source version

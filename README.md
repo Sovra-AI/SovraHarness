@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.58.1</strong> <!-- sovra-source-version --><br>
+      <strong>0.59.0</strong> <!-- sovra-source-version --><br>
       <sub>Build from source</sub>
     </td>
   </tr>
@@ -275,6 +275,26 @@ Choose a project account or browser sign-in. With a configured Google desktop cl
 choose **Continue with Google** on the welcome screen. Sign in with Google in your
 browser and Sovra brings your workspace forward. Your account appears in **Connections → Google**, where you can choose which Google services to allow.
 See [verification status](docs/advanced-sign-in.md).
+
+## Creating a PR
+
+For group discovery changes, run `cargo xtask check-nearby` on a multicast-capable
+LAN alongside the regular gate. See [Group invitations](docs/groups.md#start-or-join)
+for joining on restricted networks.
+
+Use [create-pr](.agents/skills/create-pr/SKILL.md) to check for parallel harness
+work, record exact dependencies, verify the published body, report results and
+release task-owned resources. The watcher installer also installs this skill.
+
+## PR watcher
+
+Use [start-harness-pr-watcher](.agents/skills/start-harness-pr-watcher/SKILL.md) in an active coding
+session. It syncs main, pauses for one ready PR and runs this repository's
+PR workflow through the agent. It resumes after verifying the merge on GitHub
+and local main. Keep the session open. On failure inspect the paused PR.
+Run `python3 scripts/install_pr_watchers.py` once per repository on each
+computer (Windows can use `py -3`). Open a new Codex, Claude Code,
+Antigravity, OpenCode or Grok session to pick up the skills.
 
 </details>
 

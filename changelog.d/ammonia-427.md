@@ -1,1 +1,0 @@
-- **Updated HTML sanitization.** The desktop now uses ammonia 4.2.7 to address RUSTSEC-2026-0716.
