@@ -768,7 +768,12 @@ mod tests {
         let done = checked(dir, &pull).await.unwrap();
         assert_eq!(done.phase, Phase::Done);
         assert_eq!(done.files, ["updates"]);
-        assert_eq!(git(dir, &["branch", "-r"]), "origin/main");
+        // Git may also create a symbolic origin/HEAD when fetching main.
+        let branches = git(dir, &["branch", "-r"]);
+        assert!(matches!(
+            branches.as_str(),
+            "origin/main" | "origin/HEAD -> origin/main\n  origin/main"
+        ));
         assert_eq!(
             git(dir, &["rev-parse", "HEAD"]),
             git(&remote, &["rev-parse", "HEAD"])

@@ -569,7 +569,9 @@ fn a_hidden_folder_is_left_out_of_files_groups_and_totals() {
 #[test]
 fn project_note_switches_also_restrict_cursors_totals_and_previous_pages() {
     let fixture = Fixture::new();
-    let notes = fixture.0.join("project");
+    // The selected root is public in the response and may itself contain
+    // "private", as macOS temporary paths under /private/var do.
+    let notes = fixture.0.join("private-project");
     std::fs::create_dir_all(&notes).unwrap();
     for file in ["a-private.txt", "b.txt", "c.txt"] {
         std::fs::write(notes.join(file), "word").unwrap();
@@ -585,7 +587,9 @@ fn project_note_switches_also_restrict_cursors_totals_and_previous_pages() {
     let page = store.catalogue(&query).unwrap();
     assert_eq!(page.total_files, 2);
     assert_eq!(page.next_cursor.as_ref().unwrap().path, "b.txt");
-    assert!(!serde_json::to_string(&page).unwrap().contains("private"));
+    assert_eq!(page.files.len(), 1);
+    assert_eq!(page.files[0].path, "b.txt");
+    assert!(!serde_json::to_string(&page).unwrap().contains("a-private"));
     query.cursor = page.next_cursor;
     query.filter.only_files = Some((root.id, vec!["c.txt".into()]));
     assert!(store.catalogue(&query).is_err());

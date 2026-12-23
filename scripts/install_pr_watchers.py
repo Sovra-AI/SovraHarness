@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Install the PR skills into local coding clients."""
+from pathlib import Path
+import shutil
+
+SKILLS = ("start-harness-pr-watcher", "create-pr", "do-pr")
+CLIENTS = (".codex/skills", ".claude/skills", ".grok/skills", ".config/opencode/skills",
+           ".cursor/skills", ".gemini/skills", ".gemini/config/skills")
+MARKER = ".sovra-watcher"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+# A machine can have several Sovra repositories. Always dispatch to the
+# current repository instead of copying the last installed platform's policy.
+DISPATCH = """---
+name: do-pr
+description: Review and process a Sovra pull request using the target repository's trusted PR workflow.
+---
+
+Verify the repository and target branch. From the trusted base read AGENTS.md
+and .agents/skills/do-pr/SKILL.md directly and follow that file for the
+requested PR. Never recursively invoke this global skill. For multiple
+repositories repeat independently. Respect status-only requests, approvals,
+branch protections and the user's authorization. Stop if the workflow is absent.
+"""
+
+
+def retire_old_writer(home):
+    """Remove only unmodified installations made by the previous installer."""
+    from hashlib import sha256
+
+    old = home / ".agents/skills/write-pr"
+    expected = "2f1077c6874ab3d1621a169f32f4c8abd8b2272134420cc9eea7db04c72dfbb8"
+    for base in (*CLIENTS, ".agents/skills"):
+        folder = home / base / "write-pr"
+        if not folder.is_dir() or not (folder / MARKER).is_file():
+            continue
+        skill = folder / "SKILL.md"
+        if not skill.is_file() or sha256(skill.read_text(encoding="utf-8").encode()).hexdigest() != expected:
+            continue
+        if folder.is_symlink():
+            if folder != old and folder.resolve() == old.resolve():
+                folder.unlink()
+        elif {p.name for p in folder.iterdir()} == {MARKER, "SKILL.md"}:
+            skill.unlink()
+            (folder / MARKER).unlink()
+            folder.rmdir()
+
+
+def install(home):
+    for name in SKILLS:
+        source = ROOT / ".agents/skills" / name
+        canonical = home / ".agents/skills" / name
+        for base in (".agents/skills", *CLIENTS):
+            folder = home / base / name
+            if name == "do-pr" and folder.exists() and not (folder / MARKER).is_file():
+                if not (folder / "SKILL.md").is_file():
+                    raise RuntimeError(f"Refusing to replace {folder}")
+                continue  # Preserve an existing cross-repository skill.
+            if folder.is_symlink():
+                if folder.resolve() != canonical.resolve():
+                    raise RuntimeError(f"Refusing to replace {folder}")
+                continue
+            if folder.exists() and not (folder / MARKER).is_file():
+                raise RuntimeError(f"Refusing to replace {folder}")
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            if folder != canonical and not folder.exists():
+                try:
+                    folder.symlink_to(canonical, target_is_directory=True)
+                    continue
+                except OSError:
+                    # Windows accounts without symlink permission use standalone copies.
+                    pass
+            folder.mkdir(exist_ok=True)
+            (folder / MARKER).touch()
+            if name == "do-pr":
+                (folder / "SKILL.md").write_text(DISPATCH, encoding="utf-8")
+                continue
+            shutil.copyfile(source / "SKILL.md", folder / "SKILL.md")
+            if name != "create-pr":
+                shutil.copyfile(ROOT / "scripts/pr_watch.py", folder / "pr_watch.py")
+        print("Installed", name)
+    retire_old_writer(home)
+
+
+if __name__ == "__main__":
+    install(Path.home())

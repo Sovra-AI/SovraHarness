@@ -7,6 +7,35 @@ files in each crate add crate-specific rules; the closest file wins. Reasoning a
 Native Rust desktop app (a local LLM agent harness). GPUI via `gpui-kit` for UI, tokio for
 async, Velopack for installers, update feeds and in-app updates (`docs/notifications.md`; open work is only `docs/roadmap.md`). Rust 1.99.1 (pinned), edition 2024.
 
+## Creating a PR
+
+Use [create-pr](.agents/skills/create-pr/SKILL.md) to check for parallel harness
+work, record exact dependencies, verify the published body, report results and
+release task-owned resources. The watcher installer also installs this skill.
+
+## PR watcher
+
+Use [start-harness-pr-watcher](.agents/skills/start-harness-pr-watcher/SKILL.md) in an active coding
+session. It syncs main, pauses for one ready PR and runs this repository's
+PR workflow through the agent. It resumes after verifying the merge on GitHub
+and local main. Keep the session open. On failure inspect the paused PR.
+
+## PR resource cleanup
+
+Track processes and temporary paths created for this PR. Use a private scratch
+directory outside build caches. On success, failure, cancellation or handoff,
+clean up before resuming or returning. Stop only your own test apps, bridges,
+servers, simulators, emulators and background jobs. Restore changed device
+settings. Remove owned one-off exports, screenshots, recordings, temporary
+app data and disposable build outputs once no longer needed. Retain evidence
+required for review or diagnosis and any files needed to resume paused work.
+
+Keep reusable Cargo targets, Gradle caches, Xcode DerivedData, simulators'
+base images, dependency downloads, models and shared sessions. Never run a
+blanket clean or remove a directory of uncertain ownership. Preserve watcher
+state, user files, worktrees and branches under repository rules. Verify cleanup,
+check available memory and disk, and report remaining PR-only resources and why.
+
 ## Product philosophy: effortless for people with no technical knowledge
 
 **Ease of use is Sovra's central product principle.** A person with no technical
@@ -124,7 +153,8 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Layering check only     | `cargo xtask check-deps`    |
 | Styling check only      | `cargo xtask check-styles`  |
 | Docs links + mermaid    | `cargo xtask check-docs`    |
-| Local gate              | `cargo xtask ci` (every check, lean build under 10 GB disk) · `cargo xtask ci --full` (also links examples, with debug info and incremental cache) |
+| Live multicast | `cargo xtask check-nearby` on a multicast-capable network. Report this result separately for discovery changes. |
+| Local gate              | `cargo xtask ci` (portable checks, lean build under 10 GB disk) · `cargo xtask ci --full` (also links examples, with debug info and incremental cache) |
 | One crate's tests       | `cargo nextest run -p <crate>` (or `cargo test -p <crate>`) |
 | Install dev tools       | `cargo xtask setup`         |
 | Speed benchmarks        | `cargo bench -p sovra-core --bench search` (before/after any optimisation; `docs/performance.md`) |
@@ -133,7 +163,51 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Prepare a source version | `cargo xtask release` (version, lockfile, README, changelog; then commit and push) |
 | Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
-**Definition of done:** all tests run locally through the harness built-in MCP server.
+## Desktop dependency
+
+When opening a mobile PR, record **None**, **Existing main**, or the linked
+desktop PR and exact commit. Verify the choice against the diff before testing.
+
+- For UI-only or otherwise independent changes, test only the affected mobile
+  app. Never request a desktop slot, build, launch or pairing for these checks.
+- If the workflow needs a live connection but no desktop changes, reuse an
+  authorized test harness already running the verified main revision. Record
+  that revision. Keep shared sessions running and preserve their state.
+- Only when the mobile change depends on new desktop code, build the linked
+  desktop revision once in isolation and test the affected workflow with it.
+  Reuse that build while its inputs match. Do not repeat the desktop suite or
+  test the other phone platform. If a required companion is unavailable,
+  report that specific gap and continue independent work.
+
+## Desktop PR handoff
+
+**For an owner-tested PR, start here.** The owner runs CI and live MCP on the
+development machine before opening the PR. Aim to finish review, merge and
+sync within 30 minutes. Report a concrete blocker at the deadline if a check
+cannot pass. Never turn a timeout into approval.
+
+1. Fetch main and the PR head. Verify the repository, author, tested revision,
+   diff, reviews, approvals, protections, required checks and mergeability.
+   The owner's confirmation is sufficient. Do not require another receipt.
+2. From a trusted checkout run
+   `python3 scripts/pr_merge_check.py <main-sha> <pr-head-sha>` with the two
+   full commit IDs. This computes the proposed Git tree without building the app.
+   Exit 0 means identical content. Skip repeat CI, app launches, phone tests
+   and `cargo xtask ship`. Exit 3 means already included, so verify GitHub state.
+3. Exit 2 means changed content or conflicts. Inspect the integration delta.
+   Check docs or version-only changes with their own checks. For changed code,
+   verify the combined candidate once with CI and exercise affected behaviour
+   through MCP before landing. A changed PR head needs fresh review and testing.
+   Other errors block the fast path. Never assume an untested PR has passed.
+4. Recheck both revisions immediately before landing and repeat the comparison
+   if either moved. Merge only the reviewed head when authorized. Follow the
+   version and site rules below. For a generated version-only follow-up run
+   check-release and check-docs without repeating the entire suite.
+5. Fetch main, verify the result and source version and sync clean local main
+   by fast-forward. Report the merged commit and distinguish owner-run testing
+   from local checks. Leave unrelated sessions and edits untouched.
+
+**Definition of done for new work before PR creation:** run tests locally through the harness built-in MCP server.
 There are two steps, and both must pass.
 
 1. `cargo xtask ci` on the exact tree that has the changes.
@@ -141,7 +215,7 @@ There are two steps, and both must pass.
    tests the changes in it through the built-in MCP server (`sovra --development-mcp`,
    see [Development MCP](docs/development-mcp.md)).
 
-Never report a task complete without running both; if they fail, say so and show the output.
+Never report new development complete without running both; if they fail, say so and show the output.
 There is no GitHub pipeline: do not start one, wait for one or report its state. Users build
 Sovra from source for now.
 
@@ -217,7 +291,7 @@ are the source users build. Every agent owns keeping the source version and chan
   1. `cargo xtask release` (`--dry-run` to look first). Choose the level from the rules
      above: patch, minor, or major. It updates the README source version too.
   2. `cargo xtask check-release`, `cargo xtask check-docs`, and `cargo xtask ci` on
-     this exact candidate.
+     this exact candidate. For a pretested desktop PR follow the handoff above.
   3. `git add Cargo.toml Cargo.lock README.md CHANGELOG.md changelog.d`
   4. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
   5. `git push origin HEAD:main` (a fast-forward; never force). This pushes source only;
@@ -306,7 +380,7 @@ are the source users build. Every agent owns keeping the source version and chan
   Never expose secrets, arbitrary code/shell execution, raw domain-command access,
   or unbounded data dumps. Keep the core validation/runtime IO/UI-render boundary,
   local-only authentication, revocation, request limits and owned task cleanup.
-- All tests run locally through this harness built-in MCP server. If a test cannot be run, report the exact unavailable operation
+- All tests run locally through the harness built-in MCP server. If a test cannot be run, report the exact unavailable operation
   and the coverage gap; do not claim it passed.
 - Development control authentication remains separate from credential storage;
   the `cargo xtask dev` startup default does not weaken release keychain storage

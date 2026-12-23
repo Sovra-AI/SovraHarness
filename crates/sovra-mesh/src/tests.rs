@@ -410,22 +410,21 @@ async fn a_computer_showing_a_code_is_found_on_the_same_network() {
             break;
         }
     }
-    if typing.nearby.is_none() {
-        // No multicast here (some sandboxes): the feature reports nobody nearby.
-        assert_eq!(found, Vec::<PeerAddress>::new());
-    } else {
-        let mine = found
+    assert!(
+        typing.nearby.is_some() && showing.nearby.is_some(),
+        "live test requires multicast"
+    );
+    let mine = found
+        .iter()
+        .find(|peer| peer.device == showing.this_device())
+        .expect("the computer showing a code with this hint is found");
+    assert!(!mine.addrs.is_empty(), "with an address to dial");
+    assert!(
+        found
             .iter()
-            .find(|peer| peer.device == showing.this_device())
-            .expect("the computer showing a code with this hint is found");
-        assert!(!mine.addrs.is_empty(), "with an address to dial");
-        assert!(
-            found
-                .iter()
-                .all(|peer| peer.device != bystander.this_device()),
-            "a computer showing a code with another hint is never contacted"
-        );
-    }
+            .all(|peer| peer.device != bystander.this_device()),
+        "a computer showing a code with another hint is never contacted"
+    );
 
     showing.close().await;
     typing.close().await;
@@ -1705,4 +1704,79 @@ async fn heavy_work_nobody_ran_is_done_in_place() {
     let offload = Offload::default();
     let _ = offload.0.set(Arc::new(|_work| Box::pin(async {})));
     assert_eq!(offload.run(|| 7).await, Some(7));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unavailable_multicast_keeps_the_endpoint_and_direct_requests_alive() {
+    use std::io::{Error, ErrorKind};
+
+    // Native EHOSTUNREACH / WSAEHOSTUNREACH values. Also exercise portable
+    // permission and interface errors without changing host network settings.
+    let errors = [
+        Error::from_raw_os_error(65),
+        Error::from_raw_os_error(113),
+        Error::from_raw_os_error(10065),
+        Error::from(ErrorKind::HostUnreachable),
+        Error::from(ErrorKind::PermissionDenied),
+        Error::from(ErrorKind::AddrNotAvailable),
+        Error::from(ErrorKind::NetworkDown),
+    ];
+    let peer = Mesh::bind_discovering([120; 32], Reach::LocalOnly, None, |_| {
+        Err(Error::from(ErrorKind::PermissionDenied))
+    })
+    .await
+    .expect("direct transport binds without a discovery listener");
+    let recorder = Arc::new(Recorder {
+        seen_from: std::sync::Mutex::new(Vec::new()),
+        calls: AtomicUsize::new(0),
+    });
+    let mut server = serve(&peer, recorder.clone());
+    let expected = errors.len();
+    for (index, error) in errors.into_iter().enumerate() {
+        let key = [u8::try_from(index + 121).unwrap(); 32];
+        let mesh = Mesh::bind_discovering(key, Reach::LocalOnly, None, |_| Err(error))
+            .await
+            .expect("multicast is optional");
+        assert!(!mesh.supports_nearby_pairing());
+        mesh.set_pairing_open(Some(3));
+        assert_eq!(mesh.nearby_pairing(3, 100).await, Vec::<PeerAddress>::new());
+        mesh.set_pairing_open(None);
+        let request = PeerRequest::Sync {
+            group: GroupId([9; 32]),
+            membership: BTreeSet::new(),
+            knowledge: BTreeSet::new(),
+            from: mesh.address(),
+        };
+        let reply = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            mesh.request(&peer.address(), request),
+        )
+        .await
+        .expect("direct request completed")
+        .expect("known address still works");
+        assert!(matches!(reply, PeerResponse::Synced { .. }));
+        mesh.close().await;
+    }
+    assert_eq!(recorder.calls.load(Ordering::SeqCst), expected);
+    peer.close().await;
+    while server.join_next().await.is_some() {}
+}
+
+#[test]
+fn stale_discovery_cannot_match_after_an_interface_disappears() {
+    let now = std::time::Instant::now();
+    let heard = super::Heard {
+        seen: now,
+        address: PeerAddress {
+            device: DeviceId([7; 32]),
+            relay: None,
+            addrs: Vec::new(),
+        },
+        tag: Some("test-tag".into()),
+    };
+    assert!(heard.matches("test-tag", now));
+    assert!(!heard.matches("other", now));
+    let expiry =
+        std::time::Duration::from_millis(sovra_core::group::SHORT_CODE_LIFETIME_MS.unsigned_abs());
+    assert!(!heard.matches("test-tag", now + expiry));
 }
