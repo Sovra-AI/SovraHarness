@@ -308,8 +308,9 @@ struct Snapshot {
     /// Every project, the one in front marked.
     projects: Vec<sovra_core::code::projects::ProjectEntry>,
     here: Option<agents::Here>,
-    summary_all: Option<String>,
-    agents_all: usize,
+    summary_all: String,
+    /// Provider history is visible in Sessions, without keeping a project open.
+    saved_by_project: HashMap<String, usize>,
     files: Vec<String>,
     sandboxed: bool,
     loaded: bool,
@@ -1092,16 +1093,30 @@ impl CodeView {
             );
         let board = state.project_board();
         let mut projects = state.project_entries();
-        for agent in session_list::roots(&state.board.terminal.agents)
-            .into_iter()
-            .filter(|a| !a.saved)
-        {
+        let mut saved_by_project = HashMap::new();
+        let mut saved_all = state
+            .sessions
+            .iter()
+            .filter_map(|session| state.board.get(&session.id))
+            .filter(|card| card.archived)
+            .count();
+        let mut live = 0;
+        for agent in session_list::roots(&state.board.terminal.agents) {
+            if agent.saved {
+                saved_all += 1;
+            } else {
+                live += 1;
+            }
             if let Some(project) = projects
                 .iter_mut()
                 .find(|entry| sovra_core::code::projects::same(&entry.folder, &agent.project))
             {
-                project.agents += 1;
-                project.needs_you += usize::from(terminal_agents::needs_input(agent));
+                if agent.saved {
+                    *saved_by_project.entry(project.folder.clone()).or_default() += 1;
+                } else {
+                    project.agents += 1;
+                    project.needs_you += usize::from(terminal_agents::needs_input(agent));
+                }
             }
         }
         let here = if state.all_projects() {
@@ -1163,15 +1178,8 @@ impl CodeView {
             terminal: board.terminal,
             projects,
             here,
-            summary_all: agents::summary_everywhere(&state.board),
-            agents_all: state.board.cards().len()
-                + state
-                    .board
-                    .terminal
-                    .agents
-                    .iter()
-                    .filter(|a| !a.saved)
-                    .count(),
+            summary_all: agents::summary_everywhere(&state.board, live, saved_all),
+            saved_by_project,
             sandboxed: state.sandboxed,
             loaded: state.loaded,
             error: state.error.clone(),

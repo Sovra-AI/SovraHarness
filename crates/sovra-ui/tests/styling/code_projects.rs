@@ -555,6 +555,58 @@ fn terminal_approval_setup_requires_confirmation_and_can_be_cancelled(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn project_counts_include_saved_sessions_once_per_team(cx: &mut TestAppContext) {
+    use sovra_core::code::terminal_agents::{Agent, Provider, Snapshot};
+    let desk = desk_with(
+        cx,
+        SIZES[2],
+        &[numbered(1, "one", "Water the garden", None)],
+    );
+    desk.deliver(chosen(RECIPES), cx);
+    let saved = |id: &str, project: &str| Agent {
+        id: id.into(),
+        session_id: Some(id.into()),
+        provider: Provider::OpenCode,
+        project: project.into(),
+        folder: project.into(),
+        saved: true,
+        ..Agent::default()
+    };
+    let sessions = Snapshot {
+        agents: vec![
+            saved("soup", RECIPES),
+            Agent {
+                parent_session_id: Some("soup".into()),
+                is_subagent: true,
+                ..saved("ingredients", RECIPES)
+            },
+            saved("rain", PROJECT),
+        ],
+        ..Snapshot::default()
+    };
+    desk.deliver(CodeEvent::TerminalAgents(std::sync::Arc::new(sessions)), cx);
+    desk.drain();
+    desk.draw(cx, |window, cx| {
+        open_list(window, cx);
+        reveal(window, "code-session-list", "code-all-projects", cx);
+        assert_eq!(
+            window.find("code-all-projects").label(),
+            Some("Show all projects, 3 sessions · 2 saved")
+        );
+        reveal(window, "code-session-list", project_row(RECIPES), cx);
+        assert_eq!(
+            window.find(project_row(RECIPES)).label(),
+            Some("Project recipes, showing, 1 saved")
+        );
+        earlier_row(window, project_row(PROJECT), cx);
+        assert_eq!(
+            window.find(project_row(PROJECT)).label(),
+            Some("Show project garden, 2 sessions · 1 saved")
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn saved_and_live_sessions_share_the_native_overview(cx: &mut TestAppContext) {
     use sovra_core::code::terminal_agents::{Agent, Provider};
     let desk = two_projects(cx, SIZES[2]);

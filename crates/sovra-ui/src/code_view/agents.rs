@@ -26,7 +26,7 @@ pub(super) enum RailItem {
     ProjectsHead,
     /// **All projects**: every agent, each under its project.
     AllProjects,
-    Project(Box<ProjectEntry>),
+    Project(Box<ProjectEntry>, usize),
     /// The question before an agent or a project leaves the list.
     Confirm(Removing),
     /// **Show all projects** with how many more there are, or **Show fewer**.
@@ -284,21 +284,25 @@ pub(super) fn summary(snapshot: &Snapshot) -> Option<String> {
             .filter(|row| !row.archived)
             .map(|row| row.state),
         &snapshot.terminal,
+        session_list::session_count(&snapshot.terminal.agents, false),
     )
 }
 
-/// The same words for every project's agents: what the top bar's **Agents** says,
-/// whichever project is shown.
-pub(super) fn summary_everywhere(board: &sovra_core::code::board::AgentBoard) -> Option<String> {
-    summary_of(
-        board.cards().into_iter().map(|card| card.state),
-        &board.terminal,
-    )
+/// The All projects row counts the same conversations as the unfiltered overview.
+pub(super) fn summary_everywhere(
+    board: &sovra_core::code::board::AgentBoard,
+    live: usize,
+    saved: usize,
+) -> String {
+    let cards = board.cards();
+    let summary = summary_of(cards.iter().map(|card| card.state), &board.terminal, live);
+    project_line(summary, cards.len() + live, saved)
 }
 
 fn summary_of(
     states: impl Iterator<Item = AgentState>,
     terminals: &sovra_core::code::terminal_agents::Snapshot,
+    live: usize,
 ) -> Option<String> {
     let waiting = terminal_agents::waiting(terminals);
     let states: Vec<AgentState> = states
@@ -318,7 +322,6 @@ fn summary_of(
         count => Some(format!("{count} {many}")),
     })
     .collect();
-    let live = session_list::session_count(&terminals.agents, false);
     if live > 0 {
         parts.push(format!("{live} live"));
     }
@@ -480,6 +483,7 @@ impl CodeView {
             .collect::<Vec<_>>();
         let empty = rows.is_empty() && terminals.is_empty();
         let any_archived = snapshot.rows.iter().any(|row| row.archived);
+        let has_saved = any_archived || snapshot.terminal.agents.iter().any(|a| a.saved);
         // Headings appear once something is going on; a plain list needs none.
         let grouped = !self.archived && rows.iter().any(|row| row.state != AgentState::Quiet);
         let mut items = vec![RailItem::Header, RailItem::ProjectsHead];
@@ -492,7 +496,13 @@ impl CodeView {
             items.push(RailItem::AllProjects);
         }
         for project in projects {
-            items.push(RailItem::Project(Box::new(project.clone())));
+            let saved = project.archived
+                + snapshot
+                    .saved_by_project
+                    .get(&project.folder)
+                    .copied()
+                    .unwrap_or_default();
+            items.push(RailItem::Project(Box::new(project.clone()), saved));
             if let Some(removing @ Removing::Project { folder, .. }) = &self.removing
                 && *folder == project.folder
             {
@@ -613,10 +623,7 @@ impl CodeView {
         {
             items.insert(at + 1, RailItem::Confirm(removing.clone()));
         }
-        let all_line = snapshot
-            .summary_all
-            .clone()
-            .unwrap_or_else(|| agents_count(snapshot.agents_all));
+        let all_line = snapshot.summary_all.clone();
         let keys: Vec<_> = items
             .iter()
             .map(|item| match item {
@@ -626,10 +633,10 @@ impl CodeView {
                     format!("all{}{all_line}", matches!(snapshot.here, Some(Here::All)))
                 }
                 RailItem::Confirm(removing) => format!("confirm{removing:?}"),
-                RailItem::Project(project) => format!("{project:?}"),
+                RailItem::Project(project, saved) => format!("{project:?}{saved}"),
                 RailItem::MoreProjects(more) => format!("more{more}"),
                 RailItem::AgentsHead => format!(
-                    "agents{any_archived}{}{empty}{:?}{}",
+                    "agents{any_archived}{has_saved}{}{empty}{:?}{}",
                     self.archived,
                     snapshot.projects.iter().find(|project| project.current),
                     matches!(snapshot.here, Some(Here::All))
@@ -676,13 +683,13 @@ impl CodeView {
                         Some(RailItem::AllProjects) => {
                             Self::all_projects_row(all_projects, &all_line, cx)
                         }
-                        Some(RailItem::Project(project)) => {
-                            view.project_row(project, all_projects, cx)
+                        Some(RailItem::Project(project, saved)) => {
+                            view.project_row(project, *saved, all_projects, cx)
                         }
                         Some(RailItem::Confirm(removing)) => view.confirm_removal(removing, cx),
                         Some(RailItem::MoreProjects(more)) => Self::more_projects(*more, cx),
                         Some(RailItem::AgentsHead) => {
-                            view.agents_heading(here.as_ref(), empty, any_archived, cx)
+                            view.agents_heading(here.as_ref(), empty, any_archived, has_saved, cx)
                         }
                         Some(RailItem::Group(state, count)) => group_heading(*state, *count, cx),
                         Some(RailItem::Goal(head)) => several::goal_heading("list", head, cx),
@@ -819,6 +826,7 @@ impl CodeView {
     fn project_row(
         &self,
         project: &ProjectEntry,
+        saved: usize,
         all_projects: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -827,7 +835,21 @@ impl CodeView {
         let waiting = project.waiting();
         // Only a question or a problem rings the bell; finished work gets a calm tick.
         let calls_you = project.calls_you();
-        let line = project.line();
+        let (line, label) = if saved == 0 {
+            (project.line(), project.label())
+        } else {
+            let summary = project
+                .marker()
+                .or_else(|| (project.working > 0).then(|| format!("{} working", project.working)));
+            let line = project_line(summary, project.agents, saved);
+            // The accessible label already includes any urgent marker.
+            let label = if waiting {
+                format!("{}, {saved} saved", project.label())
+            } else {
+                format!("{}, {line}", project.label())
+            };
+            (line, label)
+        };
         let open = design::button(format!("code-project-{}", project.folder), "", cx)
             .ghost()
             .selected(project.current)
@@ -838,7 +860,7 @@ impl CodeView {
             .min_h(t.layout.control_height)
             .px(t.space.small)
             .py(t.space.compact)
-            .accessibility_label(project.label())
+            .accessibility_label(label)
             .tooltip(project.folder.clone())
             .child(
                 h_flex()
@@ -996,6 +1018,7 @@ impl CodeView {
         project: Option<&Here>,
         empty: bool,
         any_archived: bool,
+        has_saved: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -1048,6 +1071,8 @@ impl CodeView {
                         "No matching sessions."
                     } else if self.archived {
                         "Nothing is archived."
+                    } else if has_saved {
+                        "Open Sessions to see saved work."
                     } else if matches!(project, Some(Here::All)) {
                         "No sessions yet."
                     } else {
@@ -2191,12 +2216,20 @@ pub(super) enum Here {
     One(String),
 }
 
-/// `1 agent`, `3 agents`, or `No agents yet`.
-fn agents_count(count: usize) -> String {
-    match count {
+/// A saved team contributes one session, even when it has many helpers.
+fn project_line(summary: Option<String>, current: usize, saved: usize) -> String {
+    if current == 0 && saved > 0 {
+        return format!("{saved} saved");
+    }
+    let line = summary.unwrap_or_else(|| match current + saved {
         0 => "No sessions yet".to_owned(),
         1 => "1 session".to_owned(),
         count => format!("{count} sessions"),
+    });
+    if saved > 0 {
+        format!("{line} · {saved} saved")
+    } else {
+        line
     }
 }
 

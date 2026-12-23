@@ -310,10 +310,10 @@ first request fails, and then shows **Sign in**.
 A project is a folder your agents work in. Open **Projects** to switch
 folders or choose **All projects** to see sessions from every folder.
 
-- **Choose a project.** Each folder shows its name and session count. Select
-  a folder to see **Sessions in** followed by its name. Both the list and
-  the **Sessions** page show that project's sessions. Agents in other
-  projects keep working.
+- **Choose a project.** Each folder counts a session and its helpers once.
+  Select a folder to see its recent sessions in the side list. Open
+  **Sessions → Saved** to see saved conversations, including archived work.
+  Agents in other projects keep working.
 - **Something waiting elsewhere.** A project where an agent needs you, could not
   finish or finished shows a bell mark and a few words beside its name, such as
   *1 needs you*. The bell in the top bar and the computer's own notification say what

@@ -751,8 +751,9 @@ change the model you are working with. The chat-based builder (see
 remains available.
 
 Each folder you open is a project. Press **Projects** and choose a folder to
-see just its sessions. Work continues in the other projects. **All projects** groups
-sessions by folder. Open **Git** to see the selected project’s branches, worktrees and
+see just its sessions. Work continues in the other projects. **All projects** shows
+sessions from every folder. Each count includes saved sessions and counts a team once.
+Open **Git** to see the selected project’s branches, worktrees and
 sessions together. Choose **Review merge** to see what a feature will change,
 or **Pull updates…** to bring in remote work. See
 [Review and merge a branch](coding-agents.md#how-projects-and-git-fit-together).
