@@ -2518,7 +2518,6 @@ fn official_card(
         }
         steps = steps.child(caption("What you can do next", cx));
     }
-    let manage_id = id.clone();
     let manage = installed.is_some().then(|| {
         design::button(("plugin-official-manage", index), "Manage", cx)
             .small()
@@ -2528,7 +2527,7 @@ fn official_card(
                 "Manage {title}: turn off, check for update or remove"
             ))
             .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.plugins.managing = Some(manage_id.clone());
+                shell.plugins.managing = Some(id.clone());
                 shell.plugins.confirm_remove = None;
                 cx.notify();
             }))
