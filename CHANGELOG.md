@@ -13,6 +13,13 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.58.1] — 2026-12-23
+
+- **Find a model in Chat.** Search all connected chat models by name or provider,
+  scroll the results and switch models without losing your draft. Search and
+  Cancel stay within reach even on a small screen. Returning to Chat from a paired
+  phone keeps the model list open.
+
 ## [0.58.0] — 2026-12-22
 
 - **Tell development windows apart by session name.** Click **Development
@@ -5832,7 +5839,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.58.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.58.1...HEAD
+[0.58.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.58.0...v0.58.1
 [0.58.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.1...v0.58.0
 [0.57.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.0...v0.57.1
 [0.57.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.56.0...v0.57.0
