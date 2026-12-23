@@ -2328,9 +2328,12 @@ impl Actor {
                 self.message_session(&agent, text.0)?;
                 self.publish_terminals().await;
             }
+            #[cfg(target_os = "linux")]
             CodeCommand::TerminalSetup { provider, enable } => {
                 self.terminal.configure(provider, enable)?;
             }
+            #[cfg(not(target_os = "linux"))]
+            CodeCommand::TerminalSetup { .. } => return Err(terminal_agents::NO_HOOKS.into()),
             CodeCommand::TerminalDecision {
                 agent,
                 request,

@@ -608,6 +608,25 @@ async fn missing_project_does_not_destroy_a_saved_session() {
     stop(client).await;
 }
 
+#[tokio::test]
+async fn terminal_permissions_stay_in_the_terminal_without_a_hook() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    for enable in [true, false] {
+        send(
+            &client,
+            CodeCommand::TerminalSetup {
+                provider: sovra_core::code::terminal_agents::Provider::Claude,
+                enable,
+            },
+        );
+        assert!(
+            matches!(next(&client).await, CodeEvent::Error(message) if message.contains("own terminal"))
+        );
+    }
+    stop(client).await;
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn persisted_sessions_are_owner_private() {

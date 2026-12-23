@@ -22,6 +22,7 @@ use tokio::{sync::oneshot, task::JoinHandle};
 
 const GONE: &str =
     "That terminal request has ended. Check the agent’s terminal for its latest status.";
+pub(super) const NO_HOOKS: &str = "Use the helper’s own terminal for permissions on this computer.";
 
 pub(super) enum News {
     Conversation(conversation::Update),
@@ -97,14 +98,12 @@ impl Monitor {
         )
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn configure(&mut self, provider: Provider, enable: bool) -> Result<(), String> {
-        #[cfg(target_os = "linux")]
-        if let Some(hooks) = &mut self.hooks {
-            return hooks.configure(provider, enable);
-        }
-        #[cfg(not(target_os = "linux"))]
-        let _ = (provider, enable);
-        Err("Use the helper’s own terminal for permissions on this computer.".into())
+        self.hooks
+            .as_mut()
+            .ok_or(NO_HOOKS)?
+            .configure(provider, enable)
     }
 
     pub(super) fn decide(&mut self, agent: &str, request: &str, allow: bool) -> Result<(), String> {
