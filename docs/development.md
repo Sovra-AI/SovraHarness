@@ -269,8 +269,8 @@ tests, benchmarks and launches, one heavy job per agent:
 ~/.agents/bin/heavy run --who codex:docs-check -- cargo xtask check-docs
 ```
 
-All tests run locally through the harness built-in MCP server, including on this
-machine.
+Run the checks on the development machine before opening the PR. The merge
+machine skips repeated checks for owner-tested desktop PRs.
 
 Use a name that identifies your tool and task. Do not bypass the queue or
 remove another session's caches. Stop only the apps and background jobs
@@ -279,6 +279,13 @@ on an ordinary contributor's computer. All tests still run locally through the
 harness built-in MCP server.
 
 ## Checks
+
+`cargo xtask ci` tests multicast setup failures, silent networks, direct
+requests and joining by invitation. Run `cargo xtask check-nearby` separately
+on a multicast-capable LAN to verify real announcements, hint filtering and
+two-computer pairing. This needs nextest and local network permission. Both
+fixtures must be found and pass. Report failed live checks separately.
+Unfiltered `cargo nextest run --workspace --tests` runs both suites together.
 
 All tests run locally through the harness built-in MCP server. Launch with
 `cargo xtask dev` so Development mode is on, then connect
@@ -315,7 +322,9 @@ names now start with the file's module (`styling::…`, `two_computers::…`), s
 
 ### Lean gate and `--full`
 
-`cargo xtask ci` is the everyday gate before a merge. It runs every check:
+Run `cargo xtask ci` on the development machine before opening a PR.
+For an owner-tested PR use the [desktop PR handoff](../AGENTS.md#desktop-pr-handoff) first.
+The development gate runs every check:
 formatting, Clippy on every target (examples and benchmarks included), layering,
 test layout, styles, docs, plugin, release, deny, shear and the tests. It builds
 lean so it fits in under 10 GB of disk on a shared Mac:
@@ -381,3 +390,29 @@ terminal and `SOVRA_GROUP_REACH=local cargo xtask dev --second` in another.
 Start a group in one window and join from the other. Each has its own identity,
 data and Development MCP endpoint.
 It does not establish two-device Internet connectivity or production relay availability.
+
+## Desktop builds for mobile PRs
+
+Follow [Desktop dependency](../AGENTS.md#desktop-dependency). A mobile UI
+change uses its own device checks. A running, verified main harness may serve
+multiple authorized integration checks. Coordinate exclusive interaction and
+preserve shared data. Avoid keeping a new queued dev launcher open just in case.
+
+## Timed local PR checks on a shared Mac
+
+For a reviewed, trusted checkout, queue `scripts/pr-ci` through
+`~/.agents/bin/heavy run --who codex:desktop-ci -- scripts/pr-ci`.
+It runs the complete lean gate. Formatting and repository checks precede
+workspace compilation. Each step reports elapsed time even on failure.
+Queue `scripts/pr-ci dev --second` separately for live verification.
+Use the same wrapper for release-status, check-docs and check-release.
+
+The wrapper uses Python 3 and reserves the same Cargo target for CI and dev
+at `~/Library/Caches/Sovra/PR/desktop`. A busy lock fails immediately.
+Use this directory exclusively through the wrapper. For a private cache set
+an absolute CARGO_TARGET_DIR. Keep untrusted changes out of shared caches.
+The wrapper defaults to four concurrent nextest processes. Set
+`NEXTEST_TEST_THREADS` to adjust for host capacity. Running a search fixture
+on every core at once can exceed its deadline.
+The wrapper keeps lean profile settings consistent and always runs Cargo
+against the current checkout. Do not reuse test results from an earlier tree.

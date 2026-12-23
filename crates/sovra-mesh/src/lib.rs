@@ -445,8 +445,8 @@ pub struct Mesh {
     endpoint: Endpoint,
     secret: SecretKey,
     cipher: Arc<cipher::MeshCipher>,
-    /// Finds Sovra computers on the same network (same-room codes). `None` when the
-    /// network allows no multicast; codes then say nobody is nearby.
+    /// Optional multicast lookup. Successful setup does not guarantee delivery.
+    /// Explicit invite addresses and the authenticated endpoint are independent.
     nearby: Option<iroh_mdns_address_lookup::MdnsAddressLookup>,
     /// Computers heard on this network and the tag each announces, kept up to date
     /// from the moment the group service starts. Discovery only reports new or
@@ -513,8 +513,20 @@ impl Drop for Joining {
 /// One computer heard on this network.
 #[derive(Debug, Clone)]
 struct Heard {
+    seen: std::time::Instant,
     address: PeerAddress,
     tag: Option<String>,
+}
+
+impl Heard {
+    fn matches(&self, wanted: &str, now: std::time::Instant) -> bool {
+        // The discovery library may stop receiving after an interface goes
+        // away without closing its subscription or emitting expiry events.
+        let lifetime = std::time::Duration::from_millis(
+            sovra_core::group::SHORT_CODE_LIFETIME_MS.unsigned_abs(),
+        );
+        now.saturating_duration_since(self.seen) < lifetime && self.tag.as_deref() == Some(wanted)
+    }
 }
 
 /// The mDNS service Sovra computers announce under (not iroh's shared default).
@@ -534,6 +546,20 @@ impl Mesh {
         device_secret: [u8; 32],
         reach: Reach,
         relay: Option<&str>,
+    ) -> Result<Self, MeshError> {
+        Self::bind_discovering(device_secret, reach, relay, |id| {
+            iroh_mdns_address_lookup::MdnsAddressLookup::builder()
+                .service_name(NEARBY_SERVICE)
+                .build(id)
+        })
+        .await
+    }
+
+    async fn bind_discovering<E: std::fmt::Display>(
+        device_secret: [u8; 32],
+        reach: Reach,
+        relay: Option<&str>,
+        discover: impl FnOnce(PublicKey) -> Result<iroh_mdns_address_lookup::MdnsAddressLookup, E>,
     ) -> Result<Self, MeshError> {
         let secret = SecretKey::from_bytes(&device_secret);
         let chosen = relay.map(RelayUrl::from_str).transpose().map_err(|error| {
@@ -580,11 +606,15 @@ impl Mesh {
         let known = iroh::address_lookup::memory::MemoryLookup::new();
         tracing::info!(device = %endpoint.id().fmt_short(), ?reach, "group network ready");
         let cipher = Arc::new(cipher::MeshCipher::new(&device_secret));
-        let nearby = iroh_mdns_address_lookup::MdnsAddressLookup::builder()
-            .service_name(NEARBY_SERVICE)
-            .build(endpoint.id())
-            .map_err(|error| tracing::info!(%error, "same-room codes unavailable on this network"))
-            .ok();
+        // Multicast setup is best effort. A relay-only endpoint must never
+        // advertise locally. Send failures after setup look like a silent LAN.
+        let nearby = if reach == Reach::RelayOnly {
+            None
+        } else {
+            discover(endpoint.id())
+                .inspect_err(|error| tracing::info!(%error, "nearby discovery unavailable"))
+                .ok()
+        };
         if let Ok(lookup) = endpoint.address_lookup() {
             if let Some(nearby) = &nearby {
                 lookup.add(nearby.clone());
@@ -907,6 +937,7 @@ async fn listen_nearby(
                 table.insert(
                     device,
                     Heard {
+                        seen: std::time::Instant::now(),
                         address: PeerAddress {
                             device,
                             relay: addr.relay_urls().next().map(ToString::to_string),
@@ -923,6 +954,13 @@ async fn listen_nearby(
             _ => {}
         }
     }
+    // A terminated discovery stream cannot expire previously heard peers.
+    // Stale addresses must not turn a network failure into a bad-code error.
+    heard
+        .lock()
+        .expect("nearby table lock is never poisoned")
+        .clear();
+    tracing::info!("nearby discovery ended; invite links remain available");
 }
 
 /// What the task answering one connection's requests shares with the rest.
@@ -1303,6 +1341,10 @@ impl GroupTransport for Mesh {
         self.cipher.clone()
     }
 
+    fn supports_nearby_pairing(&self) -> bool {
+        self.nearby.is_some()
+    }
+
     fn set_pairing_open(&self, hint: Option<u8>) {
         let tag = hint.and_then(|hint| format!("{PAIRING_TAG}{hint:x}").parse().ok());
         self.endpoint.set_user_data_for_address_lookup(tag);
@@ -1316,12 +1358,13 @@ impl GroupTransport for Mesh {
         let wanted = format!("{PAIRING_TAG}{hint:x}");
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(listen_ms);
         loop {
+            let now = std::time::Instant::now();
             let found: Vec<PeerAddress> = self
                 .heard
                 .lock()
                 .expect("nearby table lock is never poisoned")
                 .values()
-                .filter(|heard| heard.tag.as_deref() == Some(wanted.as_str()))
+                .filter(|heard| heard.matches(&wanted, now))
                 .map(|heard| heard.address.clone())
                 .collect();
             if !found.is_empty() || std::time::Instant::now() >= deadline {

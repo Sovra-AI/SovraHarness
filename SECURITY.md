@@ -186,6 +186,9 @@ and plugin-deadline checks:
 - A keychain value that is too long for one entry is saved in parts tied to one
   write. A crash between those parts leaves no usable secret; it is not a
   single atomic store transaction.
+- Group discovery is optional. Relay-only mode does not start group mDNS.
+  If nearby discovery fails, exchange a private invite link through a trusted
+  channel. Sovra never sends the six-digit code to a public directory.
 - Instructions to a model are not permission. A document, a saved fact, or a
   tool result can ask for the wrong action. Some trusted recipients and
   confirmed schedules send without a fresh confirmation, and a message that
@@ -233,12 +236,15 @@ notes, invitation codes or keys. Opening help does not consult messaging
 accounts or submit a prompt.
 
 The `connector_status` query reads setup state and progress steps for one
-allowlisted built-in connector. The `install_connector` query only starts setup
-for an allowlisted built-in connector or official plugin already installable
-from Sovra's UI (`chrome`, `google`, `microsoft`, `github`, `supabase`,
-`raspberry-pi`). It rejects unknown IDs and invalid skill slugs, never accepts
-arbitrary URLs, commands, or credentials, and is never automatically replayed
-after a lost reply.
+allowlisted built-in connector required by an enabled skill. The
+`install_connector` query only starts setup for an allowlisted built-in
+connector or official plugin already installable from Sovra's UI (`chrome`,
+`google`, `microsoft`, `github`, `supabase`, `raspberry-pi`). Both queries
+require the named skill to be enabled and matched to that connector;
+`install_connector` rejects unknown IDs, mismatched skills, and invalid skill
+slugs, stays idempotent while setup is already running, never accepts arbitrary
+URLs, commands, or credentials, and is never automatically replayed after a
+lost reply.
 
 For official plugin setup, the saved GitHub pin must match the allowlisted
 repository, installed ID and source address. Sovra checks this again when

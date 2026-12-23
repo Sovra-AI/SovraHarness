@@ -2245,3 +2245,76 @@ async fn paired_phone_meetings_respect_revisions_and_link_to_the_desktop_board()
     assert_eq!(value["meeting"]["actions"][0]["column"], "to_do");
     stop(&client, &fixture).await;
 }
+
+#[tokio::test]
+async fn connector_queries_require_matching_enabled_skill_and_stay_idempotent() {
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    let hub = connectors::ConnectorHub::new().with_installer(move |id| {
+        seen.lock().unwrap().push(id);
+        Ok(())
+    });
+    let mut records = RemoteData::none();
+    records.connectors = Some(hub);
+
+    // Mismatched connector/skill pairs are rejected before touching any connector.
+    let mismatch = records
+        .clone()
+        .answer(DataQuery::InstallConnector {
+            connector: "chrome".into(),
+            skill: "groups".into(),
+        })
+        .await;
+    assert!(matches!(
+        mismatch,
+        RemoteResponse::Error {
+            code: ErrorCode::InvalidRequest,
+            ..
+        }
+    ));
+    let unknown_skill = records
+        .clone()
+        .answer(DataQuery::ConnectorStatus {
+            connector: "chrome".into(),
+            skill: "not-a-skill".into(),
+        })
+        .await;
+    assert!(matches!(
+        unknown_skill,
+        RemoteResponse::Error {
+            code: ErrorCode::InvalidRequest,
+            ..
+        }
+    ));
+    assert!(calls.lock().unwrap().is_empty());
+
+    // Valid skill+connector pair starts installation once and stays idempotent while in flight.
+    let RemoteResponse::Result { value } = records
+        .clone()
+        .answer(DataQuery::InstallConnector {
+            connector: "chrome".into(),
+            skill: "browse-the-web".into(),
+        })
+        .await
+    else {
+        panic!("expected install result");
+    };
+    assert_eq!(value["connector"]["id"], "chrome");
+    assert_eq!(value["connector"]["skill"], "browse-the-web");
+    assert_eq!(value["connector"]["phase"], "installing");
+
+    let RemoteResponse::Result { value: repeat } = records
+        .answer(DataQuery::InstallConnector {
+            connector: "chrome".into(),
+            skill: "browse-the-web".into(),
+        })
+        .await
+    else {
+        panic!("expected repeat result");
+    };
+    assert_eq!(repeat["connector"]["phase"], "installing");
+    assert_eq!(
+        calls.lock().unwrap().as_slice(),
+        &[sovra_core::skills::ConnectorId::Chrome]
+    );
+}

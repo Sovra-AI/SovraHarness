@@ -767,3 +767,98 @@ fn phone_refresh_cannot_pull_desktop_back_to_a_failed_chat(cx: &mut TestAppConte
     phone_click(cx, "Chat").unwrap();
     cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
 }
+
+#[gpui_kit::test]
+fn phone_bare_skill_commands_open_desktop_pages_while_local_bare_commands_show_help(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::NavTab;
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    deliver(cx, &events, RemoteEvent::State(active()));
+
+    // A paired phone sends `/groups ` + Enter when the person taps "Open Groups"
+    // from the phone's own Skill Help panel. Desktop must open Groups directly
+    // instead of reopening desktop skill help.
+    let send_from_phone = |cx: &mut TestAppContext, command: &str| {
+        let view = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+        let composer = view["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|el| el["label"] == "Message Sovra")
+            .expect("chat composer")["target"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let rev = view["revision"].as_str().unwrap().to_owned();
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::Click { target: composer },
+        )
+        .unwrap();
+        let after_click = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+        request(
+            cx,
+            &events,
+            &commands,
+            after_click["revision"].as_str(),
+            UiRequest::Type {
+                text: command.into(),
+            },
+        )
+        .unwrap();
+        let after_type = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+        request(
+            cx,
+            &events,
+            &commands,
+            after_type["revision"].as_str(),
+            UiRequest::Key {
+                key: "enter".into(),
+            },
+        )
+        .unwrap();
+    };
+
+    send_from_phone(cx, "/groups ");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Groups);
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    // Bare `/models` (even without trailing space) sent from the phone opens Models.
+    send_from_phone(cx, "/models");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Models);
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    // Local desktop typing `/groups` + Enter still shows local skill help in Chat.
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click("chat-composer-input", cx);
+        window.input("/groups", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+        assert!(window.find("chat-skill-help").visible());
+    })
+    .unwrap();
+}

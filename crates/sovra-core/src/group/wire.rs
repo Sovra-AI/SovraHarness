@@ -490,6 +490,10 @@ pub trait GroupTransport: Send + Sync {
     fn verifier(&self) -> Arc<dyn SignatureVerifier + Send + Sync>;
     /// Lane encryption with this computer's device key (see `group::lane_keys`).
     fn cipher(&self) -> Arc<dyn super::lane_keys::GroupCipher>;
+    /// Whether discovery could start. A network can still drop announcements.
+    fn supports_nearby_pairing(&self) -> bool {
+        true
+    }
     /// Same room: tell computers on this network a code with this `hint` is showing
     /// here (`None` stops). See `group::code_hint`.
     fn set_pairing_open(&self, hint: Option<u8>);

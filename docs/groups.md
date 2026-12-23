@@ -43,6 +43,14 @@ request. Sovra keeps messaging chats separate from Groups. A
 Choose **Show steps** next to the task name for instructions. **More…** reveals
 **Shared helpers**, **Borrow an AI**, **Smaller circles** and **History**.
 
+If discovery cannot start, choose **Create invite link** instead of a code.
+If both computers are on the same Wi-Fi but the code cannot find the
+other computer, ask the admin for a private invitation link. Select
+**Invite link** in the same form and paste it. This uses the connection
+information in the link, so multicast discovery is unnecessary. The computers
+still need a working direct connection or a permitted relay. A blocked
+hotspot may prevent direct traffic as well as discovery.
+
 An admin can create an invitation link under **Invite someone**, after typing
 the person's name and choosing what they can do (**Member** unless changed; see
 [Who can do what](#who-can-do-what)). It is copied

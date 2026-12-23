@@ -843,6 +843,17 @@ impl Shell {
         self.skill_navigation(&event.keystroke.key, window, cx);
     }
 
+    /// Paired phones show bare `/<skill>` help on the phone itself and only send
+    /// a bare slash command across Remote Control when the person explicitly chose
+    /// to run that desktop action (e.g. "Open Groups" or "Use skill").
+    pub(crate) fn is_bare_remote_command(text: &str, cx: &gpui_kit::App) -> bool {
+        if !crate::remote_control_view::is_remote_input(cx) {
+            return false;
+        }
+        let lower = text.trim().to_ascii_lowercase();
+        lower.starts_with('/') && !lower.starts_with("/help ") && !lower.ends_with(" help")
+    }
+
     pub(crate) fn skill_navigation(
         &mut self,
         key: &str,
@@ -873,6 +884,11 @@ impl Shell {
             }
             "enter" if count > 0 => {
                 let value = self.composer_input.read(cx).value().to_string();
+                if Self::is_bare_remote_command(&value, cx) {
+                    self.skill_menu.dismissed = true;
+                    cx.propagate();
+                    return;
+                }
                 if let Some(skill) = self.skills.help_for(&value) {
                     let name = skill.name.clone();
                     self.clear_composer(window, cx);

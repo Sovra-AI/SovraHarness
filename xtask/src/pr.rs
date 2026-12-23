@@ -1,7 +1,7 @@
 //! `cargo xtask pr`: push a finished branch and open its pull request.
 //!
-//! The pull request stays open. All tests run locally through the harness
-//! built-in MCP server (`sovra --development-mcp`). This command does not merge the pull request.
+//! The pull request stays open.
+//! All tests run locally through the harness built-in MCP server (`sovra --development-mcp`).
 
 use std::path::Path;
 use std::process::Command;
@@ -56,8 +56,11 @@ fn body(subjects: &str) -> String {
         .map(|line| format!("- {line}"))
         .collect();
     format!(
-        "## What\n\n{}\n\n## Validation\n\nAll tests run locally through the harness built-in \
-         MCP server (Development mode, `sovra --development-mcp`). Opened with `cargo xtask pr` and left open.\n\n## Version\n\n\
+        "## What\n\n{}\n\n## Mobile integration\n\n\
+         List any dependent mobile PR and the desktop commit it needs, or write None.\n\n\
+         ## Validation\n\nRun `cargo xtask ci` and Development MCP checks \
+         (`sovra --development-mcp`) on the development machine before opening the PR. \
+         Merge owner-tested desktop PRs without repeating those checks. Opened with `cargo xtask pr` and left open.\n\n## Version\n\n\
          - MAJOR (2): Incompatible or breaking changes.\n\
          - MINOR (4): New, backward-compatible features.\n\
          - PATCH (1): Backward-compatible bug fixes.\n\n\
@@ -127,10 +130,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> anyhow::Result<()> {
         println!("Opened {url}");
         url
     };
-    println!(
-        "Left {url} open. All tests run locally through the harness built-in MCP server \
-         (`sovra --development-mcp`)."
-    );
+    println!("Left {url} open. Pre-PR testing belongs on the development machine.");
     Ok(())
 }
 
@@ -203,7 +203,10 @@ mod tests {
             text.contains("- ✨ feat(ui): one\n- 🐛 fix: two\n"),
             "{text}"
         );
-        assert!(text.contains("All tests run locally through the harness built-in MCP server"));
+        assert!(text.contains("dependent mobile PR"));
+        assert!(text.contains("before opening the PR"));
+        assert!(text.contains("cargo xtask ci"));
+        assert!(text.contains("owner-tested desktop PRs"));
         assert!(text.contains("sovra --development-mcp"));
         assert!(!text.contains("GitHub"));
         assert!(text.contains("MAJOR (2): Incompatible or breaking changes."));
