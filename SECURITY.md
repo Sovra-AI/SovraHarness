@@ -236,12 +236,15 @@ notes, invitation codes or keys. Opening help does not consult messaging
 accounts or submit a prompt.
 
 The `connector_status` query reads setup state and progress steps for one
-allowlisted built-in connector. The `install_connector` query only starts setup
-for an allowlisted built-in connector or official plugin already installable
-from Sovra's UI (`chrome`, `google`, `microsoft`, `github`, `supabase`,
-`raspberry-pi`). It rejects unknown IDs and invalid skill slugs, never accepts
-arbitrary URLs, commands, or credentials, and is never automatically replayed
-after a lost reply.
+allowlisted built-in connector required by an enabled skill. The
+`install_connector` query only starts setup for an allowlisted built-in
+connector or official plugin already installable from Sovra's UI (`chrome`,
+`google`, `microsoft`, `github`, `supabase`, `raspberry-pi`). Both queries
+require the named skill to be enabled and matched to that connector;
+`install_connector` rejects unknown IDs, mismatched skills, and invalid skill
+slugs, stays idempotent while setup is already running, never accepts arbitrary
+URLs, commands, or credentials, and is never automatically replayed after a
+lost reply.
 
 The phone installation action reads public metadata from the fixed official
 GitHub repositories without account credentials. The install QR code contains

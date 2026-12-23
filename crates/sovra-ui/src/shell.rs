@@ -2535,15 +2535,17 @@ impl Shell {
                 return;
             }
         }
-        // A bare `/<skill>` (no arguments) opens local help & capabilities in one
-        // Enter instead of accepting autocomplete and waiting for a second Enter.
-        if let Some(skill) = self.skills.help_for(&text) {
+        // Remote phones handle bare `/<skill>` help locally and only send a bare
+        // slash command when the person explicitly chose "Open …" or "Use skill".
+        if !Self::is_bare_remote_command(&text, cx)
+            && let Some(skill) = self.skills.help_for(&text)
+        {
             let name = skill.name.clone();
             self.clear_composer(window, cx);
             self.show_skill_help(name, cx);
             return;
         }
-        if self.accept_skill_suggestion(window, cx) {
+        if !Self::is_bare_remote_command(&text, cx) && self.accept_skill_suggestion(window, cx) {
             return;
         }
         match self.skills.resolve(&text) {

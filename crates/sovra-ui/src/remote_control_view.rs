@@ -608,7 +608,9 @@ pub(crate) fn execute(
     set_remote_input(true, cx);
     let output = native(request, prefix, viewport, window, cx);
     let declined = matches!(cx.global::<RemoteInput>(), RemoteInput::NavigationDeclined);
-    set_remote_input(false, cx);
+    // Reset after GPUI flushes effects emitted by this input (e.g. InputEvent::PressEnter)
+    // so handlers like submit_composer still observe remote-input attribution.
+    cx.defer(|cx| set_remote_input(false, cx));
     if declined {
         return Err(failure(
             ErrorCode::InvalidRequest,

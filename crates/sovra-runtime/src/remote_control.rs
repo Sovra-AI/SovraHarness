@@ -433,9 +433,21 @@ impl RemoteData {
                 let Some(id) = sovra_core::skills::ConnectorId::from_slug(&connector) else {
                     return failure(ErrorCode::InvalidRequest, "Unknown connector.");
                 };
+                let catalog = self.skills.read().await;
+                let Some(found) = catalog.find(&skill).filter(|entry| entry.enabled) else {
+                    return failure(ErrorCode::InvalidRequest, "That skill is not available.");
+                };
+                if found.required_connector() != Some(id) {
+                    return failure(
+                        ErrorCode::InvalidRequest,
+                        "That skill does not use this connector.",
+                    );
+                }
+                let canonical = found.name.clone();
+                drop(catalog);
                 let setup = self.connectors.as_ref().map_or_else(
-                    || sovra_core::skills::ConnectorSetup::default_for(id, &skill),
-                    |hub| hub.status(id, &skill),
+                    || sovra_core::skills::ConnectorSetup::default_for(id, &canonical),
+                    |hub| hub.status(id, &canonical),
                 );
                 Ok(serde_json::json!({ "connector": setup }))
             }
@@ -443,9 +455,21 @@ impl RemoteData {
                 let Some(id) = sovra_core::skills::ConnectorId::from_slug(&connector) else {
                     return failure(ErrorCode::InvalidRequest, "Unknown connector.");
                 };
+                let catalog = self.skills.read().await;
+                let Some(found) = catalog.find(&skill).filter(|entry| entry.enabled) else {
+                    return failure(ErrorCode::InvalidRequest, "That skill is not available.");
+                };
+                if found.required_connector() != Some(id) {
+                    return failure(
+                        ErrorCode::InvalidRequest,
+                        "That skill does not use this connector.",
+                    );
+                }
+                let canonical = found.name.clone();
+                drop(catalog);
                 match self.connectors.as_ref() {
                     Some(hub) => hub
-                        .start_install(id, &skill)
+                        .start_install(id, &canonical)
                         .map(|setup| serde_json::json!({ "connector": setup })),
                     None => {
                         Err("Connector installation is unavailable on this computer.".to_owned())

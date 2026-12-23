@@ -11,10 +11,24 @@ use sovra_core::{
     github::{GitHubEvent, GitHubState},
     google::{GoogleEvent, GoogleState},
     microsoft::{MicrosoftEvent, MicrosoftState},
-    plugins::{PluginEvent, PluginLibrary},
-    skills::{ConnectorId, ConnectorSetup},
+    plugins::{InstalledPlugin, PluginEvent, PluginLibrary},
+    skills::{ConnectorId, ConnectorPhase, ConnectorSetup},
     storage::StorageEvent,
+    voice::VoiceEvent,
 };
+
+fn matches_official_plugin(repo: &str, item: &InstalledPlugin) -> bool {
+    let official_id = sovra_core::plugins::OFFICIAL_PLUGINS
+        .iter()
+        .find(|plugin| plugin.repository == repo)
+        .map(sovra_core::plugins::OfficialPlugin::id);
+    official_id.as_deref() == Some(item.entry.id.as_str())
+        || item.entry.id == repo
+        || item.github.as_ref().is_some_and(|pin| {
+            format!("{}/{}", pin.repository.owner, pin.repository.name).eq_ignore_ascii_case(repo)
+        })
+        || item.catalog_url.contains(repo)
+}
 
 type InstallFn = Arc<dyn Fn(ConnectorId) -> Result<(), String> + Send + Sync>;
 
@@ -28,6 +42,7 @@ struct Snapshot {
     whatsapp_linked: bool,
     telegram_linked: bool,
     storage_places: usize,
+    voice_installed: bool,
     installing: BTreeSet<ConnectorId>,
     errors: BTreeMap<ConnectorId, String>,
 }
@@ -47,14 +62,10 @@ impl Snapshot {
             ConnectorId::GitHub => ConnectorSetup::from_github_state(skill, &self.github, error),
             ConnectorId::Supabase | ConnectorId::RaspberryPi => {
                 let plugin = id.official_plugin_id().and_then(|repo| {
-                    self.plugins.installed.iter().find(|item| {
-                        item.entry.id == repo
-                            || item.github.as_ref().is_some_and(|pin| {
-                                format!("{}/{}", pin.repository.owner, pin.repository.name)
-                                    .eq_ignore_ascii_case(repo)
-                            })
-                            || item.catalog_url.contains(repo)
-                    })
+                    self.plugins
+                        .installed
+                        .iter()
+                        .find(|item| matches_official_plugin(repo, item))
                 });
                 let installed = plugin.is_some();
                 let enabled = plugin.is_some_and(|item| item.enabled);
@@ -67,12 +78,13 @@ impl Snapshot {
             ),
             ConnectorId::Storage => ConnectorSetup::from_storage(skill, self.storage_places),
             ConnectorId::Voice => {
-                let voice_ready = self.plugins.installed.iter().any(|item| {
-                    item.enabled
-                        && (item.entry.id.contains("say")
-                            || item.entry.id.contains("voice")
-                            || item.entry.title.eq_ignore_ascii_case("voice"))
-                });
+                let voice_ready = self.voice_installed
+                    || self.plugins.installed.iter().any(|item| {
+                        item.enabled
+                            && (item.entry.id.contains("say")
+                                || item.entry.id.contains("voice")
+                                || item.entry.title.eq_ignore_ascii_case("voice"))
+                    });
                 ConnectorSetup::from_voice(skill, voice_ready)
             }
         }
@@ -174,14 +186,10 @@ impl ConnectorHub {
                 snap.plugins = library.clone();
                 for id in [ConnectorId::Supabase, ConnectorId::RaspberryPi] {
                     if let Some(repo) = id.official_plugin_id()
-                        && library.installed.iter().any(|item| {
-                            item.entry.id == repo
-                                || item.github.as_ref().is_some_and(|pin| {
-                                    format!("{}/{}", pin.repository.owner, pin.repository.name)
-                                        .eq_ignore_ascii_case(repo)
-                                })
-                                || item.catalog_url.contains(repo)
-                        })
+                        && library
+                            .installed
+                            .iter()
+                            .any(|item| matches_official_plugin(repo, item))
                     {
                         snap.installing.remove(&id);
                         snap.errors.remove(&id);
@@ -219,6 +227,9 @@ impl ConnectorHub {
             }
             Event::Storage(StorageEvent::Places(places)) => {
                 snap.storage_places = places.len();
+            }
+            Event::Voice(VoiceEvent::Changed(state)) => {
+                snap.voice_installed = state.installed;
             }
             _ => {}
         }
@@ -261,7 +272,7 @@ impl ConnectorHub {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let current = snap.setup(id, skill);
-            if current.ready {
+            if current.ready || current.phase == ConnectorPhase::Installing {
                 return Ok(current);
             }
         }
@@ -323,6 +334,13 @@ mod tests {
         assert_eq!(started.percent, Some(55));
         assert_eq!(called.lock().unwrap().as_slice(), &[ConnectorId::Chrome]);
 
+        // A second request while already installing returns progress without repeating setup.
+        let repeat = hub
+            .start_install(ConnectorId::Chrome, "browse-the-web")
+            .unwrap();
+        assert_eq!(repeat.phase, ConnectorPhase::Installing);
+        assert_eq!(called.lock().unwrap().as_slice(), &[ConnectorId::Chrome]);
+
         hub.observe_event(&Event::Chrome(ChromeStatus {
             gap: SetupGap::Ready,
             screen: String::new(),
@@ -338,5 +356,12 @@ mod tests {
                 .iter()
                 .all(|step| step.state == ConnectorStepState::Completed)
         );
+
+        let voice = sovra_core::voice::VoiceState {
+            installed: true,
+            ..Default::default()
+        };
+        hub.observe_event(&Event::Voice(VoiceEvent::Changed(voice)));
+        assert!(hub.status(ConnectorId::Voice, "dictate").ready);
     }
 }
