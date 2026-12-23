@@ -80,6 +80,25 @@ From [Models](models.md).
      optionally offered as a plugin's suggested connection. Hosted Foundry
      agents speak the Responses API, which Sovra does not support yet.
 
+## Workflows
+
+From the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md),
+a design dated 2026-12-23 with its [research](superpowers/plans/2026-12-23-agentic-workflows-research.md).
+None of it is built. Sovra has no workflow engine: a [schedule](schedules.md)
+runs one action, nothing resumes by itself after a restart, and a question to
+a person is lost when Sovra closes.
+
+- **Owner decisions.** Eight choices in the plan wait for the owner, among them the name on screen, what happens to Schedules, and how an always-on computer is delivered and managed.
+- **Move My AIs into Models.** The saved chat AI, thinking level and per-difficulty AIs become the top of Models, and the freed sidebar place becomes Workflows. The paired-phone entry and the guides move with it.
+- **Workflows that survive a restart.** A typed, versioned list of steps with a journal, started by hand or at a time, with questions that wait across restarts and reach the bell and paired phones.
+- **One gate for every effect.** Declared classes for tools (reads, repeat-safe, can be undone, final), per-step tools, labels for outside and private data, and **Put it back**. No step that lets a model cause an effect ships before this gate. The same gate then covers chat, where tools from connected services run today with no approval card.
+- **A record others can check.** Run, step, approval and refusal events in the signed history that Groups use, with export.
+- **Describe it, try it, document it.** Building from a description through checked operations, a try run that changes nothing, a document written from the workflow, a written procedure as the starting point, and proposed repairs a person reviews.
+- **An always-on computer.** Starting with the computer, a windowless mode managed from the desktop and paired phones, and one owning device per workflow.
+- **Home devices.** A local Home Assistant connection for device events and actions, with locks, doors, alarms and heating asking every time by default.
+- **Company controls.** A signed policy file, a second person to turn a workflow on, a signature mode with a re-entered password, retention, an offline switch, store encryption, a component list and signed offline updates.
+- **Checks before building.** Whether a committed journal entry in the embedded store survives a power cut, whether the binary starts with no display, whether the label rules stop written injection cases, and whether people who do not program can build with the step list.
+
 ## Screen readers
 
 - **Messages that appear on their own are read out only in Projects.** A screen reader says what the keyboard lands on. A warning or confirmation that appears elsewhere on a page is spoken only when it is marked as one to announce. Projects marks its messages (`design::announced`). The messages on the other pages are shown but not spoken, and each needs the same mark, chosen so that text that changes often does not chatter.
