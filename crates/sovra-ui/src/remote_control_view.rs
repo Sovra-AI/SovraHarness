@@ -7,7 +7,10 @@ use crate::{
     shell::Shell,
 };
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
-use gpui_kit::{App, Context, IntoElement, ParentElement as _, Styled as _, Window, div};
+use gpui_kit::{
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+};
 use sovra_core::{
     Command, NavTab,
     development::UiRequest,
@@ -99,6 +102,9 @@ impl Shell {
 impl ModelsView {
     fn send_remote(&mut self, command: RemoteCommand, cx: &mut Context<Self>) {
         if is_remote_input(cx) {
+            self.remote_control.error =
+                Some("Change this setting directly on your computer.".into());
+            cx.notify();
             return;
         }
         let command = match command {
@@ -189,16 +195,27 @@ impl ModelsView {
             ))
             .child(actions);
         if let Some(error) = &self.remote_control.name_error {
-            card = card.child(caption(error.clone(), cx).text_color(cx.theme().danger));
+            card = card.child(
+                caption(error.clone(), cx)
+                    .id("remote-name-error")
+                    .test_support()
+                    .role(gpui_kit::Role::Alert)
+                    .aria_label(error.clone())
+                    .text_color(cx.theme().danger),
+            );
         } else if let Some(name) = &self.remote_control.computer_name {
-            card = card.child(caption(
-                if name.is_empty() {
-                    "Using the default name".to_owned()
-                } else {
-                    format!("Saved name · {name}")
-                },
-                cx,
-            ));
+            let label = if name.is_empty() {
+                "Using the default name".to_owned()
+            } else {
+                format!("Saved name · {name}")
+            };
+            card = card.child(
+                caption(label.clone(), cx)
+                    .id("remote-saved-name")
+                    .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(label),
+            );
         }
         card
     }
@@ -249,16 +266,33 @@ impl ModelsView {
                 ),
             );
         }
+        let status_label = if enabled {
+            "Phone control is on"
+        } else {
+            "Phone control is off"
+        };
         let mut card = settings_section("remote-control-section", "Use Sovra from your phone",
             "Continue chats while this computer is awake and Sovra is open. Disconnect removes the pairing. To reconnect, scan a new code.", cx)
-            .child(caption(if enabled { "Phone control is on" } else { "Phone control is off" }, cx));
+            .child(
+                caption(status_label, cx)
+                    .id("remote-control-status")
+                    .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(status_label),
+            );
         if let Some(ticket) = &self.remote_control.invitation {
             let label = if ticket.computer_name.is_empty() {
                 "This code uses the default computer name.".to_owned()
             } else {
                 format!("Name in this code · {}", ticket.computer_name)
             };
-            card = card.child(caption(label, cx));
+            card = card.child(
+                caption(label.clone(), cx)
+                    .id("remote-control-code-name")
+                    .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(label),
+            );
         }
         card = card.child(actions);
         for phone in &self.remote_control.phones {
@@ -272,6 +306,17 @@ impl ModelsView {
                     .gap(t.space.small)
                     .child(
                         div()
+                            .id(gpui_kit::SharedString::from(format!(
+                                "remote-control-phone-{}",
+                                id.to_hex()
+                            )))
+                            .test_support()
+                            .role(gpui_kit::Role::Note)
+                            .aria_label(format!(
+                                "{} · {}",
+                                phone.name,
+                                if connected { "Connected" } else { "Paired" }
+                            ))
                             .flex_1()
                             .min_w_0()
                             .truncate()
@@ -315,6 +360,9 @@ impl ModelsView {
                 design::button("remote-control-copy", "Copy pairing link", cx).on_click(
                     cx.listener(|view, _, _, cx| {
                         if is_remote_input(cx) {
+                            view.remote_control.error =
+                                Some("Copy the pairing link directly on your computer.".into());
+                            cx.notify();
                             return;
                         }
                         if let Some(ticket) = &view.remote_control.invitation
@@ -328,12 +376,14 @@ impl ModelsView {
         } else if enabled && self.remote_control.phones.is_empty() {
             card = card.child(caption("Create a new code to pair your phone.", cx));
         }
-        card.children(
-            self.remote_control
-                .error
-                .as_ref()
-                .map(|error| caption(error.clone(), cx).text_color(cx.theme().danger)),
-        )
+        card.children(self.remote_control.error.as_ref().map(|error| {
+            caption(error.clone(), cx)
+                .id("remote-control-error")
+                .test_support()
+                .role(gpui_kit::Role::Alert)
+                .aria_label(error.clone())
+                .text_color(cx.theme().danger)
+        }))
     }
 }
 
@@ -438,6 +488,26 @@ pub(crate) fn execute(
         UiRequest::Inspect {} => {
             slim(&mut snapshot);
             if let Some(shell) = shell {
+                let (active_tab, active_tab_title, nav_tabs, active_workspace_plugin) = {
+                    let shell_ref = shell.read(cx);
+                    let state = &shell_ref.state;
+                    (
+                        state.active_tab.label(),
+                        state.active_tab.label_in(&state.language),
+                        shell_ref.nav_tabs_snapshot(cx),
+                        shell_ref
+                            .plugins
+                            .workspace
+                            .as_ref()
+                            .map(|(plugin_id, _)| plugin_id.clone()),
+                    )
+                };
+                snapshot["active_tab"] = active_tab.into();
+                snapshot["active_tab_title"] = active_tab_title.into();
+                snapshot["nav_tabs"] = nav_tabs;
+                if let Some(plugin_id) = active_workspace_plugin {
+                    snapshot["active_workspace_plugin"] = plugin_id.into();
+                }
                 let state = &shell.read(cx).state;
                 let chat = state.session_id.clone();
                 let code = state.code.active_session().map(|s| s.id.clone());

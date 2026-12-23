@@ -552,11 +552,10 @@ impl ProjectsView {
         let revision = project.board.revision;
         let project_id = project.id.clone();
         let title = card.title.clone();
+        let card_label = format!("Card {id} · {title} · {}", card.column.label());
         let mut item = v_flex()
             .id(("board-card", id))
             .test_support()
-            .role(Role::Group)
-            .aria_label(format!("Card {id} · {title} · {}", card.column.label()))
             .w_full()
             .min_w_0()
             .sovra_surface(Surface::Matte, cx)
@@ -566,6 +565,8 @@ impl ProjectsView {
                 div()
                     .id(("board-card-title", id))
                     .test_support()
+                    .role(Role::Note)
+                    .aria_label(card_label)
                     .w_full()
                     .min_w_0()
                     .whitespace_normal()
@@ -601,6 +602,10 @@ impl ProjectsView {
             .when(!card.details.is_empty(), |item| {
                 item.child(
                     div()
+                        .id(("board-card-details", id))
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(card.details.clone())
                         .w_full()
                         .min_w_0()
                         .whitespace_normal()

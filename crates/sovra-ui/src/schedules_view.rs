@@ -88,17 +88,17 @@ pub(crate) fn render_schedules_view(
     }
     // Which clock the times below are on, once the scheduler has said.
     if let Some(zone) = &state.local_zone {
+        let zone_text = format!("Times are in {}.", zone.label(state.now()));
         page = page.child(
             div()
                 .id("schedules-time-zone")
                 .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label(zone_text.clone())
                 .w_full()
                 .min_w_0()
                 .sovra_text(TextRole::Caption, cx)
-                .child(design::paragraph(format!(
-                    "Times are in {}.",
-                    zone.label(state.now())
-                ))),
+                .child(design::paragraph(zone_text)),
         );
     }
 
@@ -107,6 +107,8 @@ pub(crate) fn render_schedules_view(
             div()
                 .id("schedule-error")
                 .test_support()
+                .role(gpui_kit::Role::Alert)
+                .aria_label(error.to_owned())
                 .w_full()
                 .min_w_0()
                 .sovra_text(TextRole::Body, cx)
@@ -139,6 +141,8 @@ pub(crate) fn render_schedules_view(
     v_flex()
         .id("sovra-schedules-view")
         .test_support()
+        .role(gpui_kit::Role::ScrollView)
+        .aria_label("Schedules")
         .flex_1()
         .min_w_0()
         .h_full()
@@ -218,13 +222,13 @@ fn render_schedule_form(
         .child(Input::new(form.name).id("schedule-name-input").aria_label("Task name").disabled(form.status.saving()))
         .child(div().id("schedule-cadence-label").test_support().sovra_text(TextRole::Caption, cx).child("When should it run?"))
         .child(Input::new(form.cadence).id("schedule-cadence-input").aria_label("When should it run?").disabled(form.status.saving()))
-        .child(div().id("schedule-cadence-help").test_support().sovra_text(TextRole::Caption, cx)
+        .child(div().id("schedule-cadence-help").test_support().role(gpui_kit::Role::Note).aria_label("Try: every weekday at 9, Fridays at 4pm, every 4 hours, tomorrow at 9, or in 10 minutes. Leave blank for every day at 9:00.").sovra_text(TextRole::Caption, cx)
             .text_color(t.text_secondary).child("Try: every weekday at 9, Fridays at 4pm, every 4 hours, tomorrow at 9, or in 10 minutes. Leave blank for every day at 9:00."))
         .child(div().id("schedule-prompt-label").test_support().sovra_text(TextRole::Caption, cx).child("What should Sovra do?"))
         .child(Input::new(form.prompt).id("schedule-prompt-input").aria_label("What should Sovra do?").disabled(form.status.saving()))
-        .child(div().id("schedule-prompt-help").test_support().sovra_text(TextRole::Caption, cx).text_color(t.text_secondary)
+        .child(div().id("schedule-prompt-help").test_support().role(gpui_kit::Role::Note).aria_label("Write it in plain words. To use a skill, start with its name, like /web-search today's headlines.").sovra_text(TextRole::Caption, cx).text_color(t.text_secondary)
             .child("Write it in plain words. To use a skill, start with its name, like /web-search today's headlines."))
-        .child(div().sovra_text(TextRole::Caption, cx).text_color(t.text_secondary)
+        .child(div().id("schedule-awake-help").test_support().role(gpui_kit::Role::Note).aria_label("Keep Sovra open and your computer awake for the task to run.").sovra_text(TextRole::Caption, cx).text_color(t.text_secondary)
             .child("Keep Sovra open and your computer awake for the task to run."))
         .child(h_flex().w_full().flex_wrap().justify_end().child(
             design::primary_button("schedule-save-btn", if form.status.saving() { "Saving…" } else { "Save schedule" }, cx)
@@ -266,11 +270,19 @@ fn render_schedules_placeholder(
         .sovra_surface(Surface::Matte, cx)
         .child(
             div()
+                .id("schedules-empty-title")
+                .test_support()
+                .role(gpui_kit::Role::Heading)
+                .aria_label("No repeating tasks yet")
                 .sovra_text(TextRole::SectionTitle, cx)
                 .child("No repeating tasks yet"),
         )
         .child(
             div()
+                .id("schedules-empty-body")
+                .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label("Tell Sovra what to do and when, in ordinary words — like in 1 minute, just once, or every weekday at 9. It will run in the background, and you can pause it whenever you like.")
                 .sovra_text(TextRole::Body, cx)
                 .text_color(t.text_secondary)
                 .child(
@@ -304,24 +316,63 @@ fn render_stats(
             .w_full()
             .flex_wrap()
             .gap(t.space.medium)
-            .child(render_stat_chip("On now", &on_now, cx))
-            .child(render_stat_chip("Ran today", &ran, cx))
-            .child(render_stat_chip("Last 30 days", &rate, cx))
+            .child(render_stat_chip(
+                "schedule-stat-active",
+                "On now",
+                &on_now,
+                cx,
+            ))
+            .child(render_stat_chip(
+                "schedule-stat-today",
+                "Ran today",
+                &ran,
+                cx,
+            ))
+            .child(render_stat_chip(
+                "schedule-stat-rate",
+                "Last 30 days",
+                &rate,
+                cx,
+            ))
             .into_any_element();
     }
     h_flex()
         .w_full()
         .flex_wrap()
         .gap(t.space.small)
-        .child(render_stat_card("On now", &on_now, cx))
-        .child(render_stat_card("Ran today", &ran, cx))
-        .child(render_stat_card("Finished in the last 30 days", &rate, cx))
+        .child(render_stat_card(
+            "schedule-stat-active",
+            "On now",
+            &on_now,
+            cx,
+        ))
+        .child(render_stat_card(
+            "schedule-stat-today",
+            "Ran today",
+            &ran,
+            cx,
+        ))
+        .child(render_stat_card(
+            "schedule-stat-rate",
+            "Finished in the last 30 days",
+            &rate,
+            cx,
+        ))
         .into_any_element()
 }
 
-fn render_stat_chip(label: &str, value: &str, cx: &Context<Shell>) -> impl IntoElement + use<> {
+fn render_stat_chip(
+    id: &'static str,
+    label: &str,
+    value: &str,
+    cx: &Context<Shell>,
+) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     h_flex()
+        .id(id)
+        .test_support()
+        .role(gpui_kit::Role::Note)
+        .aria_label(format!("{label}: {value}"))
         .gap(t.space.compact)
         .items_baseline()
         .child(
@@ -337,9 +388,18 @@ fn render_stat_chip(label: &str, value: &str, cx: &Context<Shell>) -> impl IntoE
         )
 }
 
-fn render_stat_card(label: &str, value: &str, cx: &Context<Shell>) -> impl IntoElement + use<> {
+fn render_stat_card(
+    id: &'static str,
+    label: &str,
+    value: &str,
+    cx: &Context<Shell>,
+) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     v_flex()
+        .id(id)
+        .test_support()
+        .role(gpui_kit::Role::Note)
+        .aria_label(format!("{label}: {value}"))
         .prefer_width(t.layout.card_min_width)
         .p(t.space.medium)
         .gap(t.space.compact)
@@ -456,7 +516,8 @@ fn render_timeline(
                                 let selected = option == range;
                                 let button =
                                     design::button(("schedule-range", idx), option.label(), cx)
-                                        .small();
+                                        .small()
+                                        .toggled(selected);
                                 let button = if selected { button.primary() } else { button };
                                 button.on_click(cx.listener(move |shell, _, _, cx| {
                                     shell.set_schedule_timeline_range(option, cx);
@@ -723,7 +784,6 @@ fn render_schedule_row(
     v_flex()
         .id(("schedule-row", idx))
         .test_support()
-        .aria_label(format!("{} · {timing}", item.name))
         .w_full()
         .min_w_0()
         .gap(t.space.compact)
@@ -739,7 +799,8 @@ fn render_schedule_row(
                     div()
                         .id(("schedule-name", idx))
                         .test_support()
-                        .aria_label(item.name.clone())
+                        .role(gpui_kit::Role::Note)
+                        .aria_label(format!("{} · {}", item.name, item.status.label()))
                         .min_w_0()
                         .flex_1()
                         .sovra_text(TextRole::SectionTitle, cx)
@@ -763,6 +824,7 @@ fn render_schedule_row(
             div()
                 .id(("schedule-when", idx))
                 .test_support()
+                .role(gpui_kit::Role::Note)
                 .aria_label(timing.clone())
                 .w_full()
                 .min_w_0()

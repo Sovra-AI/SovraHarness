@@ -11,8 +11,11 @@ use sovra_core::training::{HelpingPhase, TrainingCommand};
 
 impl TrainingView {
     pub(super) fn helping_card(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut card =
-            parts::card(self.compact(), cx).child(parts::title("Helping your group", cx));
+        let mut card = parts::card(self.compact(), cx).child(parts::heading(
+            "training-helping-title",
+            "Helping your group",
+            cx,
+        ));
         if let Some(help) = &self.state.helping {
             let phase = match help.phase {
                 HelpingPhase::Working => "Helping",

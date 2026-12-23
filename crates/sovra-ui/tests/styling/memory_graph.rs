@@ -114,7 +114,23 @@ fn link_labels(window: &Window) -> Vec<String> {
 }
 
 fn near_labels(window: &Window) -> Vec<String> {
-    labels(window, |index| ("memory-duplicate-near", index).into())
+    let mut index = 0_usize;
+    let mut found = Vec::new();
+    while window.try_find(("memory-duplicate-near", index)).is_some() {
+        let older = window
+            .find(("memory-duplicate-older", index))
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        let newer = window
+            .find(("memory-duplicate-newer", index))
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        found.push(format!("{older} {newer}"));
+        index += 1;
+    }
+    found
 }
 
 fn take_memory(commands: &async_channel::Receiver<Command>) -> Vec<MemoryCommand> {
@@ -352,7 +368,13 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
                     near.iter()
                         .any(|label| label.contains("Sam enjoys mint tea."))
                 );
-                assert!(near.iter().all(|label| label.contains("Nothing is joined")));
+                assert!(
+                    window
+                        .find("memory-duplicate-near-note")
+                        .label()
+                        .unwrap()
+                        .contains("Nothing is joined")
+                );
                 assert!(near.iter().all(|label| !label.contains("school gate")));
                 let before = link_labels(window)
                     .iter()

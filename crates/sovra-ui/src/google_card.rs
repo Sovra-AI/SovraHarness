@@ -180,6 +180,8 @@ fn render(
             div()
                 .id("google-notice")
                 .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(notice.clone())
                 .sovra_text(TextRole::Body, cx)
                 .text_color(cx.theme().foreground)
                 .child(notice)

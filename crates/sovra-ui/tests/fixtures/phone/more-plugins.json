@@ -1,0 +1,1772 @@
+{
+  "elements": [
+    {
+      "target": "d2abf3774f7244a9",
+      "visible": true,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1280.0,
+        "height": 34.0
+      }
+    },
+    {
+      "target": "31c0045311cfcfaa",
+      "label": "Phone control is on. Open phone controls",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1081.0,
+        "y": 0.0,
+        "width": 169.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "35bbf3fe1309404d",
+      "label": "Notifications",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1250.0,
+        "y": 0.0,
+        "width": 22.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "22797b7906a2449b",
+      "visible": true,
+      "bounds": {
+        "x": 80.0,
+        "y": 7.5,
+        "width": 1001.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "9a99a0da72b643be",
+      "visible": true,
+      "bounds": {
+        "x": 0.0,
+        "y": 34.0,
+        "width": 256.0,
+        "height": 840.0
+      }
+    },
+    {
+      "target": "700e7edee6710834",
+      "visible": true,
+      "bounds": {
+        "x": 0.0,
+        "y": 34.0,
+        "width": 1280.0,
+        "height": 840.0
+      }
+    },
+    {
+      "target": "ae85767f9d7c9ab7",
+      "label": "Plugins",
+      "role": "ScrollView",
+      "visible": true,
+      "bounds": {
+        "x": 256.0,
+        "y": 34.0,
+        "width": 1024.0,
+        "height": 840.0
+      }
+    },
+    {
+      "target": "d9ba13a38c2117d2",
+      "label": "Collapse sidebar",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 221.0,
+        "y": 42.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "8ddbcc88e6b09a17",
+      "label": "Plugins. A plugin adds ready-made skills or tools. You choose what to add, and plugins you add yourself stay off until you turn them on.",
+      "visible": true,
+      "bounds": {
+        "x": 272.0,
+        "y": 50.0,
+        "width": 992.0,
+        "height": 233.5
+      }
+    },
+    {
+      "target": "7cb539d7bb265ff4",
+      "visible": true,
+      "bounds": {
+        "x": 272.0,
+        "y": 50.0,
+        "width": 992.0,
+        "height": 3907.0
+      }
+    },
+    {
+      "target": "42dee53508a8b0f7",
+      "label": "Start a fresh conversation",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 78.0,
+        "width": 239.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "a5443634239d8008",
+      "label": "Chat",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 122.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "26b67759e133e69e",
+      "label": "Sidebar navigation",
+      "role": "ScrollView",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 122.0,
+        "width": 239.0,
+        "height": 430.0
+      }
+    },
+    {
+      "target": "49baa668d82fd341",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 127.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "bebb62055f4cf2d3",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 129.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "008e798a9ea6721d",
+      "label": "Projects",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 152.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "9f8b0faa4a53d318",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 157.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "8b1fc51f1896fe01",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 159.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "60981657428917e9",
+      "visible": true,
+      "bounds": {
+        "x": 297.0,
+        "y": 174.5,
+        "width": 768.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "098bc0826f4a8808",
+      "label": "Find a plugin on this page by name or words",
+      "role": "TextInput",
+      "visible": true,
+      "bounds": {
+        "x": 328.0,
+        "y": 180.5,
+        "width": 726.0,
+        "height": 20.0
+      }
+    },
+    {
+      "target": "984577e514b74226",
+      "label": "Code",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 182.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "cec123915f8344ae",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 187.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "31e0872bb64bf34a",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 189.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "90e98a163d584167",
+      "label": "Skills",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 212.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "010c796e99c423a1",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 217.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "388b26b73bfb9e12",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 219.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "e1fb4996f4ca697a",
+      "label": "Safe by design: plugin code runs in a sealed box. It cannot see your files, accounts or other plugins, and nothing runs until you choose Allow and turn on.",
+      "visible": true,
+      "bounds": {
+        "x": 297.0,
+        "y": 222.5,
+        "width": 942.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "9ad44691a217849a",
+      "visible": true,
+      "bounds": {
+        "x": 319.0,
+        "y": 222.5,
+        "width": 660.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "238f13e99cdac42c",
+      "label": "How the sealed box works",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 987.0,
+        "y": 222.5,
+        "width": 252.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c8c966cffcea70b8",
+      "label": "Plugins",
+      "role": "Button",
+      "visible": true,
+      "checked": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 242.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "6dc8244b8a8866ef",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 247.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "02b2953e7d13c839",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 249.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "1023d34322b372cb",
+      "label": "Team",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 272.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "2c18b4be4414978e",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 277.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "08c297f39a7edd8a",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 279.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "d0d53b608bd16508",
+      "label": "Artifacts",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 302.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "3a061b0508262ed4",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 307.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "7a285196094ee232",
+      "label": "Made by Sovra, 13 plugins",
+      "role": "Button",
+      "visible": true,
+      "checked": true,
+      "bounds": {
+        "x": 272.0,
+        "y": 307.5,
+        "width": 192.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "f16d49af66dbe0b4",
+      "visible": true,
+      "bounds": {
+        "x": 272.0,
+        "y": 307.5,
+        "width": 992.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "efecefe3ee13d794",
+      "label": "Your plugins, 0 plugins",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 468.0,
+        "y": 307.5,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "8202c8769f142885",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 309.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "b3424ebb740a663b",
+      "label": "Schedules",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 332.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "d5b23ecebe7f27b0",
+      "label": "2",
+      "visible": true,
+      "bounds": {
+        "x": 223.0,
+        "y": 335.0,
+        "width": 16.0,
+        "height": 22.0
+      }
+    },
+    {
+      "target": "2e51192eefa46020",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 337.0,
+        "width": 177.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "751ab7d9b5954dd6",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 339.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "109b160692323714",
+      "label": "Groups",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 362.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "d53d474ae9e39b40",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 367.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "5146c5e563531734",
+      "visible": true,
+      "bounds": {
+        "x": 272.0,
+        "y": 367.5,
+        "width": 992.0,
+        "height": 3324.0
+      }
+    },
+    {
+      "target": "7f6b34104caae0ad",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 369.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "8bfd651b341a5c87",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 392.0,
+        "width": 239.0,
+        "height": 26.0
+      }
+    },
+    {
+      "target": "148c03c9def915bc",
+      "label": "Chrome. Install. Sovra opens websites in a Chrome window you can watch, and reads them for you.",
+      "visible": true,
+      "bounds": {
+        "x": 272.0,
+        "y": 404.5,
+        "width": 320.0,
+        "height": 218.0
+      }
+    },
+    {
+      "target": "b682ee9c63b3b7ea",
+      "label": "Models",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 420.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "62586ced0a9ea8d0",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 425.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "bc218ebbbd7219c2",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 427.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "2426ed0233cc828d",
+      "label": "Training",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 450.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "f45ddc4e4be45023",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 455.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "52ef2952d86056b3",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 457.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "01eafa4687ad357d",
+      "label": "Sovra opens websites in a Chrome window you can watch, and reads them for you.",
+      "visible": true,
+      "bounds": {
+        "x": 289.0,
+        "y": 469.5,
+        "width": 286.0,
+        "height": 63.0
+      }
+    },
+    {
+      "target": "a0c337218e6a060e",
+      "label": "My AIs",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 480.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "7aaad8f34ab473ad",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 485.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "392e37a44229fc90",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 487.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "20187da5ce12f22f",
+      "label": "Knowledge",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 510.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "3780a4ea1862be30",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 515.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "01ea39d21cc06939",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 517.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "2835269911d5d8dd",
+      "label": "Connections",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 540.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "af3c425a3dbae2fb",
+      "label": "Install",
+      "visible": true,
+      "bounds": {
+        "x": 289.0,
+        "y": 540.5,
+        "width": 286.0,
+        "height": 21.0
+      }
+    },
+    {
+      "target": "e4b12e0508715d9b",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 545.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "2d6c7e2d0dae207b",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 547.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "2f64222e80d09f02",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 569.0,
+        "width": 239.0,
+        "height": 200.0
+      }
+    },
+    {
+      "target": "bfa4fb727c60f9a5",
+      "label": "Install the Sovra Chrome plugin",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 289.0,
+        "y": 569.5,
+        "width": 286.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "3df05a2b7320f388",
+      "visible": true,
+      "bounds": {
+        "x": 33.0,
+        "y": 572.0,
+        "width": 205.0,
+        "height": 24.0
+      }
+    },
+    {
+      "target": "d099b0fdd8f0f796",
+      "label": "Search chats",
+      "role": "TextInput",
+      "visible": true,
+      "bounds": {
+        "x": 41.0,
+        "y": 574.0,
+        "width": 189.0,
+        "height": 20.0
+      }
+    },
+    {
+      "target": "0f8a2373a584d7d1",
+      "label": "Filter conversations",
+      "role": "RadioGroup",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 603.0,
+        "width": 239.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "6fb212dabe78a600",
+      "label": "Chats",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 10.0,
+        "y": 605.0,
+        "width": 116.5,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "178a26d6faf8ac48",
+      "label": "Scheduled",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 128.5,
+        "y": 605.0,
+        "width": 116.5,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "51f9e465bca3ff87",
+      "label": "Voice. Not added. Speak instead of typing, and hear messages read aloud.",
+      "visible": true,
+      "bounds": {
+        "x": 272.0,
+        "y": 638.5,
+        "width": 320.0,
+        "height": 800.0
+      }
+    },
+    {
+      "target": "9a0779b8e9caef32",
+      "label": "Raspberry Pi. Not added. Build things for your Raspberry Pi or Pico, put them on the board in one step, and keep the board healthy.",
+      "visible": true,
+      "bounds": {
+        "x": 608.0,
+        "y": 638.5,
+        "width": 320.0,
+        "height": 800.0
+      }
+    },
+    {
+      "target": "ba1b19d9dd284057",
+      "label": "BeagleBone. Not added. Build things for your BeagleBone Black or another BeagleBoard, put them on the board in one step, and keep the board healthy.",
+      "visible": true,
+      "bounds": {
+        "x": 944.0,
+        "y": 638.5,
+        "width": 320.0,
+        "height": 800.0
+      }
+    },
+    {
+      "target": "8096a837fc9e971c",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 639.0,
+        "width": 239.0,
+        "height": 70.0
+      }
+    },
+    {
+      "target": "3818deb9febbdc03",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 639.0,
+        "width": 239.0,
+        "height": 130.0
+      }
+    },
+    {
+      "target": "68dfab5268625a23",
+      "label": "Speak instead of typing, and hear messages read aloud.",
+      "visible": true,
+      "bounds": {
+        "x": 289.0,
+        "y": 703.5,
+        "width": 286.0,
+        "height": 42.0
+      }
+    },
+    {
+      "target": "8416d056f30b6f55",
+      "label": "Build things for your Raspberry Pi or Pico, put them on the board in one step, and keep the board healthy.",
+      "visible": true,
+      "bounds": {
+        "x": 625.0,
+        "y": 703.5,
+        "width": 286.0,
+        "height": 84.0
+      }
+    },
+    {
+      "target": "dc5eff8029c273c1",
+      "label": "Build things for your BeagleBone Black or another BeagleBoard, put them on the board in one step, and keep the board healthy.",
+      "visible": true,
+      "bounds": {
+        "x": 961.0,
+        "y": 703.5,
+        "width": 286.0,
+        "height": 84.0
+      }
+    },
+    {
+      "target": "b5515e0ce7adaee4",
+      "visible": true,
+      "bounds": {
+        "x": 289.0,
+        "y": 753.5,
+        "width": 286.0,
+        "height": 192.0
+      }
+    },
+    {
+      "target": "b9d669cd23de3380",
+      "label": "Speak instead of typing and listen to messages. Downloads about 370 MB once; needs 1.5 GB free space. Works locally afterwards. Reading aloud uses an English voice.",
+      "visible": true,
+      "bounds": {
+        "x": 289.0,
+        "y": 757.5,
+        "width": 286.0,
+        "height": 90.0
+      }
+    },
+    {
+      "target": "24e2b82345ee55ff",
+      "label": "Take a guided tour",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 782.0,
+        "width": 239.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "b6ba1845f6b00513",
+      "label": "What it does. Finds your Pi on your home network and signs in without a password Writes programs for your board's pins, lights and sensors Copies your project onto the Pi or Pico and starts it for you Tests pins and parts, and checks temperature, power and free space Needs: A Raspberry Pi on your home network, or a Pico plugged in with a data cable. Sovra asks before it changes this computer or the board. Not this: Choose your board below. Sovra shows the first steps, asks for the Pi's password once, then opens a place to build your project and put it on the board.",
+      "visible": true,
+      "bounds": {
+        "x": 625.0,
+        "y": 795.5,
+        "width": 286.0,
+        "height": 286.0
+      }
+    },
+    {
+      "target": "ba40b22d40246a7e",
+      "label": "What it does. Finds your board over a cable or your home network and signs in without a password Writes programs for the board's pins, lights and sensors Copies your project onto the board and starts it for you Checks temperature, memory, free space and anything that has stopped Needs: A BeagleBone Black or another BeagleBoard, plugged in or on your home network. Sovra asks before it runs anything on the board. Not this: Choose your board below. Sovra shows the first steps, asks for the board's password once (a new board starts with temppwd), then opens a place to build and put your project on the board.",
+      "visible": true,
+      "bounds": {
+        "x": 961.0,
+        "y": 795.5,
+        "width": 286.0,
+        "height": 265.0
+      }
+    },
+    {
+      "target": "83ca9037adf68182",
+      "label": "Sign out",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 822.0,
+        "width": 239.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "eda6eb50c362a0f5",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 878.5,
+        "width": 60.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "c55368a9ecec299c",
+      "label": "Sovra",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1255.0,
+        "y": 878.5,
+        "width": 17.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "d59b07b0e5f96e9a",
+      "visible": false,
+      "bounds": {
+        "x": 1280.0,
+        "y": 16.5,
+        "width": 0.0,
+        "height": 0.0
+      }
+    },
+    {
+      "target": "40a09e5f2be07efd",
+      "label": "Settings",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 570.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0851231986c283f7",
+      "visible": false,
+      "bounds": {
+        "x": 38.0,
+        "y": 575.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "90b9c208d4c7f911",
+      "visible": false,
+      "bounds": {
+        "x": 16.0,
+        "y": 577.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "c6fc0c028053e0ca",
+      "label": "Download Voice",
+      "role": "Button",
+      "visible": false,
+      "disabled": true,
+      "bounds": {
+        "x": 289.0,
+        "y": 909.5,
+        "width": 152.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "597e840de1843ace",
+      "label": "Raspberry Pi: connect it, then start developing for it",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 1301.5,
+        "width": 157.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "673edc36515b3291",
+      "label": "BeagleBone Black: connect it, then start developing for it",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 1301.5,
+        "width": 191.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "ead4f9170096292d",
+      "label": "Raspberry Pi Pico: connect it, then start developing for it",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 1345.5,
+        "width": 201.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "5d03c02f515bb348",
+      "label": "Other BeagleBoard: connect it, then start developing for it",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 1345.5,
+        "width": 201.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0b3c5a26073a46ad",
+      "label": "Learn more about Raspberry Pi on its web page",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 1385.5,
+        "width": 141.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "ff659daa99b398e6",
+      "label": "Learn more about BeagleBone on its web page",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 1385.5,
+        "width": 141.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "5ea0453b9fb6a1b3",
+      "label": "Small boards. Not added. Program an ESP32, ESP8266, Arduino or similar small board plugged into this computer, and send your project to it in one step.",
+      "visible": false,
+      "bounds": {
+        "x": 272.0,
+        "y": 1454.5,
+        "width": 320.0,
+        "height": 808.0
+      }
+    },
+    {
+      "target": "22dc43e25252f541",
+      "label": "Computer pool. Not added. Join the computers you already have into one shared computer, and run a large job such as teaching an AI model on all of them at once.",
+      "visible": false,
+      "bounds": {
+        "x": 608.0,
+        "y": 1454.5,
+        "width": 320.0,
+        "height": 808.0
+      }
+    },
+    {
+      "target": "6881989db21bdf37",
+      "label": "Supabase. Not added. Run Supabase on your own computer so your app can sign people in, keep files, and do work in the background.",
+      "visible": false,
+      "bounds": {
+        "x": 944.0,
+        "y": 1454.5,
+        "width": 320.0,
+        "height": 808.0
+      }
+    },
+    {
+      "target": "83366f4951e67f3e",
+      "label": "Program an ESP32, ESP8266, Arduino or similar small board plugged into this computer, and send your project to it in one step.",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 1519.5,
+        "width": 286.0,
+        "height": 105.0
+      }
+    },
+    {
+      "target": "16ae2411258b2a70",
+      "label": "Join the computers you already have into one shared computer, and run a large job such as teaching an AI model on all of them at once.",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 1519.5,
+        "width": 286.0,
+        "height": 105.0
+      }
+    },
+    {
+      "target": "729c318787d49f1e",
+      "label": "Run Supabase on your own computer so your app can sign people in, keep files, and do work in the background.",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 1519.5,
+        "width": 286.0,
+        "height": 84.0
+      }
+    },
+    {
+      "target": "d934664d7120d9a6",
+      "label": "What it does. Installs Supabase on this computer and starts it, with everything stored here Sets up where your app keeps its information, with rules about who can see it Adds sign-in with email, Google, Apple or GitHub, and a profile for each person Stores photos and files, does work in the background, and answers questions about your information Checks it is healthy, keeps backups, and moves it to a computer you own Needs: Docker is the program on this computer that runs it. Starting downloads Supabase if needed; allow at least 6 GB free. No hosted account is needed. Not this: This is for the service behind an app you are building. Sovra's own memory and knowledge stay as they are and do not use Supabase.",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 1611.5,
+        "width": 286.0,
+        "height": 374.0
+      }
+    },
+    {
+      "target": "b8c2bd2e7dcaa5dc",
+      "label": "What it does. Finds the board and installs what you need to program it Adds the starter software an ESP board needs, when you want it Writes programs for your board's pins and sends them to the board Helps when a board will not show up, will not take a project, or keeps restarting Needs: A board plugged in by USB with a data cable. Sovra asks before it installs anything or writes to the board. Not this: Choose your board below, plug it in, and start building. For a Raspberry Pi Pico, use the Raspberry Pi plugin.",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 1632.5,
+        "width": 286.0,
+        "height": 265.0
+      }
+    },
+    {
+      "target": "8989044e6fbd850b",
+      "label": "What it does. Sets up a pool on this computer and shows you how to add your other computers Runs a job on whichever computers have room, including their graphics cards Shares files between the computers and brings the results back to you Shows what each computer in the pool is doing, and helps when something goes wrong Needs: Your other computers use Linux. This is not a normal Windows or Mac. They can be at home or on the internet. Sovra asks before it changes a computer. Not this: This is separate from the Training page. Training teaches Sovra's own small models with your group. The pool runs programs you choose on your computers.",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 1632.5,
+        "width": 286.0,
+        "height": 286.0
+      }
+    },
+    {
+      "target": "461ee7ee0a84c858",
+      "label": "ESP32 or ESP8266: connect it, then start developing for it",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2125.5,
+        "width": 191.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "bda139cc9642ff5e",
+      "label": "Start on this computer Supabase",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2165.5,
+        "width": 241.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "49e65d5f8502ccbc",
+      "label": "Arduino: connect it, then start developing for it",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2169.5,
+        "width": 117.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "45131496ed9c5ea3",
+      "label": "Learn more about Small boards on its web page",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2209.5,
+        "width": 141.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "f80802d1bde29293",
+      "label": "Install Computer pool",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2209.5,
+        "width": 115.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "60d0e9485c62e471",
+      "label": "Learn more about Computer pool on its web page",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 748.0,
+        "y": 2209.5,
+        "width": 141.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c84186b832cf2187",
+      "label": "Learn more about Supabase on its web page",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2209.5,
+        "width": 141.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "9b3759679dfe7228",
+      "label": "Claude. Not added. Let Claude, Anthropic's coding helper, do the coding in your projects, inside Sovra's Code page.",
+      "visible": false,
+      "bounds": {
+        "x": 272.0,
+        "y": 2278.5,
+        "width": 320.0,
+        "height": 679.0
+      }
+    },
+    {
+      "target": "a5d85ac7a2356001",
+      "label": "Codex. Not added. Let Codex, OpenAI's coding helper, do the coding in your projects, inside Sovra's Code page.",
+      "visible": false,
+      "bounds": {
+        "x": 608.0,
+        "y": 2278.5,
+        "width": 320.0,
+        "height": 679.0
+      }
+    },
+    {
+      "target": "8c326cf3a168a4dc",
+      "label": "Grok. Not added. Let Grok, xAI's coding helper, do the coding in your projects, inside Sovra's Code page.",
+      "visible": false,
+      "bounds": {
+        "x": 944.0,
+        "y": 2278.5,
+        "width": 320.0,
+        "height": 679.0
+      }
+    },
+    {
+      "target": "c0a9eb5e423c1a4e",
+      "label": "Let Claude, Anthropic's coding helper, do the coding in your projects, inside Sovra's Code page.",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2343.5,
+        "width": 286.0,
+        "height": 84.0
+      }
+    },
+    {
+      "target": "dbd583990cfb8a83",
+      "label": "Let Codex, OpenAI's coding helper, do the coding in your projects, inside Sovra's Code page.",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2343.5,
+        "width": 286.0,
+        "height": 84.0
+      }
+    },
+    {
+      "target": "0973690facca803a",
+      "label": "Let Grok, xAI's coding helper, do the coding in your projects, inside Sovra's Code page.",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2343.5,
+        "width": 286.0,
+        "height": 63.0
+      }
+    },
+    {
+      "target": "3d589190f720f202",
+      "label": "What it does. Adds Grok to the helpers you can choose in any Code project Shows every change it wants to make and asks first, the same way Sovra's own helper does Lets it look things up in what Sovra remembers about you and your work Keeps Undo working, so anything it changes can be put back Needs: A Grok plan from xAI. You sign in with xAI yourself. Sovra never sees or stores your password. Not this: This runs xAI's own coding program on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2414.5,
+        "width": 286.0,
+        "height": 286.0
+      }
+    },
+    {
+      "target": "052a203892cef5cd",
+      "label": "What it does. Adds Claude to the helpers you can choose in any Code project Shows every change it wants to make and asks first, the same way Sovra's own helper does Lets it look things up in what Sovra remembers about you and your work Keeps Undo working, so anything it changes can be put back Needs: A Claude plan from Anthropic. You sign in with Anthropic yourself. Sovra never sees or stores your password. Not this: This runs Anthropic's own coding program on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2435.5,
+        "width": 286.0,
+        "height": 307.0
+      }
+    },
+    {
+      "target": "05cff7a8c907e0e6",
+      "label": "What it does. Adds Codex to the helpers you can choose in any Code project Shows every change it wants to make and asks first, the same way Sovra's own helper does Lets it look things up in what Sovra remembers about you and your work Keeps Undo working, so anything it changes can be put back Needs: A ChatGPT plan from OpenAI. You sign in with OpenAI yourself. Sovra never sees or stores your password. Not this: This runs OpenAI's own coding program on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2435.5,
+        "width": 286.0,
+        "height": 286.0
+      }
+    },
+    {
+      "target": "394dca00874814f9",
+      "label": "Install Claude",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2904.5,
+        "width": 115.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d4cd29a4fc04f4ce",
+      "label": "Learn more about Claude on its web page",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 412.0,
+        "y": 2904.5,
+        "width": 141.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "9d3d56904050abe9",
+      "label": "Install Codex",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2904.5,
+        "width": 115.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "70fe6f0e069f1645",
+      "label": "Learn more about Codex on its web page",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 748.0,
+        "y": 2904.5,
+        "width": 141.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "4e593782c57a76f9",
+      "label": "Install Grok",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2904.5,
+        "width": 115.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "99f1e5aa58c83cf1",
+      "label": "Learn more about Grok on its web page",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 1084.0,
+        "y": 2904.5,
+        "width": 141.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "9054587285ae5e48",
+      "label": "OpenCode. Not added. Let OpenCode, an open coding helper that works with many AI services, do the coding in your projects, inside Sovra's Code page.",
+      "visible": false,
+      "bounds": {
+        "x": 272.0,
+        "y": 2973.5,
+        "width": 320.0,
+        "height": 718.0
+      }
+    },
+    {
+      "target": "19bbaf2ca57e799d",
+      "label": "Markets and practice trading. Not added. Explore daily currency charts, bring in stock history and practise with sample money.",
+      "visible": false,
+      "bounds": {
+        "x": 608.0,
+        "y": 2973.5,
+        "width": 320.0,
+        "height": 718.0
+      }
+    },
+    {
+      "target": "7d0317e752809370",
+      "label": "Let OpenCode, an open coding helper that works with many AI services, do the coding in your projects, inside Sovra's Code page.",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 3038.5,
+        "width": 286.0,
+        "height": 105.0
+      }
+    },
+    {
+      "target": "99ee7a70f246a5e3",
+      "label": "Explore daily currency charts, bring in stock history and practise with sample money.",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 3066.0,
+        "width": 286.0,
+        "height": 63.0
+      }
+    },
+    {
+      "target": "057d131abfdc885f",
+      "label": "What it does. Loads each day's currency rates on its own, with nothing to sign up for Brings in Yahoo stock history from a spreadsheet file you are allowed to use Keeps your watchlist, notes and practice orders on this computer and a linked phone Needs: You need the internet for currency rates. Leave this computer on to open the same page from a linked phone. Not this: The helpers that load currency rates and stock history come with it. Rates are once-a-day guides, not live prices. Practice orders stay here and never go to a real broker.",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 3137.0,
+        "width": 286.0,
+        "height": 219.0
+      }
+    },
+    {
+      "target": "5a4e58319feaeb43",
+      "label": "What it does. Adds OpenCode to the helpers you can choose in any Code project Shows every change it wants to make and asks first, the same way Sovra's own helper does Lets it look things up in what Sovra remembers about you and your work Keeps Undo working, so anything it changes can be put back Needs: An account with one of the AI services OpenCode can use. You connect that service yourself. Sovra never sees or stores your password. Not this: This runs OpenCode's own program on this computer. Sovra's built-in helper stays. Choose between them under More in each Code project.",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 3151.5,
+        "width": 286.0,
+        "height": 307.0
+      }
+    },
+    {
+      "target": "e9f205462594ae37",
+      "label": "Install OpenCode",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 3638.5,
+        "width": 115.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c5c8f184d4673f1a",
+      "label": "Learn more about OpenCode on its web page",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 412.0,
+        "y": 3638.5,
+        "width": 141.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "fa10c80d65d531b4",
+      "label": "Install Markets and practice trading",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 3638.5,
+        "width": 115.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "3cf7f37b8daa8639",
+      "label": "Learn more about Markets and practice trading on its web page",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 748.0,
+        "y": 3638.5,
+        "width": 141.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "88e308c924e79895",
+      "visible": false,
+      "bounds": {
+        "x": 272.0,
+        "y": 3715.5,
+        "width": 992.0,
+        "height": 241.5
+      }
+    },
+    {
+      "target": "65fde21837074a15",
+      "label": "Sample price chart, Not added. Look at a sample price chart. It stays on this computer.",
+      "visible": false,
+      "bounds": {
+        "x": 272.0,
+        "y": 3772.0,
+        "width": 320.0,
+        "height": 185.0
+      }
+    },
+    {
+      "target": "10fa38b7cc5f573e",
+      "label": "Project board, Not added. Look at a sample project board. It stays on this computer.",
+      "visible": false,
+      "bounds": {
+        "x": 608.0,
+        "y": 3772.0,
+        "width": 320.0,
+        "height": 185.0
+      }
+    },
+    {
+      "target": "424bc6a6124c54af",
+      "label": "Look at a sample project board. It stays on this computer.",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 3837.0,
+        "width": 286.0,
+        "height": 42.0
+      }
+    },
+    {
+      "target": "77bdc8bd7b8125de",
+      "label": "Look at a sample price chart. It stays on this computer.",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 3842.0,
+        "width": 286.0,
+        "height": 42.0
+      }
+    },
+    {
+      "target": "4ea30bf5d9b1bb05",
+      "label": "Try Sample price chart",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 3904.0,
+        "width": 83.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "43636dc9f6f8ae78",
+      "label": "Try Project board",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 3904.0,
+        "width": 83.0,
+        "height": 36.0
+      }
+    }
+  ],
+  "total": 150,
+  "truncated": false,
+  "input_values": "omitted for privacy",
+  "appearance": "dark",
+  "interface_scale_percent": 100,
+  "chat_session": "chat-00000000000000000000000000000000-0",
+  "active_tab": "Plugins",
+  "active_tab_title": "Plugins",
+  "nav_tabs": [
+    {
+      "id": "Chat",
+      "label": "Chat",
+      "active": false
+    },
+    {
+      "id": "Projects",
+      "label": "Projects",
+      "active": false
+    },
+    {
+      "id": "Code",
+      "label": "Code",
+      "active": false
+    },
+    {
+      "id": "Skills",
+      "label": "Skills",
+      "active": false
+    },
+    {
+      "id": "Plugins",
+      "label": "Plugins",
+      "active": true
+    },
+    {
+      "id": "Team",
+      "label": "Team",
+      "active": false
+    },
+    {
+      "id": "Artifacts",
+      "label": "Artifacts",
+      "active": false
+    },
+    {
+      "id": "Schedules",
+      "label": "Schedules",
+      "active": false,
+      "badge": "2"
+    },
+    {
+      "id": "Groups",
+      "label": "Groups",
+      "active": false
+    },
+    {
+      "id": "Models",
+      "label": "Models",
+      "active": false
+    },
+    {
+      "id": "Training",
+      "label": "Training",
+      "active": false
+    },
+    {
+      "id": "My AIs",
+      "label": "My AIs",
+      "active": false
+    },
+    {
+      "id": "Knowledge",
+      "label": "Knowledge",
+      "active": false
+    },
+    {
+      "id": "Connections",
+      "label": "Connections",
+      "active": false
+    },
+    {
+      "id": "Settings",
+      "label": "Settings",
+      "active": false
+    }
+  ],
+  "code_session": null,
+  "revision": "fe243b31e8b0b27f",
+  "view": "e4ca58637dbfe221"
+}

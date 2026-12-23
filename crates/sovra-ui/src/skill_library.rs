@@ -411,6 +411,11 @@ impl Shell {
     }
 
     fn import_skill(&mut self, cx: &mut Context<Self>) {
+        if crate::remote_control_view::is_remote_input(cx) {
+            self.skill_library.notice = "Import a skill folder directly on this computer.".into();
+            cx.notify();
+            return;
+        }
         let selected = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: false,
             directories: true,
@@ -445,6 +450,8 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
     v_flex()
         .id("sovra-skills-view")
         .test_support()
+        .role(gpui_kit::Role::ScrollView)
+        .aria_label("Skills")
         .flex_1()
         .min_w_0()
         .min_h_0()
@@ -618,6 +625,7 @@ fn render_categories(
                 .rounded(t.radius.pill)
                 .px(t.space.small)
                 .selected(selected)
+                .toggled(selected)
                 .accessibility_label(format!("{}, {count} skills", cat.label()));
             let chip = if selected {
                 chip.primary()
@@ -1162,12 +1170,18 @@ fn editor(view: &SkillLibrary, cx: &mut Context<Shell>) -> impl IntoElement + us
 
 fn discard_confirmation(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let prompt = "Leave without saving your changes?";
     v_flex()
         .id("skill-discard-confirm")
         .test_support()
         .gap(t.space.small)
         .child(
-            design::paragraph("Leave without saving your changes?").sovra_text(TextRole::Body, cx),
+            design::paragraph(prompt)
+                .id("skill-discard-prompt")
+                .test_support()
+                .role(gpui_kit::Role::Alert)
+                .aria_label(prompt)
+                .sovra_text(TextRole::Body, cx),
         )
         .child(
             h_flex()
@@ -1271,7 +1285,6 @@ fn card(
     let mut card = v_flex()
         .id(("skill-card", index))
         .test_support()
-        .aria_label(visible)
         .w_full()
         .min_w_0()
         .gap(t.space.small)
@@ -1280,6 +1293,10 @@ fn card(
         .hover(|style| style.border_color(t.material_border_strong))
         .child(
             h_flex()
+                .id(("skill-card-text", index))
+                .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label(visible)
                 .w_full()
                 .min_w_0()
                 .items_center()
@@ -1604,11 +1621,16 @@ fn card(
     card = card.child(actions);
 
     if view.deleting.as_ref() == Some(&name) {
+        let prompt = "Remove this skill from Sovra?";
         card = card
             .child(
                 div()
+                    .id(("skill-remove-prompt", index))
+                    .test_support()
+                    .role(gpui_kit::Role::Alert)
+                    .aria_label(prompt)
                     .sovra_text(TextRole::Body, cx)
-                    .child("Remove this skill from Sovra?"),
+                    .child(prompt),
             )
             .child(
                 h_flex()

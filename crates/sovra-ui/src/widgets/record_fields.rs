@@ -7,7 +7,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, ParentElement as _, Styled as _, WeakEntity, Window, div,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity, Window, div,
 };
 use sovra_core::Timestamp;
 use sovra_core::records::{KINDS, RecordPage};
@@ -42,6 +43,7 @@ pub(crate) fn record_pages(
         .child(
             design::button("record-page-decisions", "Decisions", cx)
                 .selected(current.is_none())
+                .toggled(current.is_none())
                 .on_click(go(None)),
         );
     for (index, spec) in KINDS.iter().enumerate() {
@@ -49,12 +51,14 @@ pub(crate) fn record_pages(
         row = row.child(
             design::button(("record-kind", index), spec.page, cx)
                 .selected(current == Some(page))
+                .toggled(current == Some(page))
                 .on_click(go(Some(page))),
         );
     }
     row.child(
         design::button("record-kind-settings", "Record settings", cx)
             .selected(current == Some(RecordPage::Settings))
+            .toggled(current == Some(RecordPage::Settings))
             .on_click(go(Some(RecordPage::Settings))),
     )
 }
@@ -95,21 +99,32 @@ pub(crate) fn textarea<V: 'static>(
 }
 
 /// A heading and the saved wording under it.
-pub(crate) fn reading(label: &str, value: &str, cx: &App) -> gpui_kit::Div {
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(design::tokens(cx).space.small)
-        .child(
-            div()
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child(label.to_owned()),
-        )
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .child(value.to_owned()),
-        )
+pub(crate) fn reading(
+    id: impl Into<gpui_kit::ElementId>,
+    label: &str,
+    value: &str,
+    cx: &App,
+) -> gpui_kit::Div {
+    v_flex().w_full().min_w_0().child(
+        v_flex()
+            .id(id)
+            .test_support()
+            .role(Role::Note)
+            .aria_label(format!("{label}: {value}"))
+            .w_full()
+            .min_w_0()
+            .gap(design::tokens(cx).space.small)
+            .child(
+                div()
+                    .sovra_text(TextRole::SectionTitle, cx)
+                    .child(label.to_owned()),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .child(value.to_owned()),
+            ),
+    )
 }

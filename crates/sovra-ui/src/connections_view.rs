@@ -142,6 +142,8 @@ impl ModelsView {
                 div()
                     .id("connections-notice")
                     .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(notice.clone())
                     .w_full()
                     .p(t.space.small)
                     .sovra_surface(Surface::Subtle, cx)
@@ -383,6 +385,8 @@ impl ModelsView {
                         caption(message.clone(), cx)
                             .id("telegram-error")
                             .test_support()
+                            .role(gpui_kit::Role::Alert)
+                            .aria_label(message.clone())
                             .text_color(cx.theme().danger),
                     );
                 }
@@ -736,16 +740,19 @@ impl ModelsView {
                                     ),
                             )
                             .children(ticket.pairing_code.clone().map(|code| {
+                                let text = format!("Type this code on your phone: {code}");
                                 div()
                                     .id("whatsapp-pairing-code-display")
                                     .test_support()
+                                    .role(gpui_kit::Role::Status)
+                                    .aria_label(text.clone())
                                     .px(t.space.small)
                                     .py(t.space.hair)
                                     .rounded(t.radius.input)
                                     .bg(t.nav_active_background)
                                     .sovra_text(TextRole::SectionTitle, cx)
                                     .text_color(cx.theme().link)
-                                    .child(format!("Type this code on your phone: {code}"))
+                                    .child(text)
                             })),
                     )
                     .child(
@@ -994,6 +1001,8 @@ impl ModelsView {
             .child(
                 v_flex()
                     .id("connections-scroll")
+                    .role(gpui_kit::Role::ScrollView)
+                    .aria_label("Connections")
                     .track_scroll(&self.connections_scroll)
                     .w_full()
                     .flex_1()

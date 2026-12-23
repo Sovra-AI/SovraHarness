@@ -379,7 +379,6 @@ fn source_row(
     h_flex()
         .id(("project-source", index))
         .test_support()
-        .aria_label(label.clone())
         .w_full()
         .min_w_0()
         .items_center()
@@ -399,6 +398,10 @@ fn source_row(
                 .into_any_element()
         } else {
             h_flex()
+                .id(("project-source-name", index))
+                .test_support()
+                .role(Role::Note)
+                .aria_label(label.clone())
                 .flex_1()
                 .min_w_0()
                 .gap(t.space.small)
@@ -890,6 +893,18 @@ impl ProjectsView {
         let Some(project) = self.open_id(cx) else {
             return;
         };
+        if crate::remote_control_view::is_remote_input(cx) {
+            self.say(
+                if folder {
+                    "Choose a folder on this computer, or write a note instead."
+                } else {
+                    "Choose files on this computer, or write a note instead."
+                }
+                .into(),
+                cx,
+            );
+            return;
+        }
         let selection = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: !folder,
             directories: folder,
@@ -1104,6 +1119,10 @@ impl ProjectsView {
                                 )
                                 .child(
                                     div()
+                                        .id(("project-card-details", index))
+                                        .test_support()
+                                        .role(Role::Note)
+                                        .aria_label(details.clone())
                                         .w_full()
                                         .truncate()
                                         .text_left()
@@ -1155,7 +1174,11 @@ impl ProjectsView {
                         .children(offered.into_iter().enumerate().map(
                             |(index, (group, offer))| {
                                 let offer = offer.clone();
+                                let offered_text =
+                                    format!("{}, from {} in {}", offer.name, offer.by, group);
                                 h_flex()
+                                    .id(("project-offered-row", index))
+                                    .test_support()
                                     .w_full()
                                     .min_w_0()
                                     .flex_wrap()
@@ -1165,13 +1188,14 @@ impl ProjectsView {
                                     .sovra_surface(Surface::Matte, cx)
                                     .child(
                                         div()
+                                            .id(("project-offered-text", index))
+                                            .test_support()
+                                            .role(Role::Note)
+                                            .aria_label(offered_text.clone())
                                             .flex_1()
                                             .min_w(t.layout.card_min_width)
                                             .sovra_text(TextRole::Body, cx)
-                                            .child(design::paragraph(format!(
-                                                "{}, from {} in {}",
-                                                offer.name, offer.by, group
-                                            ))),
+                                            .child(design::paragraph(offered_text)),
                                     )
                                     .child(
                                         design::button(
@@ -1801,30 +1825,34 @@ impl ProjectsView {
             .find(|(_, offer)| offer.joined.as_ref() == Some(&project.id) && offer.newer)
         {
             let offer = offer.clone();
-            page =
-                page.child(
-                    h_flex()
-                        .id("project-newer")
-                        .test_support()
-                        .w_full()
-                        .min_w_0()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(t.space.small)
-                        .p(t.space.medium)
-                        .sovra_surface(Surface::Subtle, cx)
-                        .child(div().flex_1().min_w(t.layout.card_min_width).child(
-                            design::paragraph(format!(
-                                "{} shared a newer version in {}.",
-                                offer.by, group
-                            )),
-                        ))
-                        .child(
-                            design::button("project-get-newer", "Get it", cx)
-                                .small()
-                                .on_click(cx.listener(move |view, _, _, cx| view.join(&offer, cx))),
-                        ),
-                );
+            let newer_text = format!("{} shared a newer version in {}.", offer.by, group);
+            page = page.child(
+                h_flex()
+                    .id("project-newer")
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small)
+                    .p(t.space.medium)
+                    .sovra_surface(Surface::Subtle, cx)
+                    .child(
+                        div()
+                            .id("project-newer-text")
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(newer_text.clone())
+                            .flex_1()
+                            .min_w(t.layout.card_min_width)
+                            .child(design::paragraph(newer_text)),
+                    )
+                    .child(
+                        design::button("project-get-newer", "Get it", cx)
+                            .small()
+                            .on_click(cx.listener(move |view, _, _, cx| view.join(&offer, cx))),
+                    ),
+            );
         }
         if !project.about.is_empty() && self.panel != Panel::About {
             page = page.child(caption(
@@ -2063,7 +2091,7 @@ impl Render for ProjectsView {
         v_flex()
             .id("projects-page")
             .test_support()
-            .role(Role::Group)
+            .role(Role::ScrollView)
             .aria_label(place)
             .track_focus(&self.page_focus)
             .tab_stop(false)

@@ -119,7 +119,8 @@ fn assert_example_inside(window: &mut Window, skill: &Skill, where_: &str) -> Bo
     let copy = skill.friendly_card_copy();
     let index = card_index(window, skill);
     let card = window.find(("skill-card", index));
-    let label = card.label().unwrap_or_default();
+    let card_text = window.find(("skill-card-text", index));
+    let label = card_text.label().unwrap_or_default();
     assert!(
         label.contains(copy.example_display.as_str()),
         "card name dropped the example at {where_}: {label}"
@@ -161,12 +162,14 @@ pub(super) fn card_index(window: &Window, skill: &Skill) -> usize {
     let copy = skill.friendly_card_copy();
     (0..160)
         .find(|&index| {
-            window.try_find(("skill-card", index)).is_some_and(|card| {
-                card.label().is_some_and(|label| {
-                    label.contains(copy.friendly_title.as_str())
-                        && label.contains(copy.example_display.as_str())
+            window
+                .try_find(("skill-card-text", index))
+                .is_some_and(|card| {
+                    card.label().is_some_and(|label| {
+                        label.contains(copy.friendly_title.as_str())
+                            && label.contains(copy.example_display.as_str())
+                    })
                 })
-            })
         })
         .unwrap_or_else(|| panic!("missing card {}", copy.friendly_title))
 }

@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    TestSupportExt as _,
+    ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
 };
 use sovra_core::plugins::{InstalledPlugin, PluginPackage};
 
@@ -118,7 +118,23 @@ pub(super) fn review(
         );
     v_flex().w_full().min_w_0().gap(t.space.small)
         .child(actions)
-        .children(has_draft.then(|| design::paragraph("You have an unsent chat draft. Copy the guide or finish your draft to use guided chat.").sovra_text(TextRole::Caption, cx)))
-        .child(design::paragraph(guide).id(("plugin-cleanup-guide", index)).test_support()
-            .max_w(t.layout.reading_width).whitespace_normal().sovra_text(TextRole::Body, cx))
+        .children(has_draft.then(|| {
+            let text = "You have an unsent chat draft. Copy the guide or finish your draft to use guided chat.";
+            design::paragraph(text)
+                .id(("plugin-cleanup-draft-warning", index))
+                .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label(text)
+                .sovra_text(TextRole::Caption, cx)
+        }))
+        .child(
+            design::paragraph(guide.clone())
+                .id(("plugin-cleanup-guide", index))
+                .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label(guide)
+                .max_w(t.layout.reading_width)
+                .whitespace_normal()
+                .sovra_text(TextRole::Body, cx),
+        )
 }

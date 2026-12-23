@@ -12,7 +12,7 @@ use gpui_kit::component::{
     switch::Switch, v_flex,
 };
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::training::{
@@ -228,14 +228,31 @@ impl TrainingView {
             .gap(t.space.small)
             .p(t.space.medium)
             .sovra_surface(Surface::Subtle, cx)
-            .child(parts::title(info.title, cx))
-            .child(parts::caption(
+            .child(parts::heading(
+                SharedString::from(format!("{row_id}-title")),
+                info.title,
+                cx,
+            ))
+            .child(parts::labelled_caption(
+                SharedString::from(format!("{row_id}-maker")),
                 format!("{} by {}", info.real_name, info.maker),
                 cx,
             ))
-            .child(parts::body(info.summary, cx))
-            .child(parts::caption(summary, cx))
-            .child(parts::caption(fit.plain_words(), cx));
+            .child(parts::labelled_body(
+                SharedString::from(format!("{row_id}-desc")),
+                info.summary,
+                cx,
+            ))
+            .child(parts::labelled_caption(
+                SharedString::from(format!("{row_id}-summary")),
+                summary,
+                cx,
+            ))
+            .child(parts::labelled_caption(
+                SharedString::from(format!("{row_id}-fit")),
+                fit.plain_words(),
+                cx,
+            ));
         if let Some(line) = Self::download_line(key, status) {
             row = row.child(parts::status(model_ids(key)[3], line, cx));
         }
@@ -346,7 +363,11 @@ impl TrainingView {
         let t = design::tokens(cx);
         let tune = &self.state.tune;
         let mut card = parts::card(self.compact(), cx)
-            .child(parts::title("Teach a real AI model", cx))
+            .child(parts::heading(
+                "tune-card-title",
+                "Teach a real AI model",
+                cx,
+            ))
             .child(parts::body(
                 "Start from a real chat AI model that others have made and published openly, and teach it from the text you chose above. Sovra downloads it once from Hugging Face, checks every file, and keeps it on this computer. It learns on this computer only, and your text never leaves it.",
                 cx,
@@ -438,7 +459,11 @@ impl TrainingView {
             .as_ref()
             .map_or("your text", |source| source_words(source.kind));
         let mut card = parts::card(self.compact(), cx)
-            .child(parts::title(format!("Teaching {}", run.name), cx))
+            .child(parts::heading(
+                "tune-run-title",
+                format!("Teaching {}", run.name),
+                cx,
+            ))
             .child(parts::caption(
                 format!(
                     "{} ({}), learning from {source}.",
@@ -624,18 +649,26 @@ impl TrainingView {
             .sovra_surface(Surface::Subtle, cx)
             .child(
                 div()
+                    .id(("tune-taught-name", index))
+                    .test_support()
+                    .aria_label(card.name.clone())
                     .min_w_0()
                     .whitespace_normal()
                     .sovra_text(TextRole::Body, cx)
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(card.name.clone()),
             )
-            .child(parts::caption(facts, cx))
+            .child(parts::labelled_caption(
+                ("tune-taught-facts", index),
+                facts,
+                cx,
+            ))
             .child(
                 h_flex().min_w_0().flex_wrap().gap(t.space.small).child(
                     design::button(("tune-talk-open", index), "Talk to it", cx)
                         .accessibility_label(format!("Talk to {}", card.name))
                         .selected(open)
+                        .toggled(open)
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.tune.talking = if view.tune.talking == Some(id) {
                                 None
@@ -660,7 +693,8 @@ impl TrainingView {
         if !self.state.tune.download(key).ready() {
             let downloading = self.state.tune.download(key).active();
             return panel
-                .child(parts::caption(
+                .child(parts::labelled_caption(
+                    "tune-talk-needs-download",
                     format!(
                         "To talk to it, the AI model it was taught on ({}, {}) needs to be on this computer.",
                         key.info().title,
@@ -768,7 +802,8 @@ impl TrainingView {
                 }
             }
             _ => {
-                transcript = transcript.child(parts::caption(
+                transcript = transcript.child(parts::labelled_caption(
+                    "tune-talk-empty",
                     "Ask it something about the text it learned from. Replies are written on this computer, so they take a few seconds.",
                     cx,
                 ));
@@ -832,8 +867,11 @@ impl TrainingView {
     }
 
     pub(super) fn taught_card(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut card =
-            parts::card(self.compact(), cx).child(parts::title("Your taught AI models", cx));
+        let mut card = parts::card(self.compact(), cx).child(parts::heading(
+            "tune-taught-title",
+            "Your taught AI models",
+            cx,
+        ));
         if self.state.tune.taught.is_empty() {
             card = card.child(parts::status(
                 "tune-taught-empty",

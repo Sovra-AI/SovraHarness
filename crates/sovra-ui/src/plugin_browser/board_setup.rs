@@ -48,11 +48,14 @@ impl Shell {
             self.plugins.board = Some(model.id);
             self.plugins.key_tried = None;
             self.plugins.board_exact = None;
-            let mut choices = vec![crate::widgets::select::Choice::new(NOT_SURE, "Not sure")];
+            let mut choices =
+                vec![crate::widgets::select::Choice::new(NOT_SURE, "Not sure").readable()];
             choices.extend(
                 sovra_core::code::exact_models(model.id)
                     .into_iter()
-                    .map(|board| crate::widgets::select::Choice::new(board.id, board.name)),
+                    .map(|board| {
+                        crate::widgets::select::Choice::new(board.id, board.name).readable()
+                    }),
             );
             self.plugins.board_model.update(cx, |select, cx| {
                 select.set_items(
@@ -232,6 +235,22 @@ pub(super) fn panel(
         // Optional: the exact model gives the helper that board's own pins (a 26-pin
         // original Pi, a Compute Module's carrier board, a Pico W's light).
         .children(exact_models.then(|| {
+            let current_model = shell
+                .plugins
+                .board_model
+                .read(cx)
+                .selected_value()
+                .and_then(|value| {
+                    if value == NOT_SURE {
+                        Some("Not sure")
+                    } else {
+                        sovra_core::code::exact_models(model.id)
+                            .into_iter()
+                            .find(|board| board.id == value.as_str())
+                            .map(|board| board.name)
+                    }
+                })
+                .unwrap_or("Not sure");
             v_flex()
                 .w_full()
                 .min_w_0()
@@ -245,7 +264,9 @@ pub(super) fn panel(
                     gpui_kit::component::select::Select::new(&shell.plugins.board_model)
                         .cursor_pointer()
                         .id("plugin-board-model")
-                        .accessibility_label(format!("Which {name} model it is (optional)")),
+                        .accessibility_label(format!(
+                            "Which {name} model it is (optional): {current_model}"
+                        )),
                 )
         }));
 
@@ -312,6 +333,10 @@ pub(super) fn panel(
                     .gap(t.space.compact)
                     .child(
                         div()
+                            .id("plugin-board-identity-warning")
+                            .test_support()
+                            .role(Role::Alert)
+                            .aria_label("Is this your board? If you are on your own network and it is the board you just switched on, it is. On a shared or public network, stop here.")
                             .w_full()
                             .min_w_0()
                             .whitespace_normal()
@@ -324,6 +349,8 @@ pub(super) fn panel(
                         div()
                             .id("plugin-board-fingerprint")
                             .test_support()
+                            .role(Role::Note)
+                            .aria_label(format!("The board's identity code: {fingerprint}"))
                             .w_full()
                             .min_w_0()
                             .whitespace_normal()
@@ -397,6 +424,7 @@ pub(super) fn panel(
                 .id("plugin-board-notice")
                 .test_support()
                 .role(Role::Alert)
+                .aria_label(notice.clone())
                 .sovra_text(TextRole::Caption, cx)
                 .child(notice),
         );

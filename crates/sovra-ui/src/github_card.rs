@@ -174,6 +174,8 @@ fn render(
             div()
                 .id("github-notice")
                 .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(notice.clone())
                 .min_w_0()
                 .sovra_text(TextRole::Body, cx)
                 .text_color(cx.theme().foreground)

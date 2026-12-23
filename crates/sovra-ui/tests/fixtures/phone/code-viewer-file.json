@@ -48,9 +48,9 @@
       "target": "22797b7906a2449b",
       "visible": true,
       "bounds": {
-        "x": 12.0,
+        "x": 80.0,
         "y": 7.5,
-        "width": 1069.0,
+        "width": 1001.0,
         "height": 18.0
       }
     },
@@ -276,6 +276,8 @@
     },
     {
       "target": "26b67759e133e69e",
+      "label": "Sidebar navigation",
+      "role": "ScrollView",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -466,7 +468,7 @@
       }
     },
     {
-      "target": "9444031174aa64f3",
+      "target": "6874a933b3427147",
       "label": "app.js",
       "role": "MultilineTextInput",
       "visible": true,
@@ -478,7 +480,7 @@
       }
     },
     {
-      "target": "5c44817e2973b123",
+      "target": "048b58df2920cd89",
       "visible": true,
       "bounds": {
         "x": 512.0,
@@ -1098,7 +1100,7 @@
       }
     },
     {
-      "target": "63892286603e55a8",
+      "target": "69c30783cafde6ad",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -1110,7 +1112,7 @@
       }
     },
     {
-      "target": "4441a72731c630d2",
+      "target": "910cfb6784e7b075",
       "visible": true,
       "bounds": {
         "x": 898.0,
@@ -1427,7 +1429,7 @@
       }
     },
     {
-      "target": "be23da8d3fef922a",
+      "target": "1d68e3ff588ab595",
       "role": "Button",
       "visible": false,
       "bounds": {
@@ -1588,7 +1590,86 @@
   "appearance": "dark",
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
+  "active_tab": "Code",
+  "active_tab_title": "Code",
+  "nav_tabs": [
+    {
+      "id": "Chat",
+      "label": "Chat",
+      "active": false
+    },
+    {
+      "id": "Projects",
+      "label": "Projects",
+      "active": false
+    },
+    {
+      "id": "Code",
+      "label": "Code",
+      "active": true
+    },
+    {
+      "id": "Skills",
+      "label": "Skills",
+      "active": false
+    },
+    {
+      "id": "Plugins",
+      "label": "Plugins",
+      "active": false
+    },
+    {
+      "id": "Team",
+      "label": "Team",
+      "active": false
+    },
+    {
+      "id": "Artifacts",
+      "label": "Artifacts",
+      "active": false
+    },
+    {
+      "id": "Schedules",
+      "label": "Schedules",
+      "active": false
+    },
+    {
+      "id": "Groups",
+      "label": "Groups",
+      "active": false
+    },
+    {
+      "id": "Models",
+      "label": "Models",
+      "active": false
+    },
+    {
+      "id": "Training",
+      "label": "Training",
+      "active": false
+    },
+    {
+      "id": "My AIs",
+      "label": "My AIs",
+      "active": false
+    },
+    {
+      "id": "Knowledge",
+      "label": "Knowledge",
+      "active": false
+    },
+    {
+      "id": "Connections",
+      "label": "Connections",
+      "active": false
+    },
+    {
+      "id": "Settings",
+      "label": "Settings",
+      "active": false
+    }
+  ],
   "code_session": "garden",
-  "revision": "922f5c4d2a8a6461",
-  "view": "9f7049c49f729636"
+  "revision": "bd7199e55fa71082",
+  "view": "0cf25bd4360cf5ab"
 }

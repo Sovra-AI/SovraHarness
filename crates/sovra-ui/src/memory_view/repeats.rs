@@ -121,6 +121,11 @@ fn near_block(
     }
     panel = panel.child(
         div()
+            .id("memory-duplicate-near-note")
+            .test_support()
+            .aria_label(
+                "These are close, but not the same words. Nothing is joined until you confirm.",
+            )
             .min_w_0()
             .whitespace_normal()
             .sovra_text(TextRole::Caption, cx)
@@ -129,15 +134,10 @@ fn near_block(
     for (index, pair) in report.near.iter().enumerate() {
         let newer = pair.newer.clone();
         let older = pair.older.clone();
-        let label = format!(
-            "These are close, but not the same words. Nothing is joined until you confirm. {} {}",
-            pair.older_words, pair.newer_words
-        );
         panel = panel.child(
             v_flex()
                 .id(("memory-duplicate-near", index))
                 .test_support()
-                .aria_label(label)
                 .w_full()
                 .min_w_0()
                 .gap(t.space.small)
@@ -145,6 +145,9 @@ fn near_block(
                 .sovra_surface(Surface::Matte, cx)
                 .child(
                     div()
+                        .id(("memory-duplicate-older", index))
+                        .test_support()
+                        .aria_label(pair.older_words.clone())
                         .min_w_0()
                         .whitespace_normal()
                         .sovra_text(TextRole::Body, cx)
@@ -152,6 +155,9 @@ fn near_block(
                 )
                 .child(
                     div()
+                        .id(("memory-duplicate-newer", index))
+                        .test_support()
+                        .aria_label(pair.newer_words.clone())
                         .min_w_0()
                         .whitespace_normal()
                         .sovra_text(TextRole::Body, cx)

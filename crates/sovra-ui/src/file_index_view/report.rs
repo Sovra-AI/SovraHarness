@@ -173,7 +173,15 @@ pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
             IndexStatus::Interrupted => "Scan interrupted — coverage is incomplete",
             IndexStatus::Failed => "Scan incomplete — check the reading problems below",
         };
-        panel = panel.child(div().sovra_text(TextRole::Body, cx).child(status));
+        panel = panel.child(
+            div()
+                .id("scan-report-status")
+                .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(status)
+                .sovra_text(TextRole::Body, cx)
+                .child(status),
+        );
         if page.has_newer {
             panel = panel.child(div().sovra_text(TextRole::Body,cx).child("More entries were recorded after this snapshot. Reload the report to include them."));
         }
@@ -183,7 +191,23 @@ pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 .find(|(k, _)| *k == kind)
                 .map_or(0, |(_, n)| *n)
         };
-        panel = panel.child(div().id("scan-report-counts").test_support().sovra_text(TextRole::Caption,cx).child(format!("{} skipped · {} with no text · {} read failures · {} partial reads · {} matching entries · page {}",count(NoticeKind::Skipped),count(NoticeKind::Unreadable),count(NoticeKind::Failed),count(NoticeKind::Partial),page.total,view.cursors.len())));
+        let counts_text = format!(
+            "{} skipped · {} with no text · {} read failures · {} partial reads · {} matching entries · page {}",
+            count(NoticeKind::Skipped),
+            count(NoticeKind::Unreadable),
+            count(NoticeKind::Failed),
+            count(NoticeKind::Partial),
+            page.total,
+            view.cursors.len()
+        );
+        panel = panel.child(
+            div()
+                .id("scan-report-counts")
+                .test_support()
+                .aria_label(counts_text.clone())
+                .sovra_text(TextRole::Caption, cx)
+                .child(counts_text),
+        );
         if page.notices.is_empty() {
             panel = panel.child(
                 div()
@@ -202,6 +226,7 @@ pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                     .child(
                         div()
                             .id(("scan-report-path", index))
+                            .test_support()
                             .w_full()
                             .min_w_0()
                             .text_ellipsis()
@@ -211,6 +236,9 @@ pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                     )
                     .child(
                         div()
+                            .id(("scan-report-message", index))
+                            .test_support()
+                            .aria_label(notice.message.clone())
                             .w_full()
                             .min_w_0()
                             .sovra_text(TextRole::Caption, cx)

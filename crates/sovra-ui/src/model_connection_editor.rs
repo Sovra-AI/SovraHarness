@@ -23,8 +23,9 @@ use sovra_core::models::{
 
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{
-    Choice, ModelsView, Selector, caption, choices, select_control, selector,
+    Choice, ModelsView, Selector, caption, choices, named_select_control, selector,
 };
+use sovra_core::code::readout::setting_label;
 
 pub(crate) struct ConnectionForm {
     pub(crate) original: ModelConnection,
@@ -506,6 +507,8 @@ impl ModelsView {
         };
         let mut content = v_flex()
             .id("model-connection-form")
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("Connection setup")
             .test_support()
             .flex_1()
             .min_h_0()
@@ -601,14 +604,31 @@ impl ModelsView {
             ),
         );
         if form.more_options {
+            let service_type_label = match kind {
+                ProviderKind::OpenRouter => "OpenRouter",
+                ProviderKind::Ollama => "Ollama",
+                ProviderKind::OpenAiCompatible => "OpenAI compatible",
+                ProviderKind::Anthropic => "Anthropic Messages",
+            };
+            let auth_label = match form
+                .authentication
+                .read(cx)
+                .selected_value()
+                .map_or("none", String::as_str)
+            {
+                "bearer" => "Bearer API key",
+                "api-key" => "x-api-key header",
+                _ => "No authentication",
+            };
             content = content
                 .child(
                     v_flex()
                         .gap(t.space.compact)
                         .child(caption("Service type", cx))
-                        .child(select_control(
+                        .child(named_select_control(
                             &form.protocol,
                             "Service type",
+                            setting_label("Service type", service_type_label).into(),
                             "Choose a type",
                             cx,
                         )),
@@ -617,9 +637,10 @@ impl ModelsView {
                     v_flex()
                         .gap(t.space.compact)
                         .child(caption("How the key is sent", cx))
-                        .child(select_control(
+                        .child(named_select_control(
                             &form.authentication,
                             "How the key is sent",
+                            setting_label("How the key is sent", auth_label).into(),
                             "Choose how the key is sent",
                             cx,
                         )),
@@ -714,6 +735,8 @@ impl ModelsView {
         let t = design::tokens(cx);
         v_flex()
             .id("model-connections")
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("Connected AI services")
             .test_support()
             .flex_1()
             .min_h_0()
@@ -795,6 +818,8 @@ impl ModelsView {
                 "No key".to_owned()
             };
             let mut card = v_flex()
+                .id(("connection-card", index))
+                .test_support()
                 .p(t.space.medium)
                 .gap(t.space.small)
                 .sovra_surface(Surface::Matte, cx)
@@ -808,36 +833,56 @@ impl ModelsView {
                                 .gap(t.space.compact)
                                 .child(
                                     div()
+                                        .id(("connection-card-name", index))
+                                        .test_support()
+                                        .role(gpui_kit::Role::Heading)
+                                        .aria_label(connection.name.clone())
                                         .sovra_text(TextRole::SectionTitle, cx)
                                         .child(connection.name.clone()),
                                 )
-                                .child(caption(status, cx))
-                                .child(caption(key_status, cx)),
+                                .child(
+                                    caption(status.clone(), cx)
+                                        .id(("connection-card-status", index))
+                                        .test_support()
+                                        .aria_label(status),
+                                )
+                                .child(
+                                    caption(key_status.clone(), cx)
+                                        .id(("connection-card-key-status", index))
+                                        .test_support()
+                                        .aria_label(key_status),
+                                ),
                         )
                         .child(
-                            design::button(("connection-edit", index), "Edit", cx).on_click(
-                                cx.listener(move |view, _, window, cx| {
+                            design::button(("connection-edit", index), "Edit", cx)
+                                .accessibility_label(format!("Edit {}", connection.name))
+                                .on_click(cx.listener(move |view, _, window, cx| {
                                     view.open_connection(Some(edit.clone()), window, cx);
-                                }),
-                            ),
+                                })),
                         ),
                 )
-                .child(caption(connection.base_url.clone(), cx));
+                .child(
+                    caption(connection.base_url.clone(), cx)
+                        .id(("connection-card-url", index))
+                        .test_support()
+                        .aria_label(connection.base_url.clone()),
+                );
             let mut actions = h_flex().flex_wrap().gap(t.space.compact).child(
-                design::button(("connection-refresh", index), "Refresh list", cx).on_click(
-                    cx.listener(move |view, _, _, cx| {
+                design::button(("connection-refresh", index), "Refresh list", cx)
+                    .accessibility_label(format!("Refresh {}", connection.name))
+                    .on_click(cx.listener(move |view, _, _, cx| {
                         view.send(
                             ModelCommand::Refresh {
                                 connection_id: refresh_id.clone(),
                             },
                             cx,
                         );
-                    }),
-                ),
+                    })),
             );
             if connection.kind != ProviderKind::OpenRouter {
                 actions = actions.child(
                     design::button(("manual-model-add", index), "Add a model by name", cx)
+                        .accessibility_label(format!("Add a model to {}", connection.name))
                         .ghost()
                         .on_click(cx.listener(move |view, _, window, cx| {
                             view.open_manual_model(&manual_id, window, cx);
@@ -846,6 +891,7 @@ impl ModelsView {
             }
             actions = actions.child(
                 design::button(("connection-remove", index), "Remove", cx)
+                    .accessibility_label(format!("Remove {}", connection.name))
                     .ghost()
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.delete_confirmation = Some(remove_id.clone());
@@ -855,21 +901,29 @@ impl ModelsView {
             card = card.child(actions);
             if self.delete_confirmation.as_deref() == Some(&connection.id) {
                 let id = connection.id.clone();
+                let warning = "Remove this connection and its saved key? Nothing is deleted from the service itself.";
                 card = card
                     .child(
-                        caption(
-                            "Remove this connection and its saved key? Nothing is deleted from the service itself.",
-                            cx,
-                        )
-                        .text_color(cx.theme().warning),
+                        caption(warning, cx)
+                            .id(("connection-confirm-note", index))
+                            .test_support()
+                            .aria_label(warning)
+                            .text_color(cx.theme().warning),
                     )
                     .child(
                         h_flex()
                             .gap(t.space.small)
                             .child(
                                 design::button(("connection-confirm-remove", index), "Remove", cx)
+                                    .accessibility_label(format!(
+                                        "Confirm removing {}",
+                                        connection.name
+                                    ))
                                     .on_click(cx.listener(move |view, _, _, cx| {
-                                        view.send(ModelCommand::DeleteConnection { id: id.clone() }, cx);
+                                        view.send(
+                                            ModelCommand::DeleteConnection { id: id.clone() },
+                                            cx,
+                                        );
                                         view.delete_confirmation = None;
                                     })),
                             )
@@ -947,7 +1001,7 @@ impl ModelsView {
     pub(crate) fn render_manual_form(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let form = self.manual_form.as_ref().expect("manual form is open");
-        v_flex().id("manual-model-form").test_support().flex_1().min_h_0().overflow_y_scroll().gap(t.space.medium).max_w(t.layout.reading_width)
+        v_flex().id("manual-model-form").role(gpui_kit::Role::ScrollView).aria_label("Add model").test_support().flex_1().min_h_0().overflow_y_scroll().gap(t.space.medium).max_w(t.layout.reading_width)
             .child(div().sovra_text(TextRole::SectionTitle,cx).child("Add a model by name"))
             .child(caption("Use this if a model you know is there doesn't show up in the list. Type its name exactly as the service shows it.",cx))
             .child(field("manual-model-id","Model name on the service",&form.id,"Copy it exactly, for example qwen3:8b.",cx))
@@ -972,10 +1026,22 @@ impl ModelsView {
 
     pub(crate) fn render_download(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
+        let download_label = self
+            .download_connection
+            .read(cx)
+            .selected_value()
+            .and_then(|id| {
+                self.state
+                    .connections
+                    .iter()
+                    .find(|c| c.id == *id)
+                    .map(|c| c.name.as_str())
+            })
+            .unwrap_or("Choose where to download");
         let mut panel = v_flex().p(t.space.small).gap(t.space.compact).sovra_surface(Surface::Subtle,cx)
             .child(caption("Download a model to run on your own computer",cx))
             .child(h_flex().flex_wrap().gap(t.space.compact)
-                .child(select_control(&self.download_connection,"Download to","Choose where to download",cx).w(t.layout.filter_width))
+                .child(named_select_control(&self.download_connection,"Download to",setting_label("Download to", download_label).into(),"Choose where to download",cx).w(t.layout.filter_width))
                 .child(Input::new(&self.download_name).id("ollama-model-tag").aria_label("Name of the model to download").flex_1())
                 .child(design::button("ollama-pull", "Download", cx).disabled(self.state.pull_progress.is_some())
                     .on_click(cx.listener(|view,_,_,cx| {

@@ -123,14 +123,32 @@ impl TrainingView {
             .sovra_surface(Surface::Subtle, cx)
             .child(
                 div()
+                    .id(("training-model-name", index))
+                    .test_support()
+                    .aria_label(card.name.clone())
                     .min_w_0()
                     .whitespace_normal()
                     .sovra_text(TextRole::Body, cx)
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(card.name.clone()),
             )
-            .child(parts::caption(origin, cx))
-            .child(parts::caption(facts, cx));
+            .child(parts::labelled_caption(
+                ("training-model-origin", index),
+                origin,
+                cx,
+            ))
+            .child(parts::labelled_caption(
+                ("training-model-facts", index),
+                facts,
+                cx,
+            ));
+        if !model.saved_at.is_empty() {
+            row = row.child(parts::labelled_caption(
+                ("training-model-path", index),
+                format!("Saved at {}", model.saved_at),
+                cx,
+            ));
+        }
         if let Some(delivery) = delivery {
             let waiting: Vec<&str> = model
                 .delivery
@@ -163,6 +181,7 @@ impl TrainingView {
             design::button(("training-model-try", index), "Try it", cx)
                 .accessibility_label(format!("Try {}", card.name))
                 .selected(open)
+                .toggled(open)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.trying = if view.trying == Some(id) {
                         None
@@ -200,7 +219,11 @@ impl TrainingView {
     }
 
     pub(super) fn library_card(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut card = parts::card(self.compact(), cx).child(parts::title("Your models", cx));
+        let mut card = parts::card(self.compact(), cx).child(parts::heading(
+            "training-models-title",
+            "Your models",
+            cx,
+        ));
         if self.state.models.is_empty() {
             card = card.child(parts::status(
                 "training-models-empty",

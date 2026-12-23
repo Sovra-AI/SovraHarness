@@ -546,8 +546,12 @@ fn detail(
     } else {
         relation.relation.display_name()
     };
-    let fact = |label: &str, value: String, cx: &mut Context<Shell>| {
+    let fact = |id: &'static str, label: &str, value: String, cx: &mut Context<Shell>| {
+        let accessible = format!("{label}: {value}");
         h_flex()
+            .id(id)
+            .test_support()
+            .aria_label(accessible)
             .w_full()
             .min_w_0()
             .flex_wrap()
@@ -579,9 +583,15 @@ fn detail(
                 .id("knowledge-relationship-status")
                 .test_support()
                 .aria_label(status(relation))
-                .child(fact("How Sovra knows", status(relation), cx)),
+                .child(fact(
+                    "knowledge-relationship-status-row",
+                    "How Sovra knows",
+                    status(relation),
+                    cx,
+                )),
         )
         .child(fact(
+            "knowledge-relationship-saved",
             "Saved",
             format!(
                 "{} · {}",
@@ -595,6 +605,7 @@ fn detail(
         ));
     if let Some(confidence) = relation.basis.confidence {
         facts = facts.child(fact(
+            "knowledge-relationship-confidence",
             "Confidence",
             format!(
                 "{:.0}% · an estimate, not a checked score",
@@ -605,6 +616,7 @@ fn detail(
     }
     let validity = relation.basis.valid_time.as_ref();
     facts = facts.child(fact(
+        "knowledge-relationship-valid",
         "True during",
         match validity {
             Some(v) if v.from.is_some() || v.until.is_some() => format!(
@@ -617,8 +629,15 @@ fn detail(
         cx,
     ));
     if let Some(at) = relation.expired_at {
-        facts = facts.child(fact("Replaced", date(at, &zone), cx));
+        facts = facts.child(fact(
+            "knowledge-relationship-replaced",
+            "Replaced",
+            date(at, &zone),
+            cx,
+        ));
     }
+    let title_text = format!("{subject} {verb} {object}");
+    let quote_text = format!("In the file: “{}”", relation.statement);
     let mut panel = v_flex()
         .id("knowledge-relationship")
         .test_support()
@@ -641,6 +660,10 @@ fn detail(
         )
         .child(
             h_flex()
+                .id("knowledge-relationship-title")
+                .test_support()
+                .role(gpui_kit::Role::Heading)
+                .aria_label(title_text)
                 .w_full()
                 .min_w_0()
                 .flex_wrap()
@@ -656,10 +679,13 @@ fn detail(
         )
         .child(
             div()
+                .id("knowledge-relationship-quote")
+                .test_support()
+                .aria_label(quote_text.clone())
                 .min_w_0()
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child(format!("In the file: “{}”", relation.statement)),
+                .child(quote_text),
         )
         .child(facts);
     let mut explore = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
@@ -741,8 +767,20 @@ fn detail(
     );
     for (index, id) in ids.into_iter().enumerate() {
         if let Some(source) = page.sources.iter().find(|s| s.id == id) {
+            let source_meta = format!(
+                "Lines {}–{} · {}",
+                source.start_line,
+                source.end_line,
+                if source.current {
+                    "up to date"
+                } else {
+                    "the file has changed since"
+                }
+            );
             sources = sources.child(
                 h_flex()
+                    .id(("knowledge-source-row", index))
+                    .test_support()
                     .w_full()
                     .min_w_0()
                     .items_center()
@@ -761,6 +799,9 @@ fn detail(
                             .min_w_0()
                             .child(
                                 div()
+                                    .id(("knowledge-source-path", index))
+                                    .test_support()
+                                    .aria_label(source.path.clone())
                                     .min_w_0()
                                     .truncate()
                                     .sovra_text(TextRole::Body, cx)
@@ -768,18 +809,12 @@ fn detail(
                             )
                             .child(
                                 div()
+                                    .id(("knowledge-source-meta", index))
+                                    .test_support()
+                                    .aria_label(source_meta.clone())
                                     .sovra_text(TextRole::Caption, cx)
                                     .text_color(t.text_secondary)
-                                    .child(format!(
-                                        "Lines {}–{} · {}",
-                                        source.start_line,
-                                        source.end_line,
-                                        if source.current {
-                                            "up to date"
-                                        } else {
-                                            "the file has changed since"
-                                        }
-                                    )),
+                                    .child(source_meta),
                             ),
                     )
                     .child(

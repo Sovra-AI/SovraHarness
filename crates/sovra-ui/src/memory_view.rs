@@ -436,8 +436,7 @@ impl MemoryView {
                 let selection = target.clone();
                 chooser = chooser.child(crate::widgets::model_destination::choice(
                     target,
-                    gpui_kit::SharedString::from(format!("memory-semantic-destination-{index}"))
-                        .into(),
+                    gpui_kit::SharedString::from(format!("memory-semantic-destination-{index}")),
                     design::button(
                         ("memory-enable-semantic", index),
                         "Use for saved memories",
@@ -636,6 +635,7 @@ impl Render for MemoryView {
                             div()
                                 .id("memory-subject-filter")
                                 .test_support()
+                                .aria_label(format!("About: {subject}"))
                                 .child(format!("About: {subject}")),
                         )
                         .child(
@@ -673,11 +673,20 @@ impl Render for MemoryView {
                 div()
                     .id("memory-loading")
                     .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label("Loading saved details…")
                     .child("Loading saved details…"),
             );
         }
         if let Some(error) = &self.state.error {
-            column = column.child(div().id("memory-error").test_support().child(error.clone()));
+            column = column.child(
+                div()
+                    .id("memory-error")
+                    .test_support()
+                    .role(gpui_kit::Role::Alert)
+                    .aria_label(error.clone())
+                    .child(error.clone()),
+            );
         }
         if !self.source_only
             && self.state.detail.is_none()
@@ -795,19 +804,21 @@ impl Render for MemoryView {
                         .sovra_text(TextRole::Caption, cx)
                         .child(exploration::saved_words(detail.fact.created_at, &self.zone)),
                 )
-                .child(
+                .child({
+                    let standing = if detail.fact.stopped_at.is_some() {
+                        "Stopped · kept for review, excluded from recall"
+                    } else if !detail.fact.is_current() {
+                        "Previous version · retained history"
+                    } else {
+                        "Current saved detail"
+                    };
                     div()
                         .id("memory-standing")
                         .test_support()
+                        .aria_label(standing)
                         .sovra_text(TextRole::Caption, cx)
-                        .child(if detail.fact.stopped_at.is_some() {
-                            "Stopped · kept for review, excluded from recall"
-                        } else if !detail.fact.is_current() {
-                            "Previous version · retained history"
-                        } else {
-                            "Current saved detail"
-                        }),
-                )
+                        .child(standing)
+                })
                 .child(
                     design::button("memory-close", "Back to memories", cx)
                         .self_start()

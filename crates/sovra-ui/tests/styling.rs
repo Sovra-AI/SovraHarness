@@ -52,6 +52,8 @@ mod memory_sources;
 mod messaging;
 #[path = "styling/microsoft.rs"]
 mod microsoft;
+#[path = "styling/more_pages_phone.rs"]
+mod more_pages_phone;
 #[path = "styling/my_ais_phone.rs"]
 mod my_ais_phone;
 #[path = "styling/notifications.rs"]

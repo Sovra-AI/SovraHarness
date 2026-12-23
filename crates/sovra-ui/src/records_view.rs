@@ -12,8 +12,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, WeakEntity,
-    Window, div,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
+    TestSupportExt as _, WeakEntity, Window, div,
 };
 use sovra_core::Command;
 use sovra_core::decisions::{DecisionEvidence, DecisionPerson, decision_time};
@@ -680,6 +680,8 @@ impl RecordsView {
                 words = format!("{words} · {}: {}", date.label, record.date);
             }
             let mut card = v_flex()
+                .id(("record-card", index))
+                .test_support()
                 .w_full()
                 .min_w_0()
                 .gap(t.space.small)
@@ -687,20 +689,39 @@ impl RecordsView {
                 .sovra_surface(Surface::Matte, cx)
                 .child(
                     div()
+                        .id(("record-card-title", index))
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(record.title.clone())
                         .min_w_0()
                         .sovra_text(TextRole::SectionTitle, cx)
                         .child(record.title.clone()),
                 )
-                .child(words);
+                .child(
+                    div()
+                        .id(("record-card-status", index))
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(words.clone())
+                        .child(words),
+                );
             card = if record.hidden {
-                card.child(if record.owner.is_empty() {
+                let hidden_text = if record.owner.is_empty() {
                     "It is kept apart. Only the people on it can open it.".to_owned()
                 } else {
                     format!(
                         "It is kept apart. Only the people on it can open it. Ask {}.",
                         record.owner
                     )
-                })
+                };
+                card.child(
+                    div()
+                        .id(("record-card-hidden", index))
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(hidden_text.clone())
+                        .child(hidden_text),
+                )
             } else {
                 card.child(
                     design::button(("record-open", index), format!("Open {}", spec.one), cx)
@@ -774,9 +795,11 @@ impl RecordsView {
         ));
         let mut types = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
         for (index, label) in spec.types.iter().enumerate() {
+            let picked = editor.type_label == *label;
             types = types.child(
                 design::button(("record-type", index), *label, cx)
-                    .selected(editor.type_label == *label)
+                    .selected(picked)
+                    .toggled(picked)
                     .disabled(self.pending)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(editor) = &mut view.editor {
@@ -955,8 +978,13 @@ impl RecordsView {
             .p(t.space.medium)
             .sovra_surface(Surface::Matte, cx)
             .child(summary.clone());
-        for finding in &checked.findings {
-            panel = panel.child(reading(finding.clash.label(), &finding.words, cx));
+        for (slot, finding) in checked.findings.iter().enumerate() {
+            panel = panel.child(reading(
+                SharedString::from(format!("record-clash-{slot}")),
+                finding.clash.label(),
+                &finding.words,
+                cx,
+            ));
         }
         if checked.held {
             panel = panel.child(
@@ -1216,18 +1244,20 @@ fn version_view(
     cx: &App,
 ) -> gpui_kit::Div {
     let draft = &version.draft;
+    let id = |name: &str| SharedString::from(format!("record-reading-{name}"));
     let mut view = v_flex()
         .w_full()
         .min_w_0()
         .gap(design::tokens(cx).space.medium)
-        .child(reading(spec.name_label, &draft.title, cx))
-        .child(reading("Kind", &draft.type_label, cx));
+        .child(reading(id("title"), spec.name_label, &draft.title, cx))
+        .child(reading(id("kind"), "Kind", &draft.type_label, cx));
     let languages = version.languages.sentence();
     if !languages.is_empty() {
         view = view.child(languages);
     }
-    for section in &draft.sections {
+    for (slot, section) in draft.sections.iter().enumerate() {
         view = view.child(reading(
+            id(&format!("section-{slot}")),
             &section.heading,
             if section.text.trim().is_empty() {
                 "Nothing written yet."
@@ -1238,6 +1268,7 @@ fn version_view(
         ));
         if !section.beside.trim().is_empty() {
             view = view.child(reading(
+                id(&format!("beside-{slot}")),
                 &format!(
                     "{} — {} (beside the record, not the record)",
                     section.heading,
@@ -1252,8 +1283,9 @@ fn version_view(
             ));
         }
     }
-    for (label, list) in spec.lists.iter().zip(&draft.lists) {
+    for (slot, (label, list)) in spec.lists.iter().zip(&draft.lists).enumerate() {
         view = view.child(reading(
+            id(&format!("list-{slot}")),
             label,
             &if list.is_empty() {
                 "None written.".to_owned()
@@ -1265,6 +1297,7 @@ fn version_view(
     }
     if let Some(date) = spec.date {
         view = view.child(reading(
+            id("date"),
             date.label,
             if draft.date.is_empty() {
                 "No date written."
@@ -1280,9 +1313,14 @@ fn version_view(
             .iter()
             .map(|member| member.name.as_str())
             .collect();
-        view = view.child(reading("People who can open this", &names.join("\n"), cx));
+        view = view.child(reading(
+            id("members"),
+            "People who can open this",
+            &names.join("\n"),
+            cx,
+        ));
     }
-    for link in &draft.links {
+    for (slot, link) in draft.links.iter().enumerate() {
         let Some(seen) = &link.seen else { continue };
         let mut words = format!(
             "When this was saved: {} ({} version(s) kept)\n{}",
@@ -1294,16 +1332,23 @@ fn version_view(
             words = format!("{words}\nNow: {}", links::standing(link, live).words());
         }
         view = view.child(reading(
+            id(&format!("link-{slot}")),
             &format!("{}: {}", link.to.label(), seen.title),
             &words,
             cx,
         ));
     }
-    for passage in &draft.passages {
-        view = view.child(reading(&passage.reference, &passage.passage, cx));
+    for (slot, passage) in draft.passages.iter().enumerate() {
+        view = view.child(reading(
+            id(&format!("passage-{slot}")),
+            &passage.reference,
+            &passage.passage,
+            cx,
+        ));
     }
     if let Some(check) = &version.check {
         view = view.child(reading(
+            id("check"),
             "Check before this was saved",
             &std::iter::once(check.sentence())
                 .chain(check.findings.iter().cloned())
@@ -1431,12 +1476,21 @@ impl Render for RecordsView {
             };
             content = content.child(
                 v_flex()
+                    .id("record-confirmation")
+                    .test_support()
                     .w_full()
                     .min_w_0()
                     .gap(t.space.small)
                     .p(t.space.medium)
                     .sovra_surface(Surface::Matte, cx)
-                    .child(message)
+                    .child(
+                        div()
+                            .id("record-confirmation-message")
+                            .test_support()
+                            .role(Role::Alert)
+                            .aria_label(message.clone())
+                            .child(message),
+                    )
                     .child(
                         h_flex()
                             .flex_wrap()
@@ -1461,6 +1515,7 @@ impl Render for RecordsView {
             content = content.child(
                 div()
                     .id("record-error")
+                    .role(Role::Alert)
                     .aria_label(error.clone())
                     .test_support()
                     .text_color(cx.theme().danger)
@@ -1475,6 +1530,8 @@ impl Render for RecordsView {
         v_flex()
             .id("sovra-records-view")
             .test_support()
+            .role(Role::ScrollView)
+            .aria_label("Records")
             .size_full()
             .min_w_0()
             .min_h_0()

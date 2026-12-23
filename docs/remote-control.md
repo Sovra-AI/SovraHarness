@@ -339,7 +339,17 @@ while the phone app is suspended.
 ### Native result payloads
 
 A `result.value` for Inspect contains `elements`, `total`, `truncated`,
-`input_values`, `appearance`, `interface_scale_percent` and `revision`. Each
+`input_values`, `appearance`, `interface_scale_percent` and `revision`. It may
+also include optional navigation metadata for phones: `active_tab` (canonical
+tab ID such as `Chat`, `Models` or `Settings`), `active_tab_title` (localized
+heading for the active tab), `nav_tabs` (ordered list of `{id, label, active,
+badge}` entries for every sidebar page, including pages scrolled out of the
+window), and `active_workspace_plugin` (when a plugin workspace is open).
+Every sidebar page and `Sidebar navigation` itself expose a labelled
+`ScrollView` so phones can read the entire page and scroll cleanly across
+nested regions. Controls that would open a local operating-system dialog or act
+only on the computer itself return an explanatory `Alert` or notice when
+pressed from a paired phone instead of opening an invisible modal. Each
 element has an opaque `target` (16 hexadecimal digits derived from the activation
 generation and the control's place in the window; the long native path is not sent), optional `label` and `role`, `visible`, optional
 `disabled`/`checked`/`selected`/`expanded`, and logical-coordinate `bounds`

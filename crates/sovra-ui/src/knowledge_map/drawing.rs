@@ -361,6 +361,7 @@ pub(super) fn canvas_view(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
             area = area.child(
                 div()
                     .id(("atlas-label", i))
+                    .role(gpui_kit::Role::Button)
                     .test_support()
                     .aria_label(dot.label.clone())
                     .absolute()
