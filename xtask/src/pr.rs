@@ -56,7 +56,9 @@ fn body(subjects: &str) -> String {
         .map(|line| format!("- {line}"))
         .collect();
     format!(
-        "## What\n\n{}\n\n## Validation\n\nRun `cargo xtask ci` and Development MCP checks \
+        "## What\n\n{}\n\n## Mobile integration\n\n\
+         List any dependent mobile PR and the desktop commit it needs, or write None.\n\n\
+         ## Validation\n\nRun `cargo xtask ci` and Development MCP checks \
          (`sovra --development-mcp`) on the development machine before opening the PR. \
          Merge owner-tested desktop PRs without repeating those checks. Opened with `cargo xtask pr` and left open.\n\n## Version\n\n\
          - MAJOR (2): Incompatible or breaking changes.\n\
@@ -201,6 +203,7 @@ mod tests {
             text.contains("- ✨ feat(ui): one\n- 🐛 fix: two\n"),
             "{text}"
         );
+        assert!(text.contains("dependent mobile PR"));
         assert!(text.contains("before opening the PR"));
         assert!(text.contains("cargo xtask ci"));
         assert!(text.contains("owner-tested desktop PRs"));

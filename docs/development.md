@@ -384,6 +384,13 @@ Start a group in one window and join from the other. Each has its own identity,
 data and Development MCP endpoint.
 It does not establish two-device Internet connectivity or production relay availability.
 
+## Desktop builds for mobile PRs
+
+Follow [Desktop dependency](../AGENTS.md#desktop-dependency). A mobile UI
+change uses its own device checks. A running, verified main harness may serve
+multiple authorized integration checks. Coordinate exclusive interaction and
+preserve shared data. Avoid keeping a new queued dev launcher open just in case.
+
 ## Timed local PR checks on a shared Mac
 
 For a reviewed, trusted checkout, queue `scripts/pr-ci` through

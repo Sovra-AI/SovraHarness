@@ -6,6 +6,11 @@
 
 <!-- The problem this solves. -->
 
+## Mobile integration
+
+<!-- None, or link the dependent mobile PR and record the desktop commit it needs.
+A mobile UI change alone never requires a new desktop build. -->
+
 ## Validation
 
 <!-- Commands run and results; include failures or unavailable checks. For UI

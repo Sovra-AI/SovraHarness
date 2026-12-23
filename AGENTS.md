@@ -133,6 +133,22 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Prepare a source version | `cargo xtask release` (version, lockfile, README, changelog; then commit and push) |
 | Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
+## Desktop dependency
+
+When opening a mobile PR, record **None**, **Existing main**, or the linked
+desktop PR and exact commit. Verify the choice against the diff before testing.
+
+- For UI-only or otherwise independent changes, test only the affected mobile
+  app. Never request a desktop slot, build, launch or pairing for these checks.
+- If the workflow needs a live connection but no desktop changes, reuse an
+  authorized test harness already running the verified main revision. Record
+  that revision. Keep shared sessions running and preserve their state.
+- Only when the mobile change depends on new desktop code, build the linked
+  desktop revision once in isolation and test the affected workflow with it.
+  Reuse that build while its inputs match. Do not repeat the desktop suite or
+  test the other phone platform. If a required companion is unavailable,
+  report that specific gap and continue independent work.
+
 ## Desktop PR handoff
 
 **For an owner-tested PR, start here.** The owner runs CI and live MCP on the
