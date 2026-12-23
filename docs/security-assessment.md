@@ -427,6 +427,13 @@ model context. The recipient's service and devices also hold their own copies;
 local deletion cannot revoke a delivered message.
 Evidence: [messaging authorization and delivery](../crates/sovra-runtime/src/connections/messaging.rs).
 
+**Group discovery.** Local multicast can be unavailable at startup or stop
+delivering announcements later. Switching to an explicit invite uses the
+existing invitation checks and transport policy. It does not scan the subnet,
+publish the pairing code or enable a relay in local-only mode. Relay-only
+mode does not start group multicast discovery.
+See [Groups](groups.md#start-or-join).
+
 **Groups: content encryption with explicit history-sharing semantics.**
 The mesh cipher uses AES-256-GCM with random 96-bit nonces for lane content,
 and binds authenticated data to group/lane/key/author context supplied by core.

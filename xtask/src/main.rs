@@ -53,6 +53,7 @@ cargo xtask <command>
                debug info and the incremental cache
   fix          Auto-fix: cargo fmt + clippy --fix
   check-deps   Enforce the crate layering rules (see xtask/src/deps.rs)
+  check-nearby Run both live multicast tests on a LAN that supports discovery
   check-tests  Check that every tests/*.rs file is a module of its crate's one test binary
   check-styles Enforce the UI colour boundary and single SVG brand asset
   check-docs   Enforce README mermaid graphs and that docs markdown links resolve
@@ -114,6 +115,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<ExitCode> {
         Some("ci") => ci::run(&root()?, ci::Gate::from_args(&args[1..])?)?,
         Some("fix") => fix()?,
         Some("check-deps") => deps::check(&root()?)?,
+        Some("check-nearby") => ci::nearby()?,
         Some("check-tests") => test_layout::check(&root()?)?,
         Some("check-styles") => styles::check(&root()?)?,
         Some("check-docs") => docs::check(&root()?)?,

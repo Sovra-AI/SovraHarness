@@ -280,6 +280,13 @@ harness built-in MCP server.
 
 ## Checks
 
+`cargo xtask ci` tests multicast setup failures, silent networks, direct
+requests and joining by invitation. Run `cargo xtask check-nearby` separately
+on a multicast-capable LAN to verify real announcements, hint filtering and
+two-computer pairing. This needs nextest and local network permission. Both
+fixtures must be found and pass. Report failed live checks separately.
+Unfiltered `cargo nextest run --workspace --tests` runs both suites together.
+
 All tests run locally through the harness built-in MCP server. Launch with
 `cargo xtask dev` so Development mode is on, then connect
 `sovra --development-mcp` as described in [Development MCP](development-mcp.md).

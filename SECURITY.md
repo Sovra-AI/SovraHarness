@@ -186,6 +186,9 @@ and plugin-deadline checks:
 - A keychain value that is too long for one entry is saved in parts tied to one
   write. A crash between those parts leaves no usable secret; it is not a
   single atomic store transaction.
+- Group discovery is optional. Relay-only mode does not start group mDNS.
+  If nearby discovery fails, exchange a private invite link through a trusted
+  channel. Sovra never sends the six-digit code to a public directory.
 - Instructions to a model are not permission. A document, a saved fact, or a
   tool result can ask for the wrong action. Some trusted recipients and
   confirmed schedules send without a fresh confirmation, and a message that

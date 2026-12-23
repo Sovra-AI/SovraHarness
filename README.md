@@ -278,6 +278,10 @@ See [verification status](docs/advanced-sign-in.md).
 
 ## Creating a PR
 
+For group discovery changes, run `cargo xtask check-nearby` on a multicast-capable
+LAN alongside the regular gate. See [Group invitations](docs/groups.md#start-or-join)
+for joining on restricted networks.
+
 Use [create-pr](.agents/skills/create-pr/SKILL.md) to check for parallel harness
 work, record exact dependencies, verify the published body, report results and
 release task-owned resources. The watcher installer also installs this skill.

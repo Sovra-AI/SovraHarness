@@ -137,7 +137,8 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Layering check only     | `cargo xtask check-deps`    |
 | Styling check only      | `cargo xtask check-styles`  |
 | Docs links + mermaid    | `cargo xtask check-docs`    |
-| Local gate              | `cargo xtask ci` (every check, lean build under 10 GB disk) · `cargo xtask ci --full` (also links examples, with debug info and incremental cache) |
+| Live multicast | `cargo xtask check-nearby` on a multicast-capable network. Report this result separately for discovery changes. |
+| Local gate              | `cargo xtask ci` (portable checks, lean build under 10 GB disk) · `cargo xtask ci --full` (also links examples, with debug info and incremental cache) |
 | One crate's tests       | `cargo nextest run -p <crate>` (or `cargo test -p <crate>`) |
 | Install dev tools       | `cargo xtask setup`         |
 | Speed benchmarks        | `cargo bench -p sovra-core --bench search` (before/after any optimisation; `docs/performance.md`) |

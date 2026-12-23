@@ -15,6 +15,43 @@ use crate::{
     test_layout,
 };
 
+// Keep the cargo-test fallback in sync with the two explicit nextest profiles.
+const ROOM: &str =
+    "two_computers::two_computers_in_the_same_room_join_by_code_and_matching_pictures";
+const CODE: &str = "tests::a_computer_showing_a_code_is_found_on_the_same_network";
+
+/// This separate check deliberately fails on a network that blocks discovery.
+pub(crate) fn nearby() -> anyhow::Result<()> {
+    if !has_cargo_subcommand("nextest") {
+        bail!("check-nearby needs cargo-nextest. Install it with cargo xtask setup.");
+    }
+    let mut failures = Vec::new();
+    for (package, test) in [("sovra-mesh", CODE), ("sovra-app", ROOM)] {
+        // Fail independently if a fixture is renamed or removed.
+        if let Err(error) = cargo_with_env(
+            &[
+                "nextest",
+                "run",
+                "--profile",
+                "nearby",
+                "--workspace",
+                "--tests",
+                "--no-tests",
+                "fail",
+                "-E",
+                &format!("package({package}) & test(={test})"),
+            ],
+            Gate::Lean.env(),
+        ) {
+            failures.push(format!("{test} failed ({error})"));
+        }
+    }
+    if !failures.is_empty() {
+        bail!("{}", failures.join("\n"));
+    }
+    Ok(())
+}
+
 /// Clippy never links, so both gates check every target: the lints are the same.
 const CLIPPY: &[&str] = &[
     "clippy",
@@ -60,14 +97,33 @@ impl Gate {
             (Self::Lean, true) => &[
                 "nextest",
                 "run",
+                "--profile",
+                "ci",
                 "--workspace",
                 "--tests",
                 "--no-tests",
                 "pass",
             ],
-            (Self::Full, true) => &["nextest", "run", "--workspace", "--no-tests", "pass"],
-            (Self::Lean, false) => &["test", "--workspace", "--tests"],
-            (Self::Full, false) => &["test", "--workspace"],
+            (Self::Full, true) => &[
+                "nextest",
+                "run",
+                "--profile",
+                "ci",
+                "--workspace",
+                "--no-tests",
+                "pass",
+            ],
+            (Self::Lean, false) => &[
+                "test",
+                "--workspace",
+                "--tests",
+                "--",
+                "--skip",
+                ROOM,
+                "--skip",
+                CODE,
+            ],
+            (Self::Full, false) => &["test", "--workspace", "--", "--skip", ROOM, "--skip", CODE],
         }
     }
 
@@ -96,6 +152,7 @@ pub(crate) fn run(root: &Path, gate: Gate) -> anyhow::Result<()> {
     // With the model present the tests that compare it with its reference run too.
     embedder::fetch_or_warn(root);
     step("clippy", || cargo_with_env(CLIPPY, env))?;
+    println!("Live multicast is separate: cargo xtask check-nearby on a multicast-capable LAN.");
     step("test", || {
         cargo_with_env(gate.test_args(has_cargo_subcommand("nextest")), env)
     })?;
@@ -220,13 +277,27 @@ mod tests {
             [
                 "nextest",
                 "run",
+                "--profile",
+                "ci",
                 "--workspace",
                 "--tests",
                 "--no-tests",
                 "pass"
             ]
         );
-        assert_eq!(lean.test_args(false), ["test", "--workspace", "--tests"]);
+        assert_eq!(
+            lean.test_args(false),
+            [
+                "test",
+                "--workspace",
+                "--tests",
+                "--",
+                "--skip",
+                ROOM,
+                "--skip",
+                CODE
+            ]
+        );
     }
 
     #[test]
@@ -235,7 +306,15 @@ mod tests {
         assert_eq!(full.env(), []);
         assert_eq!(
             full.test_args(true),
-            ["nextest", "run", "--workspace", "--no-tests", "pass"]
+            [
+                "nextest",
+                "run",
+                "--profile",
+                "ci",
+                "--workspace",
+                "--no-tests",
+                "pass"
+            ]
         );
     }
 
