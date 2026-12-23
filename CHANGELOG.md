@@ -13,6 +13,44 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.61.0] — 2026-12-23
+
+- **Archived work stays separate in Projects.** Putting a session away keeps
+  it out of the project count and leaves the same project button on your phone.
+
+- **Connections shows where to review requests.** When a terminal helper
+  cannot send requests to Sovra, the page directs you to its terminal.
+
+- **The project list includes saved coding sessions.** A session and its helpers count
+  once, and the side list points you to **Sessions** when all your work is saved.
+
+- **See your coding sessions together.** Open Code → Sessions to find current
+  and saved tasks by project, helper, status or branch. Review supported
+  requests right in the list. Google Antigravity and OpenCode sessions can
+  appear alongside Claude Code, Codex, Grok, Gemini CLI and Sovra sessions.
+
+- **Open a coding session to see its team.** Follow the conversation, switch
+  between helpers and open a request from the bell. Queue a Codex message
+  or continue a supported saved session. Find Google Antigravity and OpenCode
+  in Sessions → Connections.
+
+- **Open the helper you searched for.** Choosing a session that matches a
+  helper's name opens its conversation, even while it is working. OpenCode
+  sessions with a hyphen in their ID stay linked to their running terminal.
+
+- **Find each coding conversation under Code → Sessions.** Choose **New session**
+  to start one. Inside a session, **Agents** shows the helpers working on it.
+  Use `/coding-sessions`, `/new-session` or `/tell-sessions` from chat. Older
+  shortcuts still work.
+
+- **See helpers you started in another terminal.** On Linux and macOS, open
+  your project in Code and choose **Sessions** to find them by folder and branch.
+  On Linux you can also connect Claude Code, Codex and Antigravity to review
+  supported requests one at a time.
+
+- **Coding sessions build on macOS.** When the desktop cannot connect to a
+  helper for permissions, Sovra directs you to that helper’s terminal.
+
 ## [0.60.0] — 2026-12-23
 
 - **Closing the window stops and saves meeting recordings.** Recording
@@ -5866,7 +5904,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.60.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.61.0...HEAD
+[0.61.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.60.0...v0.61.0
 [0.60.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.58.1...v0.59.0
 [0.58.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.58.0...v0.58.1
