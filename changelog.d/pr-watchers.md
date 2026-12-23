@@ -1,1 +1,0 @@
-- **PR watcher.** The active coding agent processes one PR at a time and resumes watching after verifying the merge on main. The create-pr skill records linked mobile work and confirms publication. Installation covers Antigravity, OpenCode, Codex, Claude Code and Grok.
