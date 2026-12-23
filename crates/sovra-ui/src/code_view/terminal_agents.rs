@@ -265,18 +265,24 @@ impl CodeView {
                     .child(message.clone()),
             );
         }
+        let hint = if terminal.setup.is_empty() {
+            "If you started a helper in a terminal, review its requests there."
+        } else {
+            "Choose which helpers can send requests here. This applies to all your open projects."
+        };
         panel = panel
-            .child(div().sovra_text(TextRole::SectionTitle, cx).child("Approval connections"))
-            .child(caption(
-                "Choose which helpers can send requests here. This applies to all your open projects.",
-                cx,
-            ));
-        if terminal.setup.is_empty() {
-            panel = panel.child(caption(
-                "Approval connections are unavailable on this computer.",
-                cx,
-            ));
-        }
+            .child(
+                div()
+                    .sovra_text(TextRole::SectionTitle, cx)
+                    .child("Approval connections"),
+            )
+            .child(
+                caption(hint, cx)
+                    .id("code-terminal-approval-hint")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(hint),
+            );
         if let Some((provider, enable)) = self.terminals.confirm {
             let name = provider.label();
             let explanation = if enable {
@@ -368,8 +374,12 @@ impl CodeView {
             }
         }
         if self.terminals.confirm.is_none() {
-            panel=panel.child(div().sovra_text(TextRole::SectionTitle,cx).child("Coding helpers"))
-            .child(caption("Use an installed helper for a new session. OpenCode asks for permission here during supported sessions. Google Antigravity can also connect requests from its CLI above.",cx));
+            panel = panel
+                .child(div().sovra_text(TextRole::SectionTitle, cx).child("Coding helpers"))
+                .child(caption(
+                    "Choose a helper to start a session. In supported OpenCode sessions, you can review requests in the conversation.",
+                    cx,
+                ));
             let helpers = self.helper_rows(cx);
             for provider in [
                 Provider::Antigravity,

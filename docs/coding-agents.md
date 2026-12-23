@@ -641,6 +641,8 @@ session that needs you.
 and OpenCode. Choose a helper to set it up, sign in or start a session.
 Permission requests from supported sessions resumed here appear in their
 conversation. OpenCode's external terminal handles its own permissions.
+If **Connections** offers no approval connections, review requests from external
+helpers in the terminal where you started them.
 
 **Review future requests on Linux**
 

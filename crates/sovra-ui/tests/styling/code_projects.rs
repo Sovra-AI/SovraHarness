@@ -507,6 +507,28 @@ fn terminal_agents_are_scoped_to_the_project_and_answer_the_exact_step(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn connections_explain_where_to_answer_when_no_terminal_setup_is_available(
+    cx: &mut TestAppContext,
+) {
+    let desk = two_projects(cx, SIZES[2]);
+    desk.draw(cx, |window, cx| {
+        show_overview(window, cx);
+        reveal(window, "code-agents", "code-terminal-settings", cx);
+        window.click("code-terminal-settings", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("code-terminal-approval-hint").label(),
+            Some("If you started a helper in a terminal, review its requests there.")
+        );
+        assert!(
+            window
+                .try_find("code-terminal-configure-Antigravity")
+                .is_none()
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn terminal_approval_setup_requires_confirmation_and_can_be_cancelled(cx: &mut TestAppContext) {
     use sovra_core::code::terminal_agents::Provider;
     let desk = two_projects(cx, SIZES[1]);
@@ -516,6 +538,13 @@ fn terminal_approval_setup_requires_confirmation_and_can_be_cancelled(cx: &mut T
         reveal(window, "code-agents", "code-terminal-settings", cx);
         window.click("code-terminal-settings", cx);
         reveal(window, "code-agents", "code-terminal-configure-Claude", cx);
+        assert!(
+            window
+                .find("code-terminal-approval-hint")
+                .label()
+                .unwrap()
+                .starts_with("Choose which helpers")
+        );
         window.click("code-terminal-configure-Claude", cx);
         reveal(window, "code-agents", "code-terminal-configure-cancel", cx);
         window.click("code-terminal-configure-cancel", cx);
