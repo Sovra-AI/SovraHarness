@@ -186,6 +186,9 @@ and plugin-deadline checks:
 - A keychain value that is too long for one entry is saved in parts tied to one
   write. A crash between those parts leaves no usable secret; it is not a
   single atomic store transaction.
+- Group discovery is optional. Relay-only mode does not start group mDNS.
+  If nearby discovery fails, exchange a private invite link through a trusted
+  channel. Sovra never sends the six-digit code to a public directory.
 - Instructions to a model are not permission. A document, a saved fact, or a
   tool result can ask for the wrong action. Some trusted recipients and
   confirmed schedules send without a fresh confirmation, and a message that
@@ -245,6 +248,24 @@ A paired phone can read the exact sender, recipient and body of a waiting WhatsA
 A paired phone can answer a terminal card that is already waiting in a chat, and only with a choice that card offers. Allow once runs that command once. Always allow saves the same rule the desktop card would save. Don't allow declines it. A choice the card does not offer does not run the command and does not change another card.
 
 ### Projects
+
+Explicit project chat commands can change notes, meetings, reminders, board
+cards and enabled sources within the active project. Linking a note copies
+its current text into the meeting. Later changes to the source do not revoke
+that copy. Group sharing still requires review and a separate send.
+
+The desktop Record panel requires a local start action. Paired remote input
+cannot start recording. Closing the window stops capture and saves the
+recording, even if other tasks continue in the background. Discard
+confirmation applies to the current recording only.
+Development mode grants trusted local automation
+access to desktop controls. The app uses the existing audio device adapter
+or runs the installed FFmpeg executable with fixed capture arguments. Use
+a trusted installation and executable search path. Screen and output capture
+can include other applications, alerts and private information. Recordings
+are local, unencrypted media in a separate per-project directory. They are
+not added to the index, sent to a model or included in a project share by
+the recorder. Local programs with file access can still read them.
 
 A [project](docs/projects.md) limits what Sovra's own look-ups may return in a chat.
 Files, notes and folders added to a project, and details learned from its chats, are

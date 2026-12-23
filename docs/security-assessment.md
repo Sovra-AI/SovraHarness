@@ -427,6 +427,13 @@ model context. The recipient's service and devices also hold their own copies;
 local deletion cannot revoke a delivered message.
 Evidence: [messaging authorization and delivery](../crates/sovra-runtime/src/connections/messaging.rs).
 
+**Group discovery.** Local multicast can be unavailable at startup or stop
+delivering announcements later. Switching to an explicit invite uses the
+existing invitation checks and transport policy. It does not scan the subnet,
+publish the pairing code or enable a relay in local-only mode. Relay-only
+mode does not start group multicast discovery.
+See [Groups](groups.md#start-or-join).
+
 **Groups: content encryption with explicit history-sharing semantics.**
 The mesh cipher uses AES-256-GCM with random 96-bit nonces for lane content,
 and binds authenticated data to group/lane/key/author context supplied by core.
@@ -590,6 +597,24 @@ The phone can display these offline from the development server. Each update
 requires the result ID, session and current version to fetch its contents.
 
 ### Projects
+
+Explicit project chat commands can change notes, meetings, reminders, board
+cards and enabled sources within the active project. Linking a note copies
+its current text into the meeting. Later changes to the source do not revoke
+that copy. Group sharing still requires review and a separate send.
+
+The desktop Record panel requires a local start action. Paired remote input
+cannot start recording. Closing the window stops capture and saves the
+recording, even if other tasks continue in the background. Discard
+confirmation applies to the current recording only.
+Development mode grants trusted local automation
+access to desktop controls. The app uses the existing audio device adapter
+or runs the installed FFmpeg executable with fixed capture arguments. Use
+a trusted installation and executable search path. Screen and output capture
+can include other applications, alerts and private information. Recordings
+are local, unencrypted media in a separate per-project directory. They are
+not added to the index, sent to a model or included in a project share by
+the recorder. Local programs with file access can still read them.
 
 A [project](projects.md) limits what Sovra's own look-ups may return in a chat.
 Files, notes and folders added to a project, and details learned from its chats, are

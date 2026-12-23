@@ -1,5 +1,6 @@
 //! The main window's root view: title bar (when the app draws one), Login, the workspace, and status bar.
 
+mod project_chat;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
     input::{InputEvent, InputState, TextareaState},
@@ -42,6 +43,8 @@ pub(crate) struct PendingDelete(Option<String>);
 impl gpui_kit::Global for PendingDelete {}
 
 impl PendingDelete {
+    pub(crate) const RECORDING: &str = "discard-recording";
+
     pub(crate) fn thread(session_id: &str) -> String {
         format!("thread:{session_id}")
     }
@@ -217,10 +220,7 @@ pub struct Shell {
     _people_search_events: Subscription,
     /// Exact text of Message on `WhatsApp`, until that review appears in chat.
     pub(crate) people_open_review: Option<String>,
-    /// The chat model's choices, open above the message box.
-    pub(crate) chat_models_open: bool,
-    /// How many chat model names are shown before "Show more models".
-    pub(crate) chat_models_shown: usize,
+    pub(crate) chat_model_picker: Option<crate::composer::ChatModelPicker>,
     models: Entity<crate::ModelsView>,
     ai_tiers: Entity<crate::ai_tiers_view::AiTiersView>,
     team_view: Entity<crate::team_view::TeamView>,
@@ -1157,6 +1157,14 @@ impl Shell {
                             shell.state.code.clock = crate::notifications_view::now();
                         }
                         if let sovra_core::Event::Projects(event) = &event {
+                            // A confirmation belongs to one take. Timer ticks keep it
+                            // armed, but stopping or starting a take must clear it.
+                            if let sovra_core::projects::ProjectEvent::Recording(status) = event
+                                && !matches!(status.phase, sovra_core::projects::RecordingPhase::Running(_))
+                                && PendingDelete::is(cx, PendingDelete::RECORDING)
+                            {
+                                shell.forget_pending_delete(cx);
+                            }
                             shell.projects_view.update(cx, |view, cx| view.meeting_event(event, cx));
                         }
                         if let Some(command) = shell.state.apply_event(&event) {
@@ -1580,8 +1588,7 @@ impl Shell {
             people_list: std::cell::RefCell::default(),
             _people_search_events: people_search_events,
             people_open_review: None,
-            chat_models_open: false,
-            chat_models_shown: 0,
+            chat_model_picker: None,
             models,
             code_view: cx
                 .new(|cx| crate::code_view::CodeView::new(shell_handle.clone(), window, cx)),
@@ -2061,6 +2068,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Older phones reselect Chat when the picker hides the message box.
+        // Keep the search and its keyboard focus until the person chooses or cancels.
+        if tab == NavTab::Chat && self.state.active_tab == tab && self.chat_model_picker.is_some() {
+            self.history_overlay_open = false;
+            cx.notify();
+            return;
+        }
         if self
             .phone_navigation
             .decline_return(tab, self.state.remote_control.session, cx)
@@ -2078,6 +2092,7 @@ impl Shell {
     }
 
     pub fn select_tab(&mut self, tab: NavTab, cx: &mut Context<Self>) {
+        self.chat_model_picker = None;
         self.knowledge_map.close();
         self.explorer.reading_personal_source = false;
         self.phone_navigation.changing_tab(
@@ -2337,7 +2352,7 @@ impl Shell {
 
     pub fn submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
-        if self.accept_skill_suggestion(window, cx) {
+        if self.accept_skill_suggestion(true, window, cx) {
             return;
         }
         let mut text = self.composer_input.read(cx).value().to_string();
@@ -2377,11 +2392,11 @@ impl Shell {
                 let draft = self.composer_input.read(cx).value().to_string();
                 if !draft.is_empty() && !question.is_empty() {
                     self.fill_composer_draft(&format!("{draft}\n{question}"), window, cx);
-                    self.skill_menu.notice = Some(
-                        "This project already had a draft. Review both parts before sending."
-                            .into(),
+                    self.project_draft_notice(
+                        "This project already had a draft. Review both parts before sending.",
+                        window,
+                        cx,
                     );
-                    cx.notify();
                     return;
                 }
                 if question.is_empty() {
@@ -2390,6 +2405,17 @@ impl Shell {
             }
             self.fill_composer_draft(question, window, cx);
             text = question.into();
+        }
+        if self.project_navigation(&text, window, cx) {
+            return;
+        }
+        if self.state.chat_project().is_some()
+            && matches!(
+                text.trim().to_ascii_lowercase().as_str(),
+                "project help" | "help" | "project skills"
+            )
+        {
+            text = "What can I do in this project?".into();
         }
         // Opening another helpers' room would lose the current project's
         // source switches. File lookups stay in this conversation.
@@ -3273,6 +3299,7 @@ impl Shell {
         let previous = self.state.session_id.clone();
         self.forget_pending_delete(cx);
         if self.state.select_thread(session_id) {
+            self.chat_model_picker = None;
             // Each conversation keeps its own unsent words.
             if previous != self.state.session_id {
                 self.cancel_preparation(cx);
@@ -4031,6 +4058,7 @@ impl Render for Shell {
             .sovra_text(TextRole::Body, cx)
             .child(crate::app_menu::wheel_zoom())
             .children(title_bar)
+            .children(crate::projects_view::recording_banner(self, cx))
             .children(crash_notice)
             .child(body_view)
             .child(
@@ -4440,7 +4468,11 @@ impl Shell {
                         .min_h_0()
                         .h_full()
                         .overflow_hidden()
-                        .child(render_chat_column(self, cx))
+                        .child(if let Some(picker) = &self.chat_model_picker {
+                            picker.render(self, cx).into_any_element()
+                        } else {
+                            render_chat_column(self, cx).into_any_element()
+                        })
                         .into_any_element(),
                     NavTab::Knowledge => render_knowledge_view(self, cx).into_any_element(),
                     NavTab::Skills => crate::skill_library::render(self, cx).into_any_element(),
@@ -4685,7 +4717,93 @@ mod tests {
         })
     }
 
+    #[gpui_kit::test]
+    fn chat_model_picker_fits_and_escape_preserves_the_draft(cx: &mut TestAppContext) {
+        use gpui_kit::component::{Theme, ThemeMode};
+        use sovra_core::models::InterfaceScale;
+
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut view = None;
+        let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            view = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = view.unwrap();
+        for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+            let dimensions = size(px(width), px(height));
+            cx.simulate_window_resize(window.into(), dimensions);
+            for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                cx.update_window(window.into(), |_, window, cx| {
+                    crate::design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                    Theme::change(mode, Some(window), cx);
+                    shell.update(cx, |shell, cx| {
+                        shell.fill_composer_draft("my draft", window, cx);
+                    });
+                    window.render_frame(cx);
+                    window.click("chat-model-chip", cx);
+                    window.render_frame(cx);
+                    let list = window.find("chat-model-scroll").bounds();
+                    assert!(
+                        list.bottom() <= dimensions.height && list.size.height > px(0.),
+                        "{list:?}"
+                    );
+                    assert!(
+                        list.left() >= px(0.) && list.right() <= dimensions.width,
+                        "{list:?}"
+                    );
+                    assert!(window.find("chat-model-cancel").visible());
+                    assert!(window.find("chat-models-empty").visible());
+                })
+                .unwrap();
+                cx.simulate_keystrokes(window.into(), "a b escape");
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    assert!(window.try_find("chat-model-picker").is_none());
+                    assert!(message_box_focused(&shell, window, cx));
+                    assert_eq!(
+                        shell.read(cx).composer_input.read(cx).value().as_ref(),
+                        "my draft"
+                    );
+                })
+                .unwrap();
+            }
+        }
+    }
+
     /// New chat leaves the message box focused, from another page and from another field.
+    #[gpui_kit::test]
+    fn reselecting_chat_keeps_the_model_picker_until_new_chat(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let window = cx.open_window(size(px(1280.), px(1200.)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            Root::new(shell, window, cx)
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("chat-model-chip", cx);
+            window.render_frame(cx);
+            window.click("nav-chat", cx);
+            window.render_frame(cx);
+            assert!(window.find("chat-model-cancel").visible());
+        })
+        .unwrap();
+        cx.simulate_keystrokes(window.into(), "escape");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("chat-model-picker").is_none());
+            window.click("chat-model-chip", cx);
+            window.render_frame(cx);
+            window.click("chat-new-btn", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("chat-model-picker").is_none());
+            assert!(window.find("chat-model-chip").visible());
+        })
+        .unwrap();
+    }
+
     #[gpui_kit::test]
     fn new_chat_focuses_the_message_box(cx: &mut TestAppContext) {
         let (client, _commands, _events) = Client::loopback();

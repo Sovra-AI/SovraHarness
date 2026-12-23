@@ -160,6 +160,15 @@ skills or their resources. Package metadata can disable automatic use with
 `sovra-example` in a skill's metadata is the everyday request its **Skills** page
 card shows and **Try the example** puts in the chat.
 
+## Work in a project
+
+In **Skills**, try the project examples. In chat, type `@`, choose the project
+and try `/note Budget: Allow 500`, `/todo call Malik tomorrow at 9am` or
+`/project-meeting Weekly`. Use `/project-help` to see the available commands.
+If you start with a shortcut, choose a project and review your words before
+sending. `/record screen` opens [recording options](projects.md#record-a-meeting)
+on the computer. Only the Start button begins recording.
+
 ## Add and read folders
 
 1. Open **Knowledge → Files** and add folders, or use `/index-folder` in chat.

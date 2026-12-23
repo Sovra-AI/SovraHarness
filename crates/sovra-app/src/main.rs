@@ -438,6 +438,17 @@ fn main() -> anyhow::Result<ExitCode> {
             ))),
             schedule_search: None,
             notifications: Some(data_dir.as_path().join("notifications")),
+            recording_selector: if cfg!(target_os = "macos") {
+                std::env::var_os("SOVRA_SYSTEM_AUDIO_DEVICE").and_then(|v| v.into_string().ok())
+            } else if cfg!(target_os = "linux")
+                && std::env::var_os("WAYLAND_DISPLAY").is_none()
+                && !std::env::var_os("XDG_SESSION_TYPE")
+                    .is_some_and(|s| s.eq_ignore_ascii_case("wayland"))
+            {
+                std::env::var_os("DISPLAY").and_then(|v| v.into_string().ok())
+            } else {
+                None
+            },
             projects: Some(data_dir.as_path().join("projects")),
             screen_packages: Some(data_dir.as_path().join("screen-packages")),
             updates: Some(sovra_runtime::UpdatesConfig {

@@ -1,5 +1,7 @@
 //! A turn is bound to a real membership, never a project name supplied by the model.
 //! Recheck the membership on every read and inside the board write lock.
+mod notes;
+mod operations;
 use super::{ProjectsRuntime, Shared};
 use crate::{ActiveRun, artifacts::ArtifactRuntime};
 use serde_json::{Value, json};
@@ -225,6 +227,9 @@ impl Session {
         result
     }
 
+    pub(crate) fn belongs_to(&self, id: &str) -> bool {
+        self.project_id == id
+    }
     pub(crate) fn local(
         self: &Arc<Self>,
         prompt: &str,
@@ -265,6 +270,18 @@ impl Session {
 
     async fn answer(&self, request: ProjectRequest) -> Result<String, String> {
         let p = self.current().await?;
+        match request {
+            ProjectRequest::Note(note) => return self.note_reply(&p, note).await,
+            ProjectRequest::Operation(op) => return self.operation_reply(&p, op).await,
+            ProjectRequest::Help => {
+                return Ok(format!(
+                    "**{}**\n\n{}",
+                    literal(&p.name),
+                    sovra_core::projects::PROJECT_HELP
+                ));
+            }
+            _ => {}
+        }
         if let ProjectRequest::Todo(task) = &request {
             let zone = crate::user_zone();
             let (title, reminder) =

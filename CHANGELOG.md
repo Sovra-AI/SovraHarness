@@ -13,6 +13,40 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.60.0] — 2026-12-23
+
+- **Closing the window stops and saves meeting recordings.** Recording
+  ends even if other work continues. Discard asks for confirmation afresh
+  on each recording.
+
+- **Run a project from chat.** Start on the project page or type `@` and choose a project. Save notes, link them to meetings, turn actions into tasks, set reminders and review sharing. Try `/project-help` for examples.
+- **Record a meeting on this computer.** Choose microphone, computer audio or screen, check everyone agrees, then press Start. Stop and save or discard from any page. [Recording requirements](docs/projects.md#record-a-meeting) depend on your computer.
+
+## [0.59.0] — 2026-12-23
+
+- **Updated HTML sanitization.** The desktop now uses ammonia 4.2.7 to address RUSTSEC-2026-0716.
+
+- **Faster local pull request checks.** Developers can reuse compiled dependencies
+  across trusted checkouts and see how long each check took.
+  Desktop PRs tested by the owner skip duplicate tests at merge time.
+  The shared Mac command limits concurrent tests to reduce timeouts.
+  The merge check compares Git trees before requesting a build slot.
+  PR notes identify linked desktop work so independent mobile changes skip the desktop queue.
+
+- **PR watcher.** The active coding agent processes one PR at a time and resumes watching after verifying the merge on main. The create-pr skill records linked mobile work and confirms publication. Installation covers Antigravity, OpenCode, Codex, Claude Code and Grok.
+
+- **Join a group on a restricted network.** When nearby discovery cannot reach
+  the other computer, Sovra explains how to join by private invite link.
+  Direct connections remain available without multicast. Relay-only mode
+  no longer advertises the computer on the local network.
+
+## [0.58.1] — 2026-12-23
+
+- **Find a model in Chat.** Search all connected chat models by name or provider,
+  scroll the results and switch models without losing your draft. Search and
+  Cancel stay within reach even on a small screen. Returning to Chat from a paired
+  phone keeps the model list open.
+
 ## [0.58.0] — 2026-12-22
 
 - **Tell development windows apart by session name.** Click **Development
@@ -5832,7 +5866,10 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.58.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.60.0...HEAD
+[0.60.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.59.0...v0.60.0
+[0.59.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.58.1...v0.59.0
+[0.58.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.58.0...v0.58.1
 [0.58.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.1...v0.58.0
 [0.57.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.0...v0.57.1
 [0.57.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.56.0...v0.57.0

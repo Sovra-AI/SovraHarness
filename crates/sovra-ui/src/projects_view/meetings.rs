@@ -36,6 +36,12 @@ pub(super) struct MeetingsState {
     next: u64,
 }
 
+impl MeetingsState {
+    pub(super) fn editing(&self, id: &str) -> bool {
+        self.drafts.contains_key(id)
+    }
+}
+
 struct Editor {
     id: String,
     revision: u64,
@@ -127,7 +133,7 @@ impl ProjectsView {
             .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Meetings, cx)))
     }
 
-    fn edit_meeting(
+    pub(super) fn edit_meeting(
         &mut self,
         id: &str,
         meeting_id: Option<&str>,
@@ -303,7 +309,7 @@ impl ProjectsView {
                 ),
         );
         if project.meetings.is_empty() {
-            panel = panel.child(caption("meetings-empty","Write or paste your notes. Start a line with “Action:” to turn it into a task on this project’s board.",cx));
+            panel = panel.child(caption("meetings-empty","Try “Create meeting: Weekly” above, or choose New meeting to write notes. Start a line with “Action:” to make a board task.",cx));
         }
         if full {
             panel = panel.child(caption("meetings-full",format!("This project has reached its limit of {MAX_MEETINGS} meetings. You can still edit them."),cx));

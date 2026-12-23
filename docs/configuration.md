@@ -15,6 +15,7 @@ and Models. Environment changes require restarting the app.
 | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | Agent configuration fallback; Gemini takes precedence. This does not replace the Models setup flow. |
 | `SOVRA_GOOGLE_CLIENT_ID`, `SOVRA_GOOGLE_CLIENT_SECRET` | Desktop OAuth client fallback: saved Settings client, then startup environment, then build-time values. See [Google](google.md). |
 | `SOVRA_SEARXNG_URL` | Optional additional web-search source. Omitting it does not disable other web search. |
+| `SOVRA_SYSTEM_AUDIO_DEVICE` | macOS only. The BlackHole device receiving playback for [computer audio recording](projects.md#record-a-meeting). Accepts `BlackHole 2ch`, `BlackHole 16ch` or `BlackHole 64ch`. |
 | `SOVRA_MEMORY_EXTRACTION_SLOTS` | Background memory-extraction capacity, read once at startup. Unset, unreadable, or `0` means 4; any other value is limited to 1–16. See [memory limits](memory-capture-and-recall.md#limits-in-force). |
 | `SOVRA_GROUP_REACH=local` | Direct group networking without Internet discovery/relays. `relay` sends all group traffic through a relay and never connects directly, to check that a group still works on a network that blocks direct connections; it is slower. Other values, including unset, select Internet reach. |
 | `SOVRA_REMOTE_REACH=local` | Direct phone-control networking without Internet discovery/relays. Other values select Internet reach. This does not enable phone control. |
@@ -60,6 +61,7 @@ accounts, memory or connections.
 | `code/` | Code session state (`sessions.json`), conversation snapshots, and `snapshots/` for file history. Long tool text is under `tool-output/` and removed after seven days. |
 | `plugins/` | Installed plugins (`plugins.json`) and their saved workspace data |
 | `voice/` | Voice on/off and speed (`settings.json`), plus downloaded speech files. Scratch recordings are removed. |
+| `recordings/project-<id>/` | [Project recordings](projects.md#record-a-meeting) you keep, separate from searchable sources and project sharing. |
 | `laya/` | Laya weights, downloaded only when you ask |
 | `whatsapp/` | WhatsApp session database, including pairing credentials |
 | `connected-services/services.json` | Saved MCP service catalog |

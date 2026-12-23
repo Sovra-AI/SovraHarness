@@ -24,6 +24,18 @@ billing guarantees, model-quality rankings, or promises that a free model will
 remain available. **Browse all models** opens the full catalog. Cached results
 remain visible during refresh or when a server is offline.
 
+## Switch models in Chat
+
+Select **Change the chat model** above the message box. Type part of a model or
+provider name to search all connected chat models. Clear the search to see the
+list again. Scroll through the results and choose **Show more models** to see
+the next 30. The current model stays named above the search box.
+
+Select a model to return to Chat. Its name appears above your draft once the
+change is confirmed. Switching starts fresh provider history. **Cancel change**
+or Escape returns to the same draft without switching. If no other models are
+listed, open **Models** to connect a service or refresh its list.
+
 ## A focused Models home
 
 Once connected, the home shows **Your chat model · Ready**, its name, estimated
