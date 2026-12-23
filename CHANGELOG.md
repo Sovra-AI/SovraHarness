@@ -13,6 +13,15 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.60.0] — 2026-12-23
+
+- **Closing the window stops and saves meeting recordings.** Recording
+  ends even if other work continues. Discard asks for confirmation afresh
+  on each recording.
+
+- **Run a project from chat.** Start on the project page or type `@` and choose a project. Save notes, link them to meetings, turn actions into tasks, set reminders and review sharing. Try `/project-help` for examples.
+- **Record a meeting on this computer.** Choose microphone, computer audio or screen, check everyone agrees, then press Start. Stop and save or discard from any page. [Recording requirements](docs/projects.md#record-a-meeting) depend on your computer.
+
 ## [0.59.0] — 2026-12-23
 
 - **Updated HTML sanitization.** The desktop now uses ammonia 4.2.7 to address RUSTSEC-2026-0716.
@@ -5857,7 +5866,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.59.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.60.0...HEAD
+[0.60.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.58.1...v0.59.0
 [0.58.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.58.0...v0.58.1
 [0.58.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.57.1...v0.58.0
