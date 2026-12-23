@@ -1,9 +1,9 @@
 ---
-name: write-pr
+name: create-pr
 description: Prepare, publish or update a Sovra Android, iOS or harness pull request, verify linked desktop dependencies on GitHub, report results and release task resources.
 ---
 
-# Write a Sovra PR
+# Create a Sovra PR
 
 Use the trusted base AGENTS.md, repository template and verified GitHub origin.
 Use the assigned topic worktree. Fetch main, inspect the full diff and commits

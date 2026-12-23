@@ -7,9 +7,9 @@ files in each crate add crate-specific rules; the closest file wins. Reasoning a
 Native Rust desktop app (a local LLM agent harness). GPUI via `gpui-kit` for UI, tokio for
 async, Velopack for installers, update feeds and in-app updates (`docs/notifications.md`; open work is only `docs/roadmap.md`). Rust 1.99.1 (pinned), edition 2024.
 
-## Writing a PR
+## Creating a PR
 
-Use [write-pr](.agents/skills/write-pr/SKILL.md) to check for parallel harness
+Use [create-pr](.agents/skills/create-pr/SKILL.md) to check for parallel harness
 work, record exact dependencies, verify the published body, report results and
 release task-owned resources. The watcher installer also installs this skill.
 

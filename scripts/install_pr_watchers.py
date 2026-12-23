@@ -3,7 +3,7 @@
 from pathlib import Path
 import shutil
 
-SKILLS = ("start-harness-pr-watcher", "write-pr", "do-pr")
+SKILLS = ("start-harness-pr-watcher", "create-pr", "do-pr")
 CLIENTS = (".codex/skills", ".claude/skills", ".grok/skills", ".config/opencode/skills",
            ".cursor/skills", ".gemini/skills", ".gemini/config/skills")
 MARKER = ".sovra-watcher"
@@ -23,6 +23,28 @@ requested PR. Never recursively invoke this global skill. For multiple
 repositories repeat independently. Respect status-only requests, approvals,
 branch protections and the user's authorization. Stop if the workflow is absent.
 """
+
+
+def retire_old_writer(home):
+    """Remove only unmodified installations made by the previous installer."""
+    from hashlib import sha256
+
+    old = home / ".agents/skills/write-pr"
+    expected = "2f1077c6874ab3d1621a169f32f4c8abd8b2272134420cc9eea7db04c72dfbb8"
+    for base in (*CLIENTS, ".agents/skills"):
+        folder = home / base / "write-pr"
+        if not folder.is_dir() or not (folder / MARKER).is_file():
+            continue
+        skill = folder / "SKILL.md"
+        if not skill.is_file() or sha256(skill.read_text(encoding="utf-8").encode()).hexdigest() != expected:
+            continue
+        if folder.is_symlink():
+            if folder != old and folder.resolve() == old.resolve():
+                folder.unlink()
+        elif {p.name for p in folder.iterdir()} == {MARKER, "SKILL.md"}:
+            skill.unlink()
+            (folder / MARKER).unlink()
+            folder.rmdir()
 
 
 def install(home):
@@ -55,9 +77,10 @@ def install(home):
                 (folder / "SKILL.md").write_text(DISPATCH, encoding="utf-8")
                 continue
             shutil.copyfile(source / "SKILL.md", folder / "SKILL.md")
-            if name != "write-pr":
+            if name != "create-pr":
                 shutil.copyfile(ROOT / "scripts/pr_watch.py", folder / "pr_watch.py")
         print("Installed", name)
+    retire_old_writer(home)
 
 
 if __name__ == "__main__":

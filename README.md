@@ -276,9 +276,9 @@ choose **Continue with Google** on the welcome screen. Sign in with Google in yo
 browser and Sovra brings your workspace forward. Your account appears in **Connections → Google**, where you can choose which Google services to allow.
 See [verification status](docs/advanced-sign-in.md).
 
-## Writing a PR
+## Creating a PR
 
-Use [write-pr](.agents/skills/write-pr/SKILL.md) to check for parallel harness
+Use [create-pr](.agents/skills/create-pr/SKILL.md) to check for parallel harness
 work, record exact dependencies, verify the published body, report results and
 release task-owned resources. The watcher installer also installs this skill.
 
