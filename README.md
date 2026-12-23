@@ -288,8 +288,9 @@ Use [start-harness-pr-watcher](.agents/skills/start-harness-pr-watcher/SKILL.md)
 session. It syncs main, pauses for one ready PR and runs this repository's
 PR workflow through the agent. It resumes after verifying the merge on GitHub
 and local main. Keep the session open. On failure inspect the paused PR.
-For clients without repository skill discovery, run
-`python3 scripts/install_pr_watchers.py` from this repository once per computer.
+Run `python3 scripts/install_pr_watchers.py` once per repository on each
+computer (Windows can use `py -3`). Open a new Codex, Claude Code,
+Antigravity, OpenCode or Grok session to pick up the skills.
 
 </details>
 

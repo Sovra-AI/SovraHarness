@@ -1,13 +1,28 @@
 #!/usr/bin/env python3
-"""Install the PR watcher skill into local coding clients."""
+"""Install the PR skills into local coding clients."""
 from pathlib import Path
 import shutil
 
-SKILLS = ("start-harness-pr-watcher", "write-pr")
+SKILLS = ("start-harness-pr-watcher", "write-pr", "do-pr")
 CLIENTS = (".codex/skills", ".claude/skills", ".grok/skills", ".config/opencode/skills",
-           ".cursor/skills", ".gemini/skills")
+           ".cursor/skills", ".gemini/skills", ".gemini/config/skills")
 MARKER = ".sovra-watcher"
 ROOT = Path(__file__).resolve().parents[1]
+
+
+# A machine can have several Sovra repositories. Always dispatch to the
+# current repository instead of copying the last installed platform's policy.
+DISPATCH = """---
+name: do-pr
+description: Review and process a Sovra pull request using the target repository's trusted PR workflow.
+---
+
+Verify the repository and target branch. From the trusted base read AGENTS.md
+and .agents/skills/do-pr/SKILL.md directly and follow that file for the
+requested PR. Never recursively invoke this global skill. For multiple
+repositories repeat independently. Respect status-only requests, approvals,
+branch protections and the user's authorization. Stop if the workflow is absent.
+"""
 
 
 def install(home):
@@ -16,6 +31,10 @@ def install(home):
         canonical = home / ".agents/skills" / name
         for base in (".agents/skills", *CLIENTS):
             folder = home / base / name
+            if name == "do-pr" and folder.exists() and not (folder / MARKER).is_file():
+                if not (folder / "SKILL.md").is_file():
+                    raise RuntimeError(f"Refusing to replace {folder}")
+                continue  # Preserve an existing cross-repository skill.
             if folder.is_symlink():
                 if folder.resolve() != canonical.resolve():
                     raise RuntimeError(f"Refusing to replace {folder}")
@@ -32,6 +51,9 @@ def install(home):
                     pass
             folder.mkdir(exist_ok=True)
             (folder / MARKER).touch()
+            if name == "do-pr":
+                (folder / "SKILL.md").write_text(DISPATCH, encoding="utf-8")
+                continue
             shutil.copyfile(source / "SKILL.md", folder / "SKILL.md")
             if name != "write-pr":
                 shutil.copyfile(ROOT / "scripts/pr_watch.py", folder / "pr_watch.py")
