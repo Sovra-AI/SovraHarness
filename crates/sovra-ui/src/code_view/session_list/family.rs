@@ -94,13 +94,25 @@ impl<'a> Family<'a> {
         if !row.shown(filter, "") {
             return None;
         }
-        if !query.is_empty() && !row.shown(Filter::All, query) {
-            destination = self
-                .members
-                .iter()
-                .copied()
-                .find(|a| Session::external(a).shown(Filter::All, query))?;
-            row.description = Session::external(destination).title;
+        if !query.is_empty() {
+            // The group description can borrow a working helper's title. Match
+            // actual conversations first, keeping the usual priority on ties.
+            let matched = std::iter::once(destination)
+                .chain(
+                    self.members
+                        .iter()
+                        .copied()
+                        .filter(|a| a.id != destination.id),
+                )
+                .find(|a| Session::external(a).shown(Filter::All, query));
+            if let Some(member) = matched {
+                destination = member;
+                if member.id != self.root.id || self.unlinked {
+                    row.description = Session::external(member).title;
+                }
+            } else if !row.shown(Filter::All, query) {
+                return None;
+            }
         }
         row.source = Source::External(destination);
         Some(row)
@@ -202,6 +214,28 @@ mod tests {
         assert!(groups[0].listed(Filter::Attention, "weather").is_some());
         assert!(groups[0].listed(Filter::Saved, "").is_none());
         assert!(groups[1].unlinked);
+    }
+
+    #[test]
+    fn searching_for_the_working_helper_opens_its_own_conversation() {
+        let mut team = [agent("main", None), agent("child", Some("main"))];
+        team[0].title = Some("Garden plan".into());
+        team[1].title = Some("Rain forecast".into());
+        team[1].activity = Some("Working".into());
+        let groups = families(&team);
+        for (query, expected) in [
+            ("", "main"),
+            ("rain", "child"),
+            ("garden plan", "main"),
+            ("1 working", "main"),
+        ] {
+            let row = groups[0].listed(Filter::Live, query).unwrap();
+            let Source::External(member) = row.source else {
+                panic!("expected an external session");
+            };
+            assert_eq!(member.id, expected, "searching for {query:?}");
+        }
+        assert!(groups[0].listed(Filter::All, "unrelated").is_none());
     }
 
     #[test]

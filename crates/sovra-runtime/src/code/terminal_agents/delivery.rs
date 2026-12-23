@@ -20,7 +20,7 @@ const QUEUE: &str = "Queue a follow-up for this Codex session. The command inclu
 const RESUME: &str = "Continue this saved session in its original folder. Your helper can use its own tools and permissions. Only send if you trust this project.";
 static REQUEST: AtomicU64 = AtomicU64::new(1);
 
-fn valid(provider: Provider, id: &str) -> bool {
+pub(in crate::code) fn valid_session_id(provider: Provider, id: &str) -> bool {
     if provider == Provider::OpenCode {
         return id.starts_with("ses_")
             && (5..=128).contains(&id.len())
@@ -48,7 +48,7 @@ pub(in crate::code) fn route(agent: &Agent) -> (Option<&'static str>, &'static s
     if !agent
         .session_id
         .as_deref()
-        .is_some_and(|id| valid(agent.provider, id))
+        .is_some_and(|id| valid_session_id(agent.provider, id))
     {
         return (None, UNAVAILABLE);
     }

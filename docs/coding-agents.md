@@ -616,7 +616,8 @@ resumes a conversation.
 
 Opening an external session shows up to 40 recent public messages and
 activity entries when available. The provider may not have saved every
-turn. Check **Agents** for individual helpers. Use **Back to sessions**
+turn. Check **Agents** for individual helpers. Searching for a helper by
+its unique title opens that helper when you select the result. Use **Back to sessions**
 to return to the list. Follow a notification from the bell to open the
 session that needs you.
 

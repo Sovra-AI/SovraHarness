@@ -381,10 +381,9 @@ fn session_arg(provider: Provider, args: &[&str]) -> Option<String> {
         } else {
             continue;
         };
-        return (id.starts_with("ses_")
-            && (5..=128).contains(&id.len())
-            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-        .then(|| id.to_owned());
+        // An open session must not appear as a separate, resumable saved row.
+        return crate::code::engine::delivery::valid_session_id(provider, id)
+            .then(|| id.to_owned());
     }
     None
 }
@@ -805,6 +804,11 @@ mod tests {
         let session = |args: &[&str]| session_arg(Provider::OpenCode, args);
         assert_eq!(session(&["--session=ses_1AB"]).as_deref(), Some("ses_1AB"));
         assert_eq!(session(&["-s", "ses_3"]).as_deref(), Some("ses_3"));
+        assert_eq!(
+            session(&["--session", "ses_live-42"]).as_deref(),
+            Some("ses_live-42")
+        );
+        assert!(session(&["--session=ses_"]).is_none());
         assert!(session(&["--session", "ses_../../file"]).is_none());
         assert!(session(&["--", "--session=ses_123"]).is_none());
         assert!(session_arg(Provider::Grok, &["-s", "ses_123"]).is_none());
