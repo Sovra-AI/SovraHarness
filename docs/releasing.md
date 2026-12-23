@@ -3,7 +3,7 @@
 Sovra is distributed from source for now. Users build Sovra from this
 repository; binary installers, Velopack feeds and GitHub release publishing are
 paused. Verify new work before opening the PR with `cargo xtask ci` and
-Development MCP on the development machine. See the
+Development MCP on the development machine. All tests run locally through the harness built-in MCP server. See the
 [desktop PR handoff](../AGENTS.md#desktop-pr-handoff) before starting a build on
 the merge machine.
 

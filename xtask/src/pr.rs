@@ -1,7 +1,7 @@
 //! `cargo xtask pr`: push a finished branch and open its pull request.
 //!
-//! The pull request stays open. All tests run locally through the harness
-//! built-in MCP server (`sovra --development-mcp`). This command does not merge the pull request.
+//! The pull request stays open.
+//! All tests run locally through the harness built-in MCP server (`sovra --development-mcp`).
 
 use std::path::Path;
 use std::process::Command;

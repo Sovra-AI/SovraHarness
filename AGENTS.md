@@ -363,7 +363,7 @@ are the source users build. Every agent owns keeping the source version and chan
   Never expose secrets, arbitrary code/shell execution, raw domain-command access,
   or unbounded data dumps. Keep the core validation/runtime IO/UI-render boundary,
   local-only authentication, revocation, request limits and owned task cleanup.
-- All tests run locally through this harness built-in MCP server. If a test cannot be run, report the exact unavailable operation
+- All tests run locally through the harness built-in MCP server. If a test cannot be run, report the exact unavailable operation
   and the coverage gap; do not claim it passed.
 - Development control authentication remains separate from credential storage;
   the `cargo xtask dev` startup default does not weaken release keychain storage

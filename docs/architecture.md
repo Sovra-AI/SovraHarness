@@ -157,7 +157,7 @@ and the [roadmap](roadmap.md).
 
 ## Checks and tests
 
-Before opening a PR, run local CI and verify the app through the harness built-in MCP server
+Before opening a PR, run local CI. All tests run locally through the harness built-in MCP server
 ([Development MCP](development-mcp.md): Development mode and
 `sovra --development-mcp`).
 

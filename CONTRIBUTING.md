@@ -110,7 +110,7 @@ plain-English title, description, and example prompt.
 
 ## Tests before opening a PR
 
-Run CI and use the built-in MCP server for live checks. Launch the app
+Run CI before opening the PR. All tests run locally through the harness built-in MCP server. Launch the app
 with `cargo xtask dev` so Development mode is on, then connect
 `sovra --development-mcp` as described in
 [Development MCP](docs/development-mcp.md).
