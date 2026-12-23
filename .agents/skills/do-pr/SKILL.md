@@ -27,4 +27,5 @@ Build only a linked desktop revision needed by the mobile change.
    authorized, using the reviewed head as the expected commit. Never force.
 4. Verify the merge on the fetched base, sync a clean local main by fast-forward
    only, and report the PR, revision, checks, elapsed time and blockers.
-   Preserve unrelated changes and stop only test sessions you started.
+   Follow PR resource cleanup in AGENTS.md on every exit. Remove owned
+   PR-only scratch files, preserve reusable caches and verify cleanup.

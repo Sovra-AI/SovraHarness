@@ -20,6 +20,22 @@ session. It syncs main, pauses for one ready PR and runs this repository's
 PR workflow through the agent. It resumes after verifying the merge on GitHub
 and local main. Keep the session open. On failure inspect the paused PR.
 
+## PR resource cleanup
+
+Track processes and temporary paths created for this PR. Use a private scratch
+directory outside build caches. On success, failure, cancellation or handoff,
+clean up before resuming or returning. Stop only your own test apps, bridges,
+servers, simulators, emulators and background jobs. Restore changed device
+settings. Remove owned one-off exports, screenshots, recordings, temporary
+app data and disposable build outputs once no longer needed. Retain evidence
+required for review or diagnosis and any files needed to resume paused work.
+
+Keep reusable Cargo targets, Gradle caches, Xcode DerivedData, simulators'
+base images, dependency downloads, models and shared sessions. Never run a
+blanket clean or remove a directory of uncertain ownership. Preserve watcher
+state, user files, worktrees and branches under repository rules. Verify cleanup,
+check available memory and disk, and report remaining PR-only resources and why.
+
 ## Product philosophy: effortless for people with no technical knowledge
 
 **Ease of use is Sovra's central product principle.** A person with no technical
