@@ -1,3 +1,4 @@
 - **Faster local pull request checks.** Developers can reuse compiled dependencies
   across trusted checkouts and see how long each check took.
   Desktop PRs tested by the owner skip duplicate tests at merge time.
+  The shared Mac command limits concurrent tests to reduce timeouts.

@@ -397,5 +397,8 @@ The wrapper uses Python 3 and reserves the same Cargo target for CI and dev
 at `~/Library/Caches/Sovra/PR/desktop`. A busy lock fails immediately.
 Use this directory exclusively through the wrapper. For a private cache set
 an absolute CARGO_TARGET_DIR. Keep untrusted changes out of shared caches.
+The wrapper defaults to four concurrent nextest processes. Set
+`NEXTEST_TEST_THREADS` to adjust for host capacity. Running a search fixture
+on every core at once can exceed its deadline.
 The wrapper keeps lean profile settings consistent and always runs Cargo
 against the current checkout. Do not reuse test results from an earlier tree.

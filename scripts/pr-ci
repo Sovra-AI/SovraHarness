@@ -23,4 +23,7 @@ except BlockingIOError:
 os.set_inheritable(lock.fileno(), True)
 os.environ.update(CARGO_TARGET_DIR=str(cache), CARGO_INCREMENTAL="0",
                   CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0")
+# Search fixtures each start a runtime, a database and a model. Running one per
+# logical core makes their fixed deadlines unreliable on a shared workstation.
+os.environ.setdefault("NEXTEST_TEST_THREADS", "4")
 os.execvp("cargo", ["cargo", "xtask", *args])
