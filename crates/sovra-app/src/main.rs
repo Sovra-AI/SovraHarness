@@ -23,6 +23,20 @@ fn main() -> anyhow::Result<ExitCode> {
     // Must run first: handles Velopack install/update/uninstall hooks and may exit.
     velopack::VelopackApp::build().run();
 
+    // An approval hook must emit nothing on failure so the provider can
+    // continue with its own prompt, even if the desktop is no longer open.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--terminal-agent-hook"))
+    {
+        let mut args = std::env::args_os().skip(2);
+        if let (Some(provider), Some(endpoint), None) = (args.next(), args.next(), args.next())
+            && let Some(provider) = provider.to_str()
+        {
+            sovra_runtime::run_terminal_hook(provider, &std::path::PathBuf::from(endpoint));
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+
     // Chrome starts this for the helper in its window. Nothing but messages may
     // reach its output, so it runs before logging and everything else.
     #[cfg(unix)]
@@ -424,6 +438,17 @@ fn main() -> anyhow::Result<ExitCode> {
             ))),
             schedule_search: None,
             notifications: Some(data_dir.as_path().join("notifications")),
+            recording_selector: if cfg!(target_os = "macos") {
+                std::env::var_os("SOVRA_SYSTEM_AUDIO_DEVICE").and_then(|v| v.into_string().ok())
+            } else if cfg!(target_os = "linux")
+                && std::env::var_os("WAYLAND_DISPLAY").is_none()
+                && !std::env::var_os("XDG_SESSION_TYPE")
+                    .is_some_and(|s| s.eq_ignore_ascii_case("wayland"))
+            {
+                std::env::var_os("DISPLAY").and_then(|v| v.into_string().ok())
+            } else {
+                None
+            },
             projects: Some(data_dir.as_path().join("projects")),
             screen_packages: Some(data_dir.as_path().join("screen-packages")),
             updates: Some(sovra_runtime::UpdatesConfig {

@@ -747,7 +747,7 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     assert!(has(&projects, "Button", "Resume Garden site"));
     assert!(
         !has(&projects, "Button", "Resume Recipe box"),
-        "another project's agent"
+        "another project's session"
     );
     assert!(!has(&projects, "Button", "Restore Old blog"));
     // Recent and Archived come with this project's own archived agents.

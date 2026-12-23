@@ -82,7 +82,7 @@ pub fn not_a_project(dir: &std::path::Path, home: Option<&std::path::Path>) -> b
 
 /// Asked when someone starts an agent in a folder where another one is working and
 /// the new one cannot have its own copy. The two answers start it anyway or wait.
-pub const BUSY_QUESTION: &str = "Another agent is working here. Start anyway, or wait?";
+pub const BUSY_QUESTION: &str = "Another session is working here. Start anyway, or wait?";
 
 /// What to do when an agent wants its own copy of a folder that has no starting
 /// point yet.
@@ -103,10 +103,10 @@ pub fn private_note(private: usize) -> Option<String> {
     match private {
         0 => None,
         1 => Some(
-            "1 file that looks private, such as .env, is left out of agents' copies.".to_owned(),
+            "1 file that looks private, such as .env, is left out of sessions' copies.".to_owned(),
         ),
         private => Some(format!(
-            "{} files that look private, such as .env, are left out of agents' copies.",
+            "{} files that look private, such as .env, are left out of sessions' copies.",
             grouped(private)
         )),
     }
@@ -120,7 +120,7 @@ pub fn question(files: usize) -> String {
         files => format!("{} files", grouped(files)),
     };
     format!(
-        "To give each agent its own copy, Sovra needs to save a starting point of this folder ({holds}). Save it?"
+        "To give each session its own copy, Sovra needs to save a starting point of this folder ({holds}). Save it?"
     )
 }
 
@@ -160,10 +160,10 @@ pub enum NoCopy {
 impl NoCopy {
     /// The refusal in plain words, with what to do instead.
     pub fn words(&self) -> String {
-        const INSTEAD: &str = "or start the agent without its own copy";
+        const INSTEAD: &str = "or start the session without its own copy";
         match self {
             Self::InsideAnotherProject { project } => format!(
-                "This folder is part of the project {project}, which has no starting point saved yet. Start an agent in {project} itself first, {INSTEAD}."
+                "This folder is part of the project {project}, which has no starting point saved yet. Start a session in {project} itself first, {INSTEAD}."
             ),
             Self::TooManyFiles => format!(
                 "This folder has more than {} files, which is too many to save as a starting point. Choose the folder of one project instead of a folder that holds many, {INSTEAD}.",
@@ -179,7 +179,7 @@ impl NoCopy {
                 "This folder holds other projects. Choose the folder of one project, {INSTEAD}."
             ),
             Self::NothingSaved => {
-                "This folder has no starting point saved yet, so an agent can't have its own copy of it. Start the agent in the project itself. Or, at the computer, start one with its own copy and say yes when Sovra asks to save a starting point.".to_owned()
+                "This folder has no starting point saved yet, so a session can't have its own copy of it. Start the session in the project itself. Or, at the computer, start one with its own copy and say yes when Sovra asks to save a starting point.".to_owned()
             }
         }
     }
@@ -197,11 +197,11 @@ pub fn within_limits(files: usize, bytes: u64) -> Result<(), NoCopy> {
 }
 
 /// Said when saving a starting point did not work. Whatever was begun is undone.
-pub const SAVE_FAILED: &str = "Couldn't save a starting point of this folder, so nothing in it was changed. Close other programs that are writing in it and try again, or start the agent without its own copy.";
+pub const SAVE_FAILED: &str = "Couldn't save a starting point of this folder, so nothing in it was changed. Close other programs that are writing in it and try again, or start the session without its own copy.";
 
 /// Said when a copy could not be made for a reason only the log can explain. The
 /// tool's own words go to the log, never to the person.
-pub const COPY_FAILED: &str = "Couldn't make a copy of the project for this agent. Start it again without its own copy, and the agent works in the project itself.";
+pub const COPY_FAILED: &str = "Couldn't make a copy of the project for this session. Start it again without its own copy, and the session works in the project itself.";
 
 #[cfg(test)]
 mod tests {
@@ -211,7 +211,7 @@ mod tests {
     fn the_question_names_how_much_would_be_saved() {
         assert_eq!(
             question(12),
-            "To give each agent its own copy, Sovra needs to save a starting point of this folder (12 files). Save it?"
+            "To give each session its own copy, Sovra needs to save a starting point of this folder (12 files). Save it?"
         );
         assert!(question(1).contains("(1 file)"));
         assert!(question(0).contains("(it is empty so far)"));
@@ -248,14 +248,7 @@ mod tests {
         ];
         for words in said {
             let lower = words.to_lowercase();
-            for jargon in [
-                "commit",
-                "git",
-                "repositor",
-                "worktree",
-                "branch",
-                "session",
-            ] {
+            for jargon in ["commit", "git", "repositor", "worktree", "branch", "agent"] {
                 assert!(!lower.contains(jargon), "{jargon} in: {words}");
             }
             assert!(words.ends_with(['.', '?']), "{words}");
@@ -266,7 +259,7 @@ mod tests {
                 project: "garden".into()
             }
             .words()
-            .contains("Start an agent in garden itself first")
+            .contains("Start a session in garden itself first")
         );
     }
 

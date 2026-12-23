@@ -1,6 +1,7 @@
 //! Projects, end to end through the shell with a scripted runtime.
 
 mod board;
+mod chat;
 mod coding;
 mod meetings;
 
@@ -1457,4 +1458,64 @@ fn source_refresh_and_chat_board_round_trip(cx: &mut TestAppContext) {
         before
     );
     assert_eq!(page.asked().len(), 0);
+}
+
+#[gpui_kit::test]
+fn recording_needs_start_stays_visible_outside_projects_and_confirms_discard(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::projects::{
+        RecordingCommand as R, RecordingPhase, RecordingSource, RecordingStatus,
+    };
+    let page = open(cx, 1280., 1000., vec![kitchen()]);
+    page.go(cx);
+    open_card(&page, cx, "Kitchen refit");
+    page.click(cx, "project-record");
+    page.click(cx, "record-output");
+    assert!(
+        !page
+            .asked()
+            .iter()
+            .any(|cmd| matches!(cmd, ProjectCommand::Recording(_)))
+    );
+    page.click(cx, "record-start");
+    let source = RecordingSource::System;
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::Recording(R::Start {
+            id: "kitchen".into(),
+            source
+        })]
+    );
+    let status = |phase| {
+        ProjectEvent::Recording(RecordingStatus {
+            id: "kitchen".into(),
+            phase,
+            source,
+        })
+    };
+    page.tell(cx, status(RecordingPhase::Starting));
+    page.click(cx, "project-new-chat");
+    assert!(page.shows(cx, "record-stop"));
+    page.tell(cx, status(RecordingPhase::Running(15)));
+    page.asked();
+    page.click(cx, "record-discard");
+    assert_eq!(page.asked(), []);
+    page.click(cx, "record-discard");
+    assert_eq!(page.asked(), [ProjectCommand::Recording(R::Cancel)]);
+    page.tell(cx, status(RecordingPhase::Cancelled));
+    assert!(!page.shows(cx, "record-stop"));
+    // A first press on Discard must not apply to the next take.
+    page.tell(cx, status(RecordingPhase::Running(60)));
+    page.click(cx, "record-discard");
+    assert_eq!(page.asked(), []);
+    page.click(cx, "record-stop");
+    assert_eq!(page.asked(), [ProjectCommand::Recording(R::Stop)]);
+    page.tell(cx, status(RecordingPhase::Saved("Test.wav".into())));
+    assert!(!page.shows(cx, "record-stop"));
+    page.tell(cx, status(RecordingPhase::Starting));
+    page.click(cx, "record-discard");
+    assert_eq!(page.asked(), []);
+    page.click(cx, "record-discard");
+    assert_eq!(page.asked(), [ProjectCommand::Recording(R::Cancel)]);
 }

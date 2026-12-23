@@ -46,6 +46,11 @@ pub enum SkillAction {
     Meetings,
     /// Opens Projects; words after `/projects` become the new one's name.
     Projects,
+    ProjectNote,
+    ProjectTask,
+    ProjectMeeting,
+    ProjectGuide,
+    ProjectRecord,
     Models,
     Training,
     Code,
@@ -129,6 +134,56 @@ pub enum SkillAction {
     /// Marks saved material as ready to teach, needing care, or out of date.
     /// It does not start teaching.
     LabelTeaching,
+}
+
+impl SkillAction {
+    /// Expand a project shortcut only after resolving its destination. Keep
+    /// malformed requests in the editor, away from ordinary model chat.
+    pub fn project_command(self, arguments: &str) -> Result<String, &'static str> {
+        let args = arguments.trim();
+        Ok(match self {
+            Self::ProjectNote if args.is_empty() => "Add note".into(),
+            Self::ProjectNote => format!("Add note {args}"),
+            Self::ProjectMeeting if args.is_empty() => "Create meeting".into(),
+            Self::ProjectMeeting => format!("Create meeting: {args}"),
+            Self::ProjectTask if args.is_empty() => "Add todo".into(),
+            Self::ProjectTask => {
+                let command = format!("Add todo to {args}");
+                if command.len() > 512 || args.contains(['\r', '\n']) {
+                    return Err(
+                        "Keep the to-do short and on one line. You can add details on the board.",
+                    );
+                }
+                command
+            }
+            Self::ProjectGuide => match args.to_ascii_lowercase().as_str() {
+                "" | "commands" => "Project commands".into(),
+                "status" => "Show project status".into(),
+                "board" => "Show board".into(),
+                "notes" => "Show notes".into(),
+                "meetings" => "Show meetings".into(),
+                _ => {
+                    return Err(
+                        "Try /project-help on its own, or add status, board, notes or meetings.",
+                    );
+                }
+            },
+            Self::ProjectRecord if args.is_empty() => "Recording options".into(),
+            Self::ProjectRecord => {
+                let command = format!("Record {args}");
+                if !matches!(
+                    crate::projects::project_action(&command),
+                    Some(crate::projects::ProjectAction::Record(_))
+                ) {
+                    return Err(
+                        "Choose a recording source. Try /record microphone, /record computer audio or /record screen.",
+                    );
+                }
+                command
+            }
+            _ => return Err("Choose a project shortcut."),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -8,9 +8,8 @@ Code works as it is. Opening a project, permission modes, approval cards, undo,
 settings files and running without a window are described in
 [Working in the Code workspace](#working-in-the-code-workspace); the rest of this
 guide covers what the helper can draw on and how to steer it.
-Running several at once, each with its own copy of the project, and watching them
-all side by side on the **Agents** page, is in
-[Many coding agents at once](coding-agents.md).
+Open **Sessions** to find a conversation. Choose **Live panes** to follow several
+sessions side by side. See [Coding sessions and agents](coding-agents.md).
 
 Developer words (diff, commit, subagent) are used on the Code tab only.
 
@@ -120,7 +119,7 @@ reasons above). Auto runs commands without a sandbox. The
 other modes ask before anything outside the project, as before.
 
 Everything else sits behind **More** at the top right. On a wide window it stands beside
-the conversation; on a narrow one, above it. At the top are the agent's name (click it, or
+the conversation; on a narrow one, above it. At the top are the session's name (click it, or
 the pencil, to rename it), its folder and the cross that closes **More**; sending a request
 closes it too. Then, in this order:
 
@@ -133,7 +132,7 @@ closes it too. Then, in this order:
   last save (click it to see which). **Save a checkpoint…** saves every change (a git
   commit of the whole project) with a few words about it. **Try an idea on a new branch…**
   switches this folder to a new Git branch. Everyone working directly in the
-  folder sees that branch. For a separate folder, give the agent its own copy.
+  folder sees that branch. For a separate folder, give the session its own copy.
 - **Advanced**, closed until you press it: **Helper style** (OpenCode's agents such as
   Build or Plan), **Language for new code**, **Instructions** (the AGENTS.md and CLAUDE.md
   files the helper follows), **Show thinking** (the helper's reasoning in the
@@ -141,32 +140,30 @@ closes it too. Then, in this order:
   or switch to one), **New worktree…** (the branch in its own folder under
   `.sovra/worktrees`, or `worktree.directory` in `opencode.json`, with a session there,
   leaving this session's files alone) and **Check again**. **Remove its own copy…**
-  appears there only for an agent working in its own copy (a worktree Sovra made). It
-  asks first ("Remove this agent's own copy of the project and archive the agent?"),
-  keeps the work it already saved in the project's history, and is refused while the copy
-  still has changes that are not saved. An agent's own copy is brought into the project,
-  fitted to it or updated from it on its card: see
+  appears only for a session in its own worktree created by Sovra. It asks you to
+  confirm removal of the copy and archiving of the session. Saved work stays in
+  the project’s history. Sovra refuses to remove a copy with unsaved changes.
+  To bring the work into the project or update the copy, see
   [When work can't go in yet](coding-agents.md#when-work-cant-go-in-yet).
-- **Archive this agent**, last and apart: it leaves the list of agents, and its
-  conversation and work are kept under Archived.
+- **Archive this session** moves the conversation and its work to **Archived**.
 
 In a narrow window, where the top bar has no room for them, **Terminal** and **Review
 changes** are under the name in **More** as well.
-The list on the left shows every agent, the ones that need you first, and the archive
-button there shows the ones you put away; its box (**Find an agent or project**) finds
-one by name or folder. It stays open where there is room. Sovra keeps up to 512 agents,
-archived ones included; once it holds that many, no new agent starts and it says so.
+The list on the left shows sessions that need you first. Choose **Archived** to
+see conversations you put away. **Find a session or project** searches by name or
+folder. The list stays open where there is room. Sovra can keep up to 512 sessions,
+including archived ones. It tells you when you reach the limit and cannot start another.
 
-A paired phone shows Code as a screen of its own and can do the same things from it:
-start in a project, follow the helper as it works, allow or decline a step, answer its
-questions, stop it, undo its changes, and read the files and what it changed. What the
+For sessions started through Sovra, a paired phone can start in a project, follow
+the helper, allow or decline a step, answer its questions, stop it, undo its
+changes and read the files. External terminal approvals stay on the computer. What the
 phone reads of this page is in [Code on a phone](remote-control.md#code-on-a-phone).
 
 While Code works on a visual task, a compatible paired phone shows the latest
 preview in the conversation. Sovra makes the preview itself from the visible files
 the helper saved (HTML, CSS, SVG and pictures). The helper is never asked to take a
 picture, so a preview never runs a command, changes a project file or adds a question
-for you. Each agent keeps one preview, **Preview of the result** in Artifacts, and
+for you. Each session keeps one preview, **Preview of the result** in Artifacts, and
 every change updates that same one. Saving the same result again adds a version to
 the saved copy, not another entry. You can keep typing, read an earlier step, or
 reconnect and see the last saved preview. A backend-only edit does not create a
@@ -289,10 +286,10 @@ does the coding** lists it beside **Claude** (Anthropic), **Codex** (OpenAI),
 **Grok** (xAI), **OpenCode** and [**Antigravity** (Google)](#google-antigravity).
 
 The quickest way is to type it: `/coding-helper Claude` in chat or in Code's own
-message box chooses Claude for the open agent (`/coding-helper` on its own shows
+message box chooses Claude for the open session (`/coding-helper` on its own shows
 the choice, and `/coding-helper Sovra` goes back). After switching projects, open
-an agent in the selected project before using the shortcut in chat. The shortcut
-leaves agents in other projects alone.
+a session in the selected project before using the shortcut in chat. The shortcut
+leaves sessions in other projects alone.
 
 If that helper is not on this computer yet, what happens depends on the helper:
 
@@ -320,7 +317,7 @@ To set up a helper that has a Sovra plugin, follow these steps.
 4. In a Code project, open **More** and choose it under **Who does the coding**.
 
 A helper that is on this computer but has nobody signed in can be signed in without
-the plugin and without a chat model: **New agent** lists every helper under **Who
+the plugin and without a chat model: **New session** lists every helper under **Who
 does the work** with an **Install**, **Set up** or **Sign in** button, see
 [Signing in to a helper](coding-agents.md#signing-in-to-a-helper). When a request
 fails because nobody is signed in, Sovra says "Claude isn't signed in on this
@@ -416,15 +413,15 @@ SOVRA_LIVE_ENGINE=grok cargo test -p sovra-runtime --lib live_engine -- --ignore
 
 ### Google Antigravity
 
-1. Select **Antigravity** under **New agent → Who does the work**. For an open
+1. Select **Antigravity** under **New session → Who does the work**. For an open
    conversation choose **More → Who does the coding**. The shortcut is
    `/coding-helper antigravity`.
 2. If it is missing, choose **Set up** and follow Google’s CLI instructions.
    Install a version that supports [the Antigravity connection](https://antigravity.google/docs/cli/acp/).
    The command `agy acp --help` should list `--process-per-session`. Reopen
-   **New agent** to check again.
+   **New session** to check again.
 3. Choose **Sign in** on the computer if prompted. Once it says **Ready**,
-   check the project and describe what you want done. Each agent uses the
+   check the project and describe what you want done. Each session uses the
    folder or separate Git worktree you chose.
 
 Antigravity uses your Google account, quota, tools and
@@ -449,9 +446,9 @@ You don't have to wait for a step to end to change how the helper works:
   that edit through). A step the new mode still asks about keeps waiting for you;
   nothing is refused for you. Picking **Auto** answers every waiting card, so each
   step runs unless your Never-allow rules or Auto's short refusal list stop it
-  ([Auto](#four-steps)). The mode is saved with the agent, kept after a restart,
+  ([Auto](#four-steps)). The mode is saved with the session, kept after a restart,
   and another helper with modes of its own is told at once. **More** names it as
-  *How much it asks: …*, and so does the agent's card on **Agents**.
+  *How much it asks: …*, and so does the session's card on **Sessions**.
 - **Model** and **How much it thinks** (or another helper's own choices, such as
   *Model* and *Reasoning Effort*) can be changed while it works. A model is not
   swapped under a step that is running, so the new choice is saved at once and takes
@@ -492,9 +489,9 @@ attached something is sent as it was, and the attachment stays above the box for
 next message. **Carry on** sends the interrupted request again as it was: what is
 attached now stays above the box for your next message too.
 
-A Sovra shortcut that does something, such as `/new-agent fix the login`,
-`/coding-agents` or `/carry-on`, does it when typed in this box, the same as from chat
-or the Skills page; it is not sent to the helper. A project command file of the same
+A Sovra shortcut that does something, such as `/new-session fix the login`,
+`/coding-sessions` or `/carry-on`, runs directly in this box. In Chat, a shortcut
+on its own shows help with an action such as **Open Sessions**. In Code, a project command file of the same
 name and Code's own commands (`/help` lists them) come first, and any other `/word`
 goes to the helper as before.
 
@@ -580,7 +577,7 @@ same name (see [OpenCode commands](https://opencode.ai/docs/commands/)) takes it
 | `/new` (`/clear`) | Starts a new project |
 | `/rename` | Renames the session; with no name it opens the name field |
 | `/models` | Opens **More** on the model |
-| `/agents` | Opens **More** on **Agent** (who the helper works as), not the permission mode |
+| `/agents` | Opens **More → Advanced → Helper style** to choose the helper’s role |
 | `/copy` | Copies the conversation as Markdown |
 | `/export` | Saves the conversation as a Markdown file in the project and opens it; an existing file is never replaced |
 | `/usage` | Shows the tokens, cost and context the session used |
@@ -610,7 +607,7 @@ is open, because they are about its goal.
   objective with the word “continue”.
 - `/goal clear` removes the saved goal without deleting files or conversation.
 - `/goal <objective>` for a helper whose goal is active or paused asks, under the
-  box you typed in (the conversation's box or the helper's pane on **Agents**):
+  box you typed in (the conversation's box or the session's pane on **Sessions**):
   - **Add to its current goal** adds your words to the goal as one more point
     (“Also: …”). A helper at work reads them at its next step and the whole goal is
     reviewed when its turn ends; one that is not working goes on with them now.
@@ -754,16 +751,18 @@ change the model you are working with. The chat-based builder (see
 remains available.
 
 Each folder you open is a project. Press **Projects** and choose a folder to
-see just its agents. Other agents keep working. **All projects** groups them by
-folder. Open **Git** to see the selected project’s branches, worktrees and
-agents together. Choose **Review merge** to see what a feature will change,
+see just its sessions. Work continues in the other projects. **All projects** shows
+sessions from every folder. Project counts include saved terminal sessions and
+count a team once. Sessions you put away are listed separately under **Archived**.
+Open **Git** to see the selected project’s branches, worktrees and
+sessions together. Choose **Review merge** to see what a feature will change,
 or **Pull updates…** to bring in remote work. See
 [Review and merge a branch](coding-agents.md#how-projects-and-git-fit-together).
 
 To add one, press **Projects → New project → Choose a folder…** and browse for a
 folder or Git repository. You can also type a full path and press **Open folder**.
 When the folder is missing, check the path and press **Create the folder** or
-**Cancel**. The project you choose becomes the default for **New agent**. The workspace opens with file previews, the coding helper
+**Cancel**. The project you choose becomes the default for **New session**. The workspace opens with file previews, the coding helper
 and command output. Board setup remains available through
 **Plugins → Made by Sovra**.
 
@@ -825,7 +824,7 @@ what a step printed since the last save, but not the request, the steps that can
 something, or the messages that waited.
 Changing models keeps the conversation.
 
-When Sovra quits, crashes or is ended in the middle of a turn, the agent is shown as
+When Sovra quits, crashes or is ended in the middle of a turn, the session is shown as
 interrupted the next time Sovra opens, and its steps say what is known: a step that had
 begun may or may not have finished, and one that still waited for your OK did not run.
 Messages that waited are kept and are not sent by themselves. Nothing starts by itself.
@@ -838,7 +837,7 @@ happened, every change in it asks first, even one saved with **Always allow** (C
 or OpenCode whose own settings allow steps unasked is not sent the request). In
 **Auto** nothing asks, so this request runs as any other Auto request does: the helper
 is still told to check its last steps first. `/carry-on`
-carries on every interrupted agent that stopped between steps
+carries on every interrupted session that stopped between steps
 ([details](coding-agents.md#carry-on-after-sovra-stopped)).
 
 Closing the window while the helper works leaves its turn, goal, background commands
@@ -886,7 +885,7 @@ coding work open, the run fails and says how to see or stop that Sovra.
 
 ## Agents, going back, copies and review
 
-**Agent** under **More** chooses who the helper works as: **Build** (the default),
+In **More → Advanced → Helper style**, choose **Build** (the default),
 **Plan**, or an agent the project defines in `.opencode/agents/<name>.md` or the
 `agents` setting of `opencode.json`. A project agent can choose its own model, how many
 steps it may take, its own rules and its own instructions; the setup chip names the
@@ -908,6 +907,13 @@ menu as `/<service>:<prompt>`. If the project's `opencode.json` lists services
 (`mcp.servers`), More shows them with **Add to Connections**; nothing starts until you
 add one, and a program asks you first.
 
+Already running a coding helper in another terminal on Linux or macOS?
+Open its folder in **Projects** and choose **Sessions**. Search across open
+and saved sessions, then open a session to read recent messages, inspect
+its helpers and reply where supported. Use **Sessions → Connections** for
+OpenCode or Google Antigravity setup. On Linux you can also connect future
+approval requests. See [Agents in other terminals](coding-agents.md#agents-in-other-terminals).
+
 **Terminal** in the bar (under More in a narrow window) opens your own shell in the
 project folder (`/code-terminal`, or **Type commands in your project yourself** on
 Skills, opens it too). Type as in any terminal; ⌘V pastes, and so does Ctrl+Shift+V
@@ -922,13 +928,13 @@ running, also when you close Sovra's window; **End terminal** stops the shell an
 you started in it, and so does quitting Sovra.
 
 The **+** beside the title opens another terminal in the same folder, for example one
-for a development server and one for commands. Each agent can have four, and Sovra
+for a development server and one for commands. Each session can have four, and Sovra
 keeps sixteen open in all; past that it asks you to end one. Numbered buttons switch
-between an agent's terminals, and each keeps running while another shows. A terminal
+between a session's terminals, and each keeps running while another shows. A terminal
 is as wide as its box: it is told the new width when the window or the text size
-changes, so programs redraw to fit. On the **Agents** page each of these terminals
-is a pane of its own beside its agent, as tall as that pane, with as many lines as fit
-([Run coding agents in parallel](coding-agents.md#the-agents-page)). Under a
+changes, so programs redraw to fit. In **Sessions → Live panes** each of these terminals
+is a pane of its own beside its session, as tall as that pane, with as many lines as fit
+([Run coding sessions in parallel](coding-agents.md#the-sessions-page)). Under a
 conversation the terminal shows twenty lines.
 
 Programs show in their own colours. The sixteen named colours (red, green and so on)

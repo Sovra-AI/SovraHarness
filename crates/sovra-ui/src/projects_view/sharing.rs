@@ -136,6 +136,38 @@ impl ProjectsView {
         cx.notify();
     }
 
+    pub(super) fn review_share(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+        self.panel = Panel::Share;
+        self.reset_share(cx);
+        if name.is_empty() {
+            return;
+        }
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        let groups = &shell.read(cx).groups(cx).project_groups;
+        let name = name.to_lowercase();
+        let mut matched = groups
+            .iter()
+            .filter(|group| group.audience.name.to_lowercase() == name);
+        let target = matched
+            .next()
+            .filter(|_| matched.next().is_none())
+            .map(|group| Target::of(group, groups, Some(id)));
+        match target {
+            Some(group) if group.group.can_share => self.share.target = Some(group),
+            Some(_) => self.say(
+                "That group is read only. Choose another group or ask an admin to let you share."
+                    .into(),
+                cx,
+            ),
+            None => self.say(
+                "I couldn’t find just one group with that name. Choose a group to continue.".into(),
+                cx,
+            ),
+        }
+    }
+
     pub(super) fn reset_share(&mut self, cx: &mut Context<Self>) {
         self.share = Draft::default();
         self.forget_preview(cx);

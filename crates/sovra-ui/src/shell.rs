@@ -1,5 +1,6 @@
 //! The main window's root view: title bar (when the app draws one), Login, the workspace, and status bar.
 
+mod project_chat;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
     input::{InputEvent, InputState, TextareaState},
@@ -42,6 +43,8 @@ pub(crate) struct PendingDelete(Option<String>);
 impl gpui_kit::Global for PendingDelete {}
 
 impl PendingDelete {
+    pub(crate) const RECORDING: &str = "discard-recording";
+
     pub(crate) fn thread(session_id: &str) -> String {
         format!("thread:{session_id}")
     }
@@ -578,7 +581,7 @@ impl Shell {
                     .collect::<Vec<_>>();
                 // News for the computer's own notifications, and an installer
                 // waiting for Sovra to close; both need the window, after the batch.
-                let alerts = batch
+                let mut alerts = batch
                     .iter()
                     .filter_map(|event| match event {
                         sovra_core::Event::Notifications(
@@ -587,6 +590,14 @@ impl Shell {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
+                if let Some(inbox) = batch.iter().rev().find_map(|event| match event {
+                    sovra_core::Event::Notifications(
+                        sovra_core::notifications::NotificationEvent::Inbox(inbox),
+                    ) => Some(inbox),
+                    _ => None,
+                }) {
+                    cx.update(|cx| crate::system_notices::reconcile(inbox, &mut alerts, cx));
+                }
                 // What keeps Sovra running, and requests to show or stop it. They act
                 // on the window itself, so they wait until the shell is free.
                 let presence = batch
@@ -1249,6 +1260,14 @@ impl Shell {
                             shell.state.code.clock = crate::notifications_view::now();
                         }
                         if let sovra_core::Event::Projects(event) = &event {
+                            // A confirmation belongs to one take. Timer ticks keep it
+                            // armed, but stopping or starting a take must clear it.
+                            if let sovra_core::projects::ProjectEvent::Recording(status) = event
+                                && !matches!(status.phase, sovra_core::projects::RecordingPhase::Running(_))
+                                && PendingDelete::is(cx, PendingDelete::RECORDING)
+                            {
+                                shell.forget_pending_delete(cx);
+                            }
                             shell.projects_view.update(cx, |view, cx| view.meeting_event(event, cx));
                         }
                         if let Some(command) = shell.state.apply_event(&event) {
@@ -2436,6 +2455,9 @@ impl Shell {
 
     pub fn submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
+        if self.accept_project_suggestion(window, cx) {
+            return;
+        }
         let mut text = self.composer_input.read(cx).value().to_string();
         if let Some(reference) = self.project_reference(&text) {
             let (id, question) = match reference {
@@ -2473,11 +2495,11 @@ impl Shell {
                 let draft = self.composer_input.read(cx).value().to_string();
                 if !draft.is_empty() && !question.is_empty() {
                     self.fill_composer_draft(&format!("{draft}\n{question}"), window, cx);
-                    self.skill_menu.notice = Some(
-                        "This project already had a draft. Review both parts before sending."
-                            .into(),
+                    self.project_draft_notice(
+                        "This project already had a draft. Review both parts before sending.",
+                        window,
+                        cx,
                     );
-                    cx.notify();
                     return;
                 }
                 if question.is_empty() {
@@ -2486,6 +2508,17 @@ impl Shell {
             }
             self.fill_composer_draft(question, window, cx);
             text = question.into();
+        }
+        if self.project_navigation(&text, window, cx) {
+            return;
+        }
+        if self.state.chat_project().is_some()
+            && matches!(
+                text.trim().to_ascii_lowercase().as_str(),
+                "project help" | "help" | "project skills"
+            )
+        {
+            text = "What can I do in this project?".into();
         }
         // Opening another helpers' room would lose the current project's
         // source switches. File lookups stay in this conversation.
@@ -2538,7 +2571,12 @@ impl Shell {
         }
         // Remote phones handle bare `/<skill>` help locally and only send a bare
         // slash command when the person explicitly chose "Open …" or "Use skill".
-        if !Self::is_bare_remote_command(&text, cx)
+        // In an open project, /project-help already asks for the local command list.
+        let project_guide = self.state.chat_project().is_some()
+            && text.trim().eq_ignore_ascii_case("/project-help");
+        let remote_action = Self::is_bare_remote_command(&text, cx);
+        if !remote_action
+            && !project_guide
             && let Some(skill) = self.skills.help_for(&text)
         {
             let name = skill.name.clone();
@@ -2546,7 +2584,7 @@ impl Shell {
             self.show_skill_help(name, cx);
             return;
         }
-        if !Self::is_bare_remote_command(&text, cx) && self.accept_skill_suggestion(window, cx) {
+        if !remote_action && !project_guide && self.accept_skill_suggestion(true, window, cx) {
             return;
         }
         match self.skills.resolve(&text) {
@@ -4173,6 +4211,7 @@ impl Render for Shell {
             .sovra_text(TextRole::Body, cx)
             .child(crate::app_menu::wheel_zoom())
             .children(title_bar)
+            .children(crate::projects_view::recording_banner(self, cx))
             .children(crash_notice)
             .child(body_view)
             .child(
@@ -4336,7 +4375,7 @@ impl Shell {
             self.state.active_tab,
             crate::WINDOW_BRAND,
             &self.state.language,
-            self.state.code.board.wants_a_look(),
+            crate::code_view::waiting_for_you(&self.state.code.board),
         );
         if title != self.window_title {
             window.set_window_title(&title);

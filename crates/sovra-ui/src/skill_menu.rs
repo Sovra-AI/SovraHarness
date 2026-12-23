@@ -1,6 +1,8 @@
 //! Native skill and project suggestions. Text editing stays with the GPUI input; only popup
 //! navigation keys are captured while suggestions are visible.
 
+mod projects;
+
 use gpui_kit::component::{
     Selectable as _, button::ButtonVariants as _, input::InlineToken, v_flex,
 };
@@ -96,6 +98,13 @@ impl Shell {
         &self,
         text: &'a str,
     ) -> Option<Result<(String, &'a str), &'static str>> {
+        if text
+            .trim_start()
+            .strip_prefix('@')
+            .is_some_and(|s| s.starts_with(char::is_whitespace))
+        {
+            return Some(Err("Choose a project after @ before sending."));
+        }
         if self.addresses_helper(text) {
             return None;
         }
@@ -108,19 +117,17 @@ impl Shell {
         }
         let input = self.composer_input.read(cx);
         let text = input.value();
-        let query = text.trim_start().strip_prefix('@')?;
-        // Never replace a pending question when the cursor is moved back
-        // into a mention. A space after a selected name closes the picker.
-        if input.cursor() != text.len()
-            || !input.selected_range().is_empty()
+        let (_, mention, _) = self.project_mention(&text, input.cursor())?;
+        let query = mention.strip_prefix('@')?;
+        if !input.selected_range().is_empty()
             || query.ends_with(char::is_whitespace)
             || query.contains([':', '\n'])
-            || self.addresses_helper(&text)
+            || self.addresses_helper(mention)
         {
             return None;
         }
         if query.contains(' ')
-            && matches!(self.project_reference(&text), Some(Ok((_, rest))) if !rest.is_empty())
+            && matches!(self.project_reference(mention), Some(Ok((_, rest))) if !rest.is_empty())
         {
             return None;
         }
@@ -141,14 +148,21 @@ impl Shell {
     }
 
     fn choose_project(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.composer_input.read(cx);
+        let text = input.value();
+        let Some((shortcut, _, rest)) = self.project_mention(&text, input.cursor()) else {
+            return;
+        };
         let short = format!("@{name} ");
         let draft = if name.contains(' ') || name == "project" || self.addresses_helper(&short) {
             format!("@project {name}: ")
         } else {
             short
         };
-        if matches!(self.state.projects.book.reference(&draft), Some(Ok(_))) {
-            self.fill_composer_draft(&draft, window, cx);
+        let draft = format!("{draft}{rest}");
+        if matches!(self.state.projects.book.reference(&draft), Some(Ok((id, question))) if question == rest.trim() && self.state.projects.book.get(&id).is_some_and(|p| p.name == name))
+        {
+            self.fill_composer_draft(&format!("{shortcut}{draft}"), window, cx);
         } else {
             self.skill_menu.dismissed = true;
             self.skill_menu.notice = Some(
@@ -162,7 +176,7 @@ impl Shell {
             .focus(window, cx);
     }
 
-    pub(crate) fn accept_skill_suggestion(
+    pub(crate) fn accept_project_suggestion(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -179,6 +193,15 @@ impl Shell {
             self.choose_project(&name, window, cx);
             return true;
         }
+        false
+    }
+
+    pub(crate) fn accept_skill_suggestion(
+        &mut self,
+        submitting: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(matches) = self.skill_matches(cx) else {
             return false;
         };
@@ -192,6 +215,20 @@ impl Shell {
         else {
             return false;
         };
+        // A fully typed project shortcut is already a complete request.
+        // Partial names and Tab still autocomplete without invoking the action.
+        if submitting
+            && self
+                .composer_input
+                .read(cx)
+                .value()
+                .trim()
+                .strip_prefix('/')
+                == Some(name.as_str())
+            && self.skills.find(&name).is_some_and(projects::shortcut)
+        {
+            return false;
+        }
         self.choose_skill(&name, window, cx);
         true
     }
@@ -408,6 +445,11 @@ impl Shell {
                 | SkillAction::Plugins
                 | SkillAction::Projects
                 | SkillAction::Meetings
+                | SkillAction::ProjectNote
+                | SkillAction::ProjectTask
+                | SkillAction::ProjectMeeting
+                | SkillAction::ProjectGuide
+                | SkillAction::ProjectRecord
                 | SkillAction::DiscoverPatterns
                 | SkillAction::ConfirmHelper
                 | SkillAction::TryHelperFirst
@@ -437,6 +479,13 @@ impl Shell {
                 self.install_plugin_shortcut(arguments, cx);
             }
             SkillAction::NewChat => self.start_new_chat(window, cx),
+            SkillAction::ProjectNote
+            | SkillAction::ProjectTask
+            | SkillAction::ProjectMeeting
+            | SkillAction::ProjectGuide
+            | SkillAction::ProjectRecord => {
+                self.run_project_shortcut(action, arguments, window, cx);
+            }
             SkillAction::Meetings => {
                 self.clear_composer(window, cx);
                 self.meetings_from_skill(arguments, cx);
@@ -889,16 +938,13 @@ impl Shell {
                     cx.propagate();
                     return;
                 }
-                if let Some(skill) = self.skills.help_for(&value) {
-                    let name = skill.name.clone();
-                    self.clear_composer(window, cx);
-                    self.show_skill_help(name, cx);
-                } else {
-                    self.accept_skill_suggestion(window, cx);
-                }
+                // Keyboard and the Send button share help and project routing.
+                self.submit_composer(window, cx);
             }
             "tab" if count > 0 => {
-                self.accept_skill_suggestion(window, cx);
+                if !self.accept_project_suggestion(window, cx) {
+                    self.accept_skill_suggestion(false, window, cx);
+                }
             }
             _ => {
                 cx.propagate();
@@ -1009,6 +1055,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
 #[cfg(test)]
 mod tests {
     mod project;
+    mod project_skills;
 
     use super::*;
     use gpui_kit::component::{Root, Theme, ThemeMode};
@@ -1695,7 +1742,7 @@ mod tests {
             assert_eq!(shell.read(cx).state.active_tab, NavTab::Code);
             assert_eq!(
                 window.find("code-error").label(),
-                Some("Open an agent in this project first, then choose who does the coding.")
+                Some("Open a session in this project first, then choose who does the coding.")
             );
             shell.update(cx, |shell, cx| {
                 let opened = CodeEvent::Opened(shell.state.code.sessions[0].clone());

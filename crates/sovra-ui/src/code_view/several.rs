@@ -132,7 +132,7 @@ fn tick_label(all: bool, whom: &str) -> String {
 fn recipient_name(recipient: &Recipient) -> String {
     match recipient.number {
         Some(number) => format!(
-            "Agent {number} · {} · {}",
+            "Session {number} · {} · {}",
             recipient.title, recipient.helper
         ),
         None => format!("{} · {}", recipient.title, recipient.helper),
@@ -338,12 +338,12 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         (agents > 1).then(|| {
-            design::button("code-agents-tell", "Message several agents…", cx)
+            design::button("code-agents-tell", "Message several sessions…", cx)
                 .icon(IconName::Send)
                 .tooltip(if cfg!(target_os = "macos") {
-                    "Write something once and choose which agents get it (Cmd+Shift+B)"
+                    "Write something once and choose which sessions get it (Cmd+Shift+B)"
                 } else {
-                    "Write something once and choose which agents get it (Ctrl+Shift+B)"
+                    "Write something once and choose which sessions get it (Ctrl+Shift+B)"
                 })
                 .selected(self.several.open)
                 .on_click(cx.listener(|view, _, window, cx| {
@@ -391,12 +391,12 @@ impl CodeView {
         let missing = feature::check(&ids, &typed).err();
         let warnings = feature::warnings(chosen.iter().copied());
         let send_label = feature::send_label(chosen.len());
-        let explained = "Each agent reads this as a message from you, and still asks before a step exactly as it did before. Plain words only: a / or ! command belongs in one agent's own box. What is typed or attached in an agent's own box stays there.";
+        let explained = "Each session reads this as a message from you, and still asks before a step exactly as it did before. Plain words only: a / or ! command belongs in one session's own box. What is typed or attached in a session's own box stays there.";
         let mut panel = v_flex()
             .id("code-tell")
             .test_support()
             .role(Role::Group)
-            .aria_label("Message several agents")
+            .aria_label("Message several sessions")
             // Esc is Code's own key for stepping back: here it closes the panel.
             .on_action(cx.listener(|view, _: &ClosePanel, window, cx| {
                 view.close_several(window, cx);
@@ -416,10 +416,10 @@ impl CodeView {
                     .id("code-tell-title")
                     .test_support()
                     .role(Role::Heading)
-                    .aria_label("Message several agents")
+                    .aria_label("Message several sessions")
                     .whitespace_normal()
                     .sovra_text(TextRole::SectionTitle, cx)
-                    .child("Message several agents"),
+                    .child("Message several sessions"),
             )
             .child(
                 caption(explained, cx)
@@ -442,7 +442,7 @@ impl CodeView {
                     .border_color(t.chat.composer_border)
                     .child(
                         Textarea::new(&self.several.message)
-                            .aria_label("What the agents should know")
+                            .aria_label("What the sessions should know")
                             .appearance(false)
                             .bordered(false)
                             .w_full(),
@@ -460,7 +460,7 @@ impl CodeView {
                         .flex_shrink_0()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child("Agents in"),
+                        .child("Sessions in"),
                 );
             for (index, project) in listed.projects.iter().enumerate() {
                 let shown = listed.project.as_ref() == Some(project);
@@ -472,7 +472,7 @@ impl CodeView {
                         .ghost()
                         .selected(shown)
                         .toggled(shown)
-                        .accessibility_label(format!("Show the agents in {name}"))
+                        .accessibility_label(format!("Show the sessions in {name}"))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.several.project = Some(project.clone());
                             view.several.choices.clear();
@@ -486,7 +486,7 @@ impl CodeView {
             panel = panel.child(choice);
         }
         if listed.recipients.is_empty() {
-            let none = "There are no agents to write to yet. Start one with New agent.";
+            let none = "There are no sessions to write to yet. Start one with New session.";
             panel = panel.child(
                 caption(none, cx)
                     .id("code-tell-none")
@@ -593,7 +593,7 @@ impl CodeView {
                 .ghost()
                 .selected(all)
                 .toggled(all)
-                .accessibility_label(tick_label(all, "every agent working in this project"))
+                .accessibility_label(tick_label(all, "every session working in this project"))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     for id in &ids {
                         view.several.choose(id.clone(), !all);
@@ -633,7 +633,7 @@ impl CodeView {
             .toggled(all)
             .accessibility_label(tick_label(
                 all,
-                &format!("every agent on the goal {}", feature.heading()),
+                &format!("every session on the goal {}", feature.heading()),
             ))
             .on_click(cx.listener(move |view, _, _, cx| {
                 for id in &ids {
@@ -777,7 +777,7 @@ impl CodeView {
             let name = recipients
                 .iter()
                 .find(|recipient| recipient.session_id == one.session_id)
-                .map_or_else(|| "An agent".to_owned(), recipient_name);
+                .map_or_else(|| "A session".to_owned(), recipient_name);
             let line = match &one.result {
                 Ok(reach) => format!("{name}: {}", reach.outcome()),
                 Err(why) => format!("{name}: Not sent. {why}"),
@@ -900,7 +900,7 @@ impl CodeView {
             .then(|| format!("Changing now: {}", named(&changing, MAX_CHANGING)));
         let clash = held.map(|held| {
             let who = match held.number {
-                Some(number) => format!("Agent {number} “{}” ({})", held.title, held.helper),
+                Some(number) => format!("Session {number} “{}” ({})", held.title, held.helper),
                 None => format!("“{}” ({})", held.title, held.helper),
             };
             format!(

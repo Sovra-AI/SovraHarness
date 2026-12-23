@@ -493,7 +493,7 @@ impl CodeView {
                     files => format!("{files} files"),
                 };
                 self.new_agent.saved = Some(format!(
-                    "Saved a starting point of {} ({holds}). Each agent can have its own copy now.",
+                    "Saved a starting point of {} ({holds}). Each session can have its own copy now.",
                     board::folder_name(folder)
                 ));
             }
@@ -885,7 +885,7 @@ impl CodeView {
             .id("code-new-agent")
             .test_support()
             .role(Role::Group)
-            .aria_label("New agent")
+            .aria_label("New session")
             .size_full()
             .min_w_0()
             .min_h_0()
@@ -999,7 +999,7 @@ impl CodeView {
             .border_color(t.chat.composer_border)
             .child(
                 Textarea::new(&self.new_agent.prompt)
-                    .aria_label("What the new agent should do")
+                    .aria_label("What the new session should do")
                     .appearance(false)
                     .bordered(false)
                     .w_full(),
@@ -1101,10 +1101,10 @@ fn copy_choice(own_copy: bool, busy: bool, cx: &mut Context<CodeView>) -> AnyEle
     let t = design::tokens(cx);
     let hint = match (own_copy, busy) {
         (true, _) => {
-            "It works in a separate copy, so it can't disturb other agents. Bring its changes into the project when you're happy with them."
+            "It works in a separate copy, so it can't disturb other sessions. Bring its changes into the project when you're happy with them."
         }
         (false, true) => {
-            "Another agent is working in this folder. Sovra asks before this one starts there too."
+            "Another session is working in this folder. Sovra asks before this one starts there too."
         }
         (false, false) => "It works directly in the project folder.",
     };
@@ -1141,7 +1141,7 @@ fn copy_choice(own_copy: bool, busy: bool, cx: &mut Context<CodeView>) -> AnyEle
 
 /// Goals of the project offered to join on New agent.
 const MAX_GOALS: usize = 3;
-const GOAL_HINT: &str = "Agents that share a goal are told the goal and about each other. Press Start and add another to keep the goal here for the next agent. Later, choose it again under Join a goal in this project.";
+const GOAL_HINT: &str = "Helpers in sessions with the same goal know about each other. Press Start and add another to keep the goal for the next session. Later, choose it again under Join a goal in this project.";
 
 /// The agent asked for last, until it opens or fails to.
 pub(super) struct StartedAgent {

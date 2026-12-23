@@ -411,6 +411,20 @@ pub(crate) fn execute(
     cx: &mut App,
 ) -> Result<crate::development_view::Output, RemoteFailure> {
     use crate::development_view::{Output, execute as native};
+    use gpui_kit::test::TestQueryExt as _;
+    // Session descriptions from other apps may be private. Keep those and
+    // approval details out of general window control.
+    if window.elements().iter().any(|element| {
+        element.path().iter().any(|id| {
+            matches!(id, gpui_kit::ElementId::Name(name)
+                if name.starts_with("code-private-"))
+        })
+    }) {
+        return Err(failure(
+            ErrorCode::InvalidRequest,
+            "Close the session list or approval details on the computer before using this window from your phone.",
+        ));
+    }
     let Output::Data(mut snapshot) = native(UiRequest::Inspect {}, prefix, viewport, window, cx)
         .map_err(|error| failure(ErrorCode::InvalidRequest, &error))?
     else {

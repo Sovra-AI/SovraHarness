@@ -5,6 +5,16 @@
 
 use super::{NEW_AGENT_TITLE, default_session_title, normalize_session_title};
 
+// The previous empty-session title is reserved. Only change the displayed
+// placeholder, never the saved conversation or words inside a custom title.
+pub(super) fn display(title: &str) -> &str {
+    if title == "New agent" {
+        NEW_AGENT_TITLE
+    } else {
+        title
+    }
+}
+
 /// Longest title kept, as `OpenCode`.
 pub const MAX_TITLE_CHARS: usize = 100;
 /// The first request is cut to this before it is named.
@@ -70,7 +80,7 @@ pub fn is_untitled(title: &str, folder: &str) -> bool {
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or("Project");
-    title == NEW_AGENT_TITLE || title == default_session_title(name)
+    display(title) == NEW_AGENT_TITLE || title == default_session_title(name)
 }
 
 /// Whether a session's name was made by Sovra for this first request, so a better
@@ -132,6 +142,7 @@ mod tests {
         assert!(is_untitled("garden-site", "/projects/garden-site/"));
         assert!(!is_untitled("My garden site", "/projects/garden-site"));
         assert!(is_untitled("app", "C:\\work\\app"));
+        assert!(is_untitled("New session", "/projects/garden-site"));
         assert!(is_untitled("New agent", "/projects/garden-site"));
     }
 

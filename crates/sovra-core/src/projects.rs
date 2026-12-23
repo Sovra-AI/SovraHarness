@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::Timestamp;
 
 mod meetings;
+mod recording;
+pub use recording::*;
 mod reminders;
 pub use meetings::{
     MAX_MEETING_NOTES, MAX_MEETING_TITLE, MAX_MEETINGS, MeetingAction, MeetingDraft,
@@ -25,7 +27,11 @@ pub use board::{BoardAction, BoardCard, BoardColumn, ProjectBoard};
 
 mod chat;
 mod code;
-pub use chat::{ChatProject, ProjectRequest, ProjectSection, asks_to_change_board, documents_only};
+pub use chat::{
+    ChatProject, NoteRequest, OperationRequest, PROJECT_HELP, ProjectAction, ProjectEdit,
+    ProjectRequest, ProjectSection, asks_to_change_board, documents_only, note_request,
+    operation_request, project_action,
+};
 
 mod sharing;
 pub use sharing::{
@@ -169,6 +175,7 @@ impl Project {
 /// What the person asks for. Every path and ID is checked again by the book.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectCommand {
+    Recording(RecordingCommand),
     /// Asks for every project; answered with [`ProjectEvent::Loaded`].
     Load,
     Create {
@@ -265,6 +272,7 @@ pub enum ProjectCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectEvent {
+    Recording(RecordingStatus),
     /// Local coding workspace keys, for the picker only.
     CodingProjects(Result<Vec<String>, String>),
     /// Every saved project, sent once they are read.
@@ -810,6 +818,7 @@ impl FileScope {
 /// What the window keeps about projects.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectsState {
+    pub recording: Option<RecordingStatus>,
     pub book: ProjectBook,
     pub loaded: bool,
     /// The project on the Projects page; `None` shows the list.
@@ -835,6 +844,7 @@ pub struct ProjectsState {
 impl ProjectsState {
     pub fn apply(&mut self, event: &ProjectEvent) {
         match event {
+            ProjectEvent::Recording(status) => self.recording = Some(status.clone()),
             ProjectEvent::CodingProjects(choices) => self.coding_choices = Some(choices.clone()),
             ProjectEvent::Loaded(projects) => {
                 self.book = ProjectBook::new(projects.clone());

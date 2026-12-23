@@ -109,7 +109,7 @@ fn the_list_has_every_project_by_name_with_what_waits_there() {
     assert_eq!(garden.label(), "Show project garden, 1 needs you");
     let recipes = &list[1];
     assert!(recipes.current && !recipes.waiting());
-    assert_eq!(recipes.line(), "1 agent · 1 working");
+    assert_eq!(recipes.line(), "1 session · 1 working");
     assert_eq!(recipes.label(), "Project recipes, showing");
 }
 
@@ -128,7 +128,7 @@ fn a_marker_says_only_the_most_pressing_thing() {
         distinct_path: None,
     };
     assert_eq!(project.marker(), None);
-    assert_eq!(project.line(), "4 agents");
+    assert_eq!(project.line(), "4 sessions");
     project.finished = 2;
     assert_eq!(project.marker().as_deref(), Some("2 finished"));
     // Finished work is news, not an alarm: no bell for it.
@@ -178,7 +178,7 @@ fn a_removed_project_stays_off_the_list_until_an_agent_works_there_again() {
         "a project of archived agents is still a project"
     );
     assert!(list[1].removable() && !list[0].removable());
-    assert_eq!(list[1].line(), "No agents yet");
+    assert_eq!(list[1].line(), "No sessions yet");
     choice.hide(RECIPES);
     let list = entries(&sessions, &desk.board, &choice, Some(GARDEN));
     assert_eq!(list.len(), 1);

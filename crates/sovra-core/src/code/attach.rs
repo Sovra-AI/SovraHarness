@@ -121,7 +121,7 @@ pub fn engine_refusal(engine: Option<&str>, items: &[AttachedItem]) -> Option<St
         (_, _) => ("pictures or files", "them"),
     };
     Some(format!(
-        "{helper} can't be sent {what} from Sovra yet, so your message was not sent. Take {take_off} off and send again, or use an agent whose helper is Sovra."
+        "{helper} can't be sent {what} from Sovra yet, so your message was not sent. Take {take_off} off and send again, or use a session whose helper is Sovra."
     ))
 }
 
@@ -149,7 +149,7 @@ mod tests {
         assert_eq!(
             engine_refusal(Some("claude"), &picture).as_deref(),
             Some(
-                "Claude can't be sent a picture from Sovra yet, so your message was not sent. Take the picture off and send again, or use an agent whose helper is Sovra."
+                "Claude can't be sent a picture from Sovra yet, so your message was not sent. Take the picture off and send again, or use a session whose helper is Sovra."
             )
         );
         let both = [item(1, "shot.png", true), item(2, "notes.txt", false)];

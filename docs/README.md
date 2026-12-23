@@ -36,7 +36,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Dictate a draft or listen to a message | [Voice](voice.md) |
 | Install Sovra on a phone and pair it with this computer | [Phone access](remote-control.md#install-the-phone-app) |
 | Let a helper change code in a project folder | [Code tab](code-tab.md) |
-| Run many coding agents at once and keep track of them | [Many coding agents at once](coding-agents.md) |
+| Follow coding sessions across projects and check what each agent is doing | [Coding sessions and agents](coding-agents.md) |
 | Report a crash or bug | [Bug reports](bug-reports.md) |
 | Work with repositories and issues | [GitHub](github.md) |
 | Set up SQLite or MySQL and save records from chat | [Storage on this computer](local-storage.md) |

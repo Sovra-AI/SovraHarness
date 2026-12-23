@@ -841,7 +841,7 @@ impl CodeEngine {
     /// settings let some steps run without asking.
     pub fn own_rules_words(&self) -> String {
         format!(
-            "{0}'s own settings let some steps run without asking, so Sovra didn't send this. Sovra stopped in the middle of {0}'s last request, and a step from it could repeat without asking. Turn off {0}'s \"always allow\" settings for this project, or choose another helper for this agent, then try again.",
+            "{0}'s own settings let some steps run without asking, so Sovra didn't send this. Sovra stopped in the middle of {0}'s last request, and a step from it could repeat without asking. Turn off {0}'s \"always allow\" settings for this project, or choose another helper for this session, then try again.",
             self.name
         )
     }
@@ -850,7 +850,7 @@ impl CodeEngine {
     /// made to ask first.
     pub fn not_careful_words(&self) -> String {
         format!(
-            "{0} couldn't be set to ask before each change, so Sovra didn't send this. Sovra stopped in the middle of {0}'s last request, and a step from it could repeat without asking. Try again, or choose another helper for this agent.",
+            "{0} couldn't be set to ask before each change, so Sovra didn't send this. Sovra stopped in the middle of {0}'s last request, and a step from it could repeat without asking. Try again, or choose another helper for this session.",
             self.name
         )
     }

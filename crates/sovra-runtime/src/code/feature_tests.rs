@@ -379,7 +379,7 @@ async fn one_message_goes_to_idle_and_busy_agents_and_says_what_became_of_each()
     })
     .await
     .expect("refused");
-    assert_eq!(refused, "Write what the agents should know.");
+    assert_eq!(refused, "Write what the sessions should know.");
     // A command is for one agent's own box: it goes to nobody.
     send(
         &client,
@@ -480,7 +480,7 @@ async fn sovras_helper_is_refused_a_file_another_agent_is_changing_and_told_who_
     assert_eq!(
         refused.note.as_deref(),
         Some(
-            "Not changed: shared.txt is being changed by another agent right now. Agent 1 \"Write shared\" (Sovra) has it."
+            "Not changed: shared.txt is being changed in another session right now. Session 1 \"Write shared\" (Sovra) has it."
         )
     );
     ended(&client, &second.id).await;

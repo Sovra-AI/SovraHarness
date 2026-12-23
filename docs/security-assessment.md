@@ -598,6 +598,24 @@ requires the result ID, session and current version to fetch its contents.
 
 ### Projects
 
+Explicit project chat commands can change notes, meetings, reminders, board
+cards and enabled sources within the active project. Linking a note copies
+its current text into the meeting. Later changes to the source do not revoke
+that copy. Group sharing still requires review and a separate send.
+
+The desktop Record panel requires a local start action. Paired remote input
+cannot start recording. Closing the window stops capture and saves the
+recording, even if other tasks continue in the background. Discard
+confirmation applies to the current recording only.
+Development mode grants trusted local automation
+access to desktop controls. The app uses the existing audio device adapter
+or runs the installed FFmpeg executable with fixed capture arguments. Use
+a trusted installation and executable search path. Screen and output capture
+can include other applications, alerts and private information. Recordings
+are local, unencrypted media in a separate per-project directory. They are
+not added to the index, sent to a model or included in a project share by
+the recorder. Local programs with file access can still read them.
+
 A [project](projects.md) limits what Sovra's own look-ups may return in a chat.
 Files, notes and folders added to a project, and details learned from its chats, are
 returned only in that project's chats, unless the folder is also connected in
@@ -637,9 +655,71 @@ These selections can contain quoted file text or sensitive information. Review e
 page. Sovra rechecks membership, permission, recipient and the previous version
 under the group write lock. Group document rules apply after sending.
 
+### External terminal sessions
+
+[Discovery](../crates/sovra-runtime/src/code/terminal_agents/discovery.rs)
+examines same-user processes via Linux `/proc` or macOS `ps` and `lsof`.
+Arguments, paths and Git worktree metadata can be read before a project matches.
+Linux also checks Claude session records against process ID, start time and
+folder. Matching includes known, visible projects even when another project
+is selected. The rows are transient. Process names and session files are
+hints. A same-user program can imitate them.
+
+The native overview reads bounded portions of local provider files.
+These include Claude project and session records, Grok summaries and events,
+Codex thread indexes, Antigravity conversation summaries and presence locks,
+the OpenCode session database and Gemini CLI session headers. SQLite queries
+use read-only connections. The [adapters](../crates/sovra-runtime/src/code/terminal_agents/)
+select titles, identifiers, times, locations and activity cues. A title can
+contain personal information even after checks for common secrets. No
+provider shell, remote connection or message is triggered by opening a row.
+A selected session loads recent public messages and tool activity into memory.
+Filtering common secret patterns is a precaution. It cannot guarantee that
+private text is absent. A saved record alone cannot authorize a decision.
+
+[Delivery](../crates/sovra-runtime/src/code/terminal_agents/delivery.rs)
+uses a selected local session ID. Codex receives message text in process
+arguments and a request to resume. Other supported adapters must accept
+`session/load` for that session before a prompt can be sent. These helpers
+run as the current user with their own permissions, project configuration
+and network access. They can act without asking Sovra. A request during
+a resumed turn may use an explicit one-time permission only. A refusal
+to load never falls back to a fresh session. No keystrokes go to a terminal.
+
+A paired phone may see basic live row metadata through window inspection.
+[Window control](../crates/sovra-ui/src/remote_control_view.rs) blocks access
+while private session rows or approval details are displayed. Development
+MCP remains privileged.
+
+On Linux, confirming **Connect** registers the current Sovra executable in
+the helper's account-wide settings. **Disconnect** removes the matching entry.
+[Settings edits](../crates/sovra-core/src/code/terminal_agents/settings.rs)
+rewrite JSON and refuse duplicate keys and conflicting Sovra registrations.
+The default paths are `~/.claude/settings.json`, `~/.codex/hooks.json` and
+`~/.gemini/config/hooks.json`. Absolute `CLAUDE_CONFIG_DIR` and `CODEX_HOME`
+override the first two directories. Protect the executable and its path.
+Disconnect before changing builds.
+
+The [local bridge](../crates/sovra-runtime/src/code/terminal_agents/bridge.rs)
+checks peer user ID and executable identity on a private Unix socket. Hook
+events up to 64 KiB may reach the bridge before project filtering. It requires
+a matching provider, working folder and terminal ancestor. For a shared Codex
+service it requires one matching terminal. [Request checks](../crates/sovra-core/src/code/terminal_agents/hooks.rs)
+defer oversized arguments and common credential patterns. Other secrets may
+still appear in the review. A random request ID binds one decision to the
+waiting connection. No standing grant is created.
+
+Claude Code and Codex send `PermissionRequest`. Antigravity's `PreToolUse`
+covers `run_command`, including calls it would normally allow. **Allow once**
+returns `auto_approve` for that call subject to explicit rules. An ambiguous
+match, disconnection or 90-second timeout yields no decision. This leaves
+the provider's policy in force and cannot guarantee a prompt.
+
 ### Many coding agents
 
-Coding agents can list the other agents in their project and send them short messages.
+Agents started through Sovra can list others it started in the same project and
+send them short messages. External terminal sessions are excluded from this
+exchange and the project notes below.
 Each agent's connection to Sovra's local tool server has its own secret, so the sender
 is known and cannot be claimed. A message is labelled as another agent's words and never
 as the person's approval. It stays inside one project, cannot wake an agent the person
@@ -651,7 +731,7 @@ can still be persuaded by what another one writes, within its own permission mod
 With every request, each agent is also given a note about the other agents on the same
 project: name, state, the start of its first request, plan items, the start of its
 latest reply, changed file names and whether it works in the same folder. This reaches
-every agent on the project without anyone sending it, including one that may act
+every agent Sovra started on the project without anyone sending it, including one that may act
 without asking, and it is not held for the person. So one agent's request and reply
 text reach the other agents' models, and the outside programs' providers with them.
 Sovra bounds each piece (500 characters of the request, 6 KB for the note, 6 agents),
@@ -661,7 +741,7 @@ names and branch name) inside quotation marks, and labels the note as informatio
 not permission. That is the same kind of label as on a message, not an enforced
 barrier. The note never crosses projects and grants nothing: each agent's own
 permission mode still decides every step.
-An agent's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
+A session's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
 When an agent's work can't be brought into the project because the project folder has
 unsaved changes in the same files, **Save these changes** saves exactly the files the
 person was shown by name, and only after they agreed: one local step in the project's
@@ -670,7 +750,7 @@ its person confirmed the same question, naming the same files, and only when eve
 name shows exactly as it would be saved; the computer refuses any other list, so a phone
 never saves more than the window would. It is
 refused while an agent works in the project folder itself, or when the unsaved files
-are no longer the ones shown. **Ask the agent to fit its work** and **Update this copy
+are no longer the ones shown. **Ask this session to fit its work to the project** and **Update this copy
 from the project** send a fixed request written by Sovra, labelled as from Sovra and not
 the person; the agent's own permission mode still decides each step it takes.
 **Bring into project** never replaces a file the project leaves out of its history
@@ -749,18 +829,18 @@ new merge commits are unsigned. Use Git directly for required hooks or signing.
 Instructions are a personal checklist. Asking a helper sends the instructions
 as a normal coding message with that helper’s permissions.
 
-A paired phone can read the list of agents (titles, full project and worktree paths, branches, file names and the
+A paired phone can read the list of sessions (titles, full project and worktree paths, branches, file names and the
 start of each reply, how many messages wait for each, and the full words of the next
-one) and allow or decline one waiting step, answer, message, stop or start an agent, or
+one) and allow or decline one waiting step, answer, message, stop or start a session, or
 send that next waiting message now. It sends only the message it was shown: if another
-is next by then, nothing is sent. For an agent in its own copy it can press **Bring into
+is next by then, nothing is sent. For a session in its own copy it can press **Bring into
 project** (which changes nothing when the work does not fit), ask the agent to fit its
 work to the project or update its copy, and save the project's unsaved changes after
-confirming the list it was shown, as above. It cannot remove an agent's copy. It can read the names of this computer's folders, never of files, to
-choose where a project is, make one new folder for a new project, and start an agent in
-any folder you can open. The agent controls cannot choose "always allow" or
-change a permission mode. New agents start in **Ask first**. A paired phone can
-switch an idle agent to Sovra or a ready helper by ID. This preserves the agent’s
+confirming the list it was shown, as above. It cannot remove a session's copy. It can read the names of this computer's folders, never of files, to
+choose where a project is, make one new folder for a new project, and start a session in
+any folder you can open. The session controls cannot choose "always allow" or
+change a permission mode. New sessions start in **Ask first**. A paired phone can
+switch an idle session to Sovra or a ready helper by ID. This preserves the session’s
 permissions and can change which service receives later requests. External helpers
 such as Antigravity can act under their own rules without asking Sovra. Anyone holding an unlocked paired phone can do these things; remove a lost
 phone under **Remote control**.

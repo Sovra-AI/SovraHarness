@@ -197,7 +197,7 @@ impl AgentOperation {
     /// The command this stands for, checked against what the agents are doing now. The
     /// error is for the person holding the phone.
     pub fn command(&self, board: &AgentBoard) -> Result<CodeCommand, &'static str> {
-        const GONE: &str = "That agent is no longer on this computer.";
+        const GONE: &str = "That session is no longer on this computer.";
         let known = |id: &str| board.get(id).filter(|card| !card.archived).ok_or(GONE);
         let waiting = |id: &str, call: &str| {
             known(id)?
@@ -228,7 +228,7 @@ impl AgentOperation {
                     AgentState::Working | AgentState::NeedsYou
                 ) {
                     return Err(
-                        "Wait for this agent to finish or stop it before changing helpers.",
+                        "Wait for this session to finish or stop it before changing helpers.",
                     );
                 }
                 let engine = if helper == "sovra" {
@@ -301,10 +301,10 @@ impl AgentOperation {
                 let next = known(agent)?
                     .next_waiting
                     .as_ref()
-                    .ok_or("Nothing is waiting to be sent to that agent.")?;
+                    .ok_or("Nothing is waiting to be sent to that session.")?;
                 if next.id != *message {
                     return Err(
-                        "The messages waiting for that agent changed. Look at them again, then send.",
+                        "The messages waiting for that session changed. Look at them again, then send.",
                     );
                 }
                 CodeCommand::SendQueued {
@@ -316,7 +316,7 @@ impl AgentOperation {
                 let card = board.get(agent);
                 bring_in::may_ask(card, false)?;
                 if !card.is_some_and(|card| card.to_bring_in) {
-                    return Err("There is nothing new to bring in from this agent.");
+                    return Err("There is nothing new to bring in from this session.");
                 }
                 CodeCommand::BringIn {
                     session_id: agent.clone(),
@@ -389,7 +389,7 @@ impl AgentOperation {
                 // that is known to need one is refused before anything is tried.
                 if *own_copy && board.can_copy(&folder) == Some(false) {
                     return Err(
-                        "This project has no starting point saved yet, so an agent can't have its own copy of it. Start the agent in the project itself.",
+                        "This project has no starting point saved yet, so a session can't have its own copy of it. Start the session in the project itself.",
                     );
                 }
                 CodeCommand::StartAgent(AgentStart {
@@ -564,7 +564,7 @@ fn next_waiting(message: &QueuedMessage) -> Value {
     let shown = balanced_fences(&shown);
     let text = if missing > 0 {
         format!(
-            "{shown}\n\n({missing} more characters are not shown here. Open the agent to read them.)"
+            "{shown}\n\n({missing} more characters are not shown here. Open the session to read them.)"
         )
     } else {
         shown
@@ -594,7 +594,7 @@ fn not_shown(changes: &[ChangedFile]) -> String {
         more => files.push(format!("{more} more files")),
     }
     format!(
-        "\n\nIt changes {}. The change itself is not shown here. Open the agent to read it.",
+        "\n\nIt changes {}. The change itself is not shown here. Open the session to read it.",
         files.join(", ")
     )
 }

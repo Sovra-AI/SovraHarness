@@ -432,7 +432,7 @@ fn carry_on_all_leaves_the_agent_that_stopped_during_a_step_to_the_person(cx: &m
             reveal(window, "code-agents", "code-carry-on-all", cx);
             assert_eq!(
                 window.find("code-carry-on-all").label(),
-                Some("Carry on the 2 interrupted agents with no unfinished step"),
+                Some("Carry on the 2 interrupted sessions with no unfinished step"),
             );
             assert!(
                 window
@@ -524,7 +524,7 @@ fn the_carry_on_shortcut_says_so_when_nothing_was_interrupted(cx: &mut TestAppCo
             assert_eq!(
                 window.find("skill-command-notice").label(),
                 Some(
-                    "No coding agent was interrupted, so there is nothing to carry on. Every agent finished, or was stopped by you."
+                    "No coding session was interrupted, so there is nothing to carry on. Every session finished, or was stopped by you."
                 ),
                 "{shortcut}"
             );
@@ -576,7 +576,7 @@ fn the_carry_on_shortcut_carries_on_the_safe_ones_and_opens_the_other(cx: &mut T
                 .unwrap_or_default()
                 .to_owned();
             assert!(
-                info.contains("1 agent carries on.")
+                info.contains("1 session carries on.")
                     && info.contains("“Publish the garden site” needs a look before it carries on"),
                 "{info}"
             );

@@ -341,11 +341,11 @@ fn a_shortcut_finds_its_agent_by_number_words_or_the_open_one() {
         pick_agent(&desk.board, words, open).map(|card| card.id.clone())
     };
     assert_eq!(pick("2", None), Ok("b".into()));
-    assert_eq!(pick("agent 1", None), Ok("a".into()));
+    assert_eq!(pick("session 1", None), Ok("a".into()));
     assert_eq!(pick("footer", None), Ok("b".into()));
     assert_eq!(pick("", Some("a")), Ok("a".into()));
     // Agent 3 works in the project itself: it has nothing to bring in.
-    assert!(pick("3", None).unwrap_err().contains("No agent number 3"));
+    assert!(pick("3", None).unwrap_err().contains("No session number 3"));
     assert!(pick("", Some("main")).is_err());
     assert!(pick("", None).is_err());
     assert!(pick("Fix the", None).unwrap_err().contains("More than one"));

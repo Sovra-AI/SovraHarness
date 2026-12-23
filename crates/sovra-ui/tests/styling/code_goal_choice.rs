@@ -9,7 +9,7 @@ const AT: [(f32, f32, u16); 3] = [(640., 420., 100), (2560., 1440., 100), (640.,
 const TYPED: &str = "/goal The click for more love does not work";
 const WORDS: &str = "The click for more love does not work";
 const QUESTION: &str =
-    "This agent already has a goal. Add these words to it, or start them as a separate goal?";
+    "This session already has a goal. Add these words to it, or start them as a separate goal?";
 
 fn goal_commands(sent: &[Command]) -> Vec<CodeCommand> {
     sent.iter()
@@ -79,7 +79,7 @@ fn goal_words_in_a_pane_ask_first_and_go_where_the_person_chooses(cx: &mut TestA
                 );
                 assert!(
                     window.try_find("code-agents-title").is_some(),
-                    "the Agents page stays in front at {at:?}"
+                    "the Sessions page stays in front at {at:?}"
                 );
             });
             assert!(
@@ -232,7 +232,7 @@ fn goal_words_in_the_conversation_ask_under_its_box(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_separate_goal_that_cannot_start_says_why_and_keeps_the_words(cx: &mut TestAppContext) {
-    const WHY: &str = "Sovra keeps as many agents as it can hold already.";
+    const WHY: &str = "Sovra keeps as many sessions as it can hold already.";
     for at in AT {
         let desk = five(cx, at);
         on_goal(&desk, "five", cx);
@@ -255,7 +255,7 @@ fn a_separate_goal_that_cannot_start_says_why_and_keeps_the_words(cx: &mut TestA
             assert_eq!(
                 window.find("code-error").label(),
                 Some(WHY),
-                "the reason shows on the Agents page at {at:?}"
+                "the reason shows on the Sessions page at {at:?}"
             );
             assert_eq!(pane_box(window), TYPED, "the words stay at {at:?}");
             // Sent again, the question is asked again rather than ignored.

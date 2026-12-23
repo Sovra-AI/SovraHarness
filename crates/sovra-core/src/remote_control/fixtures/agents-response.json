@@ -168,7 +168,7 @@
           "src/cart.js"
         ],
         "kind": "unsaved",
-        "question": "Save these changes in “shop”? Sovra keeps the files below exactly as they are now in the project's own saved history, so the agent's work can be brought in after them. Nothing else is saved, and the files themselves do not change.\n\n• notes.txt\n• src/cart.js",
+        "question": "Save these changes in “shop”? Sovra keeps the files below exactly as they are now in the project's own saved history, so the session's work can be brought in after them. Nothing else is saved, and the files themselves do not change.\n\n• notes.txt\n• src/cart.js",
         "words": "The project folder has changes that are not saved yet in notes.txt and src/cart.js, and “Add a cart” changed those files too. Nothing in the project was changed. Save those changes first, then bring this work in."
       },
       "branch": null,

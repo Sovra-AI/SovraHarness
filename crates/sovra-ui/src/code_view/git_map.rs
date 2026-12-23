@@ -382,7 +382,21 @@ impl CodeView {
                         })
                 })
                 .collect::<Vec<_>>();
-            let branch = self.git_branch(row, index, &agents, cx);
+            let terminals = snapshot
+                .terminal
+                .agents
+                .iter()
+                .filter(|agent| !agent.saved)
+                .filter(|agent| {
+                    row.worktree.as_ref().is_some_and(|tree| {
+                        let root = agent.worktree_root.as_ref().unwrap_or(&agent.folder);
+                        projects::same(root, &tree.path)
+                            || (index == 0 && projects::same(root, &project.folder))
+                    })
+                })
+                .map(terminal_agents::Row::new)
+                .collect::<Vec<_>>();
+            let branch = self.git_branch(row, index, &agents, &terminals, cx);
             let destination = repo.rows.first().and_then(|entry| entry.branch.as_ref());
             if let (Some(source), Some(target)) = (&row.branch, destination)
                 && source != target
@@ -437,6 +451,7 @@ impl CodeView {
         row: &BranchRow,
         index: usize,
         agents: &[&SessionRow],
+        terminals: &[terminal_agents::Row],
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -464,8 +479,9 @@ impl CodeView {
             if let Some(changes) = &row.changes {
                 parts.push(changes.clone());
             }
-            if !agents.is_empty() {
-                parts.push(counted(agents.len(), "agent", "agents"));
+            let count = agents.len() + terminals.len();
+            if count > 0 {
+                parts.push(counted(count, "session", "sessions"));
             }
             if index != 0 {
                 parts.push(visible(&tree.path).into_owned());
@@ -543,7 +559,7 @@ impl CodeView {
             .rounded(t.radius.card)
             .child(button);
         if selected {
-            card = card.child(Self::git_details(row, index, agents, cx));
+            card = card.child(Self::git_details(row, index, agents, terminals, cx));
         }
         // A rail joins worktree nodes in one repository. It does not claim
         // ancestry between independent local branches.
@@ -573,6 +589,7 @@ impl CodeView {
         row: &BranchRow,
         index: usize,
         agents: &[&SessionRow],
+        terminals: &[terminal_agents::Row],
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -636,13 +653,15 @@ impl CodeView {
                     .w_full()
                     .min_w_0()
                     .icon(IconName::Bot)
-                    .accessibility_label(format!("Open agent {}", agent.title))
+                    .accessibility_label(format!("Open session {}", agent.title))
                     .tooltip(format!("Open {title}"))
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .on_click(cx.listener(move |view, _, _, cx| view.open_agent(&id, cx))),
             );
         }
-        body.child(actions).into_any_element()
+        body.children(terminals.iter().map(|row| row.link("git", cx)))
+            .child(actions)
+            .into_any_element()
     }
 }
 

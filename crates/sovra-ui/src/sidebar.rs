@@ -437,7 +437,7 @@ fn nav_context_badge(
         )),
         // Coding agents waiting for the person or interrupted, wherever they are in Sovra.
         NavTab::Code => {
-            let waiting = state.code.board.wants_a_look();
+            let waiting = crate::code_view::waiting_for_you(&state.code.board);
             (waiting > 0).then(|| (waiting.to_string(), true))
         }
         NavTab::Artifacts if !state.artifacts.artifacts.is_empty() => {

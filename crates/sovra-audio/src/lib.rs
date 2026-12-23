@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "macos")]
 mod permission;
+mod recording;
 #[cfg(target_os = "windows")]
 mod windows_permission;
 
@@ -51,6 +52,16 @@ impl AudioDevice for NativeAudio {
     #[cfg(target_os = "macos")]
     fn open_microphone_settings(&self) -> Result<(), AudioError> {
         macos_privacy::open_settings(macos_privacy::Permission::Microphone).map_err(trouble)
+    }
+
+    fn record_project(
+        &self,
+        path: &Path,
+        source: sovra_core::projects::RecordingSource,
+        controls: &Receiver<AudioControl>,
+        status: Box<dyn Fn(AudioInputStatus) + Send>,
+    ) -> Result<(), AudioError> {
+        recording::record(path, source, controls, &*status)
     }
 
     fn record(

@@ -138,7 +138,7 @@ impl ModelsView {
         settings_section(
             "settings-closing",
             "When you close Sovra",
-            "If agents are working, or something else is running, only the window closes and the work carries on. Open Sovra again to see it. If nothing is running, Sovra quits. A crash, an update, or signing out of the computer, restarting it or turning it off stops your agents.",
+            "If sessions are working, or something else is running, only the window closes and the work carries on. Open Sovra again to see it. If nothing is running, Sovra quits. A crash, an update, or signing out of the computer, restarting it or turning it off stops your sessions.",
             cx,
         )
         .child(

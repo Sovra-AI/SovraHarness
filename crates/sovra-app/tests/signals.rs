@@ -25,7 +25,7 @@ const MODEL: &str = "SOVRA_SIGNAL_TEST_MODEL";
 /// How long the child's process goes on after it has saved, in seconds.
 const SLOW: &str = "SOVRA_SIGNAL_TEST_SLOW";
 const REQUEST: &str = "Tidy the fixture garden";
-const WORKING: &str = "Sovra is starting. 1 agent is working.\n";
+const WORKING: &str = "Sovra is starting. 1 session is working.\n";
 const WAIT: Duration = Duration::from_secs(60);
 
 struct NoCredentials;
@@ -148,7 +148,7 @@ fn at_work_and_slow(data: &Path, model: &Model, slow: u64) -> Running {
     while status(data) != (0, WORKING.to_owned()) {
         assert!(
             child.0.try_wait().unwrap().is_none() && started.elapsed() < WAIT,
-            "the agent never started: {:?}",
+            "the session never started: {:?}",
             status(data)
         );
         std::thread::yield_now();

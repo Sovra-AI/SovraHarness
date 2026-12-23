@@ -170,7 +170,7 @@ fn scroll(parser: &Mutex<Parser>, lines: i32) {
 /// sign-in, which asks its questions and ends.
 pub(super) struct Program {
     pub(super) command: std::ffi::OsString,
-    pub(super) args: &'static [&'static str],
+    pub(super) args: Vec<std::ffi::OsString>,
     /// The person's login-shell settings, so the program finds what it would find
     /// in their own terminal.
     pub(super) variables: Vec<(std::ffi::OsString, std::ffi::OsString)>,
@@ -436,7 +436,10 @@ mod tests {
                         // A login can close its terminal before reporting failure.
                         "late" => &["-c", "exec </dev/null >/dev/null 2>&1; sleep 0.2; exit 3"],
                         _ => &["-c", "exit 3"],
-                    },
+                    }
+                    .iter()
+                    .map(std::ffi::OsString::from)
+                    .collect(),
                     variables: vec![("SOVRA_TEST_LOGIN".into(), "1".into())],
                     after: Box::new(move |worked| {
                         let _ = ended.try_send(worked);

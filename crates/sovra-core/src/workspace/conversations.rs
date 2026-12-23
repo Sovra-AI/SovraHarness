@@ -149,10 +149,8 @@ impl WorkspaceState {
     }
 
     pub fn is_local_project_request(&self, prompt: &str) -> bool {
-        self.room.is_ordinary()
-            && self
-                .chat_project()
-                .is_some_and(|p| p.request(prompt).is_some())
+        self.chat_project()
+            .is_some_and(|p| p.request(prompt).is_some())
     }
 
     /// The composer checks the arguments of /team before it opens another
@@ -180,7 +178,7 @@ impl WorkspaceState {
         let linked = self.is_project_document_request(prompt);
         let context = crate::ConversationContext::before_current_turn(&self.messages)
             .in_project(self.chat_project());
-        if team.is_some() && !linked {
+        if team.is_some() && !linked && !self.is_local_project_request(prompt) {
             return Command::Teams(crate::teams::TeamCommand::Run {
                 session_id: self.session_id.clone(),
                 prompt: prompt.to_owned(),
@@ -291,6 +289,9 @@ mod tests {
             "/find-files When is it due?",
             "/FILE-SEARCH\tWhen is it due?",
             "When is it due according to the linked documents?",
+            "Add note Budget: Keep the receipt",
+            "Project commands",
+            "Show board",
             "/team Ask files: When is it due?",
         ] {
             let Command::RunPrompt {

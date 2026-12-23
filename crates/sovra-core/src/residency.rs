@@ -74,8 +74,8 @@ impl Residency {
             1 => parts.push(format!("1 {one}")),
             _ => parts.push(format!("{count} {many}")),
         };
-        counted(self.working, "agent is working", "agents are working");
-        counted(self.waiting, "agent needs you", "agents need you");
+        counted(self.working, "session is working", "sessions are working");
+        counted(self.waiting, "session needs you", "sessions need you");
         counted(self.goals, "goal is active", "goals are active");
         counted(
             self.commands,
@@ -119,13 +119,13 @@ impl Residency {
         };
         counted(
             self.working,
-            "agent that is working",
-            "agents that are working",
+            "session that is working",
+            "sessions that are working",
         );
         counted(
             self.waiting,
-            "agent that is waiting for you",
-            "agents that are waiting for you",
+            "session that is waiting for you",
+            "sessions that are waiting for you",
         );
         counted(self.goals, "active goal", "active goals");
         counted(self.commands, "background command", "background commands");
@@ -148,7 +148,7 @@ impl Residency {
     /// while something runs.
     pub fn keep_question(&self) -> (&'static str, String) {
         let heading = if self.interrupts_agents() {
-            "Keep your agents working?"
+            "Keep your sessions working?"
         } else {
             "Keep Sovra running?"
         };

@@ -60,8 +60,8 @@ impl NotReady {
     pub fn words(self) -> String {
         match self {
             Self::Question => "Answer the question above first.".to_owned(),
-            Self::NoRequest => "Say what the agent should do in the box above.".to_owned(),
-            Self::NoFolder => "Choose the project folder the agent should work in.".to_owned(),
+            Self::NoRequest => "Say what the session should do in the box above.".to_owned(),
+            Self::NoFolder => "Choose the project folder the session should work in.".to_owned(),
             Self::Helper {
                 name,
                 state,
@@ -137,7 +137,7 @@ impl StartQuestion {
     /// The question itself.
     pub fn words(&self) -> String {
         match self {
-            Self::CreateFolder { .. } => "Create this folder and start the agent?".into(),
+            Self::CreateFolder { .. } => "Create this folder and start the session?".into(),
             Self::SaveStartingPoint { files, .. } => starting_point::question(*files),
             Self::Busy { .. } => BUSY_QUESTION.to_owned(),
             Self::NoCopy { .. } => "Start it without its own copy?".to_owned(),
@@ -149,7 +149,7 @@ impl StartQuestion {
         match self {
             Self::CreateFolder { folder } => Some(folder.clone()),
             Self::SaveStartingPoint { busy: true, .. } => Some(
-                "Another agent is working in this folder. Without its own copy, the two could change the same files at the same time."
+                "Another session is working in this folder. Without its own copy, the two could change the same files at the same time."
                     .to_owned(),
             ),
             Self::SaveStartingPoint { busy: false, .. } => Some(
@@ -314,28 +314,21 @@ mod tests {
                     .join(" ")
             )
             .to_lowercase();
-            for jargon in [
-                "commit",
-                "git",
-                "repositor",
-                "worktree",
-                "branch",
-                "session",
-            ] {
+            for jargon in ["commit", "git", "repositor", "worktree", "branch", "agent"] {
                 assert!(!said.contains(jargon), "{jargon} in: {said}");
             }
         }
         assert_eq!(
             questions[0].words(),
-            "To give each agent its own copy, Sovra needs to save a starting point of this folder (12 files). Save it?"
+            "To give each session its own copy, Sovra needs to save a starting point of this folder (12 files). Save it?"
         );
         assert_eq!(
             questions[2].words(),
-            "Another agent is working here. Start anyway, or wait?"
+            "Another session is working here. Start anyway, or wait?"
         );
         assert_eq!(
             questions[1].left_out().as_deref(),
-            Some("2 files that look private, such as .env, are left out of agents' copies."),
+            Some("2 files that look private, such as .env, are left out of sessions' copies."),
             "what is left out is said before the yes"
         );
         assert!(questions.iter().all(|question| question.note().is_some()));

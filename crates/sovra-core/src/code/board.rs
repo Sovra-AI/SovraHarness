@@ -385,7 +385,7 @@ impl AgentCard {
     }
 
     fn describe(&mut self, session: &CodeSessionSummary) {
-        self.title.clone_from(&session.title);
+        super::title::display(&session.title).clone_into(&mut self.title);
         let project = project_of(session);
         if self.folder != session.folder || self.project != project {
             self.linked_root = None;
@@ -694,6 +694,7 @@ impl AgentCard {
 /// Every session's card.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentBoard {
+    pub terminal: std::sync::Arc<super::terminal_agents::Snapshot>,
     /// Latest review or progress, shared with paired devices. Never stores instructions.
     pub integration: Option<std::sync::Arc<super::integration::Report>>,
     cards: BTreeMap<String, AgentCard>,
@@ -729,6 +730,7 @@ impl AgentBoard {
                 .integration
                 .clone()
                 .filter(|r| same_folder(&r.project, project)),
+            terminal: self.terminal.in_project(project),
             loaded: self.loaded,
             helpers: self.helpers.clone(),
             signed_out: self.signed_out.clone(),
@@ -1033,6 +1035,10 @@ impl AgentBoard {
     /// Folds one event. Returns the session whose card may have changed.
     pub fn apply<'e>(&mut self, event: &'e CodeEvent, now: Timestamp) -> Option<&'e str> {
         match event {
+            CodeEvent::TerminalAgents(snapshot) => {
+                self.terminal = snapshot.clone();
+                None
+            }
             CodeEvent::Integration(report) => {
                 self.integration = Some(report.clone());
                 None
@@ -1473,20 +1479,19 @@ pub struct Held {
 }
 
 impl Held {
-    fn who(&self) -> String {
+    fn who(&self, label: &str) -> String {
         let title = self.title.replace('"', "'");
         match self.number {
-            Some(number) => format!("agent {number} \"{title}\" ({})", self.helper),
-            None => format!("agent \"{title}\" ({})", self.helper),
+            Some(number) => format!("{label} {number} \"{title}\" ({})", self.helper),
+            None => format!("{label} \"{title}\" ({})", self.helper),
         }
     }
 
     /// What the person reads on the step that was not made.
     pub fn note(&self) -> String {
-        let mut who = self.who();
-        who.replace_range(..1, "A");
+        let who = self.who("Session");
         format!(
-            "Not changed: {} is being changed by another agent right now. {who} has it.",
+            "Not changed: {} is being changed in another session right now. {who} has it.",
             self.path
         )
     }
@@ -1496,7 +1501,7 @@ impl Held {
     pub fn told(&self) -> String {
         format!(
             "Sovra did not make this change: {} is changing {} right now, in this same folder, and two agents writing one file would overwrite each other. Do not write it another way, and not with a command either. Work on something else first, or tell that agent what you need with message_agent. When it has finished, read the file again before you change it.",
-            self.who(),
+            self.who("agent"),
             self.path
         )
     }

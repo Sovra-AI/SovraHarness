@@ -65,7 +65,7 @@ impl Actor {
             );
         }
         if start.prompt.trim().is_empty() {
-            return Err("Describe what you'd like the agent to do.".into());
+            return Err("Describe what you'd like the session to do.".into());
         }
         if start.prompt.len() > MAX_PROMPT_BYTES {
             return Err("This request is over 64 KiB. Shorten it and try again.".into());
@@ -204,7 +204,7 @@ impl Actor {
             // Nothing was opened in it; a copy nobody can see would only use disk.
             self.spawner.spawn(async move {
                 if let Err(error) = git::remove_owned_worktree(&created.folder, Some(&root)).await {
-                    tracing::warn!(%error, "unused agent copy was kept");
+                    tracing::warn!(%error, "unused session copy was kept");
                 }
             });
         }
@@ -337,7 +337,7 @@ impl Actor {
     async fn tell_agent(&mut self, session_id: &str, message: &str) -> Result<Reach, String> {
         let session = self.book.sessions[self.index(session_id)?].clone();
         if session.archived {
-            return Err("This agent was archived. Resume it first.".into());
+            return Err("This session was archived. Resume it first.".into());
         }
         // One that is being stopped, or whose turn is over and being saved, has no
         // turn left to read it in: a message put in its box now would be held
@@ -360,7 +360,7 @@ impl Actor {
         let reach = self
             .events
             .with_board(|board| board.get(session_id).map(|card| Reach::of(card, busy)))
-            .ok_or("This agent is no longer open.")?;
+            .ok_or("This session is no longer open.")?;
         self.talk_budget.person_spoke(session_id);
         if busy {
             self.enqueue(session_id, message, Delivery::Steer).await?;
@@ -445,7 +445,7 @@ impl Actor {
                 let status = match git::checkout_status(&folder).await {
                     Ok(status) => status,
                     Err(error) => {
-                        tracing::debug!(%error, "an agent's folder could not be read");
+                        tracing::debug!(%error, "a session's folder could not be read");
                         continue;
                     }
                 };
@@ -461,7 +461,7 @@ impl Actor {
                                 }))
                                 .await;
                         }
-                        Err(error) => tracing::debug!(%error, "an agent's copy could not be read"),
+                        Err(error) => tracing::debug!(%error, "a session's copy could not be read"),
                     }
                     tell_behind(&events, vec![(session_id.clone(), folder)], &project).await;
                 }
@@ -549,7 +549,7 @@ impl Actor {
             self.emit(CodeEvent::Notice {
                 session_id: target.id,
                 text: format!(
-                    "{} wrote to this agent. The message waits for you to send it on, because this agent may do more without asking.",
+                    "{} wrote to this session. The message waits for you to send it on, because this session may do more without asking.",
                     sender.title
                 ),
             })
@@ -627,7 +627,9 @@ impl Actor {
         let session = self.book.sessions[self.index(&session_id)?].clone();
         let project = board::project_of(&session);
         if project == session.folder {
-            return Err("This agent works in the project itself, so its changes are there.".into());
+            return Err(
+                "This session works in the project itself, so its changes are there.".into(),
+            );
         }
         self.events
             .with_board(|board| bring_in::may_save(board, &project))?;
@@ -699,11 +701,13 @@ impl Actor {
         let session = self.book.sessions[self.index(&session_id)?].clone();
         let project = board::project_of(&session);
         if project == session.folder {
-            return Err("This agent works in the project itself, so its changes are there.".into());
+            return Err(
+                "This session works in the project itself, so its changes are there.".into(),
+            );
         }
         if self.busy(&session_id) {
             return Err(
-                "Wait for this agent to finish, or stop it, then bring its work in.".into(),
+                "Wait for this session to finish, or stop it, then bring its work in.".into(),
             );
         }
         self.emit(CodeEvent::CopyWorkStarted {
@@ -821,7 +825,7 @@ pub(super) async fn tell_behind(events: &Events, copies: Vec<(String, PathBuf)>,
                     .await;
             }
             Ok(None) => {}
-            Err(error) => tracing::debug!(%error, "an agent's copy could not be compared"),
+            Err(error) => tracing::debug!(%error, "a session's copy could not be compared"),
         }
     }
 }

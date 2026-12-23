@@ -192,7 +192,7 @@ impl ProjectEntry {
             return marker;
         }
         match (self.agents, self.working) {
-            (0, _) => "No agents yet".to_owned(),
+            (0, _) => "No sessions yet".to_owned(),
             (agents, 0) => agents_word(agents),
             (agents, working) => format!("{} · {working} working", agents_word(agents)),
         }
@@ -233,9 +233,9 @@ impl ProjectEntry {
 
 fn agents_word(count: usize) -> String {
     if count == 1 {
-        "1 agent".to_owned()
+        "1 session".to_owned()
     } else {
-        format!("{count} agents")
+        format!("{count} sessions")
     }
 }
 

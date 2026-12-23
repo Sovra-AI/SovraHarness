@@ -254,7 +254,7 @@ fn earlier_row(
 }
 
 /// The Agents page, from the bar or, in a narrow window, from the list.
-fn show_all(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+fn show_overview(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     if window.try_find("code-agents-open").is_some() {
         window.click("code-agents-open", cx);
     } else {
@@ -263,6 +263,16 @@ fn show_all(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
         window.click("code-all-agents", cx);
     }
     window.render_frame(cx);
+}
+
+/// Existing pane workflows start from the new overview.
+fn show_all(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    show_overview(window, cx);
+    if window.try_find("code-show-panes").is_some() {
+        reveal(window, "code-agents", "code-show-panes", cx);
+        window.click("code-show-panes", cx);
+        window.render_frame(cx);
+    }
 }
 
 #[gpui_kit::test]
@@ -411,7 +421,7 @@ fn a_new_agent_starts_from_one_box_and_gets_its_own_copy_when_one_is_busy(cx: &m
             assert!(
                 window.try_find("code-new-agent").is_none()
                     && window.try_find("code-composer").is_some(),
-                "a started agent is shown at {at:?}"
+                "a started session is shown at {at:?}"
             );
         });
     }
@@ -500,7 +510,7 @@ fn shortcuts_still_work_after_the_agents_page_opens_from_the_keyboard(cx: &mut T
         window.press(&shortcut("a"), cx);
         assert!(
             window.try_find("code-agents-title").is_some(),
-            "the Agents page opened"
+            "the Sessions page opened"
         );
     });
     // The message box that had the keyboard is gone; the next shortcut must not be.
@@ -508,7 +518,7 @@ fn shortcuts_still_work_after_the_agents_page_opens_from_the_keyboard(cx: &mut T
         window.press(&shortcut("n"), cx);
         assert!(
             window.try_find("code-new-agent-title").is_some(),
-            "New agent opened from the Agents page"
+            "New session opened from the Sessions page"
         );
     });
 }
@@ -523,7 +533,7 @@ fn shortcuts_work_as_soon_as_code_is_opened_from_another_page(cx: &mut TestAppCo
         window.press(&shortcut("n"), cx);
         assert!(
             window.try_find("code-new-agent-title").is_some(),
-            "New agent opened straight after arriving on Code"
+            "New session opened straight after arriving on Code"
         );
     });
 }
@@ -539,7 +549,7 @@ fn shortcuts_still_work_after_the_terminal_is_closed(cx: &mut TestAppContext) {
         window.press(&shortcut("n"), cx);
         assert!(
             window.try_find("code-new-agent-title").is_some(),
-            "New agent opened after the terminal closed"
+            "New session opened after the terminal closed"
         );
     });
 }
@@ -914,7 +924,7 @@ fn panes_stand_in_as_many_columns_as_fit_and_fold_where_none_do(cx: &mut TestApp
                 }
                 let Some(columns) = columns else {
                     assert_eq!(places.len(), 1, "one pane is open at {at:?}: {places:?}");
-                    assert_eq!(places[0].0, "one", "the agent the person came from");
+                    assert_eq!(places[0].0, "one", "the session the person came from");
                     assert!(
                         (place_width(&places) - page.size.width).abs() < page.size.width * 0.2,
                         "the open pane takes the page's width at {at:?}"
@@ -927,7 +937,7 @@ fn panes_stand_in_as_many_columns_as_fit_and_fold_where_none_do(cx: &mut TestApp
                     }
                     return;
                 };
-                assert_eq!(places.len(), 5, "every agent has a pane at {at:?}");
+                assert_eq!(places.len(), 5, "every session has a pane at {at:?}");
                 let top = places[0].1.top();
                 let first_row: Vec<&str> = places
                     .iter()
@@ -995,7 +1005,7 @@ fn panes_keep_their_number_order_when_an_agent_starts_needing_you(cx: &mut TestA
         // Said in words, not by colour alone.
         assert_eq!(
             window.find(pane("four")).label(),
-            Some("Agent 4, Claude, Add a photo page: Needs you")
+            Some("Session 4, Claude, Add a photo page: Needs you")
         );
         assert_eq!(
             window.find("code-agent-state-four").label(),
@@ -1078,7 +1088,7 @@ fn a_working_agent_writes_in_its_pane_and_a_saved_one_is_asked_for_once(cx: &mut
             Some("Nothing here yet. Send it a message below to start it."),
         );
     });
-    assert!(asked(&desk.drain()).is_empty(), "asked once per agent");
+    assert!(asked(&desk.drain()).is_empty(), "asked once per session");
     // A saved conversation fills its pane; one that cannot be read says why
     // there, and holds no other pane up.
     desk.deliver(
@@ -1159,7 +1169,7 @@ fn a_message_is_sent_from_a_pane_without_opening_its_agent(cx: &mut TestAppConte
             window.render_frame(cx);
             assert!(
                 window.try_find("code-agents-title").is_some(),
-                "the Agents page stays in front at {at:?}"
+                "the Sessions page stays in front at {at:?}"
             );
         });
         let sent = desk.drain();
@@ -1168,7 +1178,7 @@ fn a_message_is_sent_from_a_pane_without_opening_its_agent(cx: &mut TestAppConte
                 session_id: "two".into(),
                 prompt: "Use the staging server".into(),
             })),
-            "the message goes to agent two at {at:?}: {sent:?}"
+            "the message goes to session two at {at:?}: {sent:?}"
         );
         // The saved copy of the box is emptied too, or the next start offers
         // the sent words again.
@@ -1190,7 +1200,7 @@ fn a_message_is_sent_from_a_pane_without_opening_its_agent(cx: &mut TestAppConte
                 Command::Code(CodeCommand::Send { session_id, .. }) => session_id != "two",
                 _ => false,
             }),
-            "no other agent is opened or written to at {at:?}: {sent:?}"
+            "no other session is opened or written to at {at:?}: {sent:?}"
         );
     }
 }
@@ -1199,7 +1209,7 @@ fn a_message_is_sent_from_a_pane_without_opening_its_agent(cx: &mut TestAppConte
 fn the_whole_waiting_step_is_shown_and_allowed_on_its_pane(cx: &mut TestAppContext) {
     let desk = five(cx, SIZES[1]);
     let long = format!(
-        "git push origin agent/tidy {}",
+        "git push origin session/tidy {}",
         "--force-with-lease ".repeat(40)
     );
     desk.starts("two", cx);
@@ -1261,11 +1271,11 @@ fn a_number_key_goes_to_that_agent_from_anywhere_in_code(cx: &mut TestAppContext
             window.render_frame(cx);
             assert!(
                 window.try_find("code-agents-title").is_some(),
-                "the Agents page opened at {at:?}"
+                "the Sessions page opened at {at:?}"
             );
             assert!(
                 focused(window, "three"),
-                "agent 3 has the keyboard at {at:?}"
+                "session 3 has the keyboard at {at:?}"
             );
         });
         // Next and previous go by number and round the ends.
@@ -1288,7 +1298,7 @@ fn a_number_key_goes_to_that_agent_from_anywhere_in_code(cx: &mut TestAppContext
         desk.draw(cx, |window, _| {
             assert_eq!(
                 window.find("code-info").label(),
-                Some("There is no agent 8.")
+                Some("There is no session 8.")
             );
             assert!(focused(window, "five"));
         });
@@ -1329,7 +1339,7 @@ fn a_key_goes_to_the_next_agent_that_needs_you(cx: &mut TestAppContext) {
             session_id: "two".into(),
             prompt: "Wait for me".into(),
         })),
-        "typed and sent to the agent whose pane had the keyboard"
+        "typed and sent to the session whose pane had the keyboard"
     );
 }
 
@@ -1348,7 +1358,7 @@ fn a_button_goes_to_the_next_agent_that_needs_you_at_every_size(cx: &mut TestApp
         desk.asks("four", step("c1", "Run the tests: cargo test"), cx);
         desk.draw(cx, |window, _| {
             let button = window.find("code-agents-needing");
-            assert_eq!(button.label(), Some("Go to the agent that needs you"));
+            assert_eq!(button.label(), Some("Go to the session that needs you"));
             let (bounds, view) = (button.bounds(), window.viewport_size());
             assert!(
                 bounds.left() >= px(0.) && bounds.right() <= view.width,
@@ -1360,7 +1370,7 @@ fn a_button_goes_to_the_next_agent_that_needs_you_at_every_size(cx: &mut TestApp
         desk.draw(cx, |window, cx| {
             assert_eq!(
                 window.find("code-agents-needing").label(),
-                Some("Go to the next of 2 agents that need you")
+                Some("Go to the next of 2 sessions that need you")
             );
             window.click("code-agents-needing", cx);
         });
@@ -1427,7 +1437,7 @@ fn enter_opens_the_pane_with_the_keyboard_and_escape_comes_back_to_it(cx: &mut T
             CodeCommand::Resume {
                 session_id: "two".into()
             },
-            "Enter opens agent 2 at {at:?}"
+            "Enter opens session 2 at {at:?}"
         );
         desk.deliver(
             CodeEvent::Opened(numbered(2, "two", "Write the tests", Some("codex"))),
@@ -1445,7 +1455,7 @@ fn enter_opens_the_pane_with_the_keyboard_and_escape_comes_back_to_it(cx: &mut T
             window.render_frame(cx);
             assert!(
                 window.try_find("code-agents-title").is_some(),
-                "Esc comes back to the Agents page at {at:?}"
+                "Esc comes back to the Sessions page at {at:?}"
             );
             assert!(focused(window, "two"), "to the same pane at {at:?}");
         });
@@ -1465,11 +1475,11 @@ fn the_list_shows_each_agents_number_and_who_does_its_work(cx: &mut TestAppConte
         );
         assert_eq!(
             window.find("code-session-number-three").label(),
-            Some("Agent 3")
+            Some("Session 3")
         );
         assert_eq!(
             window.find("code-session-number-five").label(),
-            Some("Agent 5")
+            Some("Session 5")
         );
     });
 }
@@ -1528,7 +1538,7 @@ fn the_keys_still_work_after_an_answered_request_takes_its_button_away(cx: &mut 
     desk.draw(cx, |window, _| {
         assert!(
             focused(window, "two"),
-            "a number key still goes to its agent"
+            "a number key still goes to its session"
         );
     });
 }
@@ -1543,7 +1553,7 @@ fn a_pane_stops_an_agent_that_waits_and_archives_one_that_is_done(cx: &mut TestA
         show_panes(window, cx);
         assert!(
             window.try_find("code-agent-archive-two").is_none(),
-            "an agent at work is stopped first"
+            "a session at work is stopped first"
         );
         assert_eq!(
             window.find("code-agent-stop-two").label(),
@@ -1556,7 +1566,7 @@ fn a_pane_stops_an_agent_that_waits_and_archives_one_that_is_done(cx: &mut TestA
         CodeCommand::Stop {
             session_id: "two".into()
         },
-        "an agent that waits for an answer can be stopped from its pane"
+        "a session that waits for an answer can be stopped from its pane"
     );
     desk.draw(cx, |window, cx| {
         assert!(window.try_find("code-agent-stop-four").is_none());
@@ -1659,7 +1669,7 @@ fn the_keys_are_named_once_two_panes_show(cx: &mut TestAppContext) {
         assert!(window.try_find(pane("one")).is_some());
         assert!(
             window.try_find("code-agents-keys").is_none(),
-            "one agent needs no keys to move between agents"
+            "one session needs no keys to move between sessions"
         );
     });
 }
@@ -1787,7 +1797,7 @@ fn sovras_own_helper_is_named_by_the_model_it_uses(cx: &mut TestAppContext) {
         );
         assert!(
             window.find(pane("two")).label().is_some_and(
-                |name| name.starts_with("Agent 2, Sovra, using Qwen3 Coder, Write the tests")
+                |name| name.starts_with("Session 2, Sovra, using Qwen3 Coder, Write the tests")
             ),
             "{:?}",
             window.find(pane("two")).label()
@@ -1812,7 +1822,7 @@ fn a_command_for_the_open_conversation_asks_for_the_agent_to_be_opened(cx: &mut 
         window.render_frame(cx);
         assert_eq!(
             window.find("code-error").label(),
-            Some("Open this agent to use that command.")
+            Some("Open this session to use that command.")
         );
         assert!(window.try_find("code-agents-title").is_some());
         // A hint has nothing to try again.
@@ -1850,7 +1860,7 @@ fn the_helper_chosen_in_a_pane_is_for_that_panes_agent(cx: &mut TestAppContext) 
         window.render_frame(cx);
         assert!(
             window.try_find("code-agents-title").is_some(),
-            "the Agents page stays in front"
+            "the Sessions page stays in front"
         );
     });
     let sent = desk.drain();
@@ -1859,7 +1869,7 @@ fn the_helper_chosen_in_a_pane_is_for_that_panes_agent(cx: &mut TestAppContext) 
             session_id: "three".into(),
             engine: Some("codex".into()),
         })),
-        "agent three, not the open agent one, gets the helper: {sent:?}"
+        "session three, not the open session one, gets the helper: {sent:?}"
     );
     assert!(
         !sent.iter().any(|command| matches!(
@@ -1912,7 +1922,7 @@ fn escape_in_a_panes_message_box_gives_the_keyboard_back_to_the_pane(cx: &mut Te
 fn a_long_request_is_read_to_its_end_with_the_keyboard_alone(cx: &mut TestAppContext) {
     let desk = five(cx, SIZES[1]);
     let long = format!(
-        "git push origin agent/tidy {}",
+        "git push origin session/tidy {}",
         "--force-with-lease ".repeat(60)
     );
     desk.starts("two", cx);
@@ -2030,7 +2040,7 @@ fn the_open_pane_of_a_narrow_tall_page_uses_the_height_there_is(cx: &mut TestApp
         let tail = window.find("code-agent-tail-one").bounds();
         assert!(
             tail.size.height > rem * 20.,
-            "the agent can be watched at work: its text has {:?} of a page {:?} tall",
+            "the session can be watched at work: its text has {:?} of a page {:?} tall",
             tail.size.height,
             page.size.height
         );
@@ -2162,30 +2172,40 @@ fn by_shortcut(shortcut: &str, cx: &mut TestAppContext) {
         );
         assert!(
             window.try_find("code-agents-title").is_some(),
-            "{shortcut} shows the Agents page"
+            "{shortcut} shows the Sessions page"
         );
         assert!(
-            window.try_find(pane("one")).is_some(),
-            "{shortcut} shows the agents in their panes"
+            window.try_find("code-overview-row-one").is_some(),
+            "{shortcut} opens the session overview"
         );
+        window.click("code-show-panes", cx);
+        window.render_frame(cx);
+        assert!(window.try_find(pane("one")).is_some());
     });
 }
 
 #[gpui_kit::test]
 fn the_agents_page_opens_by_its_shortcut_and_from_its_skills_card(cx: &mut TestAppContext) {
-    for shortcut in ["/coding-agents", "/all-agents", "/my-agents"] {
+    for shortcut in [
+        "/coding-sessions",
+        "/all-sessions",
+        "/my-sessions",
+        "/coding-agents",
+        "/all-agents",
+        "/my-agents",
+    ] {
         by_shortcut(shortcut, cx);
     }
     let skill = sovra_core::skills::builtin_skills()
         .into_iter()
-        .find(|skill| skill.name == "coding-agents")
+        .find(|skill| skill.name == "coding-sessions")
         .expect("the skill is in the catalogue");
     let (desk, shell) = desk_and_shell(cx, SIZES[2], &five_agents());
     desk.draw(cx, |window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
         window.render_frame(cx);
         window.click("skill-search", cx);
-        window.input("side by side", cx);
+        window.input("coding sessions", cx);
         window.render_frame(cx);
         let index = super::skills_example::card_index(window, &skill);
         // Try in chat.
@@ -2204,6 +2224,9 @@ fn the_agents_page_opens_by_its_shortcut_and_from_its_skills_card(cx: &mut TestA
         }
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Code);
         assert!(window.try_find("code-agents-title").is_some());
+        assert!(window.try_find("code-overview-row-three").is_some());
+        window.click("code-show-panes", cx);
+        window.render_frame(cx);
         assert!(window.try_find(pane("three")).is_some());
     });
 }
@@ -2861,7 +2884,7 @@ fn terminals_are_panes_beside_the_agents_at_every_size(cx: &mut TestAppContext) 
                 terminal_command(&desk, "open"),
                 CodeCommand::ConsoleOpen { session_id, console: 1, .. } if session_id == "one"
             ),
-            "the pane's button starts a terminal in that agent's folder at {at:?}"
+            "the pane's button starts a terminal in that session's folder at {at:?}"
         );
         desk.deliver(open("one", 1), cx);
         // Drawn once so the new pane takes the keyboard, as it does in the app.
@@ -2908,7 +2931,7 @@ fn terminals_are_panes_beside_the_agents_at_every_size(cx: &mut TestAppContext) 
         desk.draw(cx, |window, _| {
             assert!(
                 window.try_find("code-agents-title").is_some(),
-                "typing in a terminal stays on the Agents page at {at:?}"
+                "typing in a terminal stays on the Sessions page at {at:?}"
             );
         });
 
@@ -2957,7 +2980,7 @@ fn terminals_are_panes_beside_the_agents_at_every_size(cx: &mut TestAppContext) 
                 window.click("code-agent-terminal-two", cx);
             });
             assert!(matches!(
-                terminal_command(&desk, "other agent"),
+                terminal_command(&desk, "other session"),
                 CodeCommand::ConsoleOpen { session_id, console: 1, .. } if session_id == "two"
             ));
             desk.deliver(open("two", 1), cx);
@@ -2974,7 +2997,7 @@ fn terminals_are_panes_beside_the_agents_at_every_size(cx: &mut TestAppContext) 
                     terminal_command(&desk, "other typed"),
                     CodeCommand::ConsoleInput { session_id, console: 1, data } if session_id == "two" && data == "w"
                 ),
-                "the other agent's terminal types into its own shell at {at:?}"
+                "the other session's terminal types into its own shell at {at:?}"
             );
         }
 
@@ -3142,7 +3165,7 @@ fn a_shortcut_typed_in_codes_own_box_does_its_action(cx: &mut TestAppContext) {
     desk.draw(cx, |window, cx| {
         assert!(
             window.try_find("code-new-agent-title").is_some(),
-            "New agent opened"
+            "New session opened"
         );
         reveal(window, "code-new-agent", "code-new-agent-start", cx);
         window.click("code-new-agent-start", cx);
@@ -3185,7 +3208,7 @@ fn other_action_shortcuts_typed_in_code_run_instead_of_being_sent(cx: &mut TestA
             "carry-on" => assert_eq!(
                 window.find("code-error").label(),
                 Some(
-                    "No coding agent was interrupted, so there is nothing to carry on. Every agent finished, or was stopped by you."
+                    "No coding session was interrupted, so there is nothing to carry on. Every session finished, or was stopped by you."
                 ),
             ),
             _ => assert!(window.try_find("code-draft").is_none(), "/{name} left Code"),
@@ -3207,7 +3230,7 @@ fn a_slash_word_sovra_does_not_know_still_goes_to_the_agent(cx: &mut TestAppCont
             session_id: "one".into(),
             prompt: "/foo bar".into(),
         })),
-        "the agent's own commands still reach it"
+        "the session's own commands still reach it"
     );
 }
 
@@ -3262,7 +3285,7 @@ fn each_agents_conversation_keeps_its_own_reading_place(cx: &mut TestAppContext)
     desk.draw(cx, |window, _| {
         assert!(
             shows(window, 59) && !shows(window, 0),
-            "another agent's conversation starts at its newest line"
+            "another session's conversation starts at its newest line"
         );
     });
     // Back at the first agent, the place it was read to is still there.
@@ -3330,7 +3353,7 @@ fn bring_in_and_update_copy_shortcuts_reach_the_agent_they_name(cx: &mut TestApp
             .unwrap_or_default()
             .to_owned();
         assert!(
-            said.starts_with("No agent number 1 works in its own copy."),
+            said.starts_with("No session number 1 works in its own copy."),
             "{said}"
         );
     });
@@ -3490,7 +3513,7 @@ fn every_agents_card_names_its_model_at_every_size(cx: &mut TestAppContext) {
                 assert_eq!(
                     window.find("code-agent-row-five").label(),
                     Some(
-                        "Agent 5, Sovra, using Claude Haiku 5.5, Update the guide: Working. \
+                        "Session 5, Sovra, using Claude Haiku 5.5, Update the guide: Working. \
                          Show it here"
                     ),
                     "at {at:?}"
@@ -3511,7 +3534,7 @@ fn a_lone_idle_agent_keeps_its_folder_settings_and_editable_examples_near_the_bo
         ThemeMode::Dark,
         ThemeMode::Dark,
     ]) {
-        let desk = desk_with(cx, at, &[numbered(1, "one", "New agent", None)]);
+        let desk = desk_with(cx, at, &[numbered(1, "one", "New session", None)]);
         cx.update(|cx| Theme::change(mode, None, cx));
         desk.draw(cx, show_panes);
         desk.deliver(
@@ -3539,7 +3562,7 @@ fn a_lone_idle_agent_keeps_its_folder_settings_and_editable_examples_near_the_bo
                 );
                 assert!(
                     (card.center().x - page.center().x).abs() < rem,
-                    "a single agent is centred"
+                    "a single session is centred"
                 );
             }
             if window.try_find("code-agent-folder-one").is_none() {

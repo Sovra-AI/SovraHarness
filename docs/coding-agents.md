@@ -1,20 +1,22 @@
-# Many coding agents at once
+# Coding sessions and agents
 
-Code is one place to run as many coding agents as you like. Each can be a
-different program (Claude, Codex, Grok, OpenCode, Antigravity or Sovra's own helper), in the
-same project or in different ones. This guide says how it works for the person
-using it, then records the plan behind it: what was wrong, what was researched,
-what was decided and what is still open. The rest of the Code tab is in
-[Code tab](code-tab.md).
+A **session** is a coding conversation. An **agent** is a helper working on it.
+Open **Code → Sessions** to see the conversations in your project. A session
+can have several agents. Open it to see what each one is doing.
+
+You can use Claude, Codex, Grok, OpenCode, Antigravity or Sovra's own helper.
+For the rest of the workspace, see [Code tab](code-tab.md).
+
+Already running a helper in a terminal? [Find it in your project](#agents-in-other-terminals).
 
 ## Using it
 
-1. **New agent** (⌘⇧N, or Ctrl+Shift+N). Say what it should do, pick who does the
+1. **New session** (⌘⇧N, or Ctrl+Shift+N). Say what it should do, pick who does the
    work, and press **Start**. Check the project before you start. Choosing a different
-   project fills in its last agent’s helper and permission setting. **Another folder…**
+   project fills in its last session’s helper and permission setting. **Another folder…**
    starts with **Sovra** and **Ask first**. You can change both here.
    **Start and add another** keeps the page
-   open for the next one. `/new-agent fix the login page` does the same from chat or
+   open for the next one. `/new-session fix the login page` does the same from chat or
    from Code's own message box.
    With no project yet, the same page asks for its folder. **Another folder…** opens
    the computer's folder chooser at the first press; the folder box stays on the
@@ -33,28 +35,29 @@ what was decided and what is still open. The rest of the Code tab is in
    **Give it its own copy of the project** turns itself on. The agent then works in a
    separate folder on its own branch (a Git worktree), so two agents never write
    over each other. A folder that has no saved history yet can have copies too. The
-   first time, Sovra asks on the same page: "To give each agent its own copy, Sovra
+   first time, Sovra asks on the same page: "To give each session its own copy, Sovra
    needs to save a starting point of this folder (12 files). Save it?" The answers are
    **Save a starting point**, **Start without its own copy** and **Cancel**. Nothing
    is saved before you choose the first, and you are asked once per folder. See
    [A starting point for a new project](#a-starting-point-for-a-new-project).
    With the switch off in a folder where another agent is working, or when that
-   folder cannot be copied, Sovra asks before anything starts: "Another agent is
+   folder cannot be copied, Sovra asks before anything starts: "Another session is
    working here. Start anyway, or wait?" **Wait** starts nothing and keeps your
    words in the box.
    Each question takes the keyboard when it opens: Tab reaches its answers, Enter
    presses the one in focus, and Esc starts nothing. Enter alone does not answer,
    so a second press of Enter after **Start** saves nothing.
-3. **Agents** (⌘⇧A, or Ctrl+Shift+A, or `/coding-agents`) shows every agent of
-   the project in front side by side, each in its own live pane: what it is writing and doing, what it waits
-   for, and a box to write to it. You need not open an agent to follow it, answer
-   it or steer it. See [The Agents page](#the-agents-page).
-4. **Notifications.** The bell, the computer's own notification and a connected
-   phone say when an agent needs your OK, has a question, finished or got stuck.
-   Clicking one opens that agent, and switches to its project when it is another
-   one. Looking at an agent clears its news.
+3. **Sessions** (⌘⇧A or Ctrl+Shift+A) shows the current project's sessions.
+   In Code, type `/coding-sessions`. In Chat, send `/coding-sessions` and
+   choose **Open Sessions**. Look for the task you want, then choose its row to
+   see the details or review a request. [Helpers started elsewhere](#agents-in-other-terminals)
+   appear alongside sessions you started in Sovra.
+4. **Notifications.** For agents started in Sovra, the bell, the computer and a
+   connected phone say when one needs your OK, has a question, finished or got stuck.
+   Select a notification to switch to its project and open the session.
+   Opening a session marks its news as read.
 5. **Bring into project.** Offered each time an agent in its own copy finishes, on
-   its pane and under its conversation (or `/bring-in 2` for agent 2). On the
+   its pane and under its conversation (or `/bring-in 2` for session 2). On the
    computer, check the destination folder and the examples of files the agent
    worked on. Choose **Cancel** to leave everything alone, or **Bring into project**
    to include all the work from this copy. If it changed nothing, Sovra says there is nothing new to
@@ -66,16 +69,19 @@ what was decided and what is still open. The rest of the Code tab is in
    or newer. A pane warns early when two agents changed the same file.
 
 The two shortcuts work anywhere in Code, including straight after Code opens and
-after a panel such as **Terminal** is closed.
+after a panel such as **Terminal** is closed. The older shortcuts still work.
+`/coding-agents`, `/all-agents` and `/my-agents` open **Sessions** in Code, and
+`/new-agent` opens **New session**. In Chat, these shortcuts on their own show
+the same help and actions as the newer names.
 
 ### Where each agent works
 
 In **Code**, open **Projects** to change folders. If two projects are called
 `shop`, the list shows what tells them apart, such as `north/shop` and
 `south/shop`. Hover over a project for the full path. **All projects** shows
-agents from every folder together.
+sessions from every folder together.
 
-Read the line under an agent's name in the list or on its pane. **Project**
+Read the line under a session's name in the list or on its pane. **Project**
 means it uses the project's folder directly. **Own copy** means it works
 separately. **Worktree** means you opened a linked Git folder directly.
 It stays yours, so you can work in it without giving Sovra control of
@@ -84,7 +90,7 @@ branch, such as `feature/maps`. **Detached at** followed by a short code
 means the folder is on a specific saved version. A folder without Git just
 says **Project folder**.
 
-Open the agent and choose **More** for its full folder path, the name of
+Open the session and choose **More** for its full folder path, the name of
 its branch, and its shared goal if it has one. An own copy's path is marked
 **Worktree**. The unsaved count covers the whole checkout, including edits
 made by anyone else using it. See **Saving your work** for the files.
@@ -101,18 +107,18 @@ identify linked folders, including when you open a subfolder.
 
 **Bring into project** never leaves the project half changed. It works out first,
 without touching the project, whether the work fits; when it does not, nothing in
-the project changes and the agent's card (its pane and the note under its
+the project changes and the session's card (its pane and the note under its
 conversation) says why in plain words, with one button for the way forward.
 
 - **Two agents changed the same lines.** The card names the files and, when Sovra
   can tell, the agent whose work, already in the project, changed them: the one that
   made those changes, not an agent that only updated its copy from the project ("“Fix the
   footer” and “Fix the header”'s work, already in the project, changed the same
-  lines in page.html"). **Ask agent 2 to fit its work to the project** sends that
+  lines in page.html"). **Ask session 2 to fit its work to the project** sends that
   agent a fixed request written by Sovra: take the project's latest work into its
   own copy, keep both sides' changes, check the project still works, save the
   result in its copy, never touch the project folder, and say in one sentence when
-  it is done. The conversation shows it as "Sovra asked this agent to fit its work
+  it is done. The conversation shows it as "Sovra asked this session to fit its work
   to the project." When the agent has finished, **Bring into project** is offered
   again. The button is not there while the agent works; the same request is refused
   then too.
@@ -121,7 +127,7 @@ conversation) says why in plain words, with one button for the way forward.
   card names those files. **Save these changes…** first shows every file it would
   save, by name, and saves only after **Save these changes** is pressed: exactly
   those files, as one step of the project's own history called "Saved by Sovra
-  before bringing an agent's work into the project". The files themselves do not
+  before bringing a session's work into the project". The files themselves do not
   change, nothing else is saved, and anything you had staged yourself stays staged.
   Your own checks before a save (hooks) and signing are not applied to this step.
   If Git has no name or email set, Sovra uses "Sovra" and `sovra@localhost` for
@@ -149,12 +155,12 @@ conversation) says why in plain words, with one button for the way forward.
   that nothing in the project was changed. When Sovra cannot read the project or the
   agent's copy just then, it says so in plain words and keeps Git's own message for
   the log.
-- **The agent's copy is still fitting things together** (it was stopped half way
+- **The session’s copy is still fitting things together** (it was stopped half way
   through): Sovra names the files and asks you to let the agent finish first.
 
 **Update this copy from the project.** Once other work has been brought into a
 project, the agents still in their own copies have the older version. Their cards
-say "The project has new work in it since this agent's copy was made." and offer
+say "The project has new work in it since this session's copy was made." and offer
 **Update this copy from the project** (or `/update-copy 2`). It sends the same kind
 of fixed request: take the project's latest work into the copy, keep both sides'
 changes, and say when it is done, so agent B sees agent A's work once it is in.
@@ -164,13 +170,13 @@ agent works. Nothing in the project folder changes.
 
 ### A starting point for a new project
 
-An agent's own copy is made from the project's saved history. A folder you made
+A session's own copy is made from the project's saved history. A folder you made
 today has none, so Sovra offers to save one: the folder as it is now becomes the
 starting point every copy is made from.
 
 - **You are asked first, with the number of files.** **Cancel** saves nothing and
   puts your request back in the box. **Start without its own copy** saves nothing
-  and starts the agent in the folder itself.
+  and starts the session in the folder itself.
 - **What is saved.** Every file in the folder except what the folder's own
   `.gitignore` leaves out, what tools make again (`node_modules`, `__pycache__`,
   `.pyc` files, test and lint caches, `.DS_Store`) and files that look private.
@@ -195,14 +201,14 @@ starting point every copy is made from.
 - **If saving fails**, for example because another program is writing in the
   folder, Sovra puts the folder back as it was: a history it had just started is
   removed again, and in a history of your own only what you had added yourself
-  stays added. It says so and offers to start the agent without its own copy.
+  stays added. It says so and offers to start the session without its own copy.
 - **Undoing it.** The starting point is the hidden `.git` folder inside your
   folder. Deleting that folder removes the saved history without touching your
-  files. Bring in or remove agents' own copies first: they are made from that
+  files. Bring in or remove sessions' own copies first: they are made from that
   history and cannot be brought into the project once it is gone.
 - **When Sovra refuses.** It does not save a starting point, and says what to do
   instead, when the folder is part of another project that has nothing saved yet
-  (start an agent in that project first), when it holds other projects that keep
+  (start a session in that project first), when it holds other projects that keep
   their own history (choose the folder of one project), when it would hold more
   than 20,000 files or more than 1 GB (choose the folder of one project, or move
   large files out), or when the folder is a place where many things are kept
@@ -211,8 +217,8 @@ starting point every copy is made from.
   Videos, Movies, Public, Library, Applications, by their English names), or a
   hidden settings folder directly inside it such as `.ssh` or `.config`. A
   project folder inside Documents or on the Desktop is fine. The page then asks whether to
-  start the agent without its own copy; when another agent is working in the
-  folder it asks "Another agent is working here. Start anyway, or wait?" with the
+  start the session without its own copy; when another agent is working in the
+  folder it asks "Another session is working here. Start anyway, or wait?" with the
   reason under it. A folder inside a project that
   already has saved history needs no starting point: the copy is made of that project.
 - **From a phone** nobody can be asked, so a start with its own copy in such a
@@ -220,8 +226,8 @@ starting point every copy is made from.
 
 ## Signing in to a helper
 
-For **Google Antigravity**, open **Code → New agent → Who does the work**
-and choose **Antigravity**. For an existing agent, use **More → Who does the
+For **Google Antigravity**, open **Code → New session → Who does the work**
+and choose **Antigravity**. For an existing session, use **More → Who does the
 coding** or type `/coding-helper antigravity`. The [setup guide](code-tab.md#google-antigravity)
 explains how to install it and what its own permissions allow.
 
@@ -235,13 +241,13 @@ service for this check. Claude and Codex, when they start through `npx`, are not
 started just to look, because that could download them; for those Sovra learns it at
 the first request.
 
-The list is on **New agent**, under **Who does the work**, and Sovra checks it each
+The list is on **New session**, under **Who does the work**, and Sovra checks it each
 time that page opens. Each helper that is not ready has one button:
 
 | The helper is | Button | What it does |
 | ------------- | ------ | ------------ |
-| Not on this computer, and its maker has an installer (Grok, OpenCode; not on Windows) | **Install** | Runs the maker's own installer. No open agent and no AI model is needed. |
-| Antigravity is missing | **Set up** | Opens [Google’s installation guide](https://antigravity.google/docs/getting-started/?tab=cli). Choose the CLI, then reopen **New agent**. |
+| Not on this computer, and its maker has an installer (Grok, OpenCode; not on Windows) | **Install** | Runs the maker's own installer. You need neither an open session nor an AI model. |
+| Antigravity is missing | **Set up** | Opens [Google’s installation guide](https://antigravity.google/docs/getting-started/?tab=cli). Choose the CLI, then reopen **New session**. |
 | Claude or Codex without Node.js, or Grok or OpenCode on Windows | **Set up** | Adds the helper's plugin and walks you through it in chat. This needs a capable chat model. |
 | Needs sign-in | **Sign in** | Opens the helper's own sign-in, described below. |
 
@@ -249,12 +255,12 @@ A helper that is not ready can still be chosen; **Start** then stays unavailable
 and the line under it names the button to press. Pressing a helper's button also
 chooses that helper.
 
-The same **Sign in** button stands above the conversation of an agent whose helper
+The same **Sign in** button stands above a session whose helper
 is signed out, for example after a request failed with "Claude isn't signed in on
-this computer yet. Press Sign in to Claude." On the Agents page the message is
-shown in the agent's pane; open the agent to reach the button.
+this computer yet. Press Sign in to Claude." On the Sessions page the message is
+shown in the session's pane. Open the session to reach the button.
 
-**Sign in** needs no open agent and no AI model. Sovra asks the helper for its own
+**Sign in** needs no open session and no AI model. Sovra asks the helper for its own
 sign-in when it offers one (the maker's page opens in your browser). While it
 waits, **Stop signing in** ends the waiting at once, and **Sign in** can be pressed
 again. One press waits at most five minutes in all; when the helper does not
@@ -283,7 +289,7 @@ key. When the command is not on this computer (Claude or Codex started through
 and says so; the button becomes **Set up**, and the helper's plugin walks you
 through it in chat, as before.
 `/coding-helper sign in Claude`, from chat, the Skills page or Code's own message
-box, opens **New agent** and presses that helper's **Sign in**. For a helper that
+box, opens **New session** and presses that helper's **Sign in**. For a helper that
 is not on this computer it says which button to press first.
 
 After **Install** has worked, Sovra asks the new helper whether anybody is signed
@@ -304,43 +310,42 @@ first request fails, and then shows **Sign in**.
 ## Projects
 
 A project is a folder your agents work in. Open **Projects** to switch
-folders. By default you see the agents of one project. Choose **All projects**
-to see them together.
+folders or choose **All projects** to see sessions from every folder.
 
-- **Choose a project.** The list at the left starts with **Projects**: every folder
-  an agent has worked in, by name, with how many agents it has. Press one to show its
-  agents. The list's agents and the Agents page then hold only that project's agents,
-  under **Agents in** and its name. The agents of the other projects keep working; they
-  are only out of sight.
+- **Choose a project.** Folder counts include saved terminal conversations.
+  A session and its helpers count once. Work you put away stays out of the
+  count. Select a folder to see its recent sessions in the side list or
+  choose **Archived** for work you put away. Open **Sessions → Saved** to
+  see both saved conversations and archived work. Agents in other projects
+  keep working.
 - **Something waiting elsewhere.** A project where an agent needs you, could not
   finish or finished shows a bell mark and a few words beside its name, such as
   *1 needs you*. The bell in the top bar and the computer's own notification say what
-  it is; clicking one switches to that project and opens that agent. Opening an agent
+  it is; clicking one switches to that project and opens that session. Opening a session
   by number or with **Go to the one that needs you** can take you to a
   different project too. Next and previous pane stay in the current view.
-- **Several agents in one project.** **New agent** starts in the project in front;
+- **Several sessions in one project.** **New session** starts in the project in front;
   its project picker can still choose another, which then comes to the front.
 - **New project** opens the Start page. Press **Choose a folder…** to browse this
   computer and select a folder or Git repository. An empty folder works too. Cancelling
   the picker leaves your work alone. If you type a new path, check the full destination
-  before pressing **Create the folder**. Starting an agent with a missing folder also
+  before pressing **Create the folder**. Starting a session with a missing folder also
   asks before creating it. Cancel to keep your request and correct the path.
-- **All projects** shows the agents grouped by project. Select a folder to return
-  to just its agents. Same-named projects show their paths. Choosing a project
+- **All projects** shows sessions grouped by project. Select a folder to return
+  to just its sessions. Same-named projects show their paths. Choosing a project
   never switches a Git branch, moves files or stops another project's work.
 - **Remembered.** Code opens on the project you chose last, also after Sovra
-  restarts. It reopens an agent only of that project.
+  restarts. It only reopens sessions from that project.
 - **When there is nothing yet.** With no project, the list says so and offers
-  **Open a project**. A project with no agents says *No agents in this project yet*
-  with **New agent** in the list, and the Agents page says to press
-  **New agent**.
+  **Open a project**. If you see *No sessions in this project yet*, choose
+  **New session** and say what you want done.
 - **A long list.** With more than six projects the list shows the one in front, every
   one where something waits, and others up to six, then **Show all projects**. The
-  search box above finds any project or agent by name or folder.
-- **Tidy the list.** A project with no agent on the list (only archived ones, or none)
-  has an **×** that takes it off. Nothing in its folder changes, and its archived
-  agents stay. Opening an agent there again brings it back.
-- **Which project is in front** shows under **Agents** on the Agents page; pressing
+  **Find a session or project** box searches by name or folder.
+- **Tidy the list.** An unselected project with no recent or live sessions
+  has an **×** that takes it off. Nothing in its folder changes. Its saved
+  and archived sessions stay. Opening a session there again brings it back.
+- **Which project is in front** shows beside **Sessions** on the Sessions page. Pressing
   it opens the list of projects, also in a narrow window where the list is folded away.
 
 ### How projects and Git fit together
@@ -349,7 +354,7 @@ Choose **Git** in Code or type `/project-git` in Chat. If **All projects** is
 selected, pick a project. The view follows your selection in **Projects**.
 
 - **Worktrees** shows each checked-out copy with its folder, branch and
-  related agents. Open an agent to continue the conversation.
+  related sessions. Open a session to continue the conversation.
 - **Other branches** shows local branches without a worktree. Search by
   branch or folder, then expand a row for the latest commit and tracking
   details. Copy a branch name or folder path from the row.
@@ -381,11 +386,11 @@ If Git stops, read the reason. Commit or set aside local changes in the
 destination, finish any existing Git operation, or resolve conflicting edits
 on the feature branch. Choose **Check again** for a fresh review. A changed
 commit needs a new approval. On a paired phone, open **Git** for the project
-in **Agents**. The computer does the checks and updates.
+in **Sessions**. The computer does the checks and updates.
 
 When two helpers work on one feature, give both the same **Overall goal**.
 To keep their edits separate, give each an **Own copy**. Check the branch
-on the agent and open **More** for its full folder. Two folders can belong
+on the session and open **More** for its full folder. Two folders can belong
 to the same repository and still have different branches and unsaved changes.
 Opening an existing worktree independently never gives Sovra permission to
 remove it.
@@ -401,12 +406,29 @@ The rules (which projects are listed, which one is in front, what a mark says) a
 `sovra-core/src/code/projects.rs`. The choice is saved in `code/projects.json` in
 Sovra's data folder.
 
-## The Agents page
+<a id="the-agents-page"></a>
 
-The page shows the agents in your selected project. Choose **All projects** to
-see them together.
+## The Sessions page
 
-- **Starting with one agent.** With one agent and no open terminals, its pane
+**Code → Sessions** starts with an overview of your selected project.
+Choose **All projects** to see sessions across the folders on your list.
+Search by task, helper, folder or branch. **Needs you** brings up requests
+and reported waits. **Live** narrows the list to open external sessions and
+active Sovra tasks. **Saved** finds previous work. **All** clears the status
+filter. **Show more** reveals the next group of results.
+
+Choose a session to read the conversation. In a session with several agents,
+open **Agents** to see the team. **Agents (3)** means three agents belong
+to this session. Select one to see its activity. **Open main session**
+takes you back to the conversation that assigned the work. Helpers with
+no verified parent are grouped separately by provider and project.
+A running program can be idle. Activity and titles can be missing or out of
+date. Check the project and action before deciding.
+
+Choose **Live panes** for side-by-side controls for helpers started in Sovra.
+**Overview** returns to the list. The following controls apply to those panes.
+
+- **Starting with one session.** With one session and no open terminals, its pane
   sits in the middle of the page. **Ready for a task** means you can type in
   the box or choose **Explain project** or **Review changes** to fill it with
   an example. The examples only appear when the box is empty. Edit the message
@@ -414,49 +436,49 @@ see them together.
 - **Details** shows the working folder, the project folder if it differs,
   permissions and the model. As the agent works, look here for its first request,
   the current step in its plan and up to three files it changed. Select the
-  agent's title to see the whole conversation. On wider screens a single agent's
+  session's title to see the whole conversation. On wider screens a single session's
   details open automatically unless it needs your answer. You can hide or show
   them without leaving the page or losing your draft.
 
-- **Every agent has a number.** It gets the lowest free number when it starts and
+- **Each session started in Sovra has a number.** It gets the lowest free number when it starts and
   keeps it, also after Sovra restarts, until you archive it. Panes stand in number
-  order. The first nine agents by number always have a pane, and no pane changes
+  order. The first nine sessions by number always have a pane, and no pane changes
   its place in that order because an agent starts working or needs you; a row only
-  grows taller to show what its agent waits for. An agent numbered ten or above
+  grows taller to show what its agent waits for. A session numbered ten or above
   joins, at its place in the order, while something is happening to it. The list at the
   left shows the same number on each row and stays grouped under **Needs you**,
   **Couldn't finish**, **Finished**, **Working** and **Earlier**.
-- **Agents that share a goal stand together.** Once any agent has an
+- **Sessions that share a goal stand together.** Once any session has an
   [overall goal](#one-goal-for-several-agents), the page and the list at the left
-  put each goal's agents under a heading, **Goal:** and the goal's first line. The
-  goals come in the order of their first agent's number, then **Other agents** for
+  put each goal's sessions under a heading, **Goal:** and the goal's first line. The
+  goals come in the order of their first session's number, then **Other sessions** for
   the ones without a goal. On the page a goal's panes never share a row with
   another goal's, and stay in number order under their heading. In the list,
   **Needs you** with its count stays first, above every goal, and holds every
-  agent that waits for you whichever goal it is on. Under each goal come that
-  goal's other agents, and every row keeps its mark and its words. **Other
-  agents** keeps **Couldn't finish**, **Finished**, **Working** and **Earlier**
-  with their counts, counted among the agents without a goal. With no goals, both
+  session that waits for you whichever goal it is on. Under each goal come that
+  goal's other sessions, and every row keeps its mark and its words. **Other
+  sessions** keeps **Couldn't finish**, **Finished**, **Working** and **Earlier**
+  with their counts, counted among the sessions without a goal. With no goals, both
   look as described above. The keys that
-  go to the next and the previous agent follow the numbers, which is the order on
-  screen unless agents of different goals were started in turn.
+  go to the next and the previous session follow the numbers, which is the order on
+  screen unless sessions of different goals were started in turn.
 - **How many show.** As many panes stand side by side as fit, each at least 25rem
   wide and never more than four across: four on a wide monitor, two in a
-  1280-pixel window. More agents make more rows and the page scrolls. In that
+  1280-pixel window. More sessions make more rows and the page scrolls. In that
   medium-sized window the list at the left steps aside while the page is in front,
   so two panes fit; Ctrl+Shift+J (⌘⇧J) shows it again. In a small window, or at a
   large text size, the panes fold into a list with one of them open; press a row to
   open that one in its place.
-- **Your own terminals stand beside the agents.** **Terminal** at the foot of an
-  agent's pane opens your own command line in that agent's folder, as a pane of its
+- **Your own terminals stand beside the sessions.** **Terminal** at the foot of a
+  session's pane opens your own command line in that session's folder, as a pane of its
   own straight after it: a development server, a log or a test watcher runs there
   while you watch the agents. It has the keyboard as soon as it opens; click a
   terminal to type in that one. Press **Terminal** again for another (four for each
-  agent, sixteen in all). **End** closes one and stops what runs in it. A terminal
+  session, sixteen in all). **End** closes one and stops what runs in it. A terminal
   pane is as tall as the panes beside it and shows as many lines as fit, never
   fewer than twenty, so a tall window shows more of a log at once. Where the
-  panes are folded into a list, the open agent's terminals come under it. A terminal
-  opened from an agent's own conversation is the same terminal and shows here too.
+  panes are folded into a list, the open session's terminals come under it. A terminal
+  opened from a conversation is the same terminal and shows here too.
 - **What a pane shows.** Its number, title, who does the work and on which AI
   model (*Sovra · Claude Haiku 5.5*, *Grok · Grok 4*; the list at the left says the
   same), the project and branch, and its state in words: **Needs you**, **Couldn't finish**,
@@ -471,22 +493,22 @@ see them together.
   once that helper reports it. Until then, **Details** says **Not reported yet**. The note about
   project settings that Code ignores stays in the conversation and is not shown
   here.
-  Open the agent for the whole conversation with its formatting and changes.
+  Open the session for the whole conversation with its formatting and changes.
   Its foot says when the agent last did something. Restarting Sovra or looking at
-  the agent does not change that, and an agent that last worked before Sovra kept
+  the session does not change that, and an agent that last worked before Sovra kept
   the time shows none until it works again.
   While its request runs, a line under the conversation says **Changing now:** and
   up to three of the files it is changing, then how many more. When another agent
   is changing one of this agent's files right now in the same folder, a second
-  line names that agent by its number, title and helper
+  line identifies the other session by number, title and helper
   ([two agents and one file](#two-agents-and-one-file)).
 - **Seeing it from elsewhere.** While any agent waits for you, or was interrupted
   and has not been carried on, the number of them shows beside **Code** in the
   sidebar on every page, and leads the window's title, as in `(2) Chat — Sovra`, so
   it is seen from the taskbar, from Alt-Tab or from another workspace. The number
-  goes when you have answered. On the Agents page, **Go to the one that needs you**
-  (beside **New agent**, shown only while someone waits) takes you to that agent's
-  pane; press it again, or Ctrl+Shift+U, for the next one.
+  goes when you have answered. On the Sessions page, **Go to the one that needs you**
+  (beside **New session**, shown only while someone waits) takes you to that session's
+  pane. Press it again, or Ctrl+Shift+U, for the next one.
 - **Answering.** When an agent waits for you its pane gets a heavier border, a
   bell and the words **Needs you**. Check the proposed step with **Show details**
   before choosing **Allow** or **Don't allow**. File changes and long commands
@@ -500,7 +522,7 @@ see them together.
   out as codes. While it waits, the request is said only there, not
   again in the lines above. A question with
   more than four answers, several questions at once, or an answer in your own
-  words is answered in the opened agent; the pane has a button that opens it.
+  words is answered in the open session; the pane has a button that opens it.
 - **Seeing a change before you allow it.** When the step changes files, the change
   itself is under its words, file by file, and scrolls with them. A pane draws up to
   400 lines: the first file always shows, up to the 400 lines Sovra keeps of one file.
@@ -509,16 +531,16 @@ see them together.
   than Sovra shows.
 - **Answering from the list at the left.** A short step or question is written out
   under its row with its buttons. A longer one, or one that changes files, has
-  **See what it asks** instead, which goes to the agent's pane.
-- **Writing to any agent.** Each pane has its own message box. Type and press
-  Enter or **Send**; the agent need not be the one that is open. A working agent
+  **See what it asks** instead, which goes to the session's pane.
+- **Writing in any session.** Each pane has its own message box. Press Enter
+  or **Send** without opening the full conversation. A working agent
   reads the message when its current step ends, and the pane says how many
   messages are waiting (at most 20). What you typed is the same draft the agent's
   own conversation shows, so opening it loses nothing. The box in a pane grows to
   four lines and then scrolls, whatever height you gave the conversation's box.
   Commands that act on the open conversation, such as `/undo` or `/compact`, ask
-  you to open the agent first and keep what you typed. `/coding-helper` with a
-  name chooses who does the coding for that pane's agent.
+  you to open the session first and keep what you typed. `/coding-helper` with a
+  name chooses who does the coding for that session.
 - **The facts line** at the foot of a pane says how far its plan is, how many
   files it changed, whether it works in its own copy, how much it asks when that
   is not *Ask first* (*Edits allowed*, *Plan only*, *Auto*, the same words as under
@@ -526,16 +548,16 @@ see them together.
   step already waiting, see
   [change how it works while it works](code-tab.md#change-how-it-works-while-it-works).
 - **The rest.** **Stop** while it works or waits; **Archive** and **Bring into
-  project** when it does not. The title opens the agent's whole conversation. It
-  opens at its newest line the first time; after that each agent's conversation is
-  where you left it, so going to another agent and back keeps your place.
-- **More than nine agents.** The first nine by number always have a pane. A later
+  project** when it does not. Select the title to open the full conversation. The first
+  time, you see the newest line. When you switch sessions and come back, the
+  conversation is where you left it.
+- **More than nine sessions.** The first nine by number always have a pane. A later
   one has a pane while it is working, waiting, finished or stuck, or while the
   keyboard is on it; **Show the other N in the list** opens the list at the left
   for the rest.
 - **After a restart.** A pane says **Loading the conversation…** and then fills
   from the end of what was saved; the whole conversation loads when you open the
-  agent or send it a message. If it cannot be read, that pane says why; the others
+  session or send it a message. If it cannot be read, that pane says why; the others
   are not held up.
 
 ### Keys
@@ -545,52 +567,137 @@ row to press.
 
 | Key | What it does |
 | --- | --- |
-| Ctrl+1 to Ctrl+9 | Goes to the agent with that number, from anywhere in Code. Sovra says so when no agent has it. |
-| Ctrl+Shift+] and Ctrl+Shift+[ | Next and previous agent in number order, round at the ends |
-| Ctrl+Shift+U | The next agent that needs you or was interrupted, or "Nobody needs you." |
-| Enter, on a pane | Opens that agent's whole conversation |
+| Ctrl+1 to Ctrl+9 | Goes to the session with that number, from anywhere in Code. Sovra says so when no session has it. |
+| Ctrl+Shift+] and Ctrl+Shift+[ | Next and previous session in number order, round at the ends |
+| Ctrl+Shift+U | The next session that needs you or was interrupted, or "Nobody needs you." |
+| Enter, on a pane | Opens the full session |
 | Up, Down, Page Up and Page Down, on a pane | Scroll the step or question it waits for when that is longer than its room; otherwise what the agent wrote |
-| Esc, in an agent opened from its pane | Back to the same pane. Esc first closes whatever panel or menu is open. Inside a pane it gives the keyboard back to the pane. It never clears a draft. |
+| Esc, in a session opened from its pane | Back to the same pane. Esc first closes whatever panel or menu is open. Inside a pane it gives the keyboard back to the pane. It never clears a draft. |
 | Ctrl+Shift+M | Puts the cursor in the message box of the pane you are on |
-| Ctrl+Shift+B | Opens **Message several agents**, to write one message for several agents |
-| Ctrl+Shift+A | The Agents page |
-| Ctrl+Shift+N | New agent |
+| Ctrl+Shift+B | Opens **Message several sessions**, to send the same message to multiple sessions |
+| Ctrl+Shift+A | The Sessions page |
+| Ctrl+Shift+N | New session |
 | Ctrl+Shift+J | Shows or hides the list at the left |
 
 The pane you are on has a ring around it. The page names the main keys in a line
-under its heading once two panes show. Agents numbered 10 and above are reached
+under its heading once two panes show. Sessions numbered 10 and above are reached
 with next and previous, or by pressing them.
 
 When the control that had the keyboard goes away (the **Allow** you pressed with
 Enter, a pane you archived), the keyboard goes to the pane you are on, so these
 keys keep working without a click.
 
-### What still needs a terminal
+### Agents in other terminals
 
-The page replaces a terminal window full of agents. It does not replace all of a
-terminal:
+On Linux or macOS, choose the folder under **Code → Projects**. For a folder
+you haven't opened, choose **New project → Choose a folder…**. Open **Sessions**
+or type `/coding-sessions` in Code. Leave your helper running in its original terminal.
+
+Sovra checks about every five seconds for local sessions in your projects,
+including corresponding folders in linked Git worktrees. When you open
+a checkout as a project it takes priority. The overview reads available
+session information locally. Opening a row leaves the original program
+and conversation alone. **Git** links open helpers to their worktrees.
+
+| Helper | What Sovra can show when available |
+| --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/agent-view) | Session names, recent tool activity and the state of a matching process |
+| [Codex](https://developers.openai.com/codex/app-server) | Named threads, work in progress and recent steps |
+| [Grok](https://docs.grok.com/build/features/sessions) | Multiple sessions in one process, generated titles and activity |
+| [Google Antigravity](https://antigravity.google/docs/cli/agent-view/) | Local conversations and the state of a matching CLI session |
+| [OpenCode](https://opencode.ai/docs/build/api) | Local session titles and file change totals, with a live match when a session ID is available |
+| [Gemini CLI](https://geminicli.com/docs/cli/session-management/) | Available project session metadata |
+
+If a session is missing, check **All projects**, clear the search and use
+the refresh button. Check where the helper started. The list covers detected
+local tools and recent, readable records. Old entries, other accounts, cloud-only
+sessions and unsupported versions may be missing. A provider may expose
+a process without identifying its conversation. In that case you may see
+an open helper and a separate saved session. Opening a list entry never
+resumes a conversation.
+
+**Read and reply**
+
+Opening an external session shows up to 40 recent public messages and
+activity entries when available. The provider may not have saved every
+turn. Check **Agents** for individual helpers. Searching for a helper by
+its unique title opens that helper when you select the result. Use **Back to sessions**
+to return to the list. Follow a notification from the bell to open the
+session that needs you.
+
+- For work started here, use the usual message box.
+- For a recognized Codex thread, **Queue message** uses the installed
+  `codex queue` command with that thread's ID. It asks Codex to resume.
+  Queued means Codex accepted the message. If the session stays idle,
+  open it in Codex. Keep secrets out of command arguments.
+- **Resume and send** asks an installed Claude Code, Grok, Antigravity or
+  OpenCode adapter to reopen the exact saved session. The helper runs in
+  the original folder with its own permissions. Only send if you trust
+  the project. A missing adapter or unsupported session load leaves the
+  message unsent. Check the original app before retrying a timed-out request.
+- If a helper belongs to another session, send instructions to its parent.
+  For an active conversation without a supported message queue, reply
+  in the original app. Sovra never types into another terminal.
+
+**Sessions → Connections** lists coding helpers including Google Antigravity
+and OpenCode. Choose a helper to set it up, sign in or start a session.
+Permission requests from supported sessions resumed here appear in their
+conversation. OpenCode's external terminal handles its own permissions.
+If **Connections** offers no approval connections, review requests from external
+helpers in the terminal where you started them.
+
+**Review future requests on Linux**
+
+1. Choose **Sessions → Connections**, then **Connect** beside the helper. Review the
+   change and confirm **Connect**. It adds a command to the helper's settings
+   for your entire computer account. Sovra can show requests for **all** projects
+   on your list, including ones out of sight.
+2. Check the hook in the helper (`/hooks` where available). Trust it only if
+   you recognise the Sovra program. Restart the helper if needed. An existing
+   prompt stays in its terminal.
+3. When **Needs you** appears, open the session. Check the folder, tool
+   and full arguments before choosing **Allow once** or **Decline**.
+   Ctrl+Shift+U also finds waiting requests. Check the terminal for the result.
+4. To remove Sovra's hook, choose **Connections → Disconnect**, confirm and
+   restart the helper. Do this before moving or removing the Sovra program.
+
+[Claude Code](https://code.claude.com/docs/en/hooks#permissionrequest) and
+[Codex](https://developers.openai.com/codex/hooks#permissionrequest) send
+supported permission prompts. [Antigravity](https://antigravity.google/docs/hooks/?tab=cli)
+can ask before **every** `run_command` call, even one it normally runs without
+asking. Its explicit rules still apply.
+
+After 90 seconds without an answer, or if Sovra can't match the request
+to one session, the helper's normal rules apply. This can mean a prompt or
+automatic execution. The same applies if Sovra is closed. Answer in the
+terminal for other helpers, questions, large or sensitive inputs and anything
+that doesn't appear here. If setup fails, check the helper's settings for
+another Sovra hook or a file permission error before trying again.
+
+### What still needs a terminal
 
 - **Terminals that outlive Sovra.** A terminal pane keeps running when Sovra's
   window closes, and ends when Sovra itself quits or restarts. Keep a server that
   must survive that in a terminal outside Sovra.
-- **Agents stop when Sovra itself ends.** Closing the window does not stop them while
+- **Agents started by Sovra stop when it ends.** Closing the window does not stop them while
   they work ([what carries on](#close-the-window-and-agents-carry-on)). Quitting, a
   crash, an update, signing out of the computer, restarting it or turning it off stops
-  every agent, command and shell. Their conversations are kept, and each one can
+  the agents and shells it started. Their conversations are kept, and each agent can
   [carry on](#carry-on-after-sovra-stopped) when you open Sovra again.
 - **Programs an interrupted agent left going** are covered in
   [Carry on after Sovra stopped](#carry-on-after-sovra-stopped).
-- **Sessions started outside Sovra cannot be brought in.** An agent already running
-  in a separate coding helper in a terminal stays there. Start it from **New
-  agent** to see it on the page.
+- **Messages to a helper you started elsewhere.** Keep using its own terminal
+  for messages, full history and stopping the session.
 - **Careful reading.** A pane is plain text without formatting or the changes to
-  each file. Open the agent to review its work.
+  each file. Open the session to review its work.
 - **You cannot yet pick the model when starting** an external helper; they start
   on their usual one.
 
 ### Close the window and agents carry on
 
-Closing Sovra's window while something is running closes only the window. Type
+This table covers work started in Sovra. A helper you started in another terminal
+doesn't keep Sovra open. Closing Sovra's window while its own work is running
+closes only the window. Type
 `/keep-working` in chat, or open **Settings → When you close Sovra**, to see what is
 running now.
 
@@ -615,7 +722,7 @@ by itself after a crash or a restart of the computer.
   page or screen opens afresh, so save what you typed inside one before closing.
   Listening and reading aloud stop with the window.
 - **When an agent needs you** and the window is closed, your computer shows a
-  notice. Clicking it opens that agent. A notice has no **Allow** button. The agent
+  notice. Clicking it opens that session. A notice has no **Allow** button. The agent
   waits until you decide in Sovra or on a connected phone. What you had already
   allowed, such as with "always allow", goes on without asking, as it does with the
   window open.
@@ -645,7 +752,7 @@ is kept. Each conversation is saved while its agent works, about every 15 second
 (less often for a very long one on a slow disk), and a small note beside it is written
 at once when a step that can change something begins. When you open Sovra again:
 
-- **The agent shows as interrupted**, in the list, on the Agents page and in the bell
+- **The session shows as interrupted**, in the list, on the Sessions page and in the bell
   ("Publish the garden site was interrupted"). Nothing starts by itself.
 - **Its note says how each step stood.** A step that had begun may or may not have
   finished. A step that still waited for your OK was not allowed yet, so it did not
@@ -678,13 +785,13 @@ at once when a step that can change something begins. When you open Sovra again:
   request is told what was going on, and every change in it asks first when a step may
   already have happened (except in **Auto**). This careful mode ends once a request
   ends well.
-- **Carry on all**, at the top of the Agents page when several agents were interrupted,
+- **Carry on all**, at the top of the Sessions page when several sessions were interrupted,
   carries on only those that stopped between steps. One that needs a look first keeps
   its own note so you can read it: it stopped during a step, a step or a question of it
   still waited for you, it may not remember finished steps, its note can't be read, or
   it left a program going.
 - **`/carry-on`**, or **Carry on interrupted work** on the Skills page, does the same as
-  Carry on all and opens the agent that needs a look. When nothing was interrupted it
+  Carry on all and opens the session that needs a look. When nothing was interrupted it
   says so. It works typed in chat or in Code's own message box.
 - **What is in the box stays there.** Carry on sends the interrupted request again as
   it was. Words you have typed and pictures or files you have attached since are not
@@ -720,7 +827,8 @@ What is still lost:
 
 ### What agents know about each other
 
-With every request, each agent is told who else is working on the same project.
+Agents started in Sovra get a note with each request about the others it
+started on the same project. External terminal sessions stay out of these notes.
 You do not have to ask for it, and it does not matter which agent started first:
 an agent that began alone learns about the others at its next request. This is
 the same for Claude, Codex, Grok, OpenCode, Antigravity and Sovra's own helper (OpenRouter and
@@ -798,7 +906,7 @@ you can pass it on.
 ### One goal for several agents
 
 An agent can be started under an overall goal that it shares with other agents,
-for example "Build the photo page for the club". On **New agent**, write it in
+for example "Build the photo page for the club". On **New session**, write it in
 **Overall goal (optional)**. **Start and add another** keeps it in the box, so each
 agent you add joins the same goal; **Start** is for the last of them, and empties
 the box once that agent has started. When the project already has goals, up to
@@ -815,16 +923,15 @@ request. `list_agents` answers with the same (`your_goal`, and for each agent
 
 Two agents started in one project with the same goal belong together, however the
 words were spaced or capitalised; the goal keeps the wording it was first given.
-An agent started with no overall goal belongs to none. The Agents page and the list
-show each goal as a heading over its agents
-([the Agents page](#the-agents-page)). In the list, the agents that need you stay
+An agent started with no overall goal belongs to none. The Sessions page and the list
+show each goal as a heading over its sessions
+([the Sessions page](#the-sessions-page)). In the list, the sessions that need you stay
 at the very top under **Needs you**, above every goal, whichever goal they are on.
-The agents without a goal stand under **Other agents** with the headings and
+Sessions without a goal appear under **Other sessions** with the headings and
 counts they always had (**Couldn't finish**, **Finished**, **Working**,
 **Earlier**).
 
-A copy of an agent, a copied conversation and a conversation opened from a file
-start without the goal of the one they came from.
+A copied session or a conversation opened from a file starts without the original goal.
 
 This is not the same as a [goal the helper keeps working toward](code-tab.md#keep-working-toward-a-goal)
 (`/goal`). That one belongs to a single agent: Sovra checks the result after each
@@ -832,48 +939,48 @@ request and sends the agent on again. It is never copied to another agent, becau
 two agents would then loop over the same work. The overall goal starts nothing: it
 is only told, and each agent does just what it was asked. Typing `/goal <words>` in
 the pane of an agent that already has such a goal asks whether to add the words to
-it or start them as a separate goal in a new agent beside it, which joins the same
+it or start them as a separate goal in a new session beside it, which joins the same
 overall goal.
 
-### One message to several agents
+### One message to several sessions
 
-The same words can be sent to several agents of a project at once. On the Agents
-page, **Message several agents…** (shown once there are two agents) opens a panel
-at the top of the page; so does Ctrl+Shift+B (Cmd+Shift+B on a Mac) anywhere in
-Code. `/tell-agents the address field is now called street`
-opens the same panel from chat or from Code's own message box with those words in
-it, and so does the **Say one thing to several coding helpers** card on **Skills**.
-The shortcut and the card send nothing: they open the panel.
+When a project has two or more sessions started through Sovra, open
+**Sessions → Live panes** and choose **Message several sessions…**. You can
+also press Ctrl+Shift+B (Cmd+Shift+B on a Mac) anywhere in Code.
 
-1. Write the message. Enter makes a new line; it does not send. Only plain words
-   go to several agents: a message starting with `/` or `!` is a command for one
-   agent, so the panel says to type it in that agent's own box and **Send** stays
-   off.
-2. Tick the agents. Nobody is ticked for you. Every agent of the project has a row
-   with a tick box, its number, title and helper, and under it what the message
-   will do to it. Press the box or the words to tick or clear one.
-   **Everyone working in this project** ticks every agent that is working or
+From Chat or Code, type `/tell-sessions the address field is now called street`
+to open the panel with a draft. The older `/tell-agents` shortcut still
+works. You can also choose **Message several coding sessions** in **Skills**.
+You review the message and recipients before anything is sent.
+
+1. Write a plain text message. Enter adds a new line. Commands starting with
+   `/` or `!` belong in a single session. If you enter one here, **Send** stays
+   disabled and the panel explains where to type it.
+2. Choose the sessions. None are selected by default. Each row shows a
+   session number, title, helper and what will happen when you send the
+   message. Press the box or the words to select or clear a row.
+   **Everyone working in this project** ticks every session that is working or
    waiting for you (press it again to clear them); it is there while at least one
-   agent is at work. With agents in more than one project, **Agents in** chooses
-   the project; it starts on the open agent's.
+   agent is at work. Use **Sessions in** to switch projects when you have sessions in
+   more than one. It starts on the current session’s project.
 
    When the project has overall goals, the rows stand under the same headings as
-   on the page (**Goal: …**, then **Other agents**), and each goal's heading has
-   **Everyone on this goal**, which ticks all of that goal's agents, or clears
+   on the page (**Goal: …**, then **Other sessions**), and each goal's heading has
+   **Everyone on this goal**, which ticks all of that goal's sessions, or clears
    them when they are all ticked.
 
-   A ticked agent whose asking mode does not ask before each change (**Accept
+   A selected session whose asking mode does not ask before each change (**Accept
    edits**, **Auto** or **Bypass**) gets the line **May change files without
    asking you first.** beside it.
 3. Read the line above **Send**. It says how many agents that are not working the
    message starts, and that starting them again uses their AI service, which may
    cost money. It says how many working agents read it only after they have
    finished what they are doing now. It is not there when neither applies.
-4. Press **Send to 3 agents**. The button says how many get it, and cannot be
+4. Press **Send to 3 sessions**. The button says how many get it, and cannot be
    pressed until there is a message and at least one tick; a line under it says
    which is missing.
 
-**Cancel**, Esc, or the **Message several agents…** button again closes the panel
+**Cancel**, Esc, or the **Message several sessions…** button again closes the panel
 and sends nothing. What you typed stays in its box for next time.
 
 For each agent it is your own message, exactly as if you had typed it in that
@@ -896,22 +1003,21 @@ first and then send.
 Starting an agent that is not working makes it work on your message, which uses
 its AI service and may cost money. The panel says so before anything is sent. The message changes nothing about what an agent may do:
 each agent's own asking mode still decides that, and no agent gets more
-access from it. At most 20 agents get one message, and the panel lists the first
+access from it. At most 20 sessions get one message, and the panel lists the first
 20 of a project by number. What you have typed or attached in an agent's
 own box is not sent with it and stays there, as it was. A `/goal`, or any other
 `/` or `!` command, is typed in the agent's own box, not this way.
 
-Afterwards the panel says how it went, for example **Sent to 2 agents. Not sent to
-1 agent.**, and under it one line for each agent: **Got it**, **Reads it when its
+Afterwards the panel reports delivery, for example **Sent to 2 sessions. Not sent to
+1 session.** Each session shows one result, such as **Got it**, **Reads it when its
 current step ends**, **Waiting in its box until it has finished what it is doing
 now**, **Started again with it**, or **Not sent** with the reason.
-One agent that could not take it does not keep it from the others. When every
-agent got it the box is emptied and every agent that got it stays ticked, so the
-next message can be written and sent to them straight away. Otherwise the words
-stay and only the agents it missed remain ticked, so **Send** tries those again;
-once they have it too, the answer counts every agent the words reached. The
-answer stays until you write or tick something else. If you closed the panel
-before Sovra answered, the answer is shown when you open it again.
+If every session received the message, the box clears and your selections stay
+in place for the next message. If delivery failed in some sessions, the message
+stays in the box. Only those sessions remain selected, so **Send** retries them
+without sending duplicates. The total includes successful retries. Results stay
+visible until you edit the message or change your selection, even if you close
+and reopen the panel.
 
 ### Two agents and one file
 
@@ -930,7 +1036,7 @@ write to that agent, and to read the file again before changing it later. This i
 checked before you are asked, so you are never asked to allow a change that cannot
 be made, and again after you allowed it.
 
-On the Agents page each pane says what its agent is changing (**Changing now:**),
+On the Sessions page each pane says what its agent is changing (**Changing now:**),
 and names the other agent when one is changing one of its files right now in the
 same folder. That second line is the only warning for a Claude, Codex, Grok, OpenCode or
 Antigravity agent, which Sovra cannot refuse.
@@ -976,17 +1082,19 @@ agent and the next time Sovra opens.
 
 ### On a phone
 
-A paired phone reads the same list and can answer, message, stop, open or start an
-agent. Each agent on it says how many messages wait for it (`waiting`: they go out by
+On a paired phone, open **Sessions** to see conversations started through
+Sovra. You can start or stop a session, send a message or answer a request.
+[External terminal approvals](remote-control.md#coding-sessions)
+stay on the computer. Each session on the phone says how many messages wait for it (`waiting`: they go out by
 themselves) and how many are held for you to pass on (`held`), and shows the next one in
 full: the oldest held one, else the oldest that waits for its turn to end. The phone can
 send that message now, as **Send now** beside it does on the computer. Only the message
 the phone showed is sent; if another is next by then, nothing is sent and the phone
 reads the list again. It can choose any folder of the computer, like in a file explorer, to open a
-project or to start a new one there. An agent started from a phone always begins in
+project or to start a new one there. A session started from a phone always begins in
 **Ask first** mode, and there is no "always allow".
 
-For an agent in its own copy the phone offers what its card here offers: **Bring into
+For a session in its own copy the phone offers what its card here offers: **Bring into
 project**, asking the agent to fit its work to the project or to update its copy, and
 **Save these changes** for unsaved project changes that are in the way. Saving asks on
 the phone with the same list of files first, and the computer saves nothing if the list
@@ -1025,19 +1133,19 @@ closed depends on the phone; see [Notifications](notifications.md#phones).
 ### What was decided
 
 - **One card, read by everyone.** `sovra-core/src/code/board.rs` folds the events Code
-  already sends into one card per agent. The page, the bell, phones and
+  already sends into one card per session. The page, the bell, phones and
   `list_agents` read it, so they cannot disagree.
 - **The list is sorted by what you have to do; the page never re-sorts.** In the
   list at the left, waiting agents come first, the longest wait on top, and
-  "Finished" stays until you have looked. On the Agents page each agent keeps its
+  "Finished" stays until you have looked. In Live panes each session keeps its
   number and its place, so a pane you are reading or typing in never moves. A
   waiting agent is found by its border, the count in the heading and Ctrl+Shift+U.
 - **A pane is plain text.** Each agent keeps a short record of its latest lines
   (`sovra-core/src/code/tail.rs`: 200 entries, 4 KiB each) for every agent, not
   only the open one, so many panes stay cheap to draw. The full conversation view
-  is used when an agent is opened.
+  is used when a session is opened.
 - **The conversation is the main pane.** A file opens beside it when you open one.
-  The list of agents yields first when room is short. **More** stands beside the
+  The list of sessions yields first when room is short. **More** stands beside the
   conversation on a wide window.
 - **Copies by default only when they help.** One agent alone works in the project
   itself, without having to create or choose a branch.
@@ -1051,23 +1159,23 @@ closed depends on the phone; see [Notifications](notifications.md#phones).
 
 | Part | Checked (2026-12-17) | Still to check |
 | --- | --- | --- |
-| Computer | All automated tests. By hand with Claude, Codex and Grok running together: allowing from the list, an agent in its own copy, one agent messaging another, bringing a copy in, opening an agent from the bell. | OpenCode in this layout by hand. The note each agent gets about the others is covered by automated tests only; with real programs it still needs checking by hand, including whether each program takes Sovra's tool server. Starting a helper's program again after it ended, and refusing a message with a picture for another helper, are covered by automated tests with a stand-in program only; ending a real helper's program and sending again still needs checking by hand. The overall goal, one message to several agents, the refusal of a file another agent is changing, the note to a helper in a long request and the files remembered after a restart are covered by automated tests only, with Sovra's own helper on a stand-in model; with real programs and after a real restart they still need checking by hand. Their screens (the goal box on New agent, the goal headings, **Message several agents** and the **Changing now** line) are covered by automated tests only, at four sizes; none has been used by hand in the running app. The live Agents page is covered by automated tests only (four sizes, both themes); by hand it still needs: several real agents writing at once, selecting and scrolling text in a pane, the keys on a real keyboard, and panes filling after a restart. |
+| Computer | All automated tests. By hand with Claude, Codex and Grok running together: allowing from the list, an agent in its own copy, one agent messaging another, bringing a copy in, opening a session from the bell. | OpenCode in this layout by hand. The note each agent gets about the others is covered by automated tests only; with real programs it still needs checking by hand, including whether each program takes Sovra's tool server. Starting a helper's program again after it ended, and refusing a message with a picture for another helper, are covered by automated tests with a stand-in program only; ending a real helper's program and sending again still needs checking by hand. The overall goal, one message to several agents, the refusal of a file another agent is changing, the note to a helper in a long request and the files remembered after a restart are covered by automated tests only, with Sovra's own helper on a stand-in model; with real programs and after a real restart they still need checking by hand. Their screens (the goal box on New session, the goal headings, **Message several sessions** and the **Changing now** line) are covered by automated tests only, at four sizes; none has been used by hand in the running app. The live Sessions page is covered by automated tests only (four sizes, both themes); by hand it still needs: several real agents writing at once, selecting and scrolling text in a pane, the keys on a real keyboard, and panes filling after a restart. |
 | Android | Unit tests. By hand on an Android 15 emulator paired with a computer: turning notifications on, a notification with the app closed and with it open on another page, opening the agent from it, the "needs you" card, **Allow**, opening a project and making a new one in a chosen folder, starting an agent there, reconnecting after Sovra restarted. | A physical phone |
 | iPhone | Shared code and its tests with a Swift compiler on Linux. Screens only against stand-ins for Apple's frameworks. | Everything below |
 
 To finish the iPhone check, on a Mac with Xcode and a paired iPhone:
 
 1. Build the app and run all its tests.
-2. Open **Code → Agents**. Allow a step, answer a question and start an agent.
+2. Open **Code → Sessions**. Allow a step, answer a question and start a session.
 3. Turn notifications on. With the app open on another page, let an agent finish: a
-   notification appears, and tapping it opens that agent.
+   notification appears, and tapping it opens that session.
 4. Leave the app and note when, if at all, a waiting agent is announced.
 
 ### Where it lives
 
 | Part | File |
 | --- | --- |
-| The board and agent numbers | `crates/sovra-core/src/code/board.rs` |
+| The board and session numbers | `crates/sovra-core/src/code/board.rs` |
 | What a pane shows of each agent | `crates/sovra-core/src/code/tail.rs` |
 | Rules for agents talking | `crates/sovra-core/src/code/agent_talk.rs` |
 | Starting a helper's program again after it ended | `crates/sovra-runtime/src/code/engine.rs` (`running`, `alive`) |
@@ -1080,9 +1188,9 @@ To finish the iPhone check, on a Mac with Xcode and a paired iPhone:
 | The local MCP server | `crates/sovra-runtime/src/code/knowledge.rs` |
 | Notifications | `crates/sovra-core/src/notifications.rs` |
 | What a phone may read and do | `crates/sovra-core/src/remote_control/agents.rs` |
-| The Agents page and its keys | `crates/sovra-ui/src/code_view/panes.rs`, `crates/sovra-ui/src/code_view.rs` |
-| Goal headings, **Message several agents**, what a pane says is being changed | `crates/sovra-ui/src/code_view/several.rs` |
-| The list, New agent, the box edge | `crates/sovra-ui/src/code_view/{agents,new_agent,box_size}.rs` |
+| The Sessions page and its keys | `crates/sovra-ui/src/code_view/panes.rs`, `crates/sovra-ui/src/code_view.rs` |
+| Goal headings, **Message several sessions**, what a pane says is being changed | `crates/sovra-ui/src/code_view/several.rs` |
+| The list, New session, the box edge | `crates/sovra-ui/src/code_view/{agents,new_agent,box_size}.rs` |
 
 ### Limits and open work
 

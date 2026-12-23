@@ -223,6 +223,14 @@ impl CodeView {
         let key = (session_id.to_owned(), console);
         panes.given.remove(&key);
         panes.focus.remove(&key);
+        panes.focus_next.take_if(|pending| *pending == key);
+        panes
+            .selection
+            .take_if(|picked| picked.session == session_id && picked.console == console);
+        panes
+            .drag
+            .take_if(|(session, number, _)| session == session_id && *number == console);
+        panes.metrics.remove(&Place::Pane.key(session_id, console));
         panes.fits.remove(&Place::Pane.key(session_id, console));
         self.dispatch(
             CodeCommand::ConsoleClose {
@@ -421,7 +429,7 @@ impl CodeView {
                     .id("code-console-tabs")
                     .test_support()
                     .role(Role::Group)
-                    .aria_label("This agent's terminals")
+                    .aria_label("This session's terminals")
                     .flex_wrap()
                     .gap(t.space.compact)
                     .children(open.iter().map(|&number| {
@@ -1210,25 +1218,24 @@ impl CodeView {
             ))
             .into_any_element()
     }
-    /// The columns and rows a helper's sign-in terminal starts with.
-    pub(super) fn sign_in_size(&self) -> (u16, u16) {
+    /// The columns and rows a provider terminal starts with.
+    pub(super) fn provider_size(&self) -> (u16, u16) {
         (self.console_width(), PANE_ROWS)
     }
 
-    /// Gives the keyboard to a helper's sign-in terminal once it is drawn.
-    pub(super) fn sign_in_wanted(terminal: String, cx: &mut Context<Self>) {
+    /// Gives the keyboard to a provider terminal once it is drawn.
+    pub(super) fn focus_provider_console(terminal: String, cx: &mut Context<Self>) {
         cx.default_global::<ConsolePanes>().focus_next = Some((terminal, FIRST));
     }
 
-    /// Closes a helper's sign-in terminal and stops what runs in it.
-    pub(super) fn close_sign_in(&mut self, terminal: &str, cx: &mut Context<Self>) {
+    /// Closes a provider terminal and stops what runs in it.
+    pub(super) fn close_provider_console(&mut self, terminal: &str, cx: &mut Context<Self>) {
         self.close_console(terminal, FIRST, cx);
     }
 
-    /// A helper's own sign-in, running in a terminal of its own. It belongs to no
-    /// agent: `terminal` is [`sovra_core::code::engine::sign_in_terminal`]'s name
-    /// for it, and `mark` keeps its control names apart from the agents' panes.
-    pub(super) fn sign_in_console(
+    /// A provider's own sign-in. Give it a unique mark to
+    /// keep its controls apart from shells in the managed agents' panes.
+    pub(super) fn provider_console(
         &mut self,
         terminal: &str,
         mark: usize,

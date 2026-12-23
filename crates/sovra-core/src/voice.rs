@@ -240,6 +240,21 @@ pub trait AudioDevice: Send + Sync {
         ))
     }
 
+    /// Record to one new project WAV only after explicit local consent.
+    /// Finish closes the file. Cancel or a disconnected controller removes
+    /// this unfinished take. Other device adapters default to unsupported.
+    fn record_project(
+        &self,
+        _path: &Path,
+        _source: crate::projects::RecordingSource,
+        _controls: &Receiver<AudioControl>,
+        _status: Box<dyn Fn(AudioInputStatus) + Send>,
+    ) -> Result<(), AudioError> {
+        Err(AudioError::Device(
+            "Recording isn't available on this computer.".into(),
+        ))
+    }
+
     /// Save up to two minutes as mono 16 kHz PCM WAV pieces, each at most
     /// 25 seconds. Return only paths inside `directory`. Report `Ready` only
     /// after the stream starts, then input levels from 0 to 100. Cancellation returns

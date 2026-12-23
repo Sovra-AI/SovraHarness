@@ -151,7 +151,7 @@ impl GitPanel {
                     .test_support()
                     .whitespace_normal()
                     .sovra_text(TextRole::Body, cx)
-                    .child("Remove this agent's own copy of the project and archive the agent? Work it already saved stays in the project's history, and Sovra won't remove the copy while it holds changes that are not saved yet."),
+                    .child("Remove this session's own copy of the project and archive the session? Work it already saved stays in the project's history, and Sovra won't remove the copy while it holds changes that are not saved yet."),
             )
             .child(
                 h_flex()
@@ -497,7 +497,7 @@ impl GitPanel {
                     .ghost()
                     .icon(IconName::FolderGit)
                     .selected(self.form == Some(Form::Worktree))
-                    .tooltip("A new agent in its own copy of the project, on a new branch")
+                    .tooltip("A new session in its own copy of the project, on a new branch")
                     .on_click(cx.listener(|panel, _, window, cx| {
                         panel.toggle(Form::Worktree, cx);
                         panel.branch.update(cx, |input, cx| input.focus(window, cx));

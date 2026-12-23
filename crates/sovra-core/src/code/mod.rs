@@ -53,6 +53,7 @@ pub mod start_check;
 pub mod starting_point;
 pub mod subagent;
 pub mod tail;
+pub mod terminal_agents;
 pub mod text_calls;
 pub mod title;
 mod tools;
@@ -306,7 +307,19 @@ pub fn normalize_session_title(title: &str) -> Option<String> {
 /// What an agent is called before its first request names it. Not its project's
 /// name: the project is shown beside it, and two new agents there would look like
 /// the project itself.
-pub const NEW_AGENT_TITLE: &str = "New agent";
+pub const NEW_AGENT_TITLE: &str = "New session";
+
+impl CodeSessionSummary {
+    fn for_display(&self, sandboxed: bool) -> Self {
+        let mut session = self.clone();
+        session.mode = self.mode.effective(sandboxed);
+        let shown = title::display(&self.title);
+        if shown != session.title {
+            shown.clone_into(&mut session.title);
+        }
+        session
+    }
+}
 
 /// Folder names may contain line breaks or exceed the session-name limit.
 pub fn default_session_title(folder_name: &str) -> String {
@@ -706,6 +719,23 @@ pub enum CodeCommand {
         /// The exact model ([`crate::raspberry_pi::Board`] id) when the person chose one.
         exact: Option<String>,
     },
+    RefreshTerminalAgents,
+    ViewTerminalSession {
+        agent: Option<String>,
+    },
+    MessageTerminalSession {
+        agent: String,
+        text: terminal_agents::Message,
+    },
+    TerminalSetup {
+        provider: terminal_agents::Provider,
+        enable: bool,
+    },
+    TerminalDecision {
+        agent: String,
+        request: String,
+        allow: bool,
+    },
     Integrate(Box<integration::Request>),
     /// List branches and worktrees of a known project, without changing Git.
     GitMap {
@@ -840,6 +870,7 @@ pub enum CodeCommand {
 pub enum CodeEvent {
     /// Which project is in front and which were taken off the list, as saved.
     Projects(projects::ProjectChoice),
+    TerminalAgents(std::sync::Arc<terminal_agents::Snapshot>),
     Integration(std::sync::Arc<integration::Report>),
     /// The newest requested project overview. It belongs to a folder, not an agent.
     GitMap(std::sync::Arc<git_map::Report>),
@@ -1486,9 +1517,9 @@ impl CodeState {
             CodeEvent::ProjectChangesSaved { session_id, files } => {
                 self.git.entry(session_id.clone()).or_default().error = None;
                 self.transcript(session_id).notice(&if *files == 1 {
-                    "The project's change in 1 file is saved. This agent's work can be brought in now.".to_owned()
+                    "The project's change in 1 file is saved. This session's work can be brought in now.".to_owned()
                 } else {
-                    format!("The project's changes in {files} files are saved. This agent's work can be brought in now.")
+                    format!("The project's changes in {files} files are saved. This session's work can be brought in now.")
                 });
             }
             CodeEvent::GoalChanged { session_id, goal } => {
@@ -1515,11 +1546,7 @@ impl CodeState {
                 self.sandboxed = *sandboxed;
                 self.sessions = sessions
                     .iter()
-                    .cloned()
-                    .map(|mut session| {
-                        session.mode = session.mode.effective(*sandboxed);
-                        session
-                    })
+                    .map(|session| session.for_display(*sandboxed))
                     .collect();
                 self.loaded = true;
                 self.tails.retain(|id, _| {
@@ -1546,8 +1573,7 @@ impl CodeState {
                 // The runtime saves the same choice and says so with `Projects`.
                 self.projects.follow(session);
                 self.sessions.retain(|existing| existing.id != session.id);
-                let mut session = session.clone();
-                session.mode = session.mode.effective(self.sandboxed);
+                let session = session.for_display(self.sandboxed);
                 self.active = Some(session.id.clone());
                 self.sessions.insert(0, session);
                 self.error = None;
@@ -1818,7 +1844,8 @@ impl CodeState {
             }
             // A suggested folder fills the Start page's folder box; no project
             // changes until the person accepts a folder.
-            CodeEvent::Integration(_)
+            CodeEvent::TerminalAgents(_)
+            | CodeEvent::Integration(_)
             | CodeEvent::SessionIdle { .. }
             | CodeEvent::FolderSuggested { .. }
             | CodeEvent::FolderMissing { .. }

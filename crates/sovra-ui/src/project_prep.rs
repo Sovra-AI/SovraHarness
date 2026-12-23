@@ -218,7 +218,8 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui_kit:
         Step::Failed(message) => ("Project preparation paused", message.clone()),
         Step::Ready { .. } if draft => (
             "Your project is ready",
-            "Finish or clear your draft in Code → New agent, then review this project.".to_owned(),
+            "Finish or clear your draft in Code → New session, then review this project."
+                .to_owned(),
         ),
         Step::Ready { folder, .. } => ("Ready to review", folder.clone()),
     };

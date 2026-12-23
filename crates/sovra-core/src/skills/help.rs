@@ -300,23 +300,25 @@ impl Skill {
                 "Sets up a missing official helper plugin in chat with approval at each step.",
                 "Opens a helper's own sign-in directly so Sovra never sees your password.",
             ],
-            "new-agent" => &[
-                "Starts another coding helper on a task while others keep working.",
-                "Gives busy projects an isolated copy so helpers never overwrite each other.",
-                "Lets you pick which installed coding assistant handles the work.",
+            "coding-sessions" => &[
+                "Shows the sessions for your current coding project.",
+                "Open a session to check its progress, answer a question or review a request.",
             ],
-            "tell-agents" => &[
-                "Writes one message and delivers it to several project coding helpers.",
-                "Explains whether each helper receives it now, next or by restarting.",
-                "Sends only to the helpers you tick after you press Send.",
+            "new-session" => &[
+                "Starts a coding task while other sessions keep working.",
+                "Choose a helper and decide whether it needs its own copy of the project.",
+            ],
+            "tell-sessions" => &[
+                "Write one message for several sessions in your project.",
+                "See when each helper can receive it, then select the sessions and press Send.",
             ],
             "bring-in" | "update-copy" => &[
                 "Syncs work safely between a helper's isolated copy and your main project.",
                 "Stops untouched if overlapping edits or unsaved project files are found.",
                 "Lists exact conflicting files on the helper's card with clear next steps.",
             ],
-            "coding-agents" | "code-terminal" | "code-init" | "code-review" | "code-agent"
-            | "code-fork" | "carry-on" | "code-save" => &[
+            "code-terminal" | "code-init" | "code-review" | "code-agent" | "code-fork"
+            | "carry-on" | "code-save" => &[
                 "Works directly inside your open Code project workspace.",
                 "Preserves your conversation, files and existing approval settings.",
                 "Keeps changes inspectable and reversible before anything permanent happens.",
@@ -325,6 +327,26 @@ impl Skill {
                 "Creates one-time reminders or repeating daily and weekly tasks in plain words.",
                 "Runs scheduled lookups or prepares timed messages on this computer.",
                 "Lets you pause, resume, run now or delete any task from Schedules.",
+            ],
+            "note" => &[
+                "Save a note in the current project or choose one with @.",
+                "Give your note a title or add it to an existing meeting.",
+            ],
+            "todo" => &[
+                "Add a task to your project board.",
+                "Include a day and time if you want a reminder.",
+            ],
+            "project-meeting" => &[
+                "Start a meeting in your project with a name and optional notes.",
+                "Mark follow-up actions in the notes to add to your board later.",
+            ],
+            "project-help" => &[
+                "Find commands for notes, meetings, files and saved work.",
+                "Check project status or see your board, notes or meetings.",
+            ],
+            "record" => &[
+                "Review microphone, computer audio or screen recording options.",
+                "Get everyone’s permission before you press Start recording on this computer.",
             ],
             "todos" | "project" => &[
                 "Turns errands, trips or projects into clear step-by-step checklists.",
@@ -425,9 +447,12 @@ impl Skill {
                 "browse-the-web" => "e.g. Check opening hours and ticket prices on kew.org",
                 "code" => "e.g. Make the opening times on my garden club website easier to read",
                 "goal" => "e.g. Make the opening times easy to read on a phone and pass tests",
-                "new-agent" => "e.g. Make my garden club website easier to read on phones",
-                "tell-agents" => "e.g. The opening times moved to their own page",
+                "new-session" => "e.g. Make my garden club website easier to read on phones",
+                "tell-sessions" => "e.g. The opening times moved to their own page",
                 "projects" => "e.g. Kitchen refit",
+                "note" => "e.g. Budget: The limit is 500",
+                "todo" => "e.g. Call Malik tomorrow at 9am",
+                "project-meeting" => "e.g. Weekly planning",
                 "meetings" => "e.g. Family holiday",
                 "connections" => "e.g. email",
                 "plugins" => "e.g. calendar",
@@ -494,6 +519,33 @@ impl Skill {
         if self.name == "groups" {
             return self.capabilities().into_iter().map(|c| c.draft).collect();
         }
+        let related: &[&str] = match self.name.as_str() {
+            "note" => &[
+                "/note Delivery is included",
+                "/note to meeting Weekly: Call Malik on Friday",
+            ],
+            "todo" => &[
+                "/todo Review the quote",
+                "/todo Check delivery tomorrow at 2pm",
+            ],
+            "project-meeting" => &[
+                "/project-meeting Planning",
+                "/project-meeting Review: Action: Check the quote",
+            ],
+            "project-help" => &[
+                "/project-help status",
+                "/project-help board",
+                "/project-help notes",
+                "/project-help meetings",
+            ],
+            "record" => &["/record computer audio", "/record screen"],
+            _ => &[],
+        };
+        if !related.is_empty() {
+            let mut examples = vec![self.friendly_card_copy().sample_draft];
+            examples.extend(related.iter().map(|draft| (*draft).to_owned()));
+            return examples;
+        }
         if let Some(placeholder) = self.placeholder() {
             let sample = placeholder
                 .strip_prefix("e.g. ")
@@ -504,5 +556,68 @@ impl Skill {
             }
         }
         vec![format!("/{}", self.name)]
+    }
+}
+
+#[cfg(test)]
+mod project_shortcuts {
+    use super::*;
+    use crate::projects::{
+        NoteRequest, ProjectAction, ProjectBook, ProjectRequest, project_action,
+    };
+
+    #[test]
+    fn each_example_resolves_to_a_local_project_request_or_recording_review() {
+        let catalog = SkillCatalog::default();
+        let project = ProjectBook::default()
+            .create("one", "Test", crate::Timestamp(1))
+            .unwrap();
+        for name in ["note", "todo", "project-meeting", "project-help", "record"] {
+            let skill = catalog.find(name).unwrap();
+            assert_eq!(catalog.help_for(&format!("/help {name}")), Some(skill));
+            let examples = skill.examples();
+            assert!(examples.len() >= 3);
+            for example in examples {
+                let invocation = catalog.resolve(&example).unwrap().unwrap();
+                let SkillKind::Action(action) = invocation.skill.kind else {
+                    panic!("{example} is missing its action");
+                };
+                let command = action.project_command(invocation.arguments).unwrap();
+                match name {
+                    "record" => assert!(matches!(
+                        project_action(&command),
+                        Some(ProjectAction::Record(_))
+                    )),
+                    "note" => assert!(matches!(
+                        project.request(&command),
+                        Some(ProjectRequest::Note(
+                            NoteRequest::New { .. } | NoteRequest::AddToMeeting { .. }
+                        ))
+                    )),
+                    "project-meeting" => assert!(matches!(
+                        project.request(&command),
+                        Some(ProjectRequest::Note(NoteRequest::CreateMeeting { .. }))
+                    )),
+                    "todo" => assert!(matches!(
+                        project.request(&command),
+                        Some(ProjectRequest::Todo(_))
+                    )),
+                    _ => assert!(project.request(&command).is_some(), "{command}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_shortcuts_cannot_fall_through_to_chat() {
+        use crate::skills::SkillAction;
+        for (action, args) in [
+            (SkillAction::ProjectTask, "one\ntwo"),
+            (SkillAction::ProjectGuide, "archive"),
+            (SkillAction::ProjectRecord, "secretly"),
+            (SkillAction::ProjectRecord, "screen\nrecord microphone"),
+        ] {
+            assert!(action.project_command(args).is_err());
+        }
     }
 }

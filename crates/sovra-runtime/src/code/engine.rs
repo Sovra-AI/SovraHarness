@@ -71,7 +71,7 @@ pub(super) async fn found(
 /// Where programs are looked for: the person's `PATH`, then the folders these
 /// helpers install themselves into, which a `PATH` read when Sovra started does
 /// not have yet for a helper set up a moment ago.
-async fn search_path(
+pub(super) async fn search_path(
     environment: Option<&LoginEnvironment>,
     home: Option<&std::path::Path>,
 ) -> Option<OsString> {
@@ -449,6 +449,9 @@ async fn read_output_tail(mut reader: impl AsyncRead + Unpin) -> std::io::Result
 
 /// The pipes to one running engine. Dropping it stops the program and everything
 /// it started.
+#[path = "terminal_agents/delivery.rs"]
+pub(super) mod delivery;
+
 struct Connection {
     outgoing: async_channel::Sender<String>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>>,
@@ -688,7 +691,7 @@ impl Failure {
         match self {
             Self::Refused(error) if error.needs_sign_in() => engine.sign_in_hint.to_owned(),
             Self::Refused(error) if error.out_of_credit() => format!(
-                "Your {} account has run out of credit, so it couldn't {doing}. Add credit to that account, or start a new agent with another helper.",
+                "Your {} account has run out of credit, so it couldn't {doing}. Add credit to that account, or start a new session with another helper.",
                 engine.name
             ),
             Self::Refused(error) => format!("{} couldn't {doing}: {}", engine.name, error.message),

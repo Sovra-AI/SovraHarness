@@ -125,14 +125,14 @@
     },
     {
       "target": "3cf9b934a7c0c832",
-      "label": "Agents: 1 finished",
+      "label": "Sessions: 1 finished",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 553.0,
         "y": 42.0,
-        "width": 107.0,
+        "width": 124.0,
         "height": 36.0
       }
     },
@@ -143,7 +143,7 @@
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 668.0,
+        "x": 685.0,
         "y": 42.0,
         "width": 82.0,
         "height": 36.0
@@ -151,13 +151,13 @@
     },
     {
       "target": "13fb4e7af1079a07",
-      "label": "New agent",
+      "label": "New session",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 758.0,
+        "x": 775.0,
         "y": 42.0,
-        "width": 132.0,
+        "width": 149.0,
         "height": 36.0
       }
     },
@@ -168,7 +168,7 @@
       "visible": true,
       "checked": true,
       "bounds": {
-        "x": 898.0,
+        "x": 932.0,
         "y": 42.0,
         "width": 32.0,
         "height": 36.0
@@ -180,7 +180,7 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 938.0,
+        "x": 972.0,
         "y": 42.0,
         "width": 125.0,
         "height": 36.0
@@ -466,7 +466,7 @@
       }
     },
     {
-      "target": "9444031174aa64f3",
+      "target": "f18924d034e2adcd",
       "label": "app.js",
       "role": "MultilineTextInput",
       "visible": true,
@@ -478,7 +478,7 @@
       }
     },
     {
-      "target": "5c44817e2973b123",
+      "target": "7a43909a26fa30fd",
       "visible": true,
       "bounds": {
         "x": 512.0,
@@ -1098,7 +1098,7 @@
       }
     },
     {
-      "target": "63892286603e55a8",
+      "target": "7ff92ca46482eed5",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -1110,7 +1110,7 @@
       }
     },
     {
-      "target": "4441a72731c630d2",
+      "target": "846a6460594edc55",
       "visible": true,
       "bounds": {
         "x": 898.0,
@@ -1427,7 +1427,7 @@
       }
     },
     {
-      "target": "be23da8d3fef922a",
+      "target": "752aaedd9eee48a7",
       "role": "Button",
       "visible": false,
       "bounds": {
@@ -1589,6 +1589,6 @@
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
   "code_session": "garden",
-  "revision": "922f5c4d2a8a6461",
-  "view": "9f7049c49f729636"
+  "revision": "fdcbd2c170528593",
+  "view": "004a4a4492d2e5db"
 }

@@ -15,7 +15,9 @@ mod inbox;
 mod new_agent;
 mod panes;
 mod review;
+mod session_list;
 mod several;
+mod terminal_agents;
 mod transcript;
 pub(crate) mod unfinished;
 mod waiting;
@@ -62,10 +64,14 @@ use crate::{
 };
 use agents::SessionRow;
 
+pub(crate) fn waiting_for_you(board: &sovra_core::code::board::AgentBoard) -> usize {
+    board.wants_a_look() + terminal_agents::waiting(&board.terminal)
+}
+
 /// The picker's value for Sovra's own helper; every other value is an engine id.
 const BUILT_IN_HELPER: &str = "sovra";
 const OPEN_AGENT_FIRST: &str =
-    "Open an agent in this project first, then choose who does the coding.";
+    "Open a session in this project first, then choose who does the coding.";
 /// Ids for the chosen helper's own choices, in the order it offers them.
 const ENGINE_CHOICE_FIELDS: [(&str, &str); 2] = [
     ("code-helper-choice-1-field", "code-helper-choice-1"),
@@ -298,11 +304,13 @@ struct Snapshot {
     active_here: bool,
     /// The agents of the project in front only.
     rows: Vec<SessionRow>,
+    terminal: std::sync::Arc<sovra_core::code::terminal_agents::Snapshot>,
     /// Every project, the one in front marked.
     projects: Vec<sovra_core::code::projects::ProjectEntry>,
     here: Option<agents::Here>,
-    summary_all: Option<String>,
-    agents_all: usize,
+    summary_all: String,
+    /// Provider history is visible in Sessions, without keeping a project open.
+    saved_by_project: HashMap<String, usize>,
     files: Vec<String>,
     sandboxed: bool,
     loaded: bool,
@@ -455,6 +463,8 @@ pub(crate) struct CodeView {
     panels: OpenPanels,
     page: Page,
     git_map: git_map::View,
+    terminals: terminal_agents::View,
+    overview: session_list::View,
     /// The list of agents: `None` follows the room there is, `Some` is the person's
     /// own choice.
     rail_open: Option<bool>,
@@ -645,7 +655,7 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find an agent…"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a session…"));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Session name"));
         let model = selector(Vec::new(), window, cx);
         let device = selector(Vec::new(), window, cx);
@@ -881,6 +891,15 @@ impl CodeView {
         subscriptions.extend(new_agent.events(window, cx));
         let several = several::Several::new(window, cx);
         subscriptions.push(several.events(cx));
+        let overview = session_list::View::new(window, cx);
+        subscriptions.push(
+            cx.subscribe(&overview.search, |view, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.overview.reset();
+                    cx.notify();
+                }
+            }),
+        );
         let git_map = git_map::View::new(window, cx);
         subscriptions.push(
             cx.subscribe(&git_map.search, |view, _, event: &InputEvent, cx| {
@@ -893,6 +912,8 @@ impl CodeView {
         let mut view = Self {
             shell,
             git_map,
+            terminals: terminal_agents::View::default(),
+            overview,
             width_class: design::WidthClass::Compact,
             panels: OpenPanels::default(),
             page: Page::Session,
@@ -1070,7 +1091,31 @@ impl CodeView {
                 || default_model.clone(),
                 |key| sovra_core::code::code_model_words(Some(key), None, models),
             );
-        let projects = state.project_entries();
+        let board = state.project_board();
+        let mut projects = state.project_entries();
+        let mut saved_by_project = HashMap::new();
+        // Archived work has its own list. Only saved provider sessions need
+        // adding to the existing project totals.
+        let mut saved_all = 0;
+        let mut live = 0;
+        for agent in session_list::roots(&state.board.terminal.agents) {
+            if agent.saved {
+                saved_all += 1;
+            } else {
+                live += 1;
+            }
+            if let Some(project) = projects
+                .iter_mut()
+                .find(|entry| sovra_core::code::projects::same(&entry.folder, &agent.project))
+            {
+                if agent.saved {
+                    *saved_by_project.entry(project.folder.clone()).or_default() += 1;
+                } else {
+                    project.agents += 1;
+                    project.needs_you += usize::from(terminal_agents::needs_input(agent));
+                }
+            }
+        }
         let here = if state.all_projects() {
             Some(agents::Here::All)
         } else {
@@ -1126,11 +1171,12 @@ impl CodeView {
                 .as_ref()
                 .is_none_or(|session| state.is_here(&session.id)),
             active,
-            rows: agents::rows(state, shell.read(cx).models_state(cx)),
+            rows: agents::rows(state, &board, shell.read(cx).models_state(cx)),
+            terminal: board.terminal,
             projects,
             here,
-            summary_all: agents::summary_everywhere(&state.board),
-            agents_all: state.board.cards().len(),
+            summary_all: agents::summary_everywhere(&state.board, live, saved_all),
+            saved_by_project,
             sandboxed: state.sandboxed,
             loaded: state.loaded,
             error: state.error.clone(),
@@ -1392,6 +1438,7 @@ impl CodeView {
             }
             // The page follows on its next frame: another project's agent is
             // never left on screen (see `render`).
+            CodeEvent::TerminalAgents(terminal) => self.terminals.observe(terminal),
             CodeEvent::Projects(_) => self.shown_sessions.clear(),
             CodeEvent::FolderMissing { folder } => {
                 if self.page == Page::Start {
@@ -1757,7 +1804,7 @@ impl CodeView {
                 self.panels.strip = Strip::None;
                 if arguments.trim().is_empty() {
                     self.notice = Some(
-                        "Add a name to choose who does this agent's coding, such as Codex."
+                        "Add a name to choose who does this session's coding, such as Codex."
                             .to_owned(),
                     );
                 }
@@ -2165,7 +2212,7 @@ impl CodeView {
         let Some(session) = self.active(cx).filter(|session| session.id == session_id) else {
             // Typed in a pane of the Agents page: these act on the open agent's
             // own page, so they wait until that agent is opened. The words stay.
-            self.notice = Some("Open this agent to use that command.".to_owned());
+            self.notice = Some("Open this session to use that command.".to_owned());
             cx.notify();
             return;
         };
@@ -3555,7 +3602,7 @@ impl CodeView {
                     .flex_shrink_0()
                     .icon(IconName::Pencil)
                     .accessibility_label("Rename")
-                    .tooltip("Rename this agent")
+                    .tooltip("Rename this session")
                     .disabled(pending)
                     .on_click(cx.listener(move |view, _, window, cx| {
                         start_rename(view, window, cx);
@@ -3814,7 +3861,7 @@ impl CodeView {
                 "{0} isn't on this computer yet. Sovra can install it with {0}'s own installer.",
                 engine.name
             ),
-            (_, true) if engine.id == "antigravity" => "Set up opens Google’s installation guide. Install Antigravity CLI, then reopen New agent to check again.".to_owned(),
+            (_, true) if engine.id == "antigravity" => "Set up opens Google’s installation guide. Install Antigravity CLI, then reopen New session to check again.".to_owned(),
             (_, true) => format!("{} isn't set up on this computer yet.", engine.name),
             (_, false) if engine.id == "antigravity" => helpers::ANTIGRAVITY_PERMISSIONS.to_owned(),
             (_, false) if self.engine_options.is_empty() => format!(
@@ -4808,7 +4855,8 @@ impl CodeView {
             .rows
             .iter()
             .filter(|row| row.state == sovra_core::code::board::AgentState::NeedsYou)
-            .count();
+            .count()
+            + terminal_agents::waiting(&snapshot.terminal);
         // Words beside the icons only where they don't crowd the project's name.
         let wordless = self.width_class < design::WidthClass::Large;
         let badge = |cx: &App| {
@@ -4874,17 +4922,17 @@ impl CodeView {
                     .on_click(cx.listener(|view, _, _, cx| view.show_start(cx))),
             );
         }
-        // A narrow bar keeps project switching visible. The list has New agent.
+        // A narrow bar keeps project switching visible. The list has New session.
         if !compact {
             bar = bar.child(
-                design::button("code-agents-open", "Agents", cx)
+                design::button("code-agents-open", "Sessions", cx)
                     .ghost()
                     .icon(IconName::LayoutGrid)
-                    .accessibility_label(agents::summary(&snapshot.rows).map_or_else(
-                        || "Agents".to_owned(),
-                        |summary| format!("Agents: {summary}"),
+                    .accessibility_label(agents::summary(snapshot).map_or_else(
+                        || "Sessions".to_owned(),
+                        |summary| format!("Sessions: {summary}"),
                     ))
-                    .tooltip("What every agent is doing")
+                    .tooltip("What every session is doing")
                     .selected(self.page == Page::Agents)
                     .toggled(self.page == Page::Agents)
                     .children(badge(cx))
@@ -4926,11 +4974,11 @@ impl CodeView {
         );
         if !compact && self.page != Page::Agents {
             bar = bar.child(
-                design::button("code-new-agent-open", "New agent", cx)
+                design::button("code-new-agent-open", "New session", cx)
                     .ghost()
                     .icon(IconName::Plus)
-                    .accessibility_label("New agent")
-                    .tooltip("Give a new agent something to do")
+                    .accessibility_label("New session")
+                    .tooltip("Start a new coding session")
                     .selected(self.page == Page::New)
                     .on_click(cx.listener(|view, _, window, cx| view.show_new_agent(window, cx))),
             );

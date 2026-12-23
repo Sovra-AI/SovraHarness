@@ -17,7 +17,7 @@ use sovra_core::code::board::AgentBoard;
 use sovra_core::code::unfinished::{EarlierProgram, Interrupted, Leftovers, Risk};
 
 /// Said by `/carry-on` when no agent was interrupted.
-pub(crate) const NOTHING_INTERRUPTED: &str = "No coding agent was interrupted, so there is nothing to carry on. Every agent finished, or was stopped by you.";
+pub(crate) const NOTHING_INTERRUPTED: &str = "No coding session was interrupted, so there is nothing to carry on. Every session finished, or was stopped by you.";
 /// What carrying on promises, beside its button, when a step may already have
 /// happened: then every change in the next request asks.
 const PROMISE: &str = "Carry on lets it first check what its last steps did. It asks before every change, even ones you allowed before, so nothing is repeated without you.";
@@ -77,8 +77,8 @@ impl CarryOnPlan {
     pub(crate) fn words(&self) -> String {
         let carried = match self.together.len() {
             0 => None,
-            1 => Some("1 agent carries on.".to_owned()),
-            n => Some(format!("{n} agents carry on.")),
+            1 => Some("1 session carries on.".to_owned()),
+            n => Some(format!("{n} sessions carry on.")),
         };
         let look = match self.to_look_at.as_slice() {
             [] => None,
@@ -86,7 +86,7 @@ impl CarryOnPlan {
                 "“{title}” needs a look before it carries on. Read its note, then press Carry on or Leave it."
             )),
             more => Some(format!(
-                "{} agents need a look before they carry on. Read each one's note, then press Carry on or Leave it.",
+                "{} sessions need a look before they carry on. Read each one's note, then press Carry on or Leave it.",
                 more.len()
             )),
         };
@@ -328,7 +328,7 @@ impl CodeView {
                 .small()
                 .ghost()
                 .accessibility_label(format!("Leave {title} as it is"))
-                .tooltip("Keeps the conversation. The agent does nothing until you write to it.")
+                .tooltip("Keeps the conversation. The session does nothing until you write to it.")
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.dispatch(
                         CodeCommand::LeaveIt {
@@ -356,9 +356,9 @@ impl CodeView {
         let together = plan.together.len();
         let left = plan.to_look_at.len();
         let label = if left == 0 {
-            format!("Carry on all {together} interrupted agents")
+            format!("Carry on all {together} interrupted sessions")
         } else {
-            format!("Carry on the {together} interrupted agents with no unfinished step")
+            format!("Carry on the {together} interrupted sessions with no unfinished step")
         };
         let note = (left > 0).then(|| {
             let words = format!(
@@ -468,16 +468,16 @@ mod tests {
                 .map(|title| ((*title).to_owned(), (*title).to_owned()))
                 .collect(),
         };
-        assert_eq!(plan(&["a", "b"], &[]).words(), "2 agents carry on.");
+        assert_eq!(plan(&["a", "b"], &[]).words(), "2 sessions carry on.");
         assert_eq!(
             plan(&["a"], &["Fix the login page"]).words(),
-            "1 agent carries on. “Fix the login page” needs a look before it carries on. Read its note, then press Carry on or Leave it."
+            "1 session carries on. “Fix the login page” needs a look before it carries on. Read its note, then press Carry on or Leave it."
         );
         // Not every agent left out stopped during a step: one may only have waited
         // for an OK, which did not run. The words are true for each.
         let words = plan(&[], &["x", "y"]).words();
         assert!(
-            words.starts_with("2 agents need a look before they carry on.")
+            words.starts_with("2 sessions need a look before they carry on.")
                 && !words.contains("middle of a step"),
             "{words}"
         );

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
 use crate::code::board::{AgentAsk, AgentBoard, AgentState};
+use crate::code::terminal_agents::Agent as ExternalAgent;
 use crate::code::{CodeEvent, event_session};
 use crate::protocol::Event;
 use crate::schedules::{RunOutcome, ScheduleEvent};
@@ -158,7 +159,16 @@ impl Notification {
 
     /// The words that make two posts "the same news".
     fn fingerprint(&self) -> String {
+        // External requests deliberately have identical public wording. Only a
+        // new transition gets posted, so dismissing one must not mute the next.
+        if self.is_external_agent() {
+            return format!("{}\u{1f}{}", self.key, self.at.0);
+        }
         format!("{}\u{1f}{}\u{1f}{}", self.key, self.title, self.body)
+    }
+
+    pub fn is_external_agent(&self) -> bool {
+        matches!(&self.action, Some(NotificationAction::OpenAgent { session_id }) if session_id.starts_with(EXTERNAL_PREFIX))
     }
 
     fn bounded(mut self) -> Self {
@@ -414,6 +424,107 @@ pub fn agent_key(session_id: &str) -> String {
     format!("agent:{session_id}")
 }
 
+/// This namespace routes clicks only. It grants no permission to send or approve.
+pub const EXTERNAL_PREFIX: &str = "external:";
+
+// The inbox and action are persisted, logged by key and visible on paired phones.
+// Keep even folder and native session IDs local. Reopening the same thread in
+// another process must still lead to that thread in the same working folder.
+fn external_target(agent: &ExternalAgent) -> String {
+    let mut digest = blake3::Hasher::new();
+    let (kind, id) = match agent.session_id.as_deref().filter(|id| !id.is_empty()) {
+        Some(id) => ("thread", id),
+        None => ("process", agent.id.as_str()),
+    };
+    for part in [agent.provider.program(), &agent.folder, kind, id] {
+        digest.update(&(part.len() as u64).to_le_bytes());
+        digest.update(part.as_bytes());
+    }
+    format!("{EXTERNAL_PREFIX}{}", digest.finalize().to_hex())
+}
+
+fn root_session(agent: &ExternalAgent) -> bool {
+    !agent.is_subagent && agent.parent_session_id.is_none() && !agent.id.is_empty()
+}
+
+/// Resolve only against a local snapshot. Never treat a supplied string as an
+/// agent ID, a path to open or a provider command.
+pub fn external_agent<'a>(
+    session_id: &str,
+    agents: &'a [ExternalAgent],
+) -> Option<&'a ExternalAgent> {
+    agents
+        .iter()
+        .filter(|a| root_session(a) && external_target(a) == session_id)
+        .max_by_key(|a| (a.needs_input(), !a.saved))
+}
+
+fn live_sessions(agents: &[ExternalAgent]) -> BTreeMap<String, &ExternalAgent> {
+    let mut rows = BTreeMap::new();
+    for agent in agents.iter().filter(|a| !a.saved && root_session(a)) {
+        let row = rows.entry(external_target(agent)).or_insert(agent);
+        if agent.needs_input() {
+            *row = agent;
+        }
+    }
+    rows
+}
+
+fn external_changes(
+    previous: &[ExternalAgent],
+    next: &[ExternalAgent],
+    now: Timestamp,
+) -> Vec<Derived> {
+    let before = live_sessions(previous);
+    let current = live_sessions(next);
+    let mut changes = Vec::new();
+    for (target, agent) in &before {
+        if agent.needs_input() && !current.get(target).is_some_and(|a| a.needs_input()) {
+            changes.push(Derived::Retract(agent_key(target)));
+        }
+    }
+    for (session_id, agent) in current {
+        let old = before.get(&session_id);
+        let provider = agent.provider.label();
+        let finished = matches!(
+            (agent.activity.as_deref(), agent.summary.as_deref()),
+            (Some("Completed"), _) | (Some("Idle"), Some("Last task completed"))
+        );
+        let (priority, title, body) = if agent.needs_input() {
+            if old.is_some_and(|a| a.needs_input()) {
+                continue;
+            }
+            (
+                Priority::High,
+                format!("{provider} needs your attention"),
+                "Open Sessions to review the request.",
+            )
+        } else if finished
+            && old.is_some_and(|a| !a.needs_input() && a.activity.as_deref() == Some("Working"))
+        {
+            (
+                Priority::Normal,
+                format!("{provider} finished a task"),
+                "Open Sessions to review the result.",
+            )
+        } else {
+            continue;
+        };
+        changes.push(Derived::Post(
+            Notification::new(
+                agent_key(&session_id),
+                NotificationKind::Agent,
+                priority,
+                title,
+                body,
+                now,
+            )
+            .with_action(NotificationAction::OpenAgent { session_id }),
+        ));
+    }
+    changes
+}
+
 impl Deriver {
     /// Every coding agent as of the last event, for paired phones.
     pub fn agents(&self) -> &AgentBoard {
@@ -423,6 +534,11 @@ impl Deriver {
     /// What an agent's change means for the bell: one item while it waits for the
     /// person, has finished or is stuck, and none while it works.
     fn agent(&mut self, event: &CodeEvent, now: Timestamp) -> Vec<Derived> {
+        if let CodeEvent::TerminalAgents(next) = event {
+            let changes = external_changes(&self.agents.terminal.agents, &next.agents, now);
+            self.agents.apply(event, now);
+            return changes;
+        }
         if let CodeEvent::AgentNotStarted { title, message } = event {
             return vec![Derived::Post(Notification::new(
                 "agent-start",
@@ -593,8 +709,10 @@ fn agent_who(card: &crate::code::board::AgentCard) -> String {
     let project = crate::code::board::folder_name(&card.project);
     let title = card.title.trim();
     let name = if title.is_empty() || title == project {
-        card.number
-            .map_or_else(|| "An agent".to_owned(), |number| format!("Agent {number}"))
+        card.number.map_or_else(
+            || "A session".to_owned(),
+            |number| format!("Session {number}"),
+        )
     } else {
         truncate_chars(title, 60)
     };

@@ -22,12 +22,12 @@ pub const MAX_SAVE_FILES: usize = 200;
 const MAX_AGENTS: usize = 3;
 
 /// What the conversation shows for [`fit_request`].
-pub const FIT_SHOWN: &str = "Sovra asked this agent to fit its work to the project.";
+pub const FIT_SHOWN: &str = "Sovra asked this session to fit its work to the project.";
 /// What the conversation shows for [`update_request`].
-pub const UPDATE_SHOWN: &str = "Sovra asked this agent to update its copy from the project.";
+pub const UPDATE_SHOWN: &str = "Sovra asked this session to update its copy from the project.";
 /// The note the project's own history keeps for changes saved with **Save these
 /// changes**.
-pub const SAVE_NOTE: &str = "Saved by Sovra before bringing an agent's work into the project";
+pub const SAVE_NOTE: &str = "Saved by Sovra before bringing a session's work into the project";
 
 /// What a card's note says once the work is in the project.
 pub const BROUGHT_IN: &str = "Its work is in the project.";
@@ -41,12 +41,12 @@ pub const UNDONE: &str = "Bringing this work in stopped part way, so Sovra undid
 pub const EARLIER_UNDONE: &str = "An earlier try at bringing this work in had stopped part way. Sovra undid it, so the project is as it was before. Press Bring into project again.";
 /// What a half-finished bring-in that could not be undone says. Rare: the person is
 /// told plainly that the project needs a look.
-pub const NOT_UNDONE: &str = "Bringing this work in stopped part way and Sovra could not undo it. The project folder needs a look before anything else is brought in. Open it in a terminal, or ask an agent that works in the project itself to tidy it up.";
+pub const NOT_UNDONE: &str = "Bringing this work in stopped part way and Sovra could not undo it. The project folder needs a look before anything else is brought in. Open it in a terminal, or ask a session that works in the project itself to tidy it up.";
 
 /// Bringing work in could not start, so nothing was changed: the project or the copy
 /// could not be read just now, or something refused before anything was joined. Git's
 /// own words go to the log, not the card.
-pub const NOT_READ: &str = "Sovra could not read the project or this agent's copy just now, so nothing in the project was changed. Try Bring into project again in a moment.";
+pub const NOT_READ: &str = "Sovra could not read the project or this session's copy just now, so nothing in the project was changed. Try Bring into project again in a moment.";
 
 /// Bringing work in was refused before anything was joined, so nothing was changed.
 pub const NOT_STARTED: &str = "Sovra could not start bringing this work in, so nothing in the project was changed. Close anything else that is changing the project's files, then try Bring into project again.";
@@ -203,18 +203,18 @@ Never change, commit in, or reset the project folder itself: only your own copy.
 /// Whether the agent can be sent [`fit_request`] or [`update_request`] now. `busy`
 /// is whether a turn of its is running.
 pub fn may_ask(card: Option<&AgentCard>, busy: bool) -> Result<(), &'static str> {
-    let card = card.ok_or("This agent is no longer open.")?;
+    let card = card.ok_or("This session is no longer open.")?;
     if card.archived {
-        return Err("This agent was archived. Resume it first.");
+        return Err("This session was archived. Resume it first.");
     }
     if !card.own_copy {
         return Err(
-            "This agent works in the project itself, so it already has the project's latest work.",
+            "This session works in the project itself, so it already has the project's latest work.",
         );
     }
     if busy || matches!(card.state, AgentState::Working | AgentState::NeedsYou) {
         return Err(
-            "This agent is working right now. Wait for it to finish, or stop it, then ask again.",
+            "This session is working right now. Wait for it to finish, or stop it, then ask again.",
         );
     }
     Ok(())
@@ -231,7 +231,7 @@ pub fn save_question(project: &str, files: &[String]) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     format!(
-        "Save these changes in {}? Sovra keeps the files below exactly as they are now in the project's own saved history, so the agent's work can be brought in after them. Nothing else is saved, and the files themselves do not change.\n\n{named}",
+        "Save these changes in {}? Sovra keeps the files below exactly as they are now in the project's own saved history, so the session's work can be brought in after them. Nothing else is saved, and the files themselves do not change.\n\n{named}",
         quoted(folder_name(project))
     )
 }
@@ -247,7 +247,7 @@ pub fn bring_question(agent: &str, project: &str, files: &[String]) -> String {
         visible(project),
     );
     if !files.is_empty() {
-        question.push_str("\nFiles this agent worked on include ");
+        question.push_str("\nFiles this session worked on include ");
         question.push_str(&files_named(files));
         question.push('.');
     }
@@ -259,7 +259,7 @@ pub fn bring_question(agent: &str, project: &str, files: &[String]) -> String {
 /// after this: it would change only the agent's copy, not the project.
 pub fn brought_in(agent: &str, project: &str) -> String {
     format!(
-        "The changes from {} are in {} now. To take them out again, ask this agent to change them back.",
+        "The changes from {} are in {} now. To take them out again, ask this session to change them back.",
         quoted(agent),
         folder_name(project)
     )
@@ -275,7 +275,7 @@ pub fn may_save(board: &AgentBoard, project: &str) -> Result<(), &'static str> {
 }
 
 /// Why **Save these changes** is refused while an agent works in the project folder.
-pub const WORKING_IN_PROJECT: &str = "An agent is working in the project folder itself right now. Wait for it to finish, then save these changes.";
+pub const WORKING_IN_PROJECT: &str = "A session is working in the project folder itself right now. Wait for it to finish, then save these changes.";
 
 /// The files to save: exactly the ones the person was shown, each still unsaved.
 /// `dirty` is what the project folder has unsaved now, from the top of its folder.
@@ -343,7 +343,7 @@ pub fn agents_on(board: &AgentBoard, project: &str, branches: &[String]) -> Vec<
 
 /// What a shortcut says when it cannot tell which agent is meant.
 const NAME_IT: &str =
-    "Say which agent: its number from the Agents page (for example 2) or words from its name.";
+    "Enter the session number from the Sessions page (for example 2) or words from its name.";
 
 /// The agent a `/bring-in` or `/update-copy` shortcut means: its number (`2`,
 /// `agent 2`) or words of its title, among the agents in their own copy. With no
@@ -359,7 +359,7 @@ pub fn pick_agent<'b>(
         .filter(|card| card.own_copy)
         .collect();
     if copies.is_empty() {
-        return Err("No agent works in its own copy of a project right now, so there is no work to bring in or copy to update.".to_owned());
+        return Err("No session works in its own copy of a project right now, so there is no work to bring in or copy to update.".to_owned());
     }
     let words = words.trim();
     if words.is_empty() {
@@ -372,13 +372,13 @@ pub fn pick_agent<'b>(
         .trim_start_matches(|ch: char| !ch.is_ascii_digit())
         .parse::<u32>()
         .ok()
-        .filter(|_| words.len() <= "agent 999".len());
+        .filter(|_| words.len() <= "session 999".len());
     if let Some(number) = number {
         return copies
             .iter()
             .find(|card| card.number == Some(number))
             .copied()
-            .ok_or_else(|| format!("No agent number {number} works in its own copy. {NAME_IT}"));
+            .ok_or_else(|| format!("No session number {number} works in its own copy. {NAME_IT}"));
     }
     let wanted = words.to_lowercase();
     let found: Vec<&AgentCard> = copies
@@ -388,11 +388,11 @@ pub fn pick_agent<'b>(
     match found.as_slice() {
         [one] => Ok(one),
         [] => Err(format!(
-            "No agent in its own copy is called “{}”. {NAME_IT}",
+            "No session in its own copy is called “{}”. {NAME_IT}",
             visible(words)
         )),
         _ => Err(format!(
-            "More than one agent matches “{}”. {NAME_IT}",
+            "More than one session matches “{}”. {NAME_IT}",
             visible(words)
         )),
     }

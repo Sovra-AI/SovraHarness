@@ -300,7 +300,7 @@ async fn a_folder_with_no_history_is_asked_about_once_then_each_agent_gets_a_cop
     assert_eq!((files, private), (2, 1), "the .env is left out and counted");
     assert_eq!(
         starting_point::question(files),
-        "To give each agent its own copy, Sovra needs to save a starting point of this folder (2 files). Save it?"
+        "To give each session its own copy, Sovra needs to save a starting point of this folder (2 files). Save it?"
     );
     assert!(
         !folder.join(".git").exists(),

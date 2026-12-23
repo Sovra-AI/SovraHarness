@@ -30,7 +30,7 @@ const MAX_ID_BYTES: usize = 64;
 /// The most agents one message is sent to.
 pub const MAX_RECIPIENTS: usize = 20;
 /// The heading over agents that were started without an overall goal.
-pub const NO_FEATURE_HEADING: &str = "Other agents";
+pub const NO_FEATURE_HEADING: &str = "Other sessions";
 
 /// The overall goal several agents work toward, in the person's words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,7 +220,7 @@ impl Reach {
             Self::AfterRequest => {
                 "Gets it as its next request, when it has finished what it is doing now"
             }
-            Self::StartsAgain => "Starts this agent again",
+            Self::StartsAgain => "Starts this session again",
         }
     }
 
@@ -303,8 +303,8 @@ pub fn recipients(
 pub fn send_label(count: usize) -> String {
     match count {
         0 => "Send".to_owned(),
-        1 => "Send to 1 agent".to_owned(),
-        many => format!("Send to {many} agents"),
+        1 => "Send to 1 session".to_owned(),
+        many => format!("Send to {many} sessions"),
     }
 }
 
@@ -376,20 +376,21 @@ pub fn warnings<'a>(chosen: impl IntoIterator<Item = &'a Recipient>) -> Vec<Stri
     match starts {
         0 => {}
         1 => lines.push(
-            "This starts 1 agent that is not working now. That uses its AI service and may cost money."
+            "This starts 1 session that is not working now. That uses its AI service and may cost money."
                 .to_owned(),
         ),
         many => lines.push(format!(
-            "This starts {many} agents that are not working now. That uses their AI service and may cost money."
+            "This starts {many} sessions that are not working now. That uses their AI service and may cost money."
         )),
     }
     match later {
         0 => {}
         1 => lines.push(
-            "1 working agent reads it only after it has finished what it is doing now.".to_owned(),
+            "1 working session reads it only after it has finished what it is doing now."
+                .to_owned(),
         ),
         many => lines.push(format!(
-            "{many} working agents read it only after they have finished what they are doing now."
+            "{many} working sessions read it only after they have finished what they are doing now."
         )),
     }
     lines
@@ -412,8 +413,8 @@ pub fn summary(reached: &[Reached]) -> String {
     let sent = reached.iter().filter(|one| one.result.is_ok()).count();
     let failed = reached.len() - sent;
     let agents = |count: usize| match count {
-        1 => "1 agent".to_owned(),
-        many => format!("{many} agents"),
+        1 => "1 session".to_owned(),
+        many => format!("{many} sessions"),
     };
     match (sent, failed) {
         (_, 0) => format!("Sent to {}.", agents(sent)),
@@ -427,13 +428,13 @@ pub fn summary(reached: &[Reached]) -> String {
 pub fn check(session_ids: &[String], message: &str) -> Result<Vec<String>, String> {
     let words = message.trim_start();
     if words.trim().is_empty() {
-        return Err("Write what the agents should know.".to_owned());
+        return Err("Write what the sessions should know.".to_owned());
     }
     // `/compact` or `!ls` is a command for one agent, run in its own box: said to
     // several at once it would run in each, which nobody asked for.
     if words.starts_with('/') || words.starts_with('!') {
         return Err(
-            "Write plain words here. Words starting with / or ! are commands for one agent: type them in that agent's own box."
+            "Write plain words here. Words starting with / or ! are commands for one session. Type them in that session's own box."
                 .to_owned(),
         );
     }
@@ -444,11 +445,11 @@ pub fn check(session_ids: &[String], message: &str) -> Result<Vec<String>, Strin
         }
     }
     if ids.is_empty() {
-        return Err("Choose at least one agent to send this to.".to_owned());
+        return Err("Choose at least one session to send this to.".to_owned());
     }
     if ids.len() > MAX_RECIPIENTS {
         return Err(format!(
-            "Choose at most {MAX_RECIPIENTS} agents for one message."
+            "Choose at most {MAX_RECIPIENTS} sessions for one message."
         ));
     }
     Ok(ids)

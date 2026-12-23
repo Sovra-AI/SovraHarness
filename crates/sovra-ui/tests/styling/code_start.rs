@@ -132,7 +132,7 @@ fn every_helper_is_listed_with_how_it_stands_and_its_one_button(cx: &mut TestApp
             CodeCommand::InstallEngine {
                 engine: "opencode".into()
             },
-            "Install needs no open agent at {at:?}"
+            "Install needs no open session at {at:?}"
         );
         desk.draw(cx, |window, cx| {
             shown(window, "code-new-agent-helper-action-codex", cx);
@@ -251,7 +251,7 @@ fn start_says_why_it_is_not_available_and_enter_says_the_same(cx: &mut TestAppCo
             shown(window, "code-new-agent-reason", cx);
             assert_eq!(
                 label(window, "code-new-agent-reason"),
-                "Say what the agent should do in the box above."
+                "Say what the session should do in the box above."
             );
             shown(window, "code-new-agent-prompt", cx);
             window.click("code-new-agent-prompt", cx);
@@ -368,7 +368,7 @@ fn a_starting_point_is_asked_for_once_and_answered_with_the_keyboard(cx: &mut Te
         assert_eq!(
             take(&desk.commands),
             CodeCommand::StartAgent(start(true, StartingPoint::Save)),
-            "yes saves it and starts the agent at {at:?}"
+            "yes saves it and starts the session at {at:?}"
         );
         desk.deliver(
             CodeEvent::StartingPointSaved {
@@ -390,7 +390,7 @@ fn a_starting_point_is_asked_for_once_and_answered_with_the_keyboard(cx: &mut Te
         desk.draw(cx, |window, _| {
             assert!(
                 window.try_find("code-new-agent").is_none(),
-                "the started agent is shown at {at:?}"
+                "the started session is shown at {at:?}"
             );
         });
     }
@@ -680,7 +680,7 @@ fn the_helper_skill_typed_in_code_opens_a_helpers_sign_in(cx: &mut TestAppContex
         window.render_frame(cx);
         assert!(
             window.try_find("code-new-agent-helper-codex").is_some(),
-            "the sign-in is shown where an agent is started"
+            "the sign-in is shown where a session is started"
         );
     });
     let sent = desk.drain();
@@ -714,7 +714,7 @@ fn a_question_about_a_start_is_never_missed_or_dropped(cx: &mut TestAppContext) 
             show_all(window, cx);
             assert!(
                 window.try_find("code-new-agent").is_none(),
-                "they left New agent at {at:?}"
+                "they left New session at {at:?}"
             );
         });
         // Two starts come back with a question, one after the other.

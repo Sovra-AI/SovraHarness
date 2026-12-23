@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 
 use gpui_kit::{App, Global, SharedString, SystemNotification, SystemNotificationResponse};
-use sovra_core::notifications::{Notification, NotificationAction};
+use sovra_core::notifications::{EXTERNAL_PREFIX, Inbox, Notification, NotificationAction};
 
 use crate::window_host;
 
@@ -29,6 +29,32 @@ pub(crate) fn init(cx: &mut App) {
     // GPUI keeps one handler. This takes the component library's, whose own system
     // toasts need an open window; Sovra does not use them.
     cx.on_system_notification_response(|response, cx| clicked(&response, cx));
+}
+
+/// A request can be answered in the CLI while its notice is still on screen,
+/// or even before the UI finishes processing the batch that announced it.
+pub(crate) fn reconcile(inbox: &Inbox, alerts: &mut Vec<Notification>, cx: &mut App) {
+    alerts.retain(|alert| {
+        !alert.is_external_agent()
+            || inbox
+                .get(&alert.key)
+                .is_some_and(|note| !note.read && note.at == alert.at)
+    });
+    if !cx.has_global::<Notices>() {
+        return;
+    }
+    let mut withdrawn = Vec::new();
+    cx.global_mut::<Notices>().0.retain(|(key, action)| {
+        let external = matches!(action, Some(NotificationAction::OpenAgent {session_id}) if session_id.starts_with(EXTERNAL_PREFIX));
+        let remove = external && inbox.get(key).is_none_or(|note| note.read);
+        if remove {
+            withdrawn.push(format!("{NEWS}{key}"));
+        }
+        !remove
+    });
+    for tag in withdrawn {
+        cx.dismiss_system_notification(&tag);
+    }
 }
 
 /// Fresh important news from the inbox, for a person who is not looking at Sovra.

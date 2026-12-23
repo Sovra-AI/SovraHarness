@@ -45,8 +45,8 @@ WhatsApp.
    that place immediately. Coding-page skills, such as a goal or a code review, open
    Code instead of filling a shortcut. **Build a website or get help with code** fills
    an ordinary sentence.
-3. You can also type `/` in the composer. Choose a shortcut with Tab or Enter, or type its
-   full name and a space. Missing arguments produce a usage hint.
+3. You can also type `/` in the message box. Use Tab to complete a shortcut,
+   then type your request. Press Enter on the full shortcut alone to see help.
 
 Press **New Chat** (or type `/new`) and the cursor is already in the empty
 message box, so you can type `/help` immediately. Every new chat also shows an animated reminder
@@ -180,6 +180,19 @@ skills or their resources. Package metadata can disable automatic use with
 `sovra-auto-apply: false` or `disable-model-invocation: true`.
 `sovra-example` in a skill's metadata is the everyday request its **Skills** page
 card shows and **Try the example** puts in the chat.
+
+## Work in a project
+
+In **Skills**, try the project examples. In chat, type `@`, choose the project
+and try `/note Budget: Allow 500`, `/todo call Malik tomorrow at 9am` or
+`/project-meeting Weekly`. In a project chat, `/project-help` shows the
+available commands immediately. For a shortcut such as `/note`, choose
+**Use skill** and type your own words over the hint. If you start outside a
+project, choose one and review your words before sending.
+
+Send `/record` and choose **Review recording options**, or send `/record screen`
+to select the screen for [review](projects.md#record-a-meeting). Only
+**Start recording** on the computer begins recording.
 
 ## Add and read folders
 

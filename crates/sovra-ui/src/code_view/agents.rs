@@ -26,7 +26,7 @@ pub(super) enum RailItem {
     ProjectsHead,
     /// **All projects**: every agent, each under its project.
     AllProjects,
-    Project(Box<ProjectEntry>),
+    Project(Box<ProjectEntry>, usize),
     /// The question before an agent or a project leaves the list.
     Confirm(Removing),
     /// **Show all projects** with how many more there are, or **Show fewer**.
@@ -38,6 +38,7 @@ pub(super) enum RailItem {
     /// The goal several agents share, over them.
     Goal(several::GoalHead),
     Row(Box<SessionRow>),
+    Terminal(terminal_agents::Row),
 }
 
 /// What the person pressed × on, while the list asks what that does.
@@ -90,6 +91,7 @@ pub(super) struct SessionRow {
     /// A turn is running.
     pub(super) running: bool,
     pub(super) state: AgentState,
+    pub(super) interruption: Option<String>,
     /// Its own number, which it keeps while it is on the list.
     pub(super) number: Option<u32>,
     /// Who does the work and on which model, when that is known: `Sovra · Claude
@@ -143,6 +145,11 @@ impl SessionRow {
             archived: card.archived,
             running: transcript.is_some_and(|transcript| transcript.running),
             state: card.state,
+            interruption: card
+                .unfinished
+                .as_ref()
+                .filter(|step| !step.dismissed())
+                .map(sovra_core::code::unfinished::Interrupted::line),
             number: card.number,
             helper_spoken: sovra_core::code::helper_on_spoken(card.helper(), model),
             model: model.map(str::to_owned),
@@ -224,8 +231,11 @@ impl SessionRow {
 
 /// Every session of the project in front: the ones on the board in its order, then
 /// the archived ones. Other projects' agents are not drawn at all.
-pub(super) fn rows(state: &CodeState, models: &ModelsState) -> Vec<SessionRow> {
-    let board = state.project_board();
+pub(super) fn rows(
+    state: &CodeState,
+    board: &sovra_core::code::board::AgentBoard,
+    models: &ModelsState,
+) -> Vec<SessionRow> {
     let shown = board.cards();
     let archived = state
         .sessions
@@ -266,20 +276,40 @@ fn model_words(
 }
 
 /// `2 need you · 1 working`, or `None` when nothing is going on.
-pub(super) fn summary(rows: &[SessionRow]) -> Option<String> {
-    summary_of(rows.iter().filter(|row| !row.archived).map(|row| row.state))
+pub(super) fn summary(snapshot: &Snapshot) -> Option<String> {
+    summary_of(
+        snapshot
+            .rows
+            .iter()
+            .filter(|row| !row.archived)
+            .map(|row| row.state),
+        &snapshot.terminal,
+        session_list::session_count(&snapshot.terminal.agents, false),
+    )
 }
 
-/// The same words for every project's agents: what the top bar's **Agents** says,
-/// whichever project is shown.
-pub(super) fn summary_everywhere(board: &sovra_core::code::board::AgentBoard) -> Option<String> {
-    summary_of(board.cards().into_iter().map(|card| card.state))
+/// The All projects row includes saved provider conversations, excluding Archived.
+pub(super) fn summary_everywhere(
+    board: &sovra_core::code::board::AgentBoard,
+    live: usize,
+    saved: usize,
+) -> String {
+    let cards = board.cards();
+    let summary = summary_of(cards.iter().map(|card| card.state), &board.terminal, live);
+    project_line(summary, cards.len() + live, saved)
 }
 
-fn summary_of(states: impl Iterator<Item = AgentState>) -> Option<String> {
-    let states: Vec<AgentState> = states.collect();
+fn summary_of(
+    states: impl Iterator<Item = AgentState>,
+    terminals: &sovra_core::code::terminal_agents::Snapshot,
+    live: usize,
+) -> Option<String> {
+    let waiting = terminal_agents::waiting(terminals);
+    let states: Vec<AgentState> = states
+        .chain(std::iter::repeat_n(AgentState::NeedsYou, waiting))
+        .collect();
     let count = |state| states.iter().filter(|shown| **shown == state).count();
-    let parts: Vec<String> = [
+    let mut parts: Vec<String> = [
         (AgentState::NeedsYou, "needs you", "need you"),
         (AgentState::Stuck, "couldn't finish", "couldn't finish"),
         (AgentState::Finished, "finished", "finished"),
@@ -292,6 +322,9 @@ fn summary_of(states: impl Iterator<Item = AgentState>) -> Option<String> {
         count => Some(format!("{count} {many}")),
     })
     .collect();
+    if live > 0 {
+        parts.push(format!("{live} live"));
+    }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
@@ -339,6 +372,8 @@ impl CodeView {
 
     /// The Agents page: everything that is going on.
     pub(crate) fn show_agents(&mut self, cx: &mut Context<Self>) {
+        self.close_terminal_agent(cx);
+        self.overview.panes = false;
         self.panes.arriving = Some(self.page == Page::Session);
         self.enter_agents(cx);
     }
@@ -439,8 +474,16 @@ impl CodeView {
             })
             .cloned()
             .collect();
-        let empty = rows.is_empty();
+        let terminals = session_list::roots(&snapshot.terminal.agents)
+            .into_iter()
+            .filter(|agent| {
+                !agent.saved && !self.archived && terminal_agents::matches(agent, &query)
+            })
+            .map(terminal_agents::Row::new)
+            .collect::<Vec<_>>();
+        let empty = rows.is_empty() && terminals.is_empty();
         let any_archived = snapshot.rows.iter().any(|row| row.archived);
+        let has_saved = snapshot.terminal.agents.iter().any(|a| a.saved);
         // Headings appear once something is going on; a plain list needs none.
         let grouped = !self.archived && rows.iter().any(|row| row.state != AgentState::Quiet);
         let mut items = vec![RailItem::Header, RailItem::ProjectsHead];
@@ -453,7 +496,12 @@ impl CodeView {
             items.push(RailItem::AllProjects);
         }
         for project in projects {
-            items.push(RailItem::Project(Box::new(project.clone())));
+            let saved = snapshot
+                .saved_by_project
+                .get(&project.folder)
+                .copied()
+                .unwrap_or_default();
+            items.push(RailItem::Project(Box::new(project.clone()), saved));
             if let Some(removing @ Removing::Project { folder, .. }) = &self.removing
                 && *folder == project.folder
             {
@@ -469,6 +517,7 @@ impl CodeView {
         if !snapshot.projects.is_empty() {
             items.push(RailItem::AgentsHead);
         }
+        items.extend(terminals.into_iter().map(RailItem::Terminal));
         let mut group = None;
         let counts = AgentState::ALL
             .map(|state| (state, rows.iter().filter(|row| row.state == state).count()));
@@ -573,10 +622,7 @@ impl CodeView {
         {
             items.insert(at + 1, RailItem::Confirm(removing.clone()));
         }
-        let all_line = snapshot
-            .summary_all
-            .clone()
-            .unwrap_or_else(|| agents_count(snapshot.agents_all));
+        let all_line = snapshot.summary_all.clone();
         let keys: Vec<_> = items
             .iter()
             .map(|item| match item {
@@ -586,16 +632,17 @@ impl CodeView {
                     format!("all{}{all_line}", matches!(snapshot.here, Some(Here::All)))
                 }
                 RailItem::Confirm(removing) => format!("confirm{removing:?}"),
-                RailItem::Project(project) => format!("{project:?}"),
+                RailItem::Project(project, saved) => format!("{project:?}{saved}"),
                 RailItem::MoreProjects(more) => format!("more{more}"),
                 RailItem::AgentsHead => format!(
-                    "agents{any_archived}{}{empty}{:?}{}",
+                    "agents{any_archived}{has_saved}{}{empty}{:?}{}",
                     self.archived,
                     snapshot.projects.iter().find(|project| project.current),
                     matches!(snapshot.here, Some(Here::All))
                 ),
                 RailItem::Group(state, count) => format!("{state:?}{count}"),
                 RailItem::Goal(head) => head.key(),
+                RailItem::Terminal(row) => row.key(),
                 RailItem::Row(row) => row.key(&self.expanded),
             })
             .collect();
@@ -635,16 +682,17 @@ impl CodeView {
                         Some(RailItem::AllProjects) => {
                             Self::all_projects_row(all_projects, &all_line, cx)
                         }
-                        Some(RailItem::Project(project)) => {
-                            view.project_row(project, all_projects, cx)
+                        Some(RailItem::Project(project, saved)) => {
+                            view.project_row(project, *saved, all_projects, cx)
                         }
                         Some(RailItem::Confirm(removing)) => view.confirm_removal(removing, cx),
                         Some(RailItem::MoreProjects(more)) => Self::more_projects(*more, cx),
                         Some(RailItem::AgentsHead) => {
-                            view.agents_heading(here.as_ref(), empty, any_archived, cx)
+                            view.agents_heading(here.as_ref(), empty, any_archived, has_saved, cx)
                         }
                         Some(RailItem::Group(state, count)) => group_heading(*state, *count, cx),
                         Some(RailItem::Goal(head)) => several::goal_heading("list", head, cx),
+                        Some(RailItem::Terminal(row)) => row.link("rail", cx),
                         Some(RailItem::Row(row)) => {
                             view.session_row(row, active.as_deref() == Some(&row.id), cx)
                         }
@@ -702,10 +750,10 @@ impl CodeView {
                             })),
                     )
                     .children((self.width_class == design::WidthClass::Compact).then(|| {
-                        design::button("code-all-agents", "Agents", cx)
+                        design::button("code-all-agents", "Sessions", cx)
                             .ghost()
                             .icon(IconName::LayoutGrid)
-                            .tooltip("Watch the agents in this view work side by side")
+                            .tooltip("See all sessions and what needs you")
                             .on_click(cx.listener(|view, _, _, cx| view.show_agents(cx)))
                     }))
                     // Beside the page, the top bar's Projects hides the list. Here only
@@ -727,7 +775,7 @@ impl CodeView {
                     div().flex_1().min_w_0().child(
                         Input::new(&self.search)
                             .id("code-session-search")
-                            .aria_label("Find an agent or project")
+                            .aria_label("Find a session or project")
                             .w_full(),
                     ),
                 ),
@@ -750,13 +798,13 @@ impl CodeView {
             .child(heading)
             .child(
                 caption(
-                    "No projects yet. A project is a folder your agents work in.",
+                    "No projects yet. A project is a folder your sessions work in.",
                     cx,
                 )
                 .id("code-projects-empty")
                 .test_support()
                 .role(Role::Note)
-                .aria_label("No projects yet. A project is a folder your agents work in.")
+                .aria_label("No projects yet. A project is a folder your sessions work in.")
                 .px(t.space.small),
             )
             .child(
@@ -777,6 +825,7 @@ impl CodeView {
     fn project_row(
         &self,
         project: &ProjectEntry,
+        saved: usize,
         all_projects: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -785,7 +834,23 @@ impl CodeView {
         let waiting = project.waiting();
         // Only a question or a problem rings the bell; finished work gets a calm tick.
         let calls_you = project.calls_you();
-        let line = project.line();
+        let (line, label) = if saved == 0 && project.agents == 0 && project.archived > 0 {
+            (format!("{} archived", project.archived), project.label())
+        } else if saved == 0 {
+            (project.line(), project.label())
+        } else {
+            let summary = project
+                .marker()
+                .or_else(|| (project.working > 0).then(|| format!("{} working", project.working)));
+            let line = project_line(summary, project.agents, saved);
+            // The accessible label already includes any urgent marker.
+            let label = if waiting {
+                format!("{}, {saved} saved", project.label())
+            } else {
+                format!("{}, {line}", project.label())
+            };
+            (line, label)
+        };
         let open = design::button(format!("code-project-{}", project.folder), "", cx)
             .ghost()
             .selected(project.current)
@@ -796,7 +861,7 @@ impl CodeView {
             .min_h(t.layout.control_height)
             .px(t.space.small)
             .py(t.space.compact)
-            .accessibility_label(project.label())
+            .accessibility_label(label)
             .tooltip(project.folder.clone())
             .child(
                 h_flex()
@@ -954,13 +1019,14 @@ impl CodeView {
         project: Option<&Here>,
         empty: bool,
         any_archived: bool,
+        has_saved: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
         let title = match project {
-            None => "Agents".to_owned(),
-            Some(Here::All) => "Agents in all projects".to_owned(),
-            Some(Here::One(name)) => format!("Agents in {name}"),
+            None => "Sessions".to_owned(),
+            Some(Here::All) => "Sessions in all projects".to_owned(),
+            Some(Here::One(name)) => format!("Sessions in {name}"),
         };
         let mut header = v_flex()
             .w_full()
@@ -1003,13 +1069,17 @@ impl CodeView {
                     .whitespace_normal()
                     .sovra_text(TextRole::Caption, cx)
                     .child(if searching {
-                        "No matching agents."
+                        "No matching sessions."
                     } else if self.archived {
                         "Nothing is archived."
+                    } else if has_saved {
+                        "Open Sessions to see saved work."
+                    } else if any_archived {
+                        "Choose Archived to see older sessions."
                     } else if matches!(project, Some(Here::All)) {
-                        "No agents yet."
+                        "No sessions yet."
                     } else {
-                        "No agents in this project yet."
+                        "No sessions in this project yet."
                     }),
             );
         }
@@ -1019,10 +1089,10 @@ impl CodeView {
         {
             header = header.child(
                 h_flex().w_full().min_w_0().px(t.space.small).child(
-                    design::primary_button("code-rail-start-agent", "New agent", cx)
+                    design::primary_button("code-rail-start-agent", "New session", cx)
                         .small()
                         .icon(IconName::Plus)
-                        .accessibility_label("Start an agent in this project")
+                        .accessibility_label("Start a session in this project")
                         .on_click(cx.listener(|view, _, window, cx| {
                             view.show_new_agent(window, cx);
                         })),
@@ -1044,6 +1114,8 @@ impl CodeView {
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.panes.focus = None;
+        self.overview.clear(window, cx);
+        self.close_terminal_agent(cx);
         self.archived = false;
         self.dispatch(
             CodeCommand::ChooseProject {
@@ -1059,6 +1131,8 @@ impl CodeView {
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.panes.focus = None;
+        self.overview.clear(window, cx);
+        self.close_terminal_agent(cx);
         self.archived = false;
         self.dispatch(CodeCommand::ShowAllProjects, cx);
         self.after_project_selection(cx);
@@ -1089,7 +1163,7 @@ impl CodeView {
                     } else {
                         format!("Show all projects, {line}")
                     })
-                    .tooltip("Every agent in every project, each under its project's name")
+                    .tooltip("Every session in every project, each under its project's name")
                     .child(
                         h_flex()
                             .w_full()
@@ -1225,7 +1299,7 @@ impl CodeView {
                 )))
                 .test_support()
                 .role(Role::Note)
-                .aria_label(format!("Agent {number}"))
+                .aria_label(format!("Session {number}"))
                 .flex_shrink_0()
                 .sovra_text(TextRole::Body, cx)
                 .text_color(t.text_secondary)
@@ -1749,7 +1823,7 @@ impl CodeView {
                 return Some(self.bring_confirmation(&row, cx));
             }
             let words = if row.running {
-                "Wait for the agent to finish, then choose Bring into project."
+                "Wait for the session to finish, then choose Bring into project."
             } else {
                 "There is no new work to bring into the project."
             };
@@ -1775,7 +1849,7 @@ impl CodeView {
                 }))
                 .children(ready.then(|| {
                     caption(
-                        "This agent worked in its own copy. The project itself has not changed yet.",
+                        "This session worked in its own copy. The project itself has not changed yet.",
                         cx,
                     )
                 }))
@@ -1837,7 +1911,7 @@ impl CodeView {
             None if row.behind && !at_work => block
                 .child(
                     caption(
-                        "The project has new work in it since this agent's copy was made.",
+                        "The project has new work in it since this session's copy was made.",
                         cx,
                     )
                     .id(gpui_kit::SharedString::from(format!(
@@ -1846,7 +1920,9 @@ impl CodeView {
                     )))
                     .test_support()
                     .role(Role::Note)
-                    .aria_label("The project has new work in it since this agent's copy was made."),
+                    .aria_label(
+                        "The project has new work in it since this session's copy was made.",
+                    ),
                 )
                 .child(Self::fit_button(place, row, false, cx)),
             None => return None,
@@ -1863,8 +1939,8 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let who = row.number.map_or_else(
-            || "this agent".to_owned(),
-            |number| format!("agent {number}"),
+            || "this session".to_owned(),
+            |number| format!("session {number}"),
         );
         let (id, label, name, tip) = if clash {
             (
@@ -1878,7 +1954,7 @@ impl CodeView {
                 format!("code-update-copy-{place}-{}", row.id),
                 "Update this copy from the project".to_owned(),
                 format!("Update the copy of {} from the project", row.title),
-                "The agent takes the work brought into the project since its copy was made, so it works with the latest version.",
+                "The session takes the work brought into the project since its copy was made, so it works with the latest version.",
             )
         };
         let session_id = row.id.clone();
@@ -2069,7 +2145,7 @@ impl CodeView {
         Some(if one_agent {
             format!("“{first}” also changed {named}.")
         } else {
-            format!("Other agents also changed {named}.")
+            format!("Other sessions also changed {named}.")
         })
     }
 }
@@ -2143,12 +2219,20 @@ pub(super) enum Here {
     One(String),
 }
 
-/// `1 agent`, `3 agents`, or `No agents yet`.
-fn agents_count(count: usize) -> String {
-    match count {
-        0 => "No agents yet".to_owned(),
-        1 => "1 agent".to_owned(),
-        count => format!("{count} agents"),
+/// A saved team contributes one session, even when it has many helpers.
+fn project_line(summary: Option<String>, current: usize, saved: usize) -> String {
+    if current == 0 && saved > 0 {
+        return format!("{saved} saved");
+    }
+    let line = summary.unwrap_or_else(|| match current + saved {
+        0 => "No recent sessions".to_owned(),
+        1 => "1 session".to_owned(),
+        count => format!("{count} sessions"),
+    });
+    if saved > 0 {
+        format!("{line} · {saved} saved")
+    } else {
+        line
     }
 }
 
@@ -2165,6 +2249,7 @@ mod tests {
             archived: false,
             running: state == AgentState::Working,
             state,
+            interruption: None,
             number: Some(3),
             helper: "Grok · Grok 4".into(),
             helper_spoken: "Grok, using Grok 4".into(),

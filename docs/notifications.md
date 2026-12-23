@@ -42,18 +42,21 @@ settings live outside the folder the installer replaces.
 - **Skills.** `/notifications` (**See what's new**) opens the list; `/update`
   (**Update Sovra**) opens it and looks for a new version now.
 - **The computer's notification.** Only for high-priority items (a scheduled task
-  that failed), a new version and coding agents, only once per item, and only while
+  that failed), a new version and coding sessions, only once per item, and only while
   Sovra's window is not the one in front. Clicking it brings Sovra forward with the
-  list open, or on the agent it is about.
-- **Coding agents.** One item per agent, replaced as its news changes. Each says which
-  agent and which project, then what happened: "Cakes section in ux-bakery-site: needs
-  your OK", "…: has a question", "…: couldn't finish", "…: finished". An agent still
-  named after its project goes by its number ("Agent 5 in ux-notes-app"). A finished
+  list open, or opens the relevant session.
+- **Coding sessions.** Each session has one item that updates as its news changes.
+  It names the session and project, then what happened: "Cakes section in ux-bakery-site: needs
+  your OK", "…: has a question", "…: couldn't finish", "…: finished". A session still
+  named after its project goes by its number ("Session 5 in ux-notes-app"). A finished
   item shows the first sentence of the reply; the whole reply is one click away in
   **Open**. News that replaces an item you have not read yet adds one to the bell's
-  number, so the number always goes up when something new arrives. Looking at the
-  agent marks it read, and answering it anywhere takes the request away. The **Code**
-  page in the sidebar shows how many are waiting. See [Many coding agents at once](coding-agents.md).
+  number, so the number always goes up when something new arrives. Opening the
+  session marks it read, and answering it anywhere takes the request away. The **Code**
+  page in the sidebar shows how many are waiting. For external sessions
+  the bell uses the helper name and status. Open the alert on the computer
+  to go to the matching session. A resolved request disappears.
+  See [Coding sessions and agents](coding-agents.md).
 
 ## Rules, and why
 
@@ -74,9 +77,9 @@ These follow published guidance and how widely used apps behave:
 
 The same news can appear as a notice from your computer: when Sovra's window is not
 in front, and when it is closed while work carries on. Clicking one opens Sovra at
-that agent, or at the list. Notices have no buttons, so nothing can be allowed from
+that session, or at the list. Notices have no buttons, so nothing can be allowed from
 one. Whether they appear is up to your computer's own notification settings, and a
-notice may show an agent's name and what it asks.
+notice may show a session's name and the agent's question.
 
 ## How it works
 
@@ -170,7 +173,7 @@ A connected phone asks for the list every few seconds. The phone apps can show w
 **own notifications**, once each; reading an item on the computer takes it off
 the phone. This is off until the person presses the
 button that turns it on, which is also when the phone asks for permission. Tapping
-one opens the agent it is about.
+one opens the relevant session.
 
 There is no push service, so what a phone can say after you leave the app depends on
 the phone:

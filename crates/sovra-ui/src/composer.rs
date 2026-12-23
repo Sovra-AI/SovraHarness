@@ -41,6 +41,24 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
     let can_send = has_draft && files_ready && !(has_files && state.is_generating);
     let generating = state.is_generating;
     let draft = composer_input.read(cx).value();
+    // Input change events reset menu notices. Keep the hint for as long
+    // as the prepared project draft is still waiting for its first word.
+    let hint = if state.chat_project().is_some() {
+        match draft.as_ref() {
+            "Add note: " => Some(
+                "Write your note and press Enter to save it. To give it a title, try “Add note Budget: Keep delivery under 500”.",
+            ),
+            "Create meeting: " => {
+                Some("Type a meeting name and press Enter. You can add notes afterwards.")
+            }
+            "Add todo to " => {
+                Some("What do you need to do? You can include a time, like tomorrow at 9am.")
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
     let leading = crate::widgets::skill_pill::leading_skill(&shell.skills, &draft);
     let skill_placeholder = leading
         .as_ref()
@@ -179,13 +197,13 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 .flatten(),
         )
         .child(model_controls)
-        .children(shell.skill_menu.notice.as_ref().map(|notice| {
+        .children(shell.skill_menu.notice.as_deref().or(hint).map(|notice| {
             div()
                 .id("skill-command-notice")
                 .test_support()
                 // Announced, and readable over remote control ("Usage: /table …").
                 .role(Role::Alert)
-                .aria_label(notice.clone())
+                .aria_label(notice.to_owned())
                 .sovra_text(TextRole::Caption, cx)
                 .child(design::text_with_slash_pills("skill-notice", notice, cx))
         }))

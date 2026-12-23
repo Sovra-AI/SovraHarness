@@ -85,6 +85,37 @@ fn builtins_are_valid_unique_and_aliases_resolve() {
 }
 
 #[test]
+fn session_shortcuts_keep_existing_commands_and_their_arguments() {
+    let catalog = SkillCatalog::default();
+    for (canonical, legacy, action) in [
+        ("coding-sessions", "coding-agents", SkillAction::CodeAgents),
+        ("new-session", "new-agent", SkillAction::CodeNewAgent),
+        ("tell-sessions", "tell-agents", SkillAction::CodeTellAgents),
+    ] {
+        for name in [canonical, legacy] {
+            let request = format!("/{name} Check the garden");
+            let found = catalog.resolve(&request).unwrap().unwrap();
+            assert_eq!(found.skill.name, canonical);
+            assert_eq!(found.skill.kind, SkillKind::Action(action));
+            assert_eq!(found.arguments, "Check the garden");
+            assert_eq!(catalog.help_for(&format!("/{name}")), Some(found.skill));
+            assert!(catalog.help_for(&request).is_none());
+            assert_eq!(
+                found.skill.placeholder().is_some(),
+                canonical != "coding-sessions"
+            );
+            assert!(
+                found
+                    .skill
+                    .friendly_card_copy()
+                    .sample_draft
+                    .starts_with(&format!("/{canonical}"))
+            );
+        }
+    }
+}
+
+#[test]
 fn keep_working_opens_what_closing_does_and_says_what_still_stops_agents() {
     let catalog = SkillCatalog::default();
     for shortcut in ["/keep-working", "/run-in-background", "/when-i-close"] {
@@ -95,7 +126,7 @@ fn keep_working_opens_what_closing_does_and_says_what_still_stops_agents() {
     let copy = catalog.find("keep-working").unwrap().friendly_card_copy();
     assert_eq!(
         copy.friendly_title,
-        "Keep agents working when I close Sovra"
+        "Keep sessions working when I close Sovra"
     );
     assert!(copy.sample_draft.starts_with("/keep-working"));
     assert!(copy.example_display.contains("close Sovra"));
@@ -814,7 +845,7 @@ fn bringing_work_in_and_updating_a_copy_are_skills_with_shortcuts_and_cards() {
         assert!(bring.summary.contains(words), "{words}: {}", bring.summary);
     }
     for words in [
-        "not sent while the agent is working",
+        "not sent while the session is working",
         "nothing in the project itself changes",
     ] {
         assert!(

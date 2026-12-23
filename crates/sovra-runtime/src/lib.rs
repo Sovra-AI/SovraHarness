@@ -15,6 +15,8 @@ pub use chrome::run_chrome_relay;
 pub use chrome::{CHROME_RELAY_FLAG, install_chrome_plugin};
 mod code;
 mod server;
+#[cfg(target_os = "linux")]
+pub use code::run_terminal_hook;
 pub use code::{CodeConfig, run_code_headless};
 mod connections;
 mod decisions;
@@ -484,6 +486,7 @@ pub fn start_with_auth(
             schedule_search: None,
             notifications: None,
             screen_packages: None,
+            recording_selector: None,
             projects: None,
             updates: None,
             presence: None,
@@ -550,6 +553,8 @@ pub struct RuntimeServices {
     pub notifications: Option<std::path::PathBuf>,
     /// Keeps the libraries and fonts that screens use.
     pub screen_packages: Option<std::path::PathBuf>,
+    /// Local X11 display or explicitly selected macOS output monitor.
+    pub recording_selector: Option<String>,
     /// Private folder for the files and notes people put in their projects.
     /// `None` lets a project use folders only.
     pub projects: Option<std::path::PathBuf>,
@@ -675,6 +680,7 @@ async fn serve(
         schedule_search: schedule_search_override,
         notifications: notifications_directory,
         screen_packages,
+        recording_selector,
         projects: projects_directory,
         updates: updates_config,
         presence,
@@ -819,6 +825,7 @@ async fn serve(
         events.clone(),
         &handle,
     );
+    projects.configure_recording(voice.as_ref().map(|v| v.audio.clone()), recording_selector);
     let mut memory_semantic = memory_semantic::SemanticRuntime::start(
         memory.clone(),
         memory_repository,
@@ -1405,6 +1412,10 @@ async fn serve(
             Command::Notifications(command) => notifications.send(command),
             Command::Updates(command) => updates.send(command),
             Command::Presence(command) => {
+                use sovra_core::residency::{PresenceCommand, WindowState};
+                if command == PresenceCommand::Window(WindowState::Closed) {
+                    projects.window_closed();
+                }
                 if let Some(presence) = &presence {
                     presence.send(command);
                 }
@@ -1623,6 +1634,20 @@ async fn serve(
                 } else {
                     None
                 };
+                if let Some(expected) = context
+                    .as_ref()
+                    .and_then(sovra_core::ConversationContext::expected_project)
+                    && project.as_ref().is_none_or(|p| !p.belongs_to(expected))
+                {
+                    let _ = events
+                        .send(Event::AgentError {
+                            session_id,
+                            message: "This chat’s project changed. Open the project and try again."
+                                .into(),
+                        })
+                        .await;
+                    continue;
+                }
                 if !schedules.is_unattended(&session_id)
                     && sovra_core::channel_of_session(&session_id).is_none()
                     && let Some(run) = project
