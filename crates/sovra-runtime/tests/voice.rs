@@ -45,6 +45,20 @@ impl AudioDevice for Audio {
         self.active.fetch_sub(1, Ordering::SeqCst);
         result
     }
+    fn record_project(
+        &self,
+        path: &Path,
+        source: sovra_core::projects::RecordingSource,
+        controls: &Receiver<AudioControl>,
+        ready: Box<dyn Fn(sovra_core::voice::AudioInputStatus) + Send>,
+    ) -> Result<(), AudioError> {
+        assert_eq!(source, sovra_core::projects::RecordingSource::Microphone);
+        for take in self.record(path.parent().unwrap(), controls, ready)? {
+            std::fs::rename(take, path).unwrap();
+        }
+        Ok(())
+    }
+
     fn play(
         &self,
         _: &Path,
@@ -125,6 +139,79 @@ async fn shutdown(client: &Client) {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn closing_the_window_finishes_a_project_recording_before_background_work() {
+    use sovra_core::{
+        projects::{
+            ProjectCommand, ProjectEvent, RecordingCommand, RecordingPhase, RecordingSource,
+        },
+        residency::{PresenceCommand, WindowState},
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let audio = Arc::new(Audio::default());
+    let client = sovra_runtime::start_with_services(
+        "window-close",
+        AgentConfig::default(),
+        RuntimeServices {
+            voice: Some(VoiceConfig {
+                directory: root.path().join("voice"),
+                audio: audio.clone(),
+            }),
+            projects: Some(root.path().join("projects")),
+            ..RuntimeServices::default()
+        },
+    )
+    .unwrap();
+    client
+        .send(Command::Projects(ProjectCommand::Create {
+            id: "kitchen".into(),
+            name: "Kitchen refit".into(),
+            chat: None,
+        }))
+        .unwrap();
+    client
+        .send(Command::Projects(ProjectCommand::Recording(
+            RecordingCommand::Start {
+                id: "kitchen".into(),
+                source: RecordingSource::Microphone,
+            },
+        )))
+        .unwrap();
+    let name = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut closed = false;
+        loop {
+            if let Event::Projects(ProjectEvent::Recording(status)) =
+                client.events().recv().await.unwrap()
+            {
+                match status.phase {
+                    RecordingPhase::Running(_) if !closed => {
+                        closed = true;
+                        assert_eq!(audio.active.load(Ordering::SeqCst), 1);
+                        client
+                            .send(Command::Presence(PresenceCommand::Window(
+                                WindowState::Closed,
+                            )))
+                            .unwrap();
+                    }
+                    RecordingPhase::Starting
+                    | RecordingPhase::Running(_)
+                    | RecordingPhase::Saving => {}
+                    RecordingPhase::Saved(name) if closed => break name,
+                    other => panic!("closing the window should save the recording, got {other:?}"),
+                }
+            }
+        }
+    })
+    .await
+    .expect("recording ends without shutting down the runtime");
+    assert_eq!(audio.active.load(Ordering::SeqCst), 0);
+    let folder = root.path().join("recordings/project-kitchen");
+    assert_eq!(std::fs::read(folder.join(name)).unwrap(), b"test audio");
+    assert_eq!(folder.read_dir().unwrap().count(), 1);
+    shutdown(&client).await;
 }
 
 #[tokio::test]

@@ -52,7 +52,7 @@ impl ProjectsView {
                     }))
             })))
             .child(caption("record-description",explanation,cx))
-            .child(caption("record-consent","Get everyone’s permission first. Saved on this computer only, outside project files and sharing. Stops after 2 hours or 1 GB.",cx))
+            .child(caption("record-consent","Get everyone’s permission first. The recording stays on this computer, outside project files and sharing. It stops and saves when you close the window or reach 2 hours or 1 GB.",cx))
             .children(result.map(|message|caption("record-result",message,cx)))
             .when(active,|panel|panel.child(caption("record-in-use","Use Stop and save at the top of the window before starting another recording.",cx)))
             .child(h_flex().flex_wrap().gap(t.space.small)
@@ -141,7 +141,7 @@ pub(crate) fn recording_banner(shell: &Shell, cx: &mut Context<Shell>) -> Option
     let text = format!("{label} · {} · {name}", status.source.label());
     let t = design::tokens(cx);
     let busy = status.phase == Phase::Saving;
-    let armed = PendingDelete::is(cx, "discard-recording");
+    let armed = PendingDelete::is(cx, PendingDelete::RECORDING);
     Some(
         h_flex()
             .id("recording-banner")
@@ -178,7 +178,7 @@ pub(crate) fn recording_banner(shell: &Shell, cx: &mut Context<Shell>) -> Option
                 .disabled(busy)
                 .on_click(cx.listener(|shell, _, _, cx| {
                     if !crate::remote_control_view::is_remote_input(cx)
-                        && shell.confirm_delete("discard-recording".into(), cx)
+                        && shell.confirm_delete(PendingDelete::RECORDING.into(), cx)
                     {
                         local(Action::Cancel, cx);
                     }

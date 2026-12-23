@@ -1345,6 +1345,10 @@ async fn serve(
             Command::Notifications(command) => notifications.send(command),
             Command::Updates(command) => updates.send(command),
             Command::Presence(command) => {
+                use sovra_core::residency::{PresenceCommand, WindowState};
+                if command == PresenceCommand::Window(WindowState::Closed) {
+                    projects.window_closed();
+                }
                 if let Some(presence) = &presence {
                     presence.send(command);
                 }

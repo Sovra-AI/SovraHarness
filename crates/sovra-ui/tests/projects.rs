@@ -1505,9 +1505,17 @@ fn recording_needs_start_stays_visible_outside_projects_and_confirms_discard(
     assert_eq!(page.asked(), [ProjectCommand::Recording(R::Cancel)]);
     page.tell(cx, status(RecordingPhase::Cancelled));
     assert!(!page.shows(cx, "record-stop"));
+    // A first press on Discard must not apply to the next take.
     page.tell(cx, status(RecordingPhase::Running(60)));
+    page.click(cx, "record-discard");
+    assert!(page.asked().is_empty());
     page.click(cx, "record-stop");
     assert_eq!(page.asked(), [ProjectCommand::Recording(R::Stop)]);
     page.tell(cx, status(RecordingPhase::Saved("Test.wav".into())));
     assert!(!page.shows(cx, "record-stop"));
+    page.tell(cx, status(RecordingPhase::Starting));
+    page.click(cx, "record-discard");
+    assert!(page.asked().is_empty());
+    page.click(cx, "record-discard");
+    assert_eq!(page.asked(), [ProjectCommand::Recording(R::Cancel)]);
 }

@@ -597,7 +597,10 @@ its current text into the meeting. Later changes to the source do not revoke
 that copy. Group sharing still requires review and a separate send.
 
 The desktop Record panel requires a local start action. Paired remote input
-cannot start recording. Development mode grants trusted local automation
+cannot start recording. Closing the window stops capture and saves the
+recording, even if other tasks continue in the background. Discard
+confirmation applies to the current recording only.
+Development mode grants trusted local automation
 access to desktop controls. The app uses the existing audio device adapter
 or runs the installed FFmpeg executable with fixed capture arguments. Use
 a trusted installation and executable search path. Screen and output capture

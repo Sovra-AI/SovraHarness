@@ -126,7 +126,10 @@ In a desktop project, press **Record** or send `/record`. Choose one source
 and get permission from everyone taking part. Close private windows and
 silence alerts. Press **Start recording** on the computer and wait for the
 timer. The bar at the top stays visible as you change pages. **Stop and save**
-keeps the file. **Discard** asks again before throwing it away.
+keeps the file. **Discard** asks for a second click for each recording.
+Closing the window also stops the recorder and saves the captured media,
+even when Sovra keeps other work running in the background. If no media
+has arrived yet, there is nothing to save.
 
 - **Microphone** records nearby sounds to a WAV file through your default microphone.
 - **Computer audio** saves playback, including alerts, as WAV. On Windows it uses

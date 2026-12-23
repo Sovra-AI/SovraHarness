@@ -34,6 +34,11 @@ struct Active {
 }
 
 impl ProjectsRuntime {
+    /// The app can keep working after its window and recording controls disappear.
+    pub(crate) fn window_closed(&mut self) {
+        self.recorder.finish(AudioControl::Finish);
+    }
+
     pub(crate) fn configure_recording(&mut self, audio: Option<Device>, selector: Option<String>) {
         self.recorder.audio = audio;
         self.recorder.selector = selector;

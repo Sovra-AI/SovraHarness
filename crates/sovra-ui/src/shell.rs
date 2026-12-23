@@ -43,6 +43,8 @@ pub(crate) struct PendingDelete(Option<String>);
 impl gpui_kit::Global for PendingDelete {}
 
 impl PendingDelete {
+    pub(crate) const RECORDING: &str = "discard-recording";
+
     pub(crate) fn thread(session_id: &str) -> String {
         format!("thread:{session_id}")
     }
@@ -1150,6 +1152,14 @@ impl Shell {
                             shell.state.code.clock = crate::notifications_view::now();
                         }
                         if let sovra_core::Event::Projects(event) = &event {
+                            // A confirmation belongs to one take. Timer ticks keep it
+                            // armed, but stopping or starting a take must clear it.
+                            if let sovra_core::projects::ProjectEvent::Recording(status) = event
+                                && !matches!(status.phase, sovra_core::projects::RecordingPhase::Running(_))
+                                && PendingDelete::is(cx, PendingDelete::RECORDING)
+                            {
+                                shell.forget_pending_delete(cx);
+                            }
                             shell.projects_view.update(cx, |view, cx| view.meeting_event(event, cx));
                         }
                         if let Some(command) = shell.state.apply_event(&event) {
