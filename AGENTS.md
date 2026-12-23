@@ -133,16 +133,33 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Prepare a source version | `cargo xtask release` (version, lockfile, README, changelog; then commit and push) |
 | Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
-**Desktop PR handoff.** The owner runs tests on another machine before opening
-a desktop PR. When asked to merge such a PR, use the owner's pre-PR testing.
-Skip repeat CI, development launches and phone tests on the merge machine.
-Verify the intended head, base, mergeability, approvals and required checks.
-Merge the reviewed head only, verify it reached main and report the pre-PR
-testing separately from any local checks. No extra test receipt is required.
-If code needs fixing or conflicts require edits, flag that the resulting code
-needs testing on the development machine. Keep the version and site duties
-below. A generated version-only follow-up needs the release and docs checks,
-without rerunning the full test suite. Never bypass repository protections.
+## Desktop PR handoff
+
+**For an owner-tested PR, start here.** The owner runs CI and live MCP on the
+development machine before opening the PR. Aim to finish review, merge and
+sync within 30 minutes. Report a concrete blocker at the deadline if a check
+cannot pass. Never turn a timeout into approval.
+
+1. Fetch main and the PR head. Verify the repository, author, tested revision,
+   diff, reviews, approvals, protections, required checks and mergeability.
+   The owner's confirmation is sufficient. Do not require another receipt.
+2. From a trusted checkout run
+   `python3 scripts/pr_merge_check.py <main-sha> <pr-head-sha>` with the two
+   full commit IDs. This computes the proposed Git tree without building the app.
+   Exit 0 means identical content. Skip repeat CI, app launches, phone tests
+   and `cargo xtask ship`. Exit 3 means already included, so verify GitHub state.
+3. Exit 2 means changed content or conflicts. Inspect the integration delta.
+   Check docs or version-only changes with their own checks. For changed code,
+   verify the combined candidate once with CI and exercise affected behaviour
+   through MCP before landing. A changed PR head needs fresh review and testing.
+   Other errors block the fast path. Never assume an untested PR has passed.
+4. Recheck both revisions immediately before landing and repeat the comparison
+   if either moved. Merge only the reviewed head when authorized. Follow the
+   version and site rules below. For a generated version-only follow-up run
+   check-release and check-docs without repeating the entire suite.
+5. Fetch main, verify the result and source version and sync clean local main
+   by fast-forward. Report the merged commit and distinguish owner-run testing
+   from local checks. Leave unrelated sessions and edits untouched.
 
 **Definition of done for new work before PR creation:** run tests locally through the harness built-in MCP server.
 There are two steps, and both must pass.

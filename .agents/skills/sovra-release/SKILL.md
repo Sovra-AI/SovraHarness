@@ -7,7 +7,8 @@ description: Run local checks, record the correct source version in the README a
 
 Use this skill when the user asks to land a tested Sovra change on `main`. Sovra is distributed from source for now. Do not publish binary installers, update feeds, or GitHub releases.
 
-For owner-tested desktop PRs follow the handoff in AGENTS.md. Skip repeat CI,
+For owner-tested desktop PRs first compare trees per Desktop PR handoff in
+AGENTS.md. For an identical result skip repeat CI,
 development launches and mobile tests on the merge machine. Apply the version
 step only if still needed and run the release and docs checks for a generated
 version-only follow-up. Code edits require testing on the development machine.

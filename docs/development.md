@@ -316,7 +316,7 @@ names now start with the file's module (`styling::…`, `two_computers::…`), s
 ### Lean gate and `--full`
 
 Run `cargo xtask ci` on the development machine before opening a PR.
-For owner-tested desktop PRs, follow the merge instructions in [Releasing](releasing.md).
+For an owner-tested PR use the [desktop PR handoff](../AGENTS.md#desktop-pr-handoff) first.
 The development gate runs every check:
 formatting, Clippy on every target (examples and benchmarks included), layering,
 test layout, styles, docs, plugin, release, deny, shear and the tests. It builds

@@ -50,7 +50,7 @@ Read before writing code:
 
 ## Best practices
 
-- **Definition of done:** all tests run locally through the harness built-in MCP
+- **Before opening a PR**, run CI and verify the app through the harness built-in MCP
   server (Development mode, `sovra --development-mcp`,
   [Development MCP](docs/development-mcp.md)).
 - **Decide in core, IO in adapters, render in UI.** New capabilities flow
@@ -73,7 +73,7 @@ Read before writing code:
 
 Several people work on this repository. Day-to-day work goes through pull
 requests so local tests, the changelog, and review happen before `main` moves.
-All tests run locally through the harness built-in MCP server.
+Run the checks on the development machine before opening the PR.
 
 1. Branch from the latest upstream `main`. Keep the branch short-lived and focused.
    Name it `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, or `chore/<topic>`.
@@ -108,9 +108,9 @@ A new specialist, tool, or user-facing capability must be registered on the
 **Skills** page (`crates/sovra-core/src/skills/builtin.rs`) with a
 plain-English title, description, and example prompt.
 
-## Tests
+## Tests before opening a PR
 
-All tests run locally through the harness built-in MCP server. Launch the app
+Run CI and use the built-in MCP server for live checks. Launch the app
 with `cargo xtask dev` so Development mode is on, then connect
 `sovra --development-mcp` as described in
 [Development MCP](docs/development-mcp.md).
@@ -123,8 +123,9 @@ ignored too: the move to 4.x is a migration with its own licence review.
 
 ## Merging
 
-- Run all tests locally through the harness built-in MCP server before landing
-  changes.
+- Follow the [desktop handoff](AGENTS.md#desktop-pr-handoff). Use the tested
+  head when Git produces identical content. Recheck changed integration code
+  before merging. A version-only follow-up needs release and documentation checks.
 - When the user asks for a direct landing, push the tested source to `main` as a
   fast-forward. Never force push or delete `main`.
 - Include the matching version commit in the same push. See
@@ -133,7 +134,7 @@ ignored too: the move to 4.x is a migration with its own licence review.
 ## Source versions
 
 Sovra is currently distributed from source; binary installers and GitHub
-Actions are paused. Run all checks locally through Development MCP. When asked
+Actions are paused. Apply the desktop handoff above. When asked
 to land work on `main`, use `cargo xtask release` to bump the correct semantic
 version in `Cargo.toml`, `Cargo.lock`, the README and changelog in a separate
 commit, then push the tested source and version commits as a fast-forward.
