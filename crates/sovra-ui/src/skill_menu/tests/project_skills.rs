@@ -156,7 +156,13 @@ fn recording_help_opens_the_consent_step_only(cx: &mut TestAppContext) {
             Some("Review recording options")
         );
         window.click("help-open-action", cx);
+    })
+    .unwrap();
+    // Opening a panel from chat rechecks its project after the submit handler returns.
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
+        assert_eq!(shell.read(cx).state.active_tab, NavTab::Projects);
         assert!(window.find("record-consent").visible());
         assert!(window.find("record-start").visible());
     })
