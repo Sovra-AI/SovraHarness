@@ -98,7 +98,7 @@ fn session_shortcuts_keep_existing_commands_and_their_arguments() {
             assert_eq!(found.skill.name, canonical);
             assert_eq!(found.skill.kind, SkillKind::Action(action));
             assert_eq!(found.arguments, "Check the garden");
-            assert_eq!(catalog.help_for(&format!("/{name}")), Some(found.skill));
+            assert_eq!(catalog.help_for(&format!("/{name}")), Some(&found.skill));
             assert!(catalog.help_for(&request).is_none());
             assert_eq!(
                 found.skill.placeholder().is_some(),
@@ -1013,7 +1013,9 @@ fn connector_setup_uses_the_pinned_repository_even_when_ids_collide() {
     for id in [ConnectorId::Supabase, ConnectorId::RaspberryPi] {
         let official = id.official_plugin().unwrap();
         let mut library = PluginLibrary::default();
-        let status = |library| ConnectorSetup::from_plugin_state(id, "test", library, false, None);
+        let status = |library: &PluginLibrary| {
+            ConnectorSetup::from_plugin_state(id, "test", library, false, None)
+        };
         assert_eq!(status(&library).phase, ConnectorPhase::NotConnected);
         let mut entry =
             PluginCatalog::parse(include_bytes!("../../../../examples/plugins/catalog.json"))
