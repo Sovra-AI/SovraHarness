@@ -261,6 +261,13 @@ fn install_chrome_plugin_shortcut_reaches_ready_without_a_chat_turn(cx: &mut Tes
         window.click(("connector-setup-fallback", 0usize), cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Plugins);
+        // This search must still show Chrome when no catalog entry matches.
+        // Check before the live step so machines without Chrome cover it too.
+        assert!(window.try_find("plugin-no-match").is_none());
+        assert_eq!(
+            window.find("plugin-chrome-status").label(),
+            Some("Installing")
+        );
     })
     .unwrap();
     let sent = commands(&commands_rx);

@@ -1324,7 +1324,8 @@ struct GroupCounts {
 
 impl GroupCounts {
     fn of(shell: &Shell, query: &str) -> Self {
-        let official = usize::from(voice_matches(query))
+        let official = usize::from(chrome_matches(query))
+            + usize::from(voice_matches(query))
             + OFFICIAL_PLUGINS
                 .iter()
                 .filter(|plugin| official_matches(plugin, query))

@@ -2084,7 +2084,8 @@ fn plugins_page_reads_as_the_same_catalogue_as_skills(cx: &mut TestAppContext) {
                     );
                 }
                 // Two tabs: Made by Sovra (open first) and Your plugins.
-                let official = sovra_core::plugins::OFFICIAL_PLUGINS.len() + 1;
+                // Chrome and Voice each have a built-in card outside the catalog.
+                let official = sovra_core::plugins::OFFICIAL_PLUGINS.len() + 2;
                 let samples = sovra_core::plugins::WorkspaceExample::ALL.len();
                 assert_filter_count(window, "plugin-tab-official", official + samples);
                 assert_filter_count(window, "plugin-tab-yours", 2 + 1);
