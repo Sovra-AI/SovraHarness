@@ -41,7 +41,7 @@ const NOT_READY: &str = "Sovra is not ready yet. Try again shortly.";
 const LOADING: &str = "Looking for your workflows…";
 // Temporary (plan wave 2): the second sentence goes once a description builds one.
 const EMPTY: &str =
-    "You have no workflows yet. Start an empty one below and build it step by step.";
+    "You have no workflows yet. Press Start an empty workflow to build one step by step.";
 
 /// What the Workflows page keeps between frames.
 pub(crate) struct WorkflowsPage {

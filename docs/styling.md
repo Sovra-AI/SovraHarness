@@ -341,7 +341,8 @@ the pane draws again from the event that answers.
   line in the header. Both are announced and stay until the next change.
 - **Never colour alone.** **On** and **Off** are words. A line that is new or
   changed in a suggestion has the word in front of it. A finding has an icon
-  and "To fix", "To fill in" or "Worth knowing" (`parts::Sign`).
+  and "To fix", "To fill in" or "Worth knowing"; what a change lets the
+  workflow do has one and "Lets it do more" (`parts::Sign`).
 - **Sheets open inside the pane.** A sheet about a place in the picture (a
   step, the **When**, a new step) sits above the picture and leaves it in
   view. The card, the versions and the questions take the picture's place.

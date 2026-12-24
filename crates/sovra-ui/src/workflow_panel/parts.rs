@@ -143,7 +143,7 @@ impl Sign {
             Self::ToFix => "To fix",
             Self::ToFillIn => "To fill in",
             Self::WorthKnowing => "Worth knowing",
-            Self::CanDo => "It can",
+            Self::CanDo => "Lets it do more",
         }
     }
 

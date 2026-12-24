@@ -771,8 +771,8 @@ have no screen of their own for it yet; this is what the desktop reports.
 | The picture | `ListBox` | `Workflow picture`. A phone reads the workflow from the list of steps below, not from the picture |
 | The step that is picked | `Group`, `Status`, `Note` | `The step you picked`; the status is `Picked: <number>. <sentence>`, and each thing it still needs is a note |
 | The workflow as steps | `Button`, `List`, `ListItem` | `Read it as steps. Showing. Press to hide` or `… Hidden. Press to show`; the list is `This workflow, step by step`, and each line is `<number>. <sentence>` with `To fill in: …`, `To fix: …` and `Worth knowing: …` notes under it |
-| Changes not in use | `Group`, `Heading`, `Note`, `Button` | `Changes not in use yet`; each thing the version can now do is `It can: <sentence>`; `Use this version` |
-| A suggestion | `Group`, `Heading`, `Note`, `ListItem`, `Button` | `A change Sovra's helper suggests`; `It can: <sentence>` for what it widens; the groups `Now` and `With this change` list the steps, a changed line starting `New: `, `Changed: ` or `Taken out: `; `Accept` and `Decline` |
+| Changes not in use | `Group`, `Heading`, `Note`, `Button` | `Changes not in use yet`; each thing the version can now do is `Lets it do more: <sentence>`; `Use this version` |
+| A suggestion | `Group`, `Heading`, `Note`, `ListItem`, `Button` | `A change Sovra's helper suggests`; `Lets it do more: <sentence>` for what it widens; the groups `Now` and `With this change` list the steps, a changed line starting `New: `, `Changed: ` or `Taken out: `; `Accept` and `Decline` |
 | A sheet | `Group`, `Heading`, `Button` | Named for what it is: `What this can do`, `Versions`, `Step <number>`, `When`, `Add a step`, `Delete this workflow?`, `This version can do more than the one in use`. Each has `Close` |
 
 ## Runnable reference phone client

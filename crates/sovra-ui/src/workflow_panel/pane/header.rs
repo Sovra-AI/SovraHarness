@@ -106,7 +106,9 @@ impl WorkflowPane {
                     .justify_start()
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
+                            .text_left()
                             .truncate()
                             .sovra_text(TextRole::SectionTitle, cx)
                             .child(title),

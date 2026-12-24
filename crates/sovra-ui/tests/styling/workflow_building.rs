@@ -1435,7 +1435,7 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
         for (at, words) in widened.iter().enumerate() {
             assert_eq!(
                 label(window, ("workflow-changes-widens", at)),
-                format!("It can: {words}")
+                format!("Lets it do more: {words}")
             );
         }
         press(window, "workflow-use-version", cx);
@@ -1450,7 +1450,7 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
         for (at, words) in widened.iter().enumerate() {
             assert_eq!(
                 label(window, ("workflow-use-widens", at)),
-                format!("It can: {words}")
+                format!("Lets it do more: {words}")
             );
         }
         assert_eq!(label(window, "workflow-use-yes"), "Use this version");
@@ -2158,7 +2158,7 @@ fn a_suggestion_is_shown_with_what_it_widens_and_accepted_declined_or_dropped(
         for (at, more) in first.widens.iter().enumerate() {
             assert_eq!(
                 label(window, ("workflow-proposal-widens", at)),
-                format!("It can: {}", more.words)
+                format!("Lets it do more: {}", more.words)
             );
         }
         // Before and after, with the changed line marked by a word.
@@ -2351,7 +2351,7 @@ fn versions_are_listed_newest_first_and_one_is_restored_after_asking(cx: &mut Te
                     window,
                     ElementId::Name(format!("workflow-version-widened-1-{at}").into())
                 ),
-                format!("It can: {words}")
+                format!("Lets it do more: {words}")
             );
         }
         assert_ne!(view.versions[1].widened, Vec::<String>::new());
