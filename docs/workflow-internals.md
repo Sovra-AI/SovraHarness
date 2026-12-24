@@ -311,3 +311,126 @@ The picture holds exactly the steps `Definition::outline` lists. An **If**
 nested deeper than the outline reads is drawn closed, and `not_shown` counts
 the steps inside it. The walk over the steps never calls itself, so a deep
 workflow cannot run the stack out.
+
+## The first actions, and the port that runs them
+
+Two more files, both pure. Neither does anything: nothing in Sovra carries an
+action out yet, and no screen lists them.
+
+| File | Holds |
+| --- | --- |
+| `actions.rs` | `ActionRunner`, the port a driver asks through to have one action carried out, with `ActionCall` and `ActionOutcome` |
+| `builtin.rs` | `BuiltinAction` and `builtin_actions()`: the first actions a **Do** step can use, declared as data |
+
+### One call, three answers
+
+- **A call is what the journal planned.** `ActionCall::for_step` reads a
+  `StepPlanned`: the action, the kind of connection, the inputs already looked
+  up, the repeat-safe key, the deadline, the class of this call and whether it
+  leaves this computer. It adds the run and the workflow, for a runner's own
+  record. A driver fills in nothing by hand.
+- **An undo is a call too.** `ActionCall::for_undo` reads an `UndoStarted`. That
+  entry holds less, so the connection comes from the try that is being put
+  back and the class from the catalogue's entry for the undo action. An undo
+  action the catalogue does not know is final and leaves this computer, like
+  any unknown action. The driver gives the deadline.
+- **A runner answers in one of three ways**, the three the journal keeps apart.
+
+| Answer | When | What the journal does with it |
+| --- | --- | --- |
+| It happened | The call was carried out, and its result is small enough to keep and of the shape the action declares | `StepFinished`. The step is never run again |
+| It did not happen | The runner **knows** nothing was sent and nothing was changed: the call was refused before it started, or the place it went to said clearly that nothing was done | `StepFailed`. The next try is a new action under a new key |
+| Cannot tell | Anything after the first thing was sent or changed that did not end in a clear answer: the deadline came, the connection was lost, the answer could not be read or was not what the action declares | `OutcomeUnknown`. A step that is not safe to repeat is never run again by itself |
+
+- **A runner never guesses "it did not happen".** When it is not sure, the
+  answer is "cannot tell". That costs a question to a person. A wrong "did not
+  happen" costs a message sent twice.
+- **A result is checked before it counts.** `ActionOutcome::happened` checks
+  the size and the declared shape. A result that fails is "cannot tell", never
+  "did not happen": the action was called.
+- **A runner can be asked afterwards.** `already_happened` asks the place a
+  call went to whether it has seen the call's key. A driver uses it to settle a
+  try nobody could vouch for before it asks a person. Most places cannot be
+  asked, so the method says "cannot tell" unless a runner does better. "It is
+  not there now" is not "it did not happen".
+- **For an undo there are two words.** `undo_event` writes `UndoFinished` only
+  for "it happened". Anything else is `UndoFailed`, and the step needs fixing by
+  hand.
+- **The runner and the catalogue must agree.** `runner_gaps` lists every action
+  a workflow may name that has no runner, and every action a runner offers that
+  the catalogue does not describe. Sovra is to check this when it starts.
+- **Reasons are sentences a person reads** beside the step. No error codes and
+  no names from the code.
+
+### The built-in actions
+
+Every one stays on this computer and needs no connection. Nothing is sent,
+no program is run and nothing is deleted for good. Actions that send, or that
+read from outside, wait for the gate.
+
+| Action | Takes | Gives back | Class | Way back |
+| --- | --- | --- | --- | --- |
+| `notify.show` | `title`, `text` | Nothing | Repeat-safe: the same key replaces the same notification | None |
+| `chat.say` | `text` | Nothing | Repeat-safe: the same key is the same line | None |
+| `note.save` | `title`, `text` | `note` | Can be undone | `note.remove` |
+| `note.remove` | `note` | Nothing | Repeat-safe | None |
+| `files.list` | `folder`, and `ending` if wanted | `files` (each with `name`, `size`, `changed_time`), `count`, `shortened` | Reads | None |
+| `files.read_text` | `file`, `folder` | `text`, `shortened` | Reads | None |
+| `files.copy` | `file`, `from`, `into`, `name` | `file`, `fingerprint` | Can be undone | `files.remove_copy` |
+| `files.remove_copy` | `file`, `folder`, `fingerprint` | Nothing | Repeat-safe | None |
+| `files.move` | `file`, `from`, `into`, and `replace` if wanted | `file`, `fingerprint` | Can be undone. **Final** when `replace` is yes | `files.move_back`, and none when `replace` is yes |
+| `files.move_back` | `file`, `out_of`, `back_into`, `fingerprint` | Nothing | Repeat-safe | None |
+| `files.make_folder` | `name`, `folder` | `made` | Repeat-safe | None |
+
+- **Three actions exist only to put another back**: `note.remove`,
+  `files.remove_copy` and `files.move_back`. `BuiltinAction::pick` gives them no
+  title, and `pickable_actions()` lists the other eight in the order a picker
+  shows them, each with a title and one line of description.
+- **Each undo is filled from its step.** `files.remove_copy` gets its file and
+  folder from what `files.copy` was given, and `fingerprint` from what the copy
+  gave back. The fingerprint is text by which the runner knows the exact file
+  again, and it changes when the file's contents do. An undo removes or moves
+  the file only while the fingerprint still matches, so a file someone has
+  changed since is left alone. A removed copy goes to the computer's bin where
+  there is one. A removed note is a soft delete.
+- **A move that replaces is final.** The file it lands on is gone, so that call
+  has no way back and the checker asks for a yes-or-no question directly before
+  it. An ordinary move never lands on a file that is already there.
+- **A list and a text are bounded.** `files.list` gives back at most
+  `MAX_FILES_LISTED` files and `files.read_text` at most `MAX_TEXT_READ_BYTES`
+  of text. Both say `shortened` when there was more.
+
+### How a runner must find a file
+
+No action takes a path. Every input that names a file or a folder carries the
+`FileName` rule, so the checker and the journal already refuse a path part, a
+drive, a name the computer keeps for itself and characters that do not show.
+A runner holds three more rules, so that no name can talk it out of a folder:
+
+1. **A folder is one the person chose, found by its name.** The folder input
+   holds the name of a folder the person added to Sovra. The runner looks the
+   name up in the person's own list and takes the place on disk from that
+   list, never from the input. No folder of that name, or more than one, is
+   "it did not happen".
+2. **A file is one name directly inside that folder.** The runner checks the
+   name again, opens it from the folder itself, and follows no link. A name
+   that is a link, or that turns out to sit anywhere but directly inside the
+   chosen folder, is refused. The runner checks what it opened, not what it
+   looked at a moment before.
+3. **Nothing is written over.** A copy, a move and a new folder are made so
+   that they fail when the name is taken, in one step and not by looking
+   first. Only a move told to replace may replace.
+
+### Not done here
+
+- No runner: the runtime does not carry these actions out yet.
+- A sentence cannot yet say what an input that may be left out holds. A move
+  that replaces reads the same as one that does not, and `files.list` does not
+  read out its `ending`. The step is still marked as one that cannot be put
+  back and still needs a yes.
+- The checker does not know which actions exist only as undos, so a workflow
+  written by hand may name one as a step. A runner of one of the three must
+  refuse anything that is not what its own step made: a note this run did not
+  save, or a file whose fingerprint does not match.
+- A folder made by `files.make_folder` is not a folder the person chose, so no
+  later step can name it.
