@@ -40,6 +40,17 @@ impl WorkflowPane {
             .children(view.map(|view| self.state_row(view, cx)))
             .children(view.map(|view| self.actions(view, cx)))
             .children(view.and_then(|view| Self::blockers(view, cx)))
+            // Sovra's helper built parts of it, and nobody was asked about
+            // those one by one. It is said here, beside the switch, until the
+            // person has turned the workflow on for the first time.
+            .children(view.filter(|view| view.helper_built).map(|_| {
+                parts::signed(
+                    "workflow-helper-built",
+                    Sign::WorthKnowing,
+                    super::sheets::HELPER_BUILT,
+                    cx,
+                )
+            }))
             // What was refused that is not about a step in the picture: turning
             // on, a version, deleting. It stays until the next thing that is done.
             .children(

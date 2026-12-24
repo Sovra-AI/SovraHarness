@@ -350,18 +350,35 @@ pub enum Decision {
     Refuse(DeskRefusal),
 }
 
+/// Whether a workflow has ever been put into use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Used {
+    /// It was never turned on. It cannot run, and nothing is in use to
+    /// protect: the person reads everything it can do when they first turn
+    /// it on.
+    Never,
+    /// It is on, or was on and still has the version that was in use.
+    HasBeen,
+}
+
 /// Decides what happens to `edits` proposed by `by` for `working`.
 ///
 /// - The person's change is made when the checked edits accept it, even when
 ///   it lets the workflow do more: they did it themselves.
-/// - The helper's change is made when it is accepted and lets the workflow do
-///   nothing new. One that widens anything waits for the person, unless
-///   [`MAX_PROPOSALS`] already wait (`waiting`), when it is refused.
+/// - The helper's change to a workflow that was never turned on is made when
+///   it is accepted, whether or not it lets the workflow do more. Every step
+///   of a new workflow is something it could not do before, so a helper that
+///   had to wait each time could build nothing.
+/// - The helper's change to a workflow that has been turned on is made when
+///   it is accepted and lets the workflow do nothing new. One that widens
+///   anything waits for the person, unless [`MAX_PROPOSALS`] already wait
+///   (`waiting`), when it is refused.
 /// - What the checked edits refuse is refused for both, in the same words.
 pub fn decide(
     working: &Definition,
     edits: &[Edit],
     by: Proposer,
+    used: Used,
     waiting: usize,
     catalogue: &ActionCatalogue,
 ) -> Decision {
@@ -394,7 +411,9 @@ pub fn decide(
     };
     match by {
         Proposer::Person => Decision::Apply(applied),
-        Proposer::Helper if applied.widens.is_empty() => Decision::Apply(applied),
+        Proposer::Helper if used == Used::Never || applied.widens.is_empty() => {
+            Decision::Apply(applied)
+        }
         Proposer::Helper if waiting >= MAX_PROPOSALS => Decision::Refuse(
             DeskRefusal::plain(
                 Asked::Edit,
@@ -558,6 +577,22 @@ pub struct DeskRecord {
 }
 
 impl DeskRecord {
+    /// Whether this workflow has ever been put into use.
+    pub const fn used(&self) -> Used {
+        if self.in_use.is_some() {
+            Used::HasBeen
+        } else {
+            Used::Never
+        }
+    }
+
+    /// Whether Sovra's helper changed this workflow before it was ever turned
+    /// on: since its last kept version, or in a version kept before that.
+    pub fn helper_built(&self) -> bool {
+        self.in_use.is_none()
+            && (self.since_version.helper || self.notes.iter().any(|note| note.by.helper))
+    }
+
     /// Notes that `by` changed the working copy. Returns whether that is news,
     /// which is when the record has to be saved again.
     pub fn note_change(&mut self, by: Proposer) -> bool {
@@ -763,6 +798,11 @@ pub struct WorkflowView {
     pub older_versions: usize,
     /// Why it cannot be turned on as it is. Empty when it can be.
     pub turn_on_blockers: Vec<String>,
+    /// It has never been turned on, and Sovra's helper made or changed some
+    /// of it. Nobody was asked about those changes one by one, so a screen
+    /// says so before the first turn-on: "Sovra's helper built parts of this.
+    /// Read what it can do before you turn it on."
+    pub helper_built: bool,
 }
 
 /// What [`view`] is built from.
@@ -848,6 +888,7 @@ pub fn view(parts: &ViewParts<'_>, catalogue: &ActionCatalogue, zone: &LocalZone
         versions,
         older_versions: parts.versions.len().saturating_sub(VERSIONS_SHOWN),
         turn_on_blockers,
+        helper_built: record.helper_built(),
     }
 }
 
@@ -1155,6 +1196,156 @@ impl DeskState {
         }
         self.notice = None;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Asking the desk from inside Sovra
+// ---------------------------------------------------------------------------
+
+/// What Sovra's helper is told when it asks the desk for something: the same
+/// things the events carry, handed straight back to whoever asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelperAnswer {
+    Listed {
+        workflows: Vec<WorkflowRow>,
+    },
+    Opened {
+        view: Box<WorkflowView>,
+    },
+    Created {
+        view: Box<WorkflowView>,
+    },
+    /// The change was made.
+    Changed {
+        view: Box<WorkflowView>,
+        widened: Vec<Widening>,
+    },
+    /// The change would let the workflow do more, so it was not made. It
+    /// waits for the person to say yes or no.
+    WaitingForPerson {
+        view: Box<WorkflowView>,
+        proposal: ProposalId,
+    },
+    /// Nothing was changed, with the reasons and the fix.
+    Refused(DeskRefusal),
+    /// Something could not be read or saved, in plain words.
+    Failed {
+        message: String,
+    },
+}
+
+impl HelperAnswer {
+    /// The answer an event is, for the one who asked.
+    pub fn from_event(event: DeskEvent) -> Self {
+        match event {
+            DeskEvent::Listed { workflows } => Self::Listed { workflows },
+            DeskEvent::Opened { view } => Self::Opened { view },
+            DeskEvent::Created { view, .. } => Self::Created { view },
+            DeskEvent::Changed { view, widened, .. } => Self::Changed { view, widened },
+            DeskEvent::ProposalWaiting { view, proposal } => {
+                Self::WaitingForPerson { view, proposal }
+            }
+            DeskEvent::Refused { refusal, .. } => Self::Refused(refusal),
+            DeskEvent::Failed { message, .. } => Self::Failed { message },
+            // None of these follows from anything a helper may ask.
+            DeskEvent::ProposalSettled { .. }
+            | DeskEvent::TurnedOn { .. }
+            | DeskEvent::TurnedOff { .. }
+            | DeskEvent::Deleted { .. } => Self::Failed {
+                message: "Sovra's helper cannot ask for that.".to_owned(),
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The version in use
+// ---------------------------------------------------------------------------
+
+/// The version of a workflow that runs start with, read back and checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InUseVersion {
+    pub in_use: InUse,
+    pub definition: Definition,
+}
+
+/// Where a workflow stands for whoever wants to run it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowStanding {
+    pub id: WorkflowId,
+    /// The working copy's title, for a sentence about this workflow.
+    pub title: String,
+    pub on: bool,
+    /// The version last turned on. `None` when it never was.
+    pub in_use: Option<InUseVersion>,
+}
+
+/// A workflow that is on, as whatever starts runs needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnWorkflow {
+    pub id: WorkflowId,
+    /// The title of the version in use.
+    pub title: String,
+    /// The version in use.
+    pub hash: DefinitionHash,
+    /// What starts a run of the version in use.
+    pub when: crate::workflows::When,
+}
+
+/// The version of `id` that is in use: the kept version the record names,
+/// read back and compared with the hash that was turned on. `Ok(None)` when
+/// the workflow was never turned on.
+///
+/// A kept version that is missing, cannot be read or is not the one that was
+/// turned on is an error in plain words. It is never answered with the
+/// working copy: what runs is what the person turned on, or nothing.
+pub fn version_in_use(
+    id: &WorkflowId,
+    record: &DeskRecord,
+    versions: &[ArtifactVersion],
+) -> Result<Option<InUseVersion>, String> {
+    let Some(in_use) = &record.in_use else {
+        return Ok(None);
+    };
+    let not_found = || {
+        "The version of this workflow that was turned on can no longer be found, so Sovra will \
+         not run it. Turn it on again."
+            .to_owned()
+    };
+    let kept = usize::try_from(in_use.version)
+        .ok()
+        .and_then(|index| versions.get(index))
+        .ok_or_else(not_found)?;
+    let definition = Definition::from_json(&kept.content).map_err(|_| {
+        "The version of this workflow that was turned on cannot be read, so Sovra will not run \
+         it. Turn it on again."
+            .to_owned()
+    })?;
+    if definition.id != *id || definition.hash() != in_use.hash {
+        return Err(
+            "The version of this workflow that is kept is not the one that was turned on, so \
+             Sovra will not run it. Turn it on again."
+                .to_owned(),
+        );
+    }
+    Ok(Some(InUseVersion {
+        in_use: in_use.clone(),
+        definition,
+    }))
+}
+
+/// The kept version of `id` with this hash, the newest first. A run keeps to
+/// the version it started with, which may be older than the one in use now.
+pub fn version_with_hash(
+    id: &WorkflowId,
+    versions: &[ArtifactVersion],
+    hash: DefinitionHash,
+) -> Option<Definition> {
+    versions.iter().rev().find_map(|kept| {
+        Definition::from_json(&kept.content)
+            .ok()
+            .filter(|definition| definition.id == *id && definition.hash() == hash)
+    })
 }
 
 #[cfg(test)]

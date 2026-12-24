@@ -4,17 +4,23 @@ A workflow is a task Sovra does the same way every time. You say what you want
 in ordinary words, for example "When an invoice arrives, read it, ask me if it
 is over 500, then file it".
 
-**You can build a workflow by hand in this version. It cannot run yet.** You
-can start an empty workflow, add steps to it, move them, name it, keep
-versions of it and turn it on. Three things are not here yet:
+**You can build a workflow in this version, by hand or with Sovra's helper. It
+cannot run yet.** You can start an empty workflow, add steps to it, move
+them, name it, keep versions of it and turn it on. Two things are not here
+yet:
 
-- Sovra's helper cannot build a workflow from a description.
 - Nothing runs a workflow, even one that is on.
-- What a step says cannot be changed after it is added. A step can be added,
-  moved and removed.
+- What a step says cannot be changed by hand after it is added. By hand, a
+  step can be added, moved and removed.
 
 To have Sovra do one thing at a set time today, use
 [Schedules](schedules.md). What is planned is on the [roadmap](roadmap.md).
+
+Sovra's helper can build a draft from a description: say what you want done
+in an ordinary chat, and it shows a short plan, waits for your answer, then
+builds the steps. The draft is off. You find it on the Workflows page, and
+under **Workflows** on the **Artifacts** page. Open it from the Workflows page
+to see it, change it and turn it on.
 
 ## Open Workflows
 
@@ -74,8 +80,7 @@ the workflow in a pane beside it.
 - In a smaller window the pane covers the chat, and **Back to chat** puts it
   away.
 
-You can type in the workflow's chat like in any other. Sovra's helper cannot
-change the workflow from there yet.
+You can type in the workflow's chat like in any other.
 
 There is no Save button. Every change is saved as you make it, and the pane
 says "Saved." after each one. Closing the pane loses nothing: open the
@@ -108,6 +113,11 @@ The switch says **On** or **Off**. Press it to turn the workflow on or off.
 When something stops the workflow being turned on, the switch cannot be
 pressed, and each reason is listed under it as a sentence, under **Before it
 can be turned on**.
+
+When Sovra's helper built any part of a workflow that has never been on, the
+pane says so under the switch: "Sovra's helper built parts of this. Read what
+it can do before you turn it on." Pressing the switch then shows everything
+the workflow can do and asks once: **Turn it on** or **Not now**.
 
 Turning a workflow on keeps it as a version. That version is the one in use.
 Nothing runs a workflow yet, so turning one on does not start anything.
@@ -177,8 +187,9 @@ written in full. Below that:
 
 ### A change Sovra's helper suggests
 
-A change that would let the workflow do more is never made without you. It
-waits in a band at the top of the pane, which shows:
+Once a workflow has been turned on, a change by Sovra's helper that would let
+it do more is never made without you. It waits in a band at the top of the
+pane, which shows:
 
 - what the change would let the workflow do;
 - the steps as they are now and as they would be, with **New**, **Changed**
@@ -190,8 +201,10 @@ workflow cannot be turned on while a change waits. If you change the
 workflow so that a waiting change no longer fits, the change is taken away
 and the pane says why.
 
-Sovra's helper cannot suggest a change in this version, so this band does
-not appear yet.
+While a workflow has never been on, the helper's changes are made at once,
+because nothing is in use yet. The pane then says "Sovra's helper built parts
+of this. Read what it can do before you turn it on." Turning such a workflow
+on shows what it can do first and asks: **Turn it on** or **Not now**.
 
 ### Versions
 
@@ -228,9 +241,10 @@ Typing `/workflows file my invoices` in any chat does the same in one step.
 **Change it in chat** puts your words back in the message box so you can edit
 them. Sending them again replaces what the page shows.
 
-Describing a task does not build a workflow in this version, and your words
-are not sent to an AI. The page keeps them only until you sign out or close
-Sovra.
+Describing a task this way does not build a workflow. The Workflows page
+shows your words back and does not send them to an AI, and it keeps them only
+until you sign out or close Sovra. To have Sovra's helper build a draft, say
+what you want done in an ordinary chat, without the `/workflows` shortcut.
 
 If **Automate a task** is switched off on the Skills page, the Workflows page
 says so and offers **Open Skills** instead of **Describe a task in chat**, and

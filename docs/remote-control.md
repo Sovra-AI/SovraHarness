@@ -740,7 +740,7 @@ checked on the desktop by `crates/sovra-ui/tests/styling/workflow_building.rs`.
 | The everyday example | `Note` | `For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”` |
 | Start describing a task | `Button` | `Describe a task in chat`. It opens Chat with `/workflows ` in the message box; a phone follows to its Chat screen |
 | Start an empty workflow | `Button` | `Start an empty workflow`. It opens a `Group` named `A new workflow` in place: a `TextInput` named `Name for the new workflow`, and the buttons `Create the workflow and open it` and `Cancel`. A refusal is an `Alert` under the box |
-| What this version cannot do | `Note` | `You can build and change a workflow by hand here. Sovra's helper cannot build one from a description yet, and workflows cannot run yet. …`, always on the page |
+| What this version cannot do | `Note` | `You can build and change a workflow by hand here, and Sovra's helper can build a draft when you ask it in an ordinary chat, but workflows cannot run yet. …`, always on the page |
 | The list | `Group`, `Heading` | `Your workflows` names both |
 | The list is on its way, or empty | `Status`, `Note` | `Looking for your workflows…`, then `You have no workflows yet. …` when there are none |
 | The list could not be read | `Alert`, `Button` | The reason, and `Look for your workflows again` |
@@ -767,6 +767,7 @@ a workflow yet; this is what the desktop reports.
 | What just happened | `Status` | `Saved.`, `Undone. Saved.`, `Kept as version <n>.` and the like |
 | On and off | `Switch` | `This workflow is off. Turn it on`, `This workflow is off. It cannot be turned on yet` (disabled), `This workflow is on. Turn it off`; `checked` while on |
 | Why it cannot be turned on | `Group`, `Note` | `Before it can be turned on` names the group; each reason is a note named `To fix: <reason>` |
+| Sovra's helper built parts of it | `Note`, `Group`, `Button` | `Worth knowing: Sovra's helper built parts of this. Read what it can do before you turn it on.`, until the first turn-on. Pressing the switch then opens the sheet `Read what this can do before you turn it on`, with `Turn it on` and `Not now` |
 | Undo and Redo | `Button` | `Undo`, `Redo`; `disabled` when there is nothing to undo or redo |
 | The card and the versions | `Button` | `What this can do`, `Versions`; `selected` while their sheet is open |
 | More | `Button`, `Group` | `More things you can do with this workflow`, then a group `More` with `Keep this version` and `Delete this workflow` |

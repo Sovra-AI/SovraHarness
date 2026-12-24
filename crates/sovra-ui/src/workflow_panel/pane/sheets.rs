@@ -77,6 +77,12 @@ impl WorkflowPane {
                 Self::use_version(view, cx),
                 cx,
             ),
+            Sheet::HelperBuilt => self.frame(
+                "workflow-first-sheet",
+                "Read what this can do before you turn it on",
+                Self::helper_built(view, cx),
+                cx,
+            ),
         }
     }
 
@@ -814,4 +820,45 @@ impl WorkflowPane {
             )
             .into_any_element()
     }
+
+    /// Sovra's helper built parts of this workflow and it has never been on.
+    /// Nobody was asked about those changes one by one, so everything the
+    /// workflow can do is shown before the first turn-on, and asked once.
+    fn helper_built(view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(parts::said(
+                "workflow-first-why",
+                HELPER_BUILT,
+                Role::Note,
+                Tone::Plain,
+                cx,
+            ))
+            .child(Self::card(view, cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::primary_button("workflow-first-yes", "Turn it on", cx)
+                            .on_click(cx.listener(|pane, _, _, cx| pane.turn_on(true, cx))),
+                    )
+                    .child(
+                        design::button("workflow-first-no", "Not now", cx)
+                            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx))),
+                    ),
+            )
+            .into_any_element()
+    }
 }
+
+/// What a person is told about a workflow Sovra's helper built parts of,
+/// until they turn it on for the first time. The words are the ones the
+/// desk's own contract gives for it (`WorkflowView::helper_built`).
+pub(super) const HELPER_BUILT: &str =
+    "Sovra's helper built parts of this. Read what it can do before you turn it on.";

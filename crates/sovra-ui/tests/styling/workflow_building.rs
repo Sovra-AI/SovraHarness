@@ -645,7 +645,7 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                 let status = label(window, "workflows-status");
                 assert!(
                     status.contains("You can build and change a workflow by hand here")
-                        && status.contains("cannot build one from a description yet")
+                        && status.contains("can build a draft when you ask it in an ordinary chat")
                         && status.contains("workflows cannot run yet"),
                     "{where_}: {status}"
                 );
@@ -1494,6 +1494,101 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
             by: PersonAt::ThisComputer,
         }]
     );
+}
+
+#[gpui_kit::test]
+fn what_sovras_helper_built_is_read_before_it_is_turned_on_for_the_first_time(
+    cx: &mut TestAppContext,
+) {
+    const SAYS: &str =
+        "Sovra's helper built parts of this. Read what it can do before you turn it on.";
+    for size in [(1600., 1000., 100), (640., 420., 200)] {
+        let where_ = format!("{size:?}");
+        let desk = desk(cx, size, ThemeMode::Light);
+        // Never turned on, and the helper changed it: nobody was asked about
+        // those changes one by one.
+        let mut model = Model::new("w1", "Morning summary", &[add(0, notify("tell"))]);
+        model.record.note_change(Proposer::Helper);
+        assert!(model.view().helper_built);
+        desk.open(cx, &model);
+        let seen = model.view().hash;
+        desk.with(cx, |window, cx| {
+            // It is said beside the switch, in a sentence, before anything is pressed.
+            reveal(window, "workflow-pane", "workflow-helper-built", cx);
+            assert_eq!(
+                label(window, "workflow-helper-built"),
+                format!("Worth knowing: {SAYS}"),
+                "{where_}"
+            );
+            press(window, "workflow-on", cx);
+        });
+        assert_eq!(desk.sent(), [], "the switch asks first at {where_}");
+        desk.with(cx, |window, cx| {
+            let sheet = window.find("workflow-first-sheet");
+            assert_eq!(
+                sheet.label(),
+                Some("Read what this can do before you turn it on"),
+                "{where_}"
+            );
+            assert_eq!(label(window, "workflow-first-why"), SAYS, "{where_}");
+            // Everything it can do is on the sheet, in the card's own words.
+            let card = model.view().card.text();
+            let mut parts = card
+                .lines()
+                .skip(1)
+                .filter(|line| line.ends_with(':'))
+                .map(|line| line.trim_end_matches(':').to_owned());
+            for part in 1..=4_usize {
+                assert_eq!(
+                    Some(label(window, ("workflow-card-part", part))),
+                    parts.next(),
+                    "{where_}"
+                );
+            }
+            check_fits(
+                window,
+                &["workflow-first-yes", "workflow-first-no"],
+                &where_,
+            );
+            press(window, "workflow-first-no", cx);
+        });
+        assert_eq!(desk.sent(), [], "Not now turns nothing on at {where_}");
+        desk.with(cx, |window, cx| {
+            assert!(!there(window, "workflow-first-sheet"), "{where_}");
+            press(window, "workflow-on", cx);
+        });
+        desk.with(cx, |window, cx| press(window, "workflow-first-yes", cx));
+        assert_eq!(
+            desk.sent(),
+            [DeskCommand::TurnOn {
+                id: model.id(),
+                seen,
+                by: PersonAt::ThisComputer,
+            }],
+            "{where_}"
+        );
+
+        // Once it has been turned on the person has read it: nothing more is
+        // said, and turning it off and on again asks nothing.
+        desk.tell(cx, model.turned_on());
+        desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-first-sheet"), "{where_}");
+            assert!(!there(window, "workflow-helper-built"), "{where_}");
+        });
+        desk.tell(cx, model.turned_off());
+        desk.with(cx, |window, cx| press(window, "workflow-on", cx));
+        assert_eq!(
+            desk.sent(),
+            [DeskCommand::TurnOn {
+                id: model.id(),
+                seen,
+                by: PersonAt::ThisComputer,
+            }],
+            "{where_}"
+        );
+        desk.with(cx, |window, _| window.remove_window());
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
 }
 
 // ---------------------------------------------------------------------------

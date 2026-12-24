@@ -28,11 +28,11 @@ use gpui_kit::{
     ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
     WeakEntity, Window, div,
 };
+use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_thread};
 use sovra_core::workflow_desk::{
     Asked, ChangeKind, DeskCommand, DeskEvent, DeskRefusal, DeskState, PersonAt, Proposer, Settled,
     WorkflowView,
 };
-use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_thread};
 use sovra_core::workflows::{
     ActionCatalogue, Definition, Edit, FlowScene, Mark, PickableAction, Place, Slot, Step, StepId,
     WorkflowId, apply_edits, builtin_actions, layout,
@@ -90,6 +90,10 @@ enum Sheet {
     },
     /// This version can do more than the one in use: show that, and ask once.
     UseVersion,
+    /// Sovra's helper built parts of a workflow that has never been on, and
+    /// nobody was asked about those changes one by one: show what it can do
+    /// before it is turned on for the first time, and ask once.
+    HelperBuilt,
 }
 
 impl Sheet {
@@ -424,7 +428,10 @@ impl WorkflowPane {
                 // Whatever was tried is not so: the picture shows the
                 // workflow as it is, and a step being added is not there.
                 self.adding = None;
-                if matches!(self.sheet, Sheet::AddStep { .. } | Sheet::UseVersion) {
+                if matches!(
+                    self.sheet,
+                    Sheet::AddStep { .. } | Sheet::UseVersion | Sheet::HelperBuilt
+                ) {
                     self.sheet = Sheet::None;
                 }
                 self.follow(desk, cx);
@@ -511,7 +518,8 @@ impl WorkflowPane {
             | Sheet::When
             | Sheet::AddStep { .. }
             | Sheet::Delete { .. }
-            | Sheet::UseVersion => {}
+            | Sheet::UseVersion
+            | Sheet::HelperBuilt => {}
         }
         let selected = self.selected.clone();
         self.canvas.update(cx, |canvas, cx| {
@@ -733,8 +741,10 @@ impl WorkflowPane {
         );
     }
 
-    /// Puts the workflow as it is on screen into use. A version that can do
-    /// more than the one in use is shown first, and the person is asked once.
+    /// Puts the workflow as it is on screen into use. Two things are shown
+    /// first, and the person asked once: what Sovra's helper built into a
+    /// workflow that has never been on, and what a version can do that the
+    /// one in use cannot.
     fn turn_on(&mut self, asked: bool, cx: &mut Context<Self>) {
         let Some(view) = self.open_view(cx) else {
             return;
@@ -742,12 +752,16 @@ impl WorkflowPane {
         if !view.turn_on_blockers.is_empty() {
             return;
         }
+        if !asked && view.helper_built {
+            self.open_sheet(Sheet::HelperBuilt, cx);
+            return;
+        }
         if !asked && !view.widened_since_on.is_empty() {
             self.open_sheet(Sheet::UseVersion, cx);
             return;
         }
         let (id, seen) = (view.id.clone(), view.hash);
-        if self.sheet == Sheet::UseVersion {
+        if matches!(self.sheet, Sheet::UseVersion | Sheet::HelperBuilt) {
             self.close_sheet(cx);
         }
         self.send(
