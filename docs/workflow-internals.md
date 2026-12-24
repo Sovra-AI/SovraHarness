@@ -888,7 +888,6 @@ with the checker once. One that may be refused for a finding reads it twice.
 `crates/sovra-store-surreal/src/workflows.rs` implements the `WorkflowStore`
 adapter, and nothing uses it yet: the app does not hand it to anything, and the
 driver in `sovra-runtime` has only been run against a store kept in memory.
-there is still no driver.
 
 `SurrealStore` implements both `MemoryStore` and `WorkflowStore`. The
 database lets one opening hold a folder at a time and turns a second away, so
@@ -897,7 +896,7 @@ both ports are served by one opened store and its clones.
 | Table | Holds | Key |
 | --- | --- | --- |
 | `workflow_entry` | The journal: one row for each entry | Run and position |
-| `workflow_run` | One row for each run: the head (how many entries, the hash of the last), the highest owner on any entry, the workflow, when it started, whether it is still going | Run |
+| `workflow_run` | One row for each run: the head (how many entries, the hash of the last), the highest owner on any entry, the workflow, and the parts of the run's index that are one value each: whether it is still going, whether it is a trial, the event that started it, when it started and ended, and what a list says of it | Run |
 | `workflow_wait` | Questions waiting for an answer | Run and the question's name (`WaitId::key`) |
 | `workflow_timer` | Every moment a run must be looked at again | Run and place in the list |
 | `workflow_trigger` | Which run an event started | Workflow and event |
@@ -943,10 +942,8 @@ both ports are served by one opened store and its clones.
 ### The list of a workflow's runs
 
 The port can list the runs of one workflow and count them, for a history on
-screen. **The adapter described above does not have either yet**: it has no
-`list_runs` or `count_runs`, and it does not keep the new parts of the index,
-so it does not build against the port until it gains them. The only store
-that has them is the one kept in memory in the core's own tests.
+screen. The adapter described above does both, and so does the store kept in
+memory in the core's own tests.
 
 | Port method | Gives |
 | --- | --- |
@@ -995,6 +992,66 @@ ending in the store kept in memory, checks each listing against what
 `run_view` and `Outcome::words` say, then throws every journal away and gets
 the same list.
 
+How the adapter keeps and answers it:
+
+- **The new parts are columns of the run's row**, written in the transaction
+  that writes the entry and replaced whole each time, like the rest of the
+  index. The summary is kept as the text of its JSON, so its words come back
+  byte for byte. They may be words a person typed into a workflow, and they
+  are never logged.
+- **What is a run to list is the core's rule.** With each index the adapter
+  asks `RunListing::of` whether it lists the run and stores the answer. A list
+  and a count are then one query each on an index, and `count_runs` counts
+  exactly what `list_runs` hands out, trial runs included.
+- **A page is chosen and ordered by the database, then put to
+  `RunListing::page`** once more, so what is handed back is in the core's
+  order by the core's own comparison.
+- **Runs that started together are ordered by a key, not by their names.**
+  The port compares names as text, byte by byte. How a database orders text
+  is its own business, so the row also holds the bytes of the name in hex
+  (`run_key`). Sixteen plain letters in the order of the bytes sort the same
+  way under any rule for text. A cursor's name is turned into the same key,
+  so a cursor that names no run still cuts the list at its place. The pinned
+  database (3.3.5) does order names themselves byte by byte: that was checked
+  once for every Unicode character, by value and through an index. The key
+  is kept so that the list does not rest on it staying so.
+- **A page is read from the index in order, newest first**, and a later page
+  starts reading at its cursor's instant, not at the newest run.
+- **`runs_started_since` leaves trial runs out**, by the index's own `trial`.
+  A trial's event is named `try:<press>` and a real run's `hand:<press>`, so
+  the two claim different rows and neither is in the other's way.
+
+| Index on `workflow_run` | Answers |
+| --- | --- |
+| `workflow_run_listed (workflow, listed, started_at, run_key)` | `list_runs`, `count_runs` |
+| `workflow_run_started (workflow, trial, started_at)` | `runs_started_since` |
+
+### A folder whose runs were written before the list existed
+
+A run's row written before this had no trial mark, no end, no summary and no
+key. When a folder is opened, every such row is brought up to date once:
+
+- The adapter reads the run's journal back and stores the index the core's
+  own `RunIndex::of` gives for it, exactly as a driver would have handed it
+  over with the run's last entry. It still decides nothing about a run.
+- **A journal that no longer reads back sound** cannot be folded into an
+  index. Its run is listed as `damaged`, with the event and the start its
+  remaining entries or its row still show. Whether it counts as in progress,
+  its questions and its timers stay as its last sound write left them. It
+  does not stop the folder opening.
+- **One run is one transaction**, and a row is marked in the transaction that
+  brings it up to date. A crash part of the way leaves the rest unmarked, and
+  the next opening carries on with those. The folder records that it is done
+  only when no row is left. Runs are looked up a hundred at a time and one
+  journal is held at once.
+- **A row an earlier Sovra writes afterwards is caught too.** That Sovra
+  leaves its own fingerprint of the tables when it opens the folder. The next
+  opening by this one sees the fingerprint, and brings up to date every row
+  whose index was not written with its last entry.
+
+Nothing of workflows is on `main` yet, so such folders exist only on the
+computers of people working on Sovra.
+
 ### The tables on a folder that already exists
 
 The workflow tables are defined outside the definitions every store has
@@ -1023,6 +1080,14 @@ when it opens a second folder with `sync=never`.
   moments (`crash_durability_tests.rs`). After each kill every acknowledged
   entry is there, every journal passes `load`, the index is the index of each
   journal as it stands, and the next child takes the unfinished run over.
+  Every fourth run is a trial run, and after each kill the list of runs, read
+  page by page, is the list of the journals: every run once, in the port's
+  order, each saying where its journal stands.
+- The list is checked against `RunListing::page` for runs whose names hold
+  what a database might order in a way of its own (other alphabets, letters
+  outside the first plane, a NUL), at start times from the smallest to the
+  largest, with cursors that name no run. It is read again with every journal
+  row deleted, and again after the store is closed and opened.
 - **A power cut is not tested.** A killed process leaves the operating
   system's memory of written files intact. For the same reason the kill test
   cannot tell whether a commit waited for the disk: run once with the address

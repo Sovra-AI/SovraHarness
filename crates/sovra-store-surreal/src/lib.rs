@@ -2312,4 +2312,6 @@ mod crash_durability_tests;
 #[cfg(test)]
 mod traversal_tests;
 #[cfg(test)]
+mod workflow_list_tests;
+#[cfg(test)]
 mod workflows_tests;
