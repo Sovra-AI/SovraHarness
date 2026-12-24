@@ -1,0 +1,490 @@
+//! Carries out the eleven built-in workflow actions behind the core
+//! [`ActionRunner`] port.
+//!
+//! A workflow step that says "move this file into that folder" is, through
+//! this module, a file that is moved, and nothing else. Each action goes to
+//! the part of Sovra that already owns its place:
+//!
+//! - a notification to the inbox ([`crate::notifications`]);
+//! - a line to the one ordered owner of saved chats ([`crate::chat_history`]);
+//! - a note to the artifact library ([`crate::artifacts`]);
+//! - the seven file actions to the [`WorkflowFiles`] port, on a thread that
+//!   may block.
+//!
+//! Every call ends in one of three answers and never in an error: it
+//! happened, it did not happen, or nobody can tell. No call outlasts its
+//! deadline. Nothing here logs a title, a line, a note, a name or a location:
+//! only which action, under which key, and how it ended.
+//!
+//! Nothing starts this yet. A driver is handed one as an
+//! `Arc<dyn ActionRunner>` by whoever wires workflows into Sovra's start-up.
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use sovra_core::Timestamp;
+use sovra_core::artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource};
+use sovra_core::notifications::{Notification, NotificationKind, Posted, Priority};
+use sovra_core::workflow_chat::{
+    WORKFLOW_WRITER, workflow_chat_id, workflow_chat_line, workflow_chat_thread,
+};
+use sovra_core::workflow_files::{CallWatch, StoppedWhen, WorkflowFiles, inputs_refused};
+use sovra_core::workflows::{
+    ActionCall, ActionName, ActionOutcome, ActionRunner, ActionSpec, BuiltinAction, RepeatKey,
+    RunId, Value, WorkflowId,
+};
+
+use crate::artifacts::{ArtifactRuntime, NotKept};
+use crate::chat_history::{ChatLines, NotSaid, Said};
+use crate::notifications::NotificationPoster;
+
+const NO_TIME_LEFT: &str = "The time this step was given had run out before it started.";
+const CANNOT_ASK: &str = "This action has no way to ask whether it already happened.";
+
+/// Finds what a workflow is called, for the title of its own chat.
+type Titles = Arc<dyn Fn(&WorkflowId) -> Option<String> + Send + Sync>;
+
+/// The runner of every built-in action.
+///
+/// One is shared by every run. It holds no secret and no connection: every
+/// built-in action stays on this computer.
+///
+/// It is built only inside this crate, from the inbox, the saved chats and
+/// the artifact library the runtime already owns, and handed on as an
+/// `Arc<dyn ActionRunner>`.
+pub struct BuiltinActionRunner {
+    notifications: NotificationPoster,
+    chats: ChatLines,
+    notes: ArtifactRuntime,
+    files: Arc<dyn WorkflowFiles>,
+    titles: Titles,
+    now: fn() -> Timestamp,
+}
+
+impl std::fmt::Debug for BuiltinActionRunner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BuiltinActionRunner")
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "built once the workflow driver is wired into start-up"
+    )
+)]
+impl BuiltinActionRunner {
+    /// `notifications` posts to the inbox, `chats` adds lines to saved chats,
+    /// `notes` is the artifact library, and `files` carries out the file
+    /// actions (the composition root supplies the one over local disks).
+    pub(crate) fn new(
+        notifications: NotificationPoster,
+        chats: ChatLines,
+        notes: ArtifactRuntime,
+        files: Arc<dyn WorkflowFiles>,
+    ) -> Self {
+        Self {
+            notifications,
+            chats,
+            notes,
+            files,
+            titles: Arc::new(|_| None),
+            now: crate::now,
+        }
+    }
+
+    /// Lets a workflow's own chat be called what the workflow is called.
+    /// Without this every such chat is called "Workflow".
+    #[must_use]
+    pub(crate) fn with_titles(
+        mut self,
+        titles: impl Fn(&WorkflowId) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.titles = Arc::new(titles);
+        self
+    }
+}
+
+/// The id a note is saved under. It is made from the call's key, so the same
+/// save made twice is one note.
+fn note_id(key: &RepeatKey) -> String {
+    format!("workflow-note-{key}")
+}
+
+/// The id of the line a `chat.say` adds, made from the call's key.
+fn line_id(key: &RepeatKey) -> String {
+    format!("workflow-line-{key}")
+}
+
+/// The key of the notification a `notify.show` posts, made from the call's
+/// key: the same call again replaces its own item and never adds a second.
+fn notification_key(key: &RepeatKey) -> String {
+    format!("workflow:{key}")
+}
+
+/// What a note's record holds to say which run saved it.
+fn saved_by(run: &RunId) -> String {
+    format!("workflow-run:{run}")
+}
+
+fn did_not_happen(reason: impl Into<String>) -> ActionOutcome {
+    ActionOutcome::DidNotHappen {
+        reason: reason.into(),
+    }
+}
+
+fn cannot_tell(reason: impl Into<String>) -> ActionOutcome {
+    ActionOutcome::CannotTell {
+        reason: reason.into(),
+    }
+}
+
+/// A text input, already checked against what the action takes.
+fn text<'a>(call: &'a ActionCall, name: &str) -> &'a str {
+    match call.inputs.get(name) {
+        Some(Value::Text(text)) => text,
+        Some(Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_)) | None => "",
+    }
+}
+
+fn nothing() -> Value {
+    Value::record([])
+}
+
+impl BuiltinActionRunner {
+    /// How long the call may still take, or `None` when its time is up.
+    fn time_left(&self, call: &ActionCall) -> Option<Duration> {
+        let left = call.deadline.0.saturating_sub((self.now)().0);
+        u64::try_from(left)
+            .ok()
+            .filter(|left| *left > 0)
+            .map(Duration::from_millis)
+    }
+
+    async fn carry_out_checked(&self, call: &ActionCall) -> ActionOutcome {
+        let Some(action) = BuiltinAction::named(&call.action) else {
+            return did_not_happen(format!("Sovra has nothing that does \"{}\".", call.action));
+        };
+        let spec = action.spec();
+        // The journal checked this call before it was written down. It is
+        // checked again here as if nobody had.
+        if let Some(reason) = inputs_refused(&spec, &call.inputs) {
+            return did_not_happen(reason);
+        }
+        let Some(time_left) = self.time_left(call) else {
+            return did_not_happen(NO_TIME_LEFT);
+        };
+        match action {
+            BuiltinAction::NotifyShow => self.notify(call, &spec, time_left).await,
+            BuiltinAction::ChatSay => self.say(call, &spec, time_left).await,
+            BuiltinAction::NoteSave => self.save_note(call, &spec, time_left).await,
+            BuiltinAction::NoteRemove => self.remove_note(call, &spec, time_left).await,
+            BuiltinAction::FilesList
+            | BuiltinAction::FilesReadText
+            | BuiltinAction::FilesCopy
+            | BuiltinAction::FilesRemoveCopy
+            | BuiltinAction::FilesMove
+            | BuiltinAction::FilesMoveBack
+            | BuiltinAction::FilesMakeFolder => self.in_files(call, time_left).await,
+        }
+    }
+
+    /// `notify.show`: one item in Sovra's notifications, also shown by the
+    /// computer's own when Sovra is not the window in front.
+    async fn notify(
+        &self,
+        call: &ActionCall,
+        spec: &ActionSpec,
+        time_left: Duration,
+    ) -> ActionOutcome {
+        let notification = Notification::new(
+            notification_key(&call.key),
+            NotificationKind::Workflow,
+            // A person asked for this one by name, so it is shown outside
+            // Sovra's window too.
+            Priority::High,
+            text(call, "title"),
+            text(call, "text"),
+            (self.now)(),
+        );
+        let Some(heard) = self.notifications.post(notification) else {
+            return did_not_happen(
+                "Sovra's notifications are not taking anything in right now, so this one was not \
+                 shown.",
+            );
+        };
+        match tokio::time::timeout(time_left, heard).await {
+            // New, or the same words again: either way it is there once.
+            Ok(Ok(Posted::Fresh | Posted::Unchanged)) => ActionOutcome::happened(spec, nothing()),
+            Ok(Err(_)) => cannot_tell(
+                "Sovra's notifications stopped before they said whether this one was shown.",
+            ),
+            Err(_) => cannot_tell(
+                "The time this step was given ran out before Sovra's notifications said whether \
+                 this one was shown.",
+            ),
+        }
+    }
+
+    /// `chat.say`: one line in the workflow's own chat, written as the
+    /// workflow and not as the person or a helper.
+    async fn say(
+        &self,
+        call: &ActionCall,
+        spec: &ActionSpec,
+        time_left: Duration,
+    ) -> ActionOutcome {
+        let now = (self.now)();
+        // Which chat, how it starts and how its lines are marked are the
+        // core's rules, so the screen that opens a workflow's chat finds the
+        // one this writes into.
+        let line = workflow_chat_line(&call.workflow, line_id(&call.key), text(call, "text"), now);
+        let title = (self.titles)(&call.workflow).unwrap_or_default();
+        let first = workflow_chat_thread(&call.workflow, &title, now);
+        let Some(heard) = self.chats.say(first, line, now) else {
+            return did_not_happen(
+                "Sovra's chats are not taking anything in right now, so the line was not written.",
+            );
+        };
+        match tokio::time::timeout(time_left, heard).await {
+            Ok(Ok(Ok(Said::Added | Said::AlreadyThere))) => {
+                ActionOutcome::happened(spec, nothing())
+            }
+            Ok(Ok(Err(NotSaid::NowhereToKeep))) => did_not_happen(
+                "Sovra has nowhere to keep chats on this computer right now, so the line was not \
+                 written.",
+            ),
+            Ok(Ok(Err(NotSaid::CouldNotOpen))) => did_not_happen(
+                "Sovra could not open this workflow's chat, so the line was not written.",
+            ),
+            Ok(Ok(Err(NotSaid::NotConfirmed))) => cannot_tell(
+                "Sovra could not confirm that the line was written into this workflow's chat.",
+            ),
+            Ok(Err(_)) => {
+                cannot_tell("Sovra's chats stopped before they said whether the line was written.")
+            }
+            Err(_) => cannot_tell(
+                "The time this step was given ran out before Sovra's chats said whether the line \
+                 was written.",
+            ),
+        }
+    }
+
+    /// `note.save`: a note under Artifacts, recorded as saved by this run.
+    async fn save_note(
+        &self,
+        call: &ActionCall,
+        spec: &ActionSpec,
+        time_left: Duration,
+    ) -> ActionOutcome {
+        let draft = ArtifactDraft {
+            title: text(call, "title").to_owned(),
+            kind: ArtifactKind::Note,
+            language: String::new(),
+            content: text(call, "text").to_owned(),
+            source: ArtifactSource {
+                // The note is traced back to the workflow's own chat.
+                session_id: workflow_chat_id(&call.workflow),
+                message_id: saved_by(&call.run),
+                author: WORKFLOW_WRITER.to_owned(),
+                shared_from: String::new(),
+            },
+        };
+        let id = note_id(&call.key);
+        let saving = self.notes.save_once(&id, draft);
+        match tokio::time::timeout(time_left, saving).await {
+            Ok(Ok(note)) => {
+                ActionOutcome::happened(spec, Value::record([("note", Value::text(note.id))]))
+            }
+            Ok(Err(NotKept::CouldNotOpen)) => {
+                did_not_happen("Your saved work could not be opened, so the note was not saved.")
+            }
+            Ok(Err(NotKept::NotTheirs | NotKept::Refused(_))) => did_not_happen(
+                "Something that is not a note is already saved where this note would go, so the \
+                 note was not saved.",
+            ),
+            Ok(Err(NotKept::NotConfirmed)) => {
+                cannot_tell("Sovra could not confirm that the note was saved.")
+            }
+            Err(_) => cannot_tell(
+                "The time this step was given ran out while the note was being saved, so Sovra \
+                 cannot tell whether it was.",
+            ),
+        }
+    }
+
+    /// `note.remove`: the soft delete of a note, and only of a note this run
+    /// saved.
+    async fn remove_note(
+        &self,
+        call: &ActionCall,
+        spec: &ActionSpec,
+        time_left: Duration,
+    ) -> ActionOutcome {
+        let id = text(call, "note");
+        let by_this_run = saved_by(&call.run);
+        let removing = self.notes.remove_own(id, |saved: &Artifact| {
+            let title = &saved.title;
+            if saved.kind != ArtifactKind::Note || saved.source.message_id != by_this_run {
+                return Err(format!(
+                    "Sovra did not remove \"{title}\", because this run did not save it."
+                ));
+            }
+            // An edit of any kind moves this on: the note is no longer only
+            // what the run saved, and removing it would take the person's
+            // own work with it.
+            if saved.updated_at != saved.created_at || !saved.versions.is_empty() {
+                return Err(format!(
+                    "Sovra did not remove \"{title}\", because it has been changed since this \
+                     run saved it."
+                ));
+            }
+            Ok(())
+        });
+        match tokio::time::timeout(time_left, removing).await {
+            // Removed now, or already gone: both are "removed".
+            Ok(Ok(())) => ActionOutcome::happened(spec, nothing()),
+            Ok(Err(NotKept::Refused(reason))) => did_not_happen(reason),
+            // Only a save can meet something of another kind under its id.
+            Ok(Err(NotKept::NotTheirs)) => {
+                did_not_happen("Sovra did not remove that, because this run did not save it.")
+            }
+            Ok(Err(NotKept::CouldNotOpen)) => {
+                did_not_happen("Your saved work could not be opened, so the note was not removed.")
+            }
+            Ok(Err(NotKept::NotConfirmed)) => {
+                cannot_tell("Sovra could not confirm that the note was removed.")
+            }
+            Err(_) => cannot_tell(
+                "The time this step was given ran out while the note was being removed, so \
+                 Sovra cannot tell whether it was.",
+            ),
+        }
+    }
+
+    /// The seven file actions. A disk is read and written on a thread that
+    /// may block, and this waits for it no longer than the call's time.
+    async fn in_files(&self, call: &ActionCall, time_left: Duration) -> ActionOutcome {
+        let watch = Arc::new(CallWatch::new());
+        let work = tokio::task::spawn_blocking({
+            let files = Arc::clone(&self.files);
+            let call = call.clone();
+            let watch = Arc::clone(&watch);
+            move || files.carry_out(&call, &watch)
+        });
+        match tokio::time::timeout(time_left, work).await {
+            Ok(Ok(outcome)) => outcome,
+            // The worker cannot be stopped from here. What can be known is
+            // whether it had begun to change anything, and it is told to
+            // change nothing more that it can still take back.
+            Ok(Err(_)) => match watch.stop() {
+                StoppedWhen::BeforeAnyChange => {
+                    did_not_happen("Sovra's work on the files stopped before anything was changed.")
+                }
+                StoppedWhen::AfterChangesBegan => cannot_tell(
+                    "Sovra's work on the files stopped part-way, so it cannot tell how far it got.",
+                ),
+            },
+            Err(_) => match watch.stop() {
+                StoppedWhen::BeforeAnyChange => did_not_happen(
+                    "The time this step was given ran out before anything was changed.",
+                ),
+                StoppedWhen::AfterChangesBegan => cannot_tell(
+                    "The time this step was given ran out while Sovra was working on the files, \
+                     so it cannot tell yet how far it got.",
+                ),
+            },
+        }
+    }
+
+    /// Whether the note a `note.save` call would have saved is there.
+    async fn note_saved(&self, call: &ActionCall, spec: &ActionSpec) -> ActionOutcome {
+        match self.notes.get(&note_id(&call.key)).await {
+            Some(note) if note.kind == ArtifactKind::Note => {
+                ActionOutcome::happened(spec, Value::record([("note", Value::text(note.id))]))
+            }
+            // Not there now. It may never have been saved, and it may have
+            // been saved and removed since: Sovra keeps no list of the keys
+            // it has saved notes under.
+            Some(_) | None => cannot_tell(
+                "Sovra cannot find a note this step saved. It may not have been saved, or it may \
+                 have been removed since.",
+            ),
+        }
+    }
+}
+
+/// One line for the log about how a call ended: which action, under which
+/// key, and which of the three answers. Never what was in it.
+fn log(call: &ActionCall, asked_afterwards: bool, outcome: &ActionOutcome) {
+    let ended = match outcome {
+        ActionOutcome::Happened { .. } => "happened",
+        ActionOutcome::DidNotHappen { .. } => "did not happen",
+        ActionOutcome::CannotTell { .. } => "cannot tell",
+    };
+    tracing::info!(
+        action = %call.action,
+        key = %call.key,
+        run = %call.run,
+        asked_afterwards,
+        ended,
+        "workflow action"
+    );
+}
+
+#[async_trait]
+impl ActionRunner for BuiltinActionRunner {
+    fn actions(&self) -> Vec<ActionName> {
+        BuiltinAction::ALL
+            .into_iter()
+            .map(BuiltinAction::action_name)
+            .collect()
+    }
+
+    async fn carry_out(&self, call: &ActionCall) -> ActionOutcome {
+        let outcome = self.carry_out_checked(call).await;
+        log(call, false, &outcome);
+        outcome
+    }
+
+    async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
+        let outcome = match BuiltinAction::named(&call.action) {
+            Some(BuiltinAction::NoteSave) => {
+                self.note_saved(call, &BuiltinAction::NoteSave.spec()).await
+            }
+            // An action nobody has described cannot be asked about. Each of
+            // the three named here is safe to do again under the same key,
+            // so a driver does that and never needs to ask.
+            None
+            | Some(
+                BuiltinAction::NotifyShow | BuiltinAction::ChatSay | BuiltinAction::NoteRemove,
+            ) => cannot_tell(CANNOT_ASK),
+            Some(
+                BuiltinAction::FilesList
+                | BuiltinAction::FilesReadText
+                | BuiltinAction::FilesCopy
+                | BuiltinAction::FilesRemoveCopy
+                | BuiltinAction::FilesMove
+                | BuiltinAction::FilesMoveBack
+                | BuiltinAction::FilesMakeFolder,
+            ) => {
+                let asked = tokio::task::spawn_blocking({
+                    let files = Arc::clone(&self.files);
+                    let call = call.clone();
+                    move || files.already_happened(&call)
+                });
+                asked.await.unwrap_or_else(|_| {
+                    cannot_tell("Sovra's look at the files stopped before it had an answer.")
+                })
+            }
+        };
+        log(call, true, &outcome);
+        outcome
+    }
+}
