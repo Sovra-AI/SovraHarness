@@ -9,18 +9,28 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::definition::{Definition, Step, StepId};
+use super::definition::{Definition, Step, StepId, Who};
+use super::effects::EffectClass;
+use super::flow::Mark;
 use super::run::{
-    Answer, Asked, Attempt, AttemptOutcome, Choice, Outcome, RunState, RunStatus, UndoEnd, WaitEnd,
-    WaitId, Walk, WhenExpired,
+    Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, NotDone, Outcome,
+    RunState, RunStatus, StandIn, UndoEnd, WaitEnd, WaitId, Walk, WhenExpired, Would, WouldDo,
+    WouldEnd, WouldRecord, WouldStep, cut_to,
 };
+use super::summary::{all_of_words, any_of_words, call_words, span_words, value_words};
 use crate::Timestamp;
 
+/// The longest any one piece of text is in what a step would do, as a run
+/// read back shows it, in bytes: its sentence, what would put it back, the
+/// action a yes would cover. A longer one is cut here and ends in "…". The
+/// exact content stays in the journal ([`RunState::would_of`]).
+pub const MAX_WOULD_TEXT_BYTES: usize = 2_000;
+/// The longest one input's value is shown as, in bytes.
+pub const MAX_WOULD_VALUE_BYTES: usize = 500;
+/// The most inputs of one step a run read back lists.
+pub const MAX_WOULD_INPUTS: usize = 16;
+
 /// Where one step of a run stands.
-///
-/// A trial run, which shows what a step *would* do without doing it, is a
-/// later piece. It will add its own state here ("would do"); nothing below
-/// stands in for it today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepState {
@@ -45,12 +55,16 @@ pub enum StepState {
     Refused,
     /// It sits in a branch the run did not take.
     Skipped,
+    /// Only in a trial run: the step was not done, and the run says what it
+    /// would do. [`StepView::would`] holds what that is.
+    WouldDo,
 }
 
 impl StepState {
     /// The state in a word or two, for a label beside the step.
     pub fn words(self) -> &'static str {
         match self {
+            Self::WouldDo => "Would do",
             Self::NotReached => "Not reached",
             Self::Waiting => "Waiting",
             Self::Running => "Running",
@@ -83,13 +97,99 @@ pub struct StepView {
     /// When the journal last heard how it ended.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<Timestamp>,
+    /// What the step would do, when a trial run showed it and did not do it:
+    /// there exactly when `state` is [`StepState::WouldDo`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub would: Option<WouldView>,
+}
+
+/// What kind of thing a step would do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WouldKind {
+    /// It would carry out its action.
+    Do,
+    /// It would ask its question.
+    Ask,
+    /// It would wait.
+    Wait,
+    /// It would end the run with its message.
+    Stop,
+    /// An **If** whose answer the trial could not know. Both of its lists
+    /// are shown.
+    EitherWay,
+    /// A real run that came this way would stop here, for a fault or a limit.
+    WouldStopHere,
+}
+
+/// One input of a step that was not done, as it would be given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WouldInput {
+    /// The input's name, as a person reads it: "back into".
+    pub name: String,
+    /// What it would be given. For an input that is only a stand-in, the
+    /// words that say so, and never a value that could be read as real.
+    pub shown: String,
+    /// Where the real value will come from, when this is not it: "The real
+    /// one will come from step 2."
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comes_from: Option<String>,
+}
+
+/// What a step would do, for a screen or a phone to show. Every sentence is
+/// written here, and everything is bounded: see [`MAX_WOULD_TEXT_BYTES`],
+/// [`MAX_WOULD_VALUE_BYTES`] and [`MAX_WOULD_INPUTS`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WouldView {
+    pub kind: WouldKind,
+    /// What it would do: `Would move "a.pdf" from "Inbox" into "Paid".`
+    pub sentence: String,
+    /// Why it was not done, or what the trial could not know.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub because: String,
+    /// The answers the trial assumed to get here, one sentence each: "If the
+    /// answer to step 2 is yes." Empty when a real run certainly comes here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub assuming: Vec<String>,
+    /// What an action would be given, input by input.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub given: Vec<WouldInput>,
+    /// What putting the step back would do, in the words of the picture's
+    /// undo lane. It is shown and never done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub put_back: Option<String>,
+    /// For a question: the action a yes would let through.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub covers: Option<String>,
+    /// For an action: what a person should know about this call, as the
+    /// picture marks a step. Here it is judged for the call as it would be
+    /// made: it cannot be undone, it leaves this computer, a question stands
+    /// before it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<Mark>,
+    /// Something above was cut, or some inputs were left out. The journal
+    /// has all of it.
+    pub shortened: bool,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde hands a field to `skip_serializing_if` by reference"
+)]
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 /// A run, step by step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RunView {
-    /// Where the run stands, in a sentence.
+    /// Where the run stands, in a sentence. For a trial run every such
+    /// sentence makes sense under the word "Simulated".
     pub status: String,
+    /// A trial run: a screen shows **Simulated** over the whole of it. Left
+    /// out of what is written for a real run.
+    #[serde(skip_serializing_if = "is_false")]
+    pub trial: bool,
     /// Every step of the workflow, in reading order.
     pub steps: Vec<StepView>,
 }
@@ -103,6 +203,7 @@ pub fn run_view(state: &RunState, definition: &Definition) -> RunView {
         seen: BTreeMap::new(),
     };
     reader.sequence(&definition.steps, Reach::Reached);
+    let numbers = definition.numbers();
     let steps = definition
         .outline()
         .into_iter()
@@ -113,6 +214,21 @@ pub fn run_view(state: &RunState, definition: &Definition) -> RunView {
                 started_at: None,
                 ended_at: None,
             });
+            let would = match seen.state {
+                StepState::WouldDo => state
+                    .would_of(row.step.id())
+                    .map(|would| would_view(state, would, &numbers)),
+                StepState::NotReached
+                | StepState::Waiting
+                | StepState::Running
+                | StepState::Done
+                | StepState::Failed
+                | StepState::NeedsYou
+                | StepState::PutBack
+                | StepState::CannotTell
+                | StepState::Refused
+                | StepState::Skipped => None,
+            };
             StepView {
                 step: row.step.id().clone(),
                 number: row.number,
@@ -121,13 +237,237 @@ pub fn run_view(state: &RunState, definition: &Definition) -> RunView {
                 tries: seen.tries,
                 started_at: seen.started_at,
                 ended_at: seen.ended_at,
+                would,
             }
         })
         .collect();
     RunView {
         status: status_words(state),
+        trial: state.is_trial(),
         steps,
     }
+}
+
+/// "step 2.1", or the step's own name in quotes when it has no number.
+fn named(numbers: &BTreeMap<StepId, String>, step: &StepId) -> String {
+    numbers
+        .get(step)
+        .map_or_else(|| format!("\"{step}\""), |number| format!("step {number}"))
+}
+
+/// One assumed answer as a sentence.
+pub(super) fn assumption_words(
+    numbers: &BTreeMap<StepId, String>,
+    assumption: &Assumption,
+) -> String {
+    let step = named(numbers, &assumption.step);
+    match assumption.answer {
+        Assumed::Yes => format!("If the answer to {step} is yes."),
+        Assumed::No => format!("If the answer to {step} is no."),
+        Assumed::EitherWay => format!("After {step}, whichever way it goes."),
+    }
+}
+
+/// "step 2", "steps 1 and 2": the steps `stand_in` takes the place of.
+fn steps_behind(numbers: &BTreeMap<StepId, String>, stand_in: &StandIn) -> String {
+    let mut steps: Vec<String> = Vec::new();
+    for reference in &stand_in.from {
+        let step = named(numbers, &reference.step);
+        if !steps.contains(&step) {
+            steps.push(step);
+        }
+    }
+    all_of_words(&steps)
+}
+
+/// `text` cut to `most` bytes, noting in `shortened` when anything went.
+fn shown(text: String, most: usize, shortened: &mut bool) -> String {
+    if text.len() > most {
+        *shortened = true;
+    }
+    cut_to(text, most)
+}
+
+/// What `would` says, for a person.
+fn would_view(
+    state: &RunState,
+    would: &WouldStep,
+    numbers: &BTreeMap<StepId, String>,
+) -> WouldView {
+    let mut shortened = false;
+    let mut view = WouldView {
+        kind: WouldKind::Do,
+        sentence: String::new(),
+        because: String::new(),
+        assuming: would
+            .assuming
+            .iter()
+            .map(|assumption| assumption_words(numbers, assumption))
+            .collect(),
+        given: Vec::new(),
+        put_back: None,
+        covers: None,
+        marks: Vec::new(),
+        shortened: false,
+    };
+    let sentence = match &would.would {
+        Would::Do(call) => {
+            if call.class == EffectClass::Final {
+                view.marks.push(Mark::CannotBeUndone);
+            }
+            if call.leaves_computer {
+                view.marks.push(Mark::LeavesThisComputer);
+            }
+            if call.approved_by.is_some() || call.would_ask.is_some() {
+                view.marks.push(Mark::AsksYouFirst);
+            }
+            not_done_words(call).clone_into(&mut view.because);
+            view.given = given(call, numbers, &mut shortened);
+            view.put_back = call
+                .put_back
+                .clone()
+                .map(|words| shown(words, MAX_WOULD_TEXT_BYTES, &mut shortened));
+            format!("Would {}.", call.sentence)
+        }
+        Would::Ask(ask) => {
+            view.kind = WouldKind::Ask;
+            "Sovra cannot tell whether a real run would ask this, so it is shown and not asked."
+                .clone_into(&mut view.because);
+            view.covers = ask.covers.as_ref().map(|covers| {
+                let words = state
+                    .trial_facts()
+                    .and_then(|trial| trial.actions.get(&covers.action))
+                    .map_or_else(
+                        || format!("use \"{}\"", covers.action),
+                        |action| {
+                            call_words(
+                                &action.sentence,
+                                &covers.inputs,
+                                &state.action_facts(&covers.action).inputs,
+                                &covers.stand_ins,
+                            )
+                        },
+                    );
+                shown(
+                    format!("A yes would let Sovra {words}."),
+                    MAX_WOULD_TEXT_BYTES,
+                    &mut shortened,
+                )
+            });
+            let who: Vec<String> = ask
+                .who
+                .iter()
+                .map(|who| who_words(who).to_owned())
+                .collect();
+            format!("Would ask {}: \"{}\"", any_of_words(&who), ask.text)
+        }
+        Would::Wait(wait) => {
+            view.kind = WouldKind::Wait;
+            "A real run waits here. Sovra did not.".clone_into(&mut view.because);
+            if wait.cut_short {
+                format!(
+                    "Would wait {} and then stop, because what it waits for is further off than \
+                     it may wait.",
+                    span_words(wait.ms)
+                )
+            } else {
+                format!("Would wait {}.", span_words(wait.ms))
+            }
+        }
+        Would::Stop { message } => {
+            view.kind = WouldKind::Stop;
+            format!("Would stop and say: \"{message}\".")
+        }
+        Would::EitherWay { because } => {
+            view.kind = WouldKind::EitherWay;
+            let stand_in = StandIn {
+                from: because.clone(),
+                shown_as: None,
+            };
+            view.because = format!(
+                "Its answer depends on something {} would have made, and that was not really \
+                 done.",
+                steps_behind(numbers, &stand_in)
+            );
+            "Sovra cannot tell which way this goes, so it shows both.".to_owned()
+        }
+        Would::End { why } => {
+            view.kind = WouldKind::WouldStopHere;
+            match why {
+                WouldEnd::Failed { reason } => format!("A real run would stop here. {reason}"),
+                WouldEnd::Limit { limit } => {
+                    format!("A real run would stop here. {}", limit.words())
+                }
+            }
+        }
+    };
+    view.sentence = shown(sentence, MAX_WOULD_TEXT_BYTES, &mut shortened);
+    view.shortened = shortened;
+    view
+}
+
+/// "you" where the journal says "me": the words are read by the person.
+fn who_words(who: &Who) -> &str {
+    match who {
+        Who::Me => "you",
+        Who::Person { name } => name,
+    }
+}
+
+/// Why a trial did not really do the call.
+fn not_done_words(call: &WouldDo) -> &'static str {
+    match (call.why, call.leaves_computer) {
+        (NotDone::Changes, false) => "It would change something, so Sovra only shows it.",
+        (NotDone::Changes, true) => {
+            "It would change or send something on another computer, so Sovra only shows it."
+        }
+        (NotDone::LeavesComputer, _) => {
+            "It would look something up on another computer, which hands over what it asks \
+             for, so Sovra only shows it."
+        }
+        (NotDone::RestsOnStandIn, _) => {
+            "It only reads, but what it would read depends on a step that was not really done."
+        }
+        (NotDone::NotSure, _) => {
+            "It only reads, but Sovra cannot tell whether a real run would get here."
+        }
+    }
+}
+
+/// What `call` would be given, input by input, in the order of the names.
+fn given(
+    call: &WouldDo,
+    numbers: &BTreeMap<StepId, String>,
+    shortened: &mut bool,
+) -> Vec<WouldInput> {
+    if call.inputs.len() > MAX_WOULD_INPUTS {
+        *shortened = true;
+    }
+    call.inputs
+        .iter()
+        .take(MAX_WOULD_INPUTS)
+        .map(|(name, value)| {
+            let stand_in = call.stand_ins.get(name);
+            // A stand-in that is the whole input is shown as the words that
+            // say so. Its value is never read out: a stand-in number is a 0
+            // that means nothing.
+            let words = stand_in
+                .and_then(|stand_in| stand_in.shown_as.clone())
+                .unwrap_or_else(|| value_words(value));
+            WouldInput {
+                name: shown(name.replace('_', " "), 100, shortened),
+                shown: shown(words, MAX_WOULD_VALUE_BYTES, shortened),
+                comes_from: stand_in.map(|stand_in| {
+                    let steps = steps_behind(numbers, stand_in);
+                    if stand_in.shown_as.is_some() {
+                        format!("The real one will come from {steps}.")
+                    } else {
+                        format!("Part of it will come from {steps}.")
+                    }
+                }),
+            }
+        })
+        .collect()
 }
 
 fn status_words(state: &RunState) -> String {
@@ -192,13 +532,16 @@ impl<'a> Reader<'a> {
     /// Reads one list of steps, and says whether the run got past its end.
     fn sequence(&mut self, steps: &'a [Step], mut reach: Reach) -> Reach {
         for step in steps {
-            let (mut seen, goes_on) = match step {
-                Step::Do(inner) => self.done(&inner.id, reach),
-                Step::AskMeFirst(inner) => self.asked(&inner.id, reach),
-                Step::Wait(inner) => self.waited(&inner.id, reach),
-                Step::Stop(inner) => {
+            let how_it_ended = self.state.outcome().map(Outcome::without_trial);
+            let (mut seen, goes_on) = match (self.state.would_record(step.id()), step) {
+                // Only in a trial: the step was shown and not done.
+                (Some(record), _) => self.shown(step, record),
+                (None, Step::Do(inner)) => self.done(&inner.id, reach),
+                (None, Step::AskMeFirst(inner)) => self.asked(&inner.id, reach),
+                (None, Step::Wait(inner)) => self.waited(&inner.id, reach),
+                (None, Step::Stop(inner)) => {
                     let ended_here = matches!(
-                        self.state.outcome(),
+                        how_it_ended,
                         Some(Outcome::StoppedByStep { step, .. }) if *step == inner.id
                     );
                     let mut seen = Seen::untouched(reach);
@@ -208,8 +551,11 @@ impl<'a> Reader<'a> {
                     // Nothing after a Stop is ever reached.
                     (seen, false)
                 }
-                Step::If(inner) => {
+                (None, Step::If(inner)) => {
                     let holds = match (reach, &self.walk) {
+                        // In a trial, an If that looks at a stand-in has no
+                        // answer, and is about to be shown as that.
+                        (Reach::Reached, Some(walk)) if walk.rests_on_a_stand_in(inner) => None,
                         (Reach::Reached, Some(walk)) => walk.holds(inner).ok(),
                         (Reach::Reached, None) | (Reach::NotReached | Reach::Skipped, _) => None,
                     };
@@ -238,7 +584,7 @@ impl<'a> Reader<'a> {
             // A run that ended because this step could not even be started
             // (a result it needed was not there) says so at the step.
             let failed_here = matches!(
-                self.state.outcome(),
+                how_it_ended,
                 Some(Outcome::Failed { step: failed, .. }) if failed == step.id()
             );
             if failed_here && seen.tries == 0 {
@@ -251,6 +597,32 @@ impl<'a> Reader<'a> {
             }
         }
         reach
+    }
+
+    /// A step a trial showed and did not do, and whether a real run that
+    /// came this way would go on past it.
+    fn shown(&mut self, step: &'a Step, record: &WouldRecord) -> (Seen, bool) {
+        let goes_on = match &record.step.would {
+            Would::EitherWay { .. } => match step {
+                // Both lists were followed, so both are read.
+                Step::If(inner) => {
+                    let then = self.sequence(&inner.then, Reach::Reached);
+                    let otherwise = self.sequence(&inner.otherwise, Reach::Reached);
+                    then == Reach::Reached || otherwise == Reach::Reached
+                }
+                Step::Do(_) | Step::AskMeFirst(_) | Step::Wait(_) | Step::Stop(_) => false,
+            },
+            Would::Do(_) | Would::Ask(_) => true,
+            Would::Wait(wait) => !wait.cut_short,
+            Would::Stop { .. } | Would::End { .. } => false,
+        };
+        let seen = Seen {
+            state: StepState::WouldDo,
+            tries: 0,
+            started_at: Some(record.at),
+            ended_at: Some(record.at),
+        };
+        (seen, goes_on)
     }
 
     /// A **Do** step, and whether the run went on past it.

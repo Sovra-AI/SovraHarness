@@ -2,10 +2,17 @@
 //!
 //! Owns six tables. `workflow_entry` is the journal, one row for each entry.
 //! `workflow_run` is one row for each run: the journal's head (how many entries,
-//! the hash of the last), the highest owner on any entry, and whether the run is
-//! still going. `workflow_wait` and `workflow_timer` are the rest of the run's
-//! index, replaced whole with every entry. `workflow_trigger` records which event
-//! started which run, and `workflow_counter` hands out owner numbers.
+//! the hash of the last), the highest owner on any entry, and the parts of the
+//! run's index that are one value each: whether it is still going, whether it
+//! is a trial, the event that started it, when it started and ended, and what a
+//! list of runs says of it. `workflow_wait` and `workflow_timer` are the rest of
+//! the index. All of it is replaced whole with every entry. `workflow_trigger`
+//! records which event started which run, and `workflow_counter` hands out
+//! owner numbers.
+//!
+//! A workflow's runs are listed and counted from `workflow_run` alone, through
+//! an index on the workflow, the start and a key made from the run's name
+//! ([`order_key`]). No journal is read for it.
 //!
 //! Every write is one transaction: the entry, the head and the index reach the
 //! disk together or not at all, and the checks that refuse an entry run inside
@@ -20,19 +27,24 @@
 //! from that text and its hash compared, so nothing that could not be read
 //! again is ever stored.
 //!
-//! This adapter decides nothing about a run. It never folds a journal: the
-//! index it writes is the one it is given.
+//! This adapter decides nothing about a run: the index it writes is the one it
+//! is given. It folds a journal in one place only, when a folder is opened
+//! whose rows were written before a row held every part of the index. Each
+//! such row is then given the index the core's own `RunIndex::of` works out
+//! from its journal, once ([`SurrealStore::apply_workflow_schema`]).
 
 use async_trait::async_trait;
 use sovra_core::group::ContentHash;
 use sovra_core::workflows::{
-    DueTimer, JournalEntry, JournalHead, OpenWait, RunId, RunIndex, StartClaim, StoredJournal,
-    TimerRef, TriggerEventId, WaitOpened, WorkflowError, WorkflowId, WorkflowStore,
+    DueTimer, JournalEntry, JournalHead, MAX_RUNS_LISTED, OpenWait, RunCursor, RunId, RunIndex,
+    RunListing, RunSummary, StartClaim, StoredJournal, TimerRef, TriggerEventId, WaitOpened,
+    WorkflowError, WorkflowId, WorkflowStore, fold,
 };
 use sovra_core::{MemoryError, Timestamp};
 use surrealdb::IndexedResults;
 use surrealdb::method::IntoVariables;
-use surrealdb::types::SurrealValue;
+// `Value` is named by what `#[surreal(flatten)]` expands to.
+use surrealdb::types::{SurrealValue, Value};
 
 use crate::{SurrealStore, backend, schema, transaction_conflict};
 
@@ -79,7 +91,8 @@ const ERROR_TEXT_BYTES: usize = 300;
 const WORKFLOW_SCHEMA: &str = "
 DEFINE TABLE OVERWRITE workflow_run SCHEMALESS;
 DEFINE INDEX OVERWRITE workflow_run_in_progress ON workflow_run FIELDS in_progress;
-DEFINE INDEX OVERWRITE workflow_run_started ON workflow_run FIELDS workflow, started_at;
+DEFINE INDEX OVERWRITE workflow_run_started ON workflow_run FIELDS workflow, trial, started_at;
+DEFINE INDEX OVERWRITE workflow_run_listed ON workflow_run FIELDS workflow, listed, started_at, run_key;
 
 DEFINE TABLE OVERWRITE workflow_entry SCHEMALESS;
 DEFINE INDEX OVERWRITE workflow_entry_place ON workflow_entry FIELDS run, position UNIQUE;
@@ -116,7 +129,7 @@ LET $place = type::record('workflow_run', [$run]);
 LET $count = (SELECT VALUE count FROM ONLY $place) ?? 0;
 IF $count != $seq OR $prev != NONE { THROW string::concat('sovra-workflow/conflict/', <string> $count); };
 CREATE $claim CONTENT { workflow: $workflow, trigger: $trigger, run: $run } RETURN NONE;
-CREATE $place CONTENT { run: $run, workflow: $workflow, trigger: $trigger, started_at: $started_at, count: 1, last: $hash, owner: $owner, in_progress: $in_progress } RETURN NONE;
+CREATE $place CONTENT { run: $run, run_key: $run_key, workflow: $workflow, trigger: $trigger, count: 1, last: $hash, owner: $owner, in_progress: $in_progress, trial: $trial, index_trigger: $index_trigger, started_at: $started_at, ended_at: $ended_at, summary: $summary, listed: $listed, index_form: $index_form, indexed_count: 1 } RETURN NONE;
 CREATE type::record('workflow_entry', [$run, 0]) CONTENT { run: $run, position: 0, owner: $owner, bytes: $bytes, json: $json } RETURN NONE;
 FOR $wait IN $waits { UPSERT type::record('workflow_wait', [$run, $wait.key]) CONTENT { run: $run, workflow: $workflow, key: $wait.key, ordinal: $wait.ordinal, json: $wait.json } RETURN NONE; };
 FOR $timer IN $timers { CREATE type::record('workflow_timer', [$run, $timer.ordinal]) CONTENT { run: $run, ordinal: $timer.ordinal, due_at: $timer.due_at, json: $timer.json } RETURN NONE; };
@@ -136,7 +149,7 @@ IF $entry_run != $run { THROW 'sovra-workflow/wrong-run'; };
 IF $head.count != $seq OR $head.last != $prev { THROW string::concat('sovra-workflow/conflict/', <string> $head.count); };
 IF $head.owner > $owner { THROW 'sovra-workflow/stale-owner'; };
 CREATE type::record('workflow_entry', [$run, $seq]) CONTENT { run: $run, position: $seq, owner: $owner, bytes: $bytes, json: $json } RETURN NONE;
-UPDATE $place SET count = $seq + 1, last = $hash, owner = $owner, in_progress = $in_progress RETURN NONE;
+UPDATE $place SET count = $seq + 1, last = $hash, owner = $owner, in_progress = $in_progress, trial = $trial, index_trigger = $index_trigger, started_at = $started_at, ended_at = $ended_at, summary = $summary, listed = $listed, run_key = $run_key, index_form = $index_form, indexed_count = $seq + 1 RETURN NONE;
 DELETE workflow_wait WHERE run = $run RETURN NONE;
 FOR $wait IN $waits { UPSERT type::record('workflow_wait', [$run, $wait.key]) CONTENT { run: $run, workflow: $head.workflow, key: $wait.key, ordinal: $wait.ordinal, json: $wait.json } RETURN NONE; };
 DELETE workflow_timer WHERE run = $run RETURN NONE;
@@ -150,14 +163,65 @@ SELECT count, last FROM ONLY type::record('workflow_run', [$run]);
 SELECT position, json FROM workflow_entry WHERE run = $run ORDER BY position;
 COMMIT TRANSACTION;";
 
-/// The four questions the index answers. None of them names the journal table,
-/// so finding what is waiting never reads an entry.
+/// The questions the index answers. None of them names the journal table, so
+/// finding what is waiting, and listing a workflow's runs, never reads an entry.
 pub(crate) const RUNS_IN_PROGRESS: &str =
     "SELECT run, workflow FROM workflow_run WHERE in_progress = true;";
-pub(crate) const RUNS_STARTED_SINCE: &str = "SELECT count() AS total FROM workflow_run WHERE workflow = $workflow AND started_at >= $since GROUP ALL;";
+/// A trial run is left out: trying a workflow uses up none of its runs.
+pub(crate) const RUNS_STARTED_SINCE: &str = "SELECT count() AS total FROM workflow_run WHERE workflow = $workflow AND trial = false AND started_at >= $since GROUP ALL;";
 pub(crate) const OPEN_WAITS: &str = "SELECT run, workflow, ordinal, json FROM workflow_wait;";
 pub(crate) const DUE_TIMERS: &str =
     "SELECT run, ordinal, due_at, json FROM workflow_timer WHERE due_at <= $now;";
+
+/// The first page of a workflow's runs, the newest first. `run_key` orders
+/// runs that started at the same instant: see [`order_key`].
+pub(crate) const LIST_RUNS: &str = "SELECT run, in_progress, trial, index_trigger, started_at, ended_at, summary, run_key FROM workflow_run WHERE workflow = $workflow AND listed = true ORDER BY started_at DESC, run_key DESC LIMIT $limit;";
+/// A later page: only the runs that come after the cursor in that order. The
+/// bound on the start is implied by what follows it, and is said first so
+/// that the read begins at the cursor's instant, not at the newest run.
+pub(crate) const LIST_RUNS_AFTER: &str = "SELECT run, in_progress, trial, index_trigger, started_at, ended_at, summary, run_key FROM workflow_run WHERE workflow = $workflow AND listed = true AND started_at <= $at AND (started_at < $at OR run_key < $key) ORDER BY started_at DESC, run_key DESC LIMIT $limit;";
+pub(crate) const COUNT_RUNS: &str = "SELECT count() AS total FROM workflow_run WHERE workflow = $workflow AND listed = true GROUP ALL;";
+
+/// The form of the index kept on a run's row, written on every row and
+/// recorded for the folder once every row has it. A folder that has not
+/// recorded this number may hold rows in an earlier form: the first form had
+/// no number, and held nothing a list of runs needs. Raise it whenever what a
+/// row holds changes, and every older row is worked out again at the next
+/// open.
+const INDEX_FORM: i64 = 2;
+
+/// How many runs are looked up at a time when rows are brought up to date.
+const REINDEX_BATCH: usize = 100;
+
+/// Rows whose index was not written with their last entry in the form this
+/// adapter writes: written before the row held the list parts, or by an
+/// earlier Sovra since. A row with no form or no count at all is one of them.
+const STALE_ROWS: &str = "SELECT run, trigger, started_at FROM workflow_run WHERE index_form != $form OR indexed_count != count LIMIT $limit;";
+
+/// Writes a run's whole index again, as worked out from its journal, without
+/// touching the journal. Refused when the journal has moved since it was read.
+const REINDEX_WHOLE: &str = "BEGIN TRANSACTION;
+LET $place = type::record('workflow_run', [$run]);
+LET $head = (SELECT count, last, workflow FROM ONLY $place);
+IF $head = NONE { THROW 'sovra-workflow/not-found'; };
+IF $head.count != $count OR $head.last != $last { THROW string::concat('sovra-workflow/conflict/', <string> $head.count); };
+UPDATE $place SET in_progress = $in_progress, trial = $trial, index_trigger = $index_trigger, started_at = $started_at, ended_at = $ended_at, summary = $summary, listed = $listed, run_key = $run_key, index_form = $index_form, indexed_count = $count RETURN NONE;
+DELETE workflow_wait WHERE run = $run RETURN NONE;
+FOR $wait IN $waits { UPSERT type::record('workflow_wait', [$run, $wait.key]) CONTENT { run: $run, workflow: $head.workflow, key: $wait.key, ordinal: $wait.ordinal, json: $wait.json } RETURN NONE; };
+DELETE workflow_timer WHERE run = $run RETURN NONE;
+FOR $timer IN $timers { CREATE type::record('workflow_timer', [$run, $timer.ordinal]) CONTENT { run: $run, ordinal: $timer.ordinal, due_at: $timer.due_at, json: $timer.json } RETURN NONE; };
+COMMIT TRANSACTION;";
+
+/// For a run whose journal no longer reads back sound: only the parts a list
+/// of runs shows are written. Whether it counts as in progress, its questions
+/// and its timers stay as its last sound write left them.
+const REINDEX_LISTING: &str = "BEGIN TRANSACTION;
+LET $place = type::record('workflow_run', [$run]);
+LET $head = (SELECT count, last FROM ONLY $place);
+IF $head = NONE { THROW 'sovra-workflow/not-found'; };
+IF $head.count != $count OR $head.last != $last { THROW string::concat('sovra-workflow/conflict/', <string> $head.count); };
+UPDATE $place SET trial = $trial, index_trigger = $index_trigger, started_at = $started_at, ended_at = $ended_at, summary = $summary, listed = $listed, run_key = $run_key, index_form = $index_form, indexed_count = $count RETURN NONE;
+COMMIT TRANSACTION;";
 
 /// Why a transaction refused to write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,24 +322,94 @@ struct OwnerRow {
     issued: i64,
 }
 
+/// What a run's row holds for a list of runs.
+#[derive(SurrealValue)]
+struct ListedRow {
+    run: String,
+    in_progress: bool,
+    trial: bool,
+    index_trigger: Option<String>,
+    started_at: Option<i64>,
+    ended_at: Option<i64>,
+    summary: String,
+}
+
+/// A row whose index must be worked out again from its journal.
+#[derive(SurrealValue)]
+struct StaleRow {
+    run: String,
+    /// The event the run was started for, as `start_run` was told it.
+    trigger: Option<String>,
+    /// On a row written before the index held it: when the first entry was
+    /// written.
+    started_at: Option<i64>,
+}
+
+/// What `meta:workflow_schema` records of this folder.
+#[derive(SurrealValue)]
+struct SchemaMark {
+    definitions: Option<String>,
+    index_form: Option<i64>,
+}
+
+/// A run's index as it is bound to a write: each part as it was given.
+#[derive(SurrealValue)]
+struct IndexBindings {
+    in_progress: bool,
+    trial: bool,
+    index_trigger: Option<String>,
+    started_at: Option<i64>,
+    ended_at: Option<i64>,
+    /// The `RunSummary` as the text of its JSON, like everything else that
+    /// may hold words a person wrote.
+    summary: String,
+    /// Whether the core lists a run with this index (`RunListing::of`).
+    listed: bool,
+    /// [`INDEX_FORM`]: the form these parts are written in.
+    index_form: i64,
+    waits: Vec<NewWait>,
+    timers: Vec<NewTimer>,
+}
+
 /// Everything one write binds. `start_run` and `append` share it.
 #[derive(SurrealValue)]
 struct WriteBindings {
     run: String,
+    run_key: String,
     /// The run the entry itself names, compared with `run` in the transaction.
     entry_run: String,
     workflow: String,
     trigger: String,
-    started_at: i64,
     seq: i64,
     prev: Option<String>,
     owner: i64,
     hash: String,
     bytes: i64,
     json: String,
-    in_progress: bool,
-    waits: Vec<NewWait>,
-    timers: Vec<NewTimer>,
+    #[surreal(flatten)]
+    index: IndexBindings,
+}
+
+/// What a later page of a list of runs binds.
+#[derive(SurrealValue)]
+struct AfterBindings {
+    workflow: String,
+    limit: i64,
+    /// The cursor: when its run started, and that run's [`order_key`].
+    at: i64,
+    key: String,
+}
+
+/// Everything one rewrite of a run's index binds.
+#[derive(SurrealValue)]
+struct ReindexBindings {
+    run: String,
+    run_key: String,
+    /// The head the journal had when it was read.
+    count: i64,
+    last: Option<String>,
+    #[surreal(flatten)]
+    index: IndexBindings,
 }
 
 /// An entry ready to be written: its text, and the hash of what that text reads
@@ -283,6 +417,50 @@ struct WriteBindings {
 struct Sealed {
     json: String,
     hash: ContentHash,
+}
+
+/// A run's rows as they were read: the head exactly as the row holds it, and
+/// each entry still as its text.
+struct ReadRows {
+    count: i64,
+    last: Option<String>,
+    entries: Vec<EntryRow>,
+}
+
+impl ReadRows {
+    /// The journal these rows hold. Refused when an entry's text is no
+    /// longer an entry, or the head's hash is no longer a hash.
+    fn journal(self) -> Result<StoredJournal, WorkflowError> {
+        let mut entries = Vec::with_capacity(self.entries.len());
+        for row in self.entries {
+            // The parse error is not passed on: it can quote the entry.
+            let entry: JournalEntry = serde_json::from_str(&row.json).map_err(|_| {
+                WorkflowError::Backend(format!(
+                    "entry {} of this run is stored as {} bytes that cannot be read",
+                    row.position,
+                    row.json.len()
+                ))
+            })?;
+            entries.push(entry);
+        }
+        let last = self
+            .last
+            .as_deref()
+            .map(ContentHash::from_hex)
+            .transpose()
+            .map_err(|_| {
+                WorkflowError::Backend(
+                    "the stored hash of this run's last entry is not a hash".to_owned(),
+                )
+            })?;
+        Ok(StoredJournal {
+            entries,
+            head: JournalHead {
+                count: read_back(self.count, "entry count")?,
+                last,
+            },
+        })
+    }
 }
 
 fn unavailable(what: &str) -> WorkflowError {
@@ -351,13 +529,38 @@ fn seal(entry: &JournalEntry) -> Result<Sealed, WorkflowError> {
     Ok(Sealed { json, hash })
 }
 
-/// The index as rows. It is written exactly as given: the adapter adds only
-/// where each item stood, so it can hand them back in the same order.
-fn index_rows(index: &RunIndex) -> Result<(Vec<NewWait>, Vec<NewTimer>), WorkflowError> {
+/// What a run's row is ordered by among runs that started at the same instant:
+/// the bytes of its name in hex.
+///
+/// The port orders names as text, byte by byte. How the database orders text
+/// is the database's business: it could fold case, follow a language's rules,
+/// or count letters outside the first plane as two. Hex is sixteen plain
+/// letters, two for every byte and in the order of the bytes, so comparing two
+/// of these keys letter by letter is comparing the names byte by byte, and the
+/// only thing asked of the database is that `0` to `9` come before `a` to `f`.
+///
+/// The pinned engine (3.3.5) does order names themselves byte by byte: that
+/// was checked once for every Unicode character, by value and through an
+/// index. The key is kept so that the list does not rest on it staying so.
+pub(crate) fn order_key(run: &str) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut key = String::with_capacity(run.len() * 2);
+    for byte in run.bytes() {
+        key.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        key.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+    key
+}
+
+/// The index as it is bound to a write. It is written exactly as given: the
+/// adapter adds only where each question and timer stood, so it can hand them
+/// back in the same order, and whether the core lists a run with this index.
+fn index_bindings(run: &RunId, index: &RunIndex) -> Result<IndexBindings, WorkflowError> {
     fn unwritable<E>(_: E) -> WorkflowError {
         WorkflowError::Backend("this run's index cannot be written".to_owned())
     }
-    let mut bytes = 0_usize;
+    let summary = serde_json::to_string(&index.summary).map_err(unwritable)?;
+    let mut bytes = summary.len();
     let mut waits = Vec::with_capacity(index.waits.len());
     for (ordinal, wait) in index.waits.iter().enumerate() {
         let json = serde_json::to_string(wait).map_err(unwritable)?;
@@ -383,34 +586,222 @@ fn index_rows(index: &RunIndex) -> Result<(Vec<NewWait>, Vec<NewTimer>), Workflo
             "this run's index is {bytes} bytes, and the most kept is {MAX_INDEX_BYTES}"
         )));
     }
-    Ok((waits, timers))
+    let index_trigger = index
+        .trigger
+        .as_ref()
+        .map(|trigger| named(trigger.as_str(), "event"))
+        .transpose()?;
+    Ok(IndexBindings {
+        in_progress: index.in_progress,
+        trial: index.trial,
+        index_trigger,
+        started_at: index.started_at.map(|at| at.0),
+        ended_at: index.ended_at.map(|at| at.0),
+        summary,
+        // The core's own rule for what is a run to list, asked once here so
+        // that a list and a count are one query on an index.
+        listed: RunListing::of(run, index).is_some(),
+        index_form: INDEX_FORM,
+        waits,
+        timers,
+    })
 }
 
 impl SurrealStore {
     /// Defines the workflow tables when this folder does not have them yet, or
     /// has an earlier definition of them. Called from `open`, after the tables
     /// every store carries.
+    ///
+    /// It then brings every run's row up to date, when this folder has not
+    /// recorded that its rows are: see [`Self::bring_run_indexes_up_to_date`].
     pub(crate) async fn apply_workflow_schema(&self) -> Result<(), MemoryError> {
         let wanted = schema::fingerprint(&[WORKFLOW_SCHEMA]);
-        let recorded: Option<String> = self
+        let recorded: Option<SchemaMark> = self
             .query(
-                "SELECT VALUE definitions FROM ONLY meta:workflow_schema;",
+                "SELECT definitions, index_form FROM ONLY meta:workflow_schema;",
                 surrealdb::types::Object::default(),
             )
             .await?
             .take(0)
             .map_err(|error| backend(&error))?;
-        if recorded.as_deref() == Some(wanted.as_str()) {
+        let defined = recorded
+            .as_ref()
+            .is_some_and(|mark| mark.definitions.as_deref() == Some(wanted.as_str()));
+        let rows_current = recorded
+            .as_ref()
+            .is_some_and(|mark| mark.index_form == Some(INDEX_FORM));
+        if defined && rows_current {
             return Ok(());
         }
+        if !defined {
+            // Another fingerprint means another Sovra opened this folder last,
+            // and it may have written rows in its own form. The record that
+            // the rows are current is withdrawn with the definitions, in one
+            // transaction, so a crash from here on is finished at the next
+            // open whichever statement it lands on.
+            self.query(
+                &format!(
+                    "BEGIN TRANSACTION;\n{WORKFLOW_SCHEMA}\nUPSERT meta:workflow_schema SET definitions = $definitions, index_form = NONE;\nCOMMIT TRANSACTION;"
+                ),
+                ("definitions", wanted),
+            )
+            .await?;
+        }
+        self.bring_run_indexes_up_to_date()
+            .await
+            .map_err(|error| MemoryError::Backend(error.to_string()))?;
         self.query(
-            &format!(
-                "BEGIN TRANSACTION;\n{WORKFLOW_SCHEMA}\nUPSERT meta:workflow_schema SET definitions = $definitions;\nCOMMIT TRANSACTION;"
-            ),
-            ("definitions", wanted),
+            "UPSERT meta:workflow_schema SET index_form = $form;",
+            ("form", INDEX_FORM),
         )
         .await?;
         Ok(())
+    }
+
+    /// Works out again, from its journal, the index of every run whose row
+    /// was not written with its last entry by this adapter: a row from before
+    /// the index held what a list of runs needs, or one an earlier Sovra has
+    /// written to since.
+    ///
+    /// The adapter decides nothing here either. It reads the journal back and
+    /// stores what the core's own `RunIndex::of` gives for it, exactly as a
+    /// driver would have handed it over with the run's last entry.
+    ///
+    /// One run is one transaction, and a row is marked in the transaction that
+    /// brings it up to date. A crash part of the way leaves the rest unmarked,
+    /// and the next open carries on with those. Runs are looked up a hundred
+    /// at a time and one journal is held at once, so a folder of any size is
+    /// done in bounded memory.
+    async fn bring_run_indexes_up_to_date(&self) -> Result<(), WorkflowError> {
+        const DOING: &str = "bringing the list of runs up to date";
+        let mut whole = 0_u64;
+        let mut unsound = 0_u64;
+        loop {
+            let mut response = self
+                .workflow_query(
+                    DOING,
+                    STALE_ROWS,
+                    (
+                        "limit",
+                        i64::try_from(REINDEX_BATCH).unwrap_or(i64::MAX),
+                        "form",
+                        INDEX_FORM,
+                    ),
+                )
+                .await?
+                .map_err(|refusal| unexpected(DOING, refusal))?;
+            let rows: Vec<StaleRow> = response.take(0).map_err(|error| failed(DOING, &error))?;
+            if rows.is_empty() {
+                break;
+            }
+            for row in rows {
+                if self.reindex_run(DOING, row).await? {
+                    whole += 1;
+                } else {
+                    unsound += 1;
+                }
+            }
+        }
+        if whole + unsound > 0 {
+            tracing::info!(
+                runs = whole + unsound,
+                unsound,
+                "workflow run rows brought up to date from their journals"
+            );
+        }
+        Ok(())
+    }
+
+    /// Brings one row up to date. `true` when its journal read back sound and
+    /// the whole index was written again.
+    async fn reindex_run(&self, doing: &str, row: StaleRow) -> Result<bool, WorkflowError> {
+        /// A journal cannot move while a folder is being opened. Should one
+        /// ever, it is read again rather than written over.
+        const TRIES: u32 = 4;
+        let run = RunId::new(row.run);
+        for _ in 0..TRIES {
+            let Some(rows) = self.read_rows(doing, &run).await? else {
+                // The row was there a moment ago, and rows are never removed.
+                return Err(WorkflowError::NotFound(run.to_string()));
+            };
+            let count = rows.count;
+            let last = rows.last.clone();
+            // Sound means what it means to a driver: every entry reads, and
+            // the core's own `load` takes the journal with its head.
+            let state = rows.journal().ok().map(|journal| {
+                let state = journal.state();
+                (journal, state)
+            });
+            let (index, sound) = match state {
+                Some((_, Ok(state))) => (RunIndex::of(&state), true),
+                unsound => {
+                    // Nothing may be carried on from this journal, and the
+                    // list says so in the core's own word for it. What its
+                    // entries still show of how the run started is kept, and
+                    // failing that what the row has held since the run began.
+                    let entries = unsound.map(|(journal, _)| journal.entries);
+                    let mut index = RunIndex::of(&fold(entries.as_deref().unwrap_or_default()));
+                    index.summary = RunSummary::Damaged;
+                    index.trigger = index
+                        .trigger
+                        .or_else(|| row.trigger.clone().map(TriggerEventId::new));
+                    index.started_at = index.started_at.or(row.started_at.map(Timestamp));
+                    (index, false)
+                }
+            };
+            let bindings = ReindexBindings {
+                run_key: order_key(run.as_str()),
+                count,
+                last,
+                index: index_bindings(&run, &index)?,
+                run: run.as_str().to_owned(),
+            };
+            let statements = if sound {
+                REINDEX_WHOLE
+            } else {
+                REINDEX_LISTING
+            };
+            match self.workflow_query(doing, statements, bindings).await? {
+                Ok(_) => {
+                    tracing::debug!(
+                        %run,
+                        entries = count,
+                        sound,
+                        "workflow run row brought up to date"
+                    );
+                    return Ok(sound);
+                }
+                Err(Refusal::Conflict { .. }) => {}
+                Err(refusal) => return Err(unexpected(doing, refusal)),
+            }
+        }
+        Err(unavailable(&format!(
+            "{doing}: a run kept changing while it was read"
+        )))
+    }
+
+    /// A run's head and its entries as they are stored, read in one
+    /// transaction. `None` when there is no such run.
+    async fn read_rows(&self, doing: &str, run: &RunId) -> Result<Option<ReadRows>, WorkflowError> {
+        let mut response = self
+            .workflow_query(doing, LOAD, ("run", named(run.as_str(), "run")?))
+            .await?
+            .map_err(|refusal| unexpected(doing, refusal))?;
+        // `BEGIN` has a place of its own among the results, so the two reads
+        // are the second and the third.
+        let head: Option<HeadRow> = response.take(1).map_err(|error| failed(doing, &error))?;
+        let Some(head) = head else {
+            return Ok(None);
+        };
+        let mut entries: Vec<EntryRow> = response.take(2).map_err(|error| failed(doing, &error))?;
+        // The order is part of what is handed back, so it does not rest on the
+        // database's own ordering of a query.
+        entries.sort_by_key(|row| row.position);
+        Ok(Some(ReadRows {
+            count: head.count,
+            last: head.last,
+            entries,
+        }))
     }
 
     /// Runs statements for the workflow port. A transaction that lost to
@@ -490,22 +881,19 @@ impl SurrealStore {
         index: &RunIndex,
     ) -> Result<Result<Sealed, Refusal>, WorkflowError> {
         let sealed = seal(entry)?;
-        let (waits, timers) = index_rows(index)?;
         let bindings = WriteBindings {
             run: named(run.as_str(), "run")?,
+            run_key: order_key(run.as_str()),
             entry_run: named(entry.run.as_str(), "run")?,
             workflow: workflow.to_owned(),
             trigger: trigger.to_owned(),
-            started_at: entry.at.0,
             seq: stored(entry.seq, "the entry number")?,
             prev: entry.prev.map(|prev| prev.to_hex()),
             owner: stored(entry.owner, "the owner number")?,
             hash: sealed.hash.to_hex(),
             bytes: i64::try_from(sealed.json.len()).unwrap_or(i64::MAX),
             json: sealed.json.clone(),
-            in_progress: index.in_progress,
-            waits,
-            timers,
+            index: index_bindings(run, index)?,
         };
         Ok(self
             .workflow_query(doing, statements, bindings)
@@ -643,46 +1031,10 @@ impl WorkflowStore for SurrealStore {
     }
 
     async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
-        const DOING: &str = "reading a run";
-        let mut response = self
-            .workflow_query(DOING, LOAD, ("run", named(run.as_str(), "run")?))
+        self.read_rows("reading a run", run)
             .await?
-            .map_err(|refusal| unexpected(DOING, refusal))?;
-        // `BEGIN` has a place of its own among the results, so the two reads
-        // are the second and the third.
-        let head: Option<HeadRow> = response.take(1).map_err(|error| failed(DOING, &error))?;
-        let Some(head) = head else {
-            return Err(WorkflowError::NotFound(run.to_string()));
-        };
-        let mut rows: Vec<EntryRow> = response.take(2).map_err(|error| failed(DOING, &error))?;
-        // The order is part of what is handed back, so it does not rest on the
-        // database's own ordering of a query.
-        rows.sort_by_key(|row| row.position);
-        let mut entries = Vec::with_capacity(rows.len());
-        for row in rows {
-            // The parse error is not passed on: it can quote the entry.
-            let entry: JournalEntry = serde_json::from_str(&row.json).map_err(|_| {
-                WorkflowError::Backend(format!(
-                    "entry {} of this run is stored as {} bytes that cannot be read",
-                    row.position,
-                    row.json.len()
-                ))
-            })?;
-            entries.push(entry);
-        }
-        let last = head
-            .last
-            .as_deref()
-            .map(ContentHash::from_hex)
-            .transpose()
-            .map_err(|_| failed(DOING, &"the stored hash of the last entry is not a hash"))?;
-        Ok(StoredJournal {
-            entries,
-            head: JournalHead {
-                count: read_back(head.count, "entry count")?,
-                last,
-            },
-        })
+            .ok_or_else(|| WorkflowError::NotFound(run.to_string()))?
+            .journal()
     }
 
     async fn runs_in_progress(&self) -> Result<Vec<(RunId, WorkflowId)>, WorkflowError> {
@@ -723,6 +1075,88 @@ impl WorkflowStore for SurrealStore {
         let total = rows.first().map_or(0, |row| row.total);
         // More runs than fit are still "too many" to whoever is counting.
         Ok(u32::try_from(total.max(0)).unwrap_or(u32::MAX))
+    }
+
+    async fn list_runs(
+        &self,
+        workflow: &WorkflowId,
+        limit: usize,
+        before: Option<&RunCursor>,
+    ) -> Result<Vec<RunListing>, WorkflowError> {
+        const DOING: &str = "listing a workflow's runs";
+        let workflow_name = named(workflow.as_str(), "workflow")?;
+        let limit = limit.min(MAX_RUNS_LISTED);
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let most = i64::try_from(limit).unwrap_or(i64::MAX);
+        let found = match before {
+            None => {
+                self.workflow_query(DOING, LIST_RUNS, ("workflow", workflow_name, "limit", most))
+                    .await?
+            }
+            // A cursor is a place in the order, whether or not a run stands
+            // there: its name is turned into a key like any run's.
+            Some(cursor) => {
+                self.workflow_query(
+                    DOING,
+                    LIST_RUNS_AFTER,
+                    AfterBindings {
+                        workflow: workflow_name,
+                        limit: most,
+                        at: cursor.started_at.0,
+                        key: order_key(cursor.run.as_str()),
+                    },
+                )
+                .await?
+            }
+        };
+        let mut response = found.map_err(|refusal| unexpected(DOING, refusal))?;
+        let rows: Vec<ListedRow> = response.take(0).map_err(|error| failed(DOING, &error))?;
+        let mut runs = Vec::with_capacity(rows.len());
+        for row in rows {
+            // The parse error is not passed on: it can quote the summary,
+            // which may hold words a person wrote into a workflow.
+            let summary: RunSummary = serde_json::from_str(&row.summary).map_err(|_| {
+                WorkflowError::Backend(format!(
+                    "what the list says of run {} is stored as {} bytes that cannot be read",
+                    row.run,
+                    row.summary.len()
+                ))
+            })?;
+            let run = RunId::new(row.run);
+            // The row as the index it was written from, and the core's own
+            // rule for what a list shows of it.
+            let index = RunIndex {
+                in_progress: row.in_progress,
+                waits: Vec::new(),
+                timers: Vec::new(),
+                trial: row.trial,
+                trigger: row.index_trigger.map(TriggerEventId::new),
+                started_at: row.started_at.map(Timestamp),
+                ended_at: row.ended_at.map(Timestamp),
+                summary,
+            };
+            runs.extend(RunListing::of(&run, &index));
+        }
+        // The database chose and ordered the page. The core's rule is put to
+        // it once more, so what is handed back is in the core's order by the
+        // core's own comparison.
+        Ok(RunListing::page(runs, limit, before))
+    }
+
+    async fn count_runs(&self, workflow: &WorkflowId) -> Result<u64, WorkflowError> {
+        const DOING: &str = "counting a workflow's runs";
+        let mut response = self
+            .workflow_query(
+                DOING,
+                COUNT_RUNS,
+                ("workflow", named(workflow.as_str(), "workflow")?),
+            )
+            .await?
+            .map_err(|refusal| unexpected(DOING, refusal))?;
+        let rows: Vec<CountRow> = response.take(0).map_err(|error| failed(DOING, &error))?;
+        read_back(rows.first().map_or(0, |row| row.total), "count of runs")
     }
 
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {

@@ -280,6 +280,7 @@ fn saving_a_note(class: EffectClass) -> Covered {
         class,
         leaves_computer: false,
         undo: None,
+        stand_ins: BTreeMap::new(),
     }
 }
 
@@ -415,6 +416,7 @@ fn watch(name: &str, status: &str) -> Box<RunWatch> {
             tries: 1,
             started_at: Some(Timestamp(3)),
             ended_at: None,
+            would: None,
         }],
         entries: 2,
         started_at: Some(Timestamp(2)),

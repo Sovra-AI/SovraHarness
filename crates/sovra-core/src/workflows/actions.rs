@@ -52,14 +52,29 @@ pub struct ActionCall {
     /// The class of this call, which can be stricter than its action's.
     pub class: EffectClass,
     pub leaves_computer: bool,
+    /// The call belongs to a trial run: the run behind **Try it**. Such a
+    /// call only ever reads and stays on this computer. A runner that is
+    /// handed one and would do anything else with it must refuse instead:
+    /// see [`Self::refused_in_a_trial`].
+    pub trial: bool,
 }
 
 impl ActionCall {
     /// The call that carries out the try `planned` started, in the run `state`
     /// is the state of.
+    ///
+    /// Refused for a trial run unless the call reads and stays on this
+    /// computer. The journal of a trial never holds the start of anything
+    /// else, so this only fails for a driver that did not write the entry
+    /// first.
     pub fn for_step(state: &RunState, planned: &StepPlanned) -> Result<Self, WorkflowError> {
         let (run, workflow) = ids(state)?;
+        let trial = state.is_trial();
+        if trial && (planned.class != EffectClass::Reads || planned.leaves_computer) {
+            return Err(WorkflowError::TrialChangesNothing);
+        }
         Ok(Self {
+            trial,
             run,
             workflow,
             action: planned.action.clone(),
@@ -102,6 +117,11 @@ impl ActionCall {
         deadline: Timestamp,
     ) -> Result<Self, WorkflowError> {
         let (run, workflow) = ids(state)?;
+        // A trial changed nothing, so it has nothing to put back, and
+        // putting a step back is itself a change.
+        if state.is_trial() {
+            return Err(WorkflowError::TrialChangesNothing);
+        }
         let step = state
             .attempts(&undo.step)
             .last()
@@ -131,7 +151,42 @@ impl ActionCall {
             inputs,
             key: undo.key,
             deadline,
+            trial: false,
         })
+    }
+
+    /// Why this call must not be carried out, when it belongs to a trial run
+    /// and is anything but a look that stays on this computer. `None` for a
+    /// call of a real run, and for a trial's call that may go ahead.
+    ///
+    /// The journal already keeps a trial to reads, by what the run recorded
+    /// about its actions when it started. This asks `catalogue`, which is
+    /// what Sovra knows about the action **now**, so a trial is kept to
+    /// reads even where that record is wrong or old: an action the catalogue
+    /// does not describe, one that changes something, and one that reaches
+    /// another computer are all refused. A driver asks this before it hands
+    /// a call to a runner, and writes the reason as "it did not happen".
+    pub fn refused_in_a_trial(&self, catalogue: &ActionCatalogue) -> Option<String> {
+        if !self.trial {
+            return None;
+        }
+        let reads_here = |class: EffectClass, leaves_computer: bool| {
+            class == EffectClass::Reads && !leaves_computer
+        };
+        let known = catalogue.get(&self.action).is_some_and(|spec| {
+            reads_here(
+                spec.facts().class_of_call(&self.inputs),
+                spec.leaves_computer(),
+            )
+        });
+        if known && reads_here(self.class, self.leaves_computer) {
+            return None;
+        }
+        Some(
+            "This is a try, and this step could change something or reach another computer, so \
+             Sovra did not do it."
+                .to_owned(),
+        )
     }
 }
 
@@ -534,6 +589,7 @@ mod tests {
                 deadline: planned.deadline,
                 class: planned.class,
                 leaves_computer: planned.leaves_computer,
+                trial: false,
             }
         );
         assert_eq!(call.action.as_str(), "message.send");
@@ -798,6 +854,7 @@ mod tests {
                 // The class is the undo action's own, not its step's.
                 class: EffectClass::RepeatSafe,
                 leaves_computer: true,
+                trial: false,
             }
         );
         assert!(call.connection.is_some());
@@ -943,6 +1000,7 @@ mod tests {
                 .into_iter()
                 .map(|name| (name.clone(), catalogue.facts(name)))
                 .collect(),
+            trial: None,
         };
         let mut older = Trial {
             definition,

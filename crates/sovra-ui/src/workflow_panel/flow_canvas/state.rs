@@ -3,7 +3,8 @@
 
 use gpui_kit::assets::IconName;
 // The state of a step in a run, as `sovra-core` reads it from the journal.
-// Named apart from this module's own `StepState`, which has one state more.
+// Named apart from this module's own `StepState`, which has the same states
+// and adds how each one looks.
 use sovra_core::workflows::StepState as RunStepState;
 use sovra_core::workflows::{BoxKind, Mark};
 
@@ -48,33 +49,30 @@ impl StepState {
         Self::Skipped,
     ];
 
-    /// The word on screen beside the state's icon. A state a run can be in
-    /// has the words the run's own view gives it, so the picture and the list
-    /// of runs cannot name one state two ways.
+    /// The word on screen beside the state's icon. Every state has the words
+    /// the run's own view gives it, so the picture and the list of runs
+    /// cannot name one state two ways.
     #[must_use]
     pub fn words(self) -> &'static str {
-        match self.in_a_run() {
-            Some(state) => state.words(),
-            None => "Would do",
-        }
+        self.in_a_run().words()
     }
 
-    /// This state as the run view in `sovra-core` names it. `None` for "would
-    /// do", which only a **Try it** has.
-    const fn in_a_run(self) -> Option<RunStepState> {
-        Some(match self {
+    /// This state as the run view in `sovra-core` names it. Every state has
+    /// one there: "would do" is the state of a step a trial run only showed.
+    const fn in_a_run(self) -> RunStepState {
+        match self {
             Self::NotReached => RunStepState::NotReached,
             Self::Waiting => RunStepState::Waiting,
             Self::Running => RunStepState::Running,
             Self::Done => RunStepState::Done,
             Self::Failed => RunStepState::Failed,
             Self::NeedsYou => RunStepState::NeedsYou,
-            Self::WouldDo => return None,
+            Self::WouldDo => RunStepState::WouldDo,
             Self::PutBack => RunStepState::PutBack,
             Self::CannotTell => RunStepState::CannotTell,
             Self::Refused => RunStepState::Refused,
             Self::Skipped => RunStepState::Skipped,
-        })
+        }
     }
 
     pub(super) const fn icon(self) -> IconName {
@@ -118,6 +116,7 @@ impl From<RunStepState> for StepState {
             RunStepState::Done => Self::Done,
             RunStepState::Failed => Self::Failed,
             RunStepState::NeedsYou => Self::NeedsYou,
+            RunStepState::WouldDo => Self::WouldDo,
             RunStepState::PutBack => Self::PutBack,
             RunStepState::CannotTell => Self::CannotTell,
             RunStepState::Refused => Self::Refused,
@@ -181,6 +180,8 @@ mod tests {
             RunStepState::Done,
             RunStepState::Failed,
             RunStepState::NeedsYou,
+            // The state of a step a trial run showed and did not do.
+            RunStepState::WouldDo,
             RunStepState::PutBack,
             RunStepState::CannotTell,
             RunStepState::Refused,
@@ -190,17 +191,18 @@ mod tests {
         for state in of_a_run {
             let here = StepState::from(state);
             assert_eq!(here.words(), state.words(), "{state:?}");
-            assert_eq!(here.in_a_run(), Some(state));
+            assert_eq!(here.in_a_run(), state);
             shown.insert(here);
         }
-        // Ten states of a run, each shown as its own. The one state left
-        // over is the one a run cannot be in.
+        // Eleven states of a run, each shown as its own, and the picture has
+        // no state a run cannot be in.
         assert_eq!(shown.len(), of_a_run.len());
         let only_here: Vec<StepState> = StepState::ALL
             .into_iter()
             .filter(|state| !shown.contains(state))
             .collect();
-        assert_eq!(only_here, [StepState::WouldDo]);
+        assert_eq!(only_here, []);
+        assert_eq!(StepState::from(RunStepState::WouldDo), StepState::WouldDo);
         assert_eq!(StepState::WouldDo.words(), "Would do");
         assert_eq!(StepState::Failed.words(), "Did not work");
     }

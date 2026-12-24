@@ -22,12 +22,18 @@
 //! - `run.rs`: a run as a journal of entries, the fold that turns a journal
 //!   into a [`RunState`], [`next`], which says what a driver must do now, and
 //!   the bounds on everything an entry holds;
+//! - `run/trial.rs`: what only a trial run has, the run behind **Try it**
+//!   ([`start_trial`]): what a step would do ([`WouldStep`]), stand-ins for
+//!   what was not done, and the walk that follows an **If** both ways;
 //! - `actions.rs`: the port a driver asks through to have one action carried
 //!   out ([`ActionRunner`]);
-//! - `store.rs`: the storage port a driver appends to ([`WorkflowStore`]);
+//! - `store.rs`: the storage port a driver appends to ([`WorkflowStore`]),
+//!   and what a list of a workflow's runs holds ([`RunListing`]);
 //! - `summary.rs`: the one writer of every sentence about a workflow, and
 //!   the "What this can do" card ([`sentences`], [`can_do_card`]);
 //! - `view.rs`: a run read back step by step for a person ([`run_view`]);
+//! - `trial_report.rs`: whether a trial run worked ([`trial_result`]) and
+//!   what it could not show ([`trial_notes`]);
 //! - `flow.rs`: where everything in a picture of a workflow goes
 //!   ([`layout`]);
 //! - `edit.rs`: the small checked edits a workflow is built and changed
@@ -63,6 +69,7 @@ mod store;
 mod summary;
 #[cfg(test)]
 mod testing;
+mod trial_report;
 mod view;
 
 // The tests a review of this module left behind, one for each fault it found.
@@ -100,16 +107,25 @@ pub use flow::{
     UndoItem, UndoLane, layout, slot_at,
 };
 pub use run::{
-    Answer, Asked, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry, JournalEntry,
-    JournalHead, LimitHit, Lost, NotRunReason, Occurrence, Outcome, Rejected, RepeatKey, RunEvent,
-    RunId, RunState, RunStatus, StartDecision, StartLoad, StartedBy, StepPlanned, StopReason,
-    TimerRef, TimerSet, TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId, WaitOpened,
-    WhenExpired, fold, load, may_start, next, repeat_key, start, undo_key, wake_at,
+    Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry,
+    JournalEntry, JournalHead, LimitHit, Lost, NotDone, NotRunReason, Occurrence, Outcome,
+    Rejected, RepeatKey, RunEvent, RunId, RunState, RunStatus, StandIn, StartDecision, StartLoad,
+    StartedBy, StepPlanned, StopReason, TimerRef, TimerSet, TrialAction, TrialFacts,
+    TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId, WaitOpened, WhenExpired, Would,
+    WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, load, may_start, next, repeat_key,
+    start, start_trial, undo_key, wake_at,
 };
 pub use start_time::{ClockTime, MAX_START_GAP_MS, StartDay, StartTime};
-pub use store::{DueTimer, OpenWait, RunIndex, StartClaim, StoredJournal, WorkflowStore};
+pub use store::{
+    DueTimer, MAX_LISTED_WORDS_BYTES, MAX_RUNS_LISTED, OpenWait, RunCursor, RunEnding, RunIndex,
+    RunListing, RunProgress, RunSummary, StartClaim, StoredJournal, WorkflowStore,
+};
 pub use summary::{CanDoCard, Sentence, can_do_card, sentences};
-pub use view::{RunView, StepState, StepView, run_view};
+pub use trial_report::{TrialNote, TrialNoteKind, TrialResult, trial_notes, trial_result};
+pub use view::{
+    MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, RunView, StepState, StepView,
+    WouldInput, WouldKind, WouldView, run_view,
+};
 
 /// Everything in this module that can be refused: a workflow that cannot be read,
 /// a journal entry that does not fit the run, a wrong version handed to [`next`],
@@ -212,6 +228,28 @@ pub enum WorkflowError {
     EntryTooLarge,
     #[error("that step is not inside a repeat, so it has no place in one")]
     NotInARepeat,
+    #[error(
+        "a trial run is started by hand under a name of its own, and no other run is started \
+         that way"
+    )]
+    NotATrialStart,
+    #[error("a trial run ends as a trial run, and no other run does")]
+    NotATrialEnding,
+    #[error(
+        "this is a trial run: it never carries out a step that would change or send anything, \
+         and it puts nothing back"
+    )]
+    TrialChangesNothing,
+    #[error("a trial run does not wait: it notes how long a real run would wait and goes on")]
+    TrialDoesNotWait,
+    #[error("that can only be written in a trial run, and this is a real run")]
+    OnlyInATrial,
+    #[error("that step already has its place in this trial run, and a step is shown once")]
+    AlreadyTried,
+    #[error(
+        "what that step is said to give back in a trial is not what its action says it gives back"
+    )]
+    StandInDoesNotFit,
     #[error("that entry belongs to another run")]
     WrongRun,
     #[error(

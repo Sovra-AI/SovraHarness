@@ -31,8 +31,8 @@ use sovra_core::workflow_runs::{
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Choice, DoStep,
-    DueTimer, Edit, Input, JournalEntry, OnExpiry, OpenWait, RepeatKey, RunId, RunIndex,
-    SequenceRef, Slot, StartClaim, Step, StepId, StepState, StoredJournal, Template,
+    DueTimer, Edit, Input, JournalEntry, OnExpiry, OpenWait, RepeatKey, RunCursor, RunId, RunIndex,
+    RunListing, SequenceRef, Slot, StartClaim, Step, StepId, StepState, StoredJournal, Template,
     TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore, builtin_actions,
 };
 use sovra_core::{AgUiEvent, AgentConfig, Command, Event, MemoryStore, Timestamp};
@@ -155,6 +155,21 @@ impl WorkflowStore for WhileAlive {
     ) -> Result<u32, WorkflowError> {
         self.life.check()?;
         self.store.runs_started_since(workflow, since).await
+    }
+
+    async fn list_runs(
+        &self,
+        workflow: &WorkflowId,
+        limit: usize,
+        before: Option<&RunCursor>,
+    ) -> Result<Vec<RunListing>, WorkflowError> {
+        self.life.check()?;
+        self.store.list_runs(workflow, limit, before).await
+    }
+
+    async fn count_runs(&self, workflow: &WorkflowId) -> Result<u64, WorkflowError> {
+        self.life.check()?;
+        self.store.count_runs(workflow).await
     }
 
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
