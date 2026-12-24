@@ -18,7 +18,7 @@ use super::effects::{
     ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, Phrase, PlaceKind, TextRule,
     folder_name,
 };
-use super::run::Covered;
+use super::run::{Covered, StandIn};
 use crate::time_zone::LocalZone;
 use crate::{ScheduleCadence, Weekday};
 
@@ -273,7 +273,7 @@ pub(super) fn any_of_words(items: &[String]) -> String {
     }
 }
 
-fn all_of_words(items: &[String]) -> String {
+pub(super) fn all_of_words(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [only] => only.clone(),
@@ -292,7 +292,7 @@ fn quoted(items: &[String]) -> Vec<String> {
 
 /// `text` with a capital first letter. Text that starts with anything but a
 /// letter (a bracket, a quote, a number) comes back as it is.
-fn capitalised(text: &str) -> String {
+pub(super) fn capitalised(text: &str) -> String {
     let mut letters = text.chars();
     match letters.next() {
         Some(first) if first.is_alphabetic() => first.to_uppercase().chain(letters).collect(),
@@ -571,16 +571,7 @@ impl Covered {
         let Some(spec) = catalogue.get(&self.action) else {
             return not_known(&self.action);
         };
-        action_words(&spec.sentence, |name| {
-            let value = self.inputs.get(name)?;
-            Some(Said {
-                words: value_in(value, spec.inputs.get(name)),
-                yes: match value {
-                    Value::YesNo(yes) => Some(*yes),
-                    Value::Text(_) | Value::Number(_) | Value::List(_) | Value::Record(_) => None,
-                },
-            })
-        })
+        call_words(&spec.sentence, &self.inputs, &spec.inputs, &self.stand_ins)
     }
 
     /// Every place the action a yes covers can reach, in full, one sentence
@@ -602,10 +593,44 @@ impl Covered {
     }
 }
 
+/// One call of an action as a phrase with the values it is given in it:
+/// `move "a.pdf" from "Inbox" into "Paid"`. `specs` says what each input is,
+/// so a folder reads by its last name.
+///
+/// `stand_ins` is only ever filled in a trial run. An input it names does
+/// not hold real data. When the whole input is a stand-in, the words that
+/// say so are read out in place of the value, so a stand-in number never
+/// reads as a number; and a stand-in yes-or-no is never taken for a yes or
+/// a no, so what a yes would do is still said.
+pub(super) fn call_words(
+    sentence: &[Phrase],
+    inputs: &BTreeMap<String, Value>,
+    specs: &BTreeMap<String, InputSpec>,
+    stand_ins: &BTreeMap<String, StandIn>,
+) -> String {
+    action_words(sentence, |name| {
+        let value = inputs.get(name)?;
+        let stand_in = stand_ins.get(name);
+        Some(Said {
+            words: stand_in
+                .and_then(|stand_in| stand_in.shown_as.clone())
+                .unwrap_or_else(|| value_in(value, specs.get(name))),
+            yes: match value {
+                Value::YesNo(yes) if stand_in.is_none() => Some(*yes),
+                Value::YesNo(_)
+                | Value::Text(_)
+                | Value::Number(_)
+                | Value::List(_)
+                | Value::Record(_) => None,
+            },
+        })
+    })
+}
+
 /// How a fixed value reads in a sentence when it fills the input `spec`
 /// describes. A folder is read out by its last name, which is what a person
 /// calls it; where it is in full is on the card and beside a question.
-fn value_in(value: &Value, spec: Option<&InputSpec>) -> String {
+pub(super) fn value_in(value: &Value, spec: Option<&InputSpec>) -> String {
     match (value, spec.and_then(|spec| spec.rule)) {
         (Value::Text(location), Some(TextRule::FolderLocation)) => {
             format!("\"{}\"", folder_name(location))
@@ -643,17 +668,17 @@ pub(super) fn place_words(input: &Input) -> String {
 }
 
 /// How an action Sovra does not have is named in place of its sentence.
-fn not_known(action: &ActionName) -> String {
+pub(super) fn not_known(action: &ActionName) -> String {
     format!("use \"{action}\", which this Sovra does not have")
 }
 
 /// One input of an action, as a sentence needs it.
-struct Said {
+pub(super) struct Said {
     /// How its value reads: `"Paid"`, `[the total from step 1]`.
-    words: String,
+    pub(super) words: String,
     /// Whether it is a plain yes or a plain no. `None` when it is anything
     /// else, or is only known once the workflow runs.
-    yes: Option<bool>,
+    pub(super) yes: Option<bool>,
 }
 
 /// An action's sentence. `said` gives each input the call is given, and
@@ -663,7 +688,7 @@ struct Said {
 /// step list, the words in a box of the picture, what would put a step back,
 /// and the action a person says yes to. They differ only in what they know of
 /// the inputs, so none of them can leave out what another says.
-fn action_words(sentence: &[Phrase], said: impl Fn(&str) -> Option<Said>) -> String {
+pub(super) fn action_words(sentence: &[Phrase], said: impl Fn(&str) -> Option<Said>) -> String {
     let mut text = String::new();
     for phrase in sentence {
         let piece = match phrase {
@@ -712,7 +737,7 @@ pub(super) fn action_outline(sentence: &[Phrase]) -> String {
     action_words(sentence, |_| None)
 }
 
-fn value_words(value: &Value) -> String {
+pub(super) fn value_words(value: &Value) -> String {
     match value {
         Value::Text(text) => format!("\"{text}\""),
         Value::Number(number) => number.words(),

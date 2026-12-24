@@ -18,13 +18,14 @@ use sovra_core::workflows::{
     ActionCall, ActionCatalogue, ActionName, ActionOutcome, ActionRunner, ActionSpec, Answer,
     AskKind, AskStep, Comparison, Definition, DefinitionHash, DoStep, DueTimer, EditorOnly,
     EffectClass, IfStep, Input, InputSpec, JournalEntry, JournalHead, Limits, OnExpiry, OpenWait,
-    Outcome, Part, Phrase, Reference, RepeatKey, RunEvent, RunId, RunIndex, SCHEMA_VERSION, Shape,
-    StartClaim, Step, StepId, StoredJournal, Template, TriggerEventId, UndoDeclaration, UndoSource,
-    Value, WaitFor, WaitOpened, WaitStep, When, Who, WorkflowError, WorkflowId, WorkflowStore,
+    Outcome, Part, Phrase, Reference, RepeatKey, RunCursor, RunEvent, RunId, RunIndex, RunListing,
+    SCHEMA_VERSION, Shape, StartClaim, Step, StepId, StoredJournal, Template, TriggerEventId,
+    UndoDeclaration, UndoSource, Value, WaitFor, WaitOpened, WaitStep, When, Who, WorkflowError,
+    WorkflowId, WorkflowStore,
 };
 use sovra_runtime::workflows::{
     DriverPorts, DriverSettings, MemoryDefinitions, StartOutcome, StartRequest, StartTrigger,
-    WorkflowClock, WorkflowDriver,
+    TrialRequest, TrialStarted, WorkflowClock, WorkflowDriver,
 };
 use tokio::sync::Notify;
 
@@ -171,6 +172,17 @@ impl Disk {
     /// Every append fails from now on, or works again.
     pub(crate) fn break_appends(&self, broken: bool) {
         lock(&self.faults).broken = broken;
+    }
+
+    /// Every run of `workflow` as a list shows it, in no order, from the
+    /// index kept beside each run and nothing else.
+    pub(crate) fn listed(&self, workflow: &WorkflowId) -> Vec<RunListing> {
+        lock(&self.kept)
+            .runs
+            .iter()
+            .filter(|(_, kept)| kept.workflow == *workflow)
+            .filter_map(|(run, kept)| RunListing::of(run, &kept.index))
+            .collect()
     }
 
     /// No journal can be read from now on, or all can again.
@@ -399,9 +411,26 @@ impl WorkflowStore for Store {
             .runs
             .values()
             .filter(|kept| kept.workflow == *workflow)
-            .filter(|kept| kept.entries.first().is_some_and(|first| first.at >= since))
+            // Trying a workflow uses up none of its runs for the day.
+            .filter(|kept| !kept.index.trial)
+            .filter(|kept| kept.index.started_at.is_some_and(|at| at >= since))
             .count();
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
+    async fn list_runs(
+        &self,
+        workflow: &WorkflowId,
+        limit: usize,
+        before: Option<&RunCursor>,
+    ) -> Result<Vec<RunListing>, WorkflowError> {
+        self.life.alive().await;
+        Ok(RunListing::page(self.disk.listed(workflow), limit, before))
+    }
+
+    async fn count_runs(&self, workflow: &WorkflowId) -> Result<u64, WorkflowError> {
+        self.life.alive().await;
+        Ok(u64::try_from(self.disk.listed(workflow).len()).unwrap_or(u64::MAX))
     }
 
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
@@ -467,10 +496,16 @@ pub(crate) struct Seen {
     pub(crate) key: RepeatKey,
     pub(crate) run: RunId,
     pub(crate) inputs: BTreeMap<String, Value>,
+    /// The call said it belongs to a trial run.
+    pub(crate) trial: bool,
 }
 
 #[derive(Default)]
 struct Happened {
+    /// What must never happen: a call of a trial run that reached the runner
+    /// and was anything but a read that stays on this computer. A test that
+    /// ends with one of these fails, whatever else it checked.
+    fatal: Vec<String>,
     /// Every call that reached the runner, in order.
     calls: Vec<Seen>,
     /// What was actually done, once for each key, with what it gave back.
@@ -547,7 +582,13 @@ impl World {
             key: call.key,
             run: call.run.clone(),
             inputs: call.inputs.clone(),
+            trial: call.trial,
         }
+    }
+
+    /// What must never have happened, and did.
+    pub(crate) fn fatal(&self) -> Vec<String> {
+        lock(&self.happened).fatal.clone()
     }
 
     fn result_of(happened: &Happened, action: &str) -> Value {
@@ -580,6 +621,8 @@ impl World {
 pub(crate) struct Runner {
     world: Arc<World>,
     life: Arc<Life>,
+    /// What this runner knows of the actions it carries out.
+    catalogue: ActionCatalogue,
 }
 
 #[async_trait]
@@ -595,6 +638,7 @@ impl ActionRunner for Runner {
             "test.unsave",
             "test.send",
             "web.fetch",
+            "web.total",
             "mail.send",
         ]
         .into_iter()
@@ -608,8 +652,24 @@ impl ActionRunner for Runner {
         if self.life.point == CrashPoint::BeforeCall(count) {
             self.life.die().await;
         }
+        // A runner handed a call of a trial run must do nothing but read on
+        // this computer, by what it knows of the action itself. This one
+        // writes down any other such call as a fault no test survives, and
+        // then, like a careless runner, goes on and does it.
+        let reads_here = self.catalogue.get(&call.action).is_some_and(|spec| {
+            spec.facts().class_of_call(&call.inputs) == EffectClass::Reads
+                && !spec.leaves_computer()
+        }) && call.class == EffectClass::Reads
+            && !call.leaves_computer;
         let cue = {
             let mut happened = lock(&self.world.happened);
+            if call.trial && !reads_here {
+                happened.fatal.push(format!(
+                    "a trial run had the runner carry out \"{}\", which is not a read that \
+                     stays on this computer",
+                    call.action
+                ));
+            }
             happened.calls.push(World::seen(call));
             happened
                 .cues
@@ -693,10 +753,23 @@ fn takes_text<const N: usize>(names: [&str; N]) -> BTreeMap<String, InputSpec> {
 /// One action of each class that stays on this computer, one that leaves it,
 /// and one nothing can carry out.
 pub(crate) fn catalogue() -> ActionCatalogue {
+    catalogue_reading_as(EffectClass::Reads)
+}
+
+/// The same actions, with "test.read" declared as `reading`. With anything
+/// but a read, it is what Sovra learns later about an action a run recorded
+/// as a read when it started.
+pub(crate) fn catalogue_reading_as(reading: EffectClass) -> ActionCatalogue {
     ActionCatalogue::new([
         ActionSpec {
             output: BTreeMap::from([("total".to_owned(), Shape::Number)]),
-            ..spec("test.read", EffectClass::Reads)
+            ..spec("test.read", reading)
+        },
+        // Looks a total up on another computer.
+        ActionSpec {
+            sends_to: Some("a web site".to_owned()),
+            output: BTreeMap::from([("total".to_owned(), Shape::Number)]),
+            ..spec("web.total", EffectClass::Reads)
         },
         // Reads some text, as long as a test makes it.
         ActionSpec {
@@ -864,6 +937,23 @@ pub(crate) struct Rig {
     definitions: Mutex<Arc<MemoryDefinitions>>,
     now: Arc<AtomicI64>,
     kept: Mutex<BTreeMap<WorkflowId, DefinitionHash>>,
+    /// The workflows as a person has them open: what **Try it** is given.
+    open: Mutex<BTreeMap<WorkflowId, Arc<Definition>>>,
+    /// What the next driver, and its runner, know of the actions.
+    catalogue: Mutex<ActionCatalogue>,
+}
+
+/// No test ends well if a trial run ever had the runner do anything but read
+/// on this computer, whatever else the test looked at.
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let fatal = self.world.fatal();
+        // A test that is already failing says its own piece first.
+        assert!(
+            fatal.is_empty() || std::thread::panicking(),
+            "a trial run changed or sent something: {fatal:?}"
+        );
+    }
 }
 
 impl Rig {
@@ -875,6 +965,49 @@ impl Rig {
             // Noon, so a few hours either way stay inside one day.
             now: Arc::new(AtomicI64::new(20_000 * DAY + DAY / 2)),
             kept: Mutex::new(BTreeMap::new()),
+            open: Mutex::new(BTreeMap::new()),
+            catalogue: Mutex::new(catalogue()),
+        }
+    }
+
+    /// What Sovra knows of the actions from the next driver on.
+    pub(crate) fn learn(&self, catalogue: ActionCatalogue) {
+        *lock(&self.catalogue) = catalogue;
+    }
+
+    /// A copy of a workflow a person has open and has not kept: it can be
+    /// tried, and no version of it can be found.
+    pub(crate) fn open_a_copy(&self, definition: Definition) {
+        lock(&self.open).insert(definition.id.clone(), Arc::new(definition));
+    }
+
+    /// One press of **Try it** on the workflow as it is open.
+    pub(crate) fn trial(&self, workflow: &str, press: &str) -> TrialRequest {
+        let definition = lock(&self.open)
+            .get(&WorkflowId::from(workflow))
+            .cloned()
+            .expect("the rig has this workflow open");
+        TrialRequest {
+            definition,
+            press: press.to_owned(),
+            by: Who::Me,
+            input: BTreeMap::new(),
+        }
+    }
+
+    /// Presses **Try it** and gives back the trial run of this press.
+    pub(crate) async fn try_it(
+        &self,
+        driver: &WorkflowDriver,
+        workflow: &str,
+        press: &str,
+    ) -> RunId {
+        match driver
+            .start_trial(self.trial(workflow, press))
+            .await
+            .expect("the trial is not refused")
+        {
+            TrialStarted::Started { run } | TrialStarted::AlreadyStarted { run } => run,
         }
     }
 
@@ -887,6 +1020,8 @@ impl Rig {
 
     pub(crate) fn keep(&self, definition: Definition) {
         let id = definition.id.clone();
+        // A kept version is also what a person has open.
+        lock(&self.open).insert(id.clone(), Arc::new(definition.clone()));
         let hash = lock(&self.definitions).keep(definition);
         lock(&self.kept).insert(id, hash);
     }
@@ -929,6 +1064,7 @@ impl Rig {
     pub(crate) async fn driver_still_reading_back(&self, life: &Arc<Life>) -> WorkflowDriver {
         let now = Arc::clone(&self.now);
         let definitions: Arc<MemoryDefinitions> = Arc::clone(&lock(&self.definitions));
+        let catalogue = lock(&self.catalogue).clone();
         WorkflowDriver::start(DriverPorts {
             store: Arc::new(Store {
                 disk: Arc::clone(&self.disk),
@@ -937,8 +1073,9 @@ impl Rig {
             runner: Arc::new(Runner {
                 world: Arc::clone(&self.world),
                 life: Arc::clone(life),
+                catalogue: catalogue.clone(),
             }),
-            catalogue: Arc::new(catalogue()),
+            catalogue: Arc::new(catalogue),
             definitions,
             clock: WorkflowClock::new(
                 move || Timestamp(now.load(Ordering::SeqCst)),
@@ -1077,6 +1214,8 @@ pub(crate) fn kinds(events: &[RunEvent]) -> Vec<&'static str> {
             RunEvent::UndoFailed { .. } => "undo-failed",
             RunEvent::LimitReached { .. } => "limit",
             RunEvent::Stopped { .. } => "stopped",
+            RunEvent::Would(_) => "would",
+            RunEvent::WaitCutShort { .. } => "cut-short",
             RunEvent::Finished { .. } => "ended",
         })
         .collect()

@@ -243,6 +243,7 @@ impl Shell {
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
             | DeskEvent::Deleted { .. }
+            | DeskEvent::FolderResolved { .. }
             | DeskEvent::Failed { .. } => {}
         }
         let zone = self.state.local_zone_or_utc();

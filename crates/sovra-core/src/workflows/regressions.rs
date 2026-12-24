@@ -6,13 +6,15 @@
 //! that brings one back can be recognised.
 //!
 //! The tests are as the reviewer wrote them, and every assertion is theirs.
-//! Four things changed so that they still say what they said. A journal entry
+//! Five things changed so that they still say what they said. A journal entry
 //! is built by the run's own state, because it now names its run and the
 //! entry before it. An event that names a step says which pass of a repeat it
 //! is. `only_a_yes_lets_a_final_step_run` starts its run without the checker,
 //! which now refuses that workflow, and asserts the refusal as well.
 //! `the_checker_refuses_a_start_time_that_is_not_an_instant` reads the start
-//! time through the workflow's own type. The last two say so where they do it.
+//! time through the workflow's own type. Those two say so where they do it.
+//! And the one start written by hand here says that its run is no trial run,
+//! now that a first entry can say so.
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -66,6 +68,7 @@ impl Journal {
                 .into_iter()
                 .map(|name| (name.clone(), catalogue().facts(name)))
                 .collect(),
+            trial: None,
         };
         Self::beginning(definition, first)
     }

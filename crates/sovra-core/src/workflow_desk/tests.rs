@@ -408,6 +408,10 @@ fn every_command() -> Vec<DeskCommand> {
         },
         DeskCommand::TurnOff { id: id.clone() },
         DeskCommand::Delete { id },
+        DeskCommand::ResolveFolder {
+            request_id: 2,
+            location: "/home/sam/Invoices".into(),
+        },
     ]
 }
 
@@ -460,7 +464,10 @@ fn nothing_the_helper_may_ask_turns_a_workflow_on_or_decides_for_the_person() {
             | DeskCommand::RestoreVersion { .. }
             | DeskCommand::TurnOn { .. }
             | DeskCommand::TurnOff { .. }
-            | DeskCommand::Delete { .. } => panic!("a helper has no way to ask for this"),
+            | DeskCommand::Delete { .. }
+            | DeskCommand::ResolveFolder { .. } => {
+                panic!("a helper has no way to ask for this")
+            }
         }
     }
 }
@@ -474,9 +481,49 @@ fn everything_that_decides_or_puts_into_use_is_the_persons_alone() {
     assert_eq!(
         persons,
         [
-            false, false, true, true, true, true, true, true, true, true, true, true, true
+            false, false, true, true, true, true, true, true, true, true, true, true, true, true
         ]
     );
+}
+
+#[test]
+fn a_looked_up_folder_is_kept_by_its_request_and_only_so_many_are() {
+    let mut state = DeskState::default();
+    assert_eq!(state.folder(1), None);
+    let answered = |request_id: u64, folder: Result<&str, &str>| DeskEvent::FolderResolved {
+        request_id,
+        folder: folder.map(str::to_owned).map_err(str::to_owned),
+    };
+    state.apply(&answered(1, Err("There is no folder at \"/gone\".")));
+    assert_eq!(
+        state.folder(1),
+        Some(&Err("There is no folder at \"/gone\".".to_owned()))
+    );
+    // Asked again under the same number: the latest answer is the one kept.
+    state.apply(&answered(1, Ok("/home/sam/Invoices")));
+    assert_eq!(state.folder(1), Some(&Ok("/home/sam/Invoices".to_owned())));
+    assert_eq!(state.folders.len(), 1);
+
+    // Looking a folder up is no change to any workflow: nothing else moves.
+    let before = DeskState {
+        folders: Vec::new(),
+        ..state.clone()
+    };
+    assert_eq!(before, DeskState::default());
+
+    // Only the newest are kept.
+    for request_id in 2..40 {
+        state.apply(&answered(request_id, Ok("/home/sam/Paid")));
+    }
+    assert_eq!(state.folders.len(), MAX_FOLDER_ANSWERS);
+    assert_eq!(state.folder(1), None);
+    assert_eq!(state.folder(39), Some(&Ok("/home/sam/Paid".to_owned())));
+    let kept: Vec<u64> = state
+        .folders
+        .iter()
+        .map(|answer| answer.request_id)
+        .collect();
+    assert_eq!(kept, (32..40).collect::<Vec<u64>>());
 }
 
 /// On and off are not in a workflow, so no edit can reach them: the saved
