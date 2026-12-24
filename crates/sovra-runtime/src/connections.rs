@@ -1792,6 +1792,7 @@ impl Actor {
             | Event::Mcp(_)
             | Event::Terminal(_)
             | Event::Schedule(_)
+            | Event::WorkflowDesk(_)
             | Event::Code(_)
             | Event::Training(_)
             | Event::Group(_)

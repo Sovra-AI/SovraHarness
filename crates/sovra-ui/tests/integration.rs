@@ -35,3 +35,4 @@ mod styling;
 mod teams_artifacts;
 mod window_host;
 mod window_life;
+mod workflow_artifact;

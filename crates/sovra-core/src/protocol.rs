@@ -57,6 +57,9 @@ pub enum Command {
     /// Terminal approvals and settings.
     Terminal(crate::terminal::TerminalCommand),
     Schedule(crate::schedules::ScheduleCommand),
+    /// Workflows as saved things: make one, change it by checked edits, keep
+    /// and restore versions, turn it on and off.
+    WorkflowDesk(crate::workflow_desk::DeskCommand),
     /// Groups of people and their computers.
     Group(crate::group::GroupCommand),
     RunWithFiles {
@@ -167,6 +170,9 @@ pub enum Event {
     /// call names its own conversation, so cards for background chats are kept too.
     Terminal(crate::terminal::TerminalEvent),
     Schedule(crate::schedules::ScheduleEvent),
+    /// What happened to a saved workflow. Each change is saved before its
+    /// event is sent.
+    WorkflowDesk(crate::workflow_desk::DeskEvent),
     /// Groups of people and their computers. Boxed: a roster is large next to the
     /// other events, and every event is queued by value.
     Group(Box<crate::group::GroupEvent>),
@@ -287,6 +293,7 @@ impl Event {
             | Self::Mcp(_)
             | Self::Terminal(_)
             | Self::Schedule(_)
+            | Self::WorkflowDesk(_)
             | Self::Training(_)
             | Self::Group(_)
             | Self::ChatHistoryLoaded { .. }
