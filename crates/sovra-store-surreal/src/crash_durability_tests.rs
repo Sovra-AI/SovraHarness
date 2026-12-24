@@ -18,6 +18,9 @@
 //! The scratch directory comes from `std::env::temp_dir()`. Where that is kept in
 //! memory (a `tmpfs` `/tmp`), set `TMPDIR` to a folder on a real disk so that syncing
 //! a file to disk does real work.
+//!
+//! The last tests here do the same to workflow journals, through the adapter a
+//! workflow driver uses: see [`journals_survive_kills`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -25,16 +28,27 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use sovra_core::MemoryError;
 use sovra_core::records::RecordRow;
+use sovra_core::workflows::{
+    ActionCatalogue, Answer, Asked, Choice, Definition, Occurrence, RunEvent, RunId, RunIndex,
+    RunState, StartClaim, StartedBy, TimerRef, TriggerEventId, Value, Who, WorkflowError,
+    WorkflowStore, next, start,
+};
+use sovra_core::{MemoryError, Timestamp};
 use surrealdb::types::SurrealValue;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::Instant;
 
+use super::workflows_tests::{catalogue, question_then_timer};
 use super::{StoreConfig, SurrealStore, backend};
 
 /// The child test, as the test harness names it.
 const CHILD_TEST: &str = "crash_durability_tests::crash_child_commits_until_killed";
+/// The child that writes workflow journals.
+const JOURNAL_CHILD_TEST: &str =
+    "crash_durability_tests::crash_child_appends_journals_until_killed";
+/// What the journal child is handed in place of a shape's name.
+const JOURNAL_TASK: &str = "journal";
 /// Set only for the child: the store directory to write to.
 const DIRECTORY_VARIABLE: &str = "SOVRA_CRASH_CHILD_DIRECTORY";
 /// Set only for the child: which kind of transaction to commit.
@@ -414,13 +428,38 @@ struct Running {
     said: UnboundedReceiver<String>,
 }
 
+/// What a child is started to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Task {
+    /// Commit numbered transactions of this shape.
+    Commits(Shape),
+    /// Drive workflow runs through the workflow port, one journal entry at a time.
+    Journals,
+}
+
+impl Task {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Commits(shape) => shape.name(),
+            Self::Journals => JOURNAL_TASK,
+        }
+    }
+
+    fn child_test(self) -> &'static str {
+        match self {
+            Self::Commits(_) => CHILD_TEST,
+            Self::Journals => JOURNAL_CHILD_TEST,
+        }
+    }
+}
+
 impl Running {
-    fn start(directory: &Path, shape: Shape) -> Self {
+    fn start(directory: &Path, task: Task) -> Self {
         let program = std::env::current_exe().expect("the test binary knows its own path");
         let mut child = Command::new(program)
-            .args(["--exact", CHILD_TEST, "--ignored", "--nocapture"])
+            .args(["--exact", task.child_test(), "--ignored", "--nocapture"])
             .env(DIRECTORY_VARIABLE, directory)
-            .env(SHAPE_VARIABLE, shape.name())
+            .env(SHAPE_VARIABLE, task.name())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -520,8 +559,8 @@ impl Dice {
 }
 
 /// Starts a child, kills it at `moment` and returns everything it said.
-async fn run_and_kill(directory: &Path, shape: Shape, moment: Moment, context: &str) -> Heard {
-    let mut running = Running::start(directory, shape);
+async fn run_and_kill(directory: &Path, task: Task, moment: Moment, context: &str) -> Heard {
+    let mut running = Running::start(directory, task);
     let mut heard = Heard::default();
     let patience = Instant::now() + SIGN_OF_LIFE;
     let mut kill_at = match moment {
@@ -689,7 +728,7 @@ async fn survive_kills(shape: Shape, rounds: u32) {
             dice.moment()
         };
         let context = format!("{} round {round} of {rounds}, {moment:?}", shape.name());
-        let heard = run_and_kill(&directory, shape, moment, &context).await;
+        let heard = run_and_kill(&directory, Task::Commits(shape), moment, &context).await;
         ledger.record(&heard, &context);
         // One round in four leaves the killed store as it is, so the next child
         // recovers from a kill and not from this process's orderly close.
@@ -848,4 +887,577 @@ fn a_child_that_restarts_below_an_acknowledged_number_is_noticed() {
         },
         "made up",
     );
+}
+
+/// The name of the `number`th run the journal children drive.
+fn journal_run(number: u64) -> RunId {
+    RunId::new(format!("run-{number}"))
+}
+
+/// What the one action of a run gives back when it is written as entry
+/// `number` of everything the children ever wrote. It is rebuilt from the
+/// number when the store is read back, so a changed or swapped result shows.
+fn journal_result(number: u64) -> Value {
+    Value::record([
+        ("number", Value::number(signed(number))),
+        ("text", Value::text(text_for(number, 0))),
+    ])
+}
+
+/// What a driver writes next for a run, with the time it writes it at. `None`
+/// once the run has ended.
+///
+/// It is a whole driver with the world attached: where `next` has nothing to
+/// do because a person or an action must move first, the person says yes at
+/// once, the action finishes at once and the time comes at once. A step whose
+/// run was killed in the middle is run again or asked about, as `next` says.
+fn journal_step(
+    state: &RunState,
+    definition: &Definition,
+    actions: &ActionCatalogue,
+    number: u64,
+    owner: u64,
+    clock: i64,
+    total: u64,
+) -> Option<(RunEvent, i64)> {
+    if state.position() == 0 {
+        let started = start(
+            definition,
+            actions,
+            journal_run(number),
+            TriggerEventId::by_hand(&format!("press-{number}")),
+            BTreeMap::new(),
+            StartedBy::ByHand { by: Who::Me },
+        )
+        .expect("the checker lets the journal workflow start");
+        return Some((started, clock));
+    }
+    if !state.is_in_progress() {
+        return None;
+    }
+    // A child that finds a run another child left takes it over first, so a
+    // step that child had started is known to be interrupted.
+    if state.owner() < owner {
+        return Some((RunEvent::Resumed, clock));
+    }
+    let effects = next(state, definition, Timestamp(clock)).expect("the journal can be acted on");
+    if let Some(effect) = effects.first() {
+        return Some((effect.event(), clock));
+    }
+    if let Some(open) = state.open_waits().first() {
+        let answer = match &open.asked {
+            Asked::Question { .. } => Answer::Yes,
+            Asked::CannotTell { choices, .. } | Asked::Failed { choices, .. } => Answer::Decision {
+                choice: if choices.contains(&Choice::LeaveIt) {
+                    Choice::LeaveIt
+                } else {
+                    *choices.first().expect("a question offers a choice")
+                },
+            },
+        };
+        let answered = RunEvent::WaitAnswered {
+            wait: open.wait.clone(),
+            by: Who::Me,
+            answer,
+            content: open.content,
+        };
+        return Some((answered, clock));
+    }
+    let timers = state.pending_timers();
+    for (timer, due_at) in &timers {
+        match timer {
+            // The action this driver started gives its result back.
+            TimerRef::StepDeadline {
+                step,
+                occurrence,
+                attempt,
+            } => {
+                let finished = RunEvent::StepFinished {
+                    step: step.clone(),
+                    occurrence: occurrence.clone(),
+                    attempt: *attempt,
+                    result: journal_result(total),
+                };
+                return Some((finished, clock));
+            }
+            // The time a **Wait** step waits for comes.
+            TimerRef::Step {
+                step,
+                occurrence: _,
+            } => {
+                let fired = RunEvent::TimerFired {
+                    step: step.clone(),
+                    occurrence: Occurrence::default(),
+                };
+                return Some((fired, clock.max(due_at.0)));
+            }
+            TimerRef::Wait { .. } | TimerRef::RunTime => {}
+        }
+    }
+    panic!("run {number} has nothing to do and nothing to wait for: {timers:?}");
+}
+
+#[derive(SurrealValue)]
+struct EntryTotal {
+    total: i64,
+}
+
+/// How many runs the store holds and how many entries their heads count
+/// together, with the newest run's state and the time of its last entry.
+///
+/// Only the newest run is read back whole: it is the one the child carries on.
+/// The parent reads every journal after a kill, so the child stays quick to
+/// start however many runs there are, and is killed while it writes.
+async fn journals_end(store: &SurrealStore) -> (u64, u64, RunState, i64) {
+    let runs = store
+        .runs_started_since(&question_then_timer().id, Timestamp(i64::MIN))
+        .await
+        .expect("the child counts the runs");
+    let runs = u64::from(runs);
+    let totals: Vec<EntryTotal> = store
+        .query(
+            "SELECT math::sum(count) AS total FROM workflow_run GROUP ALL;",
+            none(),
+        )
+        .await
+        .expect("the child adds up the heads")
+        .take(0)
+        .expect("the child reads the sum of the heads");
+    let total = totals.first().map_or(0, |row| unsigned(row.total));
+    let Some(newest) = runs.checked_sub(1) else {
+        return (0, total, RunState::default(), 0);
+    };
+    let stored = store
+        .load(&journal_run(newest))
+        .await
+        .unwrap_or_else(|error| panic!("run {newest} could not be read: {error}"));
+    let state = stored
+        .state()
+        .unwrap_or_else(|why| panic!("the journal of run {newest} is not sound: {why}"));
+    let last = stored.entries.last().map_or(0, |entry| entry.at.0);
+    (runs, total, state, last)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the child is this test binary started again; the environment is the only way to hand it its task"
+)]
+fn journal_child_directory() -> Option<PathBuf> {
+    let directory = std::env::var(DIRECTORY_VARIABLE).ok()?;
+    (std::env::var(SHAPE_VARIABLE).ok()? == JOURNAL_TASK).then(|| PathBuf::from(directory))
+}
+
+/// The journal child. It takes an owner number, finds where the journals end,
+/// and drives one run after another through the workflow port, saying the
+/// number of each entry only after its write has returned, until it is killed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "helper process started by the crash tests; does nothing when run on its own"]
+async fn crash_child_appends_journals_until_killed() {
+    let Some(directory) = journal_child_directory() else {
+        return;
+    };
+    let store = open_when_released(&directory)
+        .await
+        .expect("the child opens the store");
+    let definition = question_then_timer();
+    let actions = catalogue();
+    let owner = store
+        .next_owner()
+        .await
+        .expect("the child takes an owner number");
+    // Reading the newest journal back through `load` is the child's own check
+    // that it can carry on from what the last child left.
+    let (runs, mut total, mut state, last) = journals_end(&store).await;
+    // Every child before this one was killed, and none of their owner numbers
+    // may come round again. A child that dies here stops the test.
+    assert!(
+        owner > state.owner(),
+        "owner number {owner} was handed out after {} had written",
+        state.owner()
+    );
+    let mut number = runs.saturating_sub(1);
+    let mut clock = last + 1;
+    if !say(&format!("READY {total}")) {
+        return;
+    }
+    let stop = Instant::now() + CHILD_LIFETIME;
+    while Instant::now() < stop {
+        let Some((event, at)) =
+            journal_step(&state, &definition, &actions, number, owner, clock, total)
+        else {
+            // This run has ended. The next one starts from nothing.
+            number += 1;
+            state = RunState::default();
+            clock = 1_000;
+            continue;
+        };
+        let entry = state.entry(owner, Timestamp(at), event);
+        state
+            .apply(&entry)
+            .expect("the child writes only what the journal accepts");
+        let index = RunIndex::of(&state);
+        let run = journal_run(number);
+        if entry.seq == 0 {
+            let trigger = TriggerEventId::by_hand(&format!("press-{number}"));
+            let claim = store
+                .start_run(&definition.id, &trigger, &run, entry, index)
+                .await
+                .expect("the child starts a run");
+            assert_eq!(claim, StartClaim::Started, "run {number} was already there");
+        } else {
+            store
+                .append(&run, entry, index)
+                .await
+                .expect("the child appends an entry");
+        }
+        // Only now, with the write back, is the entry acknowledged.
+        if !say(&format!("ACK {total}")) {
+            return;
+        }
+        total += 1;
+        clock = at + 1;
+    }
+}
+
+/// What a reopened store holds of the journals the children wrote.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Journals {
+    runs: u64,
+    entries: u64,
+    finished_runs: u64,
+    take_overs: u64,
+    /// Entries whose result was checked against the number it was written as.
+    results: u64,
+}
+
+/// Reads every run back through the port and checks all of it: each journal's
+/// chain and head with `workflows::load`, that the driver never wrote an entry
+/// the journal refused, each numbered result, and that the store's index says
+/// of every run exactly what its folded journal says.
+async fn read_journals(store: &SurrealStore, context: &str) -> Journals {
+    let definition = question_then_timer();
+    let in_progress = store
+        .runs_in_progress()
+        .await
+        .unwrap_or_else(|error| panic!("{context}: runs in progress could not be read: {error}"));
+    let open_waits = store
+        .open_waits()
+        .await
+        .unwrap_or_else(|error| panic!("{context}: open questions could not be read: {error}"));
+    let timers = store
+        .due_timers(Timestamp(i64::MAX))
+        .await
+        .unwrap_or_else(|error| panic!("{context}: timers could not be read: {error}"));
+    let mut found = Journals::default();
+    // The children write one after another, so across every journal in the
+    // order it was written the owner number never goes back.
+    let mut owner = 0;
+    loop {
+        let run = journal_run(found.runs);
+        let stored = match store.load(&run).await {
+            Ok(stored) => stored,
+            Err(WorkflowError::NotFound(_)) => break,
+            Err(error) => panic!("{context}: {run} could not be read: {error}"),
+        };
+        // `StoredJournal::state` is `workflows::load`: the chain, then the head.
+        let state = stored
+            .state()
+            .unwrap_or_else(|why| panic!("{context}: the journal of {run} does not verify: {why}"));
+        assert!(
+            state.rejected().is_empty(),
+            "{context}: {run} holds entries its own journal refuses: {:?}",
+            state.rejected()
+        );
+        assert_eq!(
+            state.workflow(),
+            Some(&definition.id),
+            "{context}: {run} is a run of another workflow"
+        );
+        for entry in &stored.entries {
+            assert!(
+                entry.owner >= owner,
+                "{context}: entry {} of {run} was written by owner {}, after owner {owner}",
+                entry.seq,
+                entry.owner
+            );
+            owner = entry.owner;
+            match &entry.event {
+                RunEvent::StepFinished { result, .. } => {
+                    assert!(
+                        *result == journal_result(found.entries + entry.seq),
+                        "{context}: the result in entry {} of {run} came back changed",
+                        entry.seq
+                    );
+                    found.results += 1;
+                }
+                RunEvent::Resumed => found.take_overs += 1,
+                RunEvent::Started { .. }
+                | RunEvent::StepPlanned(_)
+                | RunEvent::StepFailed { .. }
+                | RunEvent::OutcomeUnknown { .. }
+                | RunEvent::RefusedByGate { .. }
+                | RunEvent::WaitOpened(_)
+                | RunEvent::WaitAnswered { .. }
+                | RunEvent::WaitExpired { .. }
+                | RunEvent::TimerSet(_)
+                | RunEvent::TimerFired { .. }
+                | RunEvent::UndoStarted(_)
+                | RunEvent::UndoFinished { .. }
+                | RunEvent::UndoFailed { .. }
+                | RunEvent::LimitReached { .. }
+                | RunEvent::Stopped { .. }
+                | RunEvent::Finished { .. } => {}
+            }
+        }
+        // The index was written in the transaction that wrote the last entry,
+        // so it is the index of exactly this state, whenever the kill came.
+        let index = RunIndex::of(&state);
+        let stored_index = RunIndex {
+            in_progress: in_progress.iter().any(|(found, _)| *found == run),
+            waits: open_waits
+                .iter()
+                .filter(|open| open.run == run)
+                .map(|open| open.wait.clone())
+                .collect(),
+            timers: timers
+                .iter()
+                .filter(|due| due.run == run)
+                .map(|due| (due.timer.clone(), due.due_at))
+                .collect(),
+        };
+        assert!(
+            stored_index == index,
+            "{context}: the index of {run} is not the index of its journal: stored \
+             {stored_index:?}, folded {index:?}"
+        );
+        if !index.in_progress {
+            found.finished_runs += 1;
+        }
+        found.entries += stored.head.count;
+        found.runs += 1;
+    }
+    // A child starts a run only when the one before it has ended.
+    assert!(
+        found.runs - found.finished_runs <= 1,
+        "{context}: {} runs are unfinished at once",
+        found.runs - found.finished_runs
+    );
+    // Nothing in the index belongs to a run that has no journal.
+    let known = |run: &RunId| (0..found.runs).any(|number| journal_run(number) == *run);
+    assert!(
+        in_progress.iter().all(|(run, _)| known(run))
+            && open_waits.iter().all(|open| known(&open.run))
+            && timers.iter().all(|due| known(&due.run)),
+        "{context}: the index names a run that has no journal"
+    );
+    let started = store
+        .runs_started_since(&definition.id, Timestamp(i64::MIN))
+        .await
+        .unwrap_or_else(|error| panic!("{context}: runs could not be counted: {error}"));
+    assert_eq!(
+        u64::from(started),
+        found.runs,
+        "{context}: the count of runs and the journals disagree"
+    );
+    found
+}
+
+impl Ledger {
+    /// The check for journals. Their entries are numbered in the order they
+    /// were written, and `read_journals` has already shown that no journal has
+    /// a gap, so "every acknowledged number is there" is "there are more
+    /// entries than the highest acknowledged number".
+    fn check_entries(&mut self, entries: u64, context: &str) {
+        self.checks += 1;
+        let lost: Vec<u64> = self
+            .acknowledged
+            .iter()
+            .copied()
+            .filter(|number| *number >= entries)
+            .collect();
+        assert!(
+            lost.is_empty(),
+            "{context}: {} acknowledged entries are missing after the kill, first {:?}",
+            lost.len(),
+            lost.first()
+        );
+        assert!(
+            entries <= self.limit,
+            "{context}: the store holds {entries} entries but at most {} were ever written",
+            self.limit
+        );
+        self.found_again = self.acknowledged.len();
+        self.unacknowledged =
+            entries - u64::try_from(self.acknowledged.len()).expect("a countable ledger");
+        self.verified = entries;
+        self.limit = entries;
+    }
+}
+
+/// Kills a child that is driving workflow runs `rounds` times over one folder.
+///
+/// The child writes through the adapter a workflow driver uses: it takes an
+/// owner number, starts a run, and appends each entry `next` asks for with the
+/// index of the state it leads to. A run here is a question, an action, a wait
+/// and a stop, so its index gains and loses a question and three kinds of
+/// timer along the way. After a kill the next child takes the unfinished run
+/// over and carries on.
+///
+/// **What this proves.** After each kill the store reopens, and:
+///
+/// - every entry a child acknowledged is there;
+/// - every journal verifies with `workflows::load`: no gap, no repeated or
+///   changed entry, and a head that matches its last entry;
+/// - no entry is half there: the index the store answers from is the index of
+///   the journal as it stands, so the entry, the head and the index of each
+///   write went in together or not at all;
+/// - at most one write that was never acknowledged is there after each kill;
+/// - the next child, which reads the newest journal back before it writes,
+///   carries on from its head with a higher owner number than any before it.
+///
+/// **What it cannot prove.** A killed process leaves the operating system's
+/// memory of written files intact, so this is survival of a crash of Sovra, not
+/// of a power cut or an operating-system crash; neither is tested anywhere. For
+/// the same reason it cannot tell whether a commit waited for the disk. As a
+/// control, the 250-kill variant was run once with the address changed to
+/// `sync=never`: it passed, with all 3,830 acknowledged entries found again.
+/// So this test does not show that `sync=every` is in force. That is stated in
+/// `StoreConfig::address` and checked where the engine reports what it opened
+/// with.
+async fn journals_survive_kills(rounds: u32) {
+    let scratch = Scratch::new(JOURNAL_TASK);
+    let directory = scratch.store();
+    let mut dice = Dice::seeded();
+    let mut ledger = Ledger::default();
+    let mut found = Journals::default();
+    let started = Instant::now();
+    for round in 1..=rounds {
+        // The first round always gets entries acknowledged, so a short run checks something.
+        let moment = if round == 1 {
+            Moment::OnceAcknowledged(dice.acknowledgements())
+        } else {
+            dice.moment()
+        };
+        let context = format!("journals round {round} of {rounds}, {moment:?}");
+        let heard = run_and_kill(&directory, Task::Journals, moment, &context).await;
+        ledger.record(&heard, &context);
+        // One round in four leaves the killed store as it is, so the next child
+        // recovers from a kill and not from this process's orderly close.
+        if round < rounds && dice.up_to(3) == 0 {
+            continue;
+        }
+        let store = open_when_released(&directory)
+            .await
+            .unwrap_or_else(|error| panic!("{context}: the store did not reopen: {error}"));
+        found = read_journals(&store, &context).await;
+        drop(store);
+        ledger.check_entries(found.entries, &context);
+    }
+    assert!(
+        !ledger.acknowledged.is_empty(),
+        "journals: no entry was ever acknowledged, so nothing was checked"
+    );
+    println!(
+        "journals: {} kills ({} before the child was ready), {} checks of the reopened store, \
+         {} entries acknowledged and {} of them found again, {} entries present in {} runs \
+         ({} finished), every journal verified, {} take-overs, {} numbered results checked, \
+         {} written without an acknowledgement, in {:.1?}",
+        ledger.kills,
+        ledger.kills_before_ready,
+        ledger.checks,
+        ledger.acknowledged.len(),
+        ledger.found_again,
+        ledger.verified,
+        found.runs,
+        found.finished_runs,
+        found.take_overs,
+        found.results,
+        ledger.unacknowledged,
+        started.elapsed(),
+    );
+    scratch.remove().await;
+}
+
+/// See [`journals_survive_kills`] for what this proves and what it cannot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_acknowledged_journal_entry_survives_the_process_being_killed() {
+    journals_survive_kills(SHORT_ROUNDS).await;
+}
+
+/// See [`journals_survive_kills`] for what this proves and what it cannot. Run with:
+///
+/// ```sh
+/// TMPDIR=<a folder on a real disk> cargo nextest run -p sovra-store-surreal \
+///     --run-ignored only --no-capture two_hundred_and_fifty_kills
+/// ```
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "250 kill rounds take minutes; the command is in this test's doc comment"]
+async fn two_hundred_and_fifty_kills_lose_no_acknowledged_journal_entry() {
+    journals_survive_kills(LONG_ROUNDS).await;
+}
+
+#[test]
+fn the_journal_check_accepts_one_entry_that_was_never_acknowledged() {
+    let (mut ledger, _) = ledger_and_store(3, &[], Shape::OneRecord);
+    ledger.check_entries(4, "made up");
+    assert_eq!((ledger.found_again, ledger.unacknowledged), (3, 1));
+}
+
+#[test]
+#[should_panic(expected = "1 acknowledged entries are missing")]
+fn the_journal_check_notices_a_lost_acknowledged_entry() {
+    let (mut ledger, _) = ledger_and_store(3, &[], Shape::OneRecord);
+    ledger.check_entries(2, "made up");
+}
+
+#[test]
+#[should_panic(expected = "at most 4 were ever written")]
+fn the_journal_check_notices_entries_nobody_wrote() {
+    let (mut ledger, _) = ledger_and_store(3, &[], Shape::OneRecord);
+    ledger.check_entries(5, "made up");
+}
+
+/// The driver the journal child uses finishes a run by itself, and takes one
+/// over after a kill at every position, with nothing but the journal.
+#[test]
+fn the_journal_driver_finishes_a_run_from_any_position() {
+    let definition = question_then_timer();
+    let actions = catalogue();
+    let drive = |state: &mut RunState, owner: u64, clock: &mut i64, entries: &mut u64| {
+        let mut written = 0;
+        while let Some((event, at)) =
+            journal_step(state, &definition, &actions, 0, owner, *clock, *entries)
+        {
+            let entry = state.entry(owner, Timestamp(at), event);
+            state.apply(&entry).expect("the journal accepts it");
+            *clock = at + 1;
+            *entries += 1;
+            written += 1;
+            assert!(written < 100, "the run never ends");
+        }
+        written
+    };
+    let mut whole = RunState::default();
+    let length = drive(&mut whole, 1, &mut 1_000, &mut 0);
+    assert_eq!(length, 8);
+    assert_eq!(whole.rejected(), []);
+
+    // Killed after each entry in turn, then taken over by the next owner.
+    for cut in 1..length {
+        let mut state = RunState::default();
+        let mut clock = 1_000;
+        let mut entries = 0;
+        for _ in 0..cut {
+            let (event, at) = journal_step(&state, &definition, &actions, 0, 1, clock, entries)
+                .expect("the run is not over yet");
+            let entry = state.entry(1, Timestamp(at), event);
+            state.apply(&entry).expect("the journal accepts it");
+            clock = at + 1;
+            entries += 1;
+        }
+        drive(&mut state, 2, &mut clock, &mut entries);
+        assert!(!state.is_in_progress(), "cut {cut}");
+        assert!(state.rejected().is_empty(), "cut {cut}");
+        assert!(state.damage().is_none(), "cut {cut}");
+    }
 }

@@ -9,6 +9,11 @@
 //!
 //! Fact writes and their provenance/replacement edges commit together. A failed
 //! correction must never leave a new belief beside an unchanged or missing source.
+//!
+//! The same store implements [`sovra_core::workflows::WorkflowStore`]: workflow
+//! runs are kept in tables of their own beside memory (see `workflows.rs`). One
+//! folder has one owner at a time, so both ports are served by one opened
+//! [`SurrealStore`] and its clones, never by opening the folder twice.
 
 mod artifact_search;
 mod decisions;
@@ -22,6 +27,9 @@ mod reply_dependencies;
 mod schema;
 mod semantic;
 mod sources;
+mod workflows;
+
+pub use workflows::{MAX_ENTRY_BYTES, MAX_INDEX_BYTES, MAX_NAME_BYTES};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -152,7 +160,14 @@ impl SurrealStore {
         // the app started "without memory" and the Code helper lost its knowledge tool.
         let mut attempt = 0;
         loop {
-            match store.apply_schema().await {
+            // The workflow tables come after the ones every store carries, so
+            // `meta` is there to hold their fingerprint. A folder written before
+            // workflows existed gains them here and loses nothing.
+            let applied = match store.apply_schema().await {
+                Ok(()) => store.apply_workflow_schema().await,
+                failed => failed,
+            };
+            match applied {
                 Ok(()) => break,
                 Err(error) if attempt < SCHEMA_RETRIES && is_write_conflict(&error) => {
                     // The other writer's commit is already through by the time the
@@ -2296,3 +2311,5 @@ mod tests {
 mod crash_durability_tests;
 #[cfg(test)]
 mod traversal_tests;
+#[cfg(test)]
+mod workflows_tests;
