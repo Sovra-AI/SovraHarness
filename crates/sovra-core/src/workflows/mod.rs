@@ -47,8 +47,8 @@ mod regressions;
 pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gaps};
 pub use address::{SequenceRef, Slot};
 pub use builtin::{
-    BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, PickableAction, builtin_action_names,
-    builtin_actions, pickable_actions,
+    BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, PickableAction, builtin_actions,
+    pickable_actions,
 };
 pub use check::{Finding, FindingKind, Report, Severity, check};
 pub use definition::{

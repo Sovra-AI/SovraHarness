@@ -261,6 +261,8 @@ pub enum RefusalKind {
     /// undone.
     AfterFinal,
     UsesOwnApproval,
+    /// A step would use an action that exists only to put another step back.
+    UndoOnlyAction,
     SecretLooking,
     TooLarge,
     CannotBeSaved,
@@ -1000,6 +1002,7 @@ const fn refuses(kind: FindingKind) -> bool {
         | FindingKind::NeedsAskFirst
         | FindingKind::AfterFinal
         | FindingKind::UsesOwnApproval
+        | FindingKind::UndoOnlyAction
         | FindingKind::SecretLooking => true,
         // Not finished yet.
         FindingKind::Format
@@ -1159,6 +1162,24 @@ fn refusal_for(finding: &Finding, was: &Definition, next: &Definition) -> Refusa
             ),
         )
         .with_fix(format!("Take that answer out of {}.", named(step))),
+        FindingKind::UndoOnlyAction => {
+            let action = step
+                .and_then(|id| next.find(id))
+                .and_then(|step| match step {
+                    Step::Do(step) => Some(format!("\"{}\"", step.action)),
+                    Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+                })
+                .unwrap_or_else(|| "an action".to_owned());
+            Refusal::new(
+                RefusalKind::UndoOnlyAction,
+                format!(
+                    "{} would use {action}, which exists only to put another step back. It is \
+                     given what that step made, so it cannot be a step of its own.",
+                    start(step)
+                ),
+            )
+            .with_fix(format!("Pick another action for {}.", named(step)))
+        }
         // `refuses` lets none of these through. Should one arrive, the
         // checker's own sentence is the honest thing to show.
         FindingKind::Format

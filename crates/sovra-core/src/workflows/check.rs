@@ -51,6 +51,8 @@ pub enum FindingKind {
     TooDeep,
     StepName,
     UnknownAction,
+    /// A step uses an action that exists only to put another step back.
+    UndoOnlyAction,
     UndeclaredClass,
     Connection,
     Input,
@@ -759,6 +761,20 @@ impl<'a> Checker<'a> {
                 id,
                 format!(
                     "Step {number} uses \"{}\", which this Sovra does not have.",
+                    step.action
+                ),
+            );
+        }
+        if spec.is_some() && self.catalogue.is_undo_only(&step.action) {
+            // It would be handed whatever this workflow says, where the step
+            // it puts back hands it exactly what that step made.
+            self.error(
+                FindingKind::UndoOnlyAction,
+                id,
+                format!(
+                    "Step {number} uses \"{}\", which exists only to put another step back \
+                     and cannot be a step of its own. Pick another action for step {number}, \
+                     or remove it.",
                     step.action
                 ),
             );

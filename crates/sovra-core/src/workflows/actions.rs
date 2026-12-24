@@ -226,8 +226,8 @@ pub trait ActionRunner: Send + Sync {
     /// The actions this runner can carry out.
     ///
     /// Sovra compares this with the catalogue when it starts (see
-    /// [`runner_gaps`]): every action a workflow may name has a runner, and a
-    /// runner carries out nothing the catalogue does not describe.
+    /// [`runner_gaps`]): every action the catalogue describes has a runner,
+    /// and a runner carries out nothing the catalogue does not describe.
     fn actions(&self) -> Vec<ActionName>;
 
     /// Carries out one call and says how it ended.
@@ -305,19 +305,13 @@ impl RunnerGap {
 }
 
 /// Where `runner` and the catalogue disagree. Empty means they agree: every
-/// action in `names` has a runner, and the runner carries out nothing the
-/// catalogue does not describe.
-///
-/// `names` is every action a workflow may name, listed by whoever built the
-/// catalogue, because a catalogue only answers for one name at a time.
-pub fn runner_gaps(
-    names: &[ActionName],
-    catalogue: &ActionCatalogue,
-    runner: &dyn ActionRunner,
-) -> Vec<RunnerGap> {
+/// action in the catalogue has a runner, the ones that only put another
+/// action back included, and the runner carries out nothing the catalogue
+/// does not describe.
+pub fn runner_gaps(catalogue: &ActionCatalogue, runner: &dyn ActionRunner) -> Vec<RunnerGap> {
     let offered = runner.actions();
-    let missing = names
-        .iter()
+    let missing = catalogue
+        .names()
         .filter(|name| !offered.contains(name))
         .map(|name| RunnerGap::NoRunner {
             action: name.clone(),
@@ -873,23 +867,24 @@ mod tests {
 
     #[test]
     fn the_catalogue_and_the_runner_must_agree() {
-        let catalogue = catalogue();
-        let names = |list: &[&str]| -> Vec<ActionName> {
-            list.iter().map(|name| ActionName::from(*name)).collect()
+        let whole = catalogue();
+        // The catalogue lists its own names, so nobody hands a second list
+        // in beside it that could disagree with it.
+        let only = |names: &[&str]| {
+            let picked = names.iter().map(|name| {
+                let name = ActionName::from(*name);
+                whole.get(&name).expect("the test catalogue has it").clone()
+            });
+            ActionCatalogue::new(picked)
         };
         let desk = Desk::default();
-        let known = names(&[
-            "notify.show",
-            "weather.today",
-            "message.send",
-            "mail.move",
-            "mail.move_back",
-        ]);
-        assert_eq!(runner_gaps(&known, &catalogue, &desk), []);
+        let known = only(&["notify.show", "weather.today", "message.send", "mail.move"])
+            .with_undo_only(whole.get(&ActionName::from("mail.move_back")).cloned());
+        assert_eq!(runner_gaps(&known, &desk), []);
 
         // An action a workflow may name, with nothing to carry it out.
-        let more = names(&["notify.show", "files.move"]);
-        let gaps = runner_gaps(&more, &catalogue, &OnlyNotifies);
+        let more = only(&["notify.show", "files.move"]);
+        let gaps = runner_gaps(&more, &OnlyNotifies);
         assert_eq!(
             gaps,
             [RunnerGap::NoRunner {
@@ -901,9 +896,18 @@ mod tests {
             "Sovra lists \"files.move\" as something a workflow can do, and has nothing that \
              does it."
         );
+        // An action that only puts another back needs a runner as much as
+        // any other: a step that was done must be able to be put back.
+        let gaps = runner_gaps(&whole, &desk);
+        assert!(
+            gaps.contains(&RunnerGap::NoRunner {
+                action: ActionName::from("files.move_back")
+            }),
+            "{gaps:?}"
+        );
 
         // A runner that would carry out something nobody has described.
-        let gaps = runner_gaps(&[], &ActionCatalogue::default(), &OnlyNotifies);
+        let gaps = runner_gaps(&ActionCatalogue::default(), &OnlyNotifies);
         assert_eq!(
             gaps,
             [RunnerGap::NotInCatalogue {

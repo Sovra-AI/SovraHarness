@@ -6,7 +6,7 @@
 //! is stricter than usual. An action Sovra knows nothing about is treated as the
 //! strictest case: it cannot be put back, and it leaves this computer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -434,25 +434,67 @@ impl ActionFacts {
     }
 }
 
-/// The actions a workflow may name. The app's real list is built elsewhere;
-/// this is only the shape of it.
+/// The actions Sovra has: those a person may pick for a step, and those that
+/// exist only to put another action back. The app's real list is built
+/// elsewhere; this is only the shape of it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActionCatalogue {
     actions: BTreeMap<ActionName, ActionSpec>,
+    /// The actions that exist only to put another one back.
+    undo_only: BTreeSet<ActionName>,
 }
 
 impl ActionCatalogue {
+    /// A catalogue of actions a person may pick for a step.
     pub fn new(actions: impl IntoIterator<Item = ActionSpec>) -> Self {
         Self {
             actions: actions
                 .into_iter()
                 .map(|action| (action.name.clone(), action))
                 .collect(),
+            undo_only: BTreeSet::new(),
         }
+    }
+
+    /// Adds actions that exist only to put another action back, such as
+    /// "move the file back".
+    ///
+    /// Such an action is given what its own step recorded: the file that
+    /// step moved, the note it saved. Written as a step of its own it would
+    /// be given whatever a workflow says, so the checker refuses a step that
+    /// uses one and no picker offers it. An action added here replaces one of
+    /// the same name that could be picked.
+    #[must_use]
+    pub fn with_undo_only(mut self, actions: impl IntoIterator<Item = ActionSpec>) -> Self {
+        for action in actions {
+            self.undo_only.insert(action.name.clone());
+            self.actions.insert(action.name.clone(), action);
+        }
+        self
     }
 
     pub fn get(&self, name: &ActionName) -> Option<&ActionSpec> {
         self.actions.get(name)
+    }
+
+    /// The name of every action in the catalogue, in the order of the names.
+    /// Whatever carries actions out is compared with exactly this list (see
+    /// [`runner_gaps`](super::runner_gaps)).
+    pub fn names(&self) -> impl Iterator<Item = &ActionName> {
+        self.actions.keys()
+    }
+
+    /// Whether `name` exists only to put another action back, and so may not
+    /// be a step of its own.
+    pub fn is_undo_only(&self, name: &ActionName) -> bool {
+        self.undo_only.contains(name)
+    }
+
+    /// The actions a person may pick for a step, in the order of their names.
+    pub fn pickable(&self) -> impl Iterator<Item = &ActionSpec> {
+        self.actions
+            .values()
+            .filter(|action| !self.undo_only.contains(&action.name))
     }
 
     /// What Sovra acts on for `name`: its own facts, or the strictest ones when

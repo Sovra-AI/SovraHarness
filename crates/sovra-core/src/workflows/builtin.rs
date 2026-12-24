@@ -431,17 +431,17 @@ impl BuiltinAction {
 }
 
 /// The built-in actions, and no others.
+///
+/// An action with no words for a picker ([`BuiltinAction::pick`]) is in the
+/// catalogue as one that only puts another action back, so what a picker
+/// offers and what the checker lets be a step are one list and cannot drift
+/// apart.
 pub fn builtin_actions() -> ActionCatalogue {
-    ActionCatalogue::new(BuiltinAction::ALL.map(BuiltinAction::spec))
-}
-
-/// The name of every built-in action, for comparing the catalogue with what
-/// can carry it out (see [`runner_gaps`](super::runner_gaps)).
-pub fn builtin_action_names() -> Vec<ActionName> {
-    BuiltinAction::ALL
+    let (offered, only_undo): (Vec<BuiltinAction>, Vec<BuiltinAction>) = BuiltinAction::ALL
         .into_iter()
-        .map(BuiltinAction::action_name)
-        .collect()
+        .partition(|action| action.pick().is_some());
+    ActionCatalogue::new(offered.into_iter().map(BuiltinAction::spec))
+        .with_undo_only(only_undo.into_iter().map(BuiltinAction::spec))
 }
 
 /// The actions a person may pick for a step, in the order a picker shows
@@ -550,7 +550,7 @@ mod tests {
     use crate::Timestamp;
     use crate::time_zone::LocalZone;
     use crate::workflows::actions::ActionOutcome;
-    use crate::workflows::check::{FindingKind, check};
+    use crate::workflows::check::{Finding, FindingKind, Severity, check};
     use crate::workflows::definition::{
         AskKind, AskStep, Definition, DoStep, EditorOnly, Input, Limits, OnExpiry, Reference,
         SCHEMA_VERSION, Step, StepId, Template, When, Who, WorkflowId,
@@ -803,17 +803,21 @@ mod tests {
             ]
         );
         let catalogue = builtin_actions();
-        let names = builtin_action_names();
+        // The catalogue lists its own names: every built-in action, once.
+        let names: Vec<&ActionName> = catalogue.names().collect();
         assert_eq!(names.len(), BuiltinAction::ALL.len());
-        for (action, name) in BuiltinAction::ALL.into_iter().zip(&names) {
-            assert_eq!(name.as_str(), action.name());
-            assert_eq!(BuiltinAction::named(name), Some(action));
-            let spec = catalogue.get(name).expect("every name is in the catalogue");
+        let listed: BTreeSet<&str> = names.iter().map(|name| name.as_str()).collect();
+        let built_in: BTreeSet<&str> = BuiltinAction::ALL.map(BuiltinAction::name).into();
+        assert_eq!(listed, built_in);
+        for action in BuiltinAction::ALL {
+            let name = action.action_name();
+            assert_eq!(BuiltinAction::named(&name), Some(action));
+            let spec = catalogue
+                .get(&name)
+                .expect("every name is in the catalogue");
             assert_eq!(spec, &action.spec());
-            assert_eq!(&spec.name, name);
+            assert_eq!(spec.name, name);
         }
-        let unique: BTreeSet<&ActionName> = names.iter().collect();
-        assert_eq!(unique.len(), names.len());
         assert_eq!(
             BuiltinAction::named(&ActionName::from("message.send")),
             None
@@ -822,11 +826,121 @@ mod tests {
     }
 
     #[test]
-    fn every_action_may_be_the_one_step_of_a_workflow() {
-        for action in BuiltinAction::ALL {
-            let definition = one_step(action);
-            assert_eq!(messages(&definition), [] as [&str; 0], "{}", action.name());
+    fn every_action_a_person_may_pick_may_be_the_one_step_of_a_workflow() {
+        for pick in pickable_actions() {
+            let definition = one_step(pick.action);
+            assert_eq!(messages(&definition), [] as [&str; 0], "{}", pick.title);
         }
+    }
+
+    #[test]
+    fn an_action_that_only_puts_another_back_may_not_be_a_step() {
+        let catalogue = builtin_actions();
+        let hidden = [
+            BuiltinAction::NoteRemove,
+            BuiltinAction::FilesRemoveCopy,
+            BuiltinAction::FilesMoveBack,
+        ];
+        for action in BuiltinAction::ALL {
+            let undo_only = hidden.contains(&action);
+            let name = action.name();
+            // One list decides both: no words for a picker means no step.
+            assert_eq!(action.pick().is_none(), undo_only, "{name}");
+            assert_eq!(
+                catalogue.is_undo_only(&action.action_name()),
+                undo_only,
+                "{name}"
+            );
+            let report = check(&one_step(action), &catalogue);
+            let found: Vec<&Finding> = report
+                .findings
+                .iter()
+                .filter(|finding| finding.kind == FindingKind::UndoOnlyAction)
+                .collect();
+            if undo_only {
+                assert_eq!(found.len(), 1, "{name}");
+                assert_eq!(found[0].severity, Severity::Error);
+                assert_eq!(found[0].step, Some(StepId::from("only")));
+                assert_eq!(
+                    found[0].message,
+                    format!(
+                        "Step 1 uses \"{name}\", which exists only to put another step back and \
+                         cannot be a step of its own. Pick another action for step 1, or remove \
+                         it."
+                    )
+                );
+                // So a run of it never starts.
+                assert!(matches!(
+                    start(
+                        &one_step(action),
+                        &catalogue,
+                        RunId::from("run-1"),
+                        TriggerEventId::by_hand("press-1"),
+                        BTreeMap::new(),
+                        StartedBy::ByHand { by: Who::Me },
+                    ),
+                    Err(crate::workflows::WorkflowError::NotReady(_))
+                ));
+            } else {
+                assert_eq!(found.len(), 0, "{name}");
+            }
+        }
+        // What a picker offers is exactly what the catalogue lets be a step.
+        let offered: BTreeSet<&str> = pickable_actions()
+            .iter()
+            .map(|pick| pick.action.name())
+            .collect();
+        let pickable: BTreeSet<&str> = catalogue
+            .pickable()
+            .map(|spec| spec.name.as_str())
+            .collect();
+        assert_eq!(offered, pickable);
+        assert_eq!(offered.len() + hidden.len(), BuiltinAction::ALL.len());
+    }
+
+    #[test]
+    fn an_edit_that_makes_an_undo_a_step_is_refused() {
+        use crate::workflows::address::{SequenceRef, Slot};
+        use crate::workflows::edit::{Edit, RefusalKind, apply_edit};
+        let catalogue = builtin_actions();
+        let definition = one_step(BuiltinAction::FilesMove);
+        let edit = Edit::AddStep {
+            at: Slot::new(SequenceRef::Top, 1),
+            step: do_step(
+                "back",
+                BuiltinAction::FilesMoveBack,
+                sample(BuiltinAction::FilesMoveBack),
+            ),
+        };
+        let refusal = apply_edit(&definition, &edit, &catalogue).unwrap_err();
+        assert_eq!(refusal.kind, RefusalKind::UndoOnlyAction);
+        assert_eq!(
+            refusal.reason,
+            "The new step \"back\" would use \"files.move_back\", which exists only to put \
+             another step back. It is given what that step made, so it cannot be a step of its \
+             own."
+        );
+        assert_eq!(
+            refusal.fix.as_deref(),
+            Some("Pick another action for the new step \"back\".")
+        );
+        assert_eq!(refusal.steps, [StepId::from("back")]);
+        // A workflow from a file that already has one can still be mended.
+        let mut broken = one_step(BuiltinAction::FilesMoveBack);
+        broken.steps.push(do_step(
+            "tell",
+            BuiltinAction::ChatSay,
+            sample(BuiltinAction::ChatSay),
+        ));
+        let mended = apply_edit(
+            &broken,
+            &Edit::RemoveStep {
+                step: StepId::from("only"),
+            },
+            &catalogue,
+        )
+        .unwrap();
+        assert!(mended.report.is_ready());
     }
 
     #[test]
@@ -1093,7 +1207,8 @@ mod tests {
 
     #[test]
     fn each_action_runs_through_the_journal_and_its_undo_is_filled_from_what_it_did() {
-        for action in BuiltinAction::ALL {
+        // Only an action a person may pick is ever a step of a run.
+        for action in pickable_actions().into_iter().map(|pick| pick.action) {
             let name = action.name();
             let spec = action.spec();
             let mut run = Run::new(one_step(action));
@@ -1266,8 +1381,16 @@ mod tests {
                     only(&mut definition)
                         .inputs
                         .insert(name.clone(), fixed(path));
+                    // An action that only puts another back is refused as a
+                    // step too; this is about what it is given.
+                    let about_inputs: Vec<String> = check(&definition, &builtin_actions())
+                        .findings
+                        .into_iter()
+                        .filter(|finding| finding.kind == FindingKind::Input)
+                        .map(|finding| finding.message)
+                        .collect();
                     assert_eq!(
-                        messages(&definition),
+                        about_inputs,
                         [format!(
                             "Step 1 cannot use what it is given for \"{name}\": a file name may \
                              not be empty or name a folder."

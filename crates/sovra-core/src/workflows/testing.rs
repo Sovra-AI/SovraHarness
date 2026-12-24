@@ -75,6 +75,17 @@ fn bare(name: &str, sentence: Vec<Phrase>, touches: &str) -> ActionSpec {
 }
 
 pub(super) fn catalogue() -> ActionCatalogue {
+    let all = every_action();
+    // The two that exist only to put a step back.
+    let undo_only = ["mail.move_back", "files.move_back"].map(|name| {
+        all.get(&ActionName::from(name))
+            .expect("both are listed below")
+            .clone()
+    });
+    all.with_undo_only(undo_only)
+}
+
+fn every_action() -> ActionCatalogue {
     let google = Some(ConnectionKind(CatalogueKind::Google));
     ActionCatalogue::new([
         ActionSpec {
