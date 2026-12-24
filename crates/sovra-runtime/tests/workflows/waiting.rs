@@ -28,7 +28,7 @@ async fn a_thousand_runs_waiting_on_a_question_hold_no_task_and_all_wake_when_an
     // The driver's own accounting: every run is known, and none has a task.
     assert_eq!(report.run_tasks, 0);
     assert_eq!(report.runs_known, RUNS);
-    assert_eq!(report.queued, 0);
+    assert_eq!(report.queued, []);
     let open = driver.open_questions().await.unwrap();
     assert_eq!(open.len(), RUNS);
     assert_eq!(driver.runs_in_progress().await.unwrap().len(), RUNS);

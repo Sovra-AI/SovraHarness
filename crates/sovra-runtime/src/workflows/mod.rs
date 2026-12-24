@@ -359,8 +359,10 @@ pub struct DriverReport {
     /// Runs in progress the driver knows of, waiting ones included. Each
     /// costs one small entry and no task.
     pub runs_known: usize,
-    /// Runs recorded and waiting their turn.
-    pub queued: usize,
+    /// Runs recorded and waiting their turn, the one that has waited longest
+    /// first. Read back, such a run looks like one that has just started:
+    /// only this list says it is waiting.
+    pub queued: Vec<RunId>,
     /// Unfinished runs from an earlier Sovra that are still being read back.
     pub recovering: usize,
     /// Starts that did not happen, oldest first.

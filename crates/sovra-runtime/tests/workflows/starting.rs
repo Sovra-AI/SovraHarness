@@ -161,7 +161,7 @@ async fn runs_wait_their_turn_and_one_too_many_goes_on_the_not_run_list() {
     // The run that did not happen is kept where a person can see it, and it
     // claimed nothing.
     let report = driver.report().await.unwrap();
-    assert_eq!(report.queued, 2);
+    assert_eq!(report.queued, [second.clone(), third.clone()]);
     assert_eq!(report.not_run.len(), 1);
     assert_eq!(report.not_run[0].why, full);
     assert_eq!(
@@ -190,7 +190,7 @@ async fn runs_wait_their_turn_and_one_too_many_goes_on_the_not_run_list() {
     for (run, behind) in [(&first, 2), (&second, 1), (&third, 0)] {
         let asked = question(&driver, run).await;
         all_waiting(&driver).await;
-        assert_eq!(driver.report().await.unwrap().queued, behind);
+        assert_eq!(driver.report().await.unwrap().queued.len(), behind);
         assert_eq!(driver.open_questions().await.unwrap().len(), 1);
         say(&driver, run, &asked, Answer::Yes).await.unwrap();
         assert_eq!(ended(&driver, run).await, Outcome::Done);
@@ -215,7 +215,8 @@ async fn runs_that_wait_their_turn_still_wait_after_a_restart() {
     all_waiting(&driver).await;
     let report = driver.report().await.unwrap();
     assert_eq!(report.runs_known, 3);
-    assert_eq!(report.queued, 2);
+    // In the order they were asked for, as before the restart.
+    assert_eq!(report.queued, [second.clone(), third.clone()]);
     // Still only the first has asked anything.
     assert_eq!(driver.open_questions().await.unwrap().len(), 1);
 

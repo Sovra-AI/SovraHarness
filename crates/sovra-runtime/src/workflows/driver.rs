@@ -510,12 +510,18 @@ impl Supervisor {
     }
 
     fn report(&self) -> DriverReport {
+        let mut queued: Vec<(&RunId, &Known)> = self
+            .known
+            .iter()
+            .filter(|(_, known)| known.queued)
+            .collect();
+        queued.sort_by_key(|(run, known)| (known.started_at, *run));
         DriverReport {
             owner: self.shared.owner,
             everything_stopped: self.stopped.clone(),
             run_tasks: self.active.len(),
             runs_known: self.known.len(),
-            queued: self.known.values().filter(|known| known.queued).count(),
+            queued: queued.into_iter().map(|(run, _)| run.clone()).collect(),
             recovering: self.recovering.len(),
             not_run: self.not_run.iter().cloned().collect(),
             set_aside: self.set_aside.values().cloned().collect(),

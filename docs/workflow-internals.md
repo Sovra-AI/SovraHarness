@@ -814,7 +814,7 @@ Every method is on `WorkflowDriver`, which is cheap to clone.
 | `stop_everything(by)` and `resume_everything()` | Stops every run and refuses every start, until told otherwise |
 | `run(run)` | One run read back: its state, its steps as `RunView`, and why its journal cannot be trusted when it cannot |
 | `runs_in_progress()`, `open_questions()` | What the store's index lists |
-| `report()` | The driver's own accounting: its tasks, the runs it knows, the not-run list, the runs it set aside |
+| `report()` | The driver's own accounting: its tasks, the runs it knows, the runs waiting their turn, the not-run list, the runs it set aside |
 | `subscribe()` | Notices of what changed |
 | `recovered()`, `look_at_timers()`, `shutdown()` | Wait until unfinished runs are read back; look at the clock now; stop |
 
@@ -837,7 +837,8 @@ behind is told how many it missed and reads again.
   and the same event delivered again is told which run it is. When the run
   before it ends, the one that has waited longest goes. Its time limit counts
   from when it was claimed, so a run that waits past its limit ends without
-  starting.
+  starting. Read back, it looks like a run that has just started: the core
+  has no word for "waiting its turn", and only `report()` lists these runs.
 - **A start that did not happen is kept**, on a list of at most 200, with
   why: a daily limit, a full queue, or everything stopped. It claimed
   nothing, so the same event can still start a run later. A skip is the
