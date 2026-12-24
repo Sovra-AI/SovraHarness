@@ -14,6 +14,11 @@ pub mod flow_canvas;
 mod new_step;
 pub(crate) mod pane;
 pub(crate) mod parts;
+pub mod step_editor;
+mod step_words;
+pub mod steps_list;
 pub(crate) mod words;
 
 pub use flow_canvas::{FlowCanvas, FlowCanvasEvent, StepState};
+pub use step_editor::{EditorSubject, StepEditor, StepEditorEvent};
+pub use steps_list::{StepsList, StepsListEvent};

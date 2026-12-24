@@ -365,6 +365,63 @@ screen, it shows only for the chat it was opened beside.
 2560px window and 200% text in both themes: nothing runs past its sides, no
 two header controls overlap, and Tab reaches every control.
 
+## Workflow step list and step editor
+
+`workflow_panel::StepsList` shows a workflow as numbered sentences, and
+`workflow_panel::StepEditor` is where one step, what starts the workflow, or
+its limits are filled in. Both are on no page yet. Each is given the workflow,
+reports what a person did as an event carrying checked edits
+(`StepsListEvent`, `StepEditorEvent`), and changes nothing itself.
+
+Their sizes and the two colours of a blank are in `tokens.workflow`
+(`design/workflow.rs`), beside the picture's. Everything else comes from the
+theme and the shared tokens.
+
+| Token | Value | What it is for |
+| --- | --- | --- |
+| `list_indent` | 1.25rem | How far the steps under an **If** sit in, for each **If** around them. `list_inset(depth, narrow)` halves it in a Compact pane, so a step five deep keeps most of the pane for its words. |
+| `list_number` | 2.5rem | The room a step's number takes ("12.3"). |
+| `picker_max_height` | 16.25rem | The tallest a list to choose from grows before it scrolls. |
+| `number_width` | 6rem | A box for a count or a length of time. |
+| `blank`, `blank_border` | amber, tinted | Behind and around a blank that is still to be filled in. |
+
+- **One wording.** A step's sentence is the one
+  `sovra_core::workflows::sentences` wrote, and it starts with the step's kind
+  ("Do:", "Ask me first:", "If"), so a row shows the kind's icon and does not
+  say the kind twice. A place a step can go is named as the picture names it
+  (`DropTarget::name`: "Before step 2", "In Otherwise of step 2"). Marks are
+  the picture's words with the picture's icons.
+- **Never colour alone.** A blank is a chip with a pen icon and the words of
+  its question. A finding is an icon and "Needs fixing" or "Worth knowing"
+  before the checker's sentence. The row the keyboard is on has a thicker edge
+  as well as the ring colour. A chosen option has a tick.
+- **The list is one Tab stop, then the buttons of one row.** Arrow keys move
+  between rows, Enter opens one, **M** moves a step and **A** adds one (arrow
+  keys choose the place, Enter confirms, Escape cancels), the same keys as the
+  picture. The row the keyboard is on shows **Open**, **Move up**, **Move
+  down**, **Move to…** and **Remove** as ordinary buttons, for a person who
+  knows no shortcut. **Move up** and **Move down** go into and out of the
+  branches of an **If** in reading order, and each says where the step will
+  land in its accessible name and its tooltip. A step can also be dragged by
+  its handle; the places it can go are shown while it is carried and the one
+  it would go to is named.
+- **Only the rows in sight are built.** The list is a GPUI `list`, so the
+  largest workflow (200 steps) scrolls freely and the keyboard brings the row
+  it lands on into view.
+- **A form that reads top to bottom.** The editor is one column capped at
+  `layout.reading_width`. Each field has its label, one line of help and its
+  control. Choices are buttons that wrap, never a row that scrolls sideways.
+  What is said about a field sits directly under it: why its text cannot be
+  used, "Not saved yet", and the reason a change was refused.
+- **A change is one deliberate act.** Leaving a box or pressing Enter saves
+  it; typing alone reports nothing. Text that is typed and not saved is kept
+  for each field until the editor is closed, so opening another step and
+  coming back loses nothing.
+
+`tests/styling/workflow_steps.rs` and `tests/styling/workflow_step_editor.rs`
+check both at the minimum window, a 2560px window and 200% text in both themes,
+the keyboard alone, a drag by the handle, the 200-step list, and that every
+field reports the exact edit a person meant.
 
 ## Responsive layout
 
