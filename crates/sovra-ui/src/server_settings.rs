@@ -6,7 +6,8 @@ use crate::models_view::caption;
 use crate::{RuntimeClient, design};
 use gpui_kit::component::{Disableable as _, h_flex, input::InputState, v_flex};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 use sovra_core::server::{ServerCommand, ServerState};
 
@@ -91,38 +92,97 @@ impl Render for ServerSettings {
             );
         }
         if let Some(address) = &self.state.address {
-            section = section.child(caption(format!("Destination: {}", address.as_str()), cx));
+            let text = format!("Destination: {}", address.as_str());
+            section = section.child(
+                caption(text.clone(), cx)
+                    .id("server-destination")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(text),
+            );
         }
         if let Some(identity) = &self.state.identity {
-            section = section.child(caption(
-                format!("Signed in as {}", identity.display_name),
-                cx,
-            ));
+            let text = format!("Signed in as {}", identity.display_name);
+            section = section.child(
+                caption(text.clone(), cx)
+                    .id("server-identity")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(text),
+            );
         }
         if let Some(message) = &self.state.message {
-            section = section.child(caption(message.clone(), cx));
+            section = section.child(
+                caption(message.clone(), cx)
+                    .id("server-message")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(message.clone()),
+            );
         }
         if let Some(source) = &self.state.source {
-            section = section.child(caption(format!("Prepared by: {source}"), cx));
+            let text = format!("Prepared by: {source}");
+            section = section.child(
+                caption(text.clone(), cx)
+                    .id("server-source")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(text),
+            );
         }
         if self.state.stats.counters.is_empty() {
-            section = section.child(caption("No plugin has prepared stats to share.", cx));
+            let text = "No plugin has prepared stats to share.";
+            section = section.child(
+                caption(text, cx)
+                    .id("server-no-stats")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(text),
+            );
         } else {
             let approved_address = self.state.address.clone();
             let approved_stats = self.state.stats.clone();
             let mut preview = v_flex().gap(t.space.small);
-            for (name, count) in &self.state.stats.counters {
-                preview = preview.child(caption(format!("{name}: {count}"), cx));
+            for (slot, (name, count)) in self.state.stats.counters.iter().enumerate() {
+                let text = format!("{name}: {count}");
+                preview = preview.child(
+                    caption(text.clone(), cx)
+                        .id(("server-counter", slot))
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(text),
+                );
             }
-            section = section.child(preview)
-                .child(caption("Sends these counters, Sovra's version and the Alpha label to the destination above. No chats or files are included.", cx))
-                .child(design::button("server-send-stats", "Send stats", cx)
-                    .disabled(self.state.address.as_ref().is_none_or(|address| !self.state.may_send(address)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(address) = approved_address.clone() {
-                            this.send(ServerCommand::SendStats { address, stats: approved_stats.clone() }, cx);
-                        }
-                    })));
+            let send_help = "Sends these counters, Sovra's version and the Alpha label to the destination above. No chats or files are included.";
+            section = section
+                .child(preview)
+                .child(
+                    caption(send_help, cx)
+                        .id("server-send-help")
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(send_help),
+                )
+                .child(
+                    design::button("server-send-stats", "Send stats", cx)
+                        .disabled(
+                            self.state
+                                .address
+                                .as_ref()
+                                .is_none_or(|address| !self.state.may_send(address)),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(address) = approved_address.clone() {
+                                this.send(
+                                    ServerCommand::SendStats {
+                                        address,
+                                        stats: approved_stats.clone(),
+                                    },
+                                    cx,
+                                );
+                            }
+                        })),
+                );
         }
         section
     }

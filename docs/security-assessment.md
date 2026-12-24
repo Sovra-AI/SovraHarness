@@ -856,6 +856,13 @@ In desktop chat, dropping files or pasting copied files or pictures stages them
 for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
+Phone inspection includes sidebar names, activity badges, the current page
+and the active plugin workspace ID. Labels can include signed-in account names
+and project details, including items outside the visible scroll area.
+The desktop checks the input source before signing out of Sovra, changing
+Development mode or copying its connection command. Those actions require
+local input. Opening **More** grants no additional pairing rights.
+
 A paired phone can read help, connector status and suggested drafts for
 enabled skills. It can request setup of the Chrome helper, Google, Microsoft,
 GitHub, or the official Supabase and Raspberry Pi plugins. The computer chooses

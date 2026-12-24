@@ -59,7 +59,13 @@ pub(crate) fn settings_section(
             }
             title_el.child(title)
         })
-        .child(caption(description, cx))
+        .child(
+            caption(description, cx)
+                .id(format!("{id}-description"))
+                .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label(description),
+        )
 }
 
 impl ModelsView {
@@ -118,6 +124,8 @@ impl ModelsView {
             div()
                 .id("settings-update-summary")
                 .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(state.summary())
                 .min_w_0()
                 .sovra_text(TextRole::Body, cx)
                 .child(state.summary()),
@@ -145,6 +153,8 @@ impl ModelsView {
             div()
                 .id("settings-running-now")
                 .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(running.sentence())
                 .min_w_0()
                 .sovra_text(TextRole::Body, cx)
                 .child(running.sentence()),
@@ -172,6 +182,8 @@ pub(crate) fn settings_page(content: gpui_kit::AnyElement, cx: &App) -> impl Int
             v_flex()
                 .id("settings-sections")
                 .test_support()
+                .role(gpui_kit::Role::ScrollView)
+                .aria_label("Settings")
                 .w_full()
                 .flex_1()
                 .min_h_0()
@@ -206,7 +218,7 @@ impl ModelsView {
             return settings_page(page.into_any_element(), cx).into_any_element();
         }
         if self.bug_reports_open {
-            let page = v_flex()
+            let mut page = v_flex()
                 .w_full()
                 .max_w(t.layout.reading_width)
                 .min_w_0()
@@ -219,8 +231,17 @@ impl ModelsView {
                             view.bug_reports_open = false;
                             cx.notify();
                         })),
-                )
-                .child(self.render_bug_reports(cx));
+                );
+            if let Some(notice) = &self.state.notice {
+                page = page.child(
+                    caption(notice.clone(), cx)
+                        .id("settings-notice")
+                        .test_support()
+                        .role(gpui_kit::Role::Status)
+                        .aria_label(notice.clone()),
+                );
+            }
+            page = page.child(self.render_bug_reports(cx));
             return settings_page(page.into_any_element(), cx).into_any_element();
         }
         let mut page = v_flex()
@@ -270,9 +291,22 @@ impl ModelsView {
                     ),
             );
         if let Some(error) = &self.state.error {
-            page = page.child(caption(error.clone(), cx).text_color(cx.theme().danger));
+            page = page.child(
+                caption(error.clone(), cx)
+                    .id("settings-error")
+                    .test_support()
+                    .role(gpui_kit::Role::Alert)
+                    .aria_label(error.clone())
+                    .text_color(cx.theme().danger),
+            );
         } else if let Some(notice) = &self.state.notice {
-            page = page.child(caption(notice.clone(), cx));
+            page = page.child(
+                caption(notice.clone(), cx)
+                    .id("settings-notice")
+                    .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(notice.clone()),
+            );
         }
         settings_page(
             page.child(
@@ -318,16 +352,21 @@ impl ModelsView {
         };
         let send = |command: GitHubCommand| {
             cx.listener(
-                move |_: &mut Self,
+                move |view: &mut Self,
                       _: &gpui_kit::ClickEvent,
-                      _: &mut Window,
+                      window: &mut Window,
                       cx: &mut Context<Self>| {
-                    if !crate::remote_control_view::is_remote_input(cx) {
-                        let _ = cx
-                            .global::<crate::RuntimeClient>()
-                            .0
-                            .send(sovra_core::Command::GitHub(command.clone()));
+                    if crate::remote_control_view::is_remote_input(cx) {
+                        let message = "Change this setting directly on your computer.";
+                        view.state.notice = Some(message.into());
+                        window.push_notification(Notification::info(message), cx);
+                        cx.notify();
+                        return;
                     }
+                    let _ = cx
+                        .global::<crate::RuntimeClient>()
+                        .0
+                        .send(sovra_core::Command::GitHub(command.clone()));
                 },
             )
         };
@@ -376,11 +415,16 @@ impl ModelsView {
                         cx,
                     )
                     .small()
-                    .on_click(move |_, _, cx| {
-                        if !crate::remote_control_view::is_remote_input(cx) {
-                            cx.open_url(&draft);
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if crate::remote_control_view::is_remote_input(cx) {
+                            let message = "Change this setting directly on your computer.";
+                            view.state.notice = Some(message.into());
+                            window.push_notification(Notification::info(message), cx);
+                            cx.notify();
+                            return;
                         }
-                    }),
+                        cx.open_url(&draft);
+                    })),
                 )
                 .child(
                     design::button("settings-discard-crash-report", "Discard saved crash", cx)
@@ -510,6 +554,7 @@ impl ModelsView {
                         )
                         .accessibility_label(a11y)
                         .selected(mode.is_dark() == dark)
+                        .toggled(mode.is_dark() == dark)
                         .on_click(cx.listener(move |view, _, _, cx| {
                             Theme::change(mode, None, cx);
                             view.send(
@@ -542,6 +587,8 @@ impl ModelsView {
             h_flex()
                 .id("settings-language-choices")
                 .test_support()
+                .role(gpui_kit::Role::ScrollView)
+                .aria_label("Languages")
                 .w_full()
                 .min_w_0()
                 .flex_wrap()
@@ -558,6 +605,7 @@ impl ModelsView {
                     )
                     .small()
                     .selected(selected)
+                    .toggled(selected)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         let language = UiLanguage::from_tag(tag);
                         design::set_ui_language(language.clone(), cx);
@@ -700,6 +748,7 @@ impl ModelsView {
                                 design::button(("settings-style-btn", idx), style.label(), cx)
                                     .small()
                                     .selected(current.response_style == style)
+                                    .toggled(current.response_style == style)
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         let mut next =
                                             view.state.preferences.agent_settings.clone();
@@ -845,6 +894,8 @@ impl ModelsView {
         v_flex()
             .id(if router { "settings-key-form" } else { "provider-key-form" })
             .test_support()
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("API key setup")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()

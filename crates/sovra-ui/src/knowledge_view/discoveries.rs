@@ -292,6 +292,8 @@ pub(super) fn findings(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl In
         let open = shell.file_index.discovery_source.as_ref() == Some(&reference)
             && source.preview_reference.as_ref() == Some(&reference);
         let mut row = v_flex()
+            .id(("knowledge-auto-finding-card", index))
+            .test_support()
             .w_full()
             .min_w_0()
             .gap(t.space.compact)
@@ -300,6 +302,7 @@ pub(super) fn findings(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl In
         if index > 0 {
             row = row.border_t_1().border_color(t.material_border);
         }
+        let location = format!("{} · line {}", item.path, item.line);
         row = row.child(
             h_flex()
                 .w_full()
@@ -313,17 +316,23 @@ pub(super) fn findings(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl In
                         .gap(t.space.hair)
                         .child(
                             div()
+                                .id(("knowledge-auto-detail", index))
+                                .test_support()
+                                .aria_label(item.detail.clone())
                                 .min_w_0()
                                 .sovra_text(TextRole::Body, cx)
                                 .child(item.detail.clone()),
                         )
                         .child(
                             div()
+                                .id(("knowledge-auto-location", index))
+                                .test_support()
+                                .aria_label(location.clone())
                                 .min_w_0()
                                 .truncate()
                                 .sovra_text(TextRole::Caption, cx)
                                 .text_color(t.text_secondary)
-                                .child(format!("{} · line {}", item.path, item.line)),
+                                .child(location),
                         ),
                 )
                 .child(

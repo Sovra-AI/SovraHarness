@@ -38,9 +38,9 @@
       "target": "22797b7906a2449b",
       "visible": true,
       "bounds": {
-        "x": 12.0,
+        "x": 80.0,
         "y": 7.5,
-        "width": 489.0,
+        "width": 421.0,
         "height": 18.0
       }
     },
@@ -90,6 +90,8 @@
     },
     {
       "target": "4aafe4314377c2ea",
+      "label": "Sidebar navigation",
+      "role": "ScrollView",
       "visible": true,
       "bounds": {
         "x": 16.5,
@@ -689,7 +691,7 @@
       }
     },
     {
-      "target": "c8a9f11fe9cad508",
+      "target": "17edc17e850d08e6",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -701,7 +703,7 @@
       }
     },
     {
-      "target": "08915fad86de0d9b",
+      "target": "b59c7da0aef4416e",
       "visible": true,
       "bounds": {
         "x": 89.0,
@@ -913,7 +915,86 @@
   "appearance": "dark",
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
+  "active_tab": "Code",
+  "active_tab_title": "Code",
+  "nav_tabs": [
+    {
+      "id": "Chat",
+      "label": "Chat",
+      "active": false
+    },
+    {
+      "id": "Projects",
+      "label": "Projects",
+      "active": false
+    },
+    {
+      "id": "Code",
+      "label": "Code",
+      "active": true
+    },
+    {
+      "id": "Skills",
+      "label": "Skills",
+      "active": false
+    },
+    {
+      "id": "Plugins",
+      "label": "Plugins",
+      "active": false
+    },
+    {
+      "id": "Team",
+      "label": "Team",
+      "active": false
+    },
+    {
+      "id": "Artifacts",
+      "label": "Artifacts",
+      "active": false
+    },
+    {
+      "id": "Schedules",
+      "label": "Schedules",
+      "active": false
+    },
+    {
+      "id": "Groups",
+      "label": "Groups",
+      "active": false
+    },
+    {
+      "id": "Models",
+      "label": "Models",
+      "active": false
+    },
+    {
+      "id": "Training",
+      "label": "Training",
+      "active": false
+    },
+    {
+      "id": "My AIs",
+      "label": "My AIs",
+      "active": false
+    },
+    {
+      "id": "Knowledge",
+      "label": "Knowledge",
+      "active": false
+    },
+    {
+      "id": "Connections",
+      "label": "Connections",
+      "active": false
+    },
+    {
+      "id": "Settings",
+      "label": "Settings",
+      "active": false
+    }
+  ],
   "code_session": "garden",
-  "revision": "59d7a8cce1a86f4a",
-  "view": "7c12a4847f9b970d"
+  "revision": "c0e5e684cba23f36",
+  "view": "b97b722e26112e05"
 }

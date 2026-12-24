@@ -439,7 +439,6 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
             let mut card = v_flex()
                 .id(("explore-source", i))
                 .test_support()
-                .aria_label(format!("{} · {}", excerpt.title, excerpt.provenance))
                 .w_full()
                 .min_w_0()
                 .sovra_surface(Surface::Matte, cx)
@@ -447,6 +446,10 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 .gap(t.space.compact)
                 .child(
                     div()
+                        .id(("explore-source-title", i))
+                        .test_support()
+                        .role(gpui_kit::Role::Heading)
+                        .aria_label(excerpt.title.clone())
                         .min_w_0()
                         .truncate()
                         .sovra_text(TextRole::SectionTitle, cx)
@@ -454,6 +457,9 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 )
                 .child(
                     div()
+                        .id(("explore-source-provenance", i))
+                        .test_support()
+                        .aria_label(excerpt.provenance.clone())
                         .sovra_text(TextRole::Caption, cx)
                         .child(excerpt.provenance.clone()),
                 );
@@ -461,25 +467,35 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 let preview: String = excerpt.wording.chars().take(240).collect();
                 card = card.child(
                     div()
+                        .id(("explore-source-preview", i))
+                        .test_support()
+                        .aria_label(preview.clone())
                         .min_w_0()
                         .whitespace_normal()
                         .sovra_text(TextRole::Body, cx)
                         .child(preview),
                 );
             }
-            for f in reading
+            for (fi, f) in reading
                 .analysis
                 .findings
                 .iter()
                 .filter(|_| view.analysis_open)
+                .enumerate()
             {
                 let first = excerpt.first_line.saturating_add(f.from.saturating_sub(1));
                 let last = excerpt.first_line.saturating_add(f.to.saturating_sub(1));
-                card = card.child(div().sovra_text(TextRole::Body, cx).child(format!(
-                    "{} · lines {first}–{last} · {}",
-                    f.kind.label(),
-                    f.detail
-                )));
+                let text = format!("{} · lines {first}–{last} · {}", f.kind.label(), f.detail);
+                card = card.child(
+                    div()
+                        .id(gpui_kit::SharedString::from(format!(
+                            "explore-finding-{i}-{fi}"
+                        )))
+                        .test_support()
+                        .aria_label(text.clone())
+                        .sovra_text(TextRole::Body, cx)
+                        .child(text),
+                );
             }
             let open = view.opened == Some(i);
             card = card.child(
@@ -500,6 +516,9 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
             if open {
                 card = card.child(
                     div()
+                        .id(("explore-source-wording", i))
+                        .test_support()
+                        .aria_label(excerpt.wording.clone())
                         .sovra_text(TextRole::Body, cx)
                         .child(excerpt.wording.clone()),
                 );

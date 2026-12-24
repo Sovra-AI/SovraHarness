@@ -221,14 +221,18 @@ impl ModelsView {
         let change_search = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Name, price, or what it is good for")
         });
-        let author = selector(vec![Choice::new("", "Any maker")], window, cx);
-        let connection = selector(vec![Choice::new("", "Any service")], window, cx);
-        let input_modality = selector(vec![Choice::new("", "Reads anything")], window, cx);
+        let author = selector(vec![Choice::new("", "Any maker").readable()], window, cx);
+        let connection = selector(vec![Choice::new("", "Any service").readable()], window, cx);
+        let input_modality = selector(
+            vec![Choice::new("", "Reads anything").readable()],
+            window,
+            cx,
+        );
         let mut kinds: Vec<_> = ModelKind::ALL
             .into_iter()
-            .map(|kind| Choice::new(kind.value(), kind.label()))
+            .map(|kind| Choice::new(kind.value(), kind.label()).readable())
             .collect();
-        kinds.push(Choice::new(ALL_KINDS, "Every type"));
+        kinds.push(Choice::new(ALL_KINDS, "Every type").readable());
         let kind = selector(kinds, window, cx);
         kind.update(cx, |select, cx| {
             select.set_selected_value(&ModelKind::Chat.value().to_owned(), window, cx);
@@ -849,20 +853,24 @@ impl ModelsView {
             ),
         ] {
             if before != after {
-                let mut items = vec![Choice::new("", placeholder)];
-                items.extend(after.iter().map(|value| Choice::new(value, value)));
+                let mut items = vec![Choice::new("", placeholder).readable()];
+                items.extend(
+                    after
+                        .iter()
+                        .map(|value| Choice::new(value, value).readable()),
+                );
                 control.update(cx, |select, cx| {
                     select.set_items(SearchableVec::new(items), window, cx);
                 });
             }
         }
         self.facets = facets;
-        let mut connections = vec![Choice::new("", "Any service")];
+        let mut connections = vec![Choice::new("", "Any service").readable()];
         connections.extend(
             self.state
                 .connections
                 .iter()
-                .map(|c| Choice::new(&c.id, &c.name)),
+                .map(|c| Choice::new(&c.id, &c.name).readable()),
         );
         self.connection.update(cx, |select, cx| {
             select.set_items(SearchableVec::new(connections), window, cx);
@@ -872,7 +880,7 @@ impl ModelsView {
             .connections
             .iter()
             .filter(|c| c.kind == ProviderKind::Ollama)
-            .map(|c| Choice::new(&c.id, &c.name))
+            .map(|c| Choice::new(&c.id, &c.name).readable())
             .collect();
         self.download_connection.update(cx, |select, cx| {
             select.set_items(SearchableVec::new(servers.clone()), window, cx);
@@ -1081,6 +1089,8 @@ impl ModelsView {
                         div()
                             .id("models-active-name")
                             .test_support()
+                            .role(gpui_kit::Role::Heading)
+                            .aria_label(headline.clone())
                             .sovra_text(TextRole::SectionTitle, cx)
                             .child(headline),
                     )
@@ -1297,6 +1307,44 @@ impl ModelsView {
         } else {
             "Filters".to_owned()
         };
+        let kind_label = self.filter.kind.map_or("Every type", ModelKind::label);
+        let service_label = self
+            .filter
+            .connection_id
+            .as_deref()
+            .and_then(|id| {
+                self.state
+                    .connections
+                    .iter()
+                    .find(|c| c.id == id)
+                    .map(|c| c.name.as_str())
+            })
+            .unwrap_or("Any service");
+        let author_label = self.filter.author.as_deref().unwrap_or("Any maker");
+        let input_label = self
+            .filter
+            .input_modality
+            .as_deref()
+            .unwrap_or("Reads anything");
+        let context_label = match self.filter.min_context {
+            32_000 => "Long chats (32K+)",
+            128_000 => "Long documents (128K+)",
+            200_000 => "Very long documents (200K+)",
+            1_000_000 => "Whole books (1M+)",
+            _ => "Any memory size",
+        };
+        let price_label = match self.filter.price {
+            PriceFilter::Any => "Any price",
+            PriceFilter::Free => "Free",
+            PriceFilter::Paid => "Paid",
+        };
+        let sort_label = match self.filter.sort {
+            ModelSort::Newest => "Newest first",
+            ModelSort::Name => "Name A–Z",
+            ModelSort::Context => "Biggest memory",
+            ModelSort::InputPrice => "Cheapest to read your messages",
+            ModelSort::OutputPrice => "Cheapest to write replies",
+        };
         let mut controls = v_flex().flex_shrink_0().gap(t.space.small).child(
             h_flex()
                 .gap(t.space.small)
@@ -1307,7 +1355,13 @@ impl ModelsView {
                         .cleanable(true)
                         .flex_1(),
                 )
-                .child(filter_select(&self.kind, "Show", "Chat models", cx))
+                .child(named_filter_select(
+                    &self.kind,
+                    "Show",
+                    sovra_core::code::readout::setting_label("Show", kind_label).into(),
+                    "Chat models",
+                    cx,
+                ))
                 .child(
                     design::button("models-toggle-filters", filters_label, cx)
                         .selected(self.filters_open || active_filters > 0)
@@ -1323,26 +1377,48 @@ impl ModelsView {
                     h_flex()
                         .flex_wrap()
                         .gap(t.space.compact)
-                        .child(filter_select(
+                        .child(named_filter_select(
                             &self.connection,
                             "Service",
+                            sovra_core::code::readout::setting_label("Service", service_label)
+                                .into(),
                             "Any service",
                             cx,
                         ))
-                        .child(filter_select(&self.author, "Made by", "Any maker", cx))
-                        .child(filter_select(
+                        .child(named_filter_select(
+                            &self.author,
+                            "Made by",
+                            sovra_core::code::readout::setting_label("Made by", author_label)
+                                .into(),
+                            "Any maker",
+                            cx,
+                        ))
+                        .child(named_filter_select(
                             &self.input_modality,
                             "What it understands",
+                            sovra_core::code::readout::setting_label(
+                                "What it understands",
+                                input_label,
+                            )
+                            .into(),
                             "Reads anything",
                             cx,
                         ))
-                        .child(filter_select(
+                        .child(named_filter_select(
                             &self.context,
                             "Memory size",
+                            sovra_core::code::readout::setting_label("Memory size", context_label)
+                                .into(),
                             "Any memory size",
                             cx,
                         ))
-                        .child(filter_select(&self.price, "Price", "Any price", cx)),
+                        .child(named_filter_select(
+                            &self.price,
+                            "Price",
+                            sovra_core::code::readout::setting_label("Price", price_label).into(),
+                            "Any price",
+                            cx,
+                        )),
                 )
                 .child(
                     h_flex()
@@ -1403,7 +1479,13 @@ impl ModelsView {
                     ),
                     cx,
                 ))
-                .child(filter_select(&self.sort, "Sort models", "Newest first", cx)),
+                .child(named_filter_select(
+                    &self.sort,
+                    "Sort models",
+                    sovra_core::code::readout::setting_label("Sort models", sort_label).into(),
+                    "Newest first",
+                    cx,
+                )),
         )
     }
 
@@ -1539,7 +1621,12 @@ impl ModelsView {
                                 }
                             })),
                     )
-                    .child(pill(badge_text, cx))
+                    .child(
+                        pill(badge_text.clone(), cx)
+                            .id(("model-badge", index))
+                            .test_support()
+                            .aria_label(badge_text),
+                    )
                     .child(
                         design::button(("model-use-row", index), use_label, cx)
                             .small()
@@ -1594,8 +1681,20 @@ impl ModelsView {
                         })),
                     ),
             )
-            .child(caption(subtitle, cx).truncate())
-            .child(caption(metrics, cx).truncate())
+            .child(
+                caption(subtitle.clone(), cx)
+                    .id(("model-subtitle", index))
+                    .test_support()
+                    .aria_label(subtitle)
+                    .truncate(),
+            )
+            .child(
+                caption(metrics.clone(), cx)
+                    .id(("model-metrics", index))
+                    .test_support()
+                    .aria_label(metrics)
+                    .truncate(),
+            )
     }
 
     fn catalog(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1790,6 +1889,8 @@ impl ModelsView {
         let narrow = !self.width_class.fits_detail_pane();
         let mut page = v_flex()
             .id("sovra-models-view")
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("Model catalog")
             .test_support()
             .size_full()
             .min_w_0()
@@ -1895,7 +1996,7 @@ impl ModelsView {
 pub(crate) fn choices(items: &[(&str, &str)]) -> Vec<Choice> {
     items
         .iter()
-        .map(|(value, title)| Choice::new(value, title))
+        .map(|(value, title)| Choice::new(value, title).readable())
         .collect()
 }
 fn nonempty(value: String) -> Option<String> {
@@ -1915,6 +2016,17 @@ pub(crate) fn pill(value: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
         .rounded(t.radius.pill)
         .bg(t.subtle)
 }
+pub(crate) fn named_filter_select(
+    state: &Entity<Selector>,
+    id: &'static str,
+    name: SharedString,
+    placeholder: &'static str,
+    cx: &App,
+) -> gpui_kit::Div {
+    named_select_control(state, id, name, placeholder, cx).w(design::tokens(cx).layout.filter_width)
+}
+
+#[allow(dead_code)]
 pub(crate) fn filter_select(
     state: &Entity<Selector>,
     label: &'static str,
@@ -1924,6 +2036,7 @@ pub(crate) fn filter_select(
     select_control(state, label, placeholder, cx).w(design::tokens(cx).layout.filter_width)
 }
 
+#[allow(dead_code)]
 pub(crate) fn select_control(
     state: &Entity<Selector>,
     label: &'static str,

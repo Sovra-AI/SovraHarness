@@ -817,6 +817,14 @@ impl Shell {
 
     /// Opens the system's folder chooser; the chosen folder is added as a plugin.
     pub(crate) fn choose_plugin_folder(&mut self, cx: &mut Context<Self>) {
+        if crate::remote_control_view::is_remote_input(cx) {
+            self.plugins.notice_spot = NoticeSpot::Page;
+            self.plugins.state.apply(&PluginEvent::Error(
+                "Choose a plugin folder directly on this computer.".into(),
+            ));
+            cx.notify();
+            return;
+        }
         let selected = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: false,
             directories: true,
@@ -938,6 +946,8 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     v_flex()
                         .id("plugin-workspace-exit-message")
                         .test_support()
+                        .role(gpui_kit::Role::Alert)
+                        .aria_label("Leave without saving? This page may have changes it has not saved. Keep working to save them.")
                         .min_w_0()
                         .min_h_0()
                         .gap(t.space.small)
@@ -1110,6 +1120,8 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     v_flex()
         .id("sovra-plugins-view")
         .test_support()
+        .role(gpui_kit::Role::ScrollView)
+        .aria_label("Plugins")
         .flex_1()
         .min_w_0()
         .min_h_0()
@@ -1403,6 +1415,7 @@ fn filters(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .rounded(t.radius.pill)
                 .px(t.space.small)
                 .selected(selected == filter)
+                .toggled(selected == filter)
                 .accessibility_label(format!("{label}, {count} plugins"));
             let chip = if selected == filter {
                 chip.primary()
@@ -3002,6 +3015,8 @@ fn plugin_card(
             div()
                 .id(("plugin-remove-warning", index))
                 .test_support()
+                .role(gpui_kit::Role::Alert)
+                .aria_label("Removing deletes the plugin and its skills on this computer. Review any changes you made with it before you confirm.")
                 .w_full()
                 .min_w_0()
                 .p(t.space.small)
@@ -3256,14 +3271,21 @@ fn included(
                     count => format!("{count} skills"),
                 })
         }));
-    for skill in &package.skills {
+    for (skill_slot, skill) in package.skills.iter().enumerate() {
         let files = match skill.resources.len() {
             0 => String::new(),
             1 => " Comes with 1 file it can read.".to_owned(),
             count => format!(" Comes with {count} files it can read."),
         };
+        let detail = format!("{}{files}", skill.description);
         panel = panel.child(
             h_flex()
+                .id(SharedString::from(format!(
+                    "plugin-included-skill-{index}-{skill_slot}"
+                )))
+                .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label(format!("{}. {detail}", skill.title))
                 .w_full()
                 .min_w_0()
                 .items_start()
@@ -3291,7 +3313,7 @@ fn included(
                                 .whitespace_normal()
                                 .sovra_text(TextRole::Caption, cx)
                                 .text_color(t.text_secondary)
-                                .child(format!("{}{files}", skill.description)),
+                                .child(detail),
                         ),
                 ),
         );
@@ -3308,9 +3330,25 @@ fn included(
                         count => format!("{count} tools, from the plugin's own code"),
                     }),
             )
-            .child(access_line(code, cx));
-        for tool in &code.tools {
-            panel = panel.child(tool_row(&tool.title, &tool.description, cx));
+            .child(
+                access_line(code, cx)
+                    .id(SharedString::from(format!(
+                        "plugin-included-access-{index}"
+                    )))
+                    .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(code.access_summary()),
+            );
+        for (tool_slot, tool) in code.tools.iter().enumerate() {
+            panel = panel.child(
+                tool_row(&tool.title, &tool.description, cx)
+                    .id(SharedString::from(format!(
+                        "plugin-included-tool-{index}-{tool_slot}"
+                    )))
+                    .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(format!("{}. {}", tool.title, tool.description)),
+            );
         }
     }
     if !package.services.is_empty() {
@@ -3322,7 +3360,7 @@ fn included(
                 .child("Suggested connections"),
         );
     }
-    for (index, service) in package.services.iter().enumerate() {
+    for (svc_slot, service) in package.services.iter().enumerate() {
         let name = service.name.clone();
         let address = service.address.clone();
         panel = panel.child(
@@ -3340,6 +3378,12 @@ fn included(
                 )
                 .child(
                     v_flex()
+                        .id(SharedString::from(format!(
+                            "plugin-included-service-{index}-{svc_slot}"
+                        )))
+                        .test_support()
+                        .role(gpui_kit::Role::Note)
+                        .aria_label(format!("{name}. {address}"))
                         .min_w_0()
                         .flex_1()
                         .flex_basis(relative(0.5))
@@ -3360,7 +3404,7 @@ fn included(
                         ),
                 )
                 .child(
-                    design::button(("plugin-service", index), "Set up connection", cx)
+                    design::button(("plugin-service", svc_slot), "Set up connection", cx)
                         .small()
                         .disabled(!enabled || busy)
                         .accessibility_label(format!("Set up {}", service.name))
@@ -3398,6 +3442,12 @@ fn included(
     };
     panel.children(footer.map(|text| {
         div()
+            .id(SharedString::from(format!(
+                "plugin-included-footer-{index}"
+            )))
+            .test_support()
+            .role(gpui_kit::Role::Note)
+            .aria_label(text)
             .w_full()
             .min_w_0()
             .whitespace_normal()
@@ -3491,21 +3541,28 @@ fn update_review(
                 .sovra_text(TextRole::Body, cx)
                 .child("A newer version is ready"),
         );
-    for line in lines {
+    for (slot, line) in lines.into_iter().enumerate() {
         let required = line.starts_with("Its required plugins");
         let row = div()
             .w_full()
             .min_w_0()
             .whitespace_normal()
             .sovra_text(TextRole::Caption, cx)
-            .child(line);
+            .child(line.clone());
         review = review.child(if required {
             row.id("plugin-update-dependencies")
                 .test_support()
+                .role(gpui_kit::Role::Note)
                 .aria_label("Its required plugins have changed. Review the combined permissions before turning it on again.")
                 .into_any_element()
         } else {
-            row.into_any_element()
+            row.id(SharedString::from(format!(
+                "plugin-update-line-{id}-{slot}"
+            )))
+            .test_support()
+            .role(gpui_kit::Role::Note)
+            .aria_label(line)
+            .into_any_element()
         });
     }
     let apply_id = id.to_owned();
@@ -3905,6 +3962,36 @@ mod tests {
                     assert!(window.try_find("plugin-workspace-view").is_some());
                     let (_, kept) = shell.read(cx).plugins.workspace.as_ref().unwrap();
                     assert_eq!(kept.entity_id(), page, "the draft's page is not rebuilt");
+                    // Keeping a draft alive in the background must not make it the
+                    // active workspace on a paired phone when the person opens Skills.
+                    let inspect = |window: &mut Window, cx: &mut gpui_kit::App| {
+                        let crate::development_view::Output::Data(view) =
+                            crate::remote_control_view::execute(
+                                sovra_core::development::UiRequest::Inspect {},
+                                "workspace-test",
+                                None,
+                                Some(shell.clone()),
+                                gpui_kit::Bounds::new(
+                                    gpui_kit::Point::default(),
+                                    window.viewport_size(),
+                                ),
+                                window,
+                                cx,
+                            )
+                            .unwrap()
+                        else {
+                            panic!("expected a phone inspection")
+                        };
+                        view
+                    };
+                    assert_eq!(inspect(window, cx)["active_workspace_plugin"], entry.id);
+                    shell.update(cx, |shell, cx| {
+                        shell.select_tab(sovra_core::NavTab::Skills, cx);
+                    });
+                    window.render_frame(cx);
+                    let skills = inspect(window, cx);
+                    assert_eq!(skills["active_tab"], "Skills");
+                    assert!(skills.get("active_workspace_plugin").is_none());
                     window.remove_window();
                 })
                 .unwrap();

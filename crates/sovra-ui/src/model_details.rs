@@ -17,6 +17,8 @@ impl ModelsView {
         let t = design::tokens(cx);
         let mut panel = v_flex()
             .id("model-details")
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("Model details")
             .test_support()
             .flex_1()
             .h_full()
@@ -80,6 +82,18 @@ impl ModelsView {
         } else {
             "Ready to use — click \"Use this model\" below to make this your active Personal AI."
         };
+        let status_pill = if active {
+            "✓ Active Model"
+        } else if missing_key {
+            "Needs API Key"
+        } else {
+            "Available"
+        };
+        let description = if model.description.is_empty() {
+            "No description available.".into()
+        } else {
+            model.description.clone()
+        };
         let edit_connection = connection.cloned();
         panel = panel
             .child(
@@ -87,21 +101,40 @@ impl ModelsView {
                     .flex_wrap()
                     .items_center()
                     .gap(t.space.compact)
-                    .child(caption(model.author.clone(), cx))
-                    .child(pill(
-                        if active {
-                            "✓ Active Model".to_owned()
-                        } else if missing_key {
-                            "Needs API Key".to_owned()
-                        } else {
-                            "Available".to_owned()
-                        },
-                        cx,
-                    )),
+                    .child(
+                        caption(model.author.clone(), cx)
+                            .id("model-details-author")
+                            .test_support()
+                            .aria_label(model.author.clone()),
+                    )
+                    .child(
+                        pill(status_pill, cx)
+                            .id("model-details-status-pill")
+                            .test_support()
+                            .aria_label(status_pill),
+                    ),
             )
-            .child(div().sovra_text(TextRole::SectionTitle, cx).child(model.name.clone()))
-            .child(caption(model.id.clone(), cx))
-            .child(caption(status_summary, cx))
+            .child(
+                div()
+                    .id("model-details-name")
+                    .test_support()
+                    .role(gpui_kit::Role::Heading)
+                    .aria_label(model.name.clone())
+                    .sovra_text(TextRole::SectionTitle, cx)
+                    .child(model.name.clone()),
+            )
+            .child(
+                caption(model.id.clone(), cx)
+                    .id("model-details-id")
+                    .test_support()
+                    .aria_label(model.id.clone()),
+            )
+            .child(
+                caption(status_summary, cx)
+                    .id("model-details-summary")
+                    .test_support()
+                    .aria_label(status_summary),
+            )
             .child(h_flex().flex_wrap().gap(t.space.compact)
                 .child(design::button("model-copy-id", "Copy name", cx).small().on_click(move |_,_,cx| cx.write_to_clipboard(ClipboardItem::new_string(model_id.clone()))))
                 .child(design::button("model-detail-favorite", if favorite { "★ Favorited" } else { "☆ Favorite" }, cx).small()
@@ -122,21 +155,34 @@ impl ModelsView {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(crate::models_view::GoToChat)))
                 })))
             .child(caption(model.chat_unavailable_reason().unwrap_or("Your next message will use this model. Replies already in progress finish with the old one."),cx))
-            .child(section("What it does", cx))
-            .child(div().sovra_text(TextRole::Body,cx).child(if model.description.is_empty() { "No description available.".into() } else { model.description.clone() }))
-            .child(section("At a glance", cx))
-            .child(detail_line("Memory (how much text it keeps in mind, in tokens)",compact_count(model.context_length),cx))
-            .child(detail_line("Longest reply (tokens)",compact_count(model.max_output_tokens),cx))
-            .child(detail_line("Understands",list_or_unknown(&model.input_modalities),cx))
-            .child(detail_line("Creates",list_or_unknown(&model.output_modalities),cx));
+            .child(section("model-details-section-what", "What it does", cx))
+            .child(
+                div()
+                    .id("model-details-description")
+                    .test_support()
+                    .aria_label(description.clone())
+                    .sovra_text(TextRole::Body, cx)
+                    .child(description),
+            )
+            .child(section("model-details-section-glance", "At a glance", cx))
+            .child(labelled_detail_line("model-details-context", "Memory (how much text it keeps in mind, in tokens)", compact_count(model.context_length), cx))
+            .child(labelled_detail_line("model-details-output", "Longest reply (tokens)", compact_count(model.max_output_tokens), cx))
+            .child(labelled_detail_line("model-details-inputs", "Understands", list_or_unknown(&model.input_modalities), cx))
+            .child(labelled_detail_line("model-details-outputs", "Creates", list_or_unknown(&model.output_modalities), cx));
         if model.output_modalities.is_empty() {
             panel = panel.child(caption("This service doesn't say what the model can do. It will be checked when you send a message.",cx));
         }
-        panel = panel.child(section("Price", cx));
+        panel = panel.child(section("model-details-section-price", "Price", cx));
         if model.pricing.is_empty() {
-            panel = panel.child(caption("No price given. Models on your own computer are free to run; online services may charge.",cx));
+            let text = "No price given. Models on your own computer are free to run; online services may charge.";
+            panel = panel.child(
+                caption(text, cx)
+                    .id("model-details-no-price")
+                    .test_support()
+                    .aria_label(text),
+            );
         } else {
-            for (field, value) in &model.pricing {
+            for (price_index, (field, value)) in model.pricing.iter().enumerate() {
                 let (label, formatted) = match field.as_str() {
                     "prompt" => (
                         "Reading your messages, per million tokens".into(),
@@ -161,22 +207,39 @@ impl ModelsView {
                         format!("{value} (provider units)"),
                     ),
                 };
-                panel = panel.child(detail_line(label, formatted, cx));
+                panel = panel.child(labelled_detail_line(
+                    ("model-details-price", price_index),
+                    label,
+                    formatted,
+                    cx,
+                ));
             }
             panel = panel.child(caption("Prices in US dollars, as listed by the service. A million tokens is roughly 750,000 words.",cx));
         }
-        panel = panel.child(section("Technical details", cx)).child(
-            h_flex().flex_wrap().gap(t.space.compact).children(
-                model
-                    .supported_parameters
-                    .iter()
-                    .map(|p| pill(p.clone(), cx)),
-            ),
-        );
+        panel = panel
+            .child(section(
+                "model-details-section-tech",
+                "Technical details",
+                cx,
+            ))
+            .child(
+                h_flex().flex_wrap().gap(t.space.compact).children(
+                    model
+                        .supported_parameters
+                        .iter()
+                        .enumerate()
+                        .map(|(param_index, p)| {
+                            pill(p.clone(), cx)
+                                .id(("model-details-param", param_index))
+                                .test_support()
+                                .aria_label(p.clone())
+                        }),
+                ),
+            );
         if model.supported_parameters.is_empty() {
             panel = panel.child(caption("No technical details listed.", cx));
         }
-        for (label, value) in [
+        for (meta_index, (label, value)) in [
             ("Knows about events up to", model.knowledge_cutoff.clone()),
             ("Available until", model.expiration_date.clone()),
             ("Tokenizer", model.tokenizer.clone()),
@@ -194,19 +257,35 @@ impl ModelsView {
                     )
                 }),
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             if let Some(value) = value {
-                panel = panel.child(detail_line(label, value, cx));
+                panel = panel.child(labelled_detail_line(
+                    ("model-details-meta", meta_index),
+                    label,
+                    value,
+                    cx,
+                ));
             }
         }
         if let Some(connection) = connection {
+            let service_line = format!("{} · {}", connection.name, connection.kind.label());
             panel = panel
-                .child(section("Service", cx))
-                .child(caption(
-                    format!("{} · {}", connection.name, connection.kind.label()),
-                    cx,
-                ))
-                .child(caption(connection.base_url.clone(), cx));
+                .child(section("model-details-section-service", "Service", cx))
+                .child(
+                    caption(service_line.clone(), cx)
+                        .id("model-details-service")
+                        .test_support()
+                        .aria_label(service_line),
+                )
+                .child(
+                    caption(connection.base_url.clone(), cx)
+                        .id("model-details-service-url")
+                        .test_support()
+                        .aria_label(connection.base_url.clone()),
+                );
             if let Some(catalog) = self.state.catalogs.get(&connection.id) {
                 panel = panel.child(caption(
                     format!(
@@ -275,6 +354,9 @@ impl ModelsView {
             ));
         let mut cards = h_flex()
             .id("models-comparison-scroll")
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("Model comparison")
+            .test_support()
             .flex_1()
             .min_h_0()
             .overflow_x_scroll()
@@ -288,6 +370,7 @@ impl ModelsView {
             cards = cards.child(
                 v_flex()
                     .id(("comparison-card", index))
+                    .test_support()
                     .w(t.layout.detail_width)
                     .h_full()
                     .overflow_y_scroll()
@@ -297,17 +380,32 @@ impl ModelsView {
                     .sovra_surface(Surface::Subtle, cx)
                     .child(
                         div()
+                            .id(("comparison-name", index))
+                            .test_support()
+                            .role(gpui_kit::Role::Heading)
+                            .aria_label(model.name.clone())
                             .sovra_text(TextRole::SectionTitle, cx)
                             .child(model.name.clone()),
                     )
-                    .child(caption(model.id.clone(), cx))
-                    .children(
-                        comparison_fields(model)
-                            .into_iter()
-                            .map(|(label, value)| detail_line(label, value, cx)),
+                    .child(
+                        caption(model.id.clone(), cx)
+                            .id(("comparison-id", index))
+                            .test_support()
+                            .aria_label(model.id.clone()),
                     )
+                    .children(comparison_fields(model).into_iter().enumerate().map(
+                        |(field_index, (label, value))| {
+                            labelled_detail_line(
+                                ("comparison-field", index * 16 + field_index),
+                                label,
+                                value,
+                                cx,
+                            )
+                        },
+                    ))
                     .child(
                         design::button(("comparison-remove", index), "Remove from comparison", cx)
+                            .accessibility_label(format!("Remove {} from comparison", model.name))
                             .ghost()
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.compare.retain(|k| k != &key);
@@ -355,21 +453,33 @@ fn list_or_unknown(values: &[String]) -> String {
         values.join(", ")
     }
 }
-fn section(label: &'static str, cx: &gpui_kit::App) -> gpui_kit::Div {
+fn section(id: &'static str, label: &'static str, cx: &gpui_kit::App) -> impl IntoElement + use<> {
     div()
+        .id(id)
+        .test_support()
+        .role(gpui_kit::Role::Heading)
+        .aria_label(label)
         .sovra_text(TextRole::SectionTitle, cx)
         .mt(design::tokens(cx).space.small)
         .child(label)
 }
-fn detail_line(
+fn labelled_detail_line(
+    id: impl Into<gpui_kit::ElementId>,
     label: impl Into<gpui_kit::SharedString>,
     value: impl Into<gpui_kit::SharedString>,
     cx: &gpui_kit::App,
 ) -> gpui_kit::Div {
-    v_flex()
-        .gap(design::tokens(cx).space.compact)
-        .child(caption(label, cx))
-        .child(div().sovra_text(TextRole::Body, cx).child(value.into()))
+    let label = label.into();
+    let value = value.into();
+    div().w_full().min_w_0().child(
+        v_flex()
+            .id(id)
+            .test_support()
+            .aria_label(format!("{label}: {value}"))
+            .gap(design::tokens(cx).space.compact)
+            .child(caption(label, cx))
+            .child(div().sovra_text(TextRole::Body, cx).child(value)),
+    )
 }
 
 fn catalog_age(fetched_at: u64) -> String {

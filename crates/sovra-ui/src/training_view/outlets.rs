@@ -247,7 +247,11 @@ impl TrainingView {
         let outlets = &self.state.outlets;
         let ready = outlets.bucket.is_some() && outlets.bucket_key_saved;
         let mut card = parts::card(self.compact(), cx)
-            .child(parts::title("Send finished models", cx))
+            .child(parts::heading(
+                "training-outlets-title",
+                "Send finished models",
+                cx,
+            ))
             .child(parts::caption(
                 "Keep a copy of every model you finish in your own storage bucket, and run it in Ollama. Your text file never leaves, but a model can repeat parts of what it learned, so each model shows a privacy check. A model that repeats your text is sent only when you press its button.",
                 cx,

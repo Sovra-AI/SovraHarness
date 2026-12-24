@@ -130,12 +130,12 @@ impl MemoryView {
                         .child(div().sovra_text(TextRole::Caption, cx).child("Latest 8 message checks, newest first. A completed check may find nothing new to save."));
                     for (index, item) in overview.recent_activity.iter().enumerate() {
                         let label = item.label();
+                        let date_text = exploration::date(item.created_at, &self.zone);
                         let source_id = item.episode_id.clone();
                         activity = activity.child(
                             v_flex()
                                 .id(("memory-activity-item", index))
                                 .test_support()
-                                .aria_label(label.clone())
                                 .w_full()
                                 .min_w_0()
                                 .p(t.space.small)
@@ -143,10 +143,19 @@ impl MemoryView {
                                 .gap(t.space.small)
                                 .child(
                                     div()
+                                        .id(("memory-activity-date", index))
+                                        .test_support()
+                                        .aria_label(date_text.clone())
                                         .sovra_text(TextRole::Caption, cx)
-                                        .child(exploration::date(item.created_at, &self.zone)),
+                                        .child(date_text),
                                 )
-                                .child(label)
+                                .child(
+                                    div()
+                                        .id(("memory-activity-label", index))
+                                        .test_support()
+                                        .aria_label(label.clone())
+                                        .child(label),
+                                )
                                 .child(
                                     design::button(
                                         ("memory-activity-source", index),

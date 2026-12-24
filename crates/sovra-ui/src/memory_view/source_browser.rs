@@ -85,6 +85,8 @@ impl MemoryView {
                 div()
                     .id("memory-sources-loading")
                     .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label("Loading original records…")
                     .child("Loading original records…"),
             );
         } else if let Some(error) = &self.state.error {
@@ -92,6 +94,8 @@ impl MemoryView {
                 div()
                     .id("memory-sources-error")
                     .test_support()
+                    .role(gpui_kit::Role::Alert)
+                    .aria_label(error.clone())
                     .child(error.clone()),
             );
         } else if self.state.sources.sources.is_empty() {
@@ -121,6 +125,13 @@ impl MemoryView {
             } else {
                 source.excerpt.clone()
             };
+            let meta = format!(
+                "{} · {} · {}",
+                exploration::date(source.occurred_at, &self.zone),
+                kind_label(source.kind),
+                source.metadata.author_label()
+            );
+            let count = detail_count(&source.metadata);
             panel = panel.child(
                 v_flex()
                     .id(("memory-source-card", index))
@@ -130,12 +141,14 @@ impl MemoryView {
                     .p(t.space.medium)
                     .gap(t.space.small)
                     .sovra_surface(Surface::Subtle, cx)
-                    .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-                        "{} · {} · {}",
-                        exploration::date(source.occurred_at, &self.zone),
-                        kind_label(source.kind),
-                        source.metadata.author_label()
-                    )))
+                    .child(
+                        div()
+                            .id(("memory-source-meta", index))
+                            .test_support()
+                            .aria_label(meta.clone())
+                            .sovra_text(TextRole::Caption, cx)
+                            .child(meta),
+                    )
                     .child(
                         div()
                             .id(("memory-source-excerpt", index))
@@ -155,8 +168,11 @@ impl MemoryView {
                     )
                     .child(
                         div()
+                            .id(("memory-source-count", index))
+                            .test_support()
+                            .aria_label(count.clone())
                             .sovra_text(TextRole::Caption, cx)
-                            .child(detail_count(&source.metadata)),
+                            .child(count),
                     )
                     .child(
                         design::button(("memory-source-open", index), "Read original record", cx)
@@ -262,11 +278,15 @@ impl MemoryView {
                         .map(|version| format!(" · Saved version {version}"))
                         .unwrap_or_default()
                 )))
-            .child(
+            .child({
+                let count = detail_count(metadata);
                 div()
+                    .id("memory-source-detail-count")
+                    .test_support()
+                    .aria_label(count.clone())
                     .sovra_text(TextRole::Caption, cx)
-                    .child(detail_count(metadata)),
-            );
+                    .child(count)
+            });
         let mut actions = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
         match self.source_navigation {
             SourceNavigation::Conversation => {}

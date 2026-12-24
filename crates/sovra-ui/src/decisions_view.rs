@@ -11,8 +11,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _,
-    WeakEntity, Window, div,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TestSupportExt as _, WeakEntity, Window, div,
 };
 use sovra_core::Command;
 use sovra_core::decisions::{
@@ -374,12 +374,27 @@ impl DecisionsView {
                 })),
         );
         if book.records.is_empty() {
-            list = list.child("No decisions on this page. Save one here or choose Record a decision under a chat reply.");
+            let empty = "No decisions on this page. Save one here or choose Record a decision under a chat reply.";
+            list = list.child(
+                div()
+                    .id("decisions-empty")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(empty)
+                    .child(empty),
+            );
         }
         for (index, record) in book.records.iter().enumerate() {
             let id = record.id.clone();
+            let status_text = format!(
+                "{} · Review on {}",
+                record.status(now(), &self.zone).label(),
+                record.review_on
+            );
             list = list.child(
                 v_flex()
+                    .id(("decision-card", index))
+                    .test_support()
                     .w_full()
                     .min_w_0()
                     .gap(t.space.small)
@@ -387,15 +402,22 @@ impl DecisionsView {
                     .sovra_surface(Surface::Matte, cx)
                     .child(
                         div()
+                            .id(("decision-card-title", index))
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(record.question.clone())
                             .min_w_0()
                             .sovra_text(TextRole::SectionTitle, cx)
                             .child(record.question.clone()),
                     )
-                    .child(format!(
-                        "{} · Review on {}",
-                        record.status(now(), &self.zone).label(),
-                        record.review_on
-                    ))
+                    .child(
+                        div()
+                            .id(("decision-card-status", index))
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(status_text.clone())
+                            .child(status_text),
+                    )
                     .child(
                         design::button(("decision-open", index), "Open decision", cx)
                             .disabled(self.pending)
@@ -540,6 +562,7 @@ impl DecisionsView {
         );
         if let Some(chat) = &editor.chat {
             form = form.child(reading(
+                "decision-editor-chat",
                 "Original chat reply",
                 &format!("{}\n{}", chat.reference, chat.passage),
                 cx,
@@ -591,7 +614,7 @@ impl DecisionsView {
                     .sovra_text(TextRole::SectionTitle, cx)
                     .child(status),
             )
-            .child(version_view(version, &self.zone, cx))
+            .child(version_view("current", version, &self.zone, cx))
             .child(
                 h_flex()
                     .flex_wrap()
@@ -691,7 +714,12 @@ impl DecisionsView {
                             "Earlier version {} — historical, not the current position",
                             index + 1
                         ))
-                        .child(version_view(earlier, &self.zone, cx)),
+                        .child(version_view(
+                            &format!("earlier-{index}"),
+                            earlier,
+                            &self.zone,
+                            cx,
+                        )),
                 );
             }
             if record.versions.len() == 1 {
@@ -703,20 +731,23 @@ impl DecisionsView {
 }
 
 fn version_view(
+    prefix: &str,
     version: &sovra_core::decisions::DecisionVersion,
     zone: &sovra_core::LocalZone,
     cx: &App,
 ) -> gpui_kit::Div {
     let draft = &version.draft;
+    let id = |name: &str| SharedString::from(format!("decision-{prefix}-{name}"));
     let mut view = v_flex()
         .w_full()
         .min_w_0()
         .gap(design::tokens(cx).space.medium)
-        .child(reading("Question", &draft.question, cx))
-        .child(reading("Decision", &draft.decision, cx))
-        .child(reading("Our criteria", &draft.criteria, cx))
-        .child(reading("Review on", &draft.review_on, cx))
+        .child(reading(id("question"), "Question", &draft.question, cx))
+        .child(reading(id("decision"), "Decision", &draft.decision, cx))
+        .child(reading(id("criteria"), "Our criteria", &draft.criteria, cx))
+        .child(reading(id("review"), "Review on", &draft.review_on, cx))
         .child(reading(
+            id("ends"),
             "What would end this decision",
             &draft.ends_when,
             cx,
@@ -726,8 +757,13 @@ fn version_view(
             version.drafted_by.name,
             sovra_core::decisions::decision_time(version.saved_at, zone)
         ));
-    for evidence in &draft.evidence {
-        view = view.child(reading(&evidence.reference, &evidence.passage, cx));
+    for (slot, evidence) in draft.evidence.iter().enumerate() {
+        view = view.child(reading(
+            id(&format!("evidence-{slot}")),
+            &evidence.reference,
+            &evidence.passage,
+            cx,
+        ));
     }
     for stop in &draft.hard_stops {
         view = view.child(format!(
@@ -742,6 +778,7 @@ fn version_view(
     }
     if let Some(chat) = &draft.chat {
         view = view.child(reading(
+            id("chat"),
             "Original chat reply",
             &format!("{}\n{}", chat.reference, chat.passage),
             cx,
@@ -848,12 +885,21 @@ impl Render for DecisionsView {
             };
             content = content.child(
                 v_flex()
+                    .id("decision-confirmation")
+                    .test_support()
                     .w_full()
                     .min_w_0()
                     .gap(t.space.small)
                     .p(t.space.medium)
                     .sovra_surface(Surface::Matte, cx)
-                    .child(message)
+                    .child(
+                        div()
+                            .id("decision-confirmation-message")
+                            .test_support()
+                            .role(Role::Alert)
+                            .aria_label(message)
+                            .child(message),
+                    )
                     .child(
                         h_flex()
                             .flex_wrap()
@@ -878,6 +924,7 @@ impl Render for DecisionsView {
             content = content.child(
                 div()
                     .id("decision-error")
+                    .role(Role::Alert)
                     .aria_label(error.clone())
                     .test_support()
                     .text_color(cx.theme().danger)
@@ -887,6 +934,8 @@ impl Render for DecisionsView {
         v_flex()
             .id("sovra-decisions-view")
             .test_support()
+            .role(Role::ScrollView)
+            .aria_label("Decisions")
             .size_full()
             .min_w_0()
             .min_h_0()

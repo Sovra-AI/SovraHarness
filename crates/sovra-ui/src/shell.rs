@@ -2439,7 +2439,19 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// Metadata about sidebar pages for paired phone snapshots.
+    pub(crate) fn nav_tabs_snapshot(&self, cx: &App) -> serde_json::Value {
+        let connections_summary = self.models.read(cx).connection_nav_summary();
+        crate::sidebar::nav_tabs_snapshot(&self.state, connections_summary.as_deref())
+    }
+
     pub fn logout(&mut self, cx: &mut Context<Self>) {
+        if crate::remote_control_view::decline_phone_action(
+            "Sign out directly on your computer.",
+            cx,
+        ) {
+            return;
+        }
         self.cancel_preparation(cx);
         self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
         self.voice.open = false;
@@ -4650,6 +4662,7 @@ impl Shell {
                                     .child(
                                         design::button("saved-work-artifacts", "Saved work", cx)
                                             .selected(self.saved_page == SavedPage::Work)
+                                            .toggled(self.saved_page == SavedPage::Work)
                                             .on_click(cx.listener(|shell, _, _, cx| {
                                                 shell.saved_page = SavedPage::Work;
                                                 cx.notify();
@@ -4660,6 +4673,7 @@ impl Shell {
                                         // label stays short so the row never wraps in a small window.
                                         design::button("saved-work-decisions", "Records", cx)
                                             .selected(self.saved_page != SavedPage::Work)
+                                            .toggled(self.saved_page != SavedPage::Work)
                                             .on_click(cx.listener(|shell, _, _, cx| {
                                                 shell.open_decisions(cx);
                                             })),

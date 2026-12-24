@@ -7,7 +7,10 @@ use crate::{
     shell::Shell,
 };
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
-use gpui_kit::{App, Context, IntoElement, ParentElement as _, Styled as _, Window, div};
+use gpui_kit::{
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+};
 use sovra_core::{
     Command, NavTab,
     development::UiRequest,
@@ -21,15 +24,24 @@ enum RemoteInput {
     #[default]
     Local,
     Phone,
-    NavigationDeclined,
+    Declined(&'static str),
 }
 impl gpui_kit::Global for RemoteInput {}
 
 pub(crate) fn is_remote_input(cx: &App) -> bool {
     matches!(
         cx.try_global::<RemoteInput>(),
-        Some(RemoteInput::Phone | RemoteInput::NavigationDeclined)
+        Some(RemoteInput::Phone | RemoteInput::Declined(_))
     )
+}
+
+/// Return a reason to the paired phone when an action needs the computer.
+pub(crate) fn decline_phone_action(message: &'static str, cx: &mut App) -> bool {
+    if !is_remote_input(cx) {
+        return false;
+    }
+    cx.set_global(RemoteInput::Declined(message));
+    true
 }
 
 pub(crate) fn set_remote_input(on: bool, cx: &mut App) {
@@ -79,7 +91,9 @@ impl PhoneNavigation {
             && previous == tab
             && cx.background_executor().now().duration_since(at) < REFRESH_WINDOW
         {
-            cx.set_global(RemoteInput::NavigationDeclined);
+            cx.set_global(RemoteInput::Declined(
+                "Another page just opened on your computer. Tap again to switch back.",
+            ));
             return true;
         }
         false
@@ -99,6 +113,9 @@ impl Shell {
 impl ModelsView {
     fn send_remote(&mut self, command: RemoteCommand, cx: &mut Context<Self>) {
         if is_remote_input(cx) {
+            self.remote_control.error =
+                Some("Change this setting directly on your computer.".into());
+            cx.notify();
             return;
         }
         let command = match command {
@@ -189,16 +206,27 @@ impl ModelsView {
             ))
             .child(actions);
         if let Some(error) = &self.remote_control.name_error {
-            card = card.child(caption(error.clone(), cx).text_color(cx.theme().danger));
+            card = card.child(
+                caption(error.clone(), cx)
+                    .id("remote-name-error")
+                    .test_support()
+                    .role(gpui_kit::Role::Alert)
+                    .aria_label(error.clone())
+                    .text_color(cx.theme().danger),
+            );
         } else if let Some(name) = &self.remote_control.computer_name {
-            card = card.child(caption(
-                if name.is_empty() {
-                    "Using the default name".to_owned()
-                } else {
-                    format!("Saved name · {name}")
-                },
-                cx,
-            ));
+            let label = if name.is_empty() {
+                "Using the default name".to_owned()
+            } else {
+                format!("Saved name · {name}")
+            };
+            card = card.child(
+                caption(label.clone(), cx)
+                    .id("remote-saved-name")
+                    .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(label),
+            );
         }
         card
     }
@@ -249,16 +277,33 @@ impl ModelsView {
                 ),
             );
         }
+        let status_label = if enabled {
+            "Phone control is on"
+        } else {
+            "Phone control is off"
+        };
         let mut card = settings_section("remote-control-section", "Use Sovra from your phone",
             "Continue chats while this computer is awake and Sovra is open. Disconnect removes the pairing. To reconnect, scan a new code.", cx)
-            .child(caption(if enabled { "Phone control is on" } else { "Phone control is off" }, cx));
+            .child(
+                caption(status_label, cx)
+                    .id("remote-control-status")
+                    .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(status_label),
+            );
         if let Some(ticket) = &self.remote_control.invitation {
             let label = if ticket.computer_name.is_empty() {
                 "This code uses the default computer name.".to_owned()
             } else {
                 format!("Name in this code · {}", ticket.computer_name)
             };
-            card = card.child(caption(label, cx));
+            card = card.child(
+                caption(label.clone(), cx)
+                    .id("remote-control-code-name")
+                    .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(label),
+            );
         }
         card = card.child(actions);
         for phone in &self.remote_control.phones {
@@ -272,6 +317,17 @@ impl ModelsView {
                     .gap(t.space.small)
                     .child(
                         div()
+                            .id(gpui_kit::SharedString::from(format!(
+                                "remote-control-phone-{}",
+                                id.to_hex()
+                            )))
+                            .test_support()
+                            .role(gpui_kit::Role::Note)
+                            .aria_label(format!(
+                                "{} · {}",
+                                phone.name,
+                                if connected { "Connected" } else { "Paired" }
+                            ))
                             .flex_1()
                             .min_w_0()
                             .truncate()
@@ -315,6 +371,9 @@ impl ModelsView {
                 design::button("remote-control-copy", "Copy pairing link", cx).on_click(
                     cx.listener(|view, _, _, cx| {
                         if is_remote_input(cx) {
+                            view.remote_control.error =
+                                Some("Copy the pairing link directly on your computer.".into());
+                            cx.notify();
                             return;
                         }
                         if let Some(ticket) = &view.remote_control.invitation
@@ -328,12 +387,14 @@ impl ModelsView {
         } else if enabled && self.remote_control.phones.is_empty() {
             card = card.child(caption("Create a new code to pair your phone.", cx));
         }
-        card.children(
-            self.remote_control
-                .error
-                .as_ref()
-                .map(|error| caption(error.clone(), cx).text_color(cx.theme().danger)),
-        )
+        card.children(self.remote_control.error.as_ref().map(|error| {
+            caption(error.clone(), cx)
+                .id("remote-control-error")
+                .test_support()
+                .role(gpui_kit::Role::Alert)
+                .aria_label(error.clone())
+                .text_color(cx.theme().danger)
+        }))
     }
 }
 
@@ -452,7 +513,18 @@ pub(crate) fn execute(
         UiRequest::Inspect {} => {
             slim(&mut snapshot);
             if let Some(shell) = shell {
-                let state = &shell.read(cx).state;
+                let shell = shell.read(cx);
+                let state = &shell.state;
+                snapshot["active_tab"] = state.active_tab.label().into();
+                snapshot["active_tab_title"] = state.active_tab.label_in(&state.language).into();
+                snapshot["nav_tabs"] = shell.nav_tabs_snapshot(cx);
+                // A plugin can retain an unfinished draft while another page is open.
+                if state.route == sovra_core::ScreenRoute::MainWorkspace
+                    && state.active_tab == NavTab::Plugins
+                    && let Some((plugin_id, _)) = &shell.plugins.workspace
+                {
+                    snapshot["active_workspace_plugin"] = plugin_id.as_str().into();
+                }
                 let chat = state.session_id.clone();
                 let code = state.code.active_session().map(|s| s.id.clone());
                 if state.active_tab == NavTab::Chat {
@@ -621,15 +693,15 @@ pub(crate) fn execute(
     };
     set_remote_input(true, cx);
     let output = native(request, prefix, viewport, window, cx);
-    let declined = matches!(cx.global::<RemoteInput>(), RemoteInput::NavigationDeclined);
+    let declined = match cx.global::<RemoteInput>() {
+        RemoteInput::Declined(message) => Some(*message),
+        RemoteInput::Phone | RemoteInput::Local => None,
+    };
     // Reset after GPUI flushes effects emitted by this input (e.g. InputEvent::PressEnter)
     // so handlers like submit_composer still observe remote-input attribution.
     cx.defer(|cx| set_remote_input(false, cx));
-    if declined {
-        return Err(failure(
-            ErrorCode::InvalidRequest,
-            "Another page just opened on your computer. Tap again to switch back.",
-        ));
+    if let Some(message) = declined {
+        return Err(failure(ErrorCode::InvalidRequest, message));
     }
     output.map_err(|error| failure(ErrorCode::OutcomeUnknown, &error))
 }

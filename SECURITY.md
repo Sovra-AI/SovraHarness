@@ -229,6 +229,12 @@ In desktop chat, dropping files or pasting copied files or pictures stages them
 for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
+A paired phone can read the active page, the sidebar names and badges, the
+active plugin workspace ID and labelled page content. This can include account
+names and project details even when a control is scrolled out of view.
+Use the computer to sign out of Sovra, change Development mode or copy its
+connection command.
+
 A paired phone can read help, structured capabilities, connector readiness, and
 suggested drafts for enabled skills. The separate Groups help request returns
 up to 20 group names from the paired computer. It carries no member names,

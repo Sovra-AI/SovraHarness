@@ -934,7 +934,7 @@ fn voice_skills_examples_and_shortcuts_reach_real_actions(cx: &mut TestAppContex
             let index = (0..160usize)
                 .find(|index| {
                     window
-                        .try_find(("skill-card", *index))
+                        .try_find(("skill-card-text", *index))
                         .is_some_and(|card| card.label().is_some_and(|label| label.contains(title)))
                 })
                 .unwrap();

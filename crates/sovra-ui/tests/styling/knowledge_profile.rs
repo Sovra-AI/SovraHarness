@@ -157,7 +157,7 @@ fn personal_knowledge_saves_retries_and_preserves_drafts_at_every_size(cx: &mut 
                     reveal(window, ("memory-activity-item", index), cx);
                     assert!(
                         window
-                            .find(("memory-activity-item", index))
+                            .find(("memory-activity-label", index))
                             .label()
                             .unwrap()
                             .contains("no new personal details")
@@ -317,7 +317,7 @@ fn knowledge_starts_with_search_and_readable_results_at_every_size(cx: &mut Test
                 reveal(window, ("explore-source", 0usize), cx);
                 assert!(
                     window
-                        .find(("explore-source", 0usize))
+                        .find(("explore-source-title", 0usize))
                         .label()
                         .unwrap()
                         .starts_with("Profile")

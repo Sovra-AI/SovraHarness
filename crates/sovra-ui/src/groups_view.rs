@@ -509,6 +509,7 @@ fn role_picker(
             )
             .small()
             .selected(role == chosen)
+            .toggled(role == chosen)
             .accessibility_label(format!("{}: {}", role_name(role), role_explained(role)))
             .on_click(cx.listener(move |view, _, _, cx| {
                 if role != chosen {
@@ -833,6 +834,8 @@ impl ModelsView {
                 v_flex()
                     .id("groups-scroll")
                     .test_support()
+                    .role(gpui_kit::Role::ScrollView)
+                    .aria_label("Groups")
                     .w_full()
                     .flex_1()
                     .min_h_0()
@@ -1078,6 +1081,7 @@ impl ModelsView {
                             .prefer_width(t.layout.content_min_width / 2.)
                             .child(div().min_w_0().whitespace_normal().child(group.label()))
                             .selected(group.shown)
+                            .toggled(group.shown)
                             .accessibility_label(group.spoken())
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 if view
@@ -1325,6 +1329,7 @@ impl ModelsView {
             design::button(id, label, cx)
                 .small()
                 .selected(form.setup == setup)
+                .toggled(form.setup == setup)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.groups_form.setup = setup;
                     cx.notify();
@@ -2208,6 +2213,12 @@ impl ModelsView {
                     .computers
                     .iter()
                     .any(|computer| computer.is_this_computer);
+                let person_name = if mine {
+                    format!("{} (you)", row.name)
+                } else {
+                    row.name.clone()
+                };
+                let person_spoken = format!("{person_name} · {}", row.role_label);
                 let mut card = v_flex()
                     .id(("groups-person", index))
                     .test_support()
@@ -2218,17 +2229,14 @@ impl ModelsView {
                     .sovra_surface(Surface::Subtle, cx)
                     .child(
                         h_flex()
+                            .id(("groups-person-header", index))
+                            .test_support()
+                            .role(gpui_kit::Role::Note)
+                            .aria_label(person_spoken)
                             .flex_wrap()
                             .items_center()
                             .gap(t.space.small)
-                            .child(heading(
-                                if mine {
-                                    format!("{} (you)", row.name)
-                                } else {
-                                    row.name.clone()
-                                },
-                                cx,
-                            ))
+                            .child(heading(person_name, cx))
                             .child(caption(row.role_label, cx)),
                     );
                 for (slot, computer) in row.computers.iter().enumerate() {
@@ -2262,8 +2270,16 @@ impl ModelsView {
                         .child(caption(label, cx).flex_1().min_w_0().whitespace_normal());
                     if (manage || mine) && !computer.is_this_computer {
                         if confirm.as_deref() == Some(key.as_str()) {
+                            let warning = removal_warning(&name);
                             line = line
-                                .child(caption(removal_warning(&name), cx).whitespace_normal())
+                                .child(
+                                    caption(warning.clone(), cx)
+                                        .id(("groups-remove-computer-warning", index * 100 + slot))
+                                        .test_support()
+                                        .role(gpui_kit::Role::Alert)
+                                        .aria_label(warning)
+                                        .whitespace_normal(),
+                                )
                                 .child(
                                     design::button(
                                         ("groups-remove-computer-yes", index * 100 + slot),
@@ -2452,6 +2468,8 @@ impl ModelsView {
                             div()
                                 .id("groups-invite-link")
                                 .test_support()
+                                .role(gpui_kit::Role::Note)
+                                .aria_label(format!("Invite link: {link}"))
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
@@ -2801,6 +2819,7 @@ impl ModelsView {
                     design::button("groups-share-everyone", "Everyone", cx)
                         .small()
                         .selected(chosen.is_none() && chosen_department.is_none())
+                        .toggled(chosen.is_none() && chosen_department.is_none())
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.groups_form.share_with = None;
                             view.groups_form.share_department = None;
@@ -2820,6 +2839,7 @@ impl ModelsView {
                     design::button(("groups-share-just", index), format!("Just {name}"), cx)
                         .small()
                         .selected(chosen_department.is_none() && chosen == Some(person))
+                        .toggled(chosen_department.is_none() && chosen == Some(person))
                         .accessibility_label(format!("Share only with {name}"))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.groups_form.share_with = Some(person);
@@ -2853,6 +2873,7 @@ impl ModelsView {
                     )
                     .small()
                     .selected(chosen_department == Some(department))
+                    .toggled(chosen_department == Some(department))
                     .accessibility_label(format!("Share only with the {name} circle"))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.groups_form.share_department = Some(department);
@@ -3000,6 +3021,16 @@ impl ModelsView {
                 let id = detail.id;
                 let erase_key = format!("erase:{id:?}");
                 let mine = detail.person.is_some() && detail.person == my_person;
+                let detail_text = if detail.text.is_empty() {
+                    "(erased)".to_owned()
+                } else {
+                    detail.text.clone()
+                };
+                let shared_by = if detail.computer.is_empty() {
+                    format!("Shared by {}", detail.shared_by)
+                } else {
+                    format!("Shared by {} from {}", detail.shared_by, detail.computer)
+                };
                 let mut row = v_flex()
                     .id(("groups-detail", index))
                     .test_support()
@@ -3010,18 +3041,21 @@ impl ModelsView {
                     .sovra_surface(Surface::Subtle, cx)
                     .child(
                         div()
+                            .id(("groups-detail-text", index))
+                            .test_support()
+                            .role(gpui_kit::Role::Note)
+                            .aria_label(detail_text.clone())
                             .whitespace_normal()
                             .sovra_text(TextRole::Body, cx)
-                            .child(if detail.text.is_empty() { "(erased)".to_owned() } else { detail.text.clone() }),
+                            .child(detail_text),
                     )
-                    .child(caption(
-                        if detail.computer.is_empty() {
-                            format!("Shared by {}", detail.shared_by)
-                        } else {
-                            format!("Shared by {} from {}", detail.shared_by, detail.computer)
-                        },
-                        cx,
-                    ));
+                    .child(
+                        caption(shared_by.clone(), cx)
+                            .id(("groups-detail-by", index))
+                            .test_support()
+                            .role(gpui_kit::Role::Note)
+                            .aria_label(shared_by),
+                    );
                 if let Some(status) = status_label(detail) {
                     row = row.child(h_flex().child(pill(status, cx)));
                 }
@@ -3265,10 +3299,13 @@ impl ModelsView {
                 ));
             }
             for (index, answer) in answers.iter().enumerate() {
+                let from = format!("From {}'s memory · {}", answer.from, answer.computer);
                 list = list.child(
                     v_flex()
                         .id(("groups-answer", index))
                         .test_support()
+                        .role(gpui_kit::Role::Note)
+                        .aria_label(format!("{}. {from}", answer.statement))
                         .min_w_0()
                         .child(
                             div()
@@ -3276,10 +3313,7 @@ impl ModelsView {
                                 .sovra_text(TextRole::Body, cx)
                                 .child(answer.statement.clone()),
                         )
-                        .child(caption(
-                            format!("From {}'s memory · {}", answer.from, answer.computer),
-                            cx,
-                        )),
+                        .child(caption(from, cx)),
                 );
             }
             section = section.child(list);
@@ -3349,18 +3383,18 @@ impl ModelsView {
                     1 => "1 answer sent".to_owned(),
                     n => format!("{n} answers sent"),
                 };
+                let asked_line = format!(
+                    "{} ({}): “{}” — {answered}",
+                    ask.asked_by, ask.computer, ask.question
+                );
                 log = log.child(
                     div()
                         .id(("groups-asked", index))
                         .test_support()
+                        .role(gpui_kit::Role::Note)
+                        .aria_label(asked_line.clone())
                         .whitespace_normal()
-                        .child(caption(
-                            format!(
-                                "{} ({}): “{}” — {answered}",
-                                ask.asked_by, ask.computer, ask.question
-                            ),
-                            cx,
-                        )),
+                        .child(caption(asked_line, cx)),
                 );
             }
             section = section.child(log);
@@ -3405,6 +3439,8 @@ impl ModelsView {
                 div()
                     .id(("groups-department", index))
                     .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(line.clone())
                     .whitespace_normal()
                     .child(caption(line, cx)),
             );
@@ -3430,6 +3466,7 @@ impl ModelsView {
                 design::button(("groups-department-person", index), member.name.clone(), cx)
                     .small()
                     .selected(ticked.contains(&person))
+                    .toggled(ticked.contains(&person))
                     .accessibility_label(format!("Put {} in this circle", member.name))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         let members = &mut view.groups_form.department_members;
@@ -3524,6 +3561,7 @@ impl ModelsView {
     fn render_audit(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let summary = &self.groups.audit;
+        let headline = summary.headline();
         let mut section = v_flex()
             .id("groups-audit")
             .test_support()
@@ -3533,16 +3571,20 @@ impl ModelsView {
                 div()
                     .id("groups-audit-headline")
                     .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(headline.clone())
                     .whitespace_normal()
                     .p(t.space.compact)
                     .sovra_surface(Surface::Subtle, cx)
-                    .child(heading(summary.headline(), cx)),
+                    .child(heading(headline, cx)),
             );
         if let Some(line) = summary.witness_line() {
             section = section.child(
                 div()
                     .id("groups-audit-witnesses")
                     .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(line.clone())
                     .whitespace_normal()
                     .child(caption(line, cx)),
             );
@@ -3552,6 +3594,8 @@ impl ModelsView {
                 div()
                     .id("groups-audit-fleet")
                     .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(line.clone())
                     .whitespace_normal()
                     .child(caption(line, cx)),
             );
@@ -3561,6 +3605,8 @@ impl ModelsView {
                 div()
                     .id(("groups-audit-line", index))
                     .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(line.words.clone())
                     .whitespace_normal()
                     .child(caption(line.words.clone(), cx)),
             );
@@ -3688,6 +3734,7 @@ impl ModelsView {
                         })),
                 );
             }
+            let body = shared.template.body().to_owned();
             section = section.child(
                 v_flex()
                     .id(("groups-template", index))
@@ -3697,15 +3744,23 @@ impl ModelsView {
                     .gap(t.space.compact)
                     .p(t.space.compact)
                     .sovra_surface(Surface::Subtle, cx)
-                    .child(heading(title, cx))
+                    .child(
+                        heading(title.clone(), cx)
+                            .id(("groups-template-title", index))
+                            .test_support()
+                            .role(gpui_kit::Role::Note)
+                            .aria_label(format!("{title}. {caption_text}")),
+                    )
                     .child(caption(caption_text, cx))
                     .child(
                         div()
                             .id(("groups-template-words", index))
                             .test_support()
+                            .role(gpui_kit::Role::Note)
+                            .aria_label(body.clone())
                             .whitespace_normal()
                             .sovra_text(TextRole::Caption, cx)
-                            .child(shared.template.body().to_owned()),
+                            .child(body),
                     )
                     .child(actions),
             );

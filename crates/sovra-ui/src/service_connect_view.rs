@@ -551,6 +551,10 @@ impl ModelsView {
             )
             .child(
                 div()
+                    .id(sid("mcp-name", &id))
+                    .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(service.name.clone())
                     .flex_1()
                     .min_w_0()
                     .truncate()
@@ -603,26 +607,29 @@ impl ModelsView {
             .sovra_surface(Surface::Subtle, cx)
             .child(title_row)
             .when(!reviewing, |card| {
+                let location = sovra_core::raspberry_pi::service_setup(service).map_or_else(
+                    || service.location(),
+                    |setup| {
+                        if setup.host.is_empty() {
+                            "Setup and project help · device not checked".to_owned()
+                        } else {
+                            format!("Device checks for {}", setup.host)
+                        }
+                    },
+                );
                 card.child(
                     div()
+                        .id(sid("mcp-location", &id))
+                        .test_support()
+                        .role(gpui_kit::Role::Note)
+                        .aria_label(location.clone())
                         .w_full()
                         .min_w_0()
                         .truncate()
                         .font_family(mono)
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child(
-                            sovra_core::raspberry_pi::service_setup(service).map_or_else(
-                                || service.location(),
-                                |setup| {
-                                    if setup.host.is_empty() {
-                                        "Setup and project help · device not checked".to_owned()
-                                    } else {
-                                        format!("Device checks for {}", setup.host)
-                                    }
-                                },
-                            ),
-                        ),
+                        .child(location),
                 )
             });
 

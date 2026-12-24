@@ -55,6 +55,7 @@ pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui_kit:
                 .child(
                     div()
                         .id(("index-folder-add-path", index))
+                        .test_support()
                         .min_w_0()
                         .text_ellipsis()
                         .aria_label(path.clone())
@@ -63,6 +64,9 @@ pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui_kit:
                 )
                 .child(
                     div()
+                        .id(("index-folder-add-reason", index))
+                        .test_support()
+                        .aria_label(failure.reason.clone())
                         .sovra_text(TextRole::Caption, cx)
                         .child(failure.reason.clone()),
                 ),

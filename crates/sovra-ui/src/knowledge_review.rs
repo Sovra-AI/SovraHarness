@@ -78,6 +78,10 @@ fn card(
         .sovra_surface(Surface::Subtle, cx)
         .child(
             div()
+                .id(SharedString::from(format!("knowledge-proposal-title-{id}")))
+                .test_support()
+                .role(gpui_kit::Role::Heading)
+                .aria_label(proposal.draft.title.clone())
                 .sovra_text(TextRole::SectionTitle, cx)
                 .child(proposal.draft.title.clone()),
         )
@@ -86,17 +90,23 @@ fn card(
             proposal.origin.agent,
             date(Some(proposal.created_at))
         )));
-    for entity in &proposal.draft.entities {
+    for (entity_index, entity) in proposal.draft.entities.iter().enumerate() {
+        let entity_line = format!(
+            "New {}: {} · Sources {}",
+            entity.kind.label(),
+            entity.label,
+            indices(&entity.evidence)
+        );
         card = card.child(
             div()
+                .id(SharedString::from(format!(
+                    "knowledge-entity-{id}-{entity_index}"
+                )))
+                .test_support()
+                .aria_label(entity_line.clone())
                 .min_w_0()
                 .sovra_text(TextRole::Body, cx)
-                .child(format!(
-                    "New {}: {} · Sources {}",
-                    entity.kind.label(),
-                    entity.label,
-                    indices(&entity.evidence)
-                )),
+                .child(entity_line),
         );
     }
     for (index, relation) in proposal.draft.relations.iter().enumerate() {
@@ -105,6 +115,21 @@ fn card(
             |v| format!("{:.0}% (model estimate, uncalibrated)", v.value() * 100.),
         );
         let valid = relation.valid_time.as_ref();
+        let triple = format!(
+            "{} → {} → {}",
+            proposal.endpoint_label(&relation.subject),
+            relation.relation.label(),
+            proposal.endpoint_label(&relation.object)
+        );
+        let meta = format!(
+            "Sources {} · Confidence: {confidence}",
+            indices(&relation.evidence)
+        );
+        let dates = format!(
+            "Real-world dates: {} through {} (UTC)",
+            date(valid.and_then(|v| v.from)),
+            date(valid.and_then(|v| v.until))
+        );
         let mut row = v_flex()
             .id(SharedString::from(format!(
                 "knowledge-relation-{id}-{index}"
@@ -115,53 +140,93 @@ fn card(
             .gap(t.space.compact)
             .child(
                 div()
+                    .id(SharedString::from(format!(
+                        "knowledge-relation-triple-{id}-{index}"
+                    )))
+                    .test_support()
+                    .aria_label(triple.clone())
                     .min_w_0()
                     .sovra_text(TextRole::Body, cx)
-                    .child(format!(
-                        "{} → {} → {}",
-                        proposal.endpoint_label(&relation.subject),
-                        relation.relation.label(),
-                        proposal.endpoint_label(&relation.object)
-                    )),
+                    .child(triple),
             )
             .child(
                 div()
+                    .id(SharedString::from(format!(
+                        "knowledge-relation-statement-{id}-{index}"
+                    )))
+                    .test_support()
+                    .aria_label(relation.statement.clone())
                     .sovra_text(TextRole::Body, cx)
                     .child(relation.statement.clone()),
             )
-            .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-                "Sources {} · Confidence: {confidence}",
-                indices(&relation.evidence)
-            )))
-            .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-                "Real-world dates: {} through {} (UTC)",
-                date(valid.and_then(|v| v.from)),
-                date(valid.and_then(|v| v.until))
-            )));
+            .child(
+                div()
+                    .id(SharedString::from(format!(
+                        "knowledge-relation-meta-{id}-{index}"
+                    )))
+                    .test_support()
+                    .aria_label(meta.clone())
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(meta),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!(
+                        "knowledge-relation-dates-{id}-{index}"
+                    )))
+                    .test_support()
+                    .aria_label(dates.clone())
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(dates),
+            );
         if let Some(old) = relation
             .replaces
             .as_ref()
             .and_then(|id| proposal.replaced_relations.iter().find(|r| r.id == *id))
         {
-            row = row.child(div().sovra_text(TextRole::Body, cx).child(format!(
+            let supersedes = format!(
                 "Supersedes [{}]: {} → {} → {}. {} The earlier record stays in history.",
                 old.id,
                 proposal.saved_endpoint_label(&old.subject),
                 old.relation.label(),
                 proposal.saved_endpoint_label(&old.object),
                 old.statement
-            )));
+            );
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "knowledge-relation-supersedes-{id}-{index}"
+                    )))
+                    .test_support()
+                    .aria_label(supersedes.clone())
+                    .sovra_text(TextRole::Body, cx)
+                    .child(supersedes),
+            );
         }
         card = card.child(row);
     }
     for (index, source) in proposal.sources.iter().enumerate() {
         if let Some(note) = &source.note {
+            let note_line = format!("Source {} extraction note: {note}", index + 1);
             card = card.child(
                 div()
+                    .id(SharedString::from(format!(
+                        "knowledge-proposal-source-note-{id}-{index}"
+                    )))
+                    .test_support()
+                    .aria_label(note_line.clone())
                     .sovra_text(TextRole::Caption, cx)
-                    .child(format!("Source {} extraction note: {note}", index + 1)),
+                    .child(note_line),
             );
         }
+        let source_meta = format!(
+            "Source {} · {} · lines {}–{} · version {}",
+            index + 1,
+            source.path,
+            source.start_line,
+            source.end_line,
+            source.reference.version_id
+        );
         // A bounded passage is shown in full so the approval does not hide evidence.
         card = card.child(
             v_flex()
@@ -170,19 +235,22 @@ fn card(
                 .gap(t.space.compact)
                 .child(
                     div()
+                        .id(SharedString::from(format!(
+                            "knowledge-proposal-source-meta-{id}-{index}"
+                        )))
+                        .test_support()
+                        .aria_label(source_meta.clone())
                         .min_w_0()
                         .sovra_text(TextRole::Caption, cx)
-                        .child(format!(
-                            "Source {} · {} · lines {}–{} · version {}",
-                            index + 1,
-                            source.path,
-                            source.start_line,
-                            source.end_line,
-                            source.reference.version_id
-                        )),
+                        .child(source_meta),
                 )
                 .child(
                     div()
+                        .id(SharedString::from(format!(
+                            "knowledge-proposal-source-text-{id}-{index}"
+                        )))
+                        .test_support()
+                        .aria_label(source.text.clone())
                         .min_w_0()
                         .sovra_text(TextRole::Body, cx)
                         .child(source.text.clone()),

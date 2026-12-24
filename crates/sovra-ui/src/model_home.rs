@@ -349,6 +349,8 @@ impl ModelsView {
             design::primary_button(("models-home-rec-btn", index), button_label, cx)
         };
 
+        let badge = rec.kind.badge();
+        let summary = rec.kind.summary();
         v_flex()
             .id(("models-home-rec", index))
             .test_support()
@@ -374,8 +376,20 @@ impl ModelsView {
                             .flex_wrap()
                             .items_center()
                             .gap(t.space.compact)
-                            .child(pill(rec.kind.badge(), cx))
-                            .child(div().sovra_text(TextRole::Body, cx).child(rec.name.clone())),
+                            .child(
+                                pill(badge, cx)
+                                    .id(("models-home-rec-badge", index))
+                                    .test_support()
+                                    .aria_label(badge),
+                            )
+                            .child(
+                                div()
+                                    .id(("models-home-rec-name", index))
+                                    .test_support()
+                                    .aria_label(rec.name.clone())
+                                    .sovra_text(TextRole::Body, cx)
+                                    .child(rec.name.clone()),
+                            ),
                     )
                     .child(
                         button
@@ -386,7 +400,12 @@ impl ModelsView {
                             })),
                     ),
             )
-            .child(caption(rec.kind.summary(), cx))
+            .child(
+                caption(summary, cx)
+                    .id(("models-home-rec-summary", index))
+                    .test_support()
+                    .aria_label(summary),
+            )
             .child(
                 div()
                     .id(("models-home-rec-price", index))
@@ -976,6 +995,8 @@ impl ModelsView {
                                 },
                             );
                             h_flex()
+                                .id(("model-purpose-card", index))
+                                .test_support()
                                 .w_full()
                                 .flex_wrap()
                                 .justify_between()
@@ -989,10 +1010,18 @@ impl ModelsView {
                                         .gap(t.space.compact)
                                         .child(
                                             div()
+                                                .id(("model-purpose-label", index))
+                                                .test_support()
+                                                .aria_label(purpose.label())
                                                 .sovra_text(TextRole::Body, cx)
                                                 .child(purpose.label()),
                                         )
-                                        .child(caption(name, cx)),
+                                        .child(
+                                            caption(name.clone(), cx)
+                                                .id(("model-purpose-model", index))
+                                                .test_support()
+                                                .aria_label(name),
+                                        ),
                                 )
                                 .child(
                                     design::button(
@@ -1070,6 +1099,8 @@ impl ModelsView {
 
         v_flex()
             .id("models-setup-home")
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("Models")
             .test_support()
             .size_full()
             .min_w_0()

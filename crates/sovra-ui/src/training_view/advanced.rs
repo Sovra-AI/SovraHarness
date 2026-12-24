@@ -6,13 +6,13 @@ use super::{
     knobs::{Knob, Section},
     parts,
 };
-use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, FitsPane as _, SovraStyled as _, Surface};
 use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _, h_flex, input::NumberInput, v_flex,
 };
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    TestSupportExt as _, div,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    TestSupportExt as _,
 };
 use sovra_core::training::{LocalOptimizer, LrSchedule, TrainingCommand};
 
@@ -42,20 +42,25 @@ const OPTIMIZERS: [(LocalOptimizer, &str, &str); 2] = [
 impl TrainingView {
     /// A setting's name and one-line hint, sized to wrap above its control in
     /// a narrow pane.
-    fn setting_words(label: &'static str, hint: &'static str, cx: &Context<Self>) -> gpui_kit::Div {
+    fn setting_words(
+        id_prefix: &'static str,
+        label: &'static str,
+        hint: &'static str,
+        cx: &Context<Self>,
+    ) -> gpui_kit::Div {
         let t = design::tokens(cx);
         v_flex()
             .prefer_width(t.layout.card_min_width)
             .gap(t.space.hair)
             .child(
-                div()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Body, cx)
-                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                    .child(label),
+                parts::labelled_body(SharedString::from(format!("{id_prefix}-label")), label, cx)
+                    .font_weight(gpui_kit::FontWeight::MEDIUM),
             )
-            .child(parts::caption(hint, cx))
+            .child(parts::labelled_caption(
+                SharedString::from(format!("{id_prefix}-hint")),
+                hint,
+                cx,
+            ))
     }
 
     fn setting_row(cx: &Context<Self>) -> gpui_kit::Div {
@@ -70,8 +75,12 @@ impl TrainingView {
 
     fn knob_row(&self, knob: Knob, cx: &Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
-        let mut row =
-            Self::setting_row(cx).child(Self::setting_words(knob.label(), knob.hint(), cx));
+        let mut row = Self::setting_row(cx).child(Self::setting_words(
+            knob.id(),
+            knob.label(),
+            knob.hint(),
+            cx,
+        ));
         if let Some(input) = self.knobs.get(knob.index()) {
             row = row.child(
                 h_flex()
@@ -113,6 +122,7 @@ impl TrainingView {
         }
         Self::setting_row(cx)
             .child(Self::setting_words(
+                "training-schedule",
                 "Step size over the run",
                 "Whether the round step size stays the same, eases down, or warms up first.",
                 cx,
@@ -143,6 +153,7 @@ impl TrainingView {
         }
         Self::setting_row(cx)
             .child(Self::setting_words(
+                "training-optimizer",
                 "Steps inside a packet",
                 "The rule a computer uses for its learning steps on one packet.",
                 cx,
@@ -162,7 +173,11 @@ impl TrainingView {
             .w_full()
             .min_w_0()
             .gap(t.space.small)
-            .child(parts::title("Help one computer now", cx))
+            .child(parts::heading(
+                "training-help-manual-title",
+                "Help one computer now",
+                cx,
+            ))
             .child(parts::caption(
                 "Helping normally starts by itself when Help the group train is on in Groups. Here you can help one computer's training straight away. It must have started with Train with my group.",
                 cx,
@@ -171,7 +186,14 @@ impl TrainingView {
             let device = peer.device;
             section = section.child(
                 Self::setting_row(cx)
-                    .child(parts::body(peer.name.clone(), cx).prefer_width(t.layout.card_min_width))
+                    .child(
+                        parts::labelled_body(
+                            ("training-help-peer-name", index),
+                            peer.name.clone(),
+                            cx,
+                        )
+                        .prefer_width(t.layout.card_min_width),
+                    )
                     .child(
                         design::button(("training-help-peer", index), "Help now", cx)
                             .small()
@@ -200,7 +222,7 @@ impl TrainingView {
                     v_flex()
                         .prefer_width(t.layout.card_min_width)
                         .gap(t.space.hair)
-                        .child(parts::title("Advanced", cx))
+                        .child(parts::heading("training-advanced-title", "Advanced", cx))
                         .child(parts::caption(
                             match self.form.preset {
                                 Some(preset) => format!(
@@ -223,6 +245,7 @@ impl TrainingView {
                         cx,
                     )
                     .selected(open)
+                    .toggled(open)
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.advanced_open = !view.advanced_open;
                         cx.notify();
@@ -244,14 +267,18 @@ impl TrainingView {
         {
             card = card.child(parts::alert("training-advanced-problem", problem, cx));
         }
-        for section in Section::ALL {
+        for (section_index, section) in Section::ALL.into_iter().enumerate() {
             let mut block = v_flex()
                 .w_full()
                 .min_w_0()
                 .gap(t.space.small)
                 .p(t.space.small)
                 .sovra_surface(Surface::Subtle, cx)
-                .child(parts::title(section.title(), cx));
+                .child(parts::heading(
+                    ("training-advanced-section", section_index),
+                    section.title(),
+                    cx,
+                ));
             for knob in Knob::ALL {
                 if knob.section() != section {
                     continue;

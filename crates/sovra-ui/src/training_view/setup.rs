@@ -169,7 +169,11 @@ impl TrainingView {
                 .items_center()
                 .justify_between()
                 .gap(t.space.small)
-                .child(parts::title("This computer", cx))
+                .child(parts::heading(
+                    "training-hardware-title",
+                    "This computer",
+                    cx,
+                ))
                 .child(
                     design::button("training-refresh", "Check again", cx)
                         .small()
@@ -259,7 +263,11 @@ impl TrainingView {
         let locked = self.locked();
         let source = self.form.source;
         let mut card = parts::card(self.compact(), cx)
-            .child(parts::title("What should it learn?", cx))
+            .child(parts::heading(
+                "training-source-title",
+                "What should it learn?",
+                cx,
+            ))
             .child(
                 h_flex()
                     .min_w_0()
@@ -268,6 +276,7 @@ impl TrainingView {
                     .child(
                         design::button("training-source-sample", "Try the sample", cx)
                             .selected(source == SourceChoice::Sample)
+                            .toggled(source == SourceChoice::Sample)
                             .disabled(locked)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.choose_source(SourceChoice::Sample, cx);
@@ -276,6 +285,7 @@ impl TrainingView {
                     .child(
                         design::button("training-source-text", "Use my text", cx)
                             .selected(source == SourceChoice::Text)
+                            .toggled(source == SourceChoice::Text)
                             .disabled(locked)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.choose_source(SourceChoice::Text, cx);
@@ -284,6 +294,7 @@ impl TrainingView {
                     .child(
                         design::button("training-source-file", "Use a text file", cx)
                             .selected(source == SourceChoice::File)
+                            .toggled(source == SourceChoice::File)
                             .disabled(locked)
                             .on_click(cx.listener(|view, _, window, cx| {
                                 // The first press goes straight to the file dialog.
@@ -297,6 +308,7 @@ impl TrainingView {
                     .child(
                         design::button("training-source-knowledge", "Use what I marked", cx)
                             .selected(source == SourceChoice::Knowledge)
+                            .toggled(source == SourceChoice::Knowledge)
                             .disabled(locked)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.choose_source(SourceChoice::Knowledge, cx);
@@ -306,6 +318,7 @@ impl TrainingView {
         match source {
             SourceChoice::Sample => {
                 let preview: String = SAMPLE_TEXT.chars().take(SAMPLE_PREVIEW_CHARS).collect();
+                let preview_text = format!("{}…", preview.trim_end());
                 card = card
                     .child(parts::body(
                         "A short piece about a garden, built in. Good for a first try.",
@@ -315,12 +328,13 @@ impl TrainingView {
                         div()
                             .id("training-sample-preview")
                             .test_support()
+                            .aria_label(preview_text.clone())
                             .min_w_0()
                             .p(t.space.small)
                             .whitespace_normal()
                             .sovra_surface(Surface::Subtle, cx)
                             .sovra_text(TextRole::Caption, cx)
-                            .child(format!("{}…", preview.trim_end())),
+                            .child(preview_text),
                     );
             }
             SourceChoice::Text => {

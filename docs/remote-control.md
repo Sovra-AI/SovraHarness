@@ -58,7 +58,8 @@ does not grant a phone permission to start desktop capture.
 
 ## Enable and stop access
 
-Open **Skills → Use Sovra from your phone** or use `/remote-control`. The action
+Open **Skills → Use Sovra from your phone** or send `/remote-control` in Chat
+and choose **Open phone pairing**. The action
 works without a model and opens the pairing card. The computer must be running
 Sovra. Pairing is explicit; remembered clients can reconnect while access
 is enabled.
@@ -156,6 +157,20 @@ Phone control uses its own device key, endpoints, and authorization. It does not
 grant access through group membership or Development MCP. The ALPN is
 `sovra/remote-control/1`. `SOVRA_REMOTE_REACH=local` disables Internet discovery
 and relay use; the default allows encrypted relay fallback. See [Network access](network.md).
+
+## More on your phone
+
+After pairing, tap **More** in the phone app to open a desktop page.
+Choose **Projects** to see your work, or **Artifacts → Records** to check
+records. The active page is marked. Scroll the list for more choices, then
+scroll inside the page to reach its controls. Both screens show the same
+workspace, so changing pages on the phone changes the computer window too.
+
+If you see a request to choose a file on the computer, open the picker there.
+In **Training**, you can also choose **Use my text** and paste the text.
+Use the computer to sign out of Sovra, change Development mode or copy its
+connection command.
+If a page is missing, check that both apps have the latest navigation updates.
 
 ## Reaching the computer from any network
 
@@ -343,7 +358,18 @@ while the phone app is suspended.
 ### Native result payloads
 
 A `result.value` for Inspect contains `elements`, `total`, `truncated`,
-`input_values`, `appearance`, `interface_scale_percent` and `revision`. Each
+`input_values`, `appearance`, `interface_scale_percent` and `revision`. It may
+also include optional navigation metadata for phones: `active_tab` (canonical
+tab ID such as `Chat`, `Models` or `Settings`), `active_tab_title` (localized
+heading for the active tab), `nav_tabs` (ordered list of `{id, label, active,
+badge}` entries for every sidebar page, including pages scrolled out of the
+window), and `active_workspace_plugin` (only on the active Plugins page
+when a workspace is open).
+The sidebar exposes a `ScrollView` named `Sidebar navigation`. Page scroll
+regions have their own labels. File and folder pickers show a notice on the
+phone when the person must finish on the computer. Trying to sign out of
+Sovra or copy the Development mode command from the phone returns
+`invalid_request` with instructions to use the computer. Each
 element has an opaque `target` (16 hexadecimal digits derived from the activation
 generation and the control's place in the window; the long native path is not sent), optional `label` and `role`, `visible`, optional
 `disabled`/`checked`/`selected`/`expanded`, and logical-coordinate `bounds`

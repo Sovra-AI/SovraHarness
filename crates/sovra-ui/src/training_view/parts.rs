@@ -3,8 +3,8 @@
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::{
-    App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 
 /// One card of the page. Compact panes get tighter padding so the words keep
@@ -31,6 +31,17 @@ pub(super) fn title(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
+pub(super) fn heading(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> Div {
+    let text = text.into();
+    div().min_w_0().child(
+        title(text.clone(), cx)
+            .id(id)
+            .test_support()
+            .role(Role::Heading)
+            .aria_label(text),
+    )
+}
+
 pub(super) fn body(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .min_w_0()
@@ -39,12 +50,40 @@ pub(super) fn body(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
+pub(super) fn labelled_body(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let text = text.into();
+    div().min_w_0().child(
+        body(text.clone(), cx)
+            .id(id)
+            .test_support()
+            .aria_label(text),
+    )
+}
+
 pub(super) fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .min_w_0()
         .whitespace_normal()
         .sovra_text(TextRole::Caption, cx)
         .child(text.into())
+}
+
+pub(super) fn labelled_caption(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let text = text.into();
+    div().min_w_0().child(
+        caption(text.clone(), cx)
+            .id(id)
+            .test_support()
+            .aria_label(text),
+    )
 }
 
 /// A line that changes while the page is open, announced politely.
