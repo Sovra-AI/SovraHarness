@@ -77,6 +77,7 @@ pub mod updates;
 pub mod voice;
 mod web_search;
 pub mod work;
+pub mod workflows;
 mod workspace;
 
 pub use agent::{AgentConfig, DEFAULT_GEMINI_MODEL, DEFAULT_SYSTEM_INSTRUCTION};
