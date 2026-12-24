@@ -1,23 +1,47 @@
 //! Workflows: a repeatable task kept as data, and the pure engine that runs it.
 //!
-//! This module owns:
+//! This module owns, file by file:
 //!
-//! - the stored form of a workflow ([`Definition`]): one **When**, a tree of steps,
-//!   limits, a canonical form and the BLAKE3 hash that is its identity;
-//! - what an action declares about itself ([`ActionSpec`], [`EffectClass`]);
-//! - the checker that decides whether a workflow may be turned on ([`check`]);
-//! - a run as a journal of entries, the fold that turns a journal into a
-//!   [`RunState`], and [`next`], which says what a driver must do now;
-//! - the sentences and the "What this can do" card written from a definition
-//!   ([`sentences`], [`can_do_card`]);
-//! - a run read back step by step for a person ([`run_view`]);
-//! - when a workflow starts by the clock, in a stored form of its own
-//!   ([`StartTime`]);
-//! - the storage port a driver appends to ([`WorkflowStore`]).
+//! - `definition.rs`: the stored form of a workflow ([`Definition`]): one
+//!   **When**, a tree of steps, limits, a canonical form and the BLAKE3 hash
+//!   that is its identity. Values, their shapes, and the limits every other
+//!   file shares;
+//! - `address.rs`: where a step can go ([`Slot`]): a list of steps and a gap
+//!   in it, named the same way by the picture, the step list and every edit;
+//! - `start_time.rs`: when a workflow starts by the clock, in a stored form
+//!   of its own ([`StartTime`]);
+//! - `effects.rs`: what an action declares about itself ([`ActionSpec`],
+//!   [`EffectClass`]): its sentence, its inputs and which of them are places
+//!   ([`PlaceKind`]), its result, its class and its undo. What text with a
+//!   meaning must be ([`TextRule`]), how an undo is filled in, and the
+//!   catalogue of actions ([`ActionCatalogue`]);
+//! - `builtin.rs`: the first actions a **Do** step can use, declared as data
+//!   ([`builtin_actions`]), and which of them a person may pick;
+//! - `check.rs`: the checker that decides whether a workflow may be turned on
+//!   ([`check`]);
+//! - `run.rs`: a run as a journal of entries, the fold that turns a journal
+//!   into a [`RunState`], [`next`], which says what a driver must do now, and
+//!   the bounds on everything an entry holds;
+//! - `actions.rs`: the port a driver asks through to have one action carried
+//!   out ([`ActionRunner`]);
+//! - `store.rs`: the storage port a driver appends to ([`WorkflowStore`]);
+//! - `summary.rs`: the one writer of every sentence about a workflow, and
+//!   the "What this can do" card ([`sentences`], [`can_do_card`]);
+//! - `view.rs`: a run read back step by step for a person ([`run_view`]);
+//! - `flow.rs`: where everything in a picture of a workflow goes
+//!   ([`layout`]);
+//! - `edit.rs`: the small checked edits a workflow is built and changed
+//!   through ([`apply_edits`]), the way back from each, and what a change
+//!   widens ([`widenings`]);
+//! - `testing.rs` and `regressions.rs`: workflows and made-up actions the
+//!   tests share, and one test for each fault a review found. Tests only.
 //!
-//! Nothing here is wired into the app yet. There is no `Command`, no `Event`, no
-//! driver in the runtime, no storage adapter and no screen: this is library code
-//! with tests. `docs/workflow-internals.md` describes how the pieces fit.
+//! Nothing in Sovra runs this module yet. A storage adapter for runs exists
+//! in `sovra-store-surreal` and nothing uses it, and a Workflows page and a
+//! view that draws the picture exist in `sovra-ui` and are wired to nothing.
+//! There is no `Command`, no `Event`, no driver in the runtime and nothing
+//! that carries a built-in action out: this is library code with tests.
+//! `docs/workflow-internals.md` describes how the pieces fit.
 //!
 //! Pure: every function takes the instant it needs. There is no clock, no IO and
 //! no expression language. A step uses an earlier result through a stored

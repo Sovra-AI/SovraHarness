@@ -18,10 +18,12 @@
 //!   limit out of range is reported and the edit stands. An edit that brings in
 //!   a safety fault the workflow did not have is refused: a step that cannot
 //!   be undone with no yes-or-no question directly before it, something that
-//!   can end the run after such a step, a step that uses its own approval, or
-//!   text that looks like a password. The checker decides; nothing here copies
-//!   its rules. Findings are compared before and after, so a fault that was
-//!   already there never blocks another edit, or the edit that mends it.
+//!   can end the run after such a step, a step that uses its own approval, a
+//!   step that uses an action which only puts another back, a place taken
+//!   from an earlier step, or text that looks like a password. The checker
+//!   decides; nothing here copies its rules. Findings are compared before and
+//!   after, so a fault that was already there never blocks another edit, or
+//!   the edit that mends it.
 //! - **What a change widens is said apart.** [`widenings`] lists everything a
 //!   change lets the workflow do that it could not do before, in plain words,
 //!   so a screen can show those first and by themselves.
