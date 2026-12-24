@@ -1,0 +1,721 @@
+//! A workflow in plain words: one sentence per step, and the "What this can do"
+//! card.
+//!
+//! Both are written from the definition and the action catalogue by fixed rules.
+//! No model is involved, so the words a person reads before turning a workflow
+//! on are exactly what the steps say and cannot be talked round.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use super::definition::{
+    ANSWERED, APPROVED, AskKind, AskStep, Branch, CHOICE, Comparison, Definition, DoStep, IfStep,
+    Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor, When, Who,
+};
+use super::effects::{ActionCatalogue, EffectClass, Phrase};
+use crate::time_zone::LocalZone;
+use crate::{ScheduleCadence, Weekday};
+
+/// One line of a workflow read aloud.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sentence {
+    /// The step this line is about. `None` for the **When** line and for an
+    /// "Otherwise:" heading.
+    pub step: Option<StepId>,
+    /// "1", "2.1": the number shown beside the step.
+    pub number: Option<String>,
+    /// How far in the line sits: the number of **If** steps around it.
+    pub depth: usize,
+    pub text: String,
+}
+
+impl fmt::Display for Sentence {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for _ in 0..self.depth {
+            f.write_str("  ")?;
+        }
+        if let Some(number) = &self.number {
+            write!(f, "{number}. ")?;
+        }
+        f.write_str(&self.text)
+    }
+}
+
+/// What a workflow may read, change and send, and when it asks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CanDoCard {
+    pub reads: Vec<String>,
+    pub changes: Vec<String>,
+    pub sends: Vec<String>,
+    pub asks: Vec<String>,
+}
+
+impl CanDoCard {
+    /// The card as text, one heading per part.
+    pub fn text(&self) -> String {
+        let mut text = String::from("What this can do\n");
+        let parts = [
+            ("It reads:", &self.reads, "Nothing"),
+            ("It can change:", &self.changes, "Nothing"),
+            ("It can send to:", &self.sends, "Nowhere"),
+            ("It will ask:", &self.asks, "Never"),
+        ];
+        for (heading, lines, none) in parts {
+            text.push('\n');
+            text.push_str(heading);
+            text.push('\n');
+            if lines.is_empty() {
+                text.push_str("- ");
+                text.push_str(none);
+                text.push('\n');
+            }
+            for line in lines {
+                text.push_str("- ");
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+        text
+    }
+}
+
+/// The workflow as sentences: when it starts, then every step in order.
+///
+/// `zone` is the person's time zone, used only to read out a moment a **Wait**
+/// names.
+pub fn sentences(
+    definition: &Definition,
+    catalogue: &ActionCatalogue,
+    zone: &LocalZone,
+) -> Vec<Sentence> {
+    let writer = Writer::new(definition, catalogue, zone);
+    let mut lines = vec![Sentence {
+        step: None,
+        number: None,
+        depth: 0,
+        text: when_words(definition.when),
+    }];
+    for row in definition.outline() {
+        if row.branch == Branch::Otherwise && row.first_in_branch {
+            lines.push(Sentence {
+                step: None,
+                number: None,
+                depth: row.depth.saturating_sub(1),
+                text: "Otherwise:".to_owned(),
+            });
+        }
+        lines.push(Sentence {
+            step: Some(row.step.id().clone()),
+            number: Some(row.number.clone()),
+            depth: row.depth,
+            text: writer.step(row.step),
+        });
+    }
+    lines
+}
+
+/// The "What this can do" card for a workflow.
+pub fn can_do_card(
+    definition: &Definition,
+    catalogue: &ActionCatalogue,
+    zone: &LocalZone,
+) -> CanDoCard {
+    let writer = Writer::new(definition, catalogue, zone);
+    let mut card = CanDoCard::default();
+    let add = |lines: &mut Vec<String>, line: String| {
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    };
+    for row in definition.outline() {
+        match row.step {
+            Step::Do(step) => {
+                let Some(spec) = catalogue
+                    .get(&step.action)
+                    .filter(|spec| spec.declared_class.is_some())
+                else {
+                    // Nobody has said what this does, so the card says the
+                    // most it could do.
+                    add(
+                        &mut card.changes,
+                        format!(
+                            "Whatever \"{}\" changes. Sovra does not know what it does, so it \
+                             treats it as something that cannot be put back",
+                            step.action
+                        ),
+                    );
+                    add(
+                        &mut card.sends,
+                        format!(
+                            "Wherever \"{}\" sends. Sovra does not know what it does, so it \
+                             treats it as sending information out",
+                            step.action
+                        ),
+                    );
+                    continue;
+                };
+                let touches = capitalised(&spec.touches);
+                // The card says the most this step could do as it is written.
+                let facts = spec.facts();
+                let class = facts.strictest_class(&step.inputs);
+                match class {
+                    EffectClass::Reads => add(&mut card.reads, touches),
+                    EffectClass::RepeatSafe | EffectClass::CanBeUndone
+                        if facts.undo_of_call(class).is_some() =>
+                    {
+                        add(
+                            &mut card.changes,
+                            format!("{touches}. This can be put back"),
+                        );
+                    }
+                    EffectClass::RepeatSafe | EffectClass::CanBeUndone | EffectClass::Final => {
+                        add(
+                            &mut card.changes,
+                            format!("{touches}. This cannot be put back"),
+                        );
+                    }
+                }
+                if let Some(sends_to) = &spec.sends_to {
+                    add(&mut card.sends, capitalised(sends_to));
+                }
+            }
+            Step::AskMeFirst(step) => add(
+                &mut card.asks,
+                format!(
+                    "At step {}, it asks {}: {} {}",
+                    row.number,
+                    any_of(&step.who),
+                    writer.template(&step.question),
+                    expiry_words(step)
+                ),
+            ),
+            Step::If(_) | Step::Wait(_) | Step::Stop(_) => {}
+        }
+    }
+    card
+}
+
+/// "the invoice total": a field of a result, in words. The whole result is
+/// "the result".
+pub(super) fn field_words(field: &[String]) -> String {
+    if field.is_empty() {
+        return "the result".to_owned();
+    }
+    let names: Vec<String> = field.iter().map(|name| name.replace('_', " ")).collect();
+    format!("the {}", names.join(" "))
+}
+
+/// "1 day", "2 hours and 30 minutes": a length of time in at most two units.
+pub(super) fn span_words(ms: u64) -> String {
+    const UNITS: [(u64, &str, &str); 4] = [
+        (86_400_000, "day", "days"),
+        (3_600_000, "hour", "hours"),
+        (60_000, "minute", "minutes"),
+        (1_000, "second", "seconds"),
+    ];
+    let mut left = ms;
+    let mut parts = Vec::new();
+    for (size, one, many) in UNITS {
+        let count = left / size;
+        left %= size;
+        if count > 0 && parts.len() < 2 {
+            parts.push(format!("{count} {}", if count == 1 { one } else { many }));
+        }
+    }
+    if parts.is_empty() {
+        "less than a second".to_owned()
+    } else {
+        parts.join(" and ")
+    }
+}
+
+/// "a", "a or b", "a, b or c".
+pub(super) fn any_of_words(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
+fn all_of_words(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn any_of(who: &[Who]) -> String {
+    let names: Vec<String> = who.iter().map(|who| who.words().to_owned()).collect();
+    any_of_words(&names)
+}
+
+fn quoted(items: &[String]) -> Vec<String> {
+    items.iter().map(|item| format!("\"{item}\"")).collect()
+}
+
+fn capitalised(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
+fn when_words(when: When) -> String {
+    match when {
+        When::ByHand => "When: I press Run.".to_owned(),
+        When::AtATime { cadence } => format!("When: {}.", cadence_words(cadence)),
+    }
+}
+
+/// The schedule's own label, set inside a sentence: only a day's name keeps
+/// its capital.
+fn cadence_words(cadence: ScheduleCadence) -> String {
+    let label = cadence.label();
+    match cadence {
+        ScheduleCadence::Weekly { weekday, .. } => {
+            debug_assert!(label.starts_with(Weekday::label(weekday)));
+            label
+        }
+        ScheduleCadence::Daily { .. }
+        | ScheduleCadence::Weekdays { .. }
+        | ScheduleCadence::EveryHours { .. }
+        | ScheduleCadence::EveryMinutes { .. }
+        | ScheduleCadence::EveryFor { .. }
+        | ScheduleCadence::Once { .. }
+        | ScheduleCadence::OnceAt { .. } => {
+            let mut letters = label.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_lowercase().chain(letters).collect()
+            })
+        }
+    }
+}
+
+fn expiry_words(step: &AskStep) -> String {
+    let within = span_words(step.expires_after_ms);
+    match &step.on_expiry {
+        OnExpiry::Refuse => format!("If nobody answers within {within}, the workflow stops."),
+        OnExpiry::Skip => {
+            format!("If nobody answers within {within}, it carries on without an answer.")
+        }
+        OnExpiry::AskSomeoneElse {
+            who,
+            expires_after_ms,
+        } => format!(
+            "If nobody answers within {within}, it asks {} and waits {} more. If there is still \
+             no answer, the workflow stops.",
+            any_of(who),
+            span_words(*expires_after_ms)
+        ),
+    }
+}
+
+struct Writer<'a> {
+    catalogue: &'a ActionCatalogue,
+    zone: &'a LocalZone,
+    numbers: BTreeMap<StepId, String>,
+    steps: BTreeMap<&'a StepId, &'a Step>,
+}
+
+impl<'a> Writer<'a> {
+    fn new(
+        definition: &'a Definition,
+        catalogue: &'a ActionCatalogue,
+        zone: &'a LocalZone,
+    ) -> Self {
+        let mut steps = BTreeMap::new();
+        for row in definition.outline() {
+            steps.entry(row.step.id()).or_insert(row.step);
+        }
+        Self {
+            catalogue,
+            zone,
+            numbers: definition.numbers(),
+            steps,
+        }
+    }
+
+    fn step(&self, step: &Step) -> String {
+        match step {
+            Step::Do(step) => self.do_words(step),
+            Step::AskMeFirst(step) => self.ask_words(step),
+            Step::If(step) => self.if_words(step),
+            Step::Wait(step) => match step.wait {
+                WaitFor::Duration { ms } => format!("Wait {}.", span_words(ms)),
+                WaitFor::Until { at, at_most_ms } => {
+                    let local = self.zone.local(at);
+                    format!(
+                        "Wait until {} at {}:{:02}, and no longer than {}.",
+                        self.zone.day_words(at),
+                        local.hour,
+                        local.minute,
+                        span_words(at_most_ms)
+                    )
+                }
+            },
+            Step::Stop(step) => format!("Stop and say: {}.", self.template(&step.message)),
+        }
+    }
+
+    fn do_words(&self, step: &DoStep) -> String {
+        let Some(spec) = self.catalogue.get(&step.action) else {
+            return format!(
+                "Do: use \"{}\", which this Sovra does not have.",
+                step.action
+            );
+        };
+        let pieces: Vec<String> = spec
+            .sentence
+            .iter()
+            .map(|phrase| match phrase {
+                Phrase::Words(words) => words.clone(),
+                Phrase::Input(name) => step
+                    .inputs
+                    .get(name)
+                    .map_or_else(|| "…".to_owned(), |input| self.input(input)),
+            })
+            .collect();
+        format!("Do: {}.", pieces.join(" "))
+    }
+
+    fn ask_words(&self, step: &AskStep) -> String {
+        let answer = match &step.answer {
+            AskKind::Approval => "The answer is yes or no.".to_owned(),
+            AskKind::Choice { options } => {
+                format!("The answer is one of: {}.", any_of_words(&quoted(options)))
+            }
+            AskKind::Form { fields } => {
+                let labels: Vec<String> = fields.iter().map(|field| field.label.clone()).collect();
+                format!("The answer fills in: {}.", all_of_words(&labels))
+            }
+        };
+        let who = if step.who == [Who::Me] {
+            String::new()
+        } else {
+            format!(" It can be answered by {}.", any_of(&step.who))
+        };
+        format!(
+            "Ask me first: {} {answer}{who} {}",
+            self.template(&step.question),
+            expiry_words(step)
+        )
+    }
+
+    fn if_words(&self, step: &IfStep) -> String {
+        let left = format!("[{}]", self.reference(&step.left));
+        let test = match &step.test {
+            Comparison::Equals { value } => format!("is {}", self.input(value)),
+            Comparison::Contains { value } => format!("contains {}", self.input(value)),
+            Comparison::IsMoreThan { value } => format!("is more than {}", self.input(value)),
+            Comparison::IsEmpty => "is empty".to_owned(),
+            Comparison::IsOneOf { values } => {
+                let values: Vec<String> = values.iter().map(value_words).collect();
+                format!("is one of {}", any_of_words(&values))
+            }
+        };
+        format!("If {left} {test}:")
+    }
+
+    fn input(&self, input: &Input) -> String {
+        match input {
+            Input::Value(value) => value_words(value),
+            Input::From(reference) => format!("[{}]", self.reference(reference)),
+            Input::Template(template) => self.template(template),
+        }
+    }
+
+    /// The text in quotes, with each earlier result shown in square brackets.
+    fn template(&self, template: &Template) -> String {
+        let mut text = String::from("\"");
+        for part in &template.0 {
+            match part {
+                Part::Text(words) => text.push_str(words),
+                Part::From(reference) => {
+                    text.push('[');
+                    text.push_str(&self.reference(reference));
+                    text.push(']');
+                }
+            }
+        }
+        text.push('"');
+        text
+    }
+
+    /// "the total from step 1". What an **Ask me first** gives back is named
+    /// for what it is: the answer, the choice.
+    fn reference(&self, reference: &Reference) -> String {
+        let from = self.numbers.get(&reference.step).map_or_else(
+            || format!("\"{}\"", reference.step),
+            |number| format!("step {number}"),
+        );
+        let asked = matches!(self.steps.get(&reference.step), Some(Step::AskMeFirst(_)));
+        match reference.field.as_slice() {
+            [field] if asked && field == APPROVED => format!("the answer from {from}"),
+            [field] if asked && field == CHOICE => format!("the choice from {from}"),
+            [field] if asked && field == ANSWERED => format!("whether {from} was answered"),
+            field => format!("{} from {from}", field_words(field)),
+        }
+    }
+}
+
+fn value_words(value: &Value) -> String {
+    match value {
+        Value::Text(text) => format!("\"{text}\""),
+        Value::Number(number) => number.words(),
+        Value::YesNo(true) => "yes".to_owned(),
+        Value::YesNo(false) => "no".to_owned(),
+        Value::List(items) => {
+            let items: Vec<String> = items.iter().map(value_words).collect();
+            all_of_words(&items)
+        }
+        Value::Record(_) => "some details".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Timestamp;
+    use crate::workflows::definition::{Limits, WaitStep};
+    use crate::workflows::testing::{catalogue, invoices, morning, one_step};
+
+    fn read_aloud(definition: &Definition) -> String {
+        let lines: Vec<String> = sentences(definition, &catalogue(), &LocalZone::utc())
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        lines.join("\n")
+    }
+
+    #[test]
+    fn the_invoice_workflow_reads_as_sentences() {
+        assert_eq!(
+            read_aloud(&invoices()),
+            "\
+When: weekdays at 9:00.
+1. Do: read the newest email labelled \"Invoices\".
+2. If [the total from step 1] is more than 500:
+  2.1. Ask me first: \"Pay [the sender from step 1] [the total from step 1]?\" The answer is yes or no. If nobody answers within 1 day, the workflow stops.
+Otherwise:
+  2.2. Do: show a notification saying \"Small invoice from [the sender from step 1]: [the total from step 1]\".
+3. Do: move the email called [the subject from step 1] to the label \"Paid\"."
+        );
+    }
+
+    #[test]
+    fn the_morning_workflow_reads_as_sentences() {
+        assert_eq!(
+            read_aloud(&morning()),
+            "\
+When: I press Run.
+1. Do: look up today's weather in \"Dubai\".
+2. If [the rain from step 1] is yes:
+  2.1. Ask me first: \"It will rain. What should the family do?\" The answer is one of: \"Take an umbrella\" or \"Stay in\". It can be answered by me or Sam. If nobody answers within 2 hours, it asks Sam and waits 1 hour more. If there is still no answer, the workflow stops.
+  2.2. Do: send [the choice from step 2.1] to \"Family\".
+3. Wait 10 minutes.
+4. Stop and say: \"Morning summary finished: [the summary from step 1]\"."
+        );
+    }
+
+    #[test]
+    fn the_sentences_are_the_same_every_time() {
+        let definition = invoices();
+        let zone = LocalZone::utc();
+        assert_eq!(
+            sentences(&definition, &catalogue(), &zone),
+            sentences(&definition, &catalogue(), &zone)
+        );
+        let lines = sentences(&definition, &catalogue(), &zone);
+        assert_eq!(lines[0].step, None);
+        assert_eq!(lines[1].step, Some(StepId::from("read")));
+        assert_eq!(lines[3].depth, 1);
+        // The "Otherwise:" heading lines up with its "If".
+        assert_eq!((lines[4].depth, lines[4].number.as_deref()), (0, None));
+    }
+
+    #[test]
+    fn the_invoice_card_says_what_it_reads_changes_and_asks() {
+        let card = can_do_card(&invoices(), &catalogue(), &LocalZone::utc());
+        assert_eq!(
+            card.text(),
+            "\
+What this can do
+
+It reads:
+- Email in your Google account
+
+It can change:
+- Notifications on this computer. This cannot be put back
+- Email in your Google account. This can be put back
+
+It can send to:
+- Your Google account
+
+It will ask:
+- At step 2.1, it asks me: \"Pay [the sender from step 1] [the total from step 1]?\" If nobody answers within 1 day, the workflow stops.
+"
+        );
+    }
+
+    #[test]
+    fn a_step_written_as_its_stricter_case_is_shown_as_one() {
+        let zone = LocalZone::utc();
+        let mut definition = one_step("files.move");
+        let card = can_do_card(&definition, &catalogue(), &zone);
+        assert_eq!(
+            card.changes,
+            ["Files on this computer. This can be put back"]
+        );
+        assert_eq!(card.sends, [] as [&str; 0]);
+        let Step::Do(step) = &mut definition.steps[0] else {
+            panic!("expected a Do step");
+        };
+        step.inputs
+            .insert("replace".to_owned(), Input::Value(Value::YesNo(true)));
+        let card = can_do_card(&definition, &catalogue(), &zone);
+        assert_eq!(
+            card.changes,
+            ["Files on this computer. This cannot be put back"]
+        );
+    }
+
+    #[test]
+    fn the_morning_card_says_where_it_sends() {
+        let card = can_do_card(&morning(), &catalogue(), &LocalZone::utc());
+        assert_eq!(card.reads, ["The weather forecast"]);
+        assert_eq!(
+            card.changes,
+            ["Messages in your WhatsApp. This cannot be put back"]
+        );
+        // Looking the weather up hands the place to another computer, so it
+        // is listed beside the message.
+        assert_eq!(
+            card.sends,
+            ["The weather service", "People you message on WhatsApp"]
+        );
+        assert_eq!(card.asks.len(), 1);
+        assert!(card.asks[0].starts_with("At step 2.1, it asks me or Sam: "));
+    }
+
+    #[test]
+    fn an_action_nobody_declared_is_shown_at_its_worst() {
+        for action in ["mystery.tool", "nobody.knows"] {
+            let mut definition = one_step("weather.today");
+            let Step::Do(step) = &mut definition.steps[0] else {
+                panic!("expected a Do step");
+            };
+            step.action = super::super::effects::ActionName::from(action);
+            let card = can_do_card(&definition, &catalogue(), &LocalZone::utc());
+            assert_eq!(card.reads, [] as [&str; 0]);
+            assert_eq!(
+                card.changes,
+                [format!(
+                    "Whatever \"{action}\" changes. Sovra does not know what it does, so it \
+                     treats it as something that cannot be put back"
+                )]
+            );
+            assert_eq!(
+                card.sends,
+                [format!(
+                    "Wherever \"{action}\" sends. Sovra does not know what it does, so it treats \
+                     it as sending information out"
+                )]
+            );
+        }
+        let mut definition = one_step("weather.today");
+        let Step::Do(step) = &mut definition.steps[0] else {
+            panic!("expected a Do step");
+        };
+        step.action = super::super::effects::ActionName::from("nobody.knows");
+        assert_eq!(
+            read_aloud(&definition),
+            "When: I press Run.\n1. Do: use \"nobody.knows\", which this Sovra does not have."
+        );
+    }
+
+    #[test]
+    fn a_card_with_nothing_on_it_says_so() {
+        let mut definition = one_step("weather.today");
+        definition.steps = vec![Step::Wait(WaitStep {
+            id: StepId::from("hold"),
+            wait: WaitFor::Until {
+                at: Timestamp(1_798_189_200_000),
+                at_most_ms: 172_800_000,
+            },
+        })];
+        definition.limits = Limits::starter();
+        let zone = LocalZone::fixed_offset(240);
+        assert_eq!(
+            can_do_card(&definition, &catalogue(), &zone).text(),
+            "What this can do\n\nIt reads:\n- Nothing\n\nIt can change:\n- Nothing\n\nIt can send \
+             to:\n- Nowhere\n\nIt will ask:\n- Never\n"
+        );
+        // The moment is read out on the person's own clock.
+        let lines = sentences(&definition, &catalogue(), &zone);
+        assert_eq!(
+            lines[1].text,
+            "Wait until 25 December 2026 at 13:00, and no longer than 2 days."
+        );
+    }
+
+    #[test]
+    fn every_way_to_start_has_its_words() {
+        use crate::time_zone::LocalTime;
+        let cases = [
+            (
+                ScheduleCadence::Daily { hour: 7, minute: 5 },
+                "When: every day at 7:05.",
+            ),
+            (
+                ScheduleCadence::Weekly {
+                    weekday: Weekday::Friday,
+                    hour: 16,
+                    minute: 0,
+                },
+                "When: Fridays at 16:00.",
+            ),
+            (
+                ScheduleCadence::EveryHours { hours: 4 },
+                "When: every 4 hours.",
+            ),
+            (
+                ScheduleCadence::EveryMinutes { minutes: 1 },
+                "When: every minute.",
+            ),
+            (
+                ScheduleCadence::OnceAt {
+                    at: LocalTime::try_from("2026-12-08T09:00".to_owned()).unwrap(),
+                },
+                "When: once, on 8 Dec at 9:00.",
+            ),
+        ];
+        for (cadence, expected) in cases {
+            assert_eq!(when_words(When::AtATime { cadence }), expected);
+        }
+    }
+
+    #[test]
+    fn lengths_of_time_and_lists_read_naturally() {
+        assert_eq!(span_words(86_400_000), "1 day");
+        assert_eq!(span_words(9_000_000), "2 hours and 30 minutes");
+        assert_eq!(span_words(90_000), "1 minute and 30 seconds");
+        assert_eq!(span_words(90_061_000), "1 day and 1 hour");
+        assert_eq!(span_words(500), "less than a second");
+        let items = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(any_of_words(&items(&["a"])), "a");
+        assert_eq!(any_of_words(&items(&["a", "b", "c"])), "a, b or c");
+        assert_eq!(all_of_words(&items(&["a", "b"])), "a and b");
+        assert_eq!(field_words(&[]), "the result");
+        assert_eq!(
+            field_words(&items(&["invoice", "due_date"])),
+            "the invoice due date"
+        );
+    }
+}

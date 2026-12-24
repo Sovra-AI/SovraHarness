@@ -1,0 +1,148 @@
+//! Workflows: a repeatable task kept as data, and the pure engine that runs it.
+//!
+//! This module owns:
+//!
+//! - the stored form of a workflow ([`Definition`]): one **When**, a tree of steps,
+//!   limits, a canonical form and the BLAKE3 hash that is its identity;
+//! - what an action declares about itself ([`ActionSpec`], [`EffectClass`]);
+//! - the checker that decides whether a workflow may be turned on ([`check`]);
+//! - a run as a journal of entries, the fold that turns a journal into a
+//!   [`RunState`], and [`next`], which says what a driver must do now;
+//! - the sentences and the "What this can do" card written from a definition
+//!   ([`sentences`], [`can_do_card`]);
+//! - the storage port a driver appends to ([`WorkflowStore`]).
+//!
+//! Nothing here is wired into the app yet. There is no `Command`, no `Event`, no
+//! driver in the runtime, no storage adapter and no screen: this is library code
+//! with tests. `docs/workflow-internals.md` describes how the pieces fit.
+//!
+//! Pure: every function takes the instant it needs. There is no clock, no IO and
+//! no expression language. A step uses an earlier result through a stored
+//! [`Reference`] (which step, which field), and a [`Template`] only substitutes
+//! such references into text.
+
+mod check;
+mod definition;
+mod effects;
+mod run;
+mod store;
+mod summary;
+#[cfg(test)]
+mod testing;
+
+pub use check::{Finding, FindingKind, Report, Severity, check};
+pub use definition::{
+    AskKind, AskStep, Budgets, Comparison, ConnectionKind, Definition, DefinitionHash, DoStep,
+    EditorOnly, FieldKind, FormField, IfStep, Input, Limits, MAX_ACTION_CALLS,
+    MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_QUEUE, MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY, MAX_SENDS,
+    MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES, MAX_WAIT_MS, Number, OnExpiry, OutlineRow, Overlap,
+    Part, Place, Reference, SCHEMA_VERSION, Shape, Step, StepId, StepPath, StopStep, Template,
+    Value, WaitFor, WaitStep, When, Who, WorkflowId,
+};
+pub use effects::{
+    ActionCatalogue, ActionFacts, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, Phrase,
+    StricterCall, TextRule, UndoDeclaration, UndoSource,
+};
+pub use run::{
+    Answer, Asked, Attempt, AttemptOutcome, Choice, Effect, Expiry, JournalEntry, LimitHit,
+    NotRunReason, Outcome, Rejected, RepeatKey, RunEvent, RunId, RunState, RunStatus,
+    StartDecision, StartLoad, StartedBy, StepPlanned, StopReason, TimerRef, TimerSet,
+    TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId, WaitOpened, WhenExpired, fold,
+    load, may_start, next, repeat_key, start, undo_key, wake_at,
+};
+pub use store::{DueTimer, OpenWait, RunIndex, StartClaim, StoredJournal, WorkflowStore};
+pub use summary::{CanDoCard, Sentence, can_do_card, sentences};
+
+/// Everything in this module that can be refused: a workflow that cannot be read,
+/// a journal entry that does not fit the run, a wrong version handed to [`next`],
+/// and what a store reports. Written for a person to read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WorkflowError {
+    #[error("{0}")]
+    Unreadable(String),
+    /// The checker found something that blocks turning the workflow on. The
+    /// text is the first finding, as the checker worded it.
+    #[error("{0}")]
+    NotReady(String),
+    #[error(
+        "this run started with another version of the workflow, and it finishes on that version"
+    )]
+    WrongDefinition {
+        expected: DefinitionHash,
+        got: DefinitionHash,
+    },
+    #[error("another copy of Sovra has taken over this run")]
+    StaleOwner,
+    #[error("this run has not started")]
+    NotStarted,
+    #[error("this run has already started")]
+    AlreadyStarted,
+    #[error("this run has already finished")]
+    RunFinished,
+    #[error("this run has been stopped, and a stopped run starts nothing more")]
+    Stopped,
+    #[error("this is not the next try of that step")]
+    OutOfTurn,
+    #[error("that step is still running")]
+    StepStillRunning,
+    #[error("that step already has its result, and a finished step is never run again")]
+    AlreadyHasResult,
+    #[error(
+        "Sovra cannot tell whether that step happened, so a person decides before it runs again"
+    )]
+    NeedsPerson,
+    #[error("that step is waiting for a person's answer")]
+    WaitingForPerson,
+    #[error("that try must carry the key Sovra worked out for it")]
+    WrongKey,
+    #[error("that try is written as safer than its action says it is")]
+    ClassTooMild,
+    #[error("that try must name the way back its action declares, and no other")]
+    WrongUndo,
+    #[error("there is no step with that name in this run")]
+    UnknownStep,
+    #[error("there is no question with that name in this run")]
+    UnknownWait,
+    #[error("this question has already been asked")]
+    AlreadyAsked,
+    #[error("this question was already answered, and an answer is used once")]
+    AlreadyAnswered,
+    #[error("this question has run out of time")]
+    QuestionExpired,
+    #[error("what was asked is not what this answer was given to")]
+    ContentChanged,
+    #[error("that person may not answer this question")]
+    NotAllowedToAnswer,
+    #[error("that answer does not fit the question")]
+    AnswerDoesNotFit,
+    #[error("that step is already waiting")]
+    TimerAlreadySet,
+    #[error("nothing is waiting for that time")]
+    UnknownTimer,
+    #[error("it is not that time yet")]
+    TimerNotDue,
+    #[error("this run is already being stopped")]
+    AlreadyStopping,
+    #[error("that step has nothing recorded that can be put back")]
+    NothingToPutBack,
+    #[error("putting that step back has already been tried, and it is tried once")]
+    AlreadyPutBack,
+    #[error(
+        "part of this run's history is missing: entry {expected} should come next, and entry \
+         {found} was found. Sovra does nothing more with this run"
+    )]
+    JournalGap { expected: u64, found: u64 },
+    #[error(
+        "this run's history does not match its record: {recorded} entries were written and \
+         {found} were found. Sovra does nothing more with this run"
+    )]
+    JournalCutShort { recorded: u64, found: u64 },
+    #[error("the run's history has moved on: expected {expected} entries, found {found}")]
+    Conflict { expected: u64, found: u64 },
+    #[error("the workflow history is not available: {0}")]
+    Unavailable(String),
+    #[error("the workflow history could not be read or written: {0}")]
+    Backend(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+}
