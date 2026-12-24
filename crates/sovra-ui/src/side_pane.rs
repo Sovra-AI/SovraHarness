@@ -1,7 +1,8 @@
-//! The one slot beside the chat. A screen an AI made and the code being written
-//! both sit there, and so does whatever comes next. The slot decides which pane
-//! shows, whether it sits beside the chat or covers it, and where the keyboard is,
-//! so no pane carries docking rules of its own.
+//! The one slot beside the chat. A screen an AI made, a workflow and the code
+//! being written all sit there, and so does whatever comes next. The slot decides
+//! which pane shows (the one the person asked for last), whether it sits beside
+//! the chat or covers it, and where the keyboard is, so no pane carries docking
+//! rules of its own.
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
@@ -19,7 +20,7 @@ macro_rules! side_panes {
     ($($(#[$about:meta])* $pane:ident,)+) => {
         /// A pane that can sit beside the chat. Only one shows at a time: of those
         /// that are open and have something to show for the chat on screen, the
-        /// one named first.
+        /// one the person asked for last, and then the one named first.
         ///
         /// **Adding a pane takes two things and nothing else.** Name it in the
         /// list below, where its place is its turn. Then give it a function that
@@ -43,6 +44,8 @@ macro_rules! side_panes {
 side_panes! {
     /// A screen an AI made for this chat (`screen_pane.rs`).
     Screen,
+    /// A workflow the person opened (`workflow_panel/pane.rs`).
+    Workflow,
     /// The code the chat's latest reply is writing (`code_panel.rs`).
     Code,
 }
@@ -53,6 +56,7 @@ impl SidePane {
     fn view(self, shell: &Shell, cx: &mut Context<Shell>) -> Option<SidePaneView> {
         match self {
             Self::Screen => shell.render_screen(cx).map(SidePaneView::half),
+            Self::Workflow => shell.render_workflow(cx).map(SidePaneView::half),
             Self::Code => crate::code_panel::render(&shell.state, cx).map(SidePaneView::narrow),
         }
     }
@@ -103,6 +107,11 @@ pub(crate) struct SideSlot {
     /// Panes the person put away with Close or Back to chat, one bit each. A
     /// pane that is not put away shows as soon as it has something to show.
     closed: u8,
+    /// The order the slot tries the panes in: the one the person asked for
+    /// last comes first, so what they just opened is what they see. A pane
+    /// that opens by itself keeps its place and never takes the slot from one
+    /// the person opened.
+    order: Vec<SidePane>,
     /// The pane made full size: it covers the chat it would sit beside.
     full: Option<SidePane>,
     /// The pane this frame draws, and whether it covers the chat.
@@ -122,6 +131,7 @@ impl SideSlot {
         Self {
             docked: window.fits_side_pane(),
             closed: 0,
+            order: SidePane::ALL.to_vec(),
             full: None,
             showing: None,
             shown: None,
@@ -148,10 +158,19 @@ impl SideSlot {
         self.closed &= !pane.bit();
     }
 
-    /// Opens `pane` because the person asked for it, so the keyboard goes to it.
+    /// Opens `pane` because the person asked for it, so it comes in front of
+    /// any other pane and the keyboard goes to it.
     pub(crate) fn ask(&mut self, pane: SidePane) {
         self.open(pane);
+        self.order.retain(|other| *other != pane);
+        self.order.insert(0, pane);
         self.asked = true;
+    }
+
+    /// Whether the keyboard is on the slot as a whole and not on a control
+    /// inside the pane. A pane with keys of its own takes it from there.
+    pub(crate) fn holds_keyboard_itself(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
     }
 
     /// Close and Back to chat: puts `pane` away. It takes its full size with it.
@@ -233,9 +252,9 @@ impl Shell {
         if self.state.active_tab != NavTab::Chat {
             return None;
         }
-        let (pane, view) = SidePane::ALL
-            .iter()
-            .copied()
+        let order = self.side.order.clone();
+        let (pane, view) = order
+            .into_iter()
             .filter(|pane| self.side.is_open(*pane))
             .find_map(|pane| pane.view(self, cx).map(|view| (pane, view)))?;
         let beside = self.side.beside(pane);
@@ -372,9 +391,14 @@ mod tests {
 
         /// A reply in the open chat writes code, which is what fills the code panel.
         fn write_code(&self, cx: &mut TestAppContext) {
+            self.write_code_in(WorkspaceState::new(0).session_id, cx);
+        }
+
+        /// The same in the chat called `session_id`.
+        fn write_code_in(&self, session_id: String, cx: &mut TestAppContext) {
             self.events
                 .send_blocking(Event::AgUi {
-                    session_id: WorkspaceState::new(0).session_id,
+                    session_id,
                     event: AgUiEvent::ActivitySnapshot {
                         message_id: "source".into(),
                         activity: LiveActivity::CodeWriting {
@@ -474,6 +498,97 @@ mod tests {
                 window.click("screen-close", cx);
                 window.render_frame(cx);
                 assert!(window.try_find("side-pane").is_none(), "{size:?}");
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+
+    /// Opens a workflow beside the chat, as pressing its row does, and has the
+    /// desk answer with it.
+    fn open_workflow(bench: &Bench, cx: &mut TestAppContext) {
+        use sovra_core::workflow_desk::{DeskEvent, DeskRecord, ViewParts, view};
+        use sovra_core::workflows::{Definition, WorkflowId, builtin_actions};
+        let id = WorkflowId::from("morning");
+        let shell = bench.shell.clone();
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.open_workflow(id.clone(), cx)));
+        let opened = view(
+            &ViewParts {
+                definition: &Definition::draft(id, "Morning summary"),
+                record: &DeskRecord::default(),
+                versions: &[],
+                proposals: &[],
+                can_undo: false,
+                can_redo: false,
+                created_at: Timestamp(1),
+                updated_at: Timestamp(1),
+            },
+            &builtin_actions(),
+            &sovra_core::LocalZone::utc(),
+        );
+        bench
+            .events
+            .send_blocking(Event::WorkflowDesk(DeskEvent::Opened {
+                view: Box::new(opened),
+            }))
+            .unwrap();
+        Bench::settle(cx);
+    }
+
+    #[gpui_kit::test]
+    fn the_pane_the_person_opened_last_is_the_one_they_see(cx: &mut TestAppContext) {
+        for size in SIZES {
+            let bench = Bench::open(cx, size, ThemeMode::Dark);
+            bench.save_screen(cx);
+            open_workflow(&bench, cx);
+            assert_eq!(bench.on_show(cx), Some(SidePane::Workflow), "{size:?}");
+            // Code that a reply in the workflow's chat writes opens its panel
+            // by itself. That never takes the slot from a pane the person opened.
+            let shell = bench.shell.clone();
+            let chat = cx.update(|cx| shell.read(cx).state.session_id.clone());
+            assert!(
+                sovra_core::workflow_chat::is_workflow_chat(&chat),
+                "{size:?}"
+            );
+            bench.write_code_in(chat, cx);
+            assert_eq!(bench.on_show(cx), Some(SidePane::Workflow), "{size:?}");
+            cx.update_window(bench.window.into(), |_, window, cx| {
+                assert!(window.find("workflow-pane").visible(), "{size:?}");
+                assert_eq!(window.find_all("side-pane").len(), 1, "{size:?}");
+                assert!(shell.read(cx).side_pane_focused(window, cx), "{size:?}");
+
+                // A screen opened after the workflow comes in front of it, and
+                // the workflow has the slot back when the screen is closed.
+                shell.update(cx, |shell, cx| shell.open_artifact("due", cx));
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Screen));
+                assert!(window.try_find("workflow-pane").is_none(), "{size:?}");
+                window.click("screen-close", cx);
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Workflow));
+
+                // The other way round: the workflow opened after a screen.
+                shell.update(cx, |shell, cx| {
+                    shell.open_artifact("due", cx);
+                    shell.open_workflow(sovra_core::workflows::WorkflowId::from("morning"), cx);
+                });
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Workflow));
+                assert!(window.try_find("screen-pane").is_none(), "{size:?}");
+
+                // Show code is asked for too, so it comes in front in its turn.
+                shell.update(cx, |shell, cx| shell.show_code_panel(true, cx));
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Code));
+                window.click("code-panel-close", cx);
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Workflow));
+
+                // Closing the workflow leaves the screen, which was never closed.
+                window.click("workflow-close", cx);
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Screen));
+                assert!(window.try_find("workflow-pane").is_none(), "{size:?}");
                 window.remove_window();
             })
             .unwrap();

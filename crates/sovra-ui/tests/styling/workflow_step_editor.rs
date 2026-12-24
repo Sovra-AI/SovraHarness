@@ -1228,7 +1228,7 @@ fn a_new_step_is_chosen_from_one_list_and_then_filled_in(cx: &mut TestAppContext
     // The other kinds.
     for (kind, is) in [
         ("ask", "ask"),
-        ("if", "check-2"),
+        ("if", "if"),
         ("wait", "wait"),
         ("stop", "stop"),
     ] {
@@ -1265,6 +1265,17 @@ fn a_new_step_is_chosen_from_one_list_and_then_filled_in(cx: &mut TestAppContext
             Some(of(is))
         );
     }
+
+    // An If with nothing before it to look at is not added, and says why.
+    let first = Slot::new(SequenceRef::Top, 0);
+    let stage = Stage::tall(cx, &pipeline, EditorSubject::NewStep(first));
+    stage.nothing(cx, |window, cx| press(window, cx, "workflow-step-new-if"));
+    stage.with(cx, |window, _| {
+        assert!(
+            label(window, "workflow-step-action-problem")
+                .starts_with("An If looks at what an earlier step found")
+        );
+    });
 }
 
 // ---------------------------------------------------------------------------

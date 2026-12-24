@@ -329,10 +329,10 @@ impl TourStep {
             Self::Schedules => {
                 "Ask Sovra to do something on its own at a set time, like a morning news summary every weekday. You can pause a job anytime. Keep Sovra open so jobs can run."
             }
-            // Temporary (plan wave 2): the last sentence goes once a workflow
-            // can be built and run.
+            // Temporary (plan wave 2): the sentence that says a workflow cannot
+            // be run goes once one can be, from this page.
             Self::Workflows => {
-                "A workflow is a task with several steps that Sovra does the same way every time, like reading each new invoice, asking you about the large ones and filing the rest. You describe it in chat in ordinary words. Sovra cannot build or run workflows in this version yet. This page is where yours will be kept."
+                "A workflow is a task with several steps that Sovra does the same way every time, like reading each new invoice, asking you about the large ones and filing the rest. You can build one here by hand, step by step, or ask Sovra's helper in an ordinary chat to draft one for you. Workflows cannot be run in this version yet. This page is where yours are kept."
             }
             Self::SavedWork => {
                 "Letters, lists, tables, code and pictures that Sovra makes are kept here, so nothing gets lost. Press Save under any reply to add it. Open a saved piece to read it, copy it or save it to your computer."
@@ -504,6 +504,9 @@ pub struct WorkspaceState {
     /// Saved workflows and the one that is open, folded from
     /// [`Event::WorkflowDesk`].
     pub workflow_desk: crate::workflow_desk::DeskState,
+    /// Runs, open questions and whether everything is stopped, folded from
+    /// [`Event::Workflow`].
+    pub workflow_runs: crate::workflow_runs::RunsState,
     /// Shared, so the Decisions page reads it on every redraw without
     /// copying every record; a decision event copies it only while a reader
     /// still holds the old one.
@@ -611,6 +614,7 @@ impl WorkspaceState {
             team: crate::teams::TeamRoster::default(),
             artifacts: crate::artifacts::ArtifactLibrary::default(),
             workflow_desk: crate::workflow_desk::DeskState::default(),
+            workflow_runs: crate::workflow_runs::RunsState::default(),
             decisions: std::sync::Arc::default(),
             records: std::sync::Arc::default(),
             projects: crate::projects::ProjectsState::default(),
@@ -1654,6 +1658,10 @@ impl WorkspaceState {
             }
             Event::WorkflowDesk(event) => {
                 self.workflow_desk.apply(event);
+                None
+            }
+            Event::Workflow(event) => {
+                self.workflow_runs.apply(event);
                 None
             }
             Event::Decisions(event) => {
@@ -3097,8 +3105,9 @@ mod tests {
         // The stop is honest about what this version does.
         assert!(
             step.explanation()
-                .contains("cannot build or run workflows in this version yet")
+                .contains("Workflows cannot be run in this version yet.")
         );
+        assert!(!step.explanation().contains("cannot build"));
         assert!(
             step.try_this()
                 .is_some_and(|words| words.contains("Describe a task in chat"))

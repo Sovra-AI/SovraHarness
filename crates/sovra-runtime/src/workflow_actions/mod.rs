@@ -16,8 +16,9 @@
 //! deadline. Nothing here logs a title, a line, a note, a name or a location:
 //! only which action, under which key, and how it ended.
 //!
-//! Nothing starts this yet. A driver is handed one as an
-//! `Arc<dyn ActionRunner>` by whoever wires workflows into Sovra's start-up.
+//! The runtime builds one at start-up, when the composition root hands it
+//! what carries out the file actions, and gives it to the workflow driver as
+//! an `Arc<dyn ActionRunner>` (`crate::workflow_runs`).
 
 #[cfg(test)]
 mod tests;
@@ -72,13 +73,6 @@ impl std::fmt::Debug for BuiltinActionRunner {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "built once the workflow driver is wired into start-up"
-    )
-)]
 impl BuiltinActionRunner {
     /// `notifications` posts to the inbox, `chats` adds lines to saved chats,
     /// `notes` is the artifact library, and `files` carries out the file

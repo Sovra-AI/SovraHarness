@@ -1,6 +1,6 @@
 //! Workflows has a place: a page that says what a workflow is, one way into chat
 //! to describe a task, and the `/workflows` shortcut with its other names. This
-//! version cannot build or run a workflow, and the page says so.
+//! version cannot build one from a description or run one, and the page says so.
 
 #![allow(
     clippy::unwrap_used,
@@ -207,8 +207,7 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
                 assert!(
                     status
                         .label()
-                        .is_some_and(|words| words
-                            .contains("cannot build or run workflows in this version yet")),
+                        .is_some_and(|words| words.contains("workflows cannot run yet")),
                     "{where_}: {:?}",
                     status.label()
                 );

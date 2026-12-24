@@ -60,6 +60,9 @@ pub enum Command {
     /// Workflows as saved things: make one, change it by checked edits, keep
     /// and restore versions, turn it on and off.
     WorkflowDesk(crate::workflow_desk::DeskCommand),
+    /// Running workflows: start one now, stop, answer a question, look at a
+    /// run. Every one of these is a person's.
+    Workflow(crate::workflow_runs::WorkflowCommand),
     /// Groups of people and their computers.
     Group(crate::group::GroupCommand),
     RunWithFiles {
@@ -173,6 +176,8 @@ pub enum Event {
     /// What happened to a saved workflow. Each change is saved before its
     /// event is sent.
     WorkflowDesk(crate::workflow_desk::DeskEvent),
+    /// What happened to a run, a question or a stop.
+    Workflow(crate::workflow_runs::WorkflowEvent),
     /// Groups of people and their computers. Boxed: a roster is large next to the
     /// other events, and every event is queued by value.
     Group(Box<crate::group::GroupEvent>),
@@ -294,6 +299,7 @@ impl Event {
             | Self::Terminal(_)
             | Self::Schedule(_)
             | Self::WorkflowDesk(_)
+            | Self::Workflow(_)
             | Self::Training(_)
             | Self::Group(_)
             | Self::ChatHistoryLoaded { .. }

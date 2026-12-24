@@ -1,0 +1,1062 @@
+//! A workflow built, turned on, run by hand and answered, on the real database.
+//!
+//! This is where the runtime and the database crate meet: the desk and the
+//! driver are the real ones, driven through `Client`, and one opened store on
+//! disk serves memory, the desk's records and the runs' journals, the way the
+//! app wires it. In most tests the runner is a script, which keeps a record of
+//! what it was asked to do and does each thing once for each key. The last two
+//! use the runner the app uses, on real folders: a folder is made, a note is
+//! saved and a line is written, and Sovra's own folder is closed to a workflow.
+//!
+//! "Sovra stopped dead" is the store and the runner going away at an exact
+//! entry of a run's journal: from then on nothing reaches the disk and nothing
+//! is done, as when the process is killed. The runtime is then shut down and a
+//! new one started on the same folder.
+
+#![allow(clippy::unwrap_used, reason = "integration fixtures fail loudly")]
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use async_trait::async_trait;
+use sovra_core::artifacts::{Artifact, ArtifactCommand, ArtifactEvent};
+use sovra_core::workflow_chat::workflow_chat_id;
+use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowView};
+use sovra_core::workflow_files::WorkflowFiles;
+use sovra_core::workflow_runs::{
+    QuestionKind, QuestionRow, RunWatch, RunsState, StartAnswer, WorkflowCommand, WorkflowEvent,
+};
+use sovra_core::workflows::{
+    ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Choice, DoStep,
+    DueTimer, Edit, Input, JournalEntry, OnExpiry, OpenWait, RepeatKey, RunId, RunIndex,
+    SequenceRef, Slot, StartClaim, Step, StepId, StepState, StoredJournal, Template,
+    TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore, builtin_actions,
+};
+use sovra_core::{AgUiEvent, AgentConfig, Command, Event, MemoryStore, Timestamp};
+use sovra_files::LocalWorkflowFiles;
+use sovra_runtime::workflows::DriverSettings;
+use sovra_runtime::{
+    Client, RuntimeServices, WorkflowActions, WorkflowServices, workflow_store_handoff,
+};
+use sovra_store_surreal::{StoreConfig, SurrealStore};
+
+/// The database opens on a disk the rest of the suite is using too.
+const EVENT_WAIT: Duration = Duration::from_secs(90);
+
+// ---------------------------------------------------------------------------
+// Stopping dead
+// ---------------------------------------------------------------------------
+
+/// One life of Sovra. Once it has ended, its store writes and reads nothing
+/// more and its runner does nothing more.
+#[derive(Default)]
+struct Life {
+    /// Ends straight after this many entries have reached the disk.
+    ends_after: Option<u64>,
+    written: AtomicU64,
+    over: AtomicBool,
+}
+
+impl Life {
+    fn long() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn until_entry(entry: u64) -> Arc<Self> {
+        Arc::new(Self {
+            ends_after: Some(entry),
+            ..Self::default()
+        })
+    }
+
+    fn is_over(&self) -> bool {
+        self.over.load(Ordering::SeqCst)
+    }
+
+    fn check(&self) -> Result<(), WorkflowError> {
+        if self.is_over() {
+            return Err(WorkflowError::Unavailable(
+                "this Sovra has stopped".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// An entry has reached the disk.
+    fn wrote(&self) {
+        let written = self.written.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.ends_after == Some(written) {
+            self.over.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// The real store, for as long as this life lasts.
+struct WhileAlive {
+    store: SurrealStore,
+    life: Arc<Life>,
+}
+
+#[async_trait]
+impl WorkflowStore for WhileAlive {
+    async fn next_owner(&self) -> Result<u64, WorkflowError> {
+        self.life.check()?;
+        self.store.next_owner().await
+    }
+
+    async fn start_run(
+        &self,
+        workflow: &WorkflowId,
+        trigger: &TriggerEventId,
+        run: &RunId,
+        first: JournalEntry,
+        index: RunIndex,
+    ) -> Result<StartClaim, WorkflowError> {
+        self.life.check()?;
+        let claim = self
+            .store
+            .start_run(workflow, trigger, run, first, index)
+            .await?;
+        if matches!(claim, StartClaim::Started) {
+            self.life.wrote();
+        }
+        Ok(claim)
+    }
+
+    async fn append(
+        &self,
+        run: &RunId,
+        entry: JournalEntry,
+        index: RunIndex,
+    ) -> Result<(), WorkflowError> {
+        self.life.check()?;
+        self.store.append(run, entry, index).await?;
+        self.life.wrote();
+        Ok(())
+    }
+
+    async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
+        self.life.check()?;
+        self.store.load(run).await
+    }
+
+    async fn runs_in_progress(&self) -> Result<Vec<(RunId, WorkflowId)>, WorkflowError> {
+        self.life.check()?;
+        self.store.runs_in_progress().await
+    }
+
+    async fn runs_started_since(
+        &self,
+        workflow: &WorkflowId,
+        since: Timestamp,
+    ) -> Result<u32, WorkflowError> {
+        self.life.check()?;
+        self.store.runs_started_since(workflow, since).await
+    }
+
+    async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
+        self.life.check()?;
+        self.store.open_waits().await
+    }
+
+    async fn due_timers(&self, now: Timestamp) -> Result<Vec<DueTimer>, WorkflowError> {
+        self.life.check()?;
+        self.store.due_timers(now).await
+    }
+}
+
+/// Everything outside Sovra: it outlives every life.
+#[derive(Default)]
+struct World {
+    /// What was actually done, once for each key, with what it gave back.
+    done: Mutex<BTreeMap<RepeatKey, (String, Value)>>,
+    /// Every call that reached the world, in order.
+    calls: Mutex<Vec<(String, RepeatKey)>>,
+}
+
+impl World {
+    /// How many times `action` was actually done.
+    fn done(&self, action: &str) -> usize {
+        self.done
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|(done, _)| done == action)
+            .count()
+    }
+
+    /// How many calls of `action` reached the world.
+    fn calls(&self, action: &str) -> usize {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(called, _)| called == action)
+            .count()
+    }
+}
+
+/// A runner that does each thing once for each key and remembers the keys,
+/// so it can say whether a call already happened.
+struct Runner {
+    world: Arc<World>,
+    life: Arc<Life>,
+}
+
+#[async_trait]
+impl ActionRunner for Runner {
+    fn actions(&self) -> Vec<ActionName> {
+        builtin_actions().names().cloned().collect()
+    }
+
+    async fn carry_out(&self, call: &ActionCall) -> ActionOutcome {
+        // A Sovra that has stopped does nothing, and nobody hears from it.
+        if self.life.is_over() {
+            return ActionOutcome::CannotTell {
+                reason: "This Sovra has stopped.".to_owned(),
+            };
+        }
+        self.world
+            .calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((call.action.to_string(), call.key));
+        let result = match call.action.as_str() {
+            "note.save" => Value::record([("note", Value::text("note-1"))]),
+            _ => Value::record([]),
+        };
+        let result = self
+            .world
+            .done
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(call.key)
+            .or_insert((call.action.to_string(), result))
+            .1
+            .clone();
+        ActionOutcome::Happened { result }
+    }
+
+    async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
+        if self.life.is_over() {
+            return ActionOutcome::CannotTell {
+                reason: "This Sovra has stopped.".to_owned(),
+            };
+        }
+        match self
+            .world
+            .done
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&call.key)
+        {
+            Some((_, result)) => ActionOutcome::Happened {
+                result: result.clone(),
+            },
+            None => ActionOutcome::DidNotHappen {
+                reason: "This place never saw that key.".to_owned(),
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A computer and the Sovra running on it
+// ---------------------------------------------------------------------------
+
+/// A data folder and the world. Both outlive every start of Sovra.
+struct Computer {
+    root: PathBuf,
+    world: Arc<World>,
+}
+
+impl Computer {
+    fn new(name: &str) -> Self {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        // Under the scratch folder the suite is given, which is outside every
+        // repository: nothing here may find a checkout around it.
+        let root = std::env::temp_dir().join(format!(
+            "sovra-workflow-runs-{name}-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        // A folder is named to a workflow by its real location.
+        let root = std::fs::canonicalize(&root).unwrap();
+        Self {
+            root,
+            world: Arc::new(World::default()),
+        }
+    }
+
+    /// Where this computer's Sovra keeps everything of its own.
+    fn sovras_folder(&self) -> PathBuf {
+        self.root.join("sovra")
+    }
+
+    /// A folder of the person's, outside Sovra's own.
+    fn documents(&self) -> PathBuf {
+        let documents = self.root.join("documents");
+        std::fs::create_dir_all(&documents).unwrap();
+        documents
+    }
+
+    /// Starts Sovra with what the app itself hands the runtime: the database
+    /// under Sovra's folder, and the built-in actions carried out for real,
+    /// with the file actions on this computer's disk and Sovra's folder
+    /// closed to them.
+    fn start_as_the_app_does(&self) -> Sovra {
+        let data = self.sovras_folder();
+        std::fs::create_dir_all(&data).unwrap();
+        let config = StoreConfig::on_disk(data.join("memory"));
+        let (give_runs_store, take_runs_store) = workflow_store_handoff();
+        let now = Timestamp(
+            i64::try_from(
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis(),
+            )
+            .unwrap(),
+        );
+        let files: Arc<dyn WorkflowFiles> = Arc::new(LocalWorkflowFiles::new(
+            data.join("workflow-records"),
+            vec![data.clone()],
+            now,
+        ));
+        let client = sovra_runtime::start_with_services(
+            "workflow-runs-test",
+            AgentConfig::default(),
+            RuntimeServices {
+                memory: Some(Box::new(move || {
+                    Box::pin(async move {
+                        let store = SurrealStore::open(config)
+                            .await
+                            .unwrap_or_else(|error| panic!("the database opens: {error}"));
+                        give_runs_store.give(Arc::new(store.clone()));
+                        Ok(Arc::new(store) as Arc<dyn MemoryStore>)
+                    })
+                })),
+                workflows: Some(WorkflowServices::new(
+                    take_runs_store,
+                    WorkflowActions::BuiltIn { files },
+                )),
+                ..RuntimeServices::default()
+            },
+        )
+        .unwrap();
+        Sovra::watching(client)
+    }
+
+    fn start(&self) -> Sovra {
+        self.start_for(&Life::long())
+    }
+
+    /// Starts Sovra the way the app does: the database is opened once, inside
+    /// the memory factory, and that one opening is handed out both as the
+    /// memory store and as the store for runs.
+    fn start_for(&self, life: &Arc<Life>) -> Sovra {
+        let config = StoreConfig::on_disk(self.root.join("memory"));
+        let (give_runs_store, take_runs_store) = workflow_store_handoff();
+        let store_life = Arc::clone(life);
+        let client = sovra_runtime::start_with_services(
+            "workflow-runs-test",
+            AgentConfig::default(),
+            RuntimeServices {
+                memory: Some(Box::new(move || {
+                    Box::pin(async move {
+                        let store = SurrealStore::open(config)
+                            .await
+                            .unwrap_or_else(|error| panic!("the database opens: {error}"));
+                        give_runs_store.give(Arc::new(WhileAlive {
+                            store: store.clone(),
+                            life: store_life,
+                        }));
+                        Ok(Arc::new(store) as Arc<dyn MemoryStore>)
+                    })
+                })),
+                workflows: Some(WorkflowServices {
+                    store: take_runs_store,
+                    actions: WorkflowActions::Runner(Arc::new(Runner {
+                        world: Arc::clone(&self.world),
+                        life: Arc::clone(life),
+                    })),
+                    settings: DriverSettings {
+                        longest_nap: Duration::from_millis(200),
+                        retry_nap: Duration::from_millis(50),
+                        settle_wait: Duration::from_millis(500),
+                        save_pause: Duration::from_millis(5),
+                        ..DriverSettings::default()
+                    },
+                }),
+                ..RuntimeServices::default()
+            },
+        )
+        .unwrap();
+        Sovra::watching(client)
+    }
+}
+
+impl Drop for Computer {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// One running Sovra, and what its screens would show about runs.
+struct Sovra {
+    client: Client,
+    events: async_channel::Receiver<Event>,
+    runs: RunsState,
+    /// How each press of **Run** was answered, in order.
+    starts: Vec<StartAnswer>,
+    /// How many stops were carried out.
+    stops: usize,
+    /// Why each thing that was refused was refused, in order.
+    refused: Vec<String>,
+    /// Every line written into a chat while this Sovra ran: which chat, and
+    /// the words.
+    said: Vec<(String, String)>,
+    /// What is under Artifacts, as last listed.
+    artifacts: Option<Vec<Artifact>>,
+}
+
+/// A clock to wait by, shared by every test in this file.
+fn clock() -> &'static tokio::runtime::Runtime {
+    static CLOCK: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    CLOCK.get_or_init(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+    })
+}
+
+impl Sovra {
+    fn watching(client: Client) -> Self {
+        let mut sovra = Self {
+            events: client.events(),
+            client,
+            runs: RunsState::default(),
+            starts: Vec::new(),
+            stops: 0,
+            refused: Vec::new(),
+            said: Vec::new(),
+            artifacts: None,
+        };
+        sovra.until("Sovra to be ready", |event, _| {
+            matches!(event, Event::Ready { .. }).then_some(())
+        });
+        sovra
+    }
+
+    /// The next event, folded into what the screens show. `None` when none
+    /// comes within `wait`.
+    fn take(&mut self, wait: Duration) -> Option<Event> {
+        let event = clock()
+            .block_on(async { tokio::time::timeout(wait, self.events.recv()).await })
+            .ok()?
+            .expect("the runtime is running");
+        match &event {
+            Event::AgUi {
+                session_id,
+                event: AgUiEvent::TextMessageContent { delta, .. },
+            } => self.said.push((session_id.clone(), delta.clone())),
+            Event::Artifacts(ArtifactEvent::Loaded(artifacts)) => {
+                self.artifacts = Some(artifacts.clone());
+            }
+            _ => {}
+        }
+        if let Event::Workflow(event) = &event {
+            self.runs.apply(event);
+            match event {
+                WorkflowEvent::StartAnswered { answer, .. } => self.starts.push(answer.clone()),
+                WorkflowEvent::Stopped { .. } => self.stops += 1,
+                WorkflowEvent::Refused(refusal) => self.refused.push(refusal.reason.clone()),
+                _ => {}
+            }
+        }
+        Some(event)
+    }
+
+    fn until<T>(&mut self, what: &str, look: impl Fn(&Event, &Self) -> Option<T>) -> T {
+        loop {
+            let event = self
+                .take(EVENT_WAIT)
+                .unwrap_or_else(|| panic!("gave up waiting for {what}"));
+            if let Some(found) = look(&event, self) {
+                return found;
+            }
+        }
+    }
+
+    fn desk(&mut self, command: DeskCommand) -> DeskEvent {
+        self.client.send(Command::WorkflowDesk(command)).unwrap();
+        self.until("the desk to answer", |event, _| match event {
+            Event::WorkflowDesk(event) => Some(event.clone()),
+            _ => None,
+        })
+    }
+
+    fn send(&self, command: WorkflowCommand) {
+        self.client.send(Command::Workflow(command)).unwrap();
+    }
+
+    /// Makes a workflow as a person would, a draft and then its steps as
+    /// checked edits, and turns it on.
+    fn build_of(&mut self, title: &str, steps: Vec<Step>) -> Box<WorkflowView> {
+        let DeskEvent::Created { view, .. } = self.desk(DeskCommand::CreateDraft {
+            request_id: 1,
+            title: title.into(),
+            description: String::new(),
+            by: Proposer::Person,
+        }) else {
+            panic!("a workflow is made");
+        };
+        let edits = steps
+            .into_iter()
+            .enumerate()
+            .map(|(index, step)| Edit::AddStep {
+                at: Slot::new(SequenceRef::Top, index),
+                step,
+            })
+            .collect();
+        let changed = self.desk(DeskCommand::ApplyEdits {
+            id: view.id.clone(),
+            edits,
+            by: Proposer::Person,
+        });
+        let DeskEvent::Changed { view, .. } = changed else {
+            panic!("the steps are added: {changed:?}");
+        };
+        assert_eq!(view.turn_on_blockers, Vec::<String>::new());
+        let turned_on = self.desk(DeskCommand::TurnOn {
+            id: view.id.clone(),
+            seen: view.hash,
+            by: PersonAt::ThisComputer,
+        });
+        let DeskEvent::TurnedOn { view } = turned_on else {
+            panic!("the workflow is turned on: {turned_on:?}");
+        };
+        view
+    }
+
+    /// What is under Artifacts now.
+    fn library(&mut self) -> Vec<Artifact> {
+        self.artifacts = None;
+        self.client
+            .send(Command::Artifacts(ArtifactCommand::Load))
+            .unwrap();
+        self.until("Artifacts to be listed", |_, sovra| sovra.artifacts.clone())
+    }
+
+    /// Makes the workflow most tests here run. It says "Starting", asks,
+    /// saves a note, and says "Done".
+    fn build(&mut self) -> Box<WorkflowView> {
+        let steps = vec![
+            act("first", "chat.say", &[("text", "Starting")]),
+            Step::AskMeFirst(AskStep {
+                id: StepId::from("ask"),
+                question: Template::plain("Save the note?"),
+                answer: AskKind::Approval,
+                who: vec![Who::Me],
+                expires_after_ms: 10 * 60_000,
+                on_expiry: OnExpiry::Refuse,
+            }),
+            act(
+                "save",
+                "note.save",
+                &[("title", "Morning"), ("text", "Good morning")],
+            ),
+            act("last", "chat.say", &[("text", "Done")]),
+        ];
+        self.build_of("Morning note", steps)
+    }
+
+    fn press(&self, view: &WorkflowView, press: &str) {
+        self.send(WorkflowCommand::RunNow {
+            workflow: view.id.clone(),
+            seen: view.hash,
+            press: press.into(),
+            by: PersonAt::ThisComputer,
+            scheduled_too: false,
+        });
+    }
+
+    /// Presses **Run** and says how the press was answered. A Sovra that has
+    /// just started may still be reading back what the last one left: it
+    /// says so, and the same press is made again.
+    fn pressed(&mut self, view: &WorkflowView, press: &str) -> StartAnswer {
+        loop {
+            let (starts, refused) = (self.starts.len(), self.refused.len());
+            self.press(view, press);
+            let answer = self.until("the press to be answered", |_, sovra| {
+                sovra
+                    .starts
+                    .get(starts)
+                    .cloned()
+                    .map(Ok)
+                    .or_else(|| sovra.refused.get(refused).cloned().map(Err))
+            });
+            match answer {
+                Ok(answer) => return answer,
+                Err(reason) => {
+                    assert_eq!(reason, sovra_core::workflow_runs::STARTING_UP);
+                    self.take(Duration::from_millis(100));
+                }
+            }
+        }
+    }
+
+    fn question(&self, run: &RunId) -> Option<QuestionRow> {
+        self.runs
+            .questions
+            .iter()
+            .find(|question| question.run == *run)
+            .cloned()
+    }
+
+    /// Answers `question` the way that lets the run go on: yes to a
+    /// yes-or-no, "try again" to a step that went wrong.
+    fn go_on(&self, question: &QuestionRow) {
+        let answer = match &question.kind {
+            QuestionKind::Decision { .. } => Answer::Decision {
+                choice: Choice::TryAgain,
+            },
+            QuestionKind::YesOrNo | QuestionKind::Choice { .. } | QuestionKind::Form { .. } => {
+                Answer::Yes
+            }
+        };
+        self.send(WorkflowCommand::Answer {
+            run: question.run.clone(),
+            wait: question.wait.clone(),
+            answer,
+            content: question.content,
+            by: PersonAt::ThisComputer,
+        });
+    }
+
+    /// Watches `run` to its end, answering whatever it asks on the way.
+    fn see_through(&mut self, run: &RunId) -> RunWatch {
+        self.send(WorkflowCommand::OpenRun { run: run.clone() });
+        let mut answered: Vec<String> = Vec::new();
+        loop {
+            if let Some(watched) = &self.runs.watched
+                && watched.run == *run
+                && !watched.in_progress
+            {
+                return (**watched).clone();
+            }
+            if let Some(question) = self.question(run)
+                && !answered.contains(&question.key())
+            {
+                answered.push(question.key());
+                self.go_on(&question);
+            }
+            self.take(EVENT_WAIT)
+                .unwrap_or_else(|| panic!("gave up waiting for the run to end"));
+        }
+    }
+
+    /// Shuts Sovra down and waits until the runtime has let go of everything,
+    /// the database folder included.
+    fn close(self) {
+        self.client.shutdown_blocking().unwrap();
+        let Self { client, events, .. } = self;
+        drop(client);
+        clock().block_on(async {
+            tokio::time::timeout(EVENT_WAIT, async { while events.recv().await.is_ok() {} })
+                .await
+                .expect("the runtime lets go of its events once it has stopped");
+        });
+    }
+}
+
+fn act(name: &str, action: &str, inputs: &[(&str, &str)]) -> Step {
+    Step::Do(DoStep {
+        id: StepId::from(name),
+        action: ActionName::from(action),
+        connection: None,
+        inputs: inputs
+            .iter()
+            .map(|(input, text)| ((*input).to_owned(), Input::Value(Value::text(*text))))
+            .collect(),
+    })
+}
+
+fn all_done(watched: &RunWatch) {
+    let states: Vec<StepState> = watched.steps.iter().map(|step| step.state).collect();
+    assert_eq!(states, [StepState::Done; 4], "{}", watched.status);
+}
+
+// ---------------------------------------------------------------------------
+// The tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_workflow_is_built_turned_on_run_answered_and_finishes_on_the_real_database() {
+    let computer = Computer::new("whole");
+    let mut sovra = computer.start();
+    let on = sovra.build();
+
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    // The same press delivered again starts nothing new.
+    assert_eq!(
+        sovra.pressed(&on, "press-1"),
+        StartAnswer::AlreadyStarted { run: run.clone() }
+    );
+
+    let question = sovra.until("the run to ask", |_, sovra| sovra.question(&run));
+    assert_eq!(question.title, "Morning note");
+    assert_eq!(question.words, "Save the note?");
+    let covers = question.covers.expect("a yes covers the save");
+    assert!(covers.words.contains("save a note"), "{}", covers.words);
+    assert_eq!(
+        computer.world.done("note.save"),
+        0,
+        "nothing is saved before the yes"
+    );
+
+    let watched = sovra.see_through(&run);
+    all_done(&watched);
+    assert_eq!(watched.title, "Morning note");
+    assert_eq!(watched.definition, Some(on.hash));
+    assert_eq!(watched.entries, 10);
+    assert_eq!(computer.world.done("chat.say"), 2);
+    assert_eq!(computer.world.done("note.save"), 1);
+    assert_eq!(computer.world.calls("note.save"), 1);
+    sovra.close();
+
+    // Opened again on the same folder: the workflow is still on, the run is
+    // still there as it ended, and the press that started it starts nothing.
+    let mut sovra = computer.start();
+    assert_eq!(
+        sovra.pressed(&on, "press-1"),
+        StartAnswer::AlreadyStarted { run: run.clone() }
+    );
+    let watched = sovra.see_through(&run);
+    all_done(&watched);
+    assert_eq!(
+        watched.entries, 10,
+        "nothing was added to a run that had ended"
+    );
+    assert_eq!(computer.world.calls("note.save"), 1);
+    // A new press is a new run.
+    let StartAnswer::Started { run: second } = sovra.pressed(&on, "press-2") else {
+        panic!("a new press starts a new run");
+    };
+    assert_ne!(second, run);
+    all_done(&sovra.see_through(&second));
+    assert_eq!(computer.world.done("note.save"), 2);
+    sovra.close();
+}
+
+#[test]
+fn a_run_finishes_after_sovra_stops_dead_at_any_entry_and_nothing_is_saved_twice() {
+    // The run's history: started, two for the first line, asked, answered,
+    // two for the save, two for the last line, ended.
+    for entry in 1..=10 {
+        let computer = Computer::new(&format!("dead-at-{entry}"));
+        let life = Life::until_entry(entry);
+        let mut sovra = computer.start_for(&life);
+        let on = sovra.build();
+        sovra.press(&on, "press-1");
+        // This Sovra lives until the entry is on the disk. Whatever it asks
+        // before then is answered.
+        let mut answered = false;
+        let mut refusals = 0;
+        let give_up = std::time::Instant::now() + EVENT_WAIT;
+        while !life.is_over() {
+            assert!(
+                std::time::Instant::now() < give_up,
+                "entry {entry}: the run never wrote that many entries"
+            );
+            sovra.take(Duration::from_millis(50));
+            // A press that came before Sovra could run workflows was told to
+            // try again, and is made again. It is the same press.
+            if sovra.refused.len() > refusals {
+                refusals = sovra.refused.len();
+                sovra.press(&on, "press-1");
+            }
+            let run = sovra.starts.first().and_then(StartAnswer::run).cloned();
+            if let Some(question) = run.and_then(|run| sovra.question(&run))
+                && !answered
+            {
+                answered = true;
+                sovra.go_on(&question);
+            }
+        }
+        sovra.close();
+        let saved_before = computer.world.done("note.save");
+
+        // A new Sovra on the same folder. The press that started the run is
+        // delivered again, and is told which run it started.
+        let mut sovra = computer.start();
+        let run = match sovra.pressed(&on, "press-1") {
+            StartAnswer::AlreadyStarted { run } => run,
+            other => panic!("entry {entry}: the same press started something new: {other:?}"),
+        };
+        let watched = sovra.see_through(&run);
+        all_done(&watched);
+        assert!(
+            (10..=16).contains(&watched.entries),
+            "entry {entry}: the run ended with {} entries",
+            watched.entries
+        );
+        // What is not safe to repeat was done once, whenever Sovra stopped.
+        assert_eq!(
+            computer.world.done("note.save"),
+            1,
+            "entry {entry}: the note was saved {saved_before} time(s) before the stop"
+        );
+        assert_eq!(
+            computer.world.calls("note.save"),
+            1,
+            "entry {entry}: the save reached the world more than once"
+        );
+        // Both lines were said, each under its own key however often it was
+        // called.
+        assert_eq!(computer.world.done("chat.say"), 2, "entry {entry}");
+        sovra.close();
+    }
+}
+
+#[test]
+fn stopping_everything_holds_after_sovra_is_closed_and_opened_again() {
+    let computer = Computer::new("stop-everything");
+    let mut sovra = computer.start();
+    let on = sovra.build();
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    sovra.until("the run to ask", |_, sovra| sovra.question(&run));
+
+    sovra.send(WorkflowCommand::StopEverything {
+        by: PersonAt::ThisComputer,
+    });
+    sovra.until("everything to be stopped", |_, sovra| {
+        (sovra.stops == 1
+            && sovra.runs.standing.everything_stopped == Some(Who::Me)
+            && sovra.runs.standing.in_progress == 0)
+            .then_some(())
+    });
+    sovra.close();
+
+    let mut sovra = computer.start();
+    sovra.until("the stop to be there after a restart", |_, sovra| {
+        (sovra.runs.standing.everything_stopped == Some(Who::Me)).then_some(())
+    });
+    assert_eq!(
+        sovra.pressed(&on, "press-2"),
+        StartAnswer::NotRun {
+            why: "Every workflow is stopped until you let them run again.".into()
+        }
+    );
+    // The run that was stopped stays stopped, with nothing done after the
+    // question.
+    sovra.send(WorkflowCommand::OpenRun { run: run.clone() });
+    let watched = sovra.until("the stopped run to be shown", |_, sovra| {
+        sovra
+            .runs
+            .watched
+            .as_ref()
+            .filter(|watched| watched.run == run)
+            .map(|watched| (**watched).clone())
+    });
+    assert!(!watched.in_progress);
+    assert_eq!(computer.world.done("note.save"), 0);
+
+    sovra.send(WorkflowCommand::ResumeEverything);
+    sovra.until("workflows to be let run again", |_, sovra| {
+        sovra
+            .runs
+            .standing
+            .everything_stopped
+            .is_none()
+            .then_some(())
+    });
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-3") else {
+        panic!("workflows run again");
+    };
+    all_done(&sovra.see_through(&run));
+    sovra.close();
+}
+
+/// Everything in `folder`, and in the folders inside it, by its location
+/// under `folder`.
+fn everything_in(folder: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut to_look = vec![folder.to_path_buf()];
+    while let Some(looking) = to_look.pop() {
+        for entry in std::fs::read_dir(&looking).unwrap() {
+            let path = entry.unwrap().path();
+            found.push(
+                path.strip_prefix(folder)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            if path.is_dir() {
+                to_look.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn the_apps_own_runner_makes_a_folder_saves_a_note_and_writes_a_line_for_real() {
+    let computer = Computer::new("real");
+    let documents = computer.documents();
+    let mut sovra = computer.start_as_the_app_does();
+    let on = sovra.build_of(
+        "Tidy the invoices",
+        vec![
+            act(
+                "folder",
+                "files.make_folder",
+                &[("name", "Paid"), ("folder", documents.to_str().unwrap())],
+            ),
+            act(
+                "note",
+                "note.save",
+                &[("title", "Invoices"), ("text", "The Paid folder is ready.")],
+            ),
+            act("line", "chat.say", &[("text", "All tidy.")]),
+        ],
+    );
+
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    let watched = sovra.see_through(&run);
+    let states: Vec<StepState> = watched.steps.iter().map(|step| step.state).collect();
+    assert_eq!(states, [StepState::Done; 3], "{}", watched.status);
+
+    // The folder is on the disk, where the person pointed.
+    assert!(documents.join("Paid").is_dir());
+    assert_eq!(everything_in(&documents), ["Paid"]);
+    // The note is under Artifacts, once.
+    let notes: Vec<Artifact> = sovra
+        .library()
+        .into_iter()
+        .filter(|artifact| artifact.title == "Invoices")
+        .collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].content, "The Paid folder is ready.");
+    // The line is in this workflow's own chat, and nowhere else.
+    let chat = workflow_chat_id(&on.id);
+    assert_eq!(sovra.said, [(chat.clone(), "All tidy.".to_owned())]);
+    sovra.close();
+
+    // Opened again: the chat was saved with its line, under the workflow's
+    // name, and the note is still there once.
+    let mut sovra = computer.start_as_the_app_does();
+    sovra.client.send(Command::LoadChatHistory).unwrap();
+    let thread = sovra.until("the saved chats", |event, _| match event {
+        Event::ChatHistoryLoaded { threads } => {
+            threads.iter().find(|thread| thread.id == chat).cloned()
+        }
+        _ => None,
+    });
+    assert_eq!(thread.title, "Tidy the invoices");
+    let lines: Vec<&str> = thread
+        .messages
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(lines, ["All tidy."]);
+    let notes = sovra
+        .library()
+        .into_iter()
+        .filter(|artifact| artifact.title == "Invoices")
+        .count();
+    assert_eq!(notes, 1);
+    sovra.close();
+}
+
+#[test]
+fn a_workflow_pointed_at_sovras_own_folder_is_refused_and_changes_nothing() {
+    let computer = Computer::new("own-folder");
+    let documents = computer.documents();
+    let own = computer.sovras_folder();
+    let mut sovra = computer.start_as_the_app_does();
+    let on = sovra.build_of(
+        "Look inside Sovra",
+        vec![
+            act(
+                "folder",
+                "files.make_folder",
+                &[("name", "Mine now"), ("folder", own.to_str().unwrap())],
+            ),
+            act("line", "chat.say", &[("text", "Made it.")]),
+        ],
+    );
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+
+    // The step is refused, and the run asks what to do about it.
+    let question = sovra.until("the run to say the step did not work", |_, sovra| {
+        sovra.question(&run)
+    });
+    assert!(
+        question
+            .words
+            .contains("Sovra keeps its own files there, so a workflow cannot use that folder."),
+        "{}",
+        question.words
+    );
+    let QuestionKind::Decision { choices } = &question.kind else {
+        panic!(
+            "a step that did not work asks what to do: {:?}",
+            question.kind
+        );
+    };
+    assert!(
+        choices
+            .iter()
+            .any(|choice| choice.choice == Choice::LeaveIt),
+        "{choices:?}"
+    );
+    sovra.send(WorkflowCommand::Answer {
+        run: run.clone(),
+        wait: question.wait.clone(),
+        answer: Answer::Decision {
+            choice: Choice::LeaveIt,
+        },
+        content: question.content,
+        by: PersonAt::ThisComputer,
+    });
+    sovra.send(WorkflowCommand::OpenRun { run: run.clone() });
+    let watched = sovra.until("the run to end", |_, sovra| {
+        sovra
+            .runs
+            .watched
+            .as_ref()
+            .filter(|watched| watched.run == run && !watched.in_progress)
+            .map(|watched| (**watched).clone())
+    });
+    assert_eq!(watched.steps[1].state, StepState::NotReached);
+
+    // Nothing was made in Sovra's folder, nothing was said, and the person's
+    // own folder was not touched.
+    assert!(!own.join("Mine now").exists());
+    assert!(
+        !everything_in(&own)
+            .iter()
+            .any(|inside| inside.contains("Mine now")),
+        "something of that name is inside Sovra's folder"
+    );
+    assert_eq!(sovra.said, Vec::<(String, String)>::new());
+    assert_eq!(everything_in(&documents), Vec::<String>::new());
+    sovra.close();
+}

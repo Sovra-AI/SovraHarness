@@ -71,6 +71,13 @@ pub struct WorkflowTokens {
     pub grid_min_step: Rems,
     /// Widest the words about the box the keyboard is on get.
     pub reading_width: Rems,
+    /// The least height the picture keeps in the pane beside the chat. A pane
+    /// too short for that and its header scrolls as one, so the picture is
+    /// never squeezed to a strip.
+    pub pane_picture_min_height: Rems,
+    /// Tallest a list inside the pane gets before it scrolls there: the steps
+    /// of a suggestion, before and after.
+    pub pane_list_max_height: Rems,
     pub backdrop: Hsla,
     pub grid: Hsla,
     pub box_fill: Hsla,
@@ -156,6 +163,8 @@ pub(super) fn build(mode: ThemeMode) -> WorkflowTokens {
         grid_step: rem(28.),
         grid_min_step: rem(20.),
         reading_width: rem(320.),
+        pane_picture_min_height: rem(320.),
+        pane_list_max_height: rem(192.),
         backdrop: if dark {
             canvas.blend(colour(INDIGO).alpha(0.07))
         } else {

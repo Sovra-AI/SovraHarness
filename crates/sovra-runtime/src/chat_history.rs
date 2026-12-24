@@ -324,13 +324,6 @@ impl ChatHistoryRuntime {
     }
 
     /// The way to add single lines to conversations Sovra itself writes into.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used once the workflow action runner is given to the driver at start-up"
-        )
-    )]
     pub(crate) fn lines(&self) -> ChatLines {
         ChatLines {
             commands: self.commands.clone(),

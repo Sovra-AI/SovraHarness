@@ -297,7 +297,13 @@ impl FlowCanvas {
             .map_or(self.scene.bounds, |one| one.rect);
         // Never larger than life: a two-step workflow is not blown up to fill
         // a wide pane.
-        pane.fitted(self.scene.bounds, first, w.fit_margin, (smallest, 1.))
+        pane.fitted(
+            self.scene.bounds,
+            self.scene.steps_bounds,
+            first,
+            w.fit_margin,
+            (smallest, 1.),
+        )
     }
 
     /// First sight: the start of the workflow, at a size its words can be

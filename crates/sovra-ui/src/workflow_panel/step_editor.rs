@@ -667,7 +667,15 @@ impl StepEditor {
         let Some(EditorSubject::NewStep(slot)) = self.subject.clone() else {
             return;
         };
-        let step = new_step(&self.definition, &self.catalogue, &slot, picked);
+        let step = match new_step(&self.definition, &self.catalogue, &slot, picked) {
+            Ok(step) => step,
+            Err(why) => {
+                self.problems
+                    .insert(self.key(&FieldId::Action), SharedString::from(why));
+                cx.notify();
+                return;
+            }
+        };
         let id = step.id().clone();
         self.send(
             &FieldId::Action,

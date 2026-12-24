@@ -744,19 +744,14 @@ impl StepEditor {
             }
         }
         if others {
-            for (picked, title, description) in NewStep::OTHERS {
-                if matches(title, description) {
-                    let (key, icon) = match picked {
-                        NewStep::AskMeFirst => ("ask", IconName::MessageCircleQuestionMark),
-                        NewStep::If => ("if", IconName::Split),
-                        NewStep::Wait => ("wait", IconName::Hourglass),
-                        NewStep::Stop | NewStep::Do(_) => ("stop", IconName::CircleStop),
-                    };
+            for picked in NewStep::OTHERS {
+                let kind = picked.kind();
+                if matches(kind.title(), kind.about()) {
                     rows.push(row(
-                        format!("workflow-step-new-{key}"),
-                        icon,
-                        title,
-                        description,
+                        format!("workflow-step-new-{}", kind.key()),
+                        picked.icon(),
+                        kind.title(),
+                        kind.about(),
                         picked,
                         cx,
                     ));

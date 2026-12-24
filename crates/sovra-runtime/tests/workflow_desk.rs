@@ -34,14 +34,14 @@ const WAIT: Duration = Duration::from_secs(30);
 /// Artifacts and records as one file each, written before the call returns.
 /// A second runtime opened on a copy of the folder sees exactly what a new
 /// start of Sovra would see.
-struct DiskStore {
+pub(crate) struct DiskStore {
     dir: PathBuf,
     /// Writes fail, as a full or busy disk would make them.
     broken: AtomicBool,
 }
 
 impl DiskStore {
-    fn at(dir: &Path) -> Arc<Self> {
+    pub(crate) fn at(dir: &Path) -> Arc<Self> {
         std::fs::create_dir_all(dir.join("artifacts")).expect("the test's own files are in order");
         std::fs::create_dir_all(dir.join("records")).expect("the test's own files are in order");
         Arc::new(Self {
@@ -276,9 +276,9 @@ fn copy_folder(from: &Path, to: &Path) {
 // Starting, sending, waiting
 // ---------------------------------------------------------------------------
 
-type Events = async_channel::Receiver<Event>;
+pub(crate) type Events = async_channel::Receiver<Event>;
 
-fn recv(events: &Events) -> Event {
+pub(crate) fn recv(events: &Events) -> Event {
     // A clock for the wait, shared by every test in this file.
     static CLOCK: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
     let clock = CLOCK.get_or_init(|| {
@@ -293,7 +293,7 @@ fn recv(events: &Events) -> Event {
         .expect("the runtime stopped")
 }
 
-fn wait_ready(events: &Events) {
+pub(crate) fn wait_ready(events: &Events) {
     while !matches!(recv(events), Event::Ready { .. }) {}
 }
 
@@ -319,7 +319,7 @@ fn started_on(store: &Arc<DiskStore>) -> (Client, Events) {
     (client, events)
 }
 
-fn stop(client: &Client, events: &Events) {
+pub(crate) fn stop(client: &Client, events: &Events) {
     client
         .send(Command::Shutdown)
         .expect("runtime accepts shutdown");

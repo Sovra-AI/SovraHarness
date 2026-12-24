@@ -188,9 +188,15 @@ impl Pane {
     /// it, as large as `limits` allow. It starts at the top, because a
     /// workflow reads from the top down. A picture too large to fit at the
     /// smallest zoom is shown from its first box, `first`.
+    ///
+    /// Across, the middle of `steps` is put in the middle of the pane, as far
+    /// as that keeps the whole picture in sight. The steps are what a person
+    /// reads, so they sit in the middle whether or not there is anything
+    /// beside them, such as the lane of what can be put back.
     pub(super) fn fitted(
         self,
         picture: FlowRect,
+        steps: FlowRect,
         first: FlowRect,
         margin: f32,
         limits: (f32, f32),
@@ -210,7 +216,12 @@ impl Pane {
         };
         let (across, _) = self.span(zoom);
         let left = if wide <= across {
-            units(picture.x) - margin - (across - wide) / 2.
+            let middle = units(steps.x) + units(steps.width) / 2.;
+            // Never so far that an edge of the picture leaves the pane.
+            (middle - across / 2.).clamp(
+                units(picture.right()) + margin - across,
+                units(picture.x) - margin,
+            )
         } else {
             // The first box in the middle, without running past either side.
             let middle = units(first.x) + units(first.width) / 2.;
@@ -360,7 +371,7 @@ mod tests {
         let pane = pane();
         // 100 by 50 units of pane at zoom 1.
         let small = rect(0, 0, 24, 20);
-        let view = pane.fitted(small, rect(0, 0, 24, 8), 2., (0.2, 1.));
+        let view = pane.fitted(small, small, rect(0, 0, 24, 8), 2., (0.2, 1.));
         assert!(close(view.zoom, 1.), "a small picture is not blown up");
         assert!(pane.holds(view, small));
         // In the middle across, at the top down.
@@ -368,16 +379,35 @@ mod tests {
         assert!(close(view.top, -2.));
 
         let large = rect(-40, 0, 400, 200);
-        let view = pane.fitted(large, rect(148, 0, 24, 8), 2., (0.2, 1.));
+        let view = pane.fitted(large, large, rect(148, 0, 24, 8), 2., (0.2, 1.));
         assert!(view.zoom < 1.);
         assert!(pane.holds(view, large), "{view:?}");
 
         // Too large for the smallest zoom: the first box is still in sight.
         let huge = rect(0, 0, 2000, 9000);
         let first = rect(988, 0, 24, 8);
-        let view = pane.fitted(huge, first, 2., (0.2, 1.));
+        let view = pane.fitted(huge, huge, first, 2., (0.2, 1.));
         assert!(close(view.zoom, 0.2));
         assert!(pane.holds(view, first), "{view:?}");
+    }
+
+    #[test]
+    fn fitting_puts_the_steps_in_the_middle_and_keeps_everything_in_sight() {
+        let pane = pane();
+        // 100 units of pane across. The steps take 24 of them and a lane to
+        // their right takes the picture out to 56.
+        let (picture, steps) = (rect(0, 0, 56, 20), rect(0, 0, 24, 20));
+        let view = pane.fitted(picture, steps, rect(0, 0, 24, 8), 2., (0.2, 1.));
+        assert!(pane.holds(view, picture), "{view:?}");
+        // The middle of the steps (12) is the middle of the pane (left + 50).
+        assert!(close(view.left, -38.), "{view:?}");
+
+        // A picture nearly as wide as the pane: the steps go as near the
+        // middle as the lane allows, and the lane stays in sight.
+        let picture = rect(0, 0, 94, 20);
+        let view = pane.fitted(picture, steps, rect(0, 0, 24, 8), 2., (0.2, 1.));
+        assert!(pane.holds(view, picture), "{view:?}");
+        assert!(close(view.left, -4.), "{view:?}");
     }
 
     #[test]

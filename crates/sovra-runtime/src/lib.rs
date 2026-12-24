@@ -84,6 +84,11 @@ mod training;
 pub mod workflow_actions;
 mod workflow_builder;
 mod workflow_desk;
+mod workflow_runs;
+pub use workflow_runs::{
+    WorkflowActions, WorkflowServices, WorkflowStoreGiver, WorkflowStoreTaker,
+    workflow_store_handoff,
+};
 pub mod workflows;
 pub use ai_tiers::LayaSetup;
 pub use groups::{GroupServices, QrEncoder, TransportFactory, TransportFuture};
@@ -494,6 +499,7 @@ pub fn start_with_auth(
             projects: None,
             updates: None,
             presence: None,
+            workflows: None,
         },
     )
 }
@@ -567,6 +573,9 @@ pub struct RuntimeServices {
     /// Answers other copies of Sovra, counts what keeps this one running, and stops
     /// in order on a signal. `None` for runs without a window.
     pub presence: Option<PresenceConfig>,
+    /// Where workflow runs are kept and what carries their actions out. `None`
+    /// leaves workflows to be built and kept, and never run.
+    pub workflows: Option<WorkflowServices>,
 }
 
 impl std::fmt::Debug for RuntimeServices {
@@ -688,6 +697,7 @@ async fn serve(
         projects: projects_directory,
         updates: updates_config,
         presence,
+        workflows: workflow_services,
     } = services;
     // First, so another copy is answered while the saved work is still opening, and
     // last in front of the window, so it counts what every service reports.
@@ -846,10 +856,14 @@ async fn serve(
         terminal.project_access(),
     );
     artifact_library.attach_mining(Arc::clone(&code_tools));
+    // The desk names each workflow it turns off; whatever runs workflows
+    // listens, and the desk knows nothing more of it.
+    let (workflow_turned_off, workflows_turned_off) = async_channel::unbounded();
     let workflow_desk = workflow_desk::WorkflowDesk::start(
         memory.clone(),
         artifact_library.clone(),
         events.clone(),
+        workflow_turned_off,
         &handle,
     );
     let workflow_builders = workflow_builder::ChatBuilders::new(workflow_desk.reader());
@@ -1011,6 +1025,38 @@ async fn serve(
     }
     let mut chat_history =
         chat_history::ChatHistoryRuntime::start(memory.clone(), events.clone(), &handle);
+    // After the inbox and the counting: a question that waits becomes an item
+    // behind the bell, and a run in progress keeps Sovra when its window closes.
+    // After the saved chats too: the built-in actions write into them. The driver
+    // itself comes up in the background, once its store is open.
+    let workflow_runs = workflow_runs::WorkflowRuns::start(
+        workflow_services.map(|services| {
+            let runner: Arc<dyn sovra_core::workflows::ActionRunner> = match services.actions {
+                WorkflowActions::Runner(runner) => runner,
+                WorkflowActions::BuiltIn { files } => {
+                    let titles = workflow_desk.titles();
+                    Arc::new(
+                        workflow_actions::BuiltinActionRunner::new(
+                            notifications.poster(),
+                            chat_history.lines(),
+                            artifact_library.clone(),
+                            files,
+                        )
+                        .with_titles(move |workflow| titles.of(workflow)),
+                    )
+                }
+            };
+            workflow_runs::BringUp {
+                store: services.store,
+                runner,
+                settings: services.settings,
+            }
+        }),
+        workflow_desk.reader(),
+        workflows_turned_off,
+        events.clone(),
+        &handle,
+    );
     if memory.is_some() {
         chat_history.load();
     }
@@ -1245,6 +1291,7 @@ async fn serve(
             Command::Microsoft(command) => microsoft.send(command),
             Command::Schedule(command) => schedules.send(command),
             Command::WorkflowDesk(command) => workflow_desk.send(command),
+            Command::Workflow(command) => workflow_runs.send(command),
             Command::Group(command) => {
                 if let Err(reply) = groups.send(command) {
                     let _ = events.send(Event::Group(reply)).await;
@@ -1964,6 +2011,8 @@ async fn serve(
     code.stop().await;
     training.stop().await;
     screens.stop();
+    // The runs first: a run asks the desk for its version of the workflow.
+    workflow_runs.stop().await;
     // Before the library: a change being saved goes through it.
     workflow_desk.stop().await;
     artifact_library.stop().await;

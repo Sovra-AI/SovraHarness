@@ -17,8 +17,8 @@ use sovra_core::workflows::{
 };
 
 use super::super::step_words::{
-    NOTHING_YET, SpanUnit, Wanted, action_words, blank_question, guards_final, input_order,
-    label_of, reference_words,
+    SpanUnit, Wanted, action_words, blank_question, guards_final, input_order, label_of,
+    reference_words,
 };
 use super::edits::{compared_shape, instant_text, new_detail, value_text};
 use super::parts::{Option2, Owner, pick};
@@ -1011,7 +1011,6 @@ impl StepEditor {
         let t = design::tokens(cx);
         let mut parts = self.top_notes(&BTreeSet::new(), cx);
         let left = self.looked_at_shape(step);
-        let unset = step.left.step.as_str() == NOTHING_YET;
 
         let open = self.picker == Some(Picker::LookAt);
         let list = open.then(|| self.source_list(Wanted::LookAt, None, window, cx));
@@ -1021,14 +1020,10 @@ impl StepEditor {
                     "workflow-step-look-at".to_owned(),
                     IconName::Link,
                     None,
-                    if unset {
-                        "Nothing chosen yet.".to_owned()
-                    } else {
-                        format!(
-                            "It looks at {}.",
-                            reference_words(&self.definition, &step.left)
-                        )
-                    },
+                    format!(
+                        "It looks at {}.",
+                        reference_words(&self.definition, &step.left)
+                    ),
                     Role::Note,
                     cx,
                 ))

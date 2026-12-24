@@ -267,9 +267,9 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
                     .as_array()
                     .is_some_and(|els| els.iter().any(|el| {
                         el["role"] == "Note"
-                            && el["label"].as_str().is_some_and(|label| {
-                                label.contains("cannot build or run workflows in this version yet")
-                            })
+                            && el["label"]
+                                .as_str()
+                                .is_some_and(|label| label.contains("workflows cannot run yet"))
                     })),
                 "Workflows does not say what this version cannot do: {}",
                 names(&view)

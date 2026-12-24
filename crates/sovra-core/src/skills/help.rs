@@ -329,11 +329,11 @@ impl Skill {
                 "Lets you pause, resume, run now or delete any task from Schedules.",
             ],
             // Temporary (plan wave 2): the last line goes once a workflow can be
-            // built and run.
+            // run from the Workflows page.
             "workflows" => &[
                 "Opens the Workflows page, the place for tasks done the same way every time.",
                 "Shows back what you asked for, in your own words, so nothing you typed is lost.",
-                "Cannot build or run a workflow in this version yet.",
+                "A workflow can be built there by hand, or drafted by Sovra's helper in chat. It cannot be run in this version yet.",
             ],
             "note" => &[
                 "Save a note in the current project or choose one with @.",

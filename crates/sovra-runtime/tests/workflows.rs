@@ -6,7 +6,7 @@
 //! one dead at an exact point (see `workflows/support.rs`).
 
 #[path = "workflows/support.rs"]
-mod support;
+pub(crate) mod support;
 
 #[path = "workflows/answers.rs"]
 mod answers;

@@ -13,15 +13,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{App, ElementId, ParentElement as _, SharedString, Styled as _, div};
 use sovra_core::workflows::{
-    ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, BoxKind, BuiltinAction, Comparison,
-    Definition, DoStep, Edit, IfStep, Input, MAX_READ_DEPTH, Mark, OnExpiry, PickableAction,
-    Reference, Severity, Shape, Slot, Step, StepId, StopStep, Template, WaitFor, WaitStep, Who,
-    apply_edit,
+    ActionCatalogue, ActionName, ActionSpec, AskKind, BoxKind, BuiltinAction, Comparison,
+    Definition, DoStep, Input, MAX_READ_DEPTH, Mark, OnExpiry, PickableAction, Reference, Severity,
+    Shape, Slot, Step, StepId,
 };
 
-/// The name an **If** looks at before a person has chosen what it looks at.
-/// No step can have it: a step's name never holds a capital letter.
-pub(super) const NOTHING_YET: &str = "Nothing-chosen-yet";
+use super::new_step::{StepKind, cannot_add, new_step as started};
 
 /// The fields every answered question gives back, as `sovra_core` saves them.
 const ANSWERED: &str = "answered";
@@ -444,25 +441,32 @@ pub(super) enum NewStep {
 }
 
 impl NewStep {
-    /// The kinds that are not an action, with the words a chooser shows.
-    pub(super) const OTHERS: [(Self, &'static str, &'static str); 4] = [
-        (
-            Self::AskMeFirst,
-            "Ask me first",
-            "Stops and asks you a question before the workflow carries on.",
-        ),
-        (
-            Self::If,
-            "If",
-            "Looks at what an earlier step found and does one thing or another.",
-        ),
-        (
-            Self::Wait,
-            "Wait",
-            "Waits for a length of time, or until a date and time.",
-        ),
-        (Self::Stop, "Stop", "Ends the workflow here and says why."),
-    ];
+    /// The kinds that are not an action, in the order a chooser shows them.
+    pub(super) const OTHERS: [Self; 4] = [Self::AskMeFirst, Self::If, Self::Wait, Self::Stop];
+
+    /// The kind of step this is, as the pane's own chooser names it. Its
+    /// title, the line about it and the step it starts as are that chooser's
+    /// (`new_step`), so a step added from here and one added from the
+    /// picture are the same step.
+    pub(super) const fn kind(&self) -> StepKind {
+        match self {
+            Self::Do(_) => StepKind::Do,
+            Self::AskMeFirst => StepKind::AskMeFirst,
+            Self::If => StepKind::If,
+            Self::Wait => StepKind::Wait,
+            Self::Stop => StepKind::Stop,
+        }
+    }
+
+    pub(super) const fn icon(&self) -> IconName {
+        kind_icon(match self {
+            Self::Do(_) => BoxKind::Do,
+            Self::AskMeFirst => BoxKind::AskMeFirst,
+            Self::If => BoxKind::If,
+            Self::Wait => BoxKind::Wait,
+            Self::Stop => BoxKind::Stop,
+        })
+    }
 }
 
 /// The inputs a **Do** step starts with for `spec`: what `old` already gives
@@ -516,85 +520,25 @@ pub(super) fn label_of(name: &str, label: &str) -> String {
     }
 }
 
-/// A new step of the kind a person picked, unfinished where only they can
-/// finish it: an action's inputs are blanks, and a question has no words yet.
+/// A new step of the kind a person picked, for the gap `at`: the step the
+/// pane's own chooser would add there. When that kind cannot go there, the
+/// reason in plain words.
 pub(super) fn new_step(
     definition: &Definition,
     catalogue: &ActionCatalogue,
     at: &Slot,
     picked: &NewStep,
-) -> Step {
-    match picked {
-        NewStep::Do(action) => {
-            let hint = action_words(action)
-                .map_or_else(|| action.to_string(), |pick| pick.title.to_owned());
-            let inputs = catalogue
-                .get(action)
-                .map(|spec| starting_inputs(spec, None).0)
-                .unwrap_or_default();
-            Step::Do(DoStep {
-                id: definition.new_step_id(&hint),
-                action: action.clone(),
-                connection: catalogue.get(action).and_then(|spec| spec.connection),
-                inputs,
-            })
-        }
-        NewStep::AskMeFirst => Step::AskMeFirst(AskStep {
-            id: definition.new_step_id("ask"),
-            question: Template::plain(""),
-            answer: AskKind::Approval,
-            who: vec![Who::Me],
-            // Half an hour, and never longer than one run may take.
-            expires_after_ms: definition.limits.run_time_ms.clamp(60_000, 1_800_000),
-            on_expiry: OnExpiry::Refuse,
-        }),
-        NewStep::If => {
-            // The first thing an earlier step gives back, when there is one.
-            // With nothing to look at yet, the checker says so and the editor
-            // asks for it.
-            let id = definition.new_step_id("check");
-            let unset = Step::If(IfStep {
-                id: id.clone(),
-                left: Reference {
-                    step: StepId::from(NOTHING_YET),
-                    field: Vec::new(),
-                },
-                test: Comparison::IsEmpty,
-                then: Vec::new(),
-                otherwise: Vec::new(),
-            });
-            // What it may look at depends on where it goes, so it is put
-            // there on a copy first.
-            let placed = apply_edit(
-                definition,
-                &Edit::AddStep {
-                    at: at.clone(),
-                    step: unset.clone(),
-                },
-                catalogue,
-            );
-            let nearest = placed.ok().and_then(|placed| {
-                let mut steps =
-                    sources_for(&placed.definition, catalogue, &id, None, Wanted::LookAt);
-                steps.pop().and_then(|mut step| step.fields.pop())
-            });
-            match (unset, nearest) {
-                (Step::If(inner), Some(source)) => Step::If(IfStep {
-                    left: source.reference,
-                    ..inner
-                }),
-                (unset, _) => unset,
-            }
-        }
-        NewStep::Wait => Step::Wait(WaitStep {
-            id: definition.new_step_id("wait"),
-            wait: WaitFor::Duration { ms: 60_000 },
-        }),
-        NewStep::Stop => Step::Stop(StopStep {
-            id: definition.new_step_id("stop"),
-            message: Template::plain("This workflow stopped here."),
-        }),
+) -> Result<Step, String> {
+    let kind = picked.kind();
+    if let Some(why) = cannot_add(definition, kind, at) {
+        return Err(why.to_owned());
     }
+    let action = match picked {
+        NewStep::Do(action) => action_words(action),
+        NewStep::AskMeFirst | NewStep::If | NewStep::Wait | NewStep::Stop => None,
+    };
+    started(definition, catalogue, kind, action, at)
+        .ok_or_else(|| "This Sovra does not have that action.".to_owned())
 }
 
 /// How many steps sit under `step`, however deep.

@@ -793,3 +793,128 @@ mod terminal_news {
         assert_eq!(scan(&mut d, vec![finished], 8), []);
     }
 }
+
+// ---------------------------------------------------------------------------
+// A workflow that needs the person
+// ---------------------------------------------------------------------------
+
+fn workflow_question(run: &str, title: &str, words: &str) -> QuestionRow {
+    use crate::workflows::{RunId, StepId, WaitId, WorkflowId};
+    QuestionRow {
+        run: RunId::from(run),
+        workflow: WorkflowId::from("art-1-0"),
+        title: title.to_owned(),
+        wait: WaitId::question(&StepId::from("ask"), 1),
+        words: words.to_owned(),
+        kind: crate::workflow_runs::QuestionKind::YesOrNo,
+        covers: None,
+        expires_at: None,
+        when_expired: None,
+        content: crate::group::ContentHash([7; 32]),
+    }
+}
+
+fn questions(rows: &[QuestionRow]) -> Event {
+    Event::Workflow(WorkflowEvent::Questions {
+        questions: rows.to_vec(),
+        more: 0,
+    })
+}
+
+#[test]
+fn an_open_workflow_question_is_one_item_until_it_is_answered() {
+    let mut deriver = Deriver::default();
+    let mut inbox = Inbox::default();
+    let feed = |deriver: &mut Deriver, inbox: &mut Inbox, event: &Event, at: i64| {
+        let mut posted = Vec::new();
+        for derived in deriver.observe(event, Timestamp(at)) {
+            match derived {
+                Derived::Post(item) => posted.push(inbox.post(item, Timestamp(at))),
+                Derived::Retract(key) => {
+                    inbox.retract(&key);
+                }
+                Derived::Read(_) => {}
+            }
+        }
+        posted
+    };
+    let long = "Send the summary of this morning's new emails to the whole family group now? \
+                There are twelve of them and three have files attached.";
+    let ask = workflow_question("r1", "Morning summary", long);
+
+    assert_eq!(
+        feed(
+            &mut deriver,
+            &mut inbox,
+            &questions(std::slice::from_ref(&ask)),
+            10
+        ),
+        [Posted::Fresh]
+    );
+    let item = &inbox.items()[0];
+    assert_eq!(item.title, "Morning summary needs you");
+    assert_eq!(
+        item.body, "Send the summary of this morning's new emails to the whole family group now?",
+        "the question, cut short"
+    );
+    assert_eq!(item.kind, NotificationKind::Workflow);
+    assert_eq!(item.priority, Priority::High);
+    assert!(alerts(item), "the person is told outside Sovra too");
+    assert_eq!(inbox.unread(), 1);
+
+    // Read again, it is the same item and no new alert.
+    assert_eq!(
+        feed(
+            &mut deriver,
+            &mut inbox,
+            &questions(std::slice::from_ref(&ask)),
+            20
+        ),
+        [Posted::Unchanged]
+    );
+    assert_eq!(inbox.items().len(), 1);
+
+    // A second run asks: a second item. The first is untouched.
+    let other = workflow_question("r2", "Morning summary", "Go ahead?");
+    assert_eq!(
+        feed(
+            &mut deriver,
+            &mut inbox,
+            &questions(&[ask, other.clone()]),
+            30
+        ),
+        [Posted::Unchanged, Posted::Fresh]
+    );
+    assert_eq!(inbox.items().len(), 2);
+
+    // The first is answered, or ran out of time: its item goes.
+    feed(&mut deriver, &mut inbox, &questions(&[other]), 40);
+    assert_eq!(inbox.items().len(), 1);
+    assert_eq!(inbox.items()[0].body, "Go ahead?");
+    feed(&mut deriver, &mut inbox, &questions(&[]), 50);
+    assert_eq!(inbox.items().len(), 0);
+}
+
+#[test]
+fn a_dismissed_workflow_question_does_not_come_back_when_the_list_is_read_again() {
+    let mut deriver = Deriver::default();
+    let mut inbox = Inbox::default();
+    let ask = workflow_question("r1", "", "Go ahead?");
+    for derived in deriver.observe(&questions(std::slice::from_ref(&ask)), Timestamp(1)) {
+        if let Derived::Post(item) = derived {
+            assert_eq!(
+                item.title, "A workflow needs you",
+                "a workflow with no title"
+            );
+            inbox.post(item, Timestamp(1));
+        }
+    }
+    let key = workflow_question_key(&ask.key());
+    assert!(inbox.apply(&NotificationCommand::Dismiss { key }, Timestamp(2)));
+    for derived in deriver.observe(&questions(&[ask]), Timestamp(3)) {
+        if let Derived::Post(item) = derived {
+            assert_eq!(inbox.post(item, Timestamp(3)), Posted::Unchanged);
+        }
+    }
+    assert_eq!(inbox.items().len(), 0);
+}

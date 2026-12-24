@@ -6011,7 +6011,7 @@
     },
     {
       "target": "f5e05df048f19b16",
-      "label": "Automate a task\nDescribe a task you want done the same way every time, like filing each new invoice, and find it on the Workflows page. Sovra cannot build or run workflows in this version yet, so for now the page shows what you asked for.\nWhen an invoice arrives, read it, ask me if it is over 500, then file it.",
+      "label": "Automate a task\nDescribe a task you want done the same way every time, like filing each new invoice, and find it on the Workflows page. You can build a workflow there by hand, step by step, or ask Sovra's helper in an ordinary chat to draft one for you. Workflows cannot be run in this version yet.\nWhen an invoice arrives, read it, ask me if it is over 500, then file it.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -6032,16 +6032,6 @@
       }
     },
     {
-      "target": "e751a58180ad5f95",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 14541.0,
-        "width": 286.0,
-        "height": 62.0
-      }
-    },
-    {
       "target": "2133d7ff666ebdd8",
       "visible": false,
       "bounds": {
@@ -6049,6 +6039,16 @@
         "y": 14568.5,
         "width": 286.0,
         "height": 224.0
+      }
+    },
+    {
+      "target": "e751a58180ad5f95",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 14583.0,
+        "width": 286.0,
+        "height": 62.0
       }
     },
     {
@@ -8866,5 +8866,5 @@
   ],
   "code_session": null,
   "revision": "f931a62d117081c1",
-  "view": "3e865b7deaa31931"
+  "view": "1292610c60504919"
 }
