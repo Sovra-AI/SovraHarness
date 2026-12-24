@@ -245,10 +245,11 @@ headless layout, focus and protocol tests.
 
 ## Workflow picture
 
-`workflow_panel::FlowCanvas` draws a workflow as boxes joined by lines. It is on
-no page yet. It is given a `FlowScene` from `sovra_core::workflows::layout`,
+`workflow_panel::FlowCanvas` draws a workflow as boxes joined by lines. The
+Workflow pane beside the chat owns it (see [The Workflow pane](#the-workflow-pane)).
+It is given a `FlowScene` from `sovra_core::workflows::layout`,
 shows it, and reports what a person did as `FlowCanvasEvent`s. It never changes
-a workflow, and a drag moves nothing until the page hands it a new scene.
+a workflow, and a drag moves nothing until the pane hands it a new scene.
 
 Its sizes and its few colours of its own are `tokens.workflow`
 (`design/workflow.rs`). Text, borders, the focus ring and the state colours come
@@ -270,6 +271,14 @@ from `cx.theme()`.
   smaller (the minimum window at 200% text), so the first step, or the way to
   add it, is never out of sight. **Fit** shows the whole picture; a picture
   too large for the smallest zoom is shown from its first box.
+- **The steps sit in the middle.** Across, the picture is placed so that the
+  middle of the steps (`FlowScene::steps_bounds`) is the middle of the pane,
+  as far as that keeps the whole picture in sight. The lane of what can be
+  put back is beside the steps, so a workflow with one does not sit off to
+  the left.
+- **The last gap is joined on.** The scene's `tail` is painted as a plain
+  line from the last step into the gap after it, with no arrowhead, so the
+  last place to add a step does not hang under the picture.
 - **Never colour alone.** A state is an icon and a word. A mark is an icon and
   its words. The box the keyboard is on and the selected box have a thicker
   edge as well as the ring colour. The edge that slides along a running step
@@ -304,6 +313,57 @@ from `cx.theme()`.
 window and 200% text in both themes, the contrast of every ink it uses, the
 keyboard alone, every kind of drag, and the time one frame of the largest
 workflow takes.
+
+### The Workflow pane
+
+`workflow_panel/pane.rs` is the pane a workflow opens in, beside the chat. It
+reads the open workflow from the desk's state (`WorkspaceState.workflow_desk`)
+and keeps no copy of it: what a person does is sent as a desk command, and
+the pane draws again from the event that answers.
+
+Opening a workflow opens the workflow's own chat first
+(`sovra_core::workflow_chat::workflow_chat_id`, the thread its **Say something
+in the chat** action writes into), and the pane sits beside that chat. Like a
+screen, it shows only for the chat it was opened beside.
+
+- **One column that scrolls as one.** Header, bands, picture, then the
+  workflow read as steps. The picture takes the height that is left and never
+  less than `workflow.pane_picture_min_height` (20rem). A pane too short for
+  that scrolls as a whole, so the picture is never a strip. The wheel over
+  the picture moves the picture; over anything else it scrolls the pane.
+- **What just appeared is scrolled into view.** A sheet that opens, the
+  reason a change in the picture was refused, and what a newly added step
+  still needs are each brought into view once, by the least scrolling
+  (`ScrollHandle::scroll_to_item`). The parts are the pane's own children so
+  that it can.
+- **The header wraps.** The name and the slot's own buttons are one row, the
+  state is a line under it, and the controls are a wrapping row. In a
+  Compact pane **Undo** and **Redo** show their icons only; the others keep
+  their words, because an icon would not say what they are.
+- **Reasons are sentences, in view.** Why a workflow cannot be turned on is
+  listed under the switch, each reason with an icon and the words "To fix".
+  A refusal about a step is a line under the picture; any other refusal is a
+  line in the header. Both are announced and stay until the next change.
+- **Never colour alone.** **On** and **Off** are words. A line that is new or
+  changed in a suggestion has the word in front of it. A finding has an icon
+  and "To fix", "To fill in" or "Worth knowing"; what a change lets the
+  workflow do has one and "Lets it do more" (`parts::Sign`).
+- **Sheets open inside the pane.** A sheet about a place in the picture (a
+  step, the **When**, a new step) sits above the picture and leaves it in
+  view. The card, the versions and the questions take the picture's place.
+  Each has a heading and **Close**, takes the keyboard when it opens, and
+  closes with Escape, which hands the keyboard back to where it came from.
+- **Saying no is as easy as yes.** **Accept** and **Decline** are the same
+  size and the same look, side by side.
+- **Lists inside a band scroll in place.** The steps of a suggestion, before
+  and after, each scroll inside `workflow.pane_list_max_height` (12rem), so a
+  long workflow never pushes the answers out of reach.
+- **Reading widths are capped.** Sheets and the list of steps keep to
+  `layout.reading_width` in a pane made full size on a large monitor.
+
+`tests/styling/workflow_building.rs` checks the pane at the minimum window, a
+2560px window and 200% text in both themes: nothing runs past its sides, no
+two header controls overlap, and Tab reaches every control.
 
 
 ## Responsive layout
@@ -365,18 +425,23 @@ test cases for the native app, not a claim of browser conformance.
 
 ### The pane beside the chat
 
-One pane at most sits beside the chat: a screen an AI made, or the code a reply
-is writing. `crates/sovra-ui/src/side_pane.rs` owns that slot, so no pane has
-docking rules of its own.
+One pane at most sits beside the chat: a screen an AI made, a workflow, or the
+code a reply is writing. `crates/sovra-ui/src/side_pane.rs` owns that slot, so
+no pane has docking rules of its own.
 
 - **Which pane.** Of the panes that are open and have something to show for the
-  chat on screen, the one named first in `SidePane` shows. A screen comes before
-  the code panel, which has the slot back when the screen is closed.
+  chat on screen, the one the person asked for last shows: opening a workflow
+  puts it in front of a screen, and opening a screen puts it in front of the
+  workflow. The other has the slot back when the one in front is closed. A
+  pane that opens by itself (the code panel, when a reply writes code) never
+  takes the slot from one the person opened. Among panes nobody asked for,
+  the order is the one in `SidePane`: a screen, a workflow, the code panel.
 - **Where it sits.** The shell tells the slot the window's width class each
-  frame. Large or wider, the pane sits beside the chat: a screen shares the
-  room evenly with it, and the code panel takes `layout.inspector_width`. Below
-  Large the pane covers the chat. **Full size** makes a docked pane cover the
-  chat and **Show the chat** puts it back.
+  frame. Large or wider, the pane sits beside the chat: a screen and a
+  workflow share the room evenly with it, and the code panel takes
+  `layout.inspector_width`. Below Large the pane covers the chat. **Full
+  size** makes a docked pane cover the chat and **Show the chat** puts it
+  back.
 - **The keyboard.** A pane the person opened, or one that covers the chat,
   takes the keyboard, and Tab goes on to its controls. A pane that opens by
   itself beside the chat leaves the keyboard in the message box, so a sentence
@@ -384,7 +449,9 @@ docking rules of its own.
   back to the message box.
 - **A new pane** is one name in the `side_panes!` list and one render function
   that returns a `SidePaneView`. It measures its own width with
-  `design::width_probe`, as the screen pane does.
+  `design::width_probe`, as the screen pane does. A pane with keys of its own
+  (the workflow's Undo and Escape) takes the keyboard from the slot when the
+  slot holds it (`SideSlot::holds_keyboard_itself`).
 
 ### Patterns
 

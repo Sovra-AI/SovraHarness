@@ -1,0 +1,372 @@
+//! The pane's header: the workflow's name, its state in a line, the switch
+//! that turns it on, Undo and Redo, and the ways into its card and versions.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{
+    Disableable as _, Selectable as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+};
+use sovra_core::workflow_desk::{Asked, DeskCommand, DeskRefusal, WorkflowView};
+
+use super::{Sheet, WorkflowPane};
+use crate::design::{self, SovraStyled as _, TextRole, WidthClass};
+use crate::side_pane::SidePane;
+use crate::workflow_panel::parts::{self, Sign, Tone};
+use crate::workflow_panel::words;
+
+impl WorkflowPane {
+    /// `view` is `None` while the workflow is being opened, or could not be.
+    pub(super) fn header(
+        &self,
+        view: Option<&WorkflowView>,
+        refusal: Option<&DeskRefusal>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        v_flex()
+            .id("workflow-header")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .gap(t.space.compact)
+            .child(self.title_row(view, cx))
+            .children(view.map(|view| self.state_row(view, cx)))
+            .children(view.map(|view| self.actions(view, cx)))
+            .children(view.and_then(|view| Self::blockers(view, cx)))
+            // Sovra's helper built parts of it, and nobody was asked about
+            // those one by one. It is said here, beside the switch, until the
+            // person has turned the workflow on for the first time.
+            .children(view.filter(|view| view.helper_built).map(|_| {
+                parts::signed(
+                    "workflow-helper-built",
+                    Sign::WorthKnowing,
+                    super::sheets::HELPER_BUILT,
+                    cx,
+                )
+            }))
+            // What was refused that is not about a step in the picture: turning
+            // on, a version, deleting. It stays until the next thing that is done.
+            .children(
+                refusal
+                    .filter(|refusal| refusal.asked != Asked::Edit)
+                    .map(|refusal| {
+                        parts::said(
+                            "workflow-refused",
+                            refusal.words(),
+                            Role::Alert,
+                            Tone::Plain,
+                            cx,
+                        )
+                    }),
+            )
+            .children(self.problem.as_ref().map(|problem| {
+                parts::said(
+                    "workflow-problem",
+                    problem.clone(),
+                    Role::Alert,
+                    Tone::Plain,
+                    cx,
+                )
+            }))
+            .into_any_element()
+    }
+
+    /// The name, and the slot's own buttons: Full size, Close, Back to chat.
+    fn title_row(&self, view: Option<&WorkflowView>, cx: &Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let (docked, full) = self.shell.upgrade().map_or((false, false), |shell| {
+            let side = &shell.read(cx).side;
+            (side.docked(), side.is_full(SidePane::Workflow))
+        });
+        let name = match view {
+            Some(_) if self.renaming => h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(t.space.compact)
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(&self.name_input)
+                            .id("workflow-name-input")
+                            .aria_label("Name of this workflow"),
+                    ),
+                )
+                .child(
+                    design::button("workflow-name-save", "Save", cx)
+                        .accessibility_label("Save the new name")
+                        .on_click(cx.listener(|pane, _, _, cx| pane.commit_name(cx))),
+                )
+                .into_any_element(),
+            Some(view) => {
+                let title = view.definition.title.clone();
+                // The name is the way to change it: pressing it opens a box
+                // in its place.
+                design::button("workflow-name", "", cx)
+                    .ghost()
+                    .accessibility_label(format!("{title}. Press to rename this workflow"))
+                    .tooltip("Rename")
+                    .flex_1()
+                    .min_w_0()
+                    .justify_start()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_left()
+                            .truncate()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(title),
+                    )
+                    .on_click(cx.listener(|pane, _, window, cx| pane.begin_rename(window, cx)))
+                    .into_any_element()
+            }
+            None => div()
+                .flex_1()
+                .min_w_0()
+                .sovra_text(TextRole::SectionTitle, cx)
+                .child("Workflow")
+                .into_any_element(),
+        };
+        let slot = |change: fn(&mut crate::shell::Shell, &mut Context<crate::shell::Shell>)| {
+            let shell = self.shell.clone();
+            move |_: &gpui_kit::ClickEvent, _: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                // The shell owns the slot, and it changes the pane in turn, so
+                // this runs outside the pane's own update.
+                shell.update(cx, change).ok();
+            }
+        };
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(t.space.compact)
+            .child(name)
+            // A pane that covers the chat already has all the room.
+            .when(docked, |row| {
+                row.child(
+                    design::button(
+                        "workflow-full",
+                        if full { "Show the chat" } else { "Full size" },
+                        cx,
+                    )
+                    .accessibility_label(if full {
+                        "Make the workflow smaller and show the chat beside it"
+                    } else {
+                        "Make the workflow fill the window"
+                    })
+                    .on_click(slot(|shell, cx| {
+                        shell.toggle_side_pane_full(SidePane::Workflow, cx);
+                    })),
+                )
+            })
+            .child(
+                design::button(
+                    "workflow-close",
+                    if docked { "Close" } else { "Back to chat" },
+                    cx,
+                )
+                // Read out, each starts with the words on the button, so a
+                // person who speaks to their computer can say what they see.
+                .accessibility_label(if docked {
+                    "Close this workflow"
+                } else {
+                    "Back to chat"
+                })
+                .tooltip("Everything is saved. Open it again from Workflows.")
+                .on_click(slot(crate::shell::Shell::close_workflow)),
+            )
+            .into_any_element()
+    }
+
+    /// The state in plain words, and what just happened beside it.
+    fn state_row(&self, view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.hair)
+            .child(parts::said(
+                "workflow-status",
+                words::status_line(view),
+                Role::Status,
+                Tone::Plain,
+                cx,
+            ))
+            .children(self.happened.as_ref().map(|happened| {
+                parts::said(
+                    "workflow-happened",
+                    happened.clone(),
+                    Role::Status,
+                    Tone::Quiet,
+                    cx,
+                )
+            }))
+            .into_any_element()
+    }
+
+    fn actions(&self, view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        // A narrow pane keeps the row short by showing icons for the two
+        // everyone knows. The others keep their words: an icon would not say.
+        let short = self.width_class == WidthClass::Compact;
+        let blocked = !view.on && !view.turn_on_blockers.is_empty();
+        let on = view.on;
+        let switch = Switch::new("workflow-on")
+            .checked(on)
+            .label(words::on_word(on))
+            .accessibility_label(if on {
+                "This workflow is on. Turn it off"
+            } else if blocked {
+                "This workflow is off. It cannot be turned on yet"
+            } else {
+                "This workflow is off. Turn it on"
+            })
+            .disabled(blocked)
+            .on_click(cx.listener(|pane, wanted: &bool, _, cx| {
+                if *wanted {
+                    pane.turn_on(false, cx);
+                } else {
+                    pane.ask(|id| DeskCommand::TurnOff { id }, cx);
+                }
+            }));
+        let row = h_flex()
+            .id("workflow-actions")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space.small)
+            .child(div().flex_shrink_0().child(switch))
+            .child(
+                design::bar_button("workflow-undo", "Undo", IconName::Undo2, short, cx)
+                    .disabled(!view.can_undo)
+                    .on_click(cx.listener(|pane, _, _, cx| {
+                        pane.ask(|id| DeskCommand::Undo { id }, cx);
+                    })),
+            )
+            .child(
+                design::bar_button("workflow-redo", "Redo", IconName::Redo2, short, cx)
+                    .disabled(!view.can_redo)
+                    .on_click(cx.listener(|pane, _, _, cx| {
+                        pane.ask(|id| DeskCommand::Redo { id }, cx);
+                    })),
+            )
+            .child(
+                design::button("workflow-can-do", "What this can do", cx)
+                    .selected(self.sheet == Sheet::CanDo)
+                    .on_click(cx.listener(|pane, _, _, cx| {
+                        if pane.sheet == Sheet::CanDo {
+                            pane.close_sheet(cx);
+                        } else {
+                            pane.open_sheet(Sheet::CanDo, cx);
+                        }
+                    })),
+            )
+            .child(
+                design::button("workflow-versions", "Versions", cx)
+                    .selected(matches!(self.sheet, Sheet::Versions { .. }))
+                    .on_click(cx.listener(|pane, _, _, cx| {
+                        if matches!(pane.sheet, Sheet::Versions { .. }) {
+                            pane.close_sheet(cx);
+                        } else {
+                            pane.open_sheet(Sheet::Versions { restore: None }, cx);
+                        }
+                    })),
+            )
+            .child(
+                design::button("workflow-more", "More", cx)
+                    .selected(self.more_open)
+                    .accessibility_label(if self.more_open {
+                        "Hide the other things you can do with this workflow"
+                    } else {
+                        "More things you can do with this workflow"
+                    })
+                    .on_click(cx.listener(|pane, _, _, cx| {
+                        pane.more_open = !pane.more_open;
+                        cx.notify();
+                    })),
+            );
+        if !self.more_open {
+            return row.into_any_element();
+        }
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .child(row)
+            .child(
+                h_flex()
+                    .id("workflow-more-actions")
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label("More")
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(
+                        design::button("workflow-keep-version", "Keep this version", cx)
+                            .small()
+                            .tooltip("Keeps the workflow as it is now, so you can come back to it")
+                            .on_click(cx.listener(|pane, _, _, cx| {
+                                pane.more_open = false;
+                                pane.ask(|id| DeskCommand::KeepVersion { id }, cx);
+                            })),
+                    )
+                    .child(
+                        design::button("workflow-delete", "Delete", cx)
+                            .small()
+                            .accessibility_label("Delete this workflow")
+                            .on_click(cx.listener(|pane, _, _, cx| {
+                                pane.open_sheet(Sheet::Delete { sure: false }, cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Why the switch is off and cannot be pressed, each reason as a sentence
+    /// beside it. A tooltip alone would hide them from a keyboard and a phone.
+    fn blockers(view: &WorkflowView, cx: &Context<Self>) -> Option<AnyElement> {
+        if view.on || view.turn_on_blockers.is_empty() {
+            return None;
+        }
+        let t = design::tokens(cx);
+        Some(
+            v_flex()
+                .id("workflow-blockers")
+                .test_support()
+                .role(Role::Group)
+                .aria_label("Before it can be turned on")
+                .w_full()
+                .min_w_0()
+                .gap(t.space.hair)
+                .child(parts::words(
+                    "workflow-blockers-title",
+                    "Before it can be turned on",
+                    Role::Heading,
+                    TextRole::Body,
+                    Tone::Quiet,
+                    cx,
+                ))
+                .children(
+                    view.turn_on_blockers
+                        .iter()
+                        .enumerate()
+                        .map(|(at, reason)| {
+                            parts::signed(("workflow-blocker", at), Sign::ToFix, reason.clone(), cx)
+                        }),
+                )
+                .into_any_element(),
+        )
+    }
+}

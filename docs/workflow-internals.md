@@ -3,18 +3,16 @@
 This page is for people working on Sovra's code. It describes the pure core of
 the workflow engine in `crates/sovra-core/src/workflows/`.
 
-**It is library code with tests, and nothing in Sovra runs a workflow.** Two
-parts are wired into the app. [The workflow desk](#the-workflow-desk) keeps
-workflows and changes them through `Command::WorkflowDesk`, which no screen
-sends yet. And Sovra's helper can build a draft with a person in chat, through
-tools that ask the desk
-([Building a workflow in chat](#building-a-workflow-in-chat)). A runner for
-the built-in actions and a driver for runs exist too, and nothing connects
-the one to the other, so no command or event runs a workflow. The
-[Workflows page](workflows.md) has none of it behind it: the building screens
-are being wired in another piece and are not on this branch. A person cannot
-turn a workflow on or run one yet, and sees one only as source on the
-Artifacts page. The design it follows
+**Nothing in Sovra runs a workflow.** Three parts are wired into the app.
+[The workflow desk](#the-workflow-desk) keeps workflows and changes them
+through `Command::WorkflowDesk`. The [Workflows page](workflows.md) and the
+Workflow pane beside the chat send those commands, so a person can make a
+workflow, see it as a picture, change it by hand and turn it on. And Sovra's
+helper can build a draft with a person in chat, through tools that ask the
+desk ([Building a workflow in chat](#building-a-workflow-in-chat)). A runner
+for the built-in actions and a driver for runs exist too, and nothing connects
+the one to the other, so no command or event runs a workflow. The design it
+follows
 is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
 
 | Built | Not built |
@@ -22,10 +20,10 @@ is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-p
 | This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | Anything that hands the runner of the built-in actions to the driver |
 | A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | A `Command` or `Event` for running a workflow: none reaches the driver |
 | A driver in the runtime that does what `next` says ([The driver](#the-driver)), which nothing starts yet | The driver and the real database run together: the layering rules keep the runtime from depending on the database crate, even in its tests |
-| The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), which nothing starts yet | Any screen wired to the engine, to runs or to the desk |
-| The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which the helper's chat tools ask and no screen uses yet | The building screens: another piece is wiring them, and they are not on this branch |
-| The helper's chat tools: Sovra's helper builds a draft with a person in chat, through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)) | A place to turn a workflow on, and to accept or decline a change the helper suggests: both arrive with the building screens |
-| A Workflows page and a view that draws the picture, both wired to nothing | |
+| The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), which nothing starts yet | Any screen wired to the engine or to runs: nothing shows a run |
+| The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which the helper's chat tools and the screens ask | Changing what a step says by hand |
+| The helper's chat tools: Sovra's helper builds a draft with a person in chat, through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)) | |
+| The Workflows page and the Workflow pane, which list, open and change workflows through the desk, turn one on, and accept or decline a change the helper suggests ([Workflows](workflows.md)) | |
 
 ## The parts
 
@@ -404,12 +402,11 @@ a later piece.
 - A `Command` or `Event` for running a workflow. None reaches the driver and
   the app does not start it. [The workflow desk](#the-workflow-desk) has its
   own commands and events for saving and changing a workflow.
-- Any screen wired to the engine, to runs or to the desk. A Workflows page and
-  a view that draws the picture exist, and neither is wired to them. The
-  building screens are being wired in another piece and are not on this
-  branch. Until they are, a draft Sovra's helper built in chat
-  ([Building a workflow in chat](#building-a-workflow-in-chat)) has nowhere
-  to be turned on, and a change it suggests has nowhere to be accepted.
+- Any screen wired to the engine or to runs. The Workflows page and the
+  Workflow pane are wired to the desk: a draft Sovra's helper built in chat
+  ([Building a workflow in chat](#building-a-workflow-in-chat)) is listed
+  there, turned on there, and a change the helper suggests is accepted or
+  declined there. Nothing shows a run.
 - The driver and the real database run together. The layering rules keep the
   runtime from depending on the database crate, even in its tests, so the
   driver is tested on a store kept in memory and the adapter is tested alone.
@@ -421,8 +418,9 @@ draws nothing itself. `layout(definition, catalogue, zone)` returns a
 `FlowScene`, and the same workflow always gives the same scene. A view in
 `sovra-ui` draws a scene and lets a person move around it and drag steps
 (`workflow_panel::FlowCanvas`; see
-[Sovra native styling](styling.md#workflow-picture)). That view is on no page
-yet, so no screen shows a workflow.
+[Sovra native styling](styling.md#workflow-picture)). The Workflow pane
+beside the chat owns that view (`workflow_panel/pane.rs`): it lays out the
+open workflow, and turns what a person does in the picture into edits.
 
 Sizes are grid units, never pixels. A box is 24 wide and 8 tall, and a screen
 multiplies by one size of its own. A saved place (`editor.places`) is the
@@ -660,9 +658,9 @@ that nothing a file name contains can reach outside its folder:
 
 `edit.rs` is how a workflow is built and changed. [The workflow
 desk](#the-workflow-desk) is its one caller. The helper's chat tools reach it
-through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)).
-There is no screen yet. A person will build a workflow by
-chatting and by dragging boxes in the picture, and both end as the same
+through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)),
+and so does the Workflow pane. A person builds a workflow by chatting, and by
+dragging boxes and pressing **+** in the picture, and both end as the same
 `Edit`. The helper in chat never writes a whole workflow. It proposes edits,
 and this module makes each one, has the checker read the result, and accepts
 or refuses it.
@@ -1238,8 +1236,9 @@ through its API and read the journal and what the runner saw.
 The desk is where a workflow becomes a saved thing: made, changed, kept in
 versions, turned on and off, deleted. It is wired end to end through
 `Command::WorkflowDesk` and `Event::WorkflowDesk`, and tested through
-`Client`. No screen sends those commands yet. The helper's chat tools ask the
-desk from inside Sovra
+`Client`. The Workflows page and the Workflow pane send those commands
+(`crates/sovra-ui/src/workflows_view.rs`, `workflow_panel/pane.rs`). The
+helper's chat tools ask the desk from inside Sovra
 ([Building a workflow in chat](#building-a-workflow-in-chat)). Nothing runs a
 workflow that is on.
 
@@ -1429,8 +1428,8 @@ working copy.
 
 ### What is not done
 
-- No screen. Nothing sends `DeskCommand` but tests. The helper's chat tools
-  ask through `DeskReader`, which takes only what a helper may ask.
+- Only the screens send `DeskCommand`. The helper's chat tools ask through
+  `DeskReader`, which takes only what a helper may ask.
 - Nothing runs a workflow that is on, and nothing asks for one successful try.
 - A workflow someone shared cannot be kept as your own workflow. Taking one
   in whole needs the review a widening gets, for everything in it.
@@ -1479,7 +1478,7 @@ change, refuses it with a reason and a fix, or keeps it for the person.
 
 There is no tool, and no other way, for the helper to turn a workflow on,
 accept its own change, undo, redo, restore, delete or run anything. There is
-no screen in this piece: the plan is shown as words in the reply.
+no plan card: the plan is shown as words in the reply.
 
 ```mermaid
 flowchart LR
@@ -1694,13 +1693,15 @@ is offered exactly as they were.
 
 ### What is not done
 
-- No screen. The plan is words in a reply, a change that waits for the
-  person has nowhere to be accepted, and no page turns a workflow on. The
-  advice sends the person to the Workflows page to accept, to decline and to
-  turn on. Those controls arrive with the building screens.
+- No plan card. The plan is words in a reply. A change that waits for the
+  person is accepted or declined in the Workflow pane, and a workflow is
+  turned on there: the advice sends the person to the Workflows page for
+  all three ([Workflows](workflows.md)).
 - A read through the desk tells the screens the workflow was opened, as any
   open does. When the helper reads a workflow, the folded `DeskState` takes
-  it as the open one.
+  it as the open one. The Workflow pane never shows another workflow in the
+  place of its own: it asks the desk for its own again
+  (`Shell::workflow_desk_event`), and says it is opening until that comes.
 - The guide describes the built-in actions. The desk does not hand out the
   catalogue it checks against, so both call `builtin_actions()` today.
 - The tools follow the built-in skill's `enabled` mark. The Skills page

@@ -23,7 +23,7 @@ pub(super) struct BoxWords {
     pub(super) marks: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct SceneIndex {
     pub(super) by_step: HashMap<StepId, usize>,
     pub(super) words: Vec<BoxWords>,
@@ -38,6 +38,8 @@ pub(super) struct SceneIndex {
     pub(super) line_bounds: Vec<FlowRect>,
     /// The same for the line to each undo item.
     pub(super) undo_bounds: Vec<FlowRect>,
+    /// The same for the short line into the gap after the last step.
+    pub(super) tail_bounds: FlowRect,
     pub(super) any_moved: bool,
 }
 
@@ -112,6 +114,7 @@ impl SceneIndex {
             undo_bounds: scene.undo_lane.as_ref().map_or_else(Vec::new, |lane| {
                 lane.items.iter().map(|item| around(&item.line)).collect()
             }),
+            tail_bounds: around(&scene.tail.points),
             any_moved: scene.boxes.iter().any(FlowBox::is_moved),
         }
     }
