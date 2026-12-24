@@ -5,6 +5,9 @@
   **Undo** and **Redo**, read **What this can do**, keep and restore
   **Versions**, and turn it on or off. Every change is saved as you make it.
   See [Workflows](docs/workflows.md).
+- **Each workflow has a chat of its own.** Opening a workflow opens that chat,
+  listed under **Scheduled** in the chat list, with the workflow beside it.
+  Another chat does not show the workflow.
 - **A workflow can be read as steps.** Under the picture, **Read it as steps**
   lists the same workflow as sentences, with what is still blank beside each
   step, so the picture is never the only way to read one.
