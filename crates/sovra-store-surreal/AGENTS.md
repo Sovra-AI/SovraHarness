@@ -19,6 +19,12 @@ SurrealDB adapter for `sovra_core::MemoryStore` and, in `src/workflows.rs`, for
   text differs from the fingerprint saved in `meta:schema` (`schema::fingerprint`); anything
   defined outside `STATIC_SCHEMA` records its own fingerprint the same way. Data-shape
   changes bump `SCHEMA_VERSION` and get a migration arm in `open`.
+- The workflow tables are outside `STATIC_SCHEMA` (`WORKFLOW_SCHEMA` in `src/workflows.rs`,
+  fingerprint in `meta:workflow_schema`) and do not touch `SCHEMA_VERSION`. A run's row holds
+  the index the core hands over with each entry. When what a row holds changes, bump
+  `INDEX_FORM`: `open` then works every older row's index out again from its journal with
+  the core's `RunIndex::of`, one run a transaction, and records the form when none is left.
+  Never order by a run's name in SurrealQL; order by `run_key` (`order_key`).
 - Facts are bi-temporal and never deleted: supersession sets `invalid_at`/`expired_at` and
   links `supersedes`. Don't add DELETE paths.
 - `gpui-kit`-style version discipline applies: SurrealDB is BUSL-1.1 (excepted in

@@ -30,9 +30,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sovra_core::records::RecordRow;
 use sovra_core::workflows::{
-    ActionCatalogue, Answer, Asked, Choice, Definition, Occurrence, RunEvent, RunId, RunIndex,
-    RunState, StartClaim, StartedBy, TimerRef, TriggerEventId, Value, Who, WorkflowError,
-    WorkflowStore, next, start,
+    ActionCatalogue, Answer, Asked, Choice, Definition, MAX_RUNS_LISTED, Occurrence, RunEvent,
+    RunId, RunIndex, RunListing, RunState, RunSummary, StartClaim, StartedBy, TimerRef,
+    TriggerEventId, Value, Who, WorkflowError, WorkflowStore, next, start, start_trial,
 };
 use sovra_core::{MemoryError, Timestamp};
 use surrealdb::types::SurrealValue;
@@ -894,6 +894,12 @@ fn journal_run(number: u64) -> RunId {
     RunId::new(format!("run-{number}"))
 }
 
+/// Every fourth run the children drive is a trial run, so the list of runs
+/// holds both kinds and the day's count has something to leave out.
+fn journal_run_is_a_trial(number: u64) -> bool {
+    number % 4 == 3
+}
+
 /// What the one action of a run gives back when it is written as entry
 /// `number` of everything the children ever wrote. It is rebuilt from the
 /// number when the store is read back, so a changed or swapped result shows.
@@ -921,14 +927,26 @@ fn journal_step(
     total: u64,
 ) -> Option<(RunEvent, i64)> {
     if state.position() == 0 {
-        let started = start(
-            definition,
-            actions,
-            journal_run(number),
-            TriggerEventId::by_hand(&format!("press-{number}")),
-            BTreeMap::new(),
-            StartedBy::ByHand { by: Who::Me },
-        )
+        let press = format!("press-{number}");
+        let started = if journal_run_is_a_trial(number) {
+            start_trial(
+                definition,
+                actions,
+                journal_run(number),
+                &press,
+                BTreeMap::new(),
+                Who::Me,
+            )
+        } else {
+            start(
+                definition,
+                actions,
+                journal_run(number),
+                TriggerEventId::by_hand(&press),
+                BTreeMap::new(),
+                StartedBy::ByHand { by: Who::Me },
+            )
+        }
         .expect("the checker lets the journal workflow start");
         return Some((started, clock));
     }
@@ -1010,10 +1028,9 @@ struct EntryTotal {
 /// start however many runs there are, and is killed while it writes.
 async fn journals_end(store: &SurrealStore) -> (u64, u64, RunState, i64) {
     let runs = store
-        .runs_started_since(&question_then_timer().id, Timestamp(i64::MIN))
+        .count_runs(&question_then_timer().id)
         .await
         .expect("the child counts the runs");
-    let runs = u64::from(runs);
     let totals: Vec<EntryTotal> = store
         .query(
             "SELECT math::sum(count) AS total FROM workflow_run GROUP ALL;",
@@ -1098,7 +1115,11 @@ async fn crash_child_appends_journals_until_killed() {
         let index = RunIndex::of(&state);
         let run = journal_run(number);
         if entry.seq == 0 {
-            let trigger = TriggerEventId::by_hand(&format!("press-{number}"));
+            // A trial's event has a name of its own, which the journal knows.
+            let trigger = state
+                .trigger()
+                .cloned()
+                .expect("a run that has started has its event");
             let claim = store
                 .start_run(&definition.id, &trigger, &run, entry, index)
                 .await
@@ -1123,6 +1144,8 @@ async fn crash_child_appends_journals_until_killed() {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Journals {
     runs: u64,
+    /// Runs that are trial runs.
+    trials: u64,
     entries: u64,
     finished_runs: u64,
     take_overs: u64,
@@ -1148,6 +1171,30 @@ async fn read_journals(store: &SurrealStore, context: &str) -> Journals {
         .due_timers(Timestamp(i64::MAX))
         .await
         .unwrap_or_else(|error| panic!("{context}: timers could not be read: {error}"));
+    // The list of runs, every page of it, as the store hands it out.
+    let mut listed: Vec<RunListing> = Vec::new();
+    loop {
+        let before = listed.last().map(RunListing::cursor);
+        let page = store
+            .list_runs(&definition.id, MAX_RUNS_LISTED, before.as_ref())
+            .await
+            .unwrap_or_else(|error| panic!("{context}: the runs could not be listed: {error}"));
+        if page.is_empty() {
+            break;
+        }
+        listed.extend(page);
+    }
+    let listings: BTreeMap<&RunId, &RunListing> = listed
+        .iter()
+        .map(|listing| (&listing.run, listing))
+        .collect();
+    assert_eq!(
+        listings.len(),
+        listed.len(),
+        "{context}: a run is listed twice"
+    );
+    // What the list should say, worked out from each journal as it is read.
+    let mut expected: Vec<RunListing> = Vec::new();
     let mut found = Journals::default();
     // The children write one after another, so across every journal in the
     // order it was written the owner number never goes back.
@@ -1206,12 +1253,15 @@ async fn read_journals(store: &SurrealStore, context: &str) -> Journals {
                 | RunEvent::UndoFailed { .. }
                 | RunEvent::LimitReached { .. }
                 | RunEvent::Stopped { .. }
-                | RunEvent::Finished { .. } => {}
+                | RunEvent::Finished { .. }
+                | RunEvent::Would(_)
+                | RunEvent::WaitCutShort { .. } => {}
             }
         }
         // The index was written in the transaction that wrote the last entry,
         // so it is the index of exactly this state, whenever the kill came.
         let index = RunIndex::of(&state);
+        let listing = listings.get(&run).copied();
         let stored_index = RunIndex {
             in_progress: in_progress.iter().any(|(found, _)| *found == run),
             waits: open_waits
@@ -1224,12 +1274,27 @@ async fn read_journals(store: &SurrealStore, context: &str) -> Journals {
                 .filter(|due| due.run == run)
                 .map(|due| (due.timer.clone(), due.due_at))
                 .collect(),
+            trial: listing.is_some_and(|listing| listing.trial),
+            trigger: listing.map(|listing| listing.trigger.clone()),
+            started_at: listing.map(|listing| listing.started_at),
+            ended_at: listing.and_then(|listing| listing.ended_at),
+            summary: listing.map_or(RunSummary::NotStarted, |listing| listing.summary.clone()),
         };
         assert!(
             stored_index == index,
             "{context}: the index of {run} is not the index of its journal: stored \
              {stored_index:?}, folded {index:?}"
         );
+        assert_eq!(
+            index.trial,
+            journal_run_is_a_trial(found.runs),
+            "{context}: {run} is the wrong kind of run"
+        );
+        if index.trial {
+            found.trials += 1;
+        }
+        // What a list shows of this run, by the core's own rule.
+        expected.extend(RunListing::of(&run, &index));
         if !index.in_progress {
             found.finished_runs += 1;
         }
@@ -1250,14 +1315,40 @@ async fn read_journals(store: &SurrealStore, context: &str) -> Journals {
             && timers.iter().all(|due| known(&due.run)),
         "{context}: the index names a run that has no journal"
     );
+    // The list is the list of the journals as they stand: every run once, in
+    // the port's order, each saying what its folded journal says. The runs
+    // here all start at the same instant, so the order is the order of their
+    // names as text ("run-10" before "run-9"), across every page.
+    expected.sort_by(RunListing::newest_first);
+    assert!(
+        listed == expected,
+        "{context}: the list of runs is not the list of the journals: listed {:?}, expected {:?}",
+        listed
+            .iter()
+            .map(|run| run.run.as_str())
+            .collect::<Vec<_>>(),
+        expected
+            .iter()
+            .map(|run| run.run.as_str())
+            .collect::<Vec<_>>()
+    );
+    let counted = store
+        .count_runs(&definition.id)
+        .await
+        .unwrap_or_else(|error| panic!("{context}: runs could not be counted: {error}"));
+    assert_eq!(
+        counted, found.runs,
+        "{context}: the count of runs and the journals disagree"
+    );
+    // The day's count leaves the trial runs out, and nothing else.
     let started = store
         .runs_started_since(&definition.id, Timestamp(i64::MIN))
         .await
         .unwrap_or_else(|error| panic!("{context}: runs could not be counted: {error}"));
     assert_eq!(
         u64::from(started),
-        found.runs,
-        "{context}: the count of runs and the journals disagree"
+        found.runs - found.trials,
+        "{context}: the day's count and the journals disagree"
     );
     found
 }
@@ -1301,7 +1392,7 @@ impl Ledger {
 /// index of the state it leads to. A run here is a question, an action, a wait
 /// and a stop, so its index gains and loses a question and three kinds of
 /// timer along the way. After a kill the next child takes the unfinished run
-/// over and carries on.
+/// over and carries on. Every fourth run is a trial run.
 ///
 /// **What this proves.** After each kill the store reopens, and:
 ///
@@ -1311,6 +1402,10 @@ impl Ledger {
 /// - no entry is half there: the index the store answers from is the index of
 ///   the journal as it stands, so the entry, the head and the index of each
 ///   write went in together or not at all;
+/// - the list of runs, read page by page, is the list of those journals: every
+///   run once, in the port's order, each saying where its journal stands, with
+///   the trial runs marked, counted in the list and left out of the day's
+///   count;
 /// - at most one write that was never acknowledged is there after each kill;
 /// - the next child, which reads the newest journal back before it writes,
 ///   carries on from its head with a higher owner number than any before it.
@@ -1360,7 +1455,8 @@ async fn journals_survive_kills(rounds: u32) {
     println!(
         "journals: {} kills ({} before the child was ready), {} checks of the reopened store, \
          {} entries acknowledged and {} of them found again, {} entries present in {} runs \
-         ({} finished), every journal verified, {} take-overs, {} numbered results checked, \
+         ({} of them trial runs, {} finished), every journal verified and the list of runs \
+         the list of the journals, {} take-overs, {} numbered results checked, \
          {} written without an acknowledgement, in {:.1?}",
         ledger.kills,
         ledger.kills_before_ready,
@@ -1369,6 +1465,7 @@ async fn journals_survive_kills(rounds: u32) {
         ledger.found_again,
         ledger.verified,
         found.runs,
+        found.trials,
         found.finished_runs,
         found.take_overs,
         found.results,
@@ -1423,41 +1520,57 @@ fn the_journal_check_notices_entries_nobody_wrote() {
 fn the_journal_driver_finishes_a_run_from_any_position() {
     let definition = question_then_timer();
     let actions = catalogue();
-    let drive = |state: &mut RunState, owner: u64, clock: &mut i64, entries: &mut u64| {
-        let mut written = 0;
-        while let Some((event, at)) =
-            journal_step(state, &definition, &actions, 0, owner, *clock, *entries)
-        {
-            let entry = state.entry(owner, Timestamp(at), event);
-            state.apply(&entry).expect("the journal accepts it");
-            *clock = at + 1;
-            *entries += 1;
-            written += 1;
-            assert!(written < 100, "the run never ends");
+    // A real run, and one of the runs the children drive as a trial.
+    for (number, trial) in [(0, false), (3, true)] {
+        assert_eq!(journal_run_is_a_trial(number), trial);
+        let drive = |state: &mut RunState, owner: u64, clock: &mut i64, entries: &mut u64| {
+            let mut written = 0;
+            while let Some((event, at)) = journal_step(
+                state,
+                &definition,
+                &actions,
+                number,
+                owner,
+                *clock,
+                *entries,
+            ) {
+                let entry = state.entry(owner, Timestamp(at), event);
+                state.apply(&entry).expect("the journal accepts it");
+                *clock = at + 1;
+                *entries += 1;
+                written += 1;
+                assert!(written < 100, "the run never ends");
+            }
+            written
+        };
+        let mut whole = RunState::default();
+        let length = drive(&mut whole, 1, &mut 1_000, &mut 0);
+        assert_eq!(whole.rejected(), []);
+        assert_eq!(whole.is_trial(), trial);
+        assert!(!whole.is_in_progress());
+        if !trial {
+            assert_eq!(length, 8);
         }
-        written
-    };
-    let mut whole = RunState::default();
-    let length = drive(&mut whole, 1, &mut 1_000, &mut 0);
-    assert_eq!(length, 8);
-    assert_eq!(whole.rejected(), []);
 
-    // Killed after each entry in turn, then taken over by the next owner.
-    for cut in 1..length {
-        let mut state = RunState::default();
-        let mut clock = 1_000;
-        let mut entries = 0;
-        for _ in 0..cut {
-            let (event, at) = journal_step(&state, &definition, &actions, 0, 1, clock, entries)
-                .expect("the run is not over yet");
-            let entry = state.entry(1, Timestamp(at), event);
-            state.apply(&entry).expect("the journal accepts it");
-            clock = at + 1;
-            entries += 1;
+        // Killed after each entry in turn, then taken over by the next owner.
+        for cut in 1..length {
+            let mut state = RunState::default();
+            let mut clock = 1_000;
+            let mut entries = 0;
+            for _ in 0..cut {
+                let (event, at) =
+                    journal_step(&state, &definition, &actions, number, 1, clock, entries)
+                        .expect("the run is not over yet");
+                let entry = state.entry(1, Timestamp(at), event);
+                state.apply(&entry).expect("the journal accepts it");
+                clock = at + 1;
+                entries += 1;
+            }
+            drive(&mut state, 2, &mut clock, &mut entries);
+            assert!(!state.is_in_progress(), "run {number}, cut {cut}");
+            assert!(state.rejected().is_empty(), "run {number}, cut {cut}");
+            assert!(state.damage().is_none(), "run {number}, cut {cut}");
+            assert_eq!(state.is_trial(), trial, "run {number}, cut {cut}");
         }
-        drive(&mut state, 2, &mut clock, &mut entries);
-        assert!(!state.is_in_progress(), "cut {cut}");
-        assert!(state.rejected().is_empty(), "cut {cut}");
-        assert!(state.damage().is_none(), "cut {cut}");
     }
 }

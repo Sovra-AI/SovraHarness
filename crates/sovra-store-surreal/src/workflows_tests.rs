@@ -20,14 +20,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use sovra_core::connection_catalogue::CatalogueKind;
 use sovra_core::group::ContentHash;
 use sovra_core::workflows::{
-    ActionCatalogue, ActionName, ActionSpec, Answer, AskKind, AskStep, Asked, Choice,
-    ConnectionKind, Covered, Definition, DoStep, DueTimer, EditorOnly, Effect, EffectClass, Expiry,
-    Input, InputSpec, JournalEntry, JournalHead, LimitHit, Limits, Lost, MAX_RESULT_BYTES, Number,
-    Occurrence, OnExpiry, OpenWait, Outcome, Phrase, RunEvent, RunId, RunIndex, RunState,
-    SCHEMA_VERSION, Shape, StartClaim, StartedBy, Step, StepId, StepPath, StepPlanned, StopReason,
-    StopStep, Template, TimerRef, TimerSet, TriggerEventId, UndoDeclaration, UndoSource,
-    UndoStarted, Value, WaitFor, WaitId, WaitOpened, WaitStep, When, WhenExpired, Who,
-    WorkflowError, WorkflowId, WorkflowStore, fold, next, repeat_key, start, undo_key, wake_at,
+    ActionCatalogue, ActionName, ActionSpec, Answer, AskKind, AskStep, Asked, Assumed, Assumption,
+    Choice, ConnectionKind, Covered, Definition, DoStep, DueTimer, EditorOnly, Effect, EffectClass,
+    Expiry, Input, InputSpec, JournalEntry, JournalHead, LimitHit, Limits, Lost, MAX_RESULT_BYTES,
+    NotDone, Number, Occurrence, OnExpiry, OpenWait, Outcome, Phrase, Reference, RunEnding,
+    RunEvent, RunId, RunIndex, RunListing, RunState, RunSummary, SCHEMA_VERSION, Shape, StandIn,
+    StartClaim, StartedBy, Step, StepId, StepPath, StepPlanned, StopReason, StopStep, Template,
+    TimerRef, TimerSet, TriggerEventId, UndoDeclaration, UndoSource, UndoStarted, Value, WaitFor,
+    WaitId, WaitOpened, WaitStep, When, WhenExpired, Who, WorkflowError, WorkflowId, WorkflowStore,
+    Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, next, repeat_key, start,
+    start_trial, undo_key, wake_at,
 };
 use sovra_core::{MemoryError, MemoryStore, NewFact, Timestamp};
 use tokio::time::Instant;
@@ -258,7 +260,7 @@ async fn write(
     store.append(run, line, RunIndex::of(&state)).await
 }
 
-async fn state_of(store: &SurrealStore, run: &RunId) -> RunState {
+pub(crate) async fn state_of(store: &SurrealStore, run: &RunId) -> RunState {
     store
         .load(run)
         .await
@@ -267,14 +269,50 @@ async fn state_of(store: &SurrealStore, run: &RunId) -> RunState {
         .expect("the journal is sound")
 }
 
-/// The store's index for one run, as the three index questions answer it.
-async fn stored_index(store: &SurrealStore, run: &RunId) -> RunIndex {
+/// Every run of `workflow` the store lists, read seven at a time, each page
+/// carried on from the last run of the one before.
+pub(crate) async fn listed(store: &SurrealStore, workflow: &WorkflowId) -> Vec<RunListing> {
+    let mut runs: Vec<RunListing> = Vec::new();
+    loop {
+        let before = runs.last().map(RunListing::cursor);
+        let page = store
+            .list_runs(workflow, 7, before.as_ref())
+            .await
+            .expect("a page of runs");
+        if page.is_empty() {
+            return runs;
+        }
+        runs.extend(page);
+    }
+}
+
+/// The store's index for one run, as the index questions answer it: whether
+/// it is going, its questions, its timers, and what the list of runs says.
+pub(crate) async fn stored_index(store: &SurrealStore, run: &RunId) -> RunIndex {
     let in_progress = store
         .runs_in_progress()
         .await
         .expect("runs in progress")
         .iter()
         .any(|(found, _)| found == run);
+    let workflow: Option<String> = store
+        .db
+        .query("SELECT VALUE workflow FROM ONLY type::record('workflow_run', [$run]);")
+        .bind(("run", run.as_str().to_owned()))
+        .await
+        .expect("the run's row is read")
+        .take(0)
+        .expect("the run's workflow is read");
+    let listing = match workflow {
+        Some(workflow) => listed(store, &WorkflowId::new(workflow))
+            .await
+            .into_iter()
+            .find(|listing| listing.run == *run),
+        None => None,
+    };
+    if let Some(listing) = &listing {
+        assert_eq!(listing.in_progress, in_progress, "{run}");
+    }
     let waits = store
         .open_waits()
         .await
@@ -295,6 +333,11 @@ async fn stored_index(store: &SurrealStore, run: &RunId) -> RunIndex {
         in_progress,
         waits,
         timers,
+        trial: listing.as_ref().is_some_and(|listing| listing.trial),
+        trigger: listing.as_ref().map(|listing| listing.trigger.clone()),
+        started_at: listing.as_ref().map(|listing| listing.started_at),
+        ended_at: listing.as_ref().and_then(|listing| listing.ended_at),
+        summary: listing.map_or(RunSummary::NotStarted, |listing| listing.summary),
     }
 }
 
@@ -315,7 +358,7 @@ async fn overwrite_entry(store: &SurrealStore, run: &RunId, position: i64, entry
         .expect("the row is rewritten");
 }
 
-async fn remove_entry(store: &SurrealStore, run: &RunId, position: i64) {
+pub(crate) async fn remove_entry(store: &SurrealStore, run: &RunId, position: i64) {
     store
         .db
         .query("DELETE type::record('workflow_entry', [$run, $position]);")
@@ -1037,7 +1080,7 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
                 name: "Sam".to_owned(),
             },
             answer: Answer::Form {
-                values: BTreeMap::from([("amount".to_owned(), nested)]),
+                values: BTreeMap::from([("amount".to_owned(), nested.clone())]),
             },
             content: question.content,
         },
@@ -1094,11 +1137,183 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
             },
         },
     ]
+    .into_iter()
+    .chain(what_only_a_trial_writes(run, definition, &planned, &nested))
+    .collect()
+}
+
+/// The entries only a trial run writes, and a trial's own first and last
+/// entry: the mark in `started`, each shape of `would`, a question cut short
+/// and the two ways a trial's ending is saved.
+fn what_only_a_trial_writes(
+    run: &RunId,
+    definition: &Definition,
+    planned: &StepPlanned,
+    nested: &Value,
+) -> Vec<RunEvent> {
+    let step = planned.step.clone();
+    let tried = start_trial(
+        definition,
+        &catalogue(),
+        run.clone(),
+        "press-\u{1F4E7}-1",
+        BTreeMap::from([("amount".to_owned(), nested.clone())]),
+        Who::Person {
+            name: "Sam".to_owned(),
+        },
+    )
+    .expect("the checker lets this workflow be tried");
+    assert!(
+        matches!(&tried, RunEvent::Started { trial: Some(facts), .. } if !facts.actions.is_empty())
+    );
+    let ask = WaitId::question(&StepId::from("ask"), 1);
+    let stand_in = StandIn {
+        from: vec![Reference::new("read", ["total", "näive"])],
+        shown_as: Some("[the total step 1 would give back]".to_owned()),
+    };
+    let would_do = WouldDo {
+        action: planned.action.clone(),
+        connection: planned.connection,
+        inputs: planned.inputs.clone(),
+        class: planned.class,
+        leaves_computer: true,
+        undo: planned.undo.clone(),
+        stand_ins: BTreeMap::from([
+            ("subject".to_owned(), stand_in.clone()),
+            (
+                "label".to_owned(),
+                StandIn {
+                    from: Vec::new(),
+                    shown_as: None,
+                },
+            ),
+        ]),
+        sentence: "Would move \"a.pdf\" from “Inbox” into \u{0}Paid\n.".to_owned(),
+        put_back: Some("Would move it back.".to_owned()),
+        approved_by: Some(ask.clone()),
+        would_ask: Some(StepId::from("ask")),
+        why: NotDone::RestsOnStandIn,
+        gives_back: nested.clone(),
+    };
+    // The same with everything that can be left out left out.
+    let bare = WouldDo {
+        connection: None,
+        inputs: BTreeMap::new(),
+        undo: None,
+        stand_ins: BTreeMap::new(),
+        put_back: None,
+        approved_by: None,
+        would_ask: None,
+        why: NotDone::Changes,
+        gives_back: Value::record([]),
+        ..would_do.clone()
+    };
+    let would = |assuming: Vec<Assumption>, would: Would| {
+        RunEvent::Would(WouldStep {
+            step: step.clone(),
+            occurrence: Occurrence::default(),
+            assuming,
+            would,
+        })
+    };
+    let either_way = Assumption {
+        step: StepId::from("large"),
+        answer: Assumed::EitherWay,
+    };
+    let yes = Assumption {
+        step: StepId::from("wet"),
+        answer: Assumed::Yes,
+    };
+    let no = Assumption {
+        step: StepId::from("dry"),
+        answer: Assumed::No,
+    };
+    vec![
+        tried,
+        would(vec![either_way, yes], Would::Do(Box::new(would_do.clone()))),
+        would(Vec::new(), Would::Do(Box::new(bare))),
+        would(
+            vec![no],
+            Would::Ask(Box::new(WouldAsk {
+                text: "Pay \"Acme\" 499.5?".to_owned(),
+                answer: AskKind::Choice {
+                    options: vec!["Yes".to_owned(), "Später".to_owned()],
+                },
+                who: vec![
+                    Who::Me,
+                    Who::Person {
+                        name: "Sam".to_owned(),
+                    },
+                ],
+                expires_after_ms: u64::MAX,
+                then: WhenExpired::AskSomeoneElse,
+                covers: Some(Covered {
+                    stand_ins: would_do.stand_ins,
+                    ..Covered::of(planned)
+                }),
+                gives_back: nested.clone(),
+            })),
+        ),
+        would(
+            Vec::new(),
+            Would::Wait(WouldWait {
+                ms: 600_000,
+                cut_short: true,
+            }),
+        ),
+        would(
+            Vec::new(),
+            Would::Stop {
+                message: "All done: ½ ≠ ¼".to_owned(),
+            },
+        ),
+        would(
+            Vec::new(),
+            Would::EitherWay {
+                because: stand_in.from,
+            },
+        ),
+        would(
+            Vec::new(),
+            Would::End {
+                why: WouldEnd::Failed {
+                    reason: "The step has no result to use.".to_owned(),
+                },
+            },
+        ),
+        RunEvent::Would(WouldStep {
+            step: step.clone(),
+            occurrence: Occurrence(vec![2, 0]),
+            assuming: Vec::new(),
+            would: Would::End {
+                why: WouldEnd::Limit {
+                    limit: LimitHit::Sends,
+                },
+            },
+        }),
+        RunEvent::WaitCutShort { wait: ask },
+        RunEvent::Finished {
+            outcome: Outcome::Trial {
+                end: Box::new(Outcome::Done),
+                would_stop_at: 0,
+            },
+        },
+        RunEvent::Finished {
+            outcome: Outcome::Trial {
+                end: Box::new(Outcome::StoppedByStep {
+                    step,
+                    message: "It would say: “done”".to_owned(),
+                }),
+                would_stop_at: u32::MAX,
+            },
+        },
+    ]
 }
 
 /// The name each kind of entry is saved under, as the core pins them in
-/// `every_kind_of_entry_has_a_name_in_the_saved_journal`.
-const KINDS: [&str; 18] = [
+/// `every_kind_of_entry_has_a_name_in_the_saved_journal`, with the two only a
+/// trial run writes.
+const KINDS: [&str; 20] = [
     "started",
     "resumed",
     "step_planned",
@@ -1117,6 +1332,8 @@ const KINDS: [&str; 18] = [
     "limit_reached",
     "stopped",
     "finished",
+    "would",
+    "wait_cut_short",
 ];
 
 fn kind_of(event: &RunEvent) -> String {
@@ -1292,12 +1509,18 @@ async fn a_run_reads_back_the_same_at_every_position_after_the_store_is_reopened
         })
     );
     assert_eq!(state.rejected(), []);
+    let index = stored_index(&store, &run).await;
+    assert_eq!(index, RunIndex::of(&state));
+    assert!(!index.in_progress && index.waits.is_empty() && index.timers.is_empty());
     assert_eq!(
-        stored_index(&store, &run).await,
-        RunIndex {
-            in_progress: false,
-            waits: Vec::new(),
-            timers: Vec::new(),
+        (index.started_at, index.ended_at),
+        (Some(Timestamp(1_000)), entries.last().map(|last| last.at))
+    );
+    assert_eq!(
+        index.summary,
+        RunSummary::Ended {
+            outcome: RunEnding::SaidStop,
+            words: "It finished and said: All done.".to_owned(),
         }
     );
     assert_eq!(
@@ -1366,6 +1589,7 @@ async fn a_question_asked_again_under_the_same_name_is_one_row() {
             in_progress: true,
             waits,
             timers: Vec::new(),
+            ..index_of(&entries)
         };
         store.append(&run, entry, index).await.unwrap();
     };
@@ -1703,6 +1927,7 @@ async fn a_first_entry_is_held_to_the_same_rule_as_every_other() {
     assert_eq!(store.load(&run).await.unwrap(), before);
     // And that event is still free to start a run of its own.
     let fresh = first_entry(&definition, "run-3", &other, 1, 5_000);
+    let index = index_of(std::slice::from_ref(&fresh));
     assert_eq!(
         store
             .start_run(&definition.id, &other, &RunId::from("run-3"), fresh, index)
@@ -2257,10 +2482,16 @@ async fn what_an_entry_holds_is_never_written_to_the_log() {
     );
     let state = fold(std::slice::from_ref(&first));
     let asked = state.entry(1, Timestamp(2_000), RunEvent::WaitOpened(question.clone()));
+    // What the list says of a run can hold a person's words too.
     let index = RunIndex {
         in_progress: true,
         waits: vec![question],
         timers: vec![(TimerRef::RunTime, Timestamp(9_000))],
+        summary: RunSummary::Ended {
+            outcome: RunEnding::SaidStop,
+            words: format!("It finished and said: {SECRET}"),
+        },
+        ..RunIndex::of(&state)
     };
     store
         .append(&run, asked.clone(), index.clone())
@@ -2277,6 +2508,14 @@ async fn what_an_entry_holds_is_never_written_to_the_log() {
     assert_eq!(store.load(&run).await.unwrap().entries.len(), 2);
     assert_eq!(store.open_waits().await.unwrap().len(), 1);
     assert_eq!(store.due_timers(Timestamp(9_000)).await.unwrap().len(), 1);
+    // The list of runs carries the summary, and its words stay out of the log
+    // when it is written, read and counted.
+    let listed = store.list_runs(&definition.id, 10, None).await.unwrap();
+    assert!(matches!(
+        &listed[0].summary,
+        RunSummary::Ended { words, .. } if words.contains(SECRET)
+    ));
+    assert_eq!(store.count_runs(&definition.id).await.unwrap(), 1);
     drop(listening);
 
     let heard = listener.lines();
