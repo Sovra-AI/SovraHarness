@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::time_zone::LocalZone;
 use crate::workflows::definition::{
     Budgets, Comparison, IfStep, Number, Reference, StopStep, Value, WaitFor, WaitStep,
 };
@@ -1410,24 +1411,44 @@ fn nothing_that_can_end_the_run_may_follow_a_step_that_cannot_be_undone() {
 }
 
 #[test]
-fn the_sentence_about_an_earlier_step_is_read_for_its_number() {
+fn the_step_that_cannot_be_undone_is_read_from_the_finding_and_never_from_its_words() {
     let definition = invoices();
-    let find = |message: &str| earlier_step(message, &definition);
-    assert_eq!(
-        find("Step 3 comes after step 1, which cannot be put back."),
-        Some(id("read"))
-    );
-    assert_eq!(
-        find("Step 3 comes after step 2.2, which cannot be put back, and"),
-        Some(id("tell"))
-    );
-    assert_eq!(find("Step 3 comes after step 9, which"), None);
-    assert_eq!(find("Step 3 is in the wrong place."), None);
-    // Without the number the refusal still says what is wrong.
+    // However the checker words it, the refusal names the step the finding
+    // carries.
     let finding = Finding {
         severity: crate::workflows::Severity::Error,
         kind: FindingKind::AfterFinal,
         step: Some(id("file")),
+        other: Some(id("tell")),
+        message: "Worded another way, with step 9 and step 1 in it.".to_owned(),
+    };
+    let refusal = refusal_for(&finding, &definition, &definition);
+    assert_eq!(
+        said(&refusal),
+        (
+            RefusalKind::AfterFinal,
+            "Once step 2.2 is done it cannot be undone, so nothing after it may be able to end \
+             the workflow early. With this change, step 3 could.",
+            Some("Put step 3 before step 2.2, or move step 2.2 and its question to the end.")
+        )
+    );
+    assert_eq!(refusal.steps, [id("tell"), id("file")]);
+    // Every finding of this kind the checker makes names both steps.
+    let mut after = asked_first("message.send");
+    after.steps.push(approval("again"));
+    let found: Vec<(Option<StepId>, Option<StepId>)> = check(&after, &catalogue())
+        .findings
+        .into_iter()
+        .filter(|finding| finding.kind == FindingKind::AfterFinal)
+        .map(|finding| (finding.step, finding.other))
+        .collect();
+    assert_eq!(found, [(Some(id("again")), Some(id("only")))]);
+    // A finding that names no second step still says what is wrong.
+    let finding = Finding {
+        severity: crate::workflows::Severity::Error,
+        kind: FindingKind::AfterFinal,
+        step: Some(id("file")),
+        other: None,
         message: "Worded another way.".to_owned(),
     };
     let refusal = refusal_for(&finding, &definition, &definition);

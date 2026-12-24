@@ -47,6 +47,17 @@ pub const MAX_RESULT_DEPTH: usize = 16;
 pub const MAX_STEPS: u32 = 200;
 /// How many **If** steps may sit inside one another.
 pub const MAX_DEPTH: usize = 5;
+/// How far into **If** steps Sovra follows a file before it stops reading.
+///
+/// The checker refuses the first step past [`MAX_DEPTH`]; this only keeps a
+/// hostile file from being walked without end. The outline, the checker, the
+/// picture and every edit read exactly this far, so they all see the same
+/// steps: a step one of them could reach and another could not would be a
+/// step a person is shown and cannot change, or can change and is not shown.
+pub const MAX_READ_DEPTH: usize = MAX_DEPTH * 4;
+/// The most letters a step's short name may have. The checker refuses a
+/// longer one, and [`Definition::new_step_id`] never makes one.
+pub const MAX_STEP_NAME_CHARS: usize = 40;
 /// The longest one step may be given.
 pub const MAX_STEP_TIME_MS: u64 = 3_600_000;
 /// The longest one run may be given.
@@ -1006,7 +1017,7 @@ fn outline_from<'a>(
         // The tree is bounded by the checker, but a file is outlined before it
         // is checked, so stop descending well past any depth Sovra accepts.
         if let Step::If(inner) = step
-            && around.len() < MAX_DEPTH * 4
+            && around.len() < MAX_READ_DEPTH
         {
             outline_from(&inner.then, Some(&number), &path, Branch::Then, 0, rows);
             outline_from(

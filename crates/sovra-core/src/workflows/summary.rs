@@ -317,10 +317,17 @@ fn expiry_words(step: &AskStep) -> String {
     }
 }
 
+/// What starts the workflow, as the step list words it after "When:", full
+/// stop included: "weekdays at 9:00." Whoever has to say when a workflow
+/// starts in the middle of a sentence of its own uses this.
+pub(super) fn when_phrase(when: When) -> String {
+    without_lead(when_words(when), "When: ")
+}
+
 /// The **When** line without its leading "When:", for a box whose header
 /// already says it: "I press Run."
 pub(super) fn when_without_kind(when: When) -> String {
-    without_lead(when_words(when), "When: ")
+    when_phrase(when)
 }
 
 fn without_lead(sentence: String, lead: &str) -> String {

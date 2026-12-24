@@ -1,0 +1,1 @@
+- **Workflow groundwork is safer.** A step's sentence now says everything the step will do, a folder is the one picked for the workflow and never one worked out while it runs, and what a change lets a workflow reach is named exactly. Nothing on screen changes yet. See [Workflow internals](docs/workflow-internals.md).

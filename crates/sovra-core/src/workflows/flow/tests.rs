@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::workflows::definition::{
-    Comparison, Limits, MAX_DEPTH, MAX_STEPS, Place, Value, WaitFor, WaitStep,
+    Comparison, Limits, MAX_DEPTH, MAX_READ_DEPTH, MAX_STEPS, Place, Value, WaitFor, WaitStep,
 };
 use crate::workflows::summary::sentences;
 use crate::workflows::testing::{self, catalogue, invoices, morning, one_step};
@@ -1502,7 +1502,7 @@ fn the_deepest_file_sovra_reads_lays_out_and_says_what_it_left_out() {
         .unwrap();
     assert!(deepest < 400, "a file is read however deep it is");
     assert!(
-        deepest > MAX_DEPTH * 4,
+        deepest > MAX_READ_DEPTH,
         "the deepest file is deeper than the step list reads"
     );
     let definition = Definition::from_json(&nested_file(deepest)).unwrap();

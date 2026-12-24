@@ -37,22 +37,11 @@ use super::address::{SequenceRef, Slot};
 use super::check::{Finding, FindingKind, Report, check};
 use super::definition::{
     AskKind, AskStep, Definition, DefinitionHash, DoStep, EditorOnly, Input, Limits,
-    MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_STEPS, OnExpiry, Overlap, Part, Place, SCHEMA_VERSION,
-    Step, StepId, Template, When, Who, WorkflowId,
+    MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_READ_DEPTH, MAX_STEP_NAME_CHARS, MAX_STEPS, OnExpiry,
+    Overlap, Part, Place, SCHEMA_VERSION, Step, StepId, Template, When, Who, WorkflowId,
 };
 use super::effects::{ActionCatalogue, ActionName, EffectClass, Phrase};
-use super::summary::{sentences, span_words};
-use crate::time_zone::LocalZone;
-
-/// How far into **If** steps an edit can reach: as far as
-/// [`Definition::outline`] reads, so an edit names exactly the steps a person
-/// is shown.
-const WALK_DEPTH: usize = MAX_DEPTH * 4;
-
-/// The most letters a step's name may have. The checker owns the rule. This
-/// copy only lets [`Definition::new_step_id`] make a name the checker takes,
-/// and a test keeps the two in step.
-const MAX_STEP_NAME_CHARS: usize = 40;
+use super::summary::{span_words, when_phrase};
 
 // ---------------------------------------------------------------------------
 // The edits
@@ -1128,8 +1117,9 @@ fn refusal_for(finding: &Finding, was: &Definition, next: &Definition) -> Refusa
             named(step)
         )),
         FindingKind::AfterFinal => {
-            let earlier = earlier_step(&finding.message, next);
-            match &earlier {
+            // The checker names the step that cannot be undone. A finding
+            // that names none still says what is wrong.
+            match &finding.other {
                 Some(earlier) => Refusal::new(
                     RefusalKind::AfterFinal,
                     format!(
@@ -1194,25 +1184,6 @@ fn refusal_for(finding: &Finding, was: &Definition, next: &Definition) -> Refusa
     }
 }
 
-/// The step that cannot be undone, which an "after a final step" finding is
-/// about.
-///
-/// A [`Finding`] carries only the later step. The earlier one is in its
-/// sentence alone, as a number, so it is read from there and turned back into
-/// the step. `None` when the sentence no longer reads that way, and the
-/// refusal then speaks of "a step that cannot be undone".
-fn earlier_step(message: &str, next: &Definition) -> Option<StepId> {
-    let (_, rest) = message.split_once(" comes after step ")?;
-    let end = rest
-        .find(|letter: char| !(letter.is_ascii_digit() || letter == '.'))
-        .unwrap_or(rest.len());
-    let number = rest.get(..end)?.trim_end_matches('.');
-    next.outline()
-        .into_iter()
-        .find(|row| row.number == number)
-        .map(|row| row.step.id().clone())
-}
-
 // ---------------------------------------------------------------------------
 // Finding steps
 // ---------------------------------------------------------------------------
@@ -1244,7 +1215,7 @@ fn spot_of(steps: &[Step], id: &StepId) -> Option<Spot> {
                 return Some(index);
             }
             if let Step::If(inner) = step
-                && hops.len() < WALK_DEPTH
+                && hops.len() < MAX_READ_DEPTH
             {
                 for (side, list) in [
                     (Side::Then, &inner.then),
@@ -1607,8 +1578,8 @@ pub fn widenings(
             steps: Vec::new(),
             words: format!(
                 "When this workflow starts has changed. Before: {} Now: {}",
-                when_words(before, catalogue),
-                when_words(after, catalogue)
+                when_phrase(before.when),
+                when_phrase(after.when)
             ),
         });
     }
@@ -1647,7 +1618,7 @@ impl<'a> Reading<'a> {
                     next: steps.get(index + 1),
                 });
                 if let Step::If(inner) = step
-                    && around.len() < WALK_DEPTH
+                    && around.len() < MAX_READ_DEPTH
                 {
                     for (side, list) in [
                         (Side::Then, &inner.then),
@@ -2178,22 +2149,6 @@ fn raised_limits(was: &Limits, now: &Limits, found: &mut Vec<Widening>) {
         ),
         (Overlap::Skip, Overlap::Skip) | (Overlap::Queue, Overlap::Skip | Overlap::Queue) => {}
     }
-}
-
-/// What starts the workflow, as the step list words it after "When:", full
-/// stop included: "I press Run."
-fn when_words(definition: &Definition, catalogue: &ActionCatalogue) -> String {
-    let only_when = Definition {
-        when: definition.when,
-        ..Definition::draft(definition.id.clone(), String::new())
-    };
-    // The zone is only used to read out a moment a Wait names, and this
-    // workflow has no steps.
-    let line = sentences(&only_when, catalogue, &LocalZone::utc())
-        .into_iter()
-        .next()
-        .map_or_else(String::new, |line| line.text);
-    line.strip_prefix("When: ").unwrap_or(&line).to_owned()
 }
 
 #[cfg(test)]

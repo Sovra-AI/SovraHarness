@@ -13,23 +13,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Comparison, Definition, DoStep, IfStep, Input,
-    MAX_ACTION_CALLS, MAX_DEPTH, MAX_QUEUE, MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY, MAX_SENDS,
-    MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES, MAX_WAIT_MS, OnExpiry, Part, Reference, SCHEMA_VERSION,
-    Shape, Step, StepId, StopStep, Template, WaitFor, WaitStep, When, Who, references_of,
+    MAX_ACTION_CALLS, MAX_DEPTH, MAX_QUEUE, MAX_READ_DEPTH, MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY,
+    MAX_SENDS, MAX_STEP_NAME_CHARS, MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES, MAX_WAIT_MS, OnExpiry,
+    Part, Reference, SCHEMA_VERSION, Shape, Step, StepId, StopStep, Template, WaitFor, WaitStep,
+    When, Who, references_of,
 };
 use super::effects::{ActionCatalogue, ActionSpec, EffectClass};
 use super::summary::{field_words, span_words};
 
 /// The most choices or boxes one question may hold.
 const MAX_ANSWER_PARTS: usize = 10;
-const MAX_NAME_CHARS: usize = 40;
+/// The most letters the name of one box of a form may have.
+const MAX_FIELD_NAME_CHARS: usize = 40;
 const MAX_ID_CHARS: usize = 64;
 const MAX_TITLE_CHARS: usize = 80;
 const MAX_DESCRIPTION_CHARS: usize = 500;
-/// How far into **If** steps the checker follows a file. `size` reports the
-/// first step past [`MAX_DEPTH`]; this only keeps a hostile file from being
-/// walked without end.
-const WALK_DEPTH: usize = MAX_DEPTH * 4;
 
 /// How much a finding matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,6 +82,11 @@ pub struct Finding {
     pub kind: FindingKind,
     /// The step it is about, when it is about one.
     pub step: Option<StepId>,
+    /// A second step it is about, when the fault lies between two: the step
+    /// that cannot be put back, for [`FindingKind::AfterFinal`], and the
+    /// question, for [`FindingKind::UsesOwnApproval`]. Whoever words the
+    /// finding again reads the step from here and never from `message`.
+    pub other: Option<StepId>,
     pub message: String,
 }
 
@@ -158,7 +161,7 @@ fn branches_into<'a>(
         // The first step keeps a name that is used twice, as everywhere else.
         found.entry(step.id()).or_insert_with(|| around.clone());
         if let Step::If(inner) = step
-            && around.len() < WALK_DEPTH
+            && around.len() < MAX_READ_DEPTH
         {
             for (branch, taken) in [(&inner.then, true), (&inner.otherwise, false)] {
                 around.push((&inner.id, taken));
@@ -193,8 +196,8 @@ struct Scope<'a> {
     sure: BTreeMap<&'a StepId, Gives>,
     /// What was put into `sure`, in order, with what it replaced.
     added: Vec<(&'a StepId, Option<Gives>)>,
-    /// The number of a step before this point that cannot be put back.
-    after_final: Option<String>,
+    /// A step before this point that cannot be put back, with its number.
+    after_final: Option<(&'a StepId, String)>,
 }
 
 impl<'a> Scope<'a> {
@@ -270,12 +273,24 @@ impl<'a> Checker<'a> {
             severity,
             kind,
             step: step.cloned(),
+            other: None,
             message,
         });
     }
 
     fn error(&mut self, kind: FindingKind, step: Option<&StepId>, message: String) {
         self.find(Severity::Error, kind, step, message);
+    }
+
+    /// An error that lies between two steps: `step`, and `other`.
+    fn error_between(&mut self, kind: FindingKind, step: &StepId, other: &StepId, message: String) {
+        self.findings.push(Finding {
+            severity: Severity::Error,
+            kind,
+            step: Some(step.clone()),
+            other: Some(other.clone()),
+            message,
+        });
     }
 
     fn warn(&mut self, kind: FindingKind, step: Option<&StepId>, message: String) {
@@ -689,12 +704,13 @@ impl<'a> Checker<'a> {
         how: &str,
         fix: &str,
     ) {
-        let Some(earlier) = &scope.after_final else {
+        let Some((earlier_id, earlier)) = &scope.after_final else {
             return;
         };
-        self.error(
+        self.error_between(
             FindingKind::AfterFinal,
-            Some(id),
+            id,
+            earlier_id,
             format!(
                 "Step {number} comes after step {earlier}, which cannot be put back, and {how} \
                  step {number} would end the workflow there with step {earlier} already done. \
@@ -704,14 +720,14 @@ impl<'a> Checker<'a> {
     }
 
     fn step_name(&mut self, id: &'a StepId, number: &str) {
-        if !is_short_name(id.as_str(), MAX_NAME_CHARS) {
+        if !is_short_name(id.as_str(), MAX_STEP_NAME_CHARS) {
             self.error(
                 FindingKind::StepName,
                 Some(id),
                 format!(
                     "Step {number} has a name Sovra cannot use (\"{id}\"). A step's name can \
                      only use small letters, digits, \"-\" and \"_\", and at most \
-                     {MAX_NAME_CHARS} of them."
+                     {MAX_STEP_NAME_CHARS} of them."
                 ),
             );
         }
@@ -768,11 +784,12 @@ impl<'a> Checker<'a> {
             spec.facts().strictest_class(&step.inputs)
         });
         if !class.may_repeat()
-            && let Some(earlier) = &scope.after_final
+            && let Some((earlier_id, earlier)) = &scope.after_final
         {
-            self.error(
+            self.error_between(
                 FindingKind::AfterFinal,
-                id,
+                &step.id,
+                earlier_id,
                 format!(
                     "Step {number} comes after step {earlier}, which cannot be put back. Only \
                      steps that read, or that are safe to repeat, may follow it. Move step \
@@ -785,7 +802,9 @@ impl<'a> Checker<'a> {
         }
         if class == EffectClass::Final {
             self.ask_comes_first(step, number, previous);
-            scope.after_final.get_or_insert_with(|| number.to_owned());
+            scope
+                .after_final
+                .get_or_insert_with(|| (&step.id, number.to_owned()));
         }
         if spec.is_some_and(ActionSpec::leaves_computer)
             && self.definition.limits.budgets.sends_per_run == 0
@@ -822,9 +841,10 @@ impl<'a> Checker<'a> {
                 || format!("\"{}\"", asked.id),
                 |theirs| format!("step {theirs}"),
             );
-            self.error(
+            self.error_between(
                 FindingKind::UsesOwnApproval,
-                Some(step.id()),
+                step.id(),
+                &asked.id,
                 format!(
                     "Step {number} uses the answer to {theirs}, the question that asks whether \
                      step {number} may go ahead. A yes covers exactly what step {number} will \
@@ -1168,7 +1188,7 @@ impl<'a> Checker<'a> {
                     ));
                 }
                 for field in fields {
-                    if !is_short_name(&field.name, MAX_NAME_CHARS) || field.name == ANSWERED {
+                    if !is_short_name(&field.name, MAX_FIELD_NAME_CHARS) || field.name == ANSWERED {
                         wrong.push(format!(
                             "Step {number} has a box with a name Sovra cannot use (\"{}\"). Use \
                              small letters, digits, \"-\" and \"_\".",
@@ -1337,7 +1357,7 @@ impl<'a> Checker<'a> {
             );
         }
         // Past any depth Sovra accepts, which `size` has already reported.
-        if depth >= WALK_DEPTH {
+        if depth >= MAX_READ_DEPTH {
             return false;
         }
         // Each branch starts from what was true before the If and leaves the
@@ -1472,7 +1492,7 @@ fn ways(steps: &[Step], depth: usize, cost: &impl Fn(&Step) -> (u64, u64)) -> Wa
                 through = None;
             }
             // Past the depth the checker follows, an If is left out.
-            Step::If(_) if depth >= WALK_DEPTH => {}
+            Step::If(_) if depth >= MAX_READ_DEPTH => {}
             Step::If(inner) => {
                 let then = ways(&inner.then, depth + 1, cost);
                 let otherwise = ways(&inner.otherwise, depth + 1, cost);
@@ -2986,6 +3006,61 @@ mod tests {
                 .any(|finding| finding.kind == FindingKind::Reference),
             "the last step was not checked"
         );
+    }
+
+    #[test]
+    fn a_finding_between_two_steps_names_both() {
+        let between = |definition: &Definition, kind: FindingKind| -> Vec<(String, String)> {
+            check(definition, &catalogue())
+                .findings
+                .into_iter()
+                .filter(|finding| finding.kind == kind)
+                .map(|finding| {
+                    (
+                        finding.step.expect("it is about a step").to_string(),
+                        finding.other.expect("and about a second").to_string(),
+                    )
+                })
+                .collect()
+        };
+        let pair = |step: &str, other: &str| (step.to_owned(), other.to_owned());
+        // A question after a step that cannot be put back: the later step,
+        // then the step that cannot be put back.
+        let mut definition = asked_first("message.send");
+        definition.steps.push(approval("again"));
+        assert_eq!(
+            between(&definition, FindingKind::AfterFinal),
+            [pair("again", "only")]
+        );
+        // A step that is not safe to repeat after one: the same two.
+        let mut definition = asked_first("message.send");
+        definition
+            .steps
+            .push(renamed(only_step("mail.move"), "file"));
+        assert_eq!(
+            between(&definition, FindingKind::AfterFinal),
+            [pair("file", "only")]
+        );
+        // A step that uses its own approval: the step, then the question.
+        let mut definition = asked_first("message.send");
+        do_step(&mut definition, 1).inputs.insert(
+            "text".to_owned(),
+            Input::From(Reference::new("ask", ["approved"])),
+        );
+        assert_eq!(
+            between(&definition, FindingKind::UsesOwnApproval),
+            [pair("only", "ask")]
+        );
+        // Every other finding is about one step or none.
+        for (what, definition, _, _) in refused() {
+            for finding in check(&definition, &catalogue()).findings {
+                let two = matches!(
+                    finding.kind,
+                    FindingKind::AfterFinal | FindingKind::UsesOwnApproval
+                );
+                assert_eq!(finding.other.is_some(), two, "{what}: {finding:?}");
+            }
+        }
     }
 
     #[test]

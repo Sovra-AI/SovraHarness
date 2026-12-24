@@ -54,11 +54,11 @@ pub use check::{Finding, FindingKind, Report, Severity, check};
 pub use definition::{
     AskKind, AskStep, Budgets, Comparison, ConnectionKind, Definition, DefinitionHash, DoStep,
     EditorOnly, FieldKind, FormField, IfStep, Input, Limits, MAX_ACTION_CALLS,
-    MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_QUEUE, MAX_RESULT_BYTES, MAX_RESULT_DEPTH,
-    MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY, MAX_SENDS, MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES,
-    MAX_WAIT_MS, Number, OnExpiry, OutlineRow, Overlap, Part, Place, Reference, SCHEMA_VERSION,
-    Shape, Step, StepId, StepPath, StopStep, Template, Value, WaitFor, WaitStep, When, Who,
-    WorkflowId,
+    MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_QUEUE, MAX_READ_DEPTH, MAX_RESULT_BYTES, MAX_RESULT_DEPTH,
+    MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY, MAX_SENDS, MAX_STEP_NAME_CHARS, MAX_STEP_TIME_MS, MAX_STEPS,
+    MAX_TRIES, MAX_WAIT_MS, Number, OnExpiry, OutlineRow, Overlap, Part, Place, Reference,
+    SCHEMA_VERSION, Shape, Step, StepId, StepPath, StopStep, Template, Value, WaitFor, WaitStep,
+    When, Who, WorkflowId,
 };
 pub use edit::{
     Applied, Edit, EditHistory, Refusal, RefusalKind, Reverse, Widening, WideningKind, apply_edit,
