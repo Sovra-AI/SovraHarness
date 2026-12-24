@@ -19,7 +19,7 @@ use sovra_core::workflows::{
 const NEW_WAIT_MS: u64 = 60_000;
 const NEW_ANSWER_MS: u64 = 3_600_000;
 /// What a new **Stop** says until the person writes their own words.
-const NEW_STOP_WORDS: &str = "This workflow stopped here.";
+const NEW_STOP_WORDS: &str = "This workflow stopped here";
 
 /// The kinds of step a person can add, in the order the chooser shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

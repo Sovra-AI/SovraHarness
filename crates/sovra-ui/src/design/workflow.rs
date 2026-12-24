@@ -133,7 +133,7 @@ pub(super) fn build(mode: ThemeMode) -> WorkflowTokens {
         grid_step: rem(28.),
         grid_min_step: rem(20.),
         reading_width: rem(320.),
-        pane_picture_min_height: rem(240.),
+        pane_picture_min_height: rem(320.),
         pane_list_max_height: rem(192.),
         backdrop: if dark {
             canvas.blend(colour(INDIGO).alpha(0.07))

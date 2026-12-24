@@ -323,9 +323,14 @@ the pane draws again from the event that answers.
 
 - **One column that scrolls as one.** Header, bands, picture, then the
   workflow read as steps. The picture takes the height that is left and never
-  less than `workflow.pane_picture_min_height` (15rem). A pane too short for
+  less than `workflow.pane_picture_min_height` (20rem). A pane too short for
   that scrolls as a whole, so the picture is never a strip. The wheel over
   the picture moves the picture; over anything else it scrolls the pane.
+- **What just appeared is scrolled into view.** A sheet that opens, the
+  reason a change in the picture was refused, and what a newly added step
+  still needs are each brought into view once, by the least scrolling
+  (`ScrollHandle::scroll_to_item`). The parts are the pane's own children so
+  that it can.
 - **The header wraps.** The name and the slot's own buttons are one row, the
   state is a line under it, and the controls are a wrapping row. In a
   Compact pane **Undo** and **Redo** show their icons only; the others keep

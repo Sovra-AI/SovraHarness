@@ -595,6 +595,26 @@ fn box_of(scene: &FlowScene, name: &str) -> usize {
         .unwrap()
 }
 
+/// Presses a box of the picture. The picture draws only what is inside it, so
+/// a box that is out of sight is brought in first, as a person would with Fit.
+fn press_box(window: &mut Window, at: usize, cx: &mut App) {
+    reveal(window, "workflow-pane", "workflow-flow-canvas", cx);
+    let drawn = |window: &Window| {
+        let canvas = window.find("workflow-flow-canvas").bounds();
+        window
+            .try_find(("workflow-flow-box", at))
+            .is_some_and(|one| canvas.contains(&one.bounds().center()))
+    };
+    if !drawn(window) {
+        window.click("workflow-flow-fit", cx);
+        frames(window, cx);
+    }
+    assert!(drawn(window), "box {at} is in the picture after Fit");
+    // The pane may be scrolled so that this part of the picture is under its edge.
+    reveal(window, "workflow-pane", ("workflow-flow-box", at), cx);
+    window.click(("workflow-flow-box", at), cx);
+}
+
 // ---------------------------------------------------------------------------
 // The Workflows page
 // ---------------------------------------------------------------------------
@@ -1812,7 +1832,7 @@ fn a_step_is_added_from_a_plus_and_from_the_keyboard(cx: &mut TestAppContext) {
     // the same chooser, and Escape gives the keyboard back to the picture.
     desk.with(cx, |window, cx| {
         reveal(window, "workflow-pane", "workflow-flow-canvas", cx);
-        window.click(("workflow-flow-box", 0usize), cx);
+        press_box(window, 0usize, cx);
     });
     desk.with(cx, |window, cx| {
         // The sheet that opened has the keyboard, and Escape hands it back.
@@ -1869,7 +1889,7 @@ fn a_step_opens_to_be_read_and_removed(cx: &mut TestAppContext) {
 
     // The When is read, and says plainly that it cannot be changed here yet.
     desk.with(cx, |window, cx| {
-        window.click(("workflow-flow-box", 0usize), cx);
+        press_box(window, 0usize, cx);
     });
     desk.with(cx, |window, cx| {
         assert_eq!(window.find("workflow-when-sheet").label(), Some("When"));
@@ -1890,7 +1910,7 @@ fn a_step_opens_to_be_read_and_removed(cx: &mut TestAppContext) {
     let tell = box_of(&scene, "tell");
     desk.with(cx, |window, cx| {
         reveal(window, "workflow-pane", "workflow-flow-canvas", cx);
-        window.click(("workflow-flow-box", tell), cx);
+        press_box(window, tell, cx);
     });
     desk.with(cx, |window, cx| {
         assert_eq!(window.find("workflow-step-sheet").label(), Some("Step 1"));
@@ -1939,7 +1959,7 @@ fn a_step_opens_to_be_read_and_removed(cx: &mut TestAppContext) {
     let check = box_of(&scene, "check");
     desk.with(cx, |window, cx| {
         reveal(window, "workflow-pane", "workflow-flow-canvas", cx);
-        window.click(("workflow-flow-box", check), cx);
+        press_box(window, check, cx);
     });
     desk.with(cx, |window, cx| {
         assert_eq!(window.find("workflow-step-sheet").label(), Some("Step 2"));
@@ -2660,6 +2680,101 @@ fn the_workflow_reads_as_steps_with_each_blank_and_finding_beside_its_step(
             window.remove_window();
         });
         assert_eq!(desk.sent(), [], "reading changes nothing at {where_}");
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+#[gpui_kit::test]
+fn what_just_appeared_is_brought_into_view_in_a_short_pane(cx: &mut TestAppContext) {
+    // The smallest window, at both text sizes: the pane is shorter than its
+    // header and its picture together, so it scrolls.
+    for size in [(640., 420., 100), (640., 420., 200)] {
+        let where_ = format!("{size:?}");
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let mut model = Model::new(
+            "w1",
+            "Morning summary",
+            &[add(0, wait("pause")), add(1, stop("end"))],
+        );
+        desk.open(cx, &model);
+        let in_view = |window: &Window, id: &'static str| {
+            let pane = window.find("workflow-pane").bounds();
+            let part = window.find(id).bounds();
+            part.top() >= pane.top() - px(1.) && part.bottom() <= pane.bottom() + px(1.)
+        };
+
+        // Why a move was refused is under the picture. It is scrolled to.
+        desk.tell(
+            cx,
+            DeskEvent::Refused {
+                id: Some(model.id()),
+                request_id: None,
+                refusal: DeskRefusal::plain(
+                    Asked::Edit,
+                    Proposer::Person,
+                    "Step 2 cannot be moved into its own branch.",
+                ),
+            },
+        );
+        desk.with(cx, |window, _| {
+            assert!(
+                in_view(window, "workflow-refusal"),
+                "the refusal is out of sight at {where_}: {:?} in {:?}",
+                window.find("workflow-refusal").bounds(),
+                window.find("workflow-pane").bounds()
+            );
+        });
+
+        // A sheet opened from the picture sits above it, which is above the
+        // fold once the pane is scrolled down. It is scrolled to as well.
+        desk.with(cx, |window, cx| {
+            wheel(window, "workflow-pane", px(-2000.), cx);
+            press_box(window, 0, cx);
+        });
+        desk.with(cx, |window, _| {
+            assert!(
+                in_view(window, "workflow-when-sheet"),
+                "the sheet is out of sight at {where_}: {:?} in {:?}",
+                window.find("workflow-when-sheet").bounds(),
+                window.find("workflow-pane").bounds()
+            );
+        });
+
+        // A step that was just added is picked, and what is said about it
+        // under the picture is in view.
+        desk.with(cx, |window, cx| window.press("escape", cx));
+        desk.tell(cx, model.edit(&[add(2, wait("again"))]));
+        desk.with(cx, |window, cx| {
+            wheel(window, "workflow-pane", px(2000.), cx);
+            frames(window, cx);
+            press_box(window, 0, cx);
+        });
+        desk.with(cx, |window, cx| {
+            window.press("escape", cx);
+            window.press("a", cx);
+            window.press("enter", cx);
+        });
+        desk.with(cx, |window, cx| press(window, "workflow-add-wait", cx));
+        let sent = desk.sent();
+        let [DeskCommand::ApplyEdits { edits, .. }] = sent.as_slice() else {
+            panic!("one step is added at {where_}: {sent:?}");
+        };
+        desk.tell(cx, model.edit(edits));
+        desk.with(cx, |window, _| {
+            assert!(
+                in_view(window, "workflow-picked-line"),
+                "the new step's line is out of sight at {where_}: {:?} in {:?}",
+                window.find("workflow-picked-line").bounds(),
+                window.find("workflow-pane").bounds()
+            );
+            // The keyboard went back to the picture the step was added from.
+            assert_eq!(
+                window.find("workflow-flow-canvas").focused(),
+                Some(true),
+                "{where_}"
+            );
+            window.remove_window();
+        });
         cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
     }
 }

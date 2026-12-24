@@ -144,7 +144,7 @@ why and what to do instead. The line stays until your next change.
 
 A new **If** looks at what the step before it found, so it can only be added
 after a **Do** or an **Ask me first**. A new **Wait** waits one minute and a
-new **Stop** says "This workflow stopped here." These cannot be changed yet.
+new **Stop** says "This workflow stopped here". These cannot be changed yet.
 
 ### Read it as steps
 

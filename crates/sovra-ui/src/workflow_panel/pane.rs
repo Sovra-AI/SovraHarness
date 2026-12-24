@@ -16,6 +16,7 @@ mod header;
 mod sheets;
 mod steps_read;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -24,7 +25,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    WeakEntity,
     Window, div,
 };
 use sovra_core::workflow_desk::{
@@ -108,6 +110,18 @@ enum Keyboard {
     Name,
 }
 
+/// A part of the pane that is scrolled into view when it appears, because
+/// the person just did what makes it appear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reveal {
+    /// The sheet that opened.
+    Sheet,
+    /// Why a change in the picture was refused.
+    Refusal,
+    /// What the step that was just added still needs.
+    Picked,
+}
+
 /// What the picture says about each step, kept so a sheet does not lay the
 /// picture out again to ask. It is of the picture last drawn, nothing more.
 #[derive(Debug, Default)]
@@ -180,6 +194,9 @@ pub(crate) struct WorkflowPane {
     focus: FocusHandle,
     sheet_focus: FocusHandle,
     keyboard: Option<Keyboard>,
+    scroll: ScrollHandle,
+    /// The part to scroll into view on the next frame. Read while drawing.
+    reveal: Cell<Option<Reveal>>,
     /// Held so the picture keeps reporting. Replaced with each new picture.
     picture_events: Subscription,
     _name_events: Subscription,
@@ -227,6 +244,8 @@ impl WorkflowPane {
             focus: cx.focus_handle(),
             sheet_focus: cx.focus_handle(),
             keyboard: None,
+            scroll: ScrollHandle::new(),
+            reveal: Cell::new(None),
             picture_events,
             _name_events: name_events,
         }
@@ -353,8 +372,13 @@ impl WorkflowPane {
                 if let Some(step) = self.adding.take()
                     && view.definition.find(&step).is_some()
                 {
+                    // The new step is picked, what it still needs is brought
+                    // into view, and the keyboard goes back to the picture
+                    // the step was added from.
                     self.sheet = Sheet::None;
                     self.select(Some(step), cx);
+                    self.keyboard = Some(Keyboard::Picture);
+                    self.reveal.set(Some(Reveal::Picked));
                 }
             }
             DeskEvent::ProposalWaiting { view, .. } if about(&view.id) => {
@@ -382,7 +406,11 @@ impl WorkflowPane {
                 self.follow(desk, cx);
                 self.happened = Some("Off.".to_owned());
             }
-            DeskEvent::Refused { id: Some(id), .. } if about(id) => {
+            DeskEvent::Refused {
+                id: Some(id),
+                refusal,
+                ..
+            } if about(id) => {
                 // Whatever was tried is not so: the picture shows the
                 // workflow as it is, and a step being added is not there.
                 self.adding = None;
@@ -390,6 +418,11 @@ impl WorkflowPane {
                     self.sheet = Sheet::None;
                 }
                 self.follow(desk, cx);
+                // Why a change in the picture was refused is under the
+                // picture, which a short pane has to scroll to.
+                if refusal.asked == Asked::Edit && refusal.by == Proposer::Person {
+                    self.reveal.set(Some(Reveal::Refusal));
+                }
             }
             DeskEvent::Failed {
                 id: Some(id),
@@ -616,6 +649,7 @@ impl WorkflowPane {
         self.more_open = false;
         self.renaming = false;
         self.keyboard = Some(Keyboard::Sheet);
+        self.reveal.set(Some(Reveal::Sheet));
         cx.notify();
     }
 
@@ -822,63 +856,71 @@ impl WorkflowPane {
             .into_any_element()
     }
 
-    /// Everything under the header while a workflow is open.
-    fn body(
+    /// Everything under the header while a workflow is open, from the top
+    /// down. Each part is a child of the pane itself, so the pane can scroll
+    /// to the one that just appeared; those are marked.
+    fn parts(
         &self,
         view: &WorkflowView,
         refusal: Option<&DeskRefusal>,
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> Vec<(Option<Reveal>, AnyElement)> {
         let t = design::tokens(cx);
-        let edit_refused = refusal.filter(|refusal| refusal.asked == Asked::Edit);
-        let mut body = v_flex()
-            .id("workflow-body")
-            .test_support()
-            .w_full()
-            .min_w_0()
-            .flex_grow_1()
-            .flex_shrink_0()
-            .gap(t.space.small);
+        let mut parts = Vec::new();
         if !self.sheet.beside_picture() && self.sheet != Sheet::None {
-            return body.child(self.sheet(view, cx)).into_any_element();
+            parts.push((Some(Reveal::Sheet), self.sheet(view, cx)));
+            return parts;
         }
-        body = body
-            .children(Self::proposal_band(view, cx))
-            .children(Self::changes_band(view, cx));
+        parts.extend(Self::proposal_band(view, cx).map(|band| (None, band)));
+        parts.extend(Self::changes_band(view, cx).map(|band| (None, band)));
         if self.sheet.beside_picture() {
-            body = body.child(self.sheet(view, cx));
+            parts.push((Some(Reveal::Sheet), self.sheet(view, cx)));
         }
         // The Steps tab mounts here, beside the picture, once its list and
         // its editor exist (`steps_list.rs`, `step_editor.rs`): a row of tabs
-        // above this point, and the tab's content in place of the picture.
-        // The Runs tab mounts the same way. Until then there is one way to
-        // look at a workflow, so no row of tabs is drawn.
-        body.child(
+        // as the part before this one, and the tab's content in place of the
+        // picture. The Runs tab mounts the same way. Until then there is one
+        // way to look at a workflow, so no row of tabs is drawn.
+        parts.push((
+            None,
             div()
                 .id("workflow-picture")
                 .test_support()
                 .w_full()
                 .min_w_0()
+                // Its height is what is left in the pane, and never less than
+                // the least a picture can be read at. Without the zero
+                // minimum it would take the height the picture asks for, and
+                // push what is under it out of the pane.
+                .min_h_0()
                 .flex_grow_1()
                 .flex_shrink_0()
                 .flex_basis(t.workflow.pane_picture_min_height)
-                .child(self.canvas.clone()),
-        )
-        .children(edit_refused.map(|refusal| {
-            parts::said(
-                "workflow-refusal",
-                refusal.words(),
-                Role::Alert,
-                Tone::Plain,
-                cx,
-            )
-            .flex_shrink_0()
-            .p(t.space.small)
-            .sovra_surface(Surface::Subtle, cx)
-        }))
-        .children(self.picked_line(view, cx))
-        .child(self.steps_read(view, cx))
-        .into_any_element()
+                .child(self.canvas.clone())
+                .into_any_element(),
+        ));
+        if let Some(refusal) = refusal.filter(|refusal| refusal.asked == Asked::Edit) {
+            parts.push((
+                Some(Reveal::Refusal),
+                parts::said(
+                    "workflow-refusal",
+                    refusal.words(),
+                    Role::Alert,
+                    Tone::Plain,
+                    cx,
+                )
+                .flex_shrink_0()
+                .p(t.space.small)
+                .sovra_surface(Surface::Subtle, cx)
+                .into_any_element(),
+            ));
+        }
+        parts.extend(
+            self.picked_line(view, cx)
+                .map(|line| (Some(Reveal::Picked), line)),
+        );
+        parts.push((None, self.steps_read(view, cx)));
+        parts
     }
 }
 
@@ -890,6 +932,19 @@ impl Render for WorkflowPane {
         let t = design::tokens(cx);
         let view = this.open_view(cx).filter(|_| this.stage == Stage::Open);
         let refusal = this.refusal(cx);
+        let parts = match view {
+            Some(view) => this.parts(view, refusal, cx),
+            None => vec![(None, this.opening(cx))],
+        };
+        // What the person just caused to appear is brought into view: a line
+        // under the picture is out of sight in a short pane, and a sheet is
+        // above the fold once the pane has been scrolled down. The probe and
+        // the header are the pane's first two children.
+        if let Some(wanted) = this.reveal.take()
+            && let Some(at) = parts.iter().position(|(mark, _)| *mark == Some(wanted))
+        {
+            this.scroll.scroll_to_item(at + 2);
+        }
         v_flex()
             .id("workflow-pane")
             .test_support()
@@ -904,6 +959,7 @@ impl Render for WorkflowPane {
             .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&this.scroll)
             .sovra_surface(Surface::Canvas, cx)
             .p(t.space.small)
             .gap(t.space.small)
@@ -939,10 +995,7 @@ impl Render for WorkflowPane {
                 &mut pane.width_class
             }))
             .child(this.header(view, refusal, cx))
-            .child(match view {
-                Some(view) => this.body(view, refusal, cx),
-                None => this.opening(cx),
-            })
+            .children(parts.into_iter().map(|(_, part)| part))
             .child(
                 // Says in one short line what the pane is, for a first look.
                 div()
