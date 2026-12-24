@@ -161,6 +161,10 @@ pub struct DriverSettings {
     /// How many unfinished runs are read back at once when Sovra starts or
     /// when many fall due together.
     pub loads_at_once: usize,
+    /// How long a start waits while unfinished runs from an earlier Sovra
+    /// are still being read back. No start is decided before they are, so
+    /// after this long the caller is told `Busy` and nothing is started.
+    pub start_wait: Duration,
     /// The most starts that did not happen the driver remembers. The oldest
     /// is forgotten first.
     pub not_run_kept: usize,
@@ -180,6 +184,7 @@ impl Default for DriverSettings {
             save_tries: 3,
             save_pause: Duration::from_millis(500),
             loads_at_once: 16,
+            start_wait: Duration::from_secs(5),
             not_run_kept: 200,
             set_aside_kept: 500,
             notices_kept: 256,
@@ -343,9 +348,41 @@ pub struct RunSnapshot {
     /// The run step by step. `None` when Sovra no longer has the version of
     /// the workflow the run keeps to.
     pub view: Option<RunView>,
-    /// Why the journal cannot be trusted, when it cannot.
+    /// Why the journal cannot be trusted, when it cannot, as a sentence.
     pub damage: Option<String>,
+    /// The run is recorded and waits behind another run of its workflow. It
+    /// has started nothing. Its journal alone cannot say so: it reads like a
+    /// run that has just started.
+    pub waiting_its_turn: bool,
+    /// The driver is not carrying this run forward, and why.
+    pub set_aside: Option<SetAside>,
 }
+
+impl RunSnapshot {
+    /// Where the run stands, in the sentence a screen should show.
+    ///
+    /// It is the core's own sentence for the run, with the things only the
+    /// driver knows said first: a run that is set aside says why, a journal
+    /// that cannot be trusted says so, and a run that waits behind another
+    /// says "Waiting for its turn."
+    pub fn status_words(&self) -> String {
+        if let Some(aside) = &self.set_aside {
+            return aside.reason.clone();
+        }
+        if let Some(damage) = &self.damage {
+            return damage.clone();
+        }
+        if self.waiting_its_turn {
+            return WAITING_ITS_TURN.to_owned();
+        }
+        self.view
+            .as_ref()
+            .map_or_else(|| run::NO_DEFINITION.to_owned(), |view| view.status.clone())
+    }
+}
+
+/// What a screen shows for a run that waits behind another of its workflow.
+pub const WAITING_ITS_TURN: &str = "Waiting for its turn.";
 
 /// Where the driver stands, from its own accounting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -381,7 +418,10 @@ pub enum DriverError {
     UnknownWorkflow,
     #[error("Sovra is doing nothing more with this run. {reason}")]
     SetAside { why: SetAsideWhy, reason: String },
-    #[error("too much is waiting for this run at once; try again in a moment")]
+    /// Try again in a moment. From a start, it means Sovra is still reading
+    /// back the runs an earlier Sovra left, and has started nothing. From an
+    /// answer or a stop, too much is already waiting for that run.
+    #[error("Sovra cannot take this just now; try again in a moment")]
     Busy,
     #[error("the part of Sovra that runs workflows has shut down")]
     Closed,

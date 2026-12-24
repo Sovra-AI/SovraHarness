@@ -18,7 +18,7 @@ use sovra_core::workflows::{
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 
-use super::run::{RunEnd, RunExit, RunFacts, Seed, Shared, Turn, carry};
+use super::run::{RunEnd, RunExit, RunFacts, Seed, Shared, Turn, carry, sentence};
 use super::signals::{AnswerAsk, Mailbox, Pending};
 use super::timers::{TimerBell, keep_time};
 use super::{
@@ -67,6 +67,11 @@ enum Request {
     },
     Report {
         reply: oneshot::Sender<DriverReport>,
+    },
+    /// What only the driver knows about one run.
+    Standing {
+        run: RunId,
+        reply: oneshot::Sender<Standing>,
     },
     LookAtTimers,
     Shutdown {
@@ -296,7 +301,7 @@ impl WorkflowDriver {
         let stored = ports.store.load(run).await?;
         let (state, damage) = match stored.state() {
             Ok(state) => (state, None),
-            Err(damage) => (fold(&stored.entries), Some(damage.to_string())),
+            Err(damage) => (fold(&stored.entries), Some(sentence(&damage.to_string()))),
         };
         let view = match (state.workflow(), state.definition_hash()) {
             (Some(workflow), Some(hash)) => ports
@@ -306,10 +311,19 @@ impl WorkflowDriver {
                 .map(|definition| run_view(&state, &definition)),
             (Some(_) | None, Some(_) | None) => None,
         };
+        // Whether it waits its turn or is set aside is not in the journal.
+        let standing = self
+            .ask(|reply| Request::Standing {
+                run: run.clone(),
+                reply,
+            })
+            .await?;
         Ok(RunSnapshot {
             state,
             view,
             damage,
+            waiting_its_turn: standing.waiting_its_turn,
+            set_aside: standing.set_aside,
         })
     }
 
@@ -379,6 +393,20 @@ struct Known {
     queued: bool,
 }
 
+/// What the journal of a run cannot say and the driver can.
+struct Standing {
+    waiting_its_turn: bool,
+    set_aside: Option<SetAside>,
+}
+
+/// A start that arrived while unfinished runs were still being read back.
+struct WaitingStart {
+    request: StartRequest,
+    reply: oneshot::Sender<Result<StartOutcome, DriverError>>,
+    /// When its caller is told to try again instead.
+    give_up_at: tokio::time::Instant,
+}
+
 /// Starts that wait for recovery, at most. More than this are told to try
 /// again.
 const STARTS_DEFERRED: usize = 256;
@@ -402,8 +430,11 @@ struct Supervisor {
     /// Runs to read back when a task slot is free, in order, each once.
     backlog: VecDeque<RunId>,
     backlogged: BTreeSet<RunId>,
-    /// Requests that wait for recovery.
-    deferred: Vec<Request>,
+    /// Starts that wait for recovery, oldest first. Each waits a bounded
+    /// time: no start is decided before recovery is done, and none hangs.
+    waiting_starts: VecDeque<WaitingStart>,
+    /// Callers that asked to be told when recovery is done.
+    waiting_recovered: Vec<oneshot::Sender<()>>,
     /// Runs whose task could not reach the store, and when to try again.
     faulted: VecDeque<(tokio::time::Instant, RunId)>,
 }
@@ -428,7 +459,8 @@ impl Supervisor {
             backlogged: runs().collect(),
             backlog: runs().collect(),
             recovering: unfinished.into_iter().collect(),
-            deferred: Vec::new(),
+            waiting_starts: VecDeque::new(),
+            waiting_recovered: Vec::new(),
             faulted: VecDeque::new(),
         }
     }
@@ -441,6 +473,7 @@ impl Supervisor {
         loop {
             self.fill_slots();
             let retry_at = self.faulted.front().map(|(at, _)| *at);
+            let give_up_at = self.waiting_starts.front().map(|start| start.give_up_at);
             tokio::select! {
                 request = inbox.recv() => {
                     let Some(request) = request else { break };
@@ -453,6 +486,7 @@ impl Supervisor {
                     self.joined(joined).await;
                 }
                 () = sleep_until(retry_at), if retry_at.is_some() => self.retry_faulted(),
+                () = sleep_until(give_up_at), if give_up_at.is_some() => self.give_up_on_starts(),
             }
         }
         // Dropping the set ends every run's task at its next wait.
@@ -466,10 +500,18 @@ impl Supervisor {
                 if self.recovering.is_empty() {
                     let outcome = self.start(request).await;
                     let _ = reply.send(outcome);
-                } else if self.deferred.len() < STARTS_DEFERRED {
+                } else if self.waiting_starts.len() < STARTS_DEFERRED {
                     // Until every unfinished run is read back, the driver
-                    // does not know what is already going.
-                    self.deferred.push(Request::Start { request, reply });
+                    // does not know what is already going, so it decides
+                    // nothing. The start waits a short while for that, and
+                    // no longer.
+                    let give_up_at =
+                        tokio::time::Instant::now() + self.shared.ports.settings.start_wait;
+                    self.waiting_starts.push_back(WaitingStart {
+                        request,
+                        reply,
+                        give_up_at,
+                    });
                 } else {
                     let _ = reply.send(Err(DriverError::Busy));
                 }
@@ -493,11 +535,17 @@ impl Supervisor {
                 if self.recovering.is_empty() {
                     let _ = reply.send(());
                 } else {
-                    self.deferred.push(Request::Recovered { reply });
+                    self.waiting_recovered.push(reply);
                 }
             }
             Request::Report { reply } => {
                 let _ = reply.send(self.report());
+            }
+            Request::Standing { run, reply } => {
+                let _ = reply.send(Standing {
+                    waiting_its_turn: self.known.get(&run).is_some_and(|known| known.queued),
+                    set_aside: self.set_aside.get(&run).cloned(),
+                });
             }
             Request::LookAtTimers => self.shared.bell.look_now(),
             Request::Shutdown { reply } => {
@@ -992,23 +1040,36 @@ impl Supervisor {
             set_aside = self.set_aside.len(),
             "workflow driver has read back every unfinished run"
         );
-        for request in std::mem::take(&mut self.deferred) {
-            match request {
-                Request::Start { request, reply } => {
-                    let outcome = self.start(request).await;
-                    let _ = reply.send(outcome);
-                }
-                Request::Recovered { reply } => {
-                    let _ = reply.send(());
-                }
-                // Nothing else is ever deferred.
-                Request::Signal { .. }
-                | Request::StopWorkflow { .. }
-                | Request::StopEverything { .. }
-                | Request::ResumeEverything { .. }
-                | Request::Report { .. }
-                | Request::LookAtTimers
-                | Request::Shutdown { .. } => {}
+        for reply in std::mem::take(&mut self.waiting_recovered) {
+            let _ = reply.send(());
+        }
+        for start in std::mem::take(&mut self.waiting_starts) {
+            // A caller that has gone is not started a run it will never
+            // hear of.
+            if start.reply.is_closed() {
+                continue;
+            }
+            let outcome = self.start(start.request).await;
+            let _ = start.reply.send(outcome);
+        }
+    }
+
+    /// Starts that have waited their short while for recovery are told to
+    /// try again. Nothing was decided for them and nothing was started.
+    fn give_up_on_starts(&mut self) {
+        let now = tokio::time::Instant::now();
+        while self
+            .waiting_starts
+            .front()
+            .is_some_and(|start| start.give_up_at <= now)
+        {
+            if let Some(start) = self.waiting_starts.pop_front() {
+                tracing::info!(
+                    workflow = %start.request.workflow,
+                    recovering = self.recovering.len(),
+                    "workflow start turned away while unfinished runs are still being read back"
+                );
+                let _ = start.reply.send(Err(DriverError::Busy));
             }
         }
     }

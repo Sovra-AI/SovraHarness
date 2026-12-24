@@ -134,7 +134,7 @@ impl Halt {
 const TAKE_OVER_TRIES: u32 = 8;
 
 const TAKEN_OVER: &str = "Another copy of Sovra has taken over this run.";
-const NO_DEFINITION: &str =
+pub(super) const NO_DEFINITION: &str =
     "Sovra no longer has the version of the workflow this run started with.";
 
 /// Carries `run` forward until it has nothing to do, and says how that ended.
@@ -770,7 +770,7 @@ fn until(from: Timestamp, to: Timestamp) -> Duration {
 
 /// The core's refusals start with a small letter, for use inside a sentence.
 /// Standing alone, one starts with a capital and ends with a full stop.
-fn sentence(words: &str) -> String {
+pub(super) fn sentence(words: &str) -> String {
     let mut letters = words.chars();
     let Some(first) = letters.next() else {
         return String::new();

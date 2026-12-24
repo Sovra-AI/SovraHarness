@@ -28,6 +28,10 @@ use sovra_runtime::workflows::{
 };
 use tokio::sync::Notify;
 
+/// How long a start waits, in these tests, for a driver that is still
+/// reading back what an earlier one left.
+pub(crate) const START_WAIT: Duration = Duration::from_millis(300);
+
 pub(crate) const MINUTE: i64 = 60_000;
 pub(crate) const DAY: i64 = 86_400_000;
 
@@ -147,6 +151,8 @@ struct Faults {
     next: VecDeque<Fault>,
     /// Every append fails and writes nothing, until this is cleared.
     broken: bool,
+    /// No journal can be read, until this is cleared.
+    unreadable: bool,
 }
 
 /// What is on disk: it outlives every driver a test starts on it.
@@ -165,6 +171,11 @@ impl Disk {
     /// Every append fails from now on, or works again.
     pub(crate) fn break_appends(&self, broken: bool) {
         lock(&self.faults).broken = broken;
+    }
+
+    /// No journal can be read from now on, or all can again.
+    pub(crate) fn break_loads(&self, unreadable: bool) {
+        lock(&self.faults).unreadable = unreadable;
     }
 
     fn fault(&self) -> Option<Fault> {
@@ -341,6 +352,9 @@ impl WorkflowStore for Store {
 
     async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
         self.life.alive().await;
+        if lock(&self.disk.faults).unreadable {
+            return Err(WorkflowError::Backend("the test broke the disk".to_owned()));
+        }
         let kept = lock(&self.disk.kept);
         let kept = kept
             .runs
@@ -532,6 +546,7 @@ impl World {
             .cloned()
             .unwrap_or_else(|| match action {
                 "test.read" => Value::record([("total", Value::number(700))]),
+                "test.words" => Value::record([("words", Value::text("a few words"))]),
                 "test.save" => Value::record([("note", Value::text("note-1"))]),
                 _ => Value::record([]),
             })
@@ -562,7 +577,9 @@ impl ActionRunner for Runner {
         // Everything in the catalogue but "test.ghost", which nothing runs.
         [
             "test.read",
+            "test.words",
             "test.tell",
+            "test.pair",
             "test.save",
             "test.unsave",
             "test.send",
@@ -670,9 +687,19 @@ pub(crate) fn catalogue() -> ActionCatalogue {
             output: BTreeMap::from([("total".to_owned(), Shape::Number)]),
             ..spec("test.read", EffectClass::Reads)
         },
+        // Reads some text, as long as a test makes it.
+        ActionSpec {
+            output: BTreeMap::from([("words".to_owned(), Shape::Text)]),
+            ..spec("test.words", EffectClass::Reads)
+        },
         ActionSpec {
             inputs: takes_text(["message"]),
             ..spec("test.tell", EffectClass::RepeatSafe)
+        },
+        // Takes two pieces of text.
+        ActionSpec {
+            inputs: takes_text(["first", "second"]),
+            ..spec("test.pair", EffectClass::RepeatSafe)
         },
         ActionSpec {
             inputs: takes_text(["text"]),
@@ -875,9 +902,23 @@ impl Rig {
 
     /// A driver that is stopped dead where `life` says.
     pub(crate) async fn driver_for(&self, life: &Arc<Life>) -> WorkflowDriver {
+        let driver = self.driver_still_reading_back(life).await;
+        // A driver that is stopped dead while it reads back never finishes.
+        tokio::select! {
+            read_back = driver.recovered() => {
+                read_back.expect("the driver reads back what was left");
+            }
+            () = life.died() => {}
+        }
+        driver
+    }
+
+    /// A driver handed over at once, before it has read back the runs an
+    /// earlier one left.
+    pub(crate) async fn driver_still_reading_back(&self, life: &Arc<Life>) -> WorkflowDriver {
         let now = Arc::clone(&self.now);
         let definitions: Arc<MemoryDefinitions> = Arc::clone(&lock(&self.definitions));
-        let driver = WorkflowDriver::start(DriverPorts {
+        WorkflowDriver::start(DriverPorts {
             store: Arc::new(Store {
                 disk: Arc::clone(&self.disk),
                 life: Arc::clone(life),
@@ -898,19 +939,12 @@ impl Rig {
                 retry_nap: Duration::from_millis(20),
                 settle_wait: Duration::from_millis(200),
                 save_pause: Duration::from_millis(2),
+                start_wait: START_WAIT,
                 ..DriverSettings::default()
             },
         })
         .await
-        .expect("the driver starts on a store that answers");
-        // A driver that is stopped dead while it reads back never finishes.
-        tokio::select! {
-            read_back = driver.recovered() => {
-                read_back.expect("the driver reads back what was left");
-            }
-            () = life.died() => {}
-        }
-        driver
+        .expect("the driver starts on a store that answers")
     }
 
     pub(crate) fn request(&self, workflow: &str, press: &str) -> StartRequest {

@@ -10,9 +10,10 @@ run or see a workflow in Sovra yet. The design it follows is the
 
 | Built | Not built |
 | --- | --- |
-| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | The driver in the runtime that does what `next` says |
-| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | Anything that carries a built-in action out |
-| A Workflows page and a view that draws the picture, both wired to nothing | Any `Command` or `Event`, and any screen wired to the engine |
+| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | Anything that carries a built-in action out |
+| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | Any `Command` or `Event`: none reaches the driver, and no screen is wired to the engine |
+| A driver in the runtime that does what `next` says ([The driver](#the-driver)), which nothing starts yet | The driver and the real database run together: the layering rules keep the runtime from depending on the database crate, even in its tests |
+| A Workflows page and a view that draws the picture, both wired to nothing | |
 
 ## The parts
 
@@ -384,9 +385,14 @@ a later piece.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
   same time, Run another workflow.
-- The driver in the runtime, and anything that carries a built-in action out.
-- Any `Command` or `Event`, and any screen wired to the engine. A Workflows
-  page and a view that draws the picture exist, and neither is wired to it.
+- Anything that carries a built-in action out. [The driver](#the-driver) is
+  built and is handed a runner; Sovra has no runner to hand it.
+- Any `Command` or `Event`. None reaches the driver, the app does not start
+  it, and no screen is wired to the engine. A Workflows page and a view that
+  draws the picture exist, and neither is wired to it.
+- The driver and the real database run together. The layering rules keep the
+  runtime from depending on the database crate, even in its tests, so the
+  driver is tested on a store kept in memory and the adapter is tested alone.
 
 ## The workflow as a picture
 
@@ -1012,7 +1018,7 @@ Every method is on `WorkflowDriver`, which is cheap to clone.
 | `stop_run(run, by)` | Stops one run |
 | `stop_workflow(workflow, by)` | Stops every run of one workflow that is in progress |
 | `stop_everything(by)` and `resume_everything()` | Stops every run and refuses every start, until told otherwise |
-| `run(run)` | One run read back: its state, its steps as `RunView`, and why its journal cannot be trusted when it cannot |
+| `run(run)` | One run read back as a `RunSnapshot`: its state, its steps as `RunView`, why its journal cannot be trusted when it cannot, whether it waits its turn, and whether the driver set it aside |
 | `runs_in_progress()`, `open_questions()` | What the store's index lists |
 | `report()` | The driver's own accounting: its tasks, the runs it knows, the runs waiting their turn, the not-run list, the runs it set aside |
 | `subscribe()` | Notices of what changed |
@@ -1022,6 +1028,17 @@ A notice is small: which run, which workflow, how many entries its journal
 now holds, and whether it started, asked, ended or was set aside. It never
 holds what an entry holds. A subscriber that falls more than 256 notices
 behind is told how many it missed and reads again.
+
+**One sentence says where a run stands.** `RunSnapshot::status_words` gives
+the sentence a screen shows. It is the core's own sentence for the run, with
+what only the driver knows said first:
+
+| The run | The sentence |
+| --- | --- |
+| Was set aside | The reason it was set aside |
+| Has a journal that cannot be trusted | What is wrong with the journal |
+| Waits behind another run of its workflow | "Waiting for its turn." |
+| Any other | The core's sentence: `RunView::status` |
 
 ### Starting
 
@@ -1037,8 +1054,14 @@ behind is told how many it missed and reads again.
   and the same event delivered again is told which run it is. When the run
   before it ends, the one that has waited longest goes. Its time limit counts
   from when it was claimed, so a run that waits past its limit ends without
-  starting. Read back, it looks like a run that has just started: the core
-  has no word for "waiting its turn", and only `report()` lists these runs.
+  starting. By its journal it looks like a run that has just started: the
+  core has no word for "waiting its turn". Its snapshot says so
+  (`waiting_its_turn`), and `report()` lists these runs.
+- **Too much is refused before anything is written.** What a run is started
+  with is bounded by the core ([Everything in an entry is
+  bounded](#everything-in-an-entry-is-bounded)). A start with more is refused
+  in the core's words. It writes nothing and does not use the event up, so
+  the same press with less still starts its run.
 - **A start that did not happen is kept**, on a list of at most 200, with
   why: a daily limit, a full queue, or everything stopped. It claimed
   nothing, so the same event can still start a run later. A skip is the
@@ -1116,7 +1139,12 @@ and reads each one back, sixteen at a time.
   workflow can run again.
 - **A run whose version of the workflow is gone is set aside too.** It can
   still be stopped.
-- **No start is decided until every run has been read back.**
+- **No start is decided until every run has been read back**, and no start
+  hangs. A start that arrives before then waits for it, five seconds at
+  most. After that the caller is told `Busy`, which from a start always means
+  "Sovra is still starting up", and nothing was started. A run the store
+  cannot hand over is tried again every five seconds and counts as not read
+  back until it is.
 
 ### Two copies of Sovra on one store
 
@@ -1172,6 +1200,11 @@ through its API and read the journal and what the runner saw.
 - A store that fails on an entry, whether or not the entry was written, and
   a runner that panics: no step is called that was not written down, and
   none is called twice.
+- A step that is given more than a run's history keeps ends the run before
+  its action is called. A start with too much is refused and writes nothing.
+- A start while unfinished runs cannot be read back is told to try again
+  after its short wait, and starts nothing. Once they are read back, the
+  same start is decided with them counted.
 - **The store in these tests is in memory.** The runtime may not depend on
   the database crate. That the database keeps what it is given is proven in
   that crate; the two have not been run together.

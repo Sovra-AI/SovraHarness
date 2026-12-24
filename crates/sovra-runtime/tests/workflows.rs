@@ -10,6 +10,8 @@ mod support;
 
 #[path = "workflows/answers.rs"]
 mod answers;
+#[path = "workflows/bounds.rs"]
+mod bounds;
 #[path = "workflows/crashes.rs"]
 mod crashes;
 #[path = "workflows/damage.rs"]
@@ -18,8 +20,12 @@ mod damage;
 mod faults;
 #[path = "workflows/refusals.rs"]
 mod refusals;
+#[path = "workflows/standing.rs"]
+mod standing;
 #[path = "workflows/starting.rs"]
 mod starting;
+#[path = "workflows/starting_up.rs"]
+mod starting_up;
 #[path = "workflows/stopping.rs"]
 mod stopping;
 #[path = "workflows/timers.rs"]
