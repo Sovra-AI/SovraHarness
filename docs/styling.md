@@ -321,6 +321,11 @@ reads the open workflow from the desk's state (`WorkspaceState.workflow_desk`)
 and keeps no copy of it: what a person does is sent as a desk command, and
 the pane draws again from the event that answers.
 
+Opening a workflow opens the workflow's own chat first
+(`sovra_core::workflow_chat::workflow_chat_id`, the thread its **Say something
+in the chat** action writes into), and the pane sits beside that chat. Like a
+screen, it shows only for the chat it was opened beside.
+
 - **One column that scrolls as one.** Header, bands, picture, then the
   workflow read as steps. The picture takes the height that is left and never
   less than `workflow.pane_picture_min_height` (20rem). A pane too short for

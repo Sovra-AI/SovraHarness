@@ -26,13 +26,13 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
     ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    WeakEntity,
-    Window, div,
+    WeakEntity, Window, div,
 };
 use sovra_core::workflow_desk::{
     Asked, ChangeKind, DeskCommand, DeskEvent, DeskRefusal, DeskState, PersonAt, Proposer, Settled,
     WorkflowView,
 };
+use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_thread};
 use sovra_core::workflows::{
     ActionCatalogue, Definition, Edit, FlowScene, Mark, PickableAction, Place, Slot, Step, StepId,
     WorkflowId, apply_edits, builtin_actions, layout,
@@ -172,6 +172,8 @@ pub(crate) struct WorkflowPane {
     zone: LocalZone,
     /// The workflow this pane is for. `None` while the pane is put away.
     wanted: Option<WorkflowId>,
+    /// The chat the pane was opened beside. Another chat does not show it.
+    beside: String,
     /// Its name, for the line that says it was deleted.
     title: String,
     stage: Stage,
@@ -227,6 +229,7 @@ impl WorkflowPane {
             catalogue,
             zone,
             wanted: None,
+            beside: String::new(),
             title: String::new(),
             stage: Stage::Opening,
             sheet: Sheet::None,
@@ -256,6 +259,11 @@ impl WorkflowPane {
         self.wanted.is_some()
     }
 
+    /// The chat the pane was opened beside.
+    pub(crate) fn beside(&self) -> &str {
+        &self.beside
+    }
+
     /// The workflow the pane is for.
     pub(crate) fn wanted(&self) -> Option<&WorkflowId> {
         self.wanted.as_ref()
@@ -270,11 +278,13 @@ impl WorkflowPane {
     pub(crate) fn show(
         &mut self,
         id: WorkflowId,
+        beside: String,
         sent: bool,
         desk: &DeskState,
         zone: &LocalZone,
         cx: &mut Context<Self>,
     ) {
+        self.beside = beside;
         let another = self.wanted.as_ref() != Some(&id);
         if another {
             // A new picture starts from the top, at a size its words read at.
@@ -1009,10 +1019,11 @@ impl Render for WorkflowPane {
 }
 
 impl Shell {
-    /// Opens a workflow beside the chat: the picture, what it can do, its
-    /// versions and its switch.
+    /// Opens a workflow: its own chat, with the workflow beside it as a
+    /// picture, what it can do, its versions and its switch.
     pub(crate) fn open_workflow(&mut self, id: WorkflowId, cx: &mut Context<Self>) {
         self.select_tab(sovra_core::NavTab::Chat, cx);
+        self.open_workflow_chat(&id, cx);
         // The person pressed its row, so the keyboard goes to the workflow.
         self.side.ask(SidePane::Workflow);
         let sent = cx
@@ -1022,9 +1033,40 @@ impl Shell {
             .is_ok();
         let zone = self.state.local_zone_or_utc();
         let desk = &self.state.workflow_desk;
+        // The chat that is open now is the one the pane sits beside. That is
+        // the workflow's own, unless the person deleted that chat.
+        let beside = self.state.session_id.clone();
         self.workflow_pane
-            .update(cx, |pane, cx| pane.show(id, sent, desk, &zone, cx));
+            .update(cx, |pane, cx| pane.show(id, beside, sent, desk, &zone, cx));
         cx.notify();
+    }
+
+    /// Opens the chat a workflow writes its own lines into, which is also
+    /// where it is built and talked about. Which chat that is comes from
+    /// `sovra_core::workflow_chat`, the same rule the action that writes a
+    /// line uses, so both always find the one thread.
+    fn open_workflow_chat(&mut self, id: &WorkflowId, cx: &mut Context<Self>) {
+        let chat = workflow_chat_id(id);
+        if !self.state.threads.iter().any(|thread| thread.id == chat) {
+            // Nothing has been written into it yet, so this window has never
+            // heard of it. It is made known the way the runtime makes it
+            // known when the workflow writes its first line.
+            let title = self
+                .state
+                .workflow_desk
+                .row(id)
+                .map(|row| row.title.clone())
+                .unwrap_or_default();
+            let thread = workflow_chat_thread(id, &title, crate::shell::wall_time());
+            let _ = self
+                .state
+                .apply_event(&sovra_core::Event::ChatHistoryLoaded {
+                    threads: vec![thread],
+                });
+        }
+        // A chat the person deleted stays deleted: the workflow then opens
+        // beside the chat they are already in.
+        self.select_thread(&chat, cx);
     }
 
     /// Close and Back to chat: puts the workflow away. Nothing is lost, since
@@ -1036,11 +1078,11 @@ impl Shell {
         cx.notify();
     }
 
-    /// The pane, when a workflow is open.
+    /// The pane, when a workflow is open beside the chat on screen. Another
+    /// chat does not show it; it is there again when its own chat is.
     pub(crate) fn render_workflow(&self, cx: &App) -> Option<AnyElement> {
-        self.workflow_pane
-            .read(cx)
-            .shows()
+        let pane = self.workflow_pane.read(cx);
+        (pane.shows() && pane.beside() == self.state.session_id)
             .then(|| self.workflow_pane.clone().into_any_element())
     }
 }

@@ -1,7 +1,8 @@
-//! The one slot beside the chat. A screen an AI made and the code being written
-//! both sit there, and so does whatever comes next. The slot decides which pane
-//! shows, whether it sits beside the chat or covers it, and where the keyboard is,
-//! so no pane carries docking rules of its own.
+//! The one slot beside the chat. A screen an AI made, a workflow and the code
+//! being written all sit there, and so does whatever comes next. The slot decides
+//! which pane shows (the one the person asked for last), whether it sits beside
+//! the chat or covers it, and where the keyboard is, so no pane carries docking
+//! rules of its own.
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
@@ -390,9 +391,14 @@ mod tests {
 
         /// A reply in the open chat writes code, which is what fills the code panel.
         fn write_code(&self, cx: &mut TestAppContext) {
+            self.write_code_in(WorkspaceState::new(0).session_id, cx);
+        }
+
+        /// The same in the chat called `session_id`.
+        fn write_code_in(&self, session_id: String, cx: &mut TestAppContext) {
             self.events
                 .send_blocking(Event::AgUi {
-                    session_id: WorkspaceState::new(0).session_id,
+                    session_id,
                     event: AgUiEvent::ActivitySnapshot {
                         message_id: "source".into(),
                         activity: LiveActivity::CodeWriting {
@@ -536,11 +542,16 @@ mod tests {
             bench.save_screen(cx);
             open_workflow(&bench, cx);
             assert_eq!(bench.on_show(cx), Some(SidePane::Workflow), "{size:?}");
-            // Code that a reply writes opens its panel by itself. That never
-            // takes the slot from a pane the person opened.
-            bench.write_code(cx);
-            assert_eq!(bench.on_show(cx), Some(SidePane::Workflow), "{size:?}");
+            // Code that a reply in the workflow's chat writes opens its panel
+            // by itself. That never takes the slot from a pane the person opened.
             let shell = bench.shell.clone();
+            let chat = cx.update(|cx| shell.read(cx).state.session_id.clone());
+            assert!(
+                sovra_core::workflow_chat::is_workflow_chat(&chat),
+                "{size:?}"
+            );
+            bench.write_code_in(chat, cx);
+            assert_eq!(bench.on_show(cx), Some(SidePane::Workflow), "{size:?}");
             cx.update_window(bench.window.into(), |_, window, cx| {
                 assert!(window.find("workflow-pane").visible(), "{size:?}");
                 assert_eq!(window.find_all("side-pane").len(), 1, "{size:?}");

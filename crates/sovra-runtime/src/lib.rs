@@ -81,6 +81,7 @@ pub use mcp::{
 pub use terminal::TerminalConfig;
 mod teams;
 mod training;
+pub mod workflow_actions;
 mod workflow_desk;
 pub mod workflows;
 pub use ai_tiers::LayaSetup;

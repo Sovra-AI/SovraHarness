@@ -247,13 +247,16 @@ impl Shell {
         }
         let zone = self.state.local_zone_or_utc();
         let desk = &self.state.workflow_desk;
+        // Read before the pane takes the event in: a pane that is gone no
+        // longer says where it was.
+        let showing = self.state.active_tab == NavTab::Chat
+            && self.workflow_pane.read(cx).beside() == self.state.session_id;
         let seen = self
             .workflow_pane
             .update(cx, |pane, cx| pane.desk_event(event, desk, &zone, cx));
         if let Seen::Gone(title) = seen {
             // The pane has nothing left to show. Where it was on screen the
             // person is taken to the list, which says what happened.
-            let showing = self.state.active_tab == NavTab::Chat;
             self.state.workflow_desk.close();
             self.side.close(SidePane::Workflow);
             self.workflows.notice = Some(if title.is_empty() {

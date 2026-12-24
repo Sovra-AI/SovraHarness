@@ -2685,6 +2685,74 @@ fn the_workflow_reads_as_steps_with_each_blank_and_finding_beside_its_step(
 }
 
 #[gpui_kit::test]
+fn a_workflow_opens_in_its_own_chat_and_no_other_chat_shows_it(cx: &mut TestAppContext) {
+    use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    let model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    let shell = desk.shell.clone();
+    let chat = |cx: &mut TestAppContext| {
+        let shell = shell.clone();
+        cx.update(|cx| shell.read(cx).workspace().session_id.clone())
+    };
+    let before = chat(cx);
+    assert!(!is_workflow_chat(&before));
+
+    // Opening the workflow opens the chat that is its own: the one the action
+    // that writes a line into a workflow's chat finds too.
+    desk.open(cx, &model);
+    let own = workflow_chat_id(&model.id());
+    assert_eq!(chat(cx), own);
+    let named = cx.update(|cx| {
+        let state = shell.read(cx).workspace();
+        state
+            .threads
+            .iter()
+            .filter(|thread| thread.id == own)
+            .map(|thread| thread.title.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        named,
+        ["Morning summary"],
+        "one chat, called what it is called"
+    );
+    desk.with(cx, |window, _| {
+        assert!(window.find("workflow-pane").visible());
+        // The message box is there to talk about the workflow.
+        assert!(window.find("chat-composer-input").visible());
+    });
+
+    // Another chat does not show the workflow. Its own chat shows it again.
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_thread(&before, cx)));
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-pane"));
+        assert!(!there(window, "side-pane"));
+    });
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_thread(&own, cx)));
+    desk.with(cx, |window, _| {
+        assert!(window.find("workflow-pane").visible());
+        assert_eq!(
+            label(window, "workflow-name"),
+            "Morning summary. Press to rename this workflow"
+        );
+    });
+
+    // Opening it again from the list is the same chat, not a second one.
+    let _ = desk.sent();
+    desk.open(cx, &model);
+    assert_eq!(chat(cx), own);
+    let chats = cx.update(|cx| {
+        let state = shell.read(cx).workspace();
+        state
+            .threads
+            .iter()
+            .filter(|thread| thread.id == own)
+            .count()
+    });
+    assert_eq!(chats, 1);
+}
+
+#[gpui_kit::test]
 fn what_just_appeared_is_brought_into_view_in_a_short_pane(cx: &mut TestAppContext) {
     // The smallest window, at both text sizes: the pane is shorter than its
     // header and its picture together, so it scrolls.

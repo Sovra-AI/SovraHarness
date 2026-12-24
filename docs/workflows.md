@@ -59,12 +59,23 @@ stays in the box.
 
 ## The workflow beside the chat
 
-Opening a workflow takes you to Chat with the workflow in a pane beside it.
+Every workflow has a chat of its own. Opening a workflow opens that chat, with
+the workflow in a pane beside it.
 
+- The chat is named after the workflow as it was called when the chat was
+  first opened. It is listed under **Scheduled** in the chat list on the
+  left, apart from the chats you started yourself.
+- Another chat does not show the workflow. Go back to the workflow's chat, or
+  open the workflow from the Workflows page, and it is beside the chat again.
+- If you deleted the workflow's chat, the workflow opens beside the chat you
+  are in.
 - In a wide window the pane takes half the room. **Full size** makes it cover
   the chat, and **Show the chat** puts it back. **Close** puts it away.
 - In a smaller window the pane covers the chat, and **Back to chat** puts it
   away.
+
+You can type in the workflow's chat like in any other. Sovra's helper cannot
+change the workflow from there yet.
 
 There is no Save button. Every change is saved as you make it, and the pane
 says "Saved." after each one. Closing the pane loses nothing: open the

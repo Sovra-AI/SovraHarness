@@ -752,8 +752,11 @@ checked on the desktop by `crates/sovra-ui/tests/styling/workflow_building.rs`.
 
 ### An open workflow
 
-A workflow opens on the Chat page, in the pane beside the chat. The phone apps
-have no screen of their own for it yet; this is what the desktop reports.
+A workflow opens on the Chat page, in its own chat, with the pane beside it. The
+chat is an ordinary one whose id starts with `workflow-chat-`
+(`sovra_core::workflow_chat`). The phone apps have no screen of their own for
+a workflow yet; this is what the desktop reports.
+
 
 | What | Role | Name |
 | --- | --- | --- |
