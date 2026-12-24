@@ -17,6 +17,7 @@ is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-p
 | A driver in the runtime that does what `next` says ([The driver](#the-driver)), which nothing starts yet | The driver and the real database run together: the layering rules keep the runtime from depending on the database crate, even in its tests |
 | The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which no screen uses yet | Any screen wired to the engine or to the desk |
 | A Workflows page and a view that draws the picture, both wired to nothing | |
+| Trial runs in the core ([Trying a workflow](#trying-a-workflow-trial-runs)), and a list of a workflow's runs in the store port ([The list of a workflow's runs](#the-list-of-a-workflows-runs)) | Either of those outside the core: the driver, the storage adapter and the picture's view do not know of them yet, and do not build against the core until they do |
 
 ## The parts
 
@@ -32,10 +33,12 @@ Every file in the module, and what it owns.
 | `builtin.rs` | The first actions a **Do** step can use, declared as data, and which of them a person may pick |
 | `check.rs` | The checker: whether a workflow may be turned on, and why not, in plain words |
 | `run.rs` | A run as a journal, the fold that reads it, `next`, which says what to do, and the bounds on what an entry holds |
+| `run/trial.rs` | What only a trial run has: what a step would do, stand-ins, and the walk that follows an **If** both ways |
 | `actions.rs` | `ActionRunner`, the port a driver asks through to have one action carried out |
-| `store.rs` | The `WorkflowStore` port a driver appends to |
+| `store.rs` | The `WorkflowStore` port a driver appends to, and what a list of runs holds |
 | `summary.rs` | The one writer of every sentence about a workflow, and the "What this can do" card |
-| `view.rs` | A run read back for a person: where each step stands |
+| `view.rs` | A run read back for a person: where each step stands, and what a step of a trial would do |
+| `trial_report.rs` | Whether a trial run worked, and what it could not show |
 | `flow.rs` | Where everything in a picture of a workflow goes |
 | `edit.rs` | The small checked edits a workflow is built and changed through, the way back from each, and what a change widens |
 | `testing.rs` | Workflows and made-up actions the tests share. Not part of what Sovra ships |
@@ -365,9 +368,11 @@ when it holds its default, for the same reason.
 
 `run_view` sets a run's journal against its workflow and gives, for every step
 in reading order, where it stands: not reached, waiting, running, done, did not
-work, needs you, put back, cannot tell, refused, or skipped because its branch
-was not taken. Each step also has its number of tries and its times, and the
-run has its status in a sentence.
+work, needs you, put back, cannot tell, refused, skipped because its branch
+was not taken, or, only in a trial run, would do. Each step also has its
+number of tries and its times, and the run has its status in a sentence.
+[Reading a trial back](#reading-a-trial-back) says what a "would do" step
+holds.
 
 ## What the journal cannot show
 
@@ -383,7 +388,9 @@ a later piece.
   and `UndoFailed`, `RunState::undo_for` fills the first of them in, and
   `ActionCall::for_undo` turns it into a call. `next` never asks for one: what
   puts a failed run back, and in which order, is still to come.
-- A trial run that shows what each step would do without doing it.
+- Anything that starts a trial run or shows one. The core has trial runs
+  ([Trying a workflow](#trying-a-workflow-trial-runs)); the driver, the
+  storage adapter and the screens do not handle one yet.
 - Standing permission, and what a stopped run may do next.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
@@ -933,6 +940,61 @@ both ports are served by one opened store and its clones.
   number, the owner and the size. Errors carry at most 300 bytes of the
   database's own words.
 
+### The list of a workflow's runs
+
+The port can list the runs of one workflow and count them, for a history on
+screen. **The adapter described above does not have either yet**: it has no
+`list_runs` or `count_runs`, and it does not keep the new parts of the index,
+so it does not build against the port until it gains them. The only store
+that has them is the one kept in memory in the core's own tests.
+
+| Port method | Gives |
+| --- | --- |
+| `list_runs(workflow, limit, before)` | One page of the workflow's runs, the newest first, as `RunListing` values |
+| `count_runs(workflow)` | How many runs `list_runs` would list over all its pages, for "and 240 older runs" |
+
+- **A page is bounded.** At most `limit` runs come back, and never more than
+  `MAX_RUNS_LISTED` (100), whatever `limit` is.
+- **The order never ties.** Runs are ordered by when they started, the newest
+  first, and by name among runs that started at the same instant
+  (`RunListing::newest_first`). Names are compared as text, byte by byte.
+- **The cursor is the last run of the page before** (`RunListing::cursor`: its
+  start time and its name). The next page holds only runs that come after it
+  in that order, so no run is repeated or skipped, even when a page ends
+  between two runs that started together. `RunListing::page` is the whole
+  rule, written once; a store that sorts and cuts in its own query must give
+  the same page.
+- **No journal is read.** Everything in a `RunListing` is in the run's
+  `RunIndex`, which a store is handed with every entry and keeps whole.
+
+`RunIndex::of(&state)` fills in what a list needs, beside what it already
+held:
+
+| Part of `RunIndex` | Holds |
+| --- | --- |
+| `trial` | The run is a trial run. A list marks it, and `runs_started_since` leaves it out |
+| `trigger`, `started_at` | The event that started the run, and when. Both are missing only for a journal that never started, which is no run to list |
+| `ended_at` | When the run ended, once it has |
+| `summary` | `RunSummary`: where the run stands, or how it ended |
+
+A `RunSummary` is one of:
+
+- `in_progress`, with a `RunProgress`: `running`, `waiting_for_answer`,
+  `waiting_for_time`, `needs_person` or `stopping`;
+- `ended`, with a `RunEnding` and the core's own sentence for how the run
+  ended (`Outcome::words`), cut to `MAX_LISTED_WORDS_BYTES` (300) and ending
+  in "…" when it was cut. A `RunEnding` is one of `done`, `said_stop`,
+  `stopped`, `reached_limit`, `said_no`, `nobody_answered`, `not_allowed`,
+  `failed` and, for a trial only, `would_not_work`: the trial was shown to
+  its end, and a real run would stop at one of its steps;
+- `not_started` or `damaged`, which no driver writes for a run it carries.
+
+A `RunListing`, a `RunCursor` and a `RunSummary` can be saved and read back as
+JSON under those names. A test keeps one run of every standing and every
+ending in the store kept in memory, checks each listing against what
+`run_view` and `Outcome::words` say, then throws every journal away and gets
+the same list.
+
 ### The tables on a folder that already exists
 
 The workflow tables are defined outside the definitions every store has
@@ -1405,3 +1467,353 @@ picture is not in it: a screen calls `layout` on the working copy.
   workflow with very many versions is written in full on every edit.
 - A record that cannot be read leaves its workflow out of the list. The
   artifact stays in Artifacts.
+
+## Trying a workflow: trial runs
+
+A **trial run** is the run behind **Try it**: it shows what a workflow would
+do before the workflow is turned on. On screen the whole run is headed
+**Simulated**, and a step that was not done reads **Would do**.
+
+**This is in the core only.** `run/trial.rs`, `trial_report.rs` and parts of
+`run.rs`, `view.rs`, `actions.rs` and `store.rs` hold it. The driver does not
+start or carry a trial, no runner is trial-aware, and no screen shows one.
+[What a driver must do](#what-a-driver-must-do-for-a-trial) lists what is
+left.
+
+A trial is a run. It has a journal, it is folded and resumed like any run,
+and `next` says what to do for it. Three things differ:
+
+| A real run | A trial run |
+| --- | --- |
+| Carries out every step | Carries out a step only when the call **reads and stays on this computer**. Every other step is written down as what it would do |
+| A step gives back its result | A step that was not done gives back a **stand-in** |
+| An **If** has one answer | An **If** that looks at a stand-in is followed **both ways** |
+
+### A run is a trial from its first entry
+
+- **`start_trial` writes the first entry.** It takes what `start` takes,
+  with a press id and the person in place of an event and a way of starting.
+  It refuses a workflow exactly when `start` does.
+- **The mark is one part of `Started`**: `trial`, there for a trial and left
+  out for a real run. Every journal written before trials existed reads as
+  the real run it is, letter for letter. Nothing written later can add the
+  mark or take it away.
+- **A trial is always started by hand**, under a name of its own.
+  `TriggerEventId::trying(press)` is `try:<press>`. The fold refuses a trial
+  under any other name, a real run under that name, and a trial said to have
+  started by the clock. So the event a store claims for a trial is never the
+  event of a real run, and no step of a trial carries the key a real step
+  would.
+- **`trial` also holds what only a trial needs** (`TrialFacts`): for every
+  action a step uses, and every action one declares as its way back, the
+  pieces of its sentence and what it says it gives back. A trial keeps to
+  these, as a run keeps to the facts in `actions`.
+
+### Nothing is changed or sent
+
+The rule is held in four places, each without the others:
+
+1. **`next` asks for nothing else.** For a trial, the only `RunStep` it gives
+   is a call whose class for this call is Reads and that does not leave this
+   computer. Everything else comes back as `Effect::WouldDo`, which is one
+   journal entry and nothing more. `next` looks at what it is about to hand
+   out one last time and returns an error rather than a step that is not
+   such a read.
+2. **The fold refuses the start of anything else.** In a trial a
+   `StepPlanned` that is not Reads, or that leaves this computer, is refused
+   with "this is a trial run: it never carries out a step that would change
+   or send anything, and it puts nothing back". The class is held to what
+   the run recorded about the action, as in any run, so a call cannot be
+   written as a read when it is not one. An `UndoStarted` is refused too:
+   putting a step back is a change.
+3. **`ActionCall::for_step` makes no call for one.** It refuses the same
+   steps, and `for_undo` refuses every undo of a trial.
+4. **`ActionCall::refused_in_a_trial(catalogue)` asks what Sovra knows now.**
+   A call of a trial carries `trial: true`. This gives a reason not to carry
+   it out unless today's catalogue also says the action reads and stays
+   here, so a trial is kept to reads even where its own record is wrong or
+   old.
+
+A look-up on another computer is not carried out either: it hands over what
+it asks for.
+
+A test goes through every action of the built-in catalogue and of the test
+catalogue, the ones that only put another back included, and writes the
+start of a step under every class, leaving this computer and not. The
+journal takes it only for `files.list` and `files.read_text` written as
+reads that stay here. A second test builds 500 workflows from those
+catalogues, starts each as a trial, and drives it twice: once carefully and
+once by a driver that crashes, loses answers, stops the run and writes
+starts, undos, timers and real endings it should not. A runner that panics
+on anything but a read on this computer is never given anything else, and no
+journal holds the start of a change.
+
+### What a step would do
+
+`RunEvent::Would` is the entry. It holds the step, the answers the trial
+assumed on the way to it (`assuming`), and one of:
+
+| `Would` | For | Holds |
+| --- | --- | --- |
+| `do` | A **Do** step that was not done | The action, the connection, the inputs with every reference looked up, the class of this call, whether it leaves this computer, the declared undo, the sentence, what putting it back would do, which inputs rest on a stand-in, the question it relied on, why it was not done, and the stand-in for its result |
+| `ask` | A question shown and not asked | The question's words, the kind of answer, who would be asked, for how long, what silence does, the action a yes would cover, and the stand-in for the answer |
+| `wait` | A **Wait** | How long a real run would wait, and whether the wait's own limit comes first |
+| `stop` | A **Stop** on a way the trial only assumed | The message |
+| `either_way` | An **If** with no answer | The stand-ins it looks at |
+| `end` | A step a real run would stop at | The reason, or the limit |
+
+- **A step has one such entry at most**, and never beside a real try. The
+  fold refuses a second one, one for a step that was started, and one in a
+  real run.
+- **What it says the call is cannot be milder than the run recorded**: the
+  class, leaving this computer and the undo are checked as for a real step.
+  Nothing is carried out for it, so this is not what keeps a trial from
+  changing anything. It keeps a person from being shown a call as safer
+  than it is.
+- **The sentence is written when the entry is**, by the writer of every
+  other sentence about an action, from the pieces the trial recorded. It is
+  cut to `MAX_SAID_BYTES`; the inputs beside it are whole.
+- **Putting it back is shown and never done.** It reads as the picture's
+  undo lane reads: `Put it back: remove the copy "b.pdf" from "Paid".` A
+  part that comes from what the step would give back is named in brackets,
+  as there.
+- **Why a step was not done** is one of: it would change something
+  (`changes`); it only looks something up, on another computer
+  (`leaves_computer`); it only reads, and what it would read depends on a
+  step that was not done (`rests_on_stand_in`); it only reads, and the trial
+  cannot tell whether a real run would come to it (`not_sure`).
+- **An entry is held to what a journal takes in before it is asked for.** A
+  step given so much that the entry would not fit ends as a step that could
+  not be done.
+
+### Stand-ins
+
+A step that was not done has no result, and later steps may use it. It gets
+a stand-in built from what its action says it gives back:
+
+| Kind of value | Stand-in |
+| --- | --- |
+| Text | Words in square brackets that say what it stands for: `[the file step 2 would give back]`, or `[what step 2 would give back]` for the whole result |
+| A number | 0 |
+| A yes or no | no |
+| A list | An empty list |
+| A group of details | Each of its parts, by these rules |
+
+- **It is of the declared kind**, so the steps after it take it as they
+  would take the real thing.
+- **A number, a yes-or-no and a list cannot say what they are.** So
+  stand-ins are tracked by step (`RunState::is_stand_in`), and a stand-in is
+  never read out as a value: dropped into text it is the words in brackets,
+  and an input that is nothing but a stand-in is shown as those words
+  (`StandIn::shown_as`).
+- **Every entry says which of its inputs rest on one** (`stand_ins`: for
+  each such input, the earlier results it stands for). The same is in what
+  a question covers.
+- **What text must be is not judged for a stand-in.** A stand-in file name
+  is checked for being text and not for being a file name. A yes-or-no
+  stand-in could turn out to be yes, so a call that could be stricter with
+  another value is judged at its strictest.
+- **A step given a stand-in is not done**, even when it only reads: there
+  is nothing real to read.
+
+### An If that looks at a stand-in is followed both ways
+
+The trial does not pretend to know the answer. It writes `either_way` for
+the **If**, then follows the steps under it, then the steps under
+**Otherwise**, and then goes on after it.
+
+- **Each entry says what it assumes**: `yes` for a step under the **If**,
+  `no` for a step under **Otherwise**, and `either_way` for everything after
+  it. An **If** inside an assumed list adds its own answer to the list.
+  After an **If** that was followed both ways, only that **If** is carried
+  on, and no longer which way it went.
+- **Once anything is assumed, nothing more is done.** Every later step is
+  written as what it would do, a read included, and a question is shown
+  and not asked: a person cannot answer a question that may never be put.
+- **An If that looks only at real values is decided**, wherever it stands.
+- **A way that would end, ends there.** A **Stop**, a step that could not
+  be done and a limit end the way they are on, with `stop` or `end`, and
+  the trial goes on with whatever does not depend on that way. When both
+  lists of an **If** end, nothing after it is shown.
+- **It is bounded by the workflow.** Each step is visited once, so a trial
+  writes at most one such entry for each step, however the **If** steps are
+  nested: no more than 200 for a workflow the checker lets start.
+- **Limits are counted for each way apart.** The journal holds the entries
+  of both lists, and a real run takes one, so the journal's own count would
+  report a limit no real run reaches. The walk counts steps, calls of each
+  action, calls that leave this computer and time waited along each way,
+  and takes the larger where two ways meet.
+
+The other choice, to stop at such an **If**, was not built: it shows
+nothing after the first look-up of most workflows.
+
+### Questions
+
+- **Where a real run certainly asks, the trial asks for real.** The entry
+  is an ordinary `WaitOpened`, with what a yes covers worked out from the
+  step that would follow, stand-ins included.
+- **An answer counts only in the trial.** A trial's questions are hashed
+  under a context of their own (`WaitOpened::in_trial`). An answer names
+  the hash, so a yes given while trying a workflow is refused by a real run
+  and a real yes is refused by a trial, even for two runs of one name asked
+  the same thing at the same moment. The fold of each refuses the other's
+  question too.
+- **The step after a yes is still only shown**, with the question it relied
+  on (`approved_by`), and is held to that yes exactly as a real step is.
+- **A question can be cut short.** `RunState::cut_short(wait)` gives the
+  entry `WaitCutShort`, which treats an open question as having run out of
+  time now. What follows is what follows silence in the workflow. Only a
+  trial takes it: a real run gives every question its full time. A step
+  that went wrong still waits for a person.
+
+### Waits, and the clock
+
+- **A trial waits for nothing but a person and a read.** A **Wait** is
+  written as `wait` with how long a real run would wait, and the next step
+  follows at once. The fold of a trial refuses a timer.
+- **The time not waited still counts.** It is added to the clock when the
+  run's time limit and a later wait's own limit are looked at, so a trial
+  reports the time limit a real run would reach.
+- **A wait whose own limit comes first stops a real run**, and so the trial.
+- **The When is shown and not waited for.** A workflow on a schedule is
+  tried by hand, and the trial says so.
+
+### Limits, and what is never counted
+
+- **A limit a real run would reach, a trial reaches.** Where a real run
+  certainly comes to the step, the trial stops there with `LimitReached`, as
+  a run does. Where the trial only assumed the way, it writes `end` and
+  goes on.
+- **A trial is never counted as a run.** `StartLoad::counting` adds a run to
+  what `may_start` looks at, and a trial adds nothing: not to the runs in
+  progress, not to those waiting their turn, not to today's. A trial itself
+  is not put to `may_start`. `RunIndex::trial` tells a store to leave it
+  out of `runs_started_since`.
+
+### How a trial ends, and the words for it
+
+A trial ends as `Outcome::Trial`, which holds how the walk ended and at how
+many steps a real run would stop. The fold takes no other ending for a
+trial, and never this one for a real run. `RunState::ending` gives a run
+the ending it may have, for a driver that ends a run by itself.
+
+Every sentence for it stands under the word "Simulated" and says that
+nothing was changed:
+
+| The walk | The sentence |
+| --- | --- |
+| Came to the end | "Finished. Nothing was changed." |
+| A **Stop** step | "Finished. Nothing was changed. It would say: …" |
+| A limit | "Stopped. Nothing was changed. It reached its limit on steps. A real run would stop here too." |
+| A person stopped it | "Stopped. Nothing was changed. It was stopped by me." |
+| A no | "Ended because you said no. Nothing was changed." |
+| Nobody answered | "Ended because nobody answered in time, and no answer counts as a no. Nothing was changed." |
+| A step could not be done | "Ended because a step could not be done. … Nothing was changed." |
+
+"A real run would stop at 1 step." follows when a way the trial only
+assumed ends in a fault or a limit.
+
+### Reading a trial back
+
+`run_view` says `trial` for the whole run, and gives a step that was shown
+the state `would_do` with a `WouldView`:
+
+| Part | Holds |
+| --- | --- |
+| `kind` | `do`, `ask`, `wait`, `stop`, `either_way` or `would_stop_here` |
+| `sentence` | `Would move "a.pdf" from "Inbox" into "Paid".` |
+| `because` | Why it was not done, or what the trial could not know |
+| `assuming` | One sentence for each assumed answer: "If the answer to step 2 is yes." |
+| `given` | Each input: its name, what it would be given, and for a stand-in where the real one will come from ("The real one will come from step 2.") |
+| `put_back` | What putting it back would do |
+| `covers` | For a question: the action a yes would let through |
+| `marks` | The picture's own marks, judged for this call: cannot be undone, leaves this computer, asks you first |
+| `shortened` | Something was cut |
+
+It is bounded: each sentence to `MAX_WOULD_TEXT_BYTES` (2,000), each input's
+value to `MAX_WOULD_VALUE_BYTES` (500), and `MAX_WOULD_INPUTS` (16) inputs.
+The exact content, uncut, is `RunState::would_of(step)`.
+
+### What a trial worked out, and what it could not show
+
+- **`trial_result(state, definition)`** answers what turning a workflow on
+  needs: which version was tried, and whether the trial was shown to its
+  end with nothing failed, nothing refused, and nothing a real run could
+  not do. When it did not, `problems` says why, one sentence each. It gives
+  nothing for a run that is no trial, a trial that has not ended, or
+  another version of the workflow.
+- **`trial_notes(state, definition)`** says what the trial did and did not
+  check, at most one sentence of each kind, in a fixed order:
+
+| `TrialNoteKind` | Says |
+| --- | --- |
+| `really_done` | Which steps were really done: they only read |
+| `not_done` | Which steps would change something and were only shown |
+| `not_sent` | Which steps reach another computer and were only shown |
+| `not_read` | Which steps only read and were still not done |
+| `stand_ins` | Which steps were shown with a stand-in among what they are given |
+| `assumed_both_ways` | Which **If** steps were followed both ways |
+| `not_asked` | Which questions were shown and not asked |
+| `answered_for_the_try` | Which answers counted only for the trial |
+| `not_waited_for` | Which questions were cut short |
+| `did_not_wait` | Where a real run would wait, and for how long in all |
+| `started_by_hand` | When a real run starts, for a workflow on a schedule |
+| `outcome_not_checked` | That nothing was changed or sent, and which places were not checked |
+
+**A trial does not check an outcome.** The plan says a run is checked for
+its outcome and not only for finishing. A trial carries out nothing that
+changes or sends, so it cannot confirm that a file arrived or that a folder
+is there, and it says so in these notes. It finds the faults that show
+before anything is done: a result that is missing, a value of the wrong
+kind, a step with no yes, a limit.
+
+### What a driver must do for a trial
+
+Nothing below is built.
+
+- **Start one with `start_trial`**, and claim its event like any start. Do
+  not put it to `may_start`, and leave trials out of `StartLoad`
+  (`StartLoad::counting` does).
+- **Handle `Effect::WouldDo` by writing its entry and nothing else.** No
+  gate, no runner.
+- **For `Effect::RunStep` in a trial**, build the call with
+  `ActionCall::for_step`, ask `refused_in_a_trial` with today's catalogue,
+  and when it gives a reason write that the step was not allowed
+  (`RunEvent::refused_by_gate`) and call no runner. A runner handed a call
+  with `trial: true` must refuse anything but a read.
+- **Never start an undo for a trial.**
+- **End a run with `RunState::ending`** wherever the driver writes
+  `Finished` by itself.
+- **Offer `RunState::cut_short`** for an open question of a trial.
+- **Every match on `RunEvent`, `Effect`, `Outcome`, `StepState` and
+  `WorkflowError` gains its new cases.**
+
+### The stored form of a trial
+
+Left out of every real run's journal, and pinned by a test:
+
+| Where | Saved as |
+| --- | --- |
+| The mark, in `started` | `"trial":{"actions":{"mail.move":{"sentence":[{"words":"move the email called"},{"input":"subject"},…],"gives_back":{"moved":"yes_no"}}}}` |
+| The name of a press of **Try it** | `"trigger":"try:press-1"` |
+| What a step would do | `{"would":{"step":"file","assuming":[{"step":"large","answer":"either_way"}],"would":{"do":{…}}}}` |
+| An **If** both ways | `{"would":{"step":"large","would":{"either_way":{"because":[{"step":"read","field":["total"]}]}}}}` |
+| A wait | `"would":{"wait":{"ms":600000,"cut_short":false}}` |
+| A way that ends | `"would":{"end":{"why":{"limit":{"limit":"steps"}}}}` |
+| A question cut short | `{"wait_cut_short":{"wait":{"step":"ask","about":{"question":{"round":1}}}}}` |
+| How it ended | `{"finished":{"outcome":{"trial":{"end":"done"}}}}`, with `"would_stop_at":2` when it is not 0 |
+| Inputs of a covered step that rest on a stand-in | `"stand_ins":{"subject":{"from":[{"step":"read","field":["subject"]}],"shown_as":"[the subject step 1 would give back]"}}` |
+
+### What is proven, and what is not
+
+- The two tests under [Nothing is changed or sent](#nothing-is-changed-or-sent).
+- A trial is picked up from its journal after a crash at every entry of
+  eighty random trials, goes on to its end, keeps what it had shown, and
+  still changes nothing.
+- A real run's journal is letter for letter what it was: an entry saved
+  before trials existed is read, compared with what is written today, and
+  hashed the same.
+- **Not proven: that a runner refuses.** No runner exists. The fourth of
+  the four places above is a function a driver must call.
+- **Not proven: anything about a real folder or a real service.** A trial
+  does not look at one unless a step reads it.

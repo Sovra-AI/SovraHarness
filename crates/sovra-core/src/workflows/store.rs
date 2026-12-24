@@ -6,17 +6,140 @@
 //! again never means reading every journal. An adapter writes an entry, the
 //! journal's head and the index in one transaction and decides nothing.
 
+use std::cmp::Ordering;
+
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 
 use super::WorkflowError;
 use super::definition::WorkflowId;
 use super::run::{
-    JournalEntry, JournalHead, RunId, RunState, TimerRef, TriggerEventId, WaitOpened, load,
+    JournalEntry, JournalHead, Outcome, RunId, RunState, RunStatus, StopReason, TimerRef,
+    TriggerEventId, WaitOpened, cut_to, load,
 };
 use crate::Timestamp;
 
+/// The most runs one page of a workflow's history holds. A store hands back
+/// no more than this however many it is asked for.
+pub const MAX_RUNS_LISTED: usize = 100;
+
+/// The longest sentence a run's index keeps about how the run ended, in
+/// bytes. A longer one is cut here and ends in "…".
+pub const MAX_LISTED_WORDS_BYTES: usize = 300;
+
+/// Where a run in progress stands, as a list of runs shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunProgress {
+    Running,
+    /// An **Ask me first** is waiting for its answer.
+    WaitingForAnswer,
+    /// A **Wait** step is waiting for its time.
+    WaitingForTime,
+    /// A step went wrong, and the run is parked until a person decides.
+    NeedsPerson,
+    /// It was stopped, by a person or by a limit, and is winding up.
+    Stopping,
+}
+
+/// How a run ended, as a list of runs shows it: a word a screen can pick an
+/// icon by. The sentence beside it says the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunEnding {
+    /// Every step that should run has run. For a trial: it was shown to its
+    /// end, and nothing in it would stop a real run.
+    Done,
+    /// A **Stop** step ended it, as the workflow says.
+    SaidStop,
+    /// A person stopped it.
+    Stopped,
+    /// It reached one of its limits.
+    ReachedLimit,
+    /// A person answered no.
+    SaidNo,
+    NobodyAnswered,
+    /// A step was not allowed.
+    NotAllowed,
+    /// A step could not be done.
+    Failed,
+    /// Only a trial: it was shown to its end, and a real run would stop at
+    /// one of its steps.
+    WouldNotWork,
+}
+
+impl RunEnding {
+    pub fn of(outcome: &Outcome) -> Self {
+        match outcome {
+            Outcome::Done => Self::Done,
+            Outcome::StoppedByStep { .. } => Self::SaidStop,
+            Outcome::Stopped { why } => match why {
+                StopReason::ByPerson { .. } => Self::Stopped,
+                StopReason::Limit { .. } => Self::ReachedLimit,
+            },
+            Outcome::Refused { .. } => Self::SaidNo,
+            Outcome::NobodyAnswered { .. } => Self::NobodyAnswered,
+            Outcome::RefusedByGate { .. } => Self::NotAllowed,
+            Outcome::Failed { .. } => Self::Failed,
+            Outcome::Trial { end, would_stop_at } => {
+                let ending = Self::of(end);
+                let shown_to_its_end = matches!(ending, Self::Done | Self::SaidStop);
+                if shown_to_its_end && *would_stop_at > 0 {
+                    Self::WouldNotWork
+                } else {
+                    ending
+                }
+            }
+        }
+    }
+}
+
+/// What a list of runs says about one run, short enough to keep in its index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunSummary {
+    /// Nothing started it: its journal has no first entry that fits.
+    NotStarted,
+    InProgress {
+        status: RunProgress,
+    },
+    Ended {
+        outcome: RunEnding,
+        /// The core's own sentence for how it ended ([`Outcome::words`]),
+        /// cut to [`MAX_LISTED_WORDS_BYTES`].
+        words: String,
+    },
+    /// Part of its history is missing or was changed.
+    Damaged,
+}
+
+impl RunSummary {
+    pub fn of(state: &RunState) -> Self {
+        let status = match state.status() {
+            RunStatus::NotStarted => return Self::NotStarted,
+            RunStatus::Damaged => return Self::Damaged,
+            RunStatus::Finished { outcome } => {
+                return Self::Ended {
+                    outcome: RunEnding::of(&outcome),
+                    words: cut_to(outcome.words(), MAX_LISTED_WORDS_BYTES),
+                };
+            }
+            RunStatus::Running => RunProgress::Running,
+            RunStatus::WaitingForAnswer { .. } => RunProgress::WaitingForAnswer,
+            RunStatus::WaitingForTime { .. } => RunProgress::WaitingForTime,
+            RunStatus::NeedsPerson { .. } => RunProgress::NeedsPerson,
+            RunStatus::Stopping { .. } => RunProgress::Stopping,
+        };
+        Self::InProgress { status }
+    }
+}
+
 /// What a store keeps beside a run's journal so it can be found: worked out
 /// from the state after the entry being written, and replaced whole each time.
+///
+/// A store keeps every part of it and reads none of it for meaning. It holds
+/// what is needed to find the runs to resume, the open questions and the due
+/// moments, and to list a workflow's runs, without reading any journal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunIndex {
     /// Started and not finished: a driver resumes it when it starts.
@@ -29,6 +152,19 @@ pub struct RunIndex {
     /// [`wake_at`](super::wake_at) returns, so a store that brings a run back
     /// when one of these is due never leaves it asleep past its time.
     pub timers: Vec<(TimerRef, Timestamp)>,
+    /// A trial run: the run behind **Try it**. A store leaves it out of
+    /// [`WorkflowStore::runs_started_since`], and a driver leaves it out of
+    /// everything [`may_start`](super::may_start) counts.
+    pub trial: bool,
+    /// The event that started the run. `None` only for a journal that never
+    /// started.
+    pub trigger: Option<TriggerEventId>,
+    /// When the run started.
+    pub started_at: Option<Timestamp>,
+    /// When the run ended, once it has.
+    pub ended_at: Option<Timestamp>,
+    /// Where the run stands or how it ended, for a list of runs.
+    pub summary: RunSummary,
 }
 
 impl RunIndex {
@@ -37,7 +173,89 @@ impl RunIndex {
             in_progress: state.is_in_progress(),
             waits: state.open_waits().into_iter().cloned().collect(),
             timers: state.pending_timers(),
+            trial: state.is_trial(),
+            trigger: state.trigger().cloned(),
+            started_at: state.started_at(),
+            ended_at: state.ended_at(),
+            summary: RunSummary::of(state),
         }
+    }
+}
+
+/// Where a page of a workflow's runs left off: the last run on it. The next
+/// page holds only runs that come after this one, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunCursor {
+    pub started_at: Timestamp,
+    pub run: RunId,
+}
+
+impl RunCursor {
+    /// Whether a run that started at `started_at` and is called `run` comes
+    /// after this one in a list with the newest first: it started earlier,
+    /// or at the same instant under a name that sorts before this one's.
+    pub fn is_before(&self, started_at: Timestamp, run: &RunId) -> bool {
+        (started_at, run) < (self.started_at, &self.run)
+    }
+}
+
+/// One run in the list of a workflow's runs: only what its index holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunListing {
+    pub run: RunId,
+    /// The event that started it.
+    pub trigger: TriggerEventId,
+    pub started_at: Timestamp,
+    pub in_progress: bool,
+    /// A trial run. A screen shows it as **Simulated**.
+    pub trial: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<Timestamp>,
+    pub summary: RunSummary,
+}
+
+impl RunListing {
+    /// The run called `run` as a list shows it, from its index alone. `None`
+    /// for a journal that never started, which is no run to list.
+    pub fn of(run: &RunId, index: &RunIndex) -> Option<Self> {
+        Some(Self {
+            run: run.clone(),
+            trigger: index.trigger.clone()?,
+            started_at: index.started_at?,
+            in_progress: index.in_progress,
+            trial: index.trial,
+            ended_at: index.ended_at,
+            summary: index.summary.clone(),
+        })
+    }
+
+    /// Where a list that ends with this run is carried on from.
+    pub fn cursor(&self) -> RunCursor {
+        RunCursor {
+            started_at: self.started_at,
+            run: self.run.clone(),
+        }
+    }
+
+    /// The order of a list of runs: the newest first, and among runs that
+    /// started at the same instant the one whose name sorts last. Names are
+    /// compared as text, byte by byte, so every store orders alike and no
+    /// two runs ever tie.
+    pub fn newest_first(&self, other: &Self) -> Ordering {
+        (other.started_at, &other.run).cmp(&(self.started_at, &self.run))
+    }
+
+    /// One page of `runs`: newest first, only the runs after `before`, and
+    /// at most `limit` of them, never more than [`MAX_RUNS_LISTED`].
+    ///
+    /// This is the whole rule of [`WorkflowStore::list_runs`], written once.
+    /// A store that can sort and cut in its own query does that and must
+    /// give the same page.
+    pub fn page(mut runs: Vec<Self>, limit: usize, before: Option<&RunCursor>) -> Vec<Self> {
+        runs.retain(|run| before.is_none_or(|before| before.is_before(run.started_at, &run.run)));
+        runs.sort_by(Self::newest_first);
+        runs.truncate(limit.min(MAX_RUNS_LISTED));
+        runs
     }
 }
 
@@ -139,11 +357,40 @@ pub trait WorkflowStore: Send + Sync {
     async fn runs_in_progress(&self) -> Result<Vec<(RunId, WorkflowId)>, WorkflowError>;
 
     /// How many runs of `workflow` have started at or after `since`.
+    ///
+    /// **Trial runs are not counted**: this is what a workflow's limit on
+    /// runs per day is held to, and trying a workflow uses up none of them.
+    /// A store tells a trial by [`RunIndex::trial`].
     async fn runs_started_since(
         &self,
         workflow: &WorkflowId,
         since: Timestamp,
     ) -> Result<u32, WorkflowError>;
+
+    /// One page of the runs of `workflow`, the newest first, trial runs
+    /// included and marked.
+    ///
+    /// The order is [`RunListing::newest_first`]: by when each run started,
+    /// and by name among runs that started at the same instant, so no two
+    /// runs tie and a page never repeats or skips one. `before` is the
+    /// cursor of the last run of the page before ([`RunListing::cursor`]),
+    /// and `None` for the first page. At most `limit` runs come back and
+    /// never more than [`MAX_RUNS_LISTED`], whatever `limit` is.
+    ///
+    /// Everything in a [`RunListing`] is in the run's [`RunIndex`], which a
+    /// store was given with the run's last entry. **No journal is read to
+    /// answer this.** [`RunListing::page`] is the rule in full.
+    async fn list_runs(
+        &self,
+        workflow: &WorkflowId,
+        limit: usize,
+        before: Option<&RunCursor>,
+    ) -> Result<Vec<RunListing>, WorkflowError>;
+
+    /// How many runs of `workflow` the store holds: every run
+    /// [`Self::list_runs`] would list over all its pages, trial runs
+    /// included. For "and 240 older runs".
+    async fn count_runs(&self, workflow: &WorkflowId) -> Result<u64, WorkflowError>;
 
     /// Every question waiting for an answer.
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError>;
@@ -164,9 +411,10 @@ mod tests {
 
     use super::*;
     use crate::workflows::run::{
-        Answer, Effect, RunEvent, StartedBy, WaitId, fold, next, start, wake_at,
+        Answer, Effect, RunEvent, StartedBy, WaitId, fold, next, start, start_trial, wake_at,
     };
-    use crate::workflows::testing::{Trial, asked_first, catalogue};
+    use crate::workflows::testing::{Trial, asked_first, catalogue, invoices, one_step};
+    use crate::workflows::view::run_view;
     use crate::workflows::{Definition, StepId, Who};
 
     #[derive(Debug, Default)]
@@ -185,6 +433,27 @@ mod tests {
         owners: Mutex<u64>,
         runs: Mutex<BTreeMap<RunId, Kept>>,
         used: Mutex<BTreeMap<(WorkflowId, TriggerEventId), RunId>>,
+    }
+
+    impl MemoryStore {
+        /// Every run of `workflow` as a list shows it, in no order. It looks
+        /// at the index kept beside each run and at nothing else: a list of
+        /// runs never needs a journal.
+        fn listed(&self, workflow: &WorkflowId) -> Vec<RunListing> {
+            let runs = self.runs.lock().unwrap();
+            runs.iter()
+                .filter(|(_, kept)| kept.workflow.as_ref() == Some(workflow))
+                .filter_map(|(run, kept)| RunListing::of(run, kept.index.as_ref()?))
+                .collect()
+        }
+
+        /// Throws every journal away and keeps each run's index, as a store
+        /// would look if its entries could not be read.
+        fn forget_the_journals(&self) {
+            for kept in self.runs.lock().unwrap().values_mut() {
+                kept.entries.clear();
+            }
+        }
     }
 
     #[async_trait]
@@ -291,9 +560,25 @@ mod tests {
             let count = runs
                 .values()
                 .filter(|kept| kept.workflow.as_ref() == Some(workflow))
-                .filter(|kept| kept.entries.first().is_some_and(|first| first.at >= since))
+                .filter_map(|kept| kept.index.as_ref())
+                // Trying a workflow uses up none of its runs for the day.
+                .filter(|index| !index.trial)
+                .filter(|index| index.started_at.is_some_and(|at| at >= since))
                 .count();
             Ok(u32::try_from(count).unwrap())
+        }
+
+        async fn list_runs(
+            &self,
+            workflow: &WorkflowId,
+            limit: usize,
+            before: Option<&RunCursor>,
+        ) -> Result<Vec<RunListing>, WorkflowError> {
+            Ok(RunListing::page(self.listed(workflow), limit, before))
+        }
+
+        async fn count_runs(&self, workflow: &WorkflowId) -> Result<u64, WorkflowError> {
+            Ok(u64::try_from(self.listed(workflow).len()).unwrap())
         }
 
         async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
@@ -763,5 +1048,465 @@ mod tests {
         ));
         assert!(matches!(trial.act().as_slice(), [Effect::Finish { .. }]));
         assert_eq!(timers(&trial), []);
+    }
+
+    /// A run of `definition` that has only started: a real run, or a trial.
+    fn started(definition: Definition, run: &str, press: &str, at: i64, trial: bool) -> Trial {
+        let first = if trial {
+            start_trial(
+                &definition,
+                &catalogue(),
+                RunId::from(run),
+                press,
+                BTreeMap::new(),
+                Who::Me,
+            )
+        } else {
+            start(
+                &definition,
+                &catalogue(),
+                RunId::from(run),
+                TriggerEventId::by_hand(press),
+                BTreeMap::new(),
+                StartedBy::ByHand { by: Who::Me },
+            )
+        }
+        .unwrap();
+        let mut journal = Trial {
+            definition,
+            entries: Vec::new(),
+            owner: 1,
+            now: at,
+        };
+        journal.write(first);
+        journal
+    }
+
+    /// Keeps `journal` in `store` as a driver would: every entry with the
+    /// index of the state it leads to.
+    fn keep(store: &MemoryStore, journal: &Trial) {
+        for (position, entry) in journal.entries.iter().enumerate() {
+            let state = fold(&journal.entries[..=position]);
+            let index = RunIndex::of(&state);
+            if position == 0 {
+                let claim = now_or_panic(store.start_run(
+                    &journal.definition.id,
+                    state.trigger().unwrap(),
+                    &entry.run,
+                    entry.clone(),
+                    index,
+                ))
+                .unwrap();
+                assert_eq!(claim, StartClaim::Started);
+            } else {
+                now_or_panic(store.append(&entry.run, entry.clone(), index)).unwrap();
+            }
+        }
+    }
+
+    /// Acts until the run in `journal` has ended.
+    fn to_its_end(journal: &mut Trial) {
+        for _ in 0..50 {
+            for effect in journal.act() {
+                if let Effect::RunStep { planned } = effect {
+                    journal.write(RunEvent::finished(
+                        &planned,
+                        crate::workflows::Value::record([]),
+                    ));
+                }
+            }
+            if !journal.state().is_in_progress() {
+                return;
+            }
+        }
+        panic!("the run never ended");
+    }
+
+    fn names(runs: &[RunListing]) -> Vec<&str> {
+        runs.iter().map(|run| run.run.as_str()).collect()
+    }
+
+    #[test]
+    fn a_workflows_runs_are_listed_newest_first_a_page_at_a_time() {
+        let store = MemoryStore::default();
+        let workflow = one_step("notify.show").id;
+        // Three runs share one moment, and two share another.
+        let runs = [
+            ("run-a", 5_000, false),
+            ("run-b", 3_000, false),
+            ("run-c", 3_000, true),
+            ("run-d", 3_000, false),
+            ("run-e", 1_000, true),
+            ("run-f", 1_000, false),
+            ("run-g", 9_000, false),
+        ];
+        for (run, at, trial) in runs {
+            keep(
+                &store,
+                &started(one_step("notify.show"), run, run, at, trial),
+            );
+        }
+        // Another workflow's runs are no part of the list.
+        keep(&store, &started(invoices(), "other", "other", 7_000, false));
+
+        // Newest first, and by name where the moment is the same.
+        let all = now_or_panic(store.list_runs(&workflow, 100, None)).unwrap();
+        let in_order = [
+            "run-g", "run-a", "run-d", "run-c", "run-b", "run-f", "run-e",
+        ];
+        assert_eq!(names(&all), in_order);
+        assert_eq!(now_or_panic(store.count_runs(&workflow)).unwrap(), 7);
+        assert_eq!(now_or_panic(store.count_runs(&invoices().id)).unwrap(), 1);
+        // Trials are in the list, and marked.
+        let trials: Vec<&str> = all
+            .iter()
+            .filter(|run| run.trial)
+            .map(|run| run.run.as_str())
+            .collect();
+        assert_eq!(trials, ["run-c", "run-e"]);
+        assert_eq!(all[0].trigger, TriggerEventId::by_hand("run-g"));
+        assert_eq!(all[3].trigger, TriggerEventId::trying("run-c"));
+        assert_eq!(all[0].started_at, Timestamp(9_000));
+        assert!(
+            all.iter()
+                .all(|run| run.in_progress && run.ended_at.is_none())
+        );
+
+        // Two at a time, each page carried on from the last run of the one
+        // before: every run once, in the same order, even where the cut
+        // falls between runs that started at the same moment.
+        for size in 1..=4 {
+            let mut paged: Vec<RunListing> = Vec::new();
+            let mut before: Option<RunCursor> = None;
+            loop {
+                let page = now_or_panic(store.list_runs(&workflow, size, before.as_ref())).unwrap();
+                assert!(page.len() <= size);
+                let Some(last) = page.last() else {
+                    break;
+                };
+                before = Some(last.cursor());
+                paged.extend(page);
+            }
+            assert_eq!(paged, all, "pages of {size}");
+        }
+        // A cursor that names no run still cuts the list at its place.
+        let between = RunCursor {
+            started_at: Timestamp(3_000),
+            run: RunId::from("run-cc"),
+        };
+        assert_eq!(
+            names(&now_or_panic(store.list_runs(&workflow, 2, Some(&between))).unwrap()),
+            ["run-c", "run-b"]
+        );
+        assert_eq!(
+            now_or_panic(store.list_runs(&workflow, 0, None)).unwrap(),
+            []
+        );
+        assert_eq!(
+            now_or_panic(store.list_runs(&WorkflowId::from("nothing"), 10, None)).unwrap(),
+            []
+        );
+    }
+
+    #[test]
+    fn a_page_of_runs_is_never_longer_than_the_port_allows() {
+        let store = MemoryStore::default();
+        let workflow = one_step("notify.show").id;
+        for index in 0..MAX_RUNS_LISTED + 5 {
+            let run = format!("run-{index:03}");
+            keep(
+                &store,
+                &started(
+                    one_step("notify.show"),
+                    &run,
+                    &run,
+                    i64::try_from(index).unwrap(),
+                    false,
+                ),
+            );
+        }
+        let total = u64::try_from(MAX_RUNS_LISTED + 5).unwrap();
+        assert_eq!(now_or_panic(store.count_runs(&workflow)).unwrap(), total);
+        // However many are asked for.
+        let page = now_or_panic(store.list_runs(&workflow, usize::MAX, None)).unwrap();
+        assert_eq!(page.len(), MAX_RUNS_LISTED);
+        assert_eq!(page[0].run.as_str(), "run-104");
+        // The rest are on the next page, and the count says how many.
+        let rest = now_or_panic(store.list_runs(
+            &workflow,
+            usize::MAX,
+            Some(&page.last().unwrap().cursor()),
+        ))
+        .unwrap();
+        assert_eq!(rest.len(), 5);
+        assert_eq!(rest.last().unwrap().run.as_str(), "run-000");
+    }
+
+    /// Every way a run can stand or end, as the list of runs shows it: the
+    /// summary in the index says what the run read back says.
+    #[test]
+    fn a_listed_run_says_what_the_run_read_back_says() {
+        let store = MemoryStore::default();
+        let mut journals = Vec::new();
+
+        // In progress, each way a run can be.
+        let running = started(one_step("notify.show"), "running", "p1", 1_000, false);
+        journals.push((running, Some(RunProgress::Running)));
+        let mut asking = started(asked_first("notify.show"), "asking", "p2", 1_000, false);
+        asking.open_wait();
+        journals.push((asking, Some(RunProgress::WaitingForAnswer)));
+        let wait = crate::workflows::Step::Wait(crate::workflows::WaitStep {
+            id: StepId::from("pause"),
+            wait: crate::workflows::WaitFor::Duration { ms: 60_000 },
+        });
+        let mut waiting = started(
+            Definition {
+                steps: vec![wait],
+                ..one_step("notify.show")
+            },
+            "waiting",
+            "p3",
+            1_000,
+            false,
+        );
+        waiting.act();
+        journals.push((waiting, Some(RunProgress::WaitingForTime)));
+        let mut one_try = one_step("notify.show");
+        one_try.limits.tries_per_step = 1;
+        let mut stuck = started(one_try.clone(), "stuck", "p4", 1_000, false);
+        let planned = stuck.run_step();
+        stuck.write(RunEvent::failed(&planned, "The service said no."));
+        let trouble = stuck.open_wait();
+        journals.push((stuck, Some(RunProgress::NeedsPerson)));
+        let mut stopping = started(one_step("notify.show"), "stopping", "p5", 1_000, false);
+        stopping.write(RunEvent::Stopped { by: Who::Me });
+        journals.push((stopping, Some(RunProgress::Stopping)));
+
+        // Ended, each way.
+        let mut done = started(one_step("notify.show"), "done", "p6", 1_000, false);
+        done.now = 4_000;
+        to_its_end(&mut done);
+        journals.push((done, None));
+        let mut refused = started(asked_first("notify.show"), "refused", "p7", 1_000, false);
+        let question = refused.open_wait();
+        refused.answer(&question, Answer::No);
+        to_its_end(&mut refused);
+        journals.push((refused, None));
+        let mut stopped = started(one_step("notify.show"), "stopped", "p8", 1_000, false);
+        stopped.write(RunEvent::Stopped { by: Who::Me });
+        to_its_end(&mut stopped);
+        journals.push((stopped, None));
+        let mut failed = started(one_try, "failed", "p9", 1_000, false);
+        let planned = failed.run_step();
+        failed.write(RunEvent::failed(&planned, "The service said no."));
+        let asked = failed.open_wait();
+        assert_eq!(asked.asked, trouble.asked);
+        failed.answer(
+            &asked,
+            Answer::Decision {
+                choice: crate::workflows::Choice::LeaveIt,
+            },
+        );
+        to_its_end(&mut failed);
+        journals.push((failed, None));
+        let mut tried = started(asked_first("message.send"), "tried", "p10", 1_000, true);
+        let question = tried.open_wait();
+        tried.answer(&question, Answer::Yes);
+        to_its_end(&mut tried);
+        journals.push((tried, None));
+
+        for (journal, _) in &journals {
+            keep(&store, journal);
+        }
+        let workflow = one_step("notify.show").id;
+        let listed = now_or_panic(store.list_runs(&workflow, 100, None)).unwrap();
+        assert_eq!(listed.len(), journals.len());
+        let mut endings = Vec::new();
+        for (journal, progress) in &journals {
+            let state = journal.state();
+            let run = state.run_id().unwrap();
+            let listing = listed.iter().find(|listing| listing.run == *run).unwrap();
+            assert_eq!(listing.in_progress, state.is_in_progress(), "{run}");
+            assert_eq!(listing.trial, state.is_trial(), "{run}");
+            assert_eq!(listing.started_at, Timestamp(1_000), "{run}");
+            match (progress, state.outcome()) {
+                (Some(status), None) => {
+                    assert_eq!(
+                        listing.summary,
+                        RunSummary::InProgress { status: *status },
+                        "{run}"
+                    );
+                    assert_eq!(listing.ended_at, None, "{run}");
+                }
+                (None, Some(outcome)) => {
+                    // The sentence is the core's own, and is what the run
+                    // read back says of itself.
+                    let words = run_view(&state, &journal.definition).status;
+                    assert_eq!(words, outcome.words(), "{run}");
+                    assert_eq!(
+                        listing.summary,
+                        RunSummary::Ended {
+                            outcome: RunEnding::of(outcome),
+                            words,
+                        },
+                        "{run}"
+                    );
+                    assert_eq!(
+                        listing.ended_at,
+                        journal.entries.last().map(|last| last.at),
+                        "{run}"
+                    );
+                    endings.push(RunEnding::of(outcome));
+                }
+                other => panic!("{run}: {other:?}"),
+            }
+        }
+        assert_eq!(
+            endings,
+            [
+                RunEnding::Done,
+                RunEnding::SaidNo,
+                RunEnding::Stopped,
+                RunEnding::Failed,
+                RunEnding::Done,
+            ]
+        );
+        let done = listed
+            .iter()
+            .find(|run| run.run.as_str() == "done")
+            .unwrap();
+        assert_eq!(done.ended_at, Some(Timestamp(4_000)));
+        let tried = listed
+            .iter()
+            .find(|run| run.run.as_str() == "tried")
+            .unwrap();
+        assert_eq!(
+            tried.summary,
+            RunSummary::Ended {
+                outcome: RunEnding::Done,
+                words: "Finished. Nothing was changed.".to_owned()
+            }
+        );
+
+        // None of this needed a journal: with every entry gone, the list is
+        // the same list.
+        store.forget_the_journals();
+        assert_eq!(
+            now_or_panic(store.load(&RunId::from("done")))
+                .unwrap()
+                .entries,
+            []
+        );
+        assert_eq!(
+            now_or_panic(store.list_runs(&workflow, 100, None)).unwrap(),
+            listed
+        );
+        assert_eq!(
+            now_or_panic(store.count_runs(&workflow)).unwrap(),
+            u64::try_from(journals.len()).unwrap()
+        );
+    }
+
+    #[test]
+    fn what_a_list_of_runs_says_is_small_and_saved_under_plain_names() {
+        // A sentence of any length is cut to what an index keeps.
+        let long = Outcome::StoppedByStep {
+            step: StepId::from("end"),
+            message: "word ".repeat(2_000),
+        };
+        let mut journal = started(one_step("notify.show"), "run-1", "p1", 1_000, false);
+        let planned = journal.run_step();
+        journal.write(RunEvent::finished(
+            &planned,
+            crate::workflows::Value::record([]),
+        ));
+        journal.write(RunEvent::Finished {
+            outcome: long.clone(),
+        });
+        let index = RunIndex::of(&journal.state());
+        let RunSummary::Ended { outcome, words } = &index.summary else {
+            panic!("expected an ended run, got {:?}", index.summary);
+        };
+        assert_eq!(*outcome, RunEnding::SaidStop);
+        assert!(long.words().len() > MAX_LISTED_WORDS_BYTES);
+        assert_eq!(words.len(), MAX_LISTED_WORDS_BYTES);
+        assert!(words.ends_with('…') && long.words().starts_with(words.trim_end_matches('…')));
+
+        let listing = RunListing::of(&RunId::from("run-1"), &index).unwrap();
+        let saved = serde_json::to_value(&listing).unwrap();
+        assert_eq!(saved["summary"]["ended"]["outcome"], "said_stop");
+        assert_eq!(saved["trigger"], "hand:p1");
+        assert_eq!(saved["ended_at"], 1_000);
+        assert_eq!(
+            serde_json::from_value::<RunListing>(saved).unwrap(),
+            listing
+        );
+        assert_eq!(
+            serde_json::to_string(&RunSummary::InProgress {
+                status: RunProgress::WaitingForAnswer
+            })
+            .unwrap(),
+            r#"{"in_progress":{"status":"waiting_for_answer"}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&listing.cursor()).unwrap(),
+            r#"{"started_at":1000,"run":"run-1"}"#
+        );
+        // Each ending has its own word.
+        let limit = Outcome::Stopped {
+            why: StopReason::Limit {
+                limit: crate::workflows::LimitHit::Steps,
+            },
+        };
+        assert_eq!(RunEnding::of(&limit), RunEnding::ReachedLimit);
+        let would_stop = |end: Outcome, would_stop_at: u32| Outcome::Trial {
+            end: Box::new(end),
+            would_stop_at,
+        };
+        // A trial that was shown to its end, with a step a real run would
+        // stop at, does not read as one that went through.
+        assert_eq!(
+            RunEnding::of(&would_stop(Outcome::Done, 1)),
+            RunEnding::WouldNotWork
+        );
+        assert_eq!(
+            RunEnding::of(&would_stop(Outcome::Done, 0)),
+            RunEnding::Done
+        );
+        assert_eq!(
+            RunEnding::of(&would_stop(limit, 2)),
+            RunEnding::ReachedLimit
+        );
+        // A journal that never started is no run to list.
+        let nothing = RunIndex::of(&RunState::default());
+        assert_eq!(nothing.summary, RunSummary::NotStarted);
+        assert_eq!(RunListing::of(&RunId::from("run-1"), &nothing), None);
+    }
+
+    #[test]
+    fn trying_a_workflow_uses_up_none_of_its_runs_and_none_of_its_events() {
+        let store = MemoryStore::default();
+        let definition = one_step("notify.show");
+        // The same press id, once as a real run and once as a trial: the
+        // store claims two different events, so neither is in the other's way.
+        let real = started(definition.clone(), "run-1", "press-1", 1_000, false);
+        let trial = started(definition.clone(), "try-1", "press-1", 1_000, true);
+        keep(&store, &real);
+        keep(&store, &trial);
+        keep(
+            &store,
+            &started(definition.clone(), "try-2", "press-2", 2_000, true),
+        );
+        // What a limit on runs per day is held to counts the real run only.
+        assert_eq!(
+            now_or_panic(store.runs_started_since(&definition.id, Timestamp(0))).unwrap(),
+            1
+        );
+        // Both are still listed, and resumed when Sovra starts.
+        assert_eq!(now_or_panic(store.count_runs(&definition.id)).unwrap(), 3);
+        assert_eq!(now_or_panic(store.runs_in_progress()).unwrap().len(), 3);
+        let index = RunIndex::of(&trial.state());
+        assert!(index.trial && !RunIndex::of(&real.state()).trial);
+        assert_eq!(index.trigger, Some(TriggerEventId::trying("press-1")));
     }
 }

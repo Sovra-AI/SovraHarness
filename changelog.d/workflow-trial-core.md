@@ -1,0 +1,1 @@
+- **Groundwork for trying a workflow before turning it on.** The workflow engine can now work out what a workflow would do without changing or sending anything, and its storage rules can list a workflow's past runs. Nothing on screen uses either yet.
