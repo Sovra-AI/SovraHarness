@@ -38,9 +38,9 @@
       "target": "22797b7906a2449b",
       "visible": true,
       "bounds": {
-        "x": 80.0,
+        "x": 12.0,
         "y": 7.5,
-        "width": 421.0,
+        "width": 489.0,
         "height": 18.0
       }
     },
@@ -300,7 +300,7 @@
       }
     },
     {
-      "target": "a86ea01ce9ff2b64",
+      "target": "a0f7787c1cd5832f",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -335,7 +335,7 @@
       }
     },
     {
-      "target": "2bc7f0b3a27c6d9b",
+      "target": "966561dd3fb066fc",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -390,7 +390,7 @@
       }
     },
     {
-      "target": "2249ec9f5ec3e68e",
+      "target": "602c22993acb10a3",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -426,7 +426,7 @@
       }
     },
     {
-      "target": "d6a60d4f002aaa87",
+      "target": "16e026d35dd175b2",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -449,7 +449,7 @@
       }
     },
     {
-      "target": "06582a9d522208ac",
+      "target": "d08238cd94fb0151",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -485,7 +485,7 @@
       }
     },
     {
-      "target": "4bf3d758c0b74ff8",
+      "target": "dbe62a03afeaf7cc",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -508,8 +508,8 @@
       }
     },
     {
-      "target": "6ee7769691ea8710",
-      "label": "My AIs",
+      "target": "43363a74a0d26392",
+      "label": "Knowledge",
       "role": "Button",
       "visible": true,
       "checked": false,
@@ -521,7 +521,7 @@
       }
     },
     {
-      "target": "393619effa527964",
+      "target": "c047af4b84a82566",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -544,8 +544,8 @@
       }
     },
     {
-      "target": "43363a74a0d26392",
-      "label": "Knowledge",
+      "target": "f4d54d575ebd2b28",
+      "label": "Skills",
       "role": "Button",
       "visible": true,
       "checked": false,
@@ -557,34 +557,11 @@
       }
     },
     {
-      "target": "5682f70092940467",
+      "target": "2bd467fd52dab3f8",
       "visible": true,
       "bounds": {
         "x": 20.5,
         "y": 345.0,
-        "width": 14.0,
-        "height": 14.0
-      }
-    },
-    {
-      "target": "f4d54d575ebd2b28",
-      "label": "Skills",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 16.5,
-        "y": 368.0,
-        "width": 22.0,
-        "height": 28.0
-      }
-    },
-    {
-      "target": "2dd9ef06e9848566",
-      "visible": true,
-      "bounds": {
-        "x": 20.5,
-        "y": 375.0,
         "width": 14.0,
         "height": 14.0
       }
@@ -597,17 +574,17 @@
       "checked": false,
       "bounds": {
         "x": 16.5,
-        "y": 398.0,
+        "y": 368.0,
         "width": 22.0,
         "height": 28.0
       }
     },
     {
-      "target": "7254e0d05425534f",
+      "target": "949a0e720e1f7938",
       "visible": true,
       "bounds": {
         "x": 20.5,
-        "y": 405.0,
+        "y": 375.0,
         "width": 14.0,
         "height": 14.0
       }
@@ -620,17 +597,17 @@
       "checked": false,
       "bounds": {
         "x": 16.5,
-        "y": 428.0,
+        "y": 398.0,
         "width": 22.0,
         "height": 28.0
       }
     },
     {
-      "target": "8eb0c02878538f90",
+      "target": "bb359ba24738a4a6",
       "visible": true,
       "bounds": {
         "x": 20.5,
-        "y": 435.0,
+        "y": 405.0,
         "width": 14.0,
         "height": 14.0
       }
@@ -643,17 +620,17 @@
       "checked": false,
       "bounds": {
         "x": 16.5,
-        "y": 458.0,
+        "y": 428.0,
         "width": 22.0,
         "height": 28.0
       }
     },
     {
-      "target": "b7f7a7aaabee0639",
+      "target": "adabf6914adb0daa",
       "visible": true,
       "bounds": {
         "x": 20.5,
-        "y": 465.0,
+        "y": 435.0,
         "width": 14.0,
         "height": 14.0
       }
@@ -666,17 +643,17 @@
       "checked": false,
       "bounds": {
         "x": 16.5,
-        "y": 488.0,
+        "y": 458.0,
         "width": 22.0,
         "height": 28.0
       }
     },
     {
-      "target": "7ecfb275e75ed740",
+      "target": "93aa5b0e438ffc09",
       "visible": true,
       "bounds": {
         "x": 20.5,
-        "y": 495.0,
+        "y": 465.0,
         "width": 14.0,
         "height": 14.0
       }
@@ -689,17 +666,17 @@
       "checked": false,
       "bounds": {
         "x": 16.5,
-        "y": 518.0,
+        "y": 488.0,
         "width": 22.0,
         "height": 28.0
       }
     },
     {
-      "target": "025a3ced9fc4a8c3",
+      "target": "3fba40537acd6ba4",
       "visible": true,
       "bounds": {
         "x": 20.5,
-        "y": 525.0,
+        "y": 495.0,
         "width": 14.0,
         "height": 14.0
       }
@@ -749,7 +726,7 @@
       }
     }
   ],
-  "total": 64,
+  "total": 62,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -814,11 +791,6 @@
       "active": false
     },
     {
-      "id": "My AIs",
-      "label": "My AIs",
-      "active": false
-    },
-    {
       "id": "Knowledge",
       "label": "Knowledge",
       "active": false
@@ -835,6 +807,6 @@
     }
   ],
   "code_session": "garden",
-  "revision": "d84c5321f035c933",
-  "view": "d6c5e73551f6476a"
+  "revision": "3f85c3cfb9acfa1a",
+  "view": "91ae7335a31cb61b"
 }

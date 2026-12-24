@@ -673,7 +673,7 @@ impl Shell {
             }
             SkillAction::Knowledge => self.select_tab(NavTab::Knowledge, cx),
             SkillAction::Schedules => self.select_tab(NavTab::Schedules, cx),
-            SkillAction::Agents => self.select_tab(NavTab::MyAis, cx),
+            SkillAction::Agents => self.open_chat_ai(cx),
             SkillAction::TeamChat => self.ask_team(
                 &crate::team_view::AskTeam {
                     member: None,

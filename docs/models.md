@@ -38,14 +38,24 @@ listed, open **Models** to connect a service or refresh its list.
 
 ## A focused Models home
 
-Once connected, the home shows **Your chat model · Ready**, its name, estimated
-message cost and advertised strengths. **Go to chat** is the primary action.
+**Models** opens on **Your chat AI**. Once connected, it shows **Ready to answer in
+Chat**, the AI's name, estimated message cost and advertised strengths. **Go to
+chat** is the primary action.
 **Change model** reveals a searchable list of ready alternatives; **Cancel change**
 closes it without changing your selection. A choice stays pending until the runtime
 confirms it. Switching starts fresh provider history, explained beside the choice.
+Until a chat AI is ready, the same place shows the next setup step instead.
+
+Under the chat AI are **How long your chat AI thinks** and **Choose an AI by how
+hard the question is** ([Your chat AI](#your-chat-ai)). While setup is unfinished
+they sit below the setup steps.
 **Models for files (optional)** reveals the existing picture, audio and document
-assignments. A chat model with image input handles pictures automatically unless you choose a separate picture model. The tour stays in the page header. **Browse all models** opens the
-advanced catalogue, including connections, filters, favourites and comparisons.
+assignments. A chat model with image input handles pictures automatically unless you choose a separate picture model. The tour stays in the page header.
+
+The page ends with **Browse all models**. **Open the full list** there, or
+**Browse all models** in the page header, opens the advanced catalogue, including
+connections, filters, favourites and comparisons. **Back to Models** returns to
+your chat AI. Opening **Models** again always starts at the top of the page.
 
 ## Find and choose a model
 
@@ -90,23 +100,31 @@ Models taught on **Training** are a separate library. Small models continue
 text; taught chat models are used with **Talk to it** on Training. Neither is
 selectable here as the ordinary chat AI. See [Training](training.md).
 
-## My AIs
+<a id="my-ais"></a>
 
-**My AIs** shows your saved chat AI with **Chat** and **Change AI**. If a
-connection key or a model is missing, the page offers the next setup step instead.
-The choice is the same one saved in Models and restored when Sovra starts.
+## Your chat AI
 
-Every control on My AIs works from a paired phone too (**More → My AIs**). Each
+**Your chat AI** is the first part of **Models**. It shows your saved chat AI with
+**Go to chat** and **Change model**. If a connection key or a model is missing, it
+offers the next setup step instead. The choice is restored when Sovra starts.
+Sovra has no separate My AIs page: everything it held is in this part of Models.
+
+`/chat-ai` opens Models at this part. So do `/agents`, `/my-ais`, `/thinking` and
+`/think`. Typed alone, a shortcut first explains itself in Chat; **Open your chat
+AI** on that card, or Enter, opens the page. On **Skills** the card is **Use a cheap
+AI for easy questions and a strong one for hard ones**.
+
+Every control here works from a paired phone too (**More → Models**). Each
 picker shows what it is set to; tapping it lists its choices on the phone, and
 tapping a choice sets it on the computer. What is below the window's edge is listed
-as well. **Chat** on the phone opens the chat there, as it does on the computer.
-See [My AIs on a phone](remote-control.md#my-ais-on-a-phone).
+as well. **Go to chat** on the phone opens the chat there, as it does on the computer.
+See [Your chat AI on a phone](remote-control.md#your-chat-ai-on-a-phone).
 
 ### Thinking levels
 
-The chat box and **My AIs → How long your chat AI thinks** share one saved level:
+The chat box and **Models → How long your chat AI thinks** share one saved level:
 **AI decides**, **No thinking**, **Think a little**, **Think**, **Think hard** or
-**Think deeply**. The choice on the chat box is the one My AIs shows. **AI decides**
+**Think deeply**. The choice on the chat box is the one Models shows. **AI decides**
 sends no thinking setting. More thinking gives steadier answers to hard questions
 but is slower and costs more. Choosing a level does not change the words in the
 message.

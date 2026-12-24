@@ -549,7 +549,7 @@ fn main_chat_login_schedules_and_agui_surfaces_work_end_to_end(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn my_ais_uses_the_saved_chat_choice_and_guides_setup(cx: &mut TestAppContext) {
+fn models_opens_on_your_chat_ai_and_guides_setup(cx: &mut TestAppContext) {
     use sovra_core::models::{
         ModelConnection, ModelEvent, ModelKey, ModelPreferences, ProviderKind,
     };
@@ -579,11 +579,18 @@ fn my_ais_uses_the_saved_chat_choice_and_guides_setup(cx: &mut TestAppContext) {
                 model_id: "saved-chat-ai".into(),
             };
             // Test empty, missing-key, ready and unavailable states using runtime events.
+            // Each names the one next step the section shows.
             for (has_choice, has_key, problem, action, chat) in [
-                (false, false, None, "Choose AI", false),
-                (true, false, None, "Connect AI", false),
-                (true, true, None, "Change AI", true),
-                (true, true, Some("Model unavailable"), "Choose AI", false),
+                (false, false, None, "models-home-connect", false),
+                (true, false, None, "models-home-add-key", false),
+                (true, true, None, "models-home-change", true),
+                (
+                    true,
+                    true,
+                    Some("Model unavailable"),
+                    "models-home-choose",
+                    false,
+                ),
             ] {
                 let mut connection = ModelConnection::new("test", ProviderKind::OpenRouter);
                 connection.has_credential = has_key;
@@ -605,29 +612,47 @@ fn my_ais_uses_the_saved_chat_choice_and_guides_setup(cx: &mut TestAppContext) {
                     .advance_clock(std::time::Duration::from_millis(16));
                 cx.run_until_parked();
                 cx.update_window(window.into(), |_, window, cx| {
-                    shell.update(cx, |shell, cx| shell.select_tab(NavTab::MyAis, cx));
+                    shell.update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
                     window.render_frame(cx);
-                    assert!(window.find("sovra-my-ais-view").visible());
-                    assert_eq!(
-                        window.find("my-ais-name").label(),
-                        Some(if has_choice {
-                            "saved-chat-ai"
-                        } else {
-                            "Choose your AI"
-                        })
+                    let page = window.find("models-setup-home").bounds();
+                    assert!(window.find("models-setup-home").visible());
+                    // The simple part is what the page opens on: its heading is in
+                    // the window before any scrolling.
+                    let heading = window.find("models-chat-ai-title");
+                    assert_eq!(heading.label(), Some("Your chat AI"));
+                    assert!(
+                        heading.bounds().top() >= page.top()
+                            && heading.bounds().bottom() <= page.bottom(),
+                        "Your chat AI is below the fold at {width}×{height} @{scale}%: {:?} in {page:?}",
+                        heading.bounds()
                     );
-                    assert_eq!(window.find("open-models-catalog-btn").label(), Some(action));
+                    if chat {
+                        assert_eq!(
+                            window.find("models-home-active-name").label(),
+                            Some("saved-chat-ai")
+                        );
+                    } else {
+                        assert!(window.try_find("models-home-active-name").is_none());
+                    }
+                    assert!(
+                        window.try_find(action).is_some(),
+                        "the next step {action} is offered"
+                    );
                     for removed in [
+                        "sovra-my-ais-view",
                         "my-ais-advanced-toggle",
                         "routing-engine-panel",
                         "sovra-specialists-list",
                     ] {
                         assert!(window.try_find(removed).is_none());
                     }
+                    // The catalog follows under its own heading, after the chat AI.
+                    let browse = window.find("models-browse-title");
+                    assert_eq!(browse.label(), Some("Browse all models"));
+                    assert!(browse.bounds().top() > window.find("ai-tiers").bounds().top());
                     let cards: Vec<_> = (0..3usize)
                         .map(|index| window.find(("tier-card", index)).bounds())
                         .collect();
-                    let page = window.find("sovra-my-ais-view").bounds();
                     let same_row = cards
                         .iter()
                         .all(|card| (card.top() - cards[0].top()).abs() < px(2.));
@@ -654,21 +679,50 @@ fn my_ais_uses_the_saved_chat_choice_and_guides_setup(cx: &mut TestAppContext) {
                         );
                     }
                     if chat {
-                        reveal_my_ai_action(window, "my-ais-chat-btn", cx);
-                        window.click("my-ais-chat-btn", cx);
+                        // With sorting off the tiers follow the chat AI at once.
+                        assert!(
+                            window.find("ai-tiers").bounds().top()
+                                >= window.find("models-home-active").bounds().bottom(),
+                            "thinking and difficulty sit under the chat AI"
+                        );
+                        // Change AI lists the other AIs in place.
+                        reveal_chat_ai_action(window, "models-home-change", cx);
+                        window.click("models-home-change", cx);
                         window.render_frame(cx);
-                        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
-                        shell.update(cx, |shell, cx| shell.select_tab(NavTab::MyAis, cx));
+                        assert!(window.try_find("models-home-change-choices").is_some());
+                        reveal_chat_ai_action(window, "models-home-change", cx);
+                        window.click("models-home-change", cx);
                         window.render_frame(cx);
                     } else {
-                        assert!(window.try_find("my-ais-chat-btn").is_none());
+                        assert!(window.try_find("models-home-chat").is_none());
                     }
-                    reveal_my_ai_action(window, "open-models-catalog-btn", cx);
-                    window.click("open-models-catalog-btn", cx);
-                    window.render_frame(cx);
+                    // The whole catalog is one click away, from the end of the page
+                    // and from its top.
+                    for open in ["models-open-catalog", "models-browse-all"] {
+                        reveal_chat_ai_action(window, open, cx);
+                        window.click(open, cx);
+                        window.render_frame(cx);
+                        assert!(window.find("sovra-models-view").visible(), "{open}");
+                        assert!(window.try_find("models-setup-home").is_none());
+                        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
+                        window.render_frame(cx);
+                    }
                     assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Models);
+                    if chat {
+                        reveal_chat_ai_action(window, "models-home-chat", cx);
+                        window.click("models-home-chat", cx);
+                    }
                 })
                 .unwrap();
+                if chat {
+                    // The page tells the shell, which answers once the press is done.
+                    cx.run_until_parked();
+                    assert_eq!(
+                        shell.read_with(cx, |shell, _| shell.workspace().active_tab),
+                        NavTab::Chat,
+                        "Go to chat opens Chat at {width}×{height} @{scale}%"
+                    );
+                }
             }
             let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
             assert!(sent.iter().any(|command| matches!(
@@ -683,14 +737,14 @@ fn my_ais_uses_the_saved_chat_choice_and_guides_setup(cx: &mut TestAppContext) {
                         | Command::SetSpecialistModel { .. }
                         | Command::RunPrompt { .. }
                 )),
-                "Opening My AIs must not change routing or send a prompt"
+                "Opening Models must not change routing or send a prompt"
             );
         }
     }
 }
 
 #[gpui_kit::test]
-fn my_ais_tier_controls_save_routing_download_laya_and_sort_a_sample(cx: &mut TestAppContext) {
+fn chat_ai_tier_controls_save_routing_download_laya_and_sort_a_sample(cx: &mut TestAppContext) {
     use sovra_core::ai_tiers::{DecisionSource, LayaStatus, Sorter, TierDecision, TierRouting};
     use sovra_core::models::{
         ModelCommand, ModelConnection, ModelEvent, ModelKey, ModelPreferences, ProviderKind,
@@ -736,7 +790,7 @@ fn my_ais_tier_controls_save_routing_download_laya_and_sort_a_sample(cx: &mut Te
         let drain = || std::iter::from_fn(|| commands.try_recv().ok()).collect::<Vec<_>>();
         drain();
         cx.update_window(window.into(), |_, window, cx| {
-            shell.update(cx, |shell, cx| shell.select_tab(NavTab::MyAis, cx));
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
             window.render_frame(cx);
             for card in 0..3usize {
                 assert!(window.try_find(("tier-card", card)).is_some());
@@ -746,7 +800,7 @@ fn my_ais_tier_controls_save_routing_download_laya_and_sort_a_sample(cx: &mut Te
                 window.find("tier-routing-switch").label(),
                 Some("Choose an AI by how hard the question is")
             );
-            reveal_my_ai_action(window, "tier-routing-switch", cx);
+            reveal_chat_ai_action(window, "tier-routing-switch", cx);
             window.click("tier-routing-switch", cx);
         })
         .unwrap();
@@ -781,9 +835,9 @@ fn my_ais_tier_controls_save_routing_download_laya_and_sort_a_sample(cx: &mut Te
             let tester = window.find("tier-tester").bounds();
             let field = window.find("tier-question-field").bounds();
             assert!(field.left() >= tester.left() && field.right() <= tester.right() + px(1.));
-            reveal_my_ai_action(window, "tier-sorter-laya", cx);
+            reveal_chat_ai_action(window, "tier-sorter-laya", cx);
             window.click("tier-sorter-laya", cx);
-            reveal_my_ai_action(window, "laya-install-btn", cx);
+            reveal_chat_ai_action(window, "laya-install-btn", cx);
             window.click("laya-install-btn", cx);
         })
         .unwrap();
@@ -822,7 +876,7 @@ fn my_ais_tier_controls_save_routing_download_laya_and_sort_a_sample(cx: &mut Te
                 Some("Laya: Downloading… 100 of 680 MB")
             );
             assert!(window.try_find("laya-cancel-btn").is_some());
-            reveal_my_ai_action(window, "tier-test-result", cx);
+            reveal_chat_ai_action(window, "tier-test-result", cx);
             let result = window
                 .find("tier-test-result")
                 .label()
@@ -830,7 +884,7 @@ fn my_ais_tier_controls_save_routing_download_laya_and_sort_a_sample(cx: &mut Te
                 .to_owned();
             assert!(result.contains("complex question"), "{result}");
             assert!(result.contains("Think hard"), "{result}");
-            let page = window.find("sovra-my-ais-view").bounds();
+            let page = window.find("models-setup-home").bounds();
             for card in 0..3usize {
                 let bounds = window.find(("tier-card", card)).bounds();
                 assert!(
@@ -844,13 +898,13 @@ fn my_ais_tier_controls_save_routing_download_laya_and_sort_a_sample(cx: &mut Te
         let sent = drain();
         assert!(
             !sent.iter().any(|c| matches!(c, Command::RunPrompt { .. })),
-            "My AIs never sends a chat message"
+            "Your chat AI never sends a chat message"
         );
     }
 }
 
 #[gpui_kit::test]
-fn composer_thinking_level_is_saved_shown_in_my_ais_and_left_out_of_the_message(
+fn composer_thinking_level_is_saved_shown_on_models_and_left_out_of_the_message(
     cx: &mut TestAppContext,
 ) {
     use sovra_core::MessageRole;
@@ -951,9 +1005,9 @@ fn composer_thinking_level_is_saved_shown_in_my_ais_and_left_out_of_the_message(
     for (round, sorting_on) in [(0_u8, false), (1_u8, true)] {
         if sorting_on {
             cx.update_window(window.into(), |_, window, cx| {
-                shell.update(cx, |shell, cx| shell.select_tab(NavTab::MyAis, cx));
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
                 window.render_frame(cx);
-                reveal_my_ai_action(window, "tier-routing-switch", cx);
+                reveal_chat_ai_action(window, "tier-routing-switch", cx);
                 window.click("tier-routing-switch", cx);
             })
             .unwrap();
@@ -1076,9 +1130,9 @@ fn composer_thinking_level_is_saved_shown_in_my_ais_and_left_out_of_the_message(
                         );
                     }
                 }
-                shell.update(cx, |shell, cx| shell.select_tab(NavTab::MyAis, cx));
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
                 window.render_frame(cx);
-                reveal_my_ai_action(window, "Chat AI thinking", cx);
+                reveal_chat_ai_action(window, "Chat AI thinking", cx);
                 assert_eq!(window.find("Chat AI thinking").value(), Some(label));
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
                 window.render_frame(cx);
@@ -1228,11 +1282,11 @@ fn reveal_thinking_option(window: &mut gpui_kit::Window, index: usize, cx: &mut 
     composer_options::reveal(window, ("composer-thinking-option", index), cx);
 }
 
-fn reveal_my_ai_action(window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_kit::App) {
+fn reveal_chat_ai_action(window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_kit::App) {
     for _ in 0..30 {
         window.render_frame(cx);
         let bounds = window.find(id).bounds();
-        let pane = window.find("sovra-my-ais-view").bounds();
+        let pane = window.find("models-setup-home").bounds();
         assert!(bounds.left() >= pane.left() && bounds.right() <= pane.right());
         if bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
             return;
@@ -1243,12 +1297,12 @@ fn reveal_my_ai_action(window: &mut gpui_kit::Window, id: &'static str, cx: &mut
             pane.bottom() - bounds.bottom()
         };
         window.scroll(
-            "sovra-my-ais-view",
+            "models-setup-home",
             gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
             cx,
         );
     }
-    panic!("My AIs action must be reachable");
+    panic!("Your chat AI action must be reachable");
 }
 
 #[gpui_kit::test]

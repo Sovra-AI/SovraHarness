@@ -1,29 +1,76 @@
 #!/usr/bin/env python3
-"""Run the local lean gate or dev launcher for reviewed, trusted PRs on macOS."""
-import fcntl
+"""Run the lean gate, dev launcher or source-version checks in a trusted checkout."""
 import os
 from pathlib import Path
+import subprocess
 import sys
 
-args = sys.argv[1:] or ["ci"]
-if args not in (["ci"], ["dev"], ["dev", "--second"], ["release-status"], ["check-docs"], ["check-release"]):
-    sys.exit("usage: scripts/pr-ci [ci|dev [--second]|release-status|check-docs|check-release]")
-os.chdir(Path(__file__).resolve().parents[1])
-cache = Path(os.environ.get("CARGO_TARGET_DIR") or Path.home() / "Library/Caches/Sovra/PR/desktop")
-if not cache.is_absolute():
-    sys.exit("CARGO_TARGET_DIR must be absolute")
-cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-# Cargo releases its own lock between commands. Protect the complete run, including
-# the executable and test binaries, from another worktree using this wrapper.
-lock = (cache / ".pr-ci.lock").open("a")
-try:
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    sys.exit("Desktop PR cache busy. Wait for the active run or set a private CARGO_TARGET_DIR.")
-os.set_inheritable(lock.fileno(), True)
-os.environ.update(CARGO_TARGET_DIR=str(cache), CARGO_INCREMENTAL="0",
-                  CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0")
-# Search fixtures each start a runtime, a database and a model. Running one per
-# logical core makes their fixed deadlines unreliable on a shared workstation.
-os.environ.setdefault("NEXTEST_TEST_THREADS", "4")
-os.execvp("cargo", ["cargo", "xtask", *args])
+
+def commands(args):
+    if args == ["version-checks"]:
+        return [["check-release"], ["check-docs"]]
+    if args in (["ci"], ["dev"], ["dev", "--second"], ["release-status"],
+                ["check-docs"], ["check-release"]):
+        return [args]
+    if (len(args) in (2, 3) and args[0] == "release" and args[1] in ("patch", "minor", "major")
+            and args[2:] in ([], ["--dry-run"])):
+        return [args]
+    sys.exit("usage: scripts/pr-ci [ci|dev [--second]|release-status|check-docs|check-release|"
+             "version-checks|release patch|minor|major [--dry-run]]")
+
+
+def cache_dir(action):
+    if os.environ.get("CARGO_TARGET_DIR"):
+        return Path(os.environ["CARGO_TARGET_DIR"])
+    if sys.platform == "darwin":
+        root = Path.home() / "Library/Caches"
+    elif os.name == "nt":
+        root = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
+    else:
+        root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    # The tiny xtask tools need no app artifacts. A running dev companion
+    # can hold the desktop target lock for the entire phone test session.
+    name = "desktop" if action in ("ci", "dev") else "desktop-tools"
+    return root / "Sovra/PR" / name
+
+
+def reserve(lock):
+    try:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        sys.exit(f"Cannot reserve {lock.name}: {error}. Wait or set a private CARGO_TARGET_DIR.")
+
+
+def main():
+    args = sys.argv[1:] or ["ci"]
+    steps = commands(args)
+    os.chdir(Path(__file__).resolve().parents[1])
+    cache = cache_dir(args[0])
+    if not cache.is_absolute():
+        sys.exit("CARGO_TARGET_DIR must be absolute")
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Cargo releases its own lock between commands. Protect this whole run.
+    with (cache / ".pr-ci.lock").open("a+b") as lock:
+        reserve(lock)
+        os.environ.update(CARGO_TARGET_DIR=str(cache), CARGO_INCREMENTAL="0",
+                          CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0")
+        # Each search fixture starts a runtime, database and model.
+        os.environ.setdefault("NEXTEST_TEST_THREADS", "4")
+        for step in steps:
+            cmd = ["cargo", "xtask", *step]
+            if os.name != "nt" and len(steps) == 1:
+                os.set_inheritable(lock.fileno(), True)
+                os.execvp("cargo", cmd)
+            result = subprocess.run(cmd)
+            if result.returncode:
+                sys.exit(result.returncode)
+
+
+if __name__ == "__main__":
+    main()

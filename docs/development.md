@@ -287,6 +287,9 @@ two-computer pairing. This needs nextest and local network permission. Both
 fixtures must be found and pass. Report failed live checks separately.
 Unfiltered `cargo nextest run --workspace --tests` runs both suites together.
 
+Use the canonical path of the temporary home in session history tests.
+The readers reject symlinks, including system aliases such as macOS `/var`.
+
 All tests run locally through the harness built-in MCP server. Launch with
 `cargo xtask dev` so Development mode is on, then connect
 `sovra --development-mcp` as described in [Development MCP](development-mcp.md).
@@ -391,21 +394,56 @@ Start a group in one window and join from the other. Each has its own identity,
 data and Development MCP endpoint.
 It does not establish two-device Internet connectivity or production relay availability.
 
+## PR setup and timing
+
+Install all six skills from trusted Harness main on each computer with
+`python3 scripts/install_pr_watchers.py` or `py -3 scripts/install_pr_watchers.py`
+on Windows. Reopen the coding client. The installer links the managed copies
+when supported and uses independent copies otherwise. It preserves an existing
+custom do-pr skill. Rerun after updating main to refresh installed copies.
+No service starts during installation. The watchers use Python 3.9+, Git and
+authenticated GitHub CLI. Run each from its matching clean main checkout.
+iOS builds need a Mac with Xcode. Android PR builds need macOS or Linux
+with the Android SDK, JDK and Rust transport.
+
+The watcher syncs main and checks GitHub immediately. While idle it uses
+conditional requests every 30 seconds or slower when GitHub asks. It exits
+on a single ready PR. The active coding agent follows the target repository’s
+do-pr skill. Run `python3 scripts/pr_watch.py harness status` while paused
+(substitute `android` or `ios` in that checkout) to see elapsed and remaining
+seconds. The 30-minute target begins at pickup. Report any earlier waiting
+time separately. A missed target never approves or discards a PR. After
+cleanup, resume verifies the merge commit on both GitHub and local main and
+reports time through verification before looking for another PR.
+
 ## Desktop builds for mobile PRs
 
 Follow [Desktop dependency](../AGENTS.md#desktop-dependency). A mobile UI
 change uses its own device checks. A running, verified main harness may serve
 multiple authorized integration checks. Coordinate exclusive interaction and
-preserve shared data. Avoid keeping a new queued dev launcher open just in case.
+preserve shared data. The phone repositories verify the published dependency
+with `scripts/pr_dependency.py --verify -`. Build mobile before launching
+a new long-running companion. Reuse one authorized build for both phones
+when they require the same revision. A running dev launcher holds its queue
+slot until the app closes.
 
 ## Timed local PR checks on a shared Mac
 
-For a reviewed, trusted checkout, queue `scripts/pr-ci` through
+For an owner-tested PR, follow the [desktop handoff](../AGENTS.md#desktop-pr-handoff)
+before requesting a build slot. A matching merge tree needs no repeat build,
+CI or live run. For a generated version-only follow-up queue
+`scripts/pr-ci version-checks` once for both release and docs checks.
+
+For new work or a changed integration in a reviewed, trusted checkout, queue `scripts/pr-ci` through
 `~/.agents/bin/heavy run --who codex:desktop-ci -- scripts/pr-ci`.
 It runs the complete lean gate. Formatting and repository checks precede
 workspace compilation. Each step reports elapsed time even on failure.
 Queue `scripts/pr-ci dev --second` separately for live verification.
-Use the same wrapper for release-status, check-docs and check-release.
+Use the same wrapper for release-status, check-docs, check-release and
+`scripts/pr-ci release patch|minor|major [--dry-run]`. These small tasks
+share a separate `desktop-tools` cache so a live app cannot lock them out.
+The shared Mac queue still applies. On Windows use `py -3 scripts/pr-ci`.
+On Linux the caches live in the XDG cache directory, on Windows in local app data.
 
 The wrapper uses Python 3 and reserves the same Cargo target for CI and dev
 at `~/Library/Caches/Sovra/PR/desktop`. A busy lock fails immediately.

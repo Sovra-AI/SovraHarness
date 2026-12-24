@@ -13,6 +13,41 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.65.0] — 2026-12-24
+
+- **My AIs is now part of Models.** **Models** opens on **Your chat AI**: the
+  AI that answers you, with **Go to chat** and **Change model** (or the next
+  setup step if none is ready). Under it you choose how long it thinks and,
+  if you like, a different AI for simple, medium and complex questions,
+  including Laya. The page ends with **Browse all models**, where **Open the
+  full list** shows every model; **Back to Models** returns. The sidebar has
+  one entry fewer, and nothing My AIs did was removed. See
+  [Your chat AI](docs/models.md#your-chat-ai).
+- **The shortcuts you know still work.** `/agents`, `/my-ais`, `/thinking` and
+  `/think` open Models at **Your chat AI**, and so does the new `/chat-ai`. The
+  `/` menu lists it as **Your chat AI**. On **Skills** the card is still
+  **Use a cheap AI for easy questions and a strong one for hard ones**.
+- **On a paired phone, tap More, then Models.** The phone's **More** list
+  follows the computer's sidebar, so it no longer lists **My AIs**. Everything
+  it had is on **Models**, with the same names for the pickers, the switch and
+  Laya. The two buttons on the chat AI are now named **Go to chat** and
+  **Change the selected AI**. See
+  [Your chat AI on a phone](docs/remote-control.md#your-chat-ai-on-a-phone).
+- **Opening Models always starts at the top.** A page you left scrolled down
+  shows your chat AI again when you come back to it.
+- **A clearer message when web search is off.** Making a project that needs a
+  web search now says to turn it on in Settings, where that switch is.
+
+## [0.64.0] — 2026-12-24
+
+- **Install all six PR and source release skills from one checkout.** Watchers
+  show the time remaining for each PR. Version checks can run together without
+  waiting for a running test app to release its build cache.
+
+- **Make Codex and Gemini session tests portable.** Tests resolve the temporary
+  home directory before creating fixtures so a system symlink cannot hide
+  the sessions from the readers.
+
 ## [0.63.0] — 2026-12-24
 
 - **Phone controls explain when to finish on your computer.** If you tap Sign
@@ -5962,7 +5997,9 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.63.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.65.0...HEAD
+[0.65.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.64.0...v0.65.0
+[0.64.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.63.0...v0.64.0
 [0.63.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.62.0...v0.63.0
 [0.62.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.61.0...v0.62.0
 [0.61.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.60.0...v0.61.0

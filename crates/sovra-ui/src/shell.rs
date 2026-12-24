@@ -24,7 +24,6 @@ use crate::chat_view::{ChatPresentation, render_chat_column};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::knowledge_view::render_knowledge_view;
 use crate::login::render_login_screen;
-use crate::my_ais_view::render_my_ais_view;
 use crate::schedules_view::render_schedules_view;
 use crate::sidebar::{SidebarChrome, render_sidebar};
 
@@ -408,6 +407,8 @@ impl Shell {
             let models = models.clone();
             cx.new(|cx| crate::ai_tiers_view::AiTiersView::new(models, window, cx))
         };
+        // Models draws it under the chat AI.
+        models.update(cx, |models, _| models.ai_tiers = Some(ai_tiers.downgrade()));
         let memory_view =
             cx.new(|cx| crate::memory_view::MemoryView::new(models.clone(), window, cx));
         let models_navigation = cx.subscribe_in(
@@ -1803,7 +1804,6 @@ impl Shell {
                 self.microsoft_card.update(cx, |_, cx| cx.notify());
             }
             NavTab::Chat
-            | NavTab::MyAis
             | NavTab::Models
             | NavTab::Schedules
             | NavTab::Skills
@@ -2246,10 +2246,7 @@ impl Shell {
             }
             cx.notify();
         });
-        if matches!(
-            tab,
-            NavTab::MyAis | NavTab::Models | NavTab::Settings | NavTab::Connections
-        ) {
+        if matches!(tab, NavTab::Models | NavTab::Settings | NavTab::Connections) {
             let _ = cx
                 .global::<RuntimeClient>()
                 .0
@@ -2322,7 +2319,14 @@ impl Shell {
         self.models.clone()
     }
 
-    /// The chat thinking picker My AIs and the composer both show.
+    /// Opens Models at **Your chat AI**: the chat AI, how long it thinks and an AI per
+    /// question difficulty. This is where the My AIs page went. The section is the
+    /// top of the model home, which opening Models shows from its top.
+    pub fn open_chat_ai(&mut self, cx: &mut Context<Self>) {
+        self.select_tab(NavTab::Models, cx);
+    }
+
+    /// The chat thinking picker Models and the composer both show.
     pub(crate) fn ai_tiers(&self) -> &Entity<crate::ai_tiers_view::AiTiersView> {
         &self.ai_tiers
     }
@@ -4589,9 +4593,6 @@ impl Shell {
                     NavTab::Code => self.code_view.clone().into_any_element(),
                     NavTab::Projects => self.projects_view.clone().into_any_element(),
                     NavTab::Training => self.training_view.clone().into_any_element(),
-                    NavTab::MyAis => {
-                        render_my_ais_view(&self.models, &self.ai_tiers, cx).into_any_element()
-                    }
                     NavTab::Schedules => render_schedules_view(
                         &self.state,
                         &crate::schedules_view::ScheduleForm {

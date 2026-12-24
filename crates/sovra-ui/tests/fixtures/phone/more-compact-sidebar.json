@@ -25,9 +25,9 @@
       "target": "22797b7906a2449b",
       "visible": true,
       "bounds": {
-        "x": 80.0,
+        "x": 12.0,
         "y": 0.0,
-        "width": 299.0,
+        "width": 367.0,
         "height": 33.0
       }
     },
@@ -272,7 +272,7 @@
       }
     },
     {
-      "target": "a86ea01ce9ff2b64",
+      "target": "a0f7787c1cd5832f",
       "visible": true,
       "bounds": {
         "x": 41.5,
@@ -316,7 +316,7 @@
       }
     },
     {
-      "target": "2bc7f0b3a27c6d9b",
+      "target": "966561dd3fb066fc",
       "visible": true,
       "bounds": {
         "x": 41.5,
@@ -370,7 +370,7 @@
       }
     },
     {
-      "target": "f1f8b94b180365a9",
+      "target": "26c0940232ff428e",
       "label": "Conversation",
       "role": "Log",
       "visible": false,
@@ -419,7 +419,7 @@
       }
     },
     {
-      "target": "2249ec9f5ec3e68e",
+      "target": "602c22993acb10a3",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -442,7 +442,7 @@
       }
     },
     {
-      "target": "d6a60d4f002aaa87",
+      "target": "16e026d35dd175b2",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -477,7 +477,7 @@
       }
     },
     {
-      "target": "06582a9d522208ac",
+      "target": "d08238cd94fb0151",
       "visible": false,
       "bounds": {
         "x": 41.5,
@@ -512,34 +512,11 @@
       }
     },
     {
-      "target": "4bf3d758c0b74ff8",
+      "target": "dbe62a03afeaf7cc",
       "visible": false,
       "bounds": {
         "x": 41.5,
         "y": 536.0,
-        "width": 28.0,
-        "height": 28.0
-      }
-    },
-    {
-      "target": "6ee7769691ea8710",
-      "label": "My AIs",
-      "role": "Button",
-      "visible": false,
-      "checked": false,
-      "bounds": {
-        "x": 33.5,
-        "y": 582.0,
-        "width": 44.0,
-        "height": 56.0
-      }
-    },
-    {
-      "target": "393619effa527964",
-      "visible": false,
-      "bounds": {
-        "x": 41.5,
-        "y": 596.0,
         "width": 28.0,
         "height": 28.0
       }
@@ -552,17 +529,17 @@
       "checked": false,
       "bounds": {
         "x": 33.5,
-        "y": 642.0,
+        "y": 582.0,
         "width": 44.0,
         "height": 56.0
       }
     },
     {
-      "target": "5682f70092940467",
+      "target": "c047af4b84a82566",
       "visible": false,
       "bounds": {
         "x": 41.5,
-        "y": 656.0,
+        "y": 596.0,
         "width": 28.0,
         "height": 28.0
       }
@@ -575,17 +552,17 @@
       "checked": false,
       "bounds": {
         "x": 33.5,
-        "y": 702.0,
+        "y": 642.0,
         "width": 44.0,
         "height": 56.0
       }
     },
     {
-      "target": "2dd9ef06e9848566",
+      "target": "2bd467fd52dab3f8",
       "visible": false,
       "bounds": {
         "x": 41.5,
-        "y": 716.0,
+        "y": 656.0,
         "width": 28.0,
         "height": 28.0
       }
@@ -598,17 +575,17 @@
       "checked": false,
       "bounds": {
         "x": 33.5,
-        "y": 762.0,
+        "y": 702.0,
         "width": 44.0,
         "height": 56.0
       }
     },
     {
-      "target": "7254e0d05425534f",
+      "target": "949a0e720e1f7938",
       "visible": false,
       "bounds": {
         "x": 41.5,
-        "y": 776.0,
+        "y": 716.0,
         "width": 28.0,
         "height": 28.0
       }
@@ -621,17 +598,17 @@
       "checked": false,
       "bounds": {
         "x": 33.5,
-        "y": 822.0,
+        "y": 762.0,
         "width": 44.0,
         "height": 56.0
       }
     },
     {
-      "target": "8eb0c02878538f90",
+      "target": "bb359ba24738a4a6",
       "visible": false,
       "bounds": {
         "x": 41.5,
-        "y": 836.0,
+        "y": 776.0,
         "width": 28.0,
         "height": 28.0
       }
@@ -644,17 +621,17 @@
       "checked": false,
       "bounds": {
         "x": 33.5,
-        "y": 882.0,
+        "y": 822.0,
         "width": 44.0,
         "height": 56.0
       }
     },
     {
-      "target": "b7f7a7aaabee0639",
+      "target": "adabf6914adb0daa",
       "visible": false,
       "bounds": {
         "x": 41.5,
-        "y": 896.0,
+        "y": 836.0,
         "width": 28.0,
         "height": 28.0
       }
@@ -667,17 +644,17 @@
       "checked": false,
       "bounds": {
         "x": 33.5,
-        "y": 942.0,
+        "y": 882.0,
         "width": 44.0,
         "height": 56.0
       }
     },
     {
-      "target": "7ecfb275e75ed740",
+      "target": "93aa5b0e438ffc09",
       "visible": false,
       "bounds": {
         "x": 41.5,
-        "y": 956.0,
+        "y": 896.0,
         "width": 28.0,
         "height": 28.0
       }
@@ -690,23 +667,23 @@
       "checked": false,
       "bounds": {
         "x": 33.5,
-        "y": 1002.0,
+        "y": 942.0,
         "width": 44.0,
         "height": 56.0
       }
     },
     {
-      "target": "025a3ced9fc4a8c3",
+      "target": "3fba40537acd6ba4",
       "visible": false,
       "bounds": {
         "x": 41.5,
-        "y": 1016.0,
+        "y": 956.0,
         "width": 28.0,
         "height": 28.0
       }
     }
   ],
-  "total": 62,
+  "total": 60,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -771,11 +748,6 @@
       "active": false
     },
     {
-      "id": "My AIs",
-      "label": "My AIs",
-      "active": false
-    },
-    {
       "id": "Knowledge",
       "label": "Knowledge",
       "active": false
@@ -793,6 +765,6 @@
   ],
   "photo_input": true,
   "code_session": null,
-  "revision": "f30d50694b799f35",
-  "view": "9fbeee6881cbf8e3"
+  "revision": "8b12dea7ce1c2738",
+  "view": "61cdec4fff67dc0d"
 }

@@ -15,7 +15,9 @@ A mobile UI change alone never requires a new desktop build. -->
 
 <!-- All tests run locally through the harness built-in MCP server (sovra --development-mcp) before opening the PR. -->
 
-<!-- Commands run and results; include failures or unavailable checks. For UI
+<!-- Before expensive tests compare the proposed merge with the committed
+head using scripts/pr_merge_check.py on trusted main. Record the tested
+revision, commands, results and any failures or unavailable checks. For UI
 changes, describe Development MCP verification. Mark inapplicable items N/A. -->
 
 ## Checklist

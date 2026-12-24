@@ -85,6 +85,41 @@ fn builtins_are_valid_unique_and_aliases_resolve() {
 }
 
 #[test]
+fn the_chat_ai_shortcut_keeps_every_name_it_had_and_names_no_page_that_is_gone() {
+    let catalog = SkillCatalog::default();
+    for name in ["agents", "chat-ai", "my-ais", "thinking", "think"] {
+        let request = format!("/{name} which AI answers me?");
+        let found = catalog.resolve(&request).unwrap().unwrap();
+        assert_eq!(found.skill.name, "agents", "/{name}");
+        assert_eq!(found.skill.kind, SkillKind::Action(SkillAction::Agents));
+        assert_eq!(found.arguments, "which AI answers me?");
+        assert_eq!(catalog.help_for(&format!("/{name}")), Some(&found.skill));
+    }
+    // The page it opened is now the top of Models, so no words send a person to
+    // a page that is not in the sidebar.
+    let skill = catalog.find("agents").unwrap();
+    let copy = skill.friendly_card_copy();
+    for words in [
+        skill.title.as_str(),
+        skill.description.as_str(),
+        copy.friendly_title.as_str(),
+        copy.example_display.as_str(),
+    ] {
+        assert!(!words.contains("My AIs"), "{words}");
+    }
+    assert_eq!(skill.title, "Your chat AI");
+    assert!(skill.description.contains("Open Models"));
+    assert!(copy.example_display.contains("Open Models"));
+    let tried = catalog.resolve(&copy.sample_draft).unwrap().unwrap();
+    assert_eq!(tried.skill.name, "agents");
+    // Sharing a helper opens the same place it did.
+    assert_eq!(
+        catalog.find("share-helper").unwrap().kind,
+        SkillKind::Action(SkillAction::Agents)
+    );
+}
+
+#[test]
 fn session_shortcuts_keep_existing_commands_and_their_arguments() {
     let catalog = SkillCatalog::default();
     for (canonical, legacy, action) in [
