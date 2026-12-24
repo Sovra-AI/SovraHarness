@@ -30,6 +30,8 @@ mod starting_up;
 mod stopping;
 #[path = "workflows/timers.rs"]
 mod timers;
+#[path = "workflows/trials.rs"]
+mod trials;
 #[path = "workflows/two_drivers.rs"]
 mod two_drivers;
 #[path = "workflows/unknown.rs"]

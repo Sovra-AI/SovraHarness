@@ -27,12 +27,23 @@ pub(super) struct StopAsk {
     pub(super) replies: Vec<Reply>,
 }
 
+/// What is said about one open question.
+pub(super) enum Said {
+    /// A person's answer.
+    Answer {
+        by: Who,
+        answer: Answer,
+        /// The hash of the question the person was shown.
+        content: ContentHash,
+    },
+    /// Treat it as unanswered now, without waiting out its time. Only a
+    /// trial run takes this.
+    FinishNow,
+}
+
 pub(super) struct AnswerAsk {
     pub(super) wait: WaitId,
-    pub(super) by: Who,
-    pub(super) answer: Answer,
-    /// The hash of the question the person was shown.
-    pub(super) content: ContentHash,
+    pub(super) said: Said,
     pub(super) reply: Reply,
 }
 

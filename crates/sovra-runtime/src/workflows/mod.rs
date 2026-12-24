@@ -18,6 +18,7 @@
 //! and no screen reach it yet.
 
 mod control;
+mod copies;
 mod driver;
 mod gate;
 mod run;
@@ -31,11 +32,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sovra_core::workflows::{
     ActionCatalogue, ActionRunner, Definition, DefinitionHash, NotRunReason, RunId, RunState,
-    RunView, TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
+    RunView, TrialNote, TrialResult, TriggerEventId, Value, Who, WorkflowError, WorkflowId,
+    WorkflowStore,
 };
 use sovra_core::{LocalZone, Timestamp};
 
 pub use driver::{Notices, Stopped, StoppedEverything, WorkflowDriver};
+pub use run::TRIAL_COPY_GONE;
 
 /// Where a driver finds the exact version of a workflow a run keeps to.
 ///
@@ -255,6 +258,32 @@ pub enum StartOutcome {
     NotRun { why: NotRunWhy },
 }
 
+/// A request to try a workflow: one press of **Try it**.
+///
+/// A trial runs the copy of the workflow the person is looking at, which
+/// need not be a kept version. So the copy itself is handed over, and the
+/// driver keeps it for as long as the trial goes. The workflow and the hash
+/// the trial keeps to are the copy's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrialRequest {
+    pub definition: Arc<Definition>,
+    /// Minted once, where the button is pressed, as for a run by hand. The
+    /// same press delivered twice is one trial. A trial and a real run from
+    /// one press id are two things: each claims a name of its own.
+    pub press: String,
+    pub by: Who,
+    pub input: BTreeMap<String, Value>,
+}
+
+/// What came of asking for a trial.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrialStarted {
+    /// The trial has started.
+    Started { run: RunId },
+    /// This press already started a trial. Nothing new was started.
+    AlreadyStarted { run: RunId },
+}
+
 /// Why a run that was asked for did not start and was not queued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotRunWhy {
@@ -356,6 +385,16 @@ pub struct RunSnapshot {
     pub waiting_its_turn: bool,
     /// The driver is not carrying this run forward, and why.
     pub set_aside: Option<SetAside>,
+    /// A trial run: the run behind **Try it**. A screen heads the whole of
+    /// it **Simulated**. It changed nothing and sent nothing.
+    pub trial: bool,
+    /// For a trial that has ended: whether it was shown to its end with
+    /// nothing a real run could not do, and why not. `None` for a real run,
+    /// a trial still going, and a trial whose copy of the workflow is gone.
+    pub trial_result: Option<TrialResult>,
+    /// For a trial that has ended: what it did and did not check, one
+    /// sentence each, in the order a screen shows them. Empty otherwise.
+    pub trial_notes: Vec<TrialNote>,
 }
 
 impl RunSnapshot {
@@ -365,6 +404,11 @@ impl RunSnapshot {
     /// driver knows said first: a run that is set aside says why, a journal
     /// that cannot be trusted says so, and a run that waits behind another
     /// says "Waiting for its turn."
+    ///
+    /// For a trial run every sentence this gives reads rightly under the
+    /// word "Simulated": the core words a trial's ending so ("Finished.
+    /// Nothing was changed."), and none of the driver's own sentences says
+    /// that a step was done.
     pub fn status_words(&self) -> String {
         if let Some(aside) = &self.set_aside {
             return aside.reason.clone();
@@ -375,9 +419,16 @@ impl RunSnapshot {
         if self.waiting_its_turn {
             return WAITING_ITS_TURN.to_owned();
         }
-        self.view
-            .as_ref()
-            .map_or_else(|| run::NO_DEFINITION.to_owned(), |view| view.status.clone())
+        if let Some(view) = &self.view {
+            return view.status.clone();
+        }
+        // With no version of the workflow to set the run against, how it
+        // ended is still in its journal.
+        match self.state.outcome() {
+            Some(outcome) => outcome.words(),
+            None if self.trial => TRIAL_COPY_GONE.to_owned(),
+            None => run::NO_DEFINITION.to_owned(),
+        }
     }
 }
 
@@ -416,6 +467,12 @@ pub enum DriverError {
     Workflow(#[from] WorkflowError),
     #[error("Sovra does not have that version of the workflow")]
     UnknownWorkflow,
+    /// A workflow cannot be tried while everything is stopped: a trial still
+    /// reads, and "stop everything" means Sovra does nothing at all.
+    #[error(
+        "every workflow is stopped until you let them run again, so Sovra did not try this one"
+    )]
+    EverythingStopped,
     #[error("Sovra is doing nothing more with this run. {reason}")]
     SetAside { why: SetAsideWhy, reason: String },
     /// Try again in a moment. From a start, it means Sovra is still reading

@@ -53,6 +53,8 @@ pub(super) async fn remember_stop(
             started_by: StartedBy::ByHand { by },
             run_time_ms: MARKER_KEPT_MS,
             actions: BTreeMap::new(),
+            // A marker is a real run in the journal's eyes, never a trial.
+            trial: None,
         },
     );
     state.apply(&first)?;
@@ -106,13 +108,7 @@ pub(super) async fn forget_stop(
         }
         // A marker written by a newer Sovra is refused by the store here, as
         // any entry from a driver that was replaced is.
-        let end = state.entry(
-            owner,
-            at,
-            RunEvent::Finished {
-                outcome: Outcome::Done,
-            },
-        );
+        let end = state.entry(owner, at, state.ending(Outcome::Done));
         state.apply(&end)?;
         store.append(&run, end, RunIndex::of(&state)).await?;
     }

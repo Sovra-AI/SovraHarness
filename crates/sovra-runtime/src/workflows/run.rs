@@ -15,14 +15,15 @@ use std::time::Duration;
 
 use sovra_core::Timestamp;
 use sovra_core::workflows::{
-    ActionCall, ActionName, ActionOutcome, AttemptOutcome, Definition, Effect, JournalEntry,
-    Outcome, RunEvent, RunId, RunIndex, RunState, StepId, StepPlanned, TriggerEventId,
-    WorkflowError, WorkflowId, next,
+    ActionCall, ActionName, ActionOutcome, AttemptOutcome, Definition, DefinitionHash, Effect,
+    JournalEntry, Outcome, RunEvent, RunId, RunIndex, RunState, StepId, StepPlanned,
+    TriggerEventId, WorkflowError, WorkflowId, next,
 };
 use tokio::sync::broadcast;
 
+use super::copies::TrialCopies;
 use super::gate::refused_before_the_gate;
-use super::signals::{AnswerAsk, Mailbox, Pending, StopAsk};
+use super::signals::{AnswerAsk, Mailbox, Pending, Said, StopAsk};
 use super::timers::TimerBell;
 use super::{DriverError, DriverPorts, Notice, RunChange, SetAsideWhy};
 
@@ -35,11 +36,26 @@ pub(super) struct Shared {
     pub(super) offered: BTreeSet<ActionName>,
     pub(super) bell: Arc<TimerBell>,
     pub(super) notices: broadcast::Sender<Notice>,
+    /// The working copies trial runs are run on.
+    pub(super) copies: TrialCopies,
 }
 
 impl Shared {
     pub(super) fn now(&self) -> Timestamp {
         self.ports.clock.now()
+    }
+
+    /// The version of `workflow` a run keeps to: the working copy a trial
+    /// was handed, or a kept version.
+    pub(super) async fn definition_of(
+        &self,
+        workflow: &WorkflowId,
+        hash: DefinitionHash,
+    ) -> Result<Option<Arc<Definition>>, WorkflowError> {
+        if let Some(copy) = self.copies.get(workflow, hash) {
+            return Ok(Some(copy));
+        }
+        self.ports.definitions.definition(workflow, hash).await
     }
 
     /// Tells whoever listens. Nobody listening is not a fault.
@@ -76,6 +92,9 @@ pub(super) struct RunFacts {
     pub(super) started_at: Timestamp,
     /// When the run's own time is over.
     pub(super) deadline: Timestamp,
+    /// For a trial run, the copy of the workflow it is run on. A trial is
+    /// never counted as a run of its workflow and never waits its turn.
+    pub(super) trial: Option<DefinitionHash>,
 }
 
 /// How a task ended.
@@ -136,6 +155,12 @@ const TAKE_OVER_TRIES: u32 = 8;
 const TAKEN_OVER: &str = "Another copy of Sovra has taken over this run.";
 pub(super) const NO_DEFINITION: &str =
     "Sovra no longer has the version of the workflow this run started with.";
+/// Why a trial found unfinished ends, when the copy it was run on is gone.
+/// It reads after "Ended because a step could not be done." and before
+/// "Nothing was changed."
+pub const TRIAL_COPY_GONE: &str = "Sovra was closed while this was being tried, and the \
+                                          copy of the workflow it was trying was not kept. Try it \
+                                          again.";
 
 /// Carries `run` forward until it has nothing to do, and says how that ended.
 pub(super) async fn carry(
@@ -189,6 +214,7 @@ impl Carrier {
                 trigger: state.trigger().cloned(),
                 started_at,
                 deadline,
+                trial: state.definition_hash().filter(|_| state.is_trial()),
             }),
             _ => self.facts.clone(),
         }
@@ -235,14 +261,21 @@ impl Carrier {
                 // aside, should it not fold.
                 self.facts = stored.entries.first().and_then(|first| match &first.event {
                     RunEvent::Started {
-                        workflow, trigger, ..
+                        workflow,
+                        trigger,
+                        definition,
+                        trial,
+                        ..
                     } => Some(RunFacts {
                         workflow: workflow.clone(),
                         trigger: Some(trigger.clone()),
                         started_at: first.at,
                         deadline: Timestamp(i64::MAX),
+                        trial: trial.as_ref().map(|_| *definition),
                     }),
                     RunEvent::Resumed
+                    | RunEvent::Would(_)
+                    | RunEvent::WaitCutShort { .. }
                     | RunEvent::StepPlanned(_)
                     | RunEvent::StepFinished { .. }
                     | RunEvent::StepFailed { .. }
@@ -278,6 +311,10 @@ impl Carrier {
             Turn::Held => true,
             Turn::Recover => !begun,
         };
+        // A trial is no run of its workflow: it never waits behind one.
+        if self.state.is_trial() {
+            self.held = false;
+        }
         if !self.state.is_in_progress() {
             return Err(Halt::End(RunEnd::Ended));
         }
@@ -301,9 +338,7 @@ impl Carrier {
         };
         self.definition = self
             .shared
-            .ports
-            .definitions
-            .definition(workflow, hash)
+            .definition_of(workflow, hash)
             .await
             .map_err(Halt::fault)?;
         Ok(())
@@ -353,22 +388,37 @@ impl Carrier {
         }
     }
 
-    /// A run whose version of the workflow is gone can still be stopped. It
-    /// can do nothing else.
+    /// A run whose version of the workflow is gone can still be stopped. A
+    /// real run can do nothing else, and is set aside. A trial is ended: it
+    /// was run on a copy only this Sovra held, it changed nothing, and it can
+    /// be tried again.
     async fn without_its_workflow(&mut self) -> Result<RunEnd, Halt> {
-        let Some(why) = self.state.stopped().cloned() else {
-            return Err(Halt::End(RunEnd::SetAside {
-                why: SetAsideWhy::NoDefinition,
-                reason: NO_DEFINITION.to_owned(),
-            }));
+        let outcome = match self.state.stopped().cloned() {
+            // What the core says for a stopped run with nothing running.
+            Some(why) => Outcome::Stopped { why },
+            None if self.state.is_trial() => {
+                tracing::info!(run = %self.run, "workflow trial ended: the copy it was run on is gone");
+                Outcome::Failed {
+                    // No step is at fault, and no step has an empty name.
+                    step: StepId::new(""),
+                    reason: TRIAL_COPY_GONE.to_owned(),
+                }
+            }
+            None => {
+                return Err(Halt::End(RunEnd::SetAside {
+                    why: SetAsideWhy::NoDefinition,
+                    reason: NO_DEFINITION.to_owned(),
+                }));
+            }
         };
-        // What the core says for a stopped run with nothing running.
-        let end = RunEvent::Finished {
-            outcome: Outcome::Stopped { why },
-        };
+        // A trial ends as a trial and a real run as what it is.
+        let end = self.state.ending(outcome);
         if self.write_if_it_fits(end).await? {
             Ok(RunEnd::Ended)
         } else {
+            // A step is still written down as running under this driver's
+            // own number. It is given up on at its deadline, and the run is
+            // looked at again then.
             Ok(RunEnd::Waiting)
         }
     }
@@ -382,7 +432,11 @@ impl Carrier {
             //
             // The core asks for no undo today: `Effect` has no such case.
             // When it gains one, this match stops compiling here.
-            Effect::GiveUpWaiting { .. }
+            //
+            // What a step of a trial would do is one entry too. Nothing is
+            // asked of a gate or a runner for it: nothing is carried out.
+            Effect::WouldDo { .. }
+            | Effect::GiveUpWaiting { .. }
             | Effect::OpenWait { .. }
             | Effect::SetTimer { .. }
             | Effect::FireTimer { .. }
@@ -392,13 +446,24 @@ impl Carrier {
         }
     }
 
+    /// Why this call is not made, when it is not.
+    ///
+    /// A call of a trial run is held to a look that stays on this computer
+    /// by what Sovra knows of the action today, whatever the trial recorded
+    /// when it started. Then comes what every call is held to while there is
+    /// no gate.
+    fn refusal(&self, call: &ActionCall) -> Option<String> {
+        call.refused_in_a_trial(&self.shared.ports.catalogue)
+            .or_else(|| refused_before_the_gate(call, &self.shared.offered).map(str::to_owned))
+    }
+
     /// One try of a step: written down, then asked about, then carried out,
     /// then written down again.
     async fn run_step(&mut self, planned: StepPlanned) -> Result<(), Halt> {
         self.write(RunEvent::StepPlanned(planned.clone())).await?;
         let call = ActionCall::for_step(&self.state, &planned).map_err(Halt::fault)?;
-        if let Some(reason) = refused_before_the_gate(&call, &self.shared.offered) {
-            tracing::info!(run = %self.run, step = %planned.step, attempt = planned.attempt, "workflow step refused before the gate");
+        if let Some(reason) = self.refusal(&call) {
+            tracing::info!(run = %self.run, step = %planned.step, attempt = planned.attempt, trial = call.trial, "workflow step refused before any runner was called");
             return self
                 .write(RunEvent::refused_by_gate(&planned, reason))
                 .await;
@@ -483,7 +548,7 @@ impl Carrier {
             return Ok(false);
         }
         let call = ActionCall::for_step(&self.state, &planned).map_err(Halt::fault)?;
-        if let Some(reason) = refused_before_the_gate(&call, &self.shared.offered) {
+        if let Some(reason) = self.refusal(&call) {
             // The driver refuses this call before any runner hears of it, so
             // a try that was cut off at that point certainly did not happen.
             return self
@@ -540,28 +605,36 @@ impl Carrier {
             }
         }
         while let Some(ask) = answers.pop_front() {
-            let AnswerAsk {
-                wait,
-                by,
-                answer,
-                content,
-                reply,
-            } = ask;
+            let AnswerAsk { wait, said, reply } = ask;
             if self.definition.is_none() {
                 // Nothing could follow the answer, so it is not used up.
                 let _ = reply.send(Err(DriverError::UnknownWorkflow));
                 continue;
             }
-            let entry = self.state.entry(
-                self.shared.owner,
-                self.shared.now(),
-                RunEvent::WaitAnswered {
+            let event = match said {
+                Said::Answer {
+                    by,
+                    answer,
+                    content,
+                } => RunEvent::WaitAnswered {
                     wait,
                     by,
                     answer,
                     content,
                 },
-            );
+                // The core gives this entry to a trial only: a real run
+                // gives every question its full time.
+                Said::FinishNow => match self.state.cut_short(&wait) {
+                    Ok(event) => event,
+                    Err(why) => {
+                        let _ = reply.send(Err(DriverError::Workflow(why)));
+                        continue;
+                    }
+                },
+            };
+            let entry = self
+                .state
+                .entry(self.shared.owner, self.shared.now(), event);
             // The core decides whether this answer counts: the right
             // question, the right person, in time, and once. A refused answer
             // is not written, and nothing runs because of it.
@@ -636,6 +709,8 @@ impl Carrier {
             | RunEvent::UndoFinished { .. }
             | RunEvent::UndoFailed { .. }
             | RunEvent::LimitReached { .. }
+            | RunEvent::Would(_)
+            | RunEvent::WaitCutShort { .. }
             | RunEvent::Stopped { .. } => RunChange::Entry,
         };
         let seq = entry.seq;
@@ -721,6 +796,8 @@ fn has_begun(event: &RunEvent) -> bool {
         | RunEvent::UndoFinished { .. }
         | RunEvent::UndoFailed { .. }
         | RunEvent::LimitReached { .. }
+        | RunEvent::Would(_)
+        | RunEvent::WaitCutShort { .. }
         | RunEvent::Stopped { .. }
         | RunEvent::Finished { .. } => true,
     }
@@ -735,6 +812,7 @@ fn starts_something(effect: &Effect) -> bool {
         | Effect::OpenWait { .. }
         | Effect::SetTimer { .. }
         | Effect::FireTimer { .. }
+        | Effect::WouldDo { .. }
         | Effect::ExpireWait { .. } => true,
     }
 }
@@ -759,6 +837,8 @@ fn kind_of(event: &RunEvent) -> &'static str {
         RunEvent::UndoFailed { .. } => "undo_failed",
         RunEvent::LimitReached { .. } => "limit_reached",
         RunEvent::Stopped { .. } => "stopped",
+        RunEvent::Would(_) => "would",
+        RunEvent::WaitCutShort { .. } => "wait_cut_short",
         RunEvent::Finished { .. } => "finished",
     }
 }

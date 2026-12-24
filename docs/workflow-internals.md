@@ -17,7 +17,8 @@ is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-p
 | A driver in the runtime that does what `next` says ([The driver](#the-driver)), which nothing starts yet | The driver and the real database run together: the layering rules keep the runtime from depending on the database crate, even in its tests |
 | The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which no screen uses yet | Any screen wired to the engine or to the desk |
 | A Workflows page and a view that draws the picture, both wired to nothing | |
-| Trial runs in the core ([Trying a workflow](#trying-a-workflow-trial-runs)), and a list of a workflow's runs in the store port ([The list of a workflow's runs](#the-list-of-a-workflows-runs)) | Either of those outside the core: the driver, the storage adapter and the picture's view do not know of them yet, and do not build against the core until they do |
+| Trial runs in the core ([Trying a workflow](#trying-a-workflow-trial-runs)), carried by the driver ([Carrying a trial](#carrying-a-trial)), and a state for "would do" in the picture's view | Anything that starts a trial from a screen, or shows one |
+| A list of a workflow's runs in the store port ([The list of a workflow's runs](#the-list-of-a-workflows-runs)) | That list in the storage adapter: it does not build against the core until it has it |
 
 ## The parts
 
@@ -388,9 +389,11 @@ a later piece.
   and `UndoFailed`, `RunState::undo_for` fills the first of them in, and
   `ActionCall::for_undo` turns it into a call. `next` never asks for one: what
   puts a failed run back, and in which order, is still to come.
-- Anything that starts a trial run or shows one. The core has trial runs
-  ([Trying a workflow](#trying-a-workflow-trial-runs)); the driver, the
-  storage adapter and the screens do not handle one yet.
+- Anything that starts a trial run from a screen, or shows one. The core has
+  trial runs ([Trying a workflow](#trying-a-workflow-trial-runs)) and the
+  driver starts and carries them ([Carrying a trial](#carrying-a-trial)).
+  No `Command` reaches that, and no screen shows a trial. The storage
+  adapter does not handle the store port's newer parts yet.
 - Standing permission, and what a stopped run may do next.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
@@ -1051,6 +1054,7 @@ out by anything in Sovra.
 | `timers.rs` | The one timer of the whole driver |
 | `gate.rs` | What the driver refuses by itself until the gate exists |
 | `control.rs` | Where "stop everything" is remembered |
+| `copies.rs` | The copies of workflows that trial runs are run on |
 | `signals.rs` | How a stop, an answer or a nudge reaches a run's task |
 
 ```mermaid
@@ -1086,7 +1090,9 @@ Every method is on `WorkflowDriver`, which is cheap to clone.
 | `stop_run(run, by)` | Stops one run |
 | `stop_workflow(workflow, by)` | Stops every run of one workflow that is in progress |
 | `stop_everything(by)` and `resume_everything()` | Stops every run and refuses every start, until told otherwise |
-| `run(run)` | One run read back as a `RunSnapshot`: its state, its steps as `RunView`, why its journal cannot be trusted when it cannot, whether it waits its turn, and whether the driver set it aside |
+| `start_trial(TrialRequest)` | Tries a workflow: starts a trial run of the copy it is handed, for one press of **Try it** |
+| `finish_wait_now(run, wait)` | Treats an open question of a trial as unanswered now. Refused for a real run |
+| `run(run)` | One run read back as a `RunSnapshot`: its state, its steps as `RunView`, why its journal cannot be trusted when it cannot, whether it waits its turn, whether the driver set it aside, whether it is a trial, and for a trial that has ended what it worked out |
 | `runs_in_progress()`, `open_questions()` | What the store's index lists |
 | `report()` | The driver's own accounting: its tasks, the runs it knows, the runs waiting their turn, the not-run list, the runs it set aside |
 | `subscribe()` | Notices of what changed |
@@ -1164,6 +1170,68 @@ A run has a task only while it has something to do. The task:
 - **No undo is run.** `next` asks for none, so the driver has nothing to do
   for one. The way back each step declares is still written with the step.
 
+### Carrying a trial
+
+A trial run ([Trying a workflow](#trying-a-workflow-trial-runs)) is carried
+by the same task and the same loop as a real run. What differs:
+
+- **It is handed the copy it runs.** **Try it** runs the workflow as the
+  person has it open, which need not be a kept version. `start_trial` takes
+  that copy (`TrialRequest`: the copy, a press id, who, and what the run is
+  started with). The workflow and the hash the trial keeps to are the copy's
+  own. The driver keeps the copy in memory while the trial goes, and up to
+  sixteen copies whose trials have ended, so a trial that has just ended can
+  still be read back step by step.
+- **It is no run of its workflow.** A trial is not put to `may_start`. It
+  never waits its turn, holds no turn up, and is left out of every count:
+  runs in progress, runs waiting, runs today. It does not wait for
+  unfinished runs to be read back either. Stopping a workflow or everything
+  stops its trials too.
+- **It claims a name of its own.** The store claims `try:<press>`, so the
+  same press of **Try it** is one trial, and a trial and a real run from one
+  press id are two runs.
+- **What a step would do is one entry.** For `Effect::WouldDo` the driver
+  writes the entry and asks nothing of a gate or a runner.
+- **A read is held to what Sovra knows today.** For a step the trial really
+  does, the driver builds the call, then asks
+  `ActionCall::refused_in_a_trial` with its own catalogue, before the rule
+  that stands in for the gate. A reason means the step is written as not
+  allowed and no runner is called. So a trial started when an action was
+  recorded as a read is still kept from it once Sovra knows better.
+- **Only such a read reaches the runner**, marked `trial: true`.
+- **No undo is started**, as for any run.
+- **A question can be finished now.** `finish_wait_now` writes the entry
+  `RunState::cut_short` gives, and the trial goes on as the workflow says it
+  does when nobody answers. The core gives that entry to a trial only, so
+  for a real run the call is refused and nothing is written.
+- **Its snapshot needs no second call.** `RunSnapshot` says `trial`, and for
+  a trial that has ended it carries `trial_result` and `trial_notes`.
+  `status_words` gives the core's sentence, which is written to stand under
+  the word "Simulated": "Finished. Nothing was changed."
+
+**While everything is stopped, nothing is tried.** A trial changes nothing,
+but it still reads and still asks, and "stop everything" means Sovra does
+nothing until told otherwise. A driver that starts while everything is
+stopped also stops the trials it finds. So `start_trial` is refused then,
+with "every workflow is stopped until you let them run again, so Sovra did
+not try this one", and writes nothing. The same press works once workflows
+may run again.
+
+**After a restart, a trial goes on only if its copy can be found.** The copy
+is kept in memory and nowhere else: the store port keeps runs, and a copy
+nobody saved is no version. A trial found unfinished is taken over like any
+run. Then:
+
+| Its copy | The trial |
+| --- | --- |
+| Is a kept version, or anything else the `DefinitionSource` can find by its hash | Goes on from its journal, and still changes nothing |
+| Cannot be found | Is ended as a trial, with "Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again." It is never set aside, and a real run in the same place still is |
+
+That ending is written as a step that could not be done, with no step named,
+because the core has no ending for "the workflow is gone". On screen it
+reads "Ended because a step could not be done. Sovra was closed while this
+was being tried, … Nothing was changed."
+
 ### What is refused before a gate exists
 
 There is no gate yet. Until there is, one function,
@@ -1206,7 +1274,8 @@ and reads each one back, sixteen at a time.
   is turned away, and it no longer counts as a run of its workflow, so the
   workflow can run again.
 - **A run whose version of the workflow is gone is set aside too.** It can
-  still be stopped.
+  still be stopped. A trial in that place is ended instead
+  ([Carrying a trial](#carrying-a-trial)).
 - **No start is decided until every run has been read back**, and no start
   hangs. A start that arrives before then waits for it, five seconds at
   most. After that the caller is told `Busy`, which from a start always means
@@ -1273,6 +1342,21 @@ through its API and read the journal and what the runner saw.
 - A start while unfinished runs cannot be read back is told to try again
   after its short wait, and starts nothing. Once they are read back, the
   same start is decided with them counted.
+- **A trial changes nothing.** The runner in these tests writes down, as a
+  fault that fails the test, every call of a trial that is anything but a
+  read that stays on this computer. With that runner: trials of workflows
+  that read, ask, change, send and wait call it for the read alone; an
+  **If** that rests on a stand-in is shown both ways, each step once; a
+  trial killed after each of its nine entries and around its one call is
+  picked up and ends the same; a trial's question is answered, left to run
+  out, and finished now; a yes given to a trial is refused by a real run of
+  the same workflow asked the same thing, and the other way round; trials
+  are counted by no limit, and real runs start, skip and queue as if no
+  trial were there.
+- **The check against today's catalogue is tested by removing it.** With
+  `refused_in_a_trial` taken out of the driver, the test of a trial whose
+  read was later learnt to change something fails, and no other does. It
+  passes with the check back.
 - **The store in these tests is in memory.** The runtime may not depend on
   the database crate. That the database keeps what it is given is proven in
   that crate; the two have not been run together.
@@ -1474,11 +1558,11 @@ A **trial run** is the run behind **Try it**: it shows what a workflow would
 do before the workflow is turned on. On screen the whole run is headed
 **Simulated**, and a step that was not done reads **Would do**.
 
-**This is in the core only.** `run/trial.rs`, `trial_report.rs` and parts of
-`run.rs`, `view.rs`, `actions.rs` and `store.rs` hold it. The driver does not
-start or carry a trial, no runner is trial-aware, and no screen shows one.
-[What a driver must do](#what-a-driver-must-do-for-a-trial) lists what is
-left.
+**This is in the core, and the driver carries it.** `run/trial.rs`,
+`trial_report.rs` and parts of `run.rs`, `view.rs`, `actions.rs` and
+`store.rs` hold it. The driver starts a trial and carries it
+([Carrying a trial](#carrying-a-trial)). No runner exists, so none is
+trial-aware, and no screen starts a trial or shows one.
 
 A trial is a run. It has a journal, it is folded and resumed like any run,
 and `next` says what to do for it. Three things differ:
@@ -1769,7 +1853,8 @@ kind, a step with no yes, a limit.
 
 ### What a driver must do for a trial
 
-Nothing below is built.
+The driver in the runtime does each of these:
+[Carrying a trial](#carrying-a-trial) says how.
 
 - **Start one with `start_trial`**, and claim its event like any start. Do
   not put it to `may_start`, and leave trials out of `StartLoad`
@@ -1814,6 +1899,8 @@ Left out of every real run's journal, and pinned by a test:
   before trials existed is read, compared with what is written today, and
   hashed the same.
 - **Not proven: that a runner refuses.** No runner exists. The fourth of
-  the four places above is a function a driver must call.
+  the four places above is a function a driver must call. The driver in the
+  runtime calls it, and a test there fails when it does not
+  ([Carrying a trial](#carrying-a-trial)).
 - **Not proven: anything about a real folder or a real service.** A trial
   does not look at one unless a step reads it.
