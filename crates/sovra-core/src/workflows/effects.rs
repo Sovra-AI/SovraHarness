@@ -10,7 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::WorkflowError;
 use super::definition::{ConnectionKind, Input, Shape, Value, text_id, unique_map};
+use super::summary::field_words;
 
 text_id!(
     /// The name of an action, such as `files.read`.
@@ -452,6 +454,74 @@ pub struct UndoDeclaration {
     pub action: ActionName,
     #[serde(deserialize_with = "unique_map")]
     pub inputs: BTreeMap<String, UndoSource>,
+}
+
+impl UndoDeclaration {
+    /// What the undo action is called with: each input taken from where the
+    /// declaration says, and checked against what the undo action takes.
+    ///
+    /// `given` is what the step itself was given, every reference looked up.
+    /// `result` is what the step gave back, and `None` when nobody ever
+    /// learnt that. `rules` is what each input of the undo action must be.
+    ///
+    /// An undo is never filled in by hand and never guessed at. When a part
+    /// it needs is not there, or is not what the undo action takes, the step
+    /// cannot be put back by Sovra, and the reason says so in plain words.
+    pub fn fill(
+        &self,
+        given: &BTreeMap<String, Value>,
+        result: Option<&Value>,
+        rules: &BTreeMap<String, InputSpec>,
+    ) -> Result<BTreeMap<String, Value>, WorkflowError> {
+        let cannot = |why: String| {
+            WorkflowError::CannotPutBack(format!("Sovra cannot put this step back: {why}."))
+        };
+        let mut filled = BTreeMap::new();
+        for (name, source) in &self.inputs {
+            let value = match source {
+                UndoSource::Input(input) => given.get(input).ok_or_else(|| {
+                    cannot(format!(
+                        "the step was not given its \"{input}\", and putting it back needs that"
+                    ))
+                })?,
+                UndoSource::Result(field) => {
+                    let result = result.ok_or_else(|| {
+                        cannot(
+                            "Sovra never learnt what the step gave back, and putting it back \
+                             needs that"
+                                .to_owned(),
+                        )
+                    })?;
+                    result.at(field).ok_or_else(|| {
+                        cannot(format!(
+                            "what the step gave back does not hold {}, and putting it back \
+                             needs that",
+                            field_words(field)
+                        ))
+                    })?
+                }
+            };
+            filled.insert(name.clone(), value.clone());
+        }
+        for (name, rule) in rules {
+            match filled.get(name) {
+                Some(value) => {
+                    if let Some(why) = rule.refuses(value) {
+                        return Err(cannot(format!(
+                            "what it would be given for \"{name}\" cannot be used, because {why}"
+                        )));
+                    }
+                }
+                None if rule.required => {
+                    return Err(cannot(format!(
+                        "nothing says where the \"{name}\" it needs comes from"
+                    )));
+                }
+                None => {}
+            }
+        }
+        Ok(filled)
+    }
 }
 
 /// What makes one call of an action stricter than the action usually is.

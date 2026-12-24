@@ -132,6 +132,15 @@ pub enum WorkflowError {
     ClassTooMild,
     #[error("that try must name the way back its action declares, and no other")]
     WrongUndo,
+    /// A step cannot be put back because a part its undo needs is missing or
+    /// cannot be used. The text is the whole reason, for a person to read.
+    #[error("{0}")]
+    CannotPutBack(String),
+    #[error(
+        "putting that step back must be given exactly what the step itself recorded, and \
+         nothing else"
+    )]
+    UndoNotAsRecorded,
     #[error("there is no step with that name in this run")]
     UnknownStep,
     #[error("there is no question with that name in this run")]

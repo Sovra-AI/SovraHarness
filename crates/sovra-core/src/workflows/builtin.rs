@@ -703,7 +703,8 @@ mod tests {
     use super::*;
     use crate::Timestamp;
     use crate::time_zone::LocalZone;
-    use crate::workflows::actions::ActionOutcome;
+    use crate::workflows::WorkflowError;
+    use crate::workflows::actions::{ActionCall, ActionOutcome};
     use crate::workflows::check::{Finding, FindingKind, Severity, check};
     use crate::workflows::definition::{
         AskKind, AskStep, Definition, DoStep, EditorOnly, Input, Limits, OnExpiry, Part, Reference,
@@ -714,7 +715,7 @@ mod tests {
     use crate::workflows::flow::layout;
     use crate::workflows::run::{
         Answer, Covered, Effect, JournalEntry, Occurrence, Outcome, RunEvent, RunId, RunState,
-        StartedBy, StepPlanned, TriggerEventId, fold, next, start,
+        StartedBy, StepPlanned, TriggerEventId, UndoStarted, fold, next, start, undo_key,
     };
     use crate::workflows::summary::{can_do_card, sentences};
 
@@ -961,26 +962,6 @@ mod tests {
         }
     }
 
-    /// The inputs of an undo, filled in from what its step was given and
-    /// gave back. `None` when one of them cannot be.
-    fn undo_inputs(
-        declared: &UndoDeclaration,
-        given: &BTreeMap<String, Value>,
-        result: &Value,
-    ) -> Option<BTreeMap<String, Value>> {
-        declared
-            .inputs
-            .iter()
-            .map(|(name, source)| {
-                let value = match source {
-                    UndoSource::Input(input) => given.get(input)?,
-                    UndoSource::Result(field) => result.at(field)?,
-                };
-                Some((name.clone(), value.clone()))
-            })
-            .collect()
-    }
-
     #[test]
     fn the_names_are_pinned() {
         // A saved workflow and a run's history name actions by these. A
@@ -1078,7 +1059,7 @@ mod tests {
                         BTreeMap::new(),
                         StartedBy::ByHand { by: Who::Me },
                     ),
-                    Err(crate::workflows::WorkflowError::NotReady(_))
+                    Err(WorkflowError::NotReady(_))
                 ));
             } else {
                 assert_eq!(found.len(), 0, "{name}");
@@ -1682,18 +1663,201 @@ mod tests {
             );
 
             let Some(declared) = &planned.undo else {
+                assert_eq!(
+                    run.state().undo_for(&planned.step),
+                    Err(WorkflowError::NothingToPutBack),
+                    "{name}"
+                );
                 continue;
             };
-            let filled = undo_inputs(declared, &planned.inputs, &result)
-                .unwrap_or_else(|| panic!("the undo of {name} could not be filled in"));
+            // The journal fills the undo in, and the fold takes that entry.
+            let undo = run
+                .state()
+                .undo_for(&planned.step)
+                .unwrap_or_else(|why| panic!("the undo of {name} could not be filled in: {why}"));
+            assert_eq!(undo.action, declared.action, "{name}");
             let back = BuiltinAction::named(&declared.action).unwrap().spec();
+            let taken: BTreeSet<&String> = back.inputs.keys().collect();
+            assert_eq!(undo.inputs.keys().collect::<BTreeSet<_>>(), taken, "{name}");
             for (input, wanted) in &back.inputs {
-                let value = filled
-                    .get(input)
-                    .unwrap_or_else(|| panic!("the undo of {name} has no \"{input}\""));
-                assert_eq!(wanted.refuses(value), None, "{name}: {input}");
+                assert_eq!(wanted.refuses(&undo.inputs[input]), None, "{name}: {input}");
             }
+            run.write(RunEvent::UndoStarted(undo.clone()));
+            // The call a runner is handed: the undo action under the class
+            // the run recorded for it when it started.
+            let call = ActionCall::for_undo(&run.state(), &undo, Timestamp(9_000)).unwrap();
+            assert_eq!(call.action, declared.action, "{name}");
+            assert_eq!(call.inputs, undo.inputs, "{name}");
+            assert_eq!(call.class, EffectClass::RepeatSafe, "{name}");
+            assert!(!call.leaves_computer, "{name}");
+            assert_eq!(
+                run.state().action_facts(&declared.action),
+                back.facts(),
+                "{name}"
+            );
         }
+    }
+
+    #[test]
+    fn each_undo_is_given_what_its_step_made() {
+        let step = StepId::from("only");
+        let undo_of = |action: BuiltinAction| {
+            let mut run = Run::new(one_step(action));
+            let planned = run.run_step();
+            run.write(RunEvent::finished(&planned, sample_result(action)));
+            run.state().undo_for(&step).unwrap()
+        };
+        let text = |pairs: &[(&str, String)]| -> BTreeMap<String, Value> {
+            pairs
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), Value::text(value.clone())))
+                .collect()
+        };
+        // The note the step saved.
+        assert_eq!(
+            undo_of(BuiltinAction::NoteSave).inputs,
+            text(&[("note", "note-1".to_owned())])
+        );
+        // The copy, where the step put it, by the mark the step gave back.
+        assert_eq!(
+            undo_of(BuiltinAction::FilesCopy).inputs,
+            text(&[
+                ("file", "a-copy.pdf".to_owned()),
+                ("folder", place("Archive")),
+                ("fingerprint", "c0ffee".to_owned()),
+            ])
+        );
+        // The file, out of where it went and back to where it came from.
+        assert_eq!(
+            undo_of(BuiltinAction::FilesMove).inputs,
+            text(&[
+                ("file", "a.pdf".to_owned()),
+                ("out_of", place("Paid")),
+                ("back_into", place("Inbox")),
+                ("fingerprint", "c0ffee".to_owned()),
+            ])
+        );
+    }
+
+    #[test]
+    fn an_undo_that_cannot_be_filled_in_is_refused_in_plain_words() {
+        fn cannot<T>(why: &str) -> Result<T, WorkflowError> {
+            Err(WorkflowError::CannotPutBack(format!(
+                "Sovra cannot put this step back: {why}."
+            )))
+        }
+        let step = StepId::from("only");
+        // Nobody ever learnt what the copy gave back, and its undo needs the
+        // mark of the copy to know which file it may remove.
+        let mut run = Run::new(one_step(BuiltinAction::FilesCopy));
+        let planned = run.run_step();
+        run.write(RunEvent::unknown(&planned, "No answer came back."));
+        let never_learnt =
+            cannot("Sovra never learnt what the step gave back, and putting it back needs that");
+        assert_eq!(run.state().undo_for(&step), never_learnt);
+        // A driver that fills the entry in by hand is refused by the journal
+        // for the same reason.
+        let state = run.state();
+        let by_hand = UndoStarted {
+            step: step.clone(),
+            occurrence: Occurrence::default(),
+            key: undo_key(
+                state.workflow().unwrap(),
+                state.trigger().unwrap(),
+                &planned.path,
+                &Occurrence::default(),
+            ),
+            action: BuiltinAction::FilesRemoveCopy.action_name(),
+            inputs: BTreeMap::from([
+                ("file".to_owned(), Value::text("a-copy.pdf")),
+                ("folder".to_owned(), Value::text(place("Archive"))),
+                ("fingerprint".to_owned(), Value::text("anything")),
+            ]),
+        };
+        let entry = state.entry(1, Timestamp(1_000), RunEvent::UndoStarted(by_hand.clone()));
+        assert_eq!(state.check(&entry).map(|()| by_hand.clone()), never_learnt);
+        assert_eq!(
+            ActionCall::for_undo(&state, &by_hand, Timestamp(9_000)).map(|_| by_hand),
+            never_learnt
+        );
+
+        // What the step gave back does not hold what the undo needs.
+        let mut run = Run::new(one_step(BuiltinAction::FilesCopy));
+        let planned = run.run_step();
+        run.write(RunEvent::finished(
+            &planned,
+            Value::record([("file", Value::text("a-copy.pdf"))]),
+        ));
+        assert_eq!(
+            run.state().undo_for(&step),
+            cannot(
+                "what the step gave back does not hold the fingerprint, and putting it back \
+                 needs that"
+            )
+        );
+        // It holds it, and it is not what the undo action takes.
+        let mut run = Run::new(one_step(BuiltinAction::FilesCopy));
+        let planned = run.run_step();
+        run.write(RunEvent::finished(
+            &planned,
+            Value::record([
+                ("file", Value::text("a-copy.pdf")),
+                ("fingerprint", Value::number(7)),
+            ]),
+        ));
+        assert_eq!(
+            run.state().undo_for(&step),
+            cannot(
+                "what it would be given for \"fingerprint\" cannot be used, because it must be \
+                 text and it is a number"
+            )
+        );
+
+        // The pure rule, part by part.
+        let declared = BuiltinAction::FilesCopy.spec().undo.unwrap();
+        let rules = BuiltinAction::FilesRemoveCopy.spec().facts().inputs;
+        let given = resolved(&sample(BuiltinAction::FilesCopy));
+        let result = sample_result(BuiltinAction::FilesCopy);
+        assert_eq!(
+            declared
+                .fill(&given, Some(&result), &rules)
+                .map(|filled| { filled.into_iter().map(|(name, _)| name).collect::<Vec<_>>() }),
+            Ok(vec![
+                "file".to_owned(),
+                "fingerprint".to_owned(),
+                "folder".to_owned()
+            ])
+        );
+        let mut without = given.clone();
+        without.remove("into");
+        assert_eq!(
+            declared.fill(&without, Some(&result), &rules),
+            cannot("the step was not given its \"into\", and putting it back needs that")
+        );
+        // A step that was given a folder its undo may not use.
+        let mut outside = given.clone();
+        outside.insert("into".to_owned(), Value::text("Archive/../.."));
+        assert!(matches!(
+            declared.fill(&outside, Some(&result), &rules),
+            Err(WorkflowError::CannotPutBack(reason))
+                if reason.starts_with(
+                    "Sovra cannot put this step back: what it would be given for \"folder\" \
+                     cannot be used, because a folder is given by its full location"
+                )
+        ));
+        // An undo action that needs something its declaration never fills.
+        let mut needy = rules.clone();
+        needy.insert("reason".to_owned(), InputSpec::required(Shape::Text));
+        assert_eq!(
+            declared.fill(&given, Some(&result), &needy),
+            cannot("nothing says where the \"reason\" it needs comes from")
+        );
+        // With no rules recorded there is nothing to check against.
+        assert!(
+            declared
+                .fill(&given, Some(&result), &BTreeMap::new())
+                .is_ok()
+        );
     }
 
     #[test]

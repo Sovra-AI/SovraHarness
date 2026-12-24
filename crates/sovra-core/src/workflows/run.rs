@@ -731,8 +731,9 @@ pub enum RunEvent {
         /// the journal alone, which is all a store has when it builds the
         /// index that wakes the run.
         run_time_ms: u64,
-        /// What each action the workflow names declared when the run started.
-        /// An action missing here is treated as [`ActionFacts::UNKNOWN`].
+        /// What each action the workflow names declared when the run started,
+        /// and each action one of those declares as its way back. An action
+        /// missing here is treated as [`ActionFacts::UNKNOWN`].
         #[serde(deserialize_with = "unique_map")]
         actions: BTreeMap<ActionName, ActionFacts>,
     },
@@ -1529,6 +1530,71 @@ impl RunState {
         self.undos.get(step)
     }
 
+    /// What this run recorded about `action` when it started: for an action
+    /// one of its steps uses, and for an action one of its steps declares as
+    /// its way back. An action the run recorded nothing about is judged as
+    /// every unknown action is.
+    ///
+    /// A run keeps to these whatever the catalogue says later, so a step is
+    /// put back next month under the class it was started with.
+    pub fn action_facts(&self, action: &ActionName) -> ActionFacts {
+        self.head
+            .as_ref()
+            .and_then(|head| head.actions.get(action))
+            .cloned()
+            .unwrap_or(ActionFacts::UNKNOWN)
+    }
+
+    /// The entry that starts putting `step` back, filled in from the journal
+    /// alone: the undo its last try declared, under the key worked out for
+    /// it, with every input taken from what the step was given and gave back
+    /// (see [`UndoDeclaration::fill`]).
+    ///
+    /// A driver writes exactly this entry and then calls
+    /// [`ActionCall::for_undo`](super::ActionCall::for_undo). Refused when
+    /// the step never ran, declares no way back, is known not to have
+    /// happened, or cannot be filled in: its result is missing or does not
+    /// hold what the undo needs. The reason is in plain words.
+    pub fn undo_for(&self, step: &StepId) -> Result<UndoStarted, WorkflowError> {
+        let head = self.head.as_ref().ok_or(WorkflowError::NotStarted)?;
+        let attempts = self.attempts(step);
+        let last = attempts.last().ok_or(WorkflowError::UnknownStep)?;
+        let declared = last
+            .planned
+            .undo
+            .as_ref()
+            .ok_or(WorkflowError::NothingToPutBack)?;
+        if !attempts.iter().any(Attempt::may_have_happened) {
+            return Err(WorkflowError::NothingToPutBack);
+        }
+        Ok(UndoStarted {
+            step: step.clone(),
+            occurrence: last.planned.occurrence.clone(),
+            key: undo_key(
+                &head.workflow,
+                &head.trigger,
+                &last.planned.path,
+                &last.planned.occurrence,
+            ),
+            action: declared.action.clone(),
+            inputs: self.undo_inputs(last, declared)?,
+        })
+    }
+
+    /// What the undo `declared` by the try `last` is called with.
+    fn undo_inputs(
+        &self,
+        last: &Attempt,
+        declared: &UndoDeclaration,
+    ) -> Result<BTreeMap<String, Value>, WorkflowError> {
+        let facts = self.action_facts(&declared.action);
+        declared.fill(
+            &last.planned.inputs,
+            self.results.get(&last.planned.step),
+            &facts.inputs,
+        )
+    }
+
     /// Steps that were put back.
     pub fn put_back(&self) -> Vec<&StepId> {
         self.undos
@@ -2217,6 +2283,18 @@ impl RunState {
         if undo.key != key {
             return Err(WorkflowError::WrongKey);
         }
+        // An undo acts on what its own step made and on nothing else, so it
+        // is given exactly what the journal holds for that step. An entry
+        // filled in any other way is refused, and so is one for a step whose
+        // undo cannot be filled in at all.
+        let declared = last
+            .planned
+            .undo
+            .as_ref()
+            .ok_or(WorkflowError::NothingToPutBack)?;
+        if undo.inputs != self.undo_inputs(last, declared)? {
+            return Err(WorkflowError::UndoNotAsRecorded);
+        }
         self.undos.insert(
             undo.step.clone(),
             Undo {
@@ -2453,12 +2531,31 @@ pub fn start(
         input,
         started_by,
         run_time_ms: definition.limits.run_time_ms,
-        actions: definition
-            .actions()
-            .into_iter()
-            .map(|name| (name.clone(), catalogue.facts(name)))
-            .collect(),
+        actions: facts_to_record(definition, catalogue),
     })
+}
+
+/// What a run records about actions when it starts: every action a step
+/// uses, and every action one of those declares as its way back.
+///
+/// The second kind is why a step can be put back long after the run started:
+/// the class of the undo, and what it must be given, are the ones the run
+/// started with, whatever the catalogue has become since.
+fn facts_to_record(
+    definition: &Definition,
+    catalogue: &ActionCatalogue,
+) -> BTreeMap<ActionName, ActionFacts> {
+    let mut recorded = BTreeMap::new();
+    for name in definition.actions() {
+        let facts = catalogue.facts(name);
+        if let Some(undo) = &facts.undo {
+            recorded
+                .entry(undo.action.clone())
+                .or_insert_with(|| catalogue.facts(&undo.action));
+        }
+        recorded.insert(name.clone(), facts);
+    }
+    recorded
 }
 
 /// What a driver counts before it starts a run that is due.
