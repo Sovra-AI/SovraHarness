@@ -1183,6 +1183,87 @@ mod tests {
     }
 
     #[test]
+    fn the_pieces_of_a_sentence_are_saved_under_plain_names() {
+        let sentence = vec![
+            Phrase::Words("move".to_owned()),
+            Phrase::Input("file".to_owned()),
+            Phrase::WhenGiven {
+                input: "ending".to_owned(),
+                words: "whose names end in".to_owned(),
+            },
+            Phrase::WhenYes {
+                input: "replace".to_owned(),
+                words: ", replacing any file of that name already there".to_owned(),
+            },
+        ];
+        let saved = serde_json::to_string(&sentence).unwrap();
+        assert_eq!(
+            saved,
+            r#"[{"words":"move"},{"input":"file"},{"when_given":{"input":"ending","words":"whose names end in"}},{"when_yes":{"input":"replace","words":", replacing any file of that name already there"}}]"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Vec<Phrase>>(&saved).unwrap(),
+            sentence
+        );
+    }
+
+    #[test]
+    fn the_catalogue_says_which_actions_only_put_another_back() {
+        let catalogue = catalogue();
+        let name = |text: &str| ActionName::from(text);
+        assert!(catalogue.is_undo_only(&name("mail.move_back")));
+        assert!(catalogue.is_undo_only(&name("files.move_back")));
+        assert!(!catalogue.is_undo_only(&name("mail.move")));
+        // An action the catalogue has never heard of is not one of them: it
+        // is refused as unknown.
+        assert!(!catalogue.is_undo_only(&name("nobody.knows")));
+        // It lists every name, the undo-only ones included, in order.
+        let names: Vec<&str> = catalogue.names().map(ActionName::as_str).collect();
+        assert_eq!(
+            names,
+            [
+                "files.move",
+                "files.move_back",
+                "mail.move",
+                "mail.move_back",
+                "mail.newest_invoice",
+                "message.send",
+                "mystery.tool",
+                "notify.show",
+                "weather.today",
+            ]
+        );
+        let pickable: Vec<&str> = catalogue
+            .pickable()
+            .map(|spec| spec.name.as_str())
+            .collect();
+        assert_eq!(
+            pickable,
+            [
+                "files.move",
+                "mail.move",
+                "mail.newest_invoice",
+                "message.send",
+                "mystery.tool",
+                "notify.show",
+                "weather.today",
+            ]
+        );
+        // The facts of an undo-only action are still there for the run that
+        // puts a step back.
+        assert_eq!(
+            catalogue.facts(&name("mail.move_back")).class,
+            EffectClass::RepeatSafe
+        );
+        // Added as undo-only, an action of the same name is no longer one a
+        // person may pick.
+        let moved = catalogue.get(&name("mail.move")).unwrap().clone();
+        let stricter = catalogue.clone().with_undo_only([moved]);
+        assert!(stricter.is_undo_only(&name("mail.move")));
+        assert_eq!(stricter.names().count(), catalogue.names().count());
+    }
+
+    #[test]
     fn a_rule_on_a_list_is_a_rule_on_every_item() {
         let to = InputSpec::required(Shape::List(Box::new(Shape::Text)))
             .with_rule(TextRule::EmailAddress);
