@@ -25,6 +25,8 @@ mod address;
 mod check;
 mod definition;
 mod effects;
+#[cfg(test)]
+mod review_tests;
 mod run;
 mod store;
 mod summary;
