@@ -39,8 +39,9 @@
 //! Nothing in Sovra runs this module yet. A storage adapter for runs exists
 //! in `sovra-store-surreal` and nothing uses it, and a Workflows page and a
 //! view that draws the picture exist in `sovra-ui` and are wired to nothing.
-//! There is no `Command`, no `Event`, no driver in the runtime and nothing
-//! that carries a built-in action out: this is library code with tests.
+//! A driver exists in `sovra-runtime` and nothing starts it. There is no `Command`
+//! and no `Event`, and nothing carries a built-in action out: this is library
+//! code with tests.
 //! `docs/workflow-internals.md` describes how the pieces fit.
 //!
 //! Pure: every function takes the instant it needs. There is no clock, no IO and

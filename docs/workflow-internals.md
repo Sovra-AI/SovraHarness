@@ -48,7 +48,7 @@ flowchart LR
     J[("Journal<br/>numbered entries")] --> F["fold<br/>journal to RunState"]
     F --> N["next<br/>state + workflow + now"]
     N --> E["Effects<br/>run a step, ask, wait,<br/>reach a limit, finish"]
-    E --> D["Driver<br/>(sovra-runtime, not built)"]
+    E --> D["Driver<br/>(sovra-runtime)"]
     D -- "appends what happened" --> J
 ```
 
@@ -873,8 +873,8 @@ with the checker once. One that may be refused for a finding reads it twice.
 ## Where runs are kept
 
 `crates/sovra-store-surreal/src/workflows.rs` implements the `WorkflowStore`
-port on the embedded database that already holds memory. It is the storage
-adapter, and nothing uses it yet: the app does not hand it to anything, and
+adapter, and nothing uses it yet: the app does not hand it to anything, and the
+driver in `sovra-runtime` has only been run against a store kept in memory.
 there is still no driver.
 
 `SurrealStore` implements both `MemoryStore` and `WorkflowStore`. The
