@@ -14,11 +14,14 @@ is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-p
 | File | Holds |
 | --- | --- |
 | `definition.rs` | A workflow as data: one **When**, a tree of steps, limits, the canonical form and its hash |
+| `start_time.rs` | When a workflow starts by the clock, in a stored form of its own |
 | `effects.rs` | What an action declares: its inputs, its result, its class, its undo |
 | `check.rs` | The checker: whether a workflow may be turned on, and why not, in plain words |
 | `run.rs` | A run as a journal, the fold that reads it, and `next`, which says what to do |
 | `summary.rs` | The workflow as sentences, and the "What this can do" card |
+| `view.rs` | A run read back for a person: where each step stands |
 | `store.rs` | The `WorkflowStore` port a driver appends to |
+| `regressions.rs` | One test for each fault a review of this module found |
 
 Nothing in the module reads a clock, touches a disk or runs anything. Every
 function is given the instant it needs.
@@ -39,23 +42,60 @@ flowchart LR
   do. A driver does it and appends the result. Stopping anywhere and reading
   the journal back gives the same state.
 - **A step is written down before it is done.** The `StepPlanned` entry holds
-  the action, its inputs, the class of this call, the undo the action declares
-  and the repeat-safe key. A crash straight after the action cannot leave an
-  effect with no record.
+  the action, its inputs, the class of this call, the undo the action declares,
+  the repeat-safe key and the answered question it relies on. A crash straight
+  after the action cannot leave an effect with no record.
 - **A finished step is never run again.** `next` does not ask for it and the
   fold refuses an entry that tries.
-- **Each entry carries its own number.** A journal with a missing entry is
-  marked as damaged: the fold takes in nothing after the gap and `next` refuses
-  to go on. `load` also compares the journal with the store's own count of it,
-  which is what shows a journal that was cut short at the end.
+- **Each entry carries its own number, its run and the hash of the entry before
+  it.** A journal with a missing or repeated entry, an entry from another run,
+  or an entry that does not follow the one before it is marked as damaged: the
+  fold takes in nothing after that point and `next` refuses to go on.
+- **The store keeps the journal's head apart from the entries**: how many
+  there are and the hash of the last. `load` compares the two, which is what
+  shows a journal that was cut short at the end or whose last entry was
+  changed. `RunState::entry` builds the next entry, so a driver never fills in
+  the number, the run or the hash by hand.
 - **An owner counter stops a stale driver.** A driver that starts takes a higher
   number, and an entry carrying a lower one is refused. A driver that takes a
   run over writes `Resumed` first, so a step the old driver left open is known
-  to be interrupted.
-- **A question is one journal entry.** It holds what is asked, a hash of exactly
-  that, who may answer, when it runs out of time and what happens then. An
-  answer names the hash, is used once, and is refused after the time limit.
-  Silence never counts as yes.
+  to be interrupted. The current owner is the highest on any entry in the
+  journal, whether or not the entry fitted, so the fold and a store that looks
+  only at the entries always name the same one.
+- **A question is one journal entry.** It holds what is asked, the action it
+  covers, a hash of exactly that, who may answer, when it runs out of time and
+  what happens then. An answer names the hash, is used once, and is refused
+  after the time limit. Silence never counts as yes.
+- **A run is woken by its index.** `RunState::pending_timers` lists every
+  moment at which `next` may have something new to say: a running action's
+  deadline, a wait, a question's limit and the run's own time limit. A store
+  indexes exactly that list, and `wake_at` is the earliest of it. Past a
+  running action's deadline `next` returns `GiveUpWaiting`, and the driver
+  writes that no answer came.
+
+## Asking for a yes
+
+- **Only a yes to a yes-or-no question lets a step that cannot be put back
+  run.** The checker refuses a choice or a form in that place, because none of
+  their answers is a yes. `next` holds the same line for a run that was started
+  some other way.
+- **A yes covers one exact action.** A yes-or-no question that stands directly
+  before a step that changes something records that step in `covers`: its
+  action, its connection, every input already looked up, the class of this
+  call, whether it leaves this computer and its declared undo. A screen shows
+  it as the real thing; `Covered::words` writes it as a sentence by fixed
+  rules.
+- **The hash covers all of it**, with the run and the version of the workflow.
+  The same question in another run, or before a step that sends to someone
+  else, has another hash.
+- **The step is compared again when it starts.** A `StepPlanned` names the
+  question it relies on. The fold recomputes what it covers from the step and
+  refuses the step if the question was not answered yes, or if anything
+  differs from what was shown.
+- **So a covered step may not use the answer to its own question.** What a yes
+  covers cannot depend on the yes. The checker says so.
+- A choice or a form before a step covers nothing: it collects something the
+  step may use.
 
 ## What happens after a crash
 
@@ -71,11 +111,35 @@ the action: an action names the cases where one call is stricter.
 
 An action nobody has described is treated as Final and as leaving this
 computer. A look-up on another computer counts as leaving it too, because it
-hands over what it asks for.
+hands over what it asks for. "Can be undone" with no undo declared is Final,
+for a stricter case as much as for the action's usual class. A stricter class a
+driver writes for one try is kept by every later try of that step.
 
-The repeat-safe key is made from the event that started the run, the workflow
-and the step. The same event delivered twice carries the same keys. The store
-port also lets one event start at most one run.
+The repeat-safe key is made from the event that started the run, the workflow,
+the step and its place in any repeat. The same event delivered twice carries
+the same keys. The store port also lets one event start at most one run.
+
+**The key freezes once a try may have happened.** A try that is known not to
+have happened is followed by a new action with a new key. From the first try
+that may have gone through, every later try carries that try's key, however
+the tries in between ended. A step that is not safe to repeat keeps asking
+"Sovra cannot tell whether this happened" for as long as an earlier try may
+have gone through, and the button to try again says what that risks.
+
+**A step nobody can vouch for is asked about before the clock ends the run.**
+`next` works out what the journal shows before it looks at the run's time
+limit: a lost step is asked about however late Sovra comes back, and a run
+whose steps have all run ends as done.
+
+**A driver that learns the truth may write it.** After "no answer came back",
+and before a person has answered, a driver may record that the step did
+happen or did not. The open question is closed as settled, with how. Once a
+person has answered, their answer stands and a late word is refused.
+
+A run started by hand takes its event from a press id. The caller mints that id
+once, where the button is pressed, and carries it unchanged through every hop.
+An id minted where the press is received is new on every delivery, and one
+press would start a run each time.
 
 ## Stopping
 
@@ -84,35 +148,99 @@ Both write one entry (`LimitReached` or `Stopped`), after which nothing more is
 started and nothing is put back by itself. The run then ends as stopped and
 says which limit it reached or who stopped it.
 
+A run that falls due while others are already waiting goes behind them, even
+when nothing is running at that moment.
+
 ## What the checker refuses
 
 The checker returns sentences a person can act on, each naming the step by its
 number. Among other things it refuses:
 
-- a step that cannot be put back with no **Ask me first** directly before it,
-  or with one that carries on when nobody answers;
-- a step that can fail for good placed after a step that cannot be put back;
-- a result used before its step has certainly run;
-- a value of the wrong kind, a file name that names a folder, and text that
-  looks like a password or a key.
+- a step that cannot be put back with no yes-or-no **Ask me first** directly
+  before it, or with one that carries on when nobody answers;
+- after a step that cannot be put back, anything that can end the run early: a
+  step that can fail for good, a question, a wait that can run out, and a
+  **Stop** with steps still after it;
+- a step that uses the answer to the question that asks whether it may go
+  ahead;
+- a blank nobody has filled in, with the question to put to the person;
+- a result used before its step has certainly run, or from the other branch of
+  an **If**;
+- a value of the wrong kind, and text that does not fit its meaning: a file
+  name with any path part, a drive, a name the computer keeps for itself or a
+  dot or space at its end; an address that is not one address; characters that
+  do not show. A rule on a list is applied to every item;
+- text that looks like a password or a key anywhere in the file: notes and
+  labels, people's names, the words beside a box, the names of fields. It is
+  seen after "key=", in brackets or quotes, in any mix of capitals, and inside
+  a web address;
+- a workflow that cannot fit inside its own limits: more steps on its shortest
+  way through than it allows itself, a step that sends with nothing allowed
+  out, waits that are certain to outlast the run;
+- a start time that is not a time on the clock, a date that does not exist, or
+  one too far off to do arithmetic with.
+
+Waits that only *may* add up past the run's time are a warning, not a refusal.
+
+The checker's work grows in step with the file. The largest file Sovra reads is
+checked in a fraction of a second in a debug build.
 
 ## The stored form
 
 A workflow is JSON with a format number. Loading refuses anything it does not
-know. Its identity is the BLAKE3 hash of its canonical form: names sorted, no
-spacing, defaults left out. Layout and the editor's own labels and notes are
-saved in the same file under `editor` and are outside the canonical form, so
-moving a box never changes the hash.
+know, and a name written twice in any group of named things. Its identity is
+the BLAKE3 hash of its canonical form: names sorted, no spacing, defaults left
+out. Layout and the editor's own labels and notes are saved in the same file
+under `editor` and are outside the canonical form, so moving a box never
+changes the hash.
 
 Today's kinds of step are Do, Ask me first, If, Wait and Stop. Each kind is
 saved under its own name, so a kind added later does not change how a workflow
 saved today reads or hashes. A field added later must be optional and left out
 when it holds its default, for the same reason.
 
+- **A start by the clock is kept in the workflow's own form** (`StartTime`),
+  and turned into a schedule's timing only when it is scheduled. Nothing added
+  to Schedules can change a workflow's hash. A test pins the stored form.
+  Every number in it is bounded before any arithmetic, so an absurd date is
+  refused in plain words and never overflows. A one-off time is written one
+  way, `2026-12-08T09:00`.
+- **A blank** (`Input::Blank`) is a value whoever built the workflow could not
+  know, with the question to put to the person. It is part of the stored form
+  and of the hash. A workflow that holds one is never ready and never starts.
+- **An entry says which pass of a repeat it belongs to** (`Occurrence`), so
+  the history written today reads the same once **For each** exists. It is
+  empty today, left out of the saved form when empty, and the fold refuses
+  one that is not.
+- **A step's result is bounded** in size and in depth. A driver calls
+  `Value::check_size` before it writes one, and the fold refuses a larger one.
+- **Text is compared as it is written.** Titles, choices and the text an
+  **If** compares are not brought to one Unicode form first, so two spellings
+  of "é" that look alike count as different. The core carries no Unicode
+  tables; doing this needs one added to what the core may depend on.
+
+## Reading a run back
+
+`run_view` sets a run's journal against its workflow and gives, for every step
+in reading order, where it stands: not reached, waiting, running, done, did not
+work, needs you, put back, cannot tell, refused, or skipped because its branch
+was not taken. Each step also has its number of tries and its times, and the
+run has its status in a sentence.
+
+## What the journal cannot show
+
+The chain and the head show an entry that was lost, repeated, changed or put in
+from another run. They do not show a database that was put back whole to an
+earlier moment: the head goes back with the entries and the two still agree.
+That is not detectable from inside the database. A witness kept outside it is
+a later piece.
+
 ## Not built yet
 
 - Running an undo. The journal already takes in `UndoStarted`, `UndoFinished`
   and `UndoFailed`, and nothing asks for them.
+- A trial run that shows what each step would do without doing it.
+- Standing permission, and what a stopped run may do next.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
   same time, Run another workflow.
@@ -120,9 +248,13 @@ when it holds its default, for the same reason.
 
 ## The workflow as a picture
 
-`flow.rs` works out where everything in a picture of a workflow goes. It draws
-nothing, and no screen uses it yet. `layout(definition, catalogue, zone)`
-returns a `FlowScene`, and the same workflow always gives the same scene.
+`flow.rs` works out where everything in a picture of a workflow goes, and
+draws nothing itself. `layout(definition, catalogue, zone)` returns a
+`FlowScene`, and the same workflow always gives the same scene. A view in
+`sovra-ui` draws a scene and lets a person move around it and drag steps
+(`workflow_panel::FlowCanvas`; see
+[Sovra native styling](styling.md#workflow-picture)). That view is on no page
+yet, so no screen shows a workflow.
 
 Sizes are grid units, never pixels. A box is 24 wide and 8 tall, and a screen
 multiplies by one size of its own. A saved place (`editor.places`) is the
@@ -144,6 +276,7 @@ The invoice example, with `*` for each place a step can be dropped:
         +-----------+
       +-------+-------+
     Then         Otherwise
+      |               |
       *               *
 +-----------+   +-----------+
 |2.1 Ask me |   |2.2 Do     |
@@ -158,12 +291,20 @@ The invoice example, with `*` for each place a step can be dropped:
 ```
 
 - **Boxes.** The **When**, then one box per step in the order of the step
-  list. Each carries its number, the sentence `summary` writes for it, and its
-  marks: "Cannot be undone", "Leaves this computer", "Asks you first". A mark
-  is judged as the checker judges the step: by the worst it could do as it is
-  written.
+  list. Each carries its number, its kind, where it is (`slot`: the list it is
+  in and its place there; none for the **When**), and its marks: "Cannot be
+  undone", "Leaves this computer", "Asks you first". A mark is judged as the
+  checker judges the step: by the worst it could do as it is written.
+- **Words in a box.** The sentence in a box is the one the step list shows
+  without its leading kind word, because the box shows the kind once as its
+  heading: under "3 Do", `move the email called … to the label "Paid".` The
+  step list keeps the kind word (`Do: move the email …`). Both are written by
+  `summary`, the short one by taking the start off the long one, so they
+  cannot disagree.
 - **Columns and joins.** The two lists of an **If** are columns side by side
-  under its box, each with a heading, and they meet again at a join. An empty
+  under its box, and they meet again at a join. Each column has a heading at
+  its top, in room of its own: no box and no drop target shares it, so the gap
+  above the first step of a column is as tall as every other gap. An empty
   list keeps its column. Columns never overlap, however deep or uneven.
 - **Lines.** Each runs straight down or straight across and never through a
   box. The line into a column is marked with the column it enters.
@@ -171,8 +312,11 @@ The invoice example, with `*` for each place a step can be dropped:
   right ("Put it back: …"), joined to it by a line. A step written as a call
   that cannot be put back has none.
 - **Drop targets.** One for every gap a step can go into, each carrying its
-  `Slot`. `slot_at(scene, x, y)` gives the nearest one within 6 units, so a
-  drag ends as a `Slot`.
+  `Slot` and its name in plain words: "Before step 2", "After step 3", "In
+  Otherwise of step 2", "The first step". The name is written here so that the
+  picture, a step list and a screen reader all say the same words.
+  `slot_at(scene, x, y)` gives the nearest target within 6 units, so a drag
+  ends as a `Slot`.
 - **Moved boxes.** A box with a saved place is drawn there and still reports
   its tidy place. Its lines follow it and may then cross other boxes. A place
   for a step that is gone is ignored, and no place changes which drop targets
@@ -184,3 +328,341 @@ The picture holds exactly the steps `Definition::outline` lists. An **If**
 nested deeper than the outline reads is drawn closed, and `not_shown` counts
 the steps inside it. The walk over the steps never calls itself, so a deep
 workflow cannot run the stack out.
+
+## The first actions, and the port that runs them
+
+Two more files, both pure. Neither does anything: nothing in Sovra carries an
+action out yet, and no screen lists them.
+
+| File | Holds |
+| --- | --- |
+| `actions.rs` | `ActionRunner`, the port a driver asks through to have one action carried out, with `ActionCall` and `ActionOutcome` |
+| `builtin.rs` | `BuiltinAction` and `builtin_actions()`: the first actions a **Do** step can use, declared as data |
+
+### One call, three answers
+
+- **A call is what the journal planned.** `ActionCall::for_step` reads a
+  `StepPlanned`: the action, the kind of connection, the inputs already looked
+  up, the repeat-safe key, the deadline, the class of this call and whether it
+  leaves this computer. It adds the run and the workflow, for a runner's own
+  record. A driver fills in nothing by hand.
+- **An undo is a call too.** `ActionCall::for_undo` reads an `UndoStarted`. That
+  entry holds less, so the connection comes from the try that is being put
+  back and the class from the catalogue's entry for the undo action. An undo
+  action the catalogue does not know is final and leaves this computer, like
+  any unknown action. The driver gives the deadline.
+- **A runner answers in one of three ways**, the three the journal keeps apart.
+
+| Answer | When | What the journal does with it |
+| --- | --- | --- |
+| It happened | The call was carried out, and its result is small enough to keep and of the shape the action declares | `StepFinished`. The step is never run again |
+| It did not happen | The runner **knows** nothing was sent and nothing was changed: the call was refused before it started, or the place it went to said clearly that nothing was done | `StepFailed`. The next try is a new action under a new key |
+| Cannot tell | Anything after the first thing was sent or changed that did not end in a clear answer: the deadline came, the connection was lost, the answer could not be read or was not what the action declares | `OutcomeUnknown`. A step that is not safe to repeat is never run again by itself |
+
+- **A runner never guesses "it did not happen".** When it is not sure, the
+  answer is "cannot tell". That costs a question to a person. A wrong "did not
+  happen" costs a message sent twice.
+- **A result is checked before it counts.** `ActionOutcome::happened` checks
+  the size and the declared shape. A result that fails is "cannot tell", never
+  "did not happen": the action was called.
+- **A runner can be asked afterwards.** `already_happened` asks the place a
+  call went to whether it has seen the call's key. A driver uses it to settle a
+  try nobody could vouch for before it asks a person. Most places cannot be
+  asked, so the method says "cannot tell" unless a runner does better. "It is
+  not there now" is not "it did not happen".
+- **For an undo there are two words.** `undo_event` writes `UndoFinished` only
+  for "it happened". Anything else is `UndoFailed`, and the step needs fixing by
+  hand.
+- **The runner and the catalogue must agree.** `runner_gaps` lists every action
+  a workflow may name that has no runner, and every action a runner offers that
+  the catalogue does not describe. Sovra is to check this when it starts.
+- **Reasons are sentences a person reads** beside the step. No error codes and
+  no names from the code.
+
+### The built-in actions
+
+Every one stays on this computer and needs no connection. Nothing is sent,
+no program is run and nothing is deleted for good. Actions that send, or that
+read from outside, wait for the gate.
+
+| Action | Takes | Gives back | Class | Way back |
+| --- | --- | --- | --- | --- |
+| `notify.show` | `title`, `text` | Nothing | Repeat-safe: the same key replaces the same notification | None |
+| `chat.say` | `text` | Nothing | Repeat-safe: the same key is the same line | None |
+| `note.save` | `title`, `text` | `note` | Can be undone | `note.remove` |
+| `note.remove` | `note` | Nothing | Repeat-safe | None |
+| `files.list` | `folder`, and `ending` if wanted | `files` (each with `name`, `size`, `changed_time`), `count`, `shortened` | Reads | None |
+| `files.read_text` | `file`, `folder` | `text`, `shortened` | Reads | None |
+| `files.copy` | `file`, `from`, `into`, `name` | `file`, `fingerprint` | Can be undone | `files.remove_copy` |
+| `files.remove_copy` | `file`, `folder`, `fingerprint` | Nothing | Repeat-safe | None |
+| `files.move` | `file`, `from`, `into`, and `replace` if wanted | `file`, `fingerprint` | Can be undone. **Final** when `replace` is yes | `files.move_back`, and none when `replace` is yes |
+| `files.move_back` | `file`, `out_of`, `back_into`, `fingerprint` | Nothing | Repeat-safe | None |
+| `files.make_folder` | `name`, `folder` | `made` | Repeat-safe | None |
+
+- **Three actions exist only to put another back**: `note.remove`,
+  `files.remove_copy` and `files.move_back`. `BuiltinAction::pick` gives them no
+  title, and `pickable_actions()` lists the other eight in the order a picker
+  shows them, each with a title and one line of description.
+- **Each undo is filled from its step.** `files.remove_copy` gets its file and
+  folder from what `files.copy` was given, and `fingerprint` from what the copy
+  gave back. The fingerprint is text by which the runner knows the exact file
+  again, and it changes when the file's contents do. An undo removes or moves
+  the file only while the fingerprint still matches, so a file someone has
+  changed since is left alone. A removed copy goes to the computer's bin where
+  there is one. A removed note is a soft delete.
+- **A move that replaces is final.** The file it lands on is gone, so that call
+  has no way back and the checker asks for a yes-or-no question directly before
+  it. An ordinary move never lands on a file that is already there.
+- **A list and a text are bounded.** `files.list` gives back at most
+  `MAX_FILES_LISTED` files and `files.read_text` at most `MAX_TEXT_READ_BYTES`
+  of text. Both say `shortened` when there was more.
+
+### How a runner must find a file
+
+No action takes a path. Every input that names a file or a folder carries the
+`FileName` rule, so the checker and the journal already refuse a path part, a
+drive, a name the computer keeps for itself and characters that do not show.
+A runner holds three more rules, so that no name can talk it out of a folder:
+
+1. **A folder is one the person chose, found by its name.** The folder input
+   holds the name of a folder the person added to Sovra. The runner looks the
+   name up in the person's own list and takes the place on disk from that
+   list, never from the input. No folder of that name, or more than one, is
+   "it did not happen".
+2. **A file is one name directly inside that folder.** The runner checks the
+   name again, opens it from the folder itself, and follows no link. A name
+   that is a link, or that turns out to sit anywhere but directly inside the
+   chosen folder, is refused. The runner checks what it opened, not what it
+   looked at a moment before.
+3. **Nothing is written over.** A copy, a move and a new folder are made so
+   that they fail when the name is taken, in one step and not by looking
+   first. Only a move told to replace may replace.
+
+### Not done here
+
+- No runner: the runtime does not carry these actions out yet.
+- A sentence cannot yet say what an input that may be left out holds. A move
+  that replaces reads the same as one that does not, and `files.list` does not
+  read out its `ending`. The step is still marked as one that cannot be put
+  back and still needs a yes.
+- The checker does not know which actions exist only as undos, so a workflow
+  written by hand may name one as a step. A runner of one of the three must
+  refuse anything that is not what its own step made: a note this run did not
+  save, or a file whose fingerprint does not match.
+- A folder made by `files.make_folder` is not a folder the person chose, so no
+  later step can name it.
+
+## Building a workflow through checked edits
+
+`edit.rs` is how a workflow is built and changed. Nothing calls it yet: there
+is no `Command`, no chat tool and no screen. A person will build a workflow by
+chatting and by dragging boxes in the picture, and both end as the same
+`Edit`. The helper in chat never writes a whole workflow. It proposes edits,
+and this module makes each one, has the checker read the result, and accepts
+or refuses it.
+
+```mermaid
+flowchart LR
+    C["Chat<br/>the helper proposes edits"] --> E["Edit"]
+    P["Picture<br/>slot_at turns a drag into a Slot"] --> E
+    E --> A["apply_edits<br/>on a copy, then check"]
+    A -- "accepted" --> R["Applied<br/>workflow, way back,<br/>report, what it widens"]
+    A -- "refused" --> X["Refusal<br/>reason, fix, steps"]
+```
+
+| Function | Does |
+| --- | --- |
+| `apply_edit(definition, edit, catalogue)` | Makes one edit |
+| `apply_edits(definition, edits, catalogue)` | Makes several as one change: all of them or none |
+| `apply_reverse(definition, reverse, catalogue)` | Takes a change back |
+| `widenings(before, after, catalogue)` | Lists what a change lets the workflow do that it could not do before |
+| `edit_widens(definition, edit, catalogue)` | Whether one edit widens anything |
+| `Definition::draft(id, title)` | An empty workflow: started by hand, starter limits, no steps |
+| `Definition::new_step_id(hint)` | A name for a new step that nothing else has |
+| `EditHistory` | The order of changes, for **Undo** and **Redo** |
+
+`Applied` holds the new workflow, the way back (`Reverse`), the checker's
+report on the new workflow, and `widens`.
+
+### The edits and their saved form
+
+An edit is saved as its kind's name around its parts, like a step. Names are
+in `snake_case`, anything unknown is refused, and a part that is required and
+missing is refused. A list of edits is a plain JSON list. A test pins every
+line below.
+
+A step is named by its short name (`"step": "file"`). A place for a step is a
+`Slot`: the list (`"top"`, `{"then": {"of": "large"}}` or
+`{"otherwise": {"of": "large"}}`) and the gap in it, counted from 0.
+
+| Edit | Saved form |
+| --- | --- |
+| Add a step at a gap | `{"add_step":{"at":{"sequence":"top","index":0},"step":{"wait":{"id":"pause","wait":{"duration":{"ms":60000}}}}}}` |
+| Remove a step | `{"remove_step":{"step":"tell"}}` |
+| Move a step to a gap | `{"move_step":{"step":"file","to":{"sequence":{"then":{"of":"large"}},"index":1}}}` |
+| Replace what a step is, keeping its name | `{"replace_step":{"step":"pause","with":{"stop":{"id":"pause","message":[{"text":"Done"}]}}}}` |
+| Give a **Do** step an input | `{"set_input":{"step":"file","input":"label","give":{"value":{"text":"Paid"}}}}` |
+| The same, as a blank | `{"set_input":{"step":"file","input":"label","give":{"blank":{"ask":"Which label?"}}}}` |
+| The same, from an earlier step | `{"set_input":{"step":"file","input":"subject","give":{"from":{"step":"read","field":["subject"]}}}}` |
+| Take an input away | `{"clear_input":{"step":"file","input":"label"}}` |
+| Set the **When** | `{"set_when":{"when":"by_hand"}}` or `{"set_when":{"when":{"at_a_time":{"cadence":{"weekdays":{"hour":9,"minute":0}}}}}}` |
+| Set the limits (all of them) | `{"set_limits":{"limits":{"max_steps":20,"step_time_ms":60000,"run_time_ms":3600000,"tries_per_step":3,"overlap":"skip","queue_at_most":5,"runs_per_day":50,"budgets":{"calls_per_action":10,"sends_per_run":3}}}}` |
+| Rename (either part may be left out) | `{"rename":{"title":"Morning news","description":"What happened overnight."}}` |
+| Place a box | `{"place_box":{"step":"read","place":{"x":4,"y":-2}}}` |
+| Clear a box's place | `{"clear_place":{"step":"read"}}` |
+| Tidy: clear every place | `"tidy"` |
+| Set a step's label | `{"set_label":{"step":"read","label":"Read the post"}}` |
+| Clear a step's label | `{"clear_label":{"step":"read"}}` |
+| Set a step's note | `{"set_note":{"step":"read","note":"Ask Sam"}}` |
+| Clear a step's note | `{"clear_note":{"step":"read"}}` |
+| Set every place, label and note at once | `{"set_editor":{"editor":{"places":{"read":{"x":1,"y":2}},"labels":{"read":"Read"}}}}` |
+
+The step inside `add_step` and `replace_step`, the input inside `set_input`,
+and the `when` and `limits` are written exactly as they are in a stored
+workflow.
+
+What each edit does:
+
+- **Add.** Every name in the new step, and in the steps under it, must be new.
+- **Remove.** An **If** takes the steps under it with it. The places, labels
+  and notes of every step that goes are dropped too.
+- **Move.** The gap is named as the lists stand before the move, the way the
+  picture shows them while a box is dragged. An **If** moves with the steps
+  under it. A gap beside the step itself leaves it where it is. A step cannot
+  move into its own branch.
+- **Replace.** The new step must carry the same name. The step keeps its own
+  place, label and note; those of steps it used to hold are dropped.
+- **Rename.** A part that is left out stays as it is. To clear the
+  description, give `""`.
+- **The last eight** touch only `editor`, so they never change the hash.
+  `Edit::is_editor_only` says which they are. A place, label or note is pinned
+  only to a step that is there. `set_editor` is mostly written by Sovra itself,
+  as the way back from **Tidy** and from taking steps out.
+
+### What is refused, and what is only unfinished
+
+A change is made on a copy, the checker reads the result, and its findings
+are compared with the findings on the workflow as it was. A finding is matched
+by its kind and its step, never by its words, because adding a step changes the
+numbers of the ones after it. So a fault that was already there never blocks
+another edit, or the edit that mends it.
+
+**Refused**, whichever edit causes it:
+
+- A step or a gap that is not there; a step moved into its own branch; an
+  input set on a step that is not a **Do**; new contents under another name; a
+  name that is already used.
+- A change that brings in one of these checker findings, which the workflow
+  did not have before:
+
+  | `FindingKind` | Means |
+  | --- | --- |
+  | `StepName` | A step name Sovra cannot use |
+  | `TooManySteps` | More steps than Sovra allows |
+  | `TooDeep` | More **If** steps inside one another than Sovra allows |
+  | `NeedsAskFirst` | A step that cannot be undone has no yes-or-no question directly before it |
+  | `AfterFinal` | Something that can end the run comes after a step that cannot be undone |
+  | `UsesOwnApproval` | A step uses the answer to its own approval |
+  | `SecretLooking` | Text that looks like a password or a key |
+
+- A result that could not be saved and read back, such as one too large to
+  keep.
+- A change that could not be taken back exactly. This happens only in a
+  workflow from a file where two steps share a name.
+
+**Accepted as a draft.** Every other error only means the workflow is not
+finished: `Format`, `Names`, `Limits`, `StartTime`, `NoSteps`,
+`UnknownAction`, `Connection`, `Input`, `Blank`, `Reference`, `Comparison`,
+`Question` and `Waiting`. The edit is made and `Applied::report` carries
+them. Such a workflow is not ready, and `start` still refuses it.
+
+A `Refusal` has a kind, a reason, a fix where one is obvious, the steps it is
+about, and which edit of a batch could not be made. The reason is written for
+a person with no technical knowledge. A step that is in the workflow is named
+by the number the person sees now, because the workflow stays as it is. A
+step the change would have added is named as new:
+
+> The new step "send" cannot be undone once it is done, so it needs a
+> yes-or-no question directly before it, and one that stops the workflow when
+> nobody answers. This change would leave it without one. Put a yes-or-no
+> question directly before the new step "send".
+
+Three things to know:
+
+- **Only the result of a batch is judged.** A question and the step it covers
+  are added together with `apply_edits`, in either order, when the step could
+  not be added alone.
+- **Swapping one secret for another on the same step is not seen as new.** The
+  checker reports one finding for a step however many secrets it holds. The
+  workflow stays not ready either way.
+- **The earlier step in an `AfterFinal` refusal is read from the checker's
+  sentence.** A `Finding` carries only the later step. When the sentence does
+  not read as expected, the refusal says "a step that cannot be undone".
+
+### The way back
+
+`Applied::reverse` is a `Reverse`: the edits that undo the change, in order,
+and the hash of the workflow they are for. `apply_reverse` gives back a
+workflow equal to the one before in every part, `editor` included, and with
+the same hash.
+
+- **It is tried before an edit is accepted.** For an edit that adds, removes,
+  moves or replaces a step, the way back is run on a copy and compared.
+- **It is a type of its own** because `apply_reverse` does not compare
+  findings: going back to where a workflow was must always work, even to a
+  workflow that has a fault. Such a workflow is not ready. Edits written by a
+  person or a helper are a list of `Edit` and always go through `apply_edits`.
+- **It is refused for any other workflow.** The hash covers everything but
+  `editor`, so the picture may have been tidied in between.
+- **Saved form:** `{"applies_to":"<the hash as 64 hex digits>","edits":[…]}`.
+- Removing a step with a place, label or note gives a way back of two edits:
+  `add_step`, then `set_editor` with everything the editor kept.
+
+`EditHistory` keeps the order for **Undo** and **Redo** and makes no edits
+itself. `record(edits, reverse)` notes a change that was made and clears what
+could be redone. `undo()` hands back the `Reverse` to give `apply_reverse`.
+`redo()` hands back the edits to give `apply_edits` again. It keeps a bounded
+number of changes (100 unless told otherwise) and forgets the oldest first.
+
+### What a change widens
+
+`widenings` compares two workflows and returns a list of `Widening`: a kind,
+the steps it is about, and a sentence. `Applied::widens` holds the same list
+for every accepted change, so a screen can show it first and by itself.
+Tightening and neutral changes give nothing: other text, labels, layout, lower
+limits, an added question.
+
+| `WideningKind` | Reported when |
+| --- | --- |
+| `NewAction` | A step uses an action the workflow did not use |
+| `NewConnection` | A step works through a kind of connection the workflow did not use |
+| `LeavesThisComputer` | A step leaves this computer and none did before |
+| `SendsSomewhereNew` | A step that leaves this computer goes somewhere new, or is given something no step was given before |
+| `LooserClass` | A step can now do more: change where it only read, or do something that cannot be undone |
+| `UndoChanged` | A step's way back is gone or is another one |
+| `RunsInOtherCases` | A step that changes or sends something moved out of a branch it was in |
+| `QuestionRemoved` | A question is gone |
+| `QuestionMoved` | A yes-or-no question no longer stands directly before the step it covered |
+| `NotYesOrNo` | A yes-or-no question now asks for a choice or a form |
+| `MorePeopleMayAnswer` | Someone new may answer, a second round included |
+| `LongerToAnswer` | A question waits longer, a second round included |
+| `CarriesOnUnanswered` | A question now lets the run carry on when nobody answers |
+| `StopRemoved` | A **Stop** is gone |
+| `IfChanged` | What an **If** looks at, or what it compares that with, changed |
+| `LimitRaised` | Any limit or budget went up, or runs now queue where they were skipped |
+| `WhenChanged` | The **When** changed |
+
+- **An action does not say which input is where it sends to.** `ActionSpec`
+  has `sends_to`, a description of the place, and nothing on its inputs. So
+  every changed input of a step that leaves this computer counts as widening,
+  the text of a message as much as who it goes to.
+- **A step is judged as the checker judges it**: by the worst it could do as
+  it is written.
+- A step is numbered in the sentence as it is after the change. A step the
+  change took out is described without a number.
+
+### Speed
+
+An edit on a workflow of the largest size Sovra allows is made in well under
+a quarter of a second in a debug build. An accepted edit reads the workflow
+with the checker once. One that may be refused for a finding reads it twice.

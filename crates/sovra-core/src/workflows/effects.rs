@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::definition::{ConnectionKind, Input, Shape, Value, text_id};
+use super::definition::{ConnectionKind, Input, Shape, Value, text_id, unique_map};
 
 text_id!(
     /// The name of an action, such as `files.read`.
@@ -64,16 +64,37 @@ pub enum TextRule {
 
 impl TextRule {
     /// Why `text` is not acceptable, in words that finish "because …".
+    ///
+    /// A workflow made on one computer runs on another, so a file name is
+    /// judged by the rules of every operating system at once: what leaves its
+    /// folder on Windows is refused on a Mac too.
     pub fn check(self, text: &str) -> Result<(), &'static str> {
+        if text.chars().any(does_not_show) {
+            // What a person is shown in a question must be what the action is
+            // given, and these characters change one without changing the other.
+            return Err("it holds characters that do not show");
+        }
         let plain = !text.chars().any(char::is_control);
         match self {
             Self::FileName => {
-                let name_only = !text.contains(['/', '\\']) && text != "." && text != "..";
-                if plain && name_only && !text.trim().is_empty() {
-                    Ok(())
-                } else {
-                    Err("a file name may not be empty or name a folder")
+                // ":" names a drive or a hidden stream on Windows and was the
+                // folder separator on older Macs.
+                let separators = text.contains(['/', '\\', ':']);
+                // "." and ".." are folders, and so is any run of dots once
+                // Windows has dropped the dots and spaces a name ends with.
+                let only_dots = text
+                    .trim_end_matches(|letter: char| letter == '.' || letter.is_whitespace())
+                    .is_empty();
+                if !plain || separators || only_dots {
+                    return Err("a file name may not be empty or name a folder");
                 }
+                if text.ends_with('.') || text.ends_with(char::is_whitespace) {
+                    return Err("a file name may not end with a dot or a space");
+                }
+                if is_device_name(text) {
+                    return Err("that name is kept by the computer for itself");
+                }
+                Ok(())
             }
             Self::EmailAddress => {
                 let one_address = text.split_once('@').is_some_and(|(name, place)| {
@@ -83,7 +104,8 @@ impl TextRule {
                         && !place.starts_with('.')
                         && !place.ends_with('.')
                 });
-                let nothing_else = !text.contains([' ', ',', ';', '<', '>', '"']);
+                let nothing_else = !text.contains([',', ';', '<', '>', '"'])
+                    && !text.contains(char::is_whitespace);
                 if plain && one_address && nothing_else && text.len() <= 254 {
                     Ok(())
                 } else {
@@ -92,6 +114,56 @@ impl TextRule {
             }
         }
     }
+}
+
+/// Characters that take no room on screen or change the order the others are
+/// shown in: zero-width marks and joiners, direction overrides and isolates,
+/// soft hyphens, fillers, variation selectors, tags and the like.
+///
+/// Core carries no Unicode tables, so these are the ranges themselves. A
+/// character that is added to Unicode later is not here until it is added.
+fn does_not_show(letter: char) -> bool {
+    matches!(
+        u32::from(letter),
+        0x00AD
+            | 0x034F
+            | 0x061C
+            | 0x070F
+            | 0x115F..=0x1160
+            | 0x17B4..=0x17B5
+            | 0x180B..=0x180F
+            | 0x200B..=0x200F
+            | 0x2028..=0x202E
+            | 0x2060..=0x206F
+            | 0x3164
+            | 0xFE00..=0xFE0F
+            | 0xFEFF
+            | 0xFFA0
+            | 0xFFF0..=0xFFFB
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0000..=0xE0FFF
+    )
+}
+
+/// Whether Windows keeps `name` for a device: `CON`, `NUL`, `COM1` and the
+/// rest, in any mix of capitals and with or without an ending such as `.txt`.
+fn is_device_name(name: &str) -> bool {
+    const DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "conin$", "conout$"];
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let stem = stem.to_lowercase();
+    if DEVICES.contains(&stem.as_str()) {
+        return true;
+    }
+    // COM and LPT take one digit, and Windows counts ¹, ² and ³ as digits here.
+    ["com", "lpt"].iter().any(|port| {
+        stem.strip_prefix(port).is_some_and(|rest| {
+            let mut rest = rest.chars();
+            let digit = rest.next();
+            rest.next().is_none()
+                && digit.is_some_and(|digit| digit.is_ascii_digit() || "¹²³".contains(digit))
+        })
+    })
 }
 
 /// One input an action takes.
@@ -136,17 +208,18 @@ impl InputSpec {
                 value.shape().words()
             ));
         }
-        match (self.rule, value) {
-            (Some(rule), Value::Text(text)) => rule.check(text).err().map(str::to_owned),
-            (
-                Some(_) | None,
-                Value::Text(_)
-                | Value::Number(_)
-                | Value::YesNo(_)
-                | Value::List(_)
-                | Value::Record(_),
-            ) => None,
-        }
+        let rule = self.rule?;
+        rule_refuses(rule, value).map(str::to_owned)
+    }
+}
+
+/// Why `rule` refuses `value`. A rule on a list is a rule on every item of it,
+/// so one item cannot carry a second address past the check.
+fn rule_refuses(rule: TextRule, value: &Value) -> Option<&'static str> {
+    match value {
+        Value::Text(text) => rule.check(text).err(),
+        Value::List(items) => items.iter().find_map(|item| rule_refuses(rule, item)),
+        Value::Number(_) | Value::YesNo(_) | Value::Record(_) => None,
     }
 }
 
@@ -175,6 +248,7 @@ pub enum UndoSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UndoDeclaration {
     pub action: ActionName,
+    #[serde(deserialize_with = "unique_map")]
     pub inputs: BTreeMap<String, UndoSource>,
 }
 
@@ -203,7 +277,8 @@ impl CallTest {
         match self {
             Self::InputIs { input, value } => match inputs.get(input) {
                 Some(Input::Value(fixed)) => fixed == value,
-                Some(Input::From(_) | Input::Template(_)) => true,
+                // A blank is filled in later, with anything.
+                Some(Input::From(_) | Input::Template(_) | Input::Blank { .. }) => true,
                 None => false,
             },
             Self::InputGiven { input } => inputs.contains_key(input),
@@ -234,8 +309,10 @@ pub struct ActionSpec {
     pub sends_to: Option<String>,
     /// The kind of connection it works through.
     pub connection: Option<ConnectionKind>,
+    #[serde(deserialize_with = "unique_map")]
     pub inputs: BTreeMap<String, InputSpec>,
     /// The named values it gives back.
+    #[serde(deserialize_with = "unique_map")]
     pub output: BTreeMap<String, Shape>,
     /// What the action says its usual class is. `None` means nobody has said.
     pub declared_class: Option<EffectClass>,
@@ -290,7 +367,11 @@ pub struct ActionFacts {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stricter: Vec<StricterCall>,
     /// What each input must be, checked again when a step is about to run.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "unique_map"
+    )]
     pub inputs: BTreeMap<String, InputSpec>,
 }
 
@@ -307,21 +388,38 @@ impl ActionFacts {
     /// The class of one call with these inputs: the usual class, or a stricter
     /// one the action names for this case. Never milder than the usual class.
     pub fn class_of_call(&self, inputs: &BTreeMap<String, Value>) -> EffectClass {
-        self.stricter
+        let named = self
+            .stricter
             .iter()
             .filter(|case| case.when.holds(inputs))
             .map(|case| case.class)
-            .fold(self.class, EffectClass::max)
+            .fold(self.class, EffectClass::max);
+        self.with_no_undo_assumed(named)
     }
 
     /// The strictest class a step written with these inputs could have when it
     /// runs. The checker judges a step by this, before any value is known.
     pub fn strictest_class(&self, inputs: &BTreeMap<String, Input>) -> EffectClass {
-        self.stricter
+        let named = self
+            .stricter
             .iter()
             .filter(|case| case.when.may_hold(inputs))
             .map(|case| case.class)
-            .fold(self.class, EffectClass::max)
+            .fold(self.class, EffectClass::max);
+        self.with_no_undo_assumed(named)
+    }
+
+    /// "Can be undone" with no undo declared is Final, for a stricter case as
+    /// much as for the action's usual class: a missing undo is never assumed
+    /// away.
+    fn with_no_undo_assumed(&self, class: EffectClass) -> EffectClass {
+        match class {
+            EffectClass::CanBeUndone if self.undo.is_none() => EffectClass::Final,
+            EffectClass::Reads
+            | EffectClass::RepeatSafe
+            | EffectClass::CanBeUndone
+            | EffectClass::Final => class,
+        }
     }
 
     /// The way back for a call of `class`. A call that is Final has none,
@@ -535,5 +633,132 @@ mod tests {
             serde_json::to_string(&EffectClass::CanBeUndone).unwrap(),
             r#""can_be_undone""#
         );
+    }
+
+    #[test]
+    fn a_file_name_is_judged_by_every_computers_rules() {
+        let folder = "a file name may not be empty or name a folder";
+        let ending = "a file name may not end with a dot or a space";
+        let kept = "that name is kept by the computer for itself";
+        let hidden = "it holds characters that do not show";
+        let cases = [
+            ("C:evil.txt", folder),
+            ("notes.txt:hidden", folder),
+            ("a:b", folder),
+            (".. ", folder),
+            ("...", folder),
+            (". .", folder),
+            ("report.", ending),
+            ("report ", ending),
+            ("report.pdf ", ending),
+            ("report\u{00A0}", ending),
+            ("CON", kept),
+            ("nul", kept),
+            ("NUL.txt", kept),
+            ("Aux.tar.gz", kept),
+            ("com1", kept),
+            ("LPT9.doc", kept),
+            ("COM\u{00B9}", kept),
+            ("invoice\u{202E}fdp.exe", hidden),
+            ("in\u{200B}voice.pdf", hidden),
+            ("\u{FEFF}invoice.pdf", hidden),
+            ("invoice\u{00AD}.pdf", hidden),
+            ("invoice\u{2066}.pdf", hidden),
+            ("invoice\u{E0041}.pdf", hidden),
+        ];
+        for (name, why) in cases {
+            assert_eq!(TextRule::FileName.check(name), Err(why), "{name:?}");
+        }
+        for good in [
+            "console.txt",
+            "com10.txt",
+            "communication.doc",
+            "nullable.rs",
+            "r\u{00E9}sum\u{00E9}.pdf",
+            "\u{8ACB}\u{6C42}\u{66F8}.pdf",
+            "a b.txt",
+            ".hidden",
+        ] {
+            assert_eq!(TextRule::FileName.check(good), Ok(()), "{good:?}");
+        }
+        // An address holds no hidden characters and no spaces of any kind.
+        for bad in [
+            "sam@exa\u{200B}mple.com",
+            "sam@example.com\u{202E}",
+            "sam\u{00A0}@example.com",
+            "sam@example.com\u{3000}",
+            "sam\u{2060}@example.com",
+        ] {
+            assert!(TextRule::EmailAddress.check(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_rule_on_a_list_is_a_rule_on_every_item() {
+        let to = InputSpec::required(Shape::List(Box::new(Shape::Text)))
+            .with_rule(TextRule::EmailAddress);
+        let list =
+            |items: &[&str]| Value::List(items.iter().map(|item| Value::text(*item)).collect());
+        assert_eq!(
+            to.refuses(&list(&["sam@example.com", "kim@example.org"])),
+            None
+        );
+        assert_eq!(to.refuses(&list(&[])), None);
+        assert_eq!(
+            to.refuses(&list(&[
+                "sam@example.com",
+                "kim@example.org, eve@evil.example"
+            ]))
+            .as_deref(),
+            Some("it is not one email address")
+        );
+        // Lists inside lists are checked to the bottom.
+        let nested = InputSpec::required(Shape::List(Box::new(Shape::List(Box::new(Shape::Text)))))
+            .with_rule(TextRule::FileName);
+        let inner = Value::List(vec![list(&["a.pdf"]), list(&["b.pdf", "../c.pdf"])]);
+        assert_eq!(
+            nested.refuses(&inner).as_deref(),
+            Some("a file name may not be empty or name a folder")
+        );
+    }
+
+    #[test]
+    fn a_stricter_case_with_no_undo_is_final_before_and_after_the_values_are_known() {
+        let facts = ActionFacts {
+            class: EffectClass::RepeatSafe,
+            leaves_computer: false,
+            undo: None,
+            stricter: vec![StricterCall {
+                when: CallTest::InputGiven {
+                    input: "copy".to_owned(),
+                },
+                class: EffectClass::CanBeUndone,
+            }],
+            inputs: BTreeMap::new(),
+        };
+        let given = BTreeMap::from([("copy".to_owned(), Value::YesNo(true))]);
+        assert_eq!(facts.class_of_call(&given), EffectClass::Final);
+        assert_eq!(
+            facts.class_of_call(&BTreeMap::new()),
+            EffectClass::RepeatSafe
+        );
+        let written = BTreeMap::from([("copy".to_owned(), Input::Value(Value::YesNo(true)))]);
+        assert_eq!(facts.strictest_class(&written), EffectClass::Final);
+        // A blank could be filled in with anything, so it is judged at its worst.
+        let catalogue = catalogue();
+        let moving = catalogue.facts(&ActionName::from("files.move"));
+        let blank = BTreeMap::from([(
+            "replace".to_owned(),
+            Input::Blank {
+                ask: "Replace a file that is there?".to_owned(),
+            },
+        )]);
+        assert_eq!(moving.strictest_class(&blank), EffectClass::Final);
+        // With an undo declared, the stricter case is what it says it is.
+        let with_undo = ActionFacts {
+            undo: moving.undo,
+            ..facts
+        };
+        assert_eq!(with_undo.class_of_call(&given), EffectClass::CanBeUndone);
     }
 }

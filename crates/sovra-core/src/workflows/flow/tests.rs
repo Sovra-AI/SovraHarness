@@ -6,6 +6,7 @@ use super::*;
 use crate::workflows::definition::{
     Comparison, Limits, MAX_DEPTH, MAX_STEPS, Place, Value, WaitFor, WaitStep,
 };
+use crate::workflows::summary::sentences;
 use crate::workflows::testing::{self, catalogue, invoices, morning, one_step};
 use crate::workflows::{FindingKind, check};
 
@@ -602,6 +603,14 @@ fn described(scene: &FlowScene) -> String {
             .filter_map(|(way, to)| to.map(|to| format!("{way} {to}")))
             .collect();
         let _ = write!(text, "\n    keys: {}", ways.join(", "));
+        if let Some(slot) = &one.slot {
+            let _ = write!(
+                text,
+                "\n    in: {} {}",
+                sequence_words(&slot.sequence),
+                slot.index
+            );
+        }
     }
     for column in &scene.columns {
         let _ = write!(
@@ -645,9 +654,10 @@ fn described(scene: &FlowScene) -> String {
     for target in &scene.drop_targets {
         let _ = write!(
             text,
-            "\ndrop {} {} at {}{}",
+            "\ndrop {} {} \"{}\" at {}{}",
             sequence_words(&target.slot.sequence),
             target.slot.index,
+            target.name,
             rect_words(target.rect),
             if target.empty_list {
                 " (empty list)"
@@ -687,6 +697,7 @@ fn the_invoice_workflow_as_a_picture() {
         +-----------+
       +-------+-------+
     Then         Otherwise
+      |               |
       *               *
 +-----------+   +-----------+
 |2.1 Ask me |   |2.2 Do     |
@@ -703,47 +714,52 @@ fn the_invoice_workflow_as_a_picture() {
         +-----------+
               *
 
-bounds (0,0) 88x68
+bounds (0,0) 88x70
 box 0: When at (16,0) 24x8
-    When: weekdays at 9:00.
+    weekdays at 9:00.
     keys: next 1
 box 1: Do 1 read at (16,12) 24x8
-    Do: read the newest email labelled "Invoices".
+    read the newest email labelled "Invoices".
     marks: Leaves this computer
     keys: previous 0, next 2
+    in: top 0
 box 2: If 2 large at (16,24) 24x8
-    If [the total from step 1] is more than 500:
+    [the total from step 1] is more than 500:
     keys: previous 1, next 3
-box 3: Ask me first 2.1 approve at (0,40) 24x8
-    Ask me first: "Pay [the sender from step 1] [the total from step 1]?" The answer is yes or no. If nobody answers within 1 day, the workflow stops.
+    in: top 1
+box 3: Ask me first 2.1 approve at (0,42) 24x8
+    "Pay [the sender from step 1] [the total from step 1]?" The answer is yes or no. If nobody answers within 1 day, the workflow stops.
     keys: previous 2, next 4, right 4
-box 4: Do 2.2 tell at (32,40) 24x8
-    Do: show a notification saying "Small invoice from [the sender from step 1]: [the total from step 1]".
+    in: then of large 0
+box 4: Do 2.2 tell at (32,42) 24x8
+    show a notification saying "Small invoice from [the sender from step 1]: [the total from step 1]".
     keys: previous 3, next 5, left 3
-box 5: Do 3 file at (16,56) 24x8
-    Do: move the email called [the subject from step 1] to the label "Paid".
+    in: otherwise of large 0
+box 5: Do 3 file at (16,58) 24x8
+    move the email called [the subject from step 1] to the label "Paid".
     marks: Leaves this computer
     keys: previous 4
-column then of large: "Then" at (0,36) 24x16, heading at (2,36) 20x2
-column otherwise of large: "Otherwise" at (32,36) 24x16, heading at (34,36) 20x2
-join 0: of large at (28,52)
+    in: top 2
+column then of large: "Then" at (0,36) 24x18, heading at (2,36) 20x2
+column otherwise of large: "Otherwise" at (32,36) 24x18, heading at (34,36) 20x2
+join 0: of large at (28,54)
 line box 0 to box 1: (28,8) (28,12)
 line box 1 to box 2: (28,20) (28,24)
-line join 0 to box 5: (28,52) (28,56)
-line box 2 to box 3 into then of large: (28,32) (28,34) (12,34) (12,40)
-line box 3 to join 0: (12,48) (12,52) (28,52)
-line box 2 to box 4 into otherwise of large: (28,32) (28,34) (44,34) (44,40)
-line box 4 to join 0: (44,48) (44,52) (28,52)
-undo beside box 5 at (64,58) 24x4: Put it back: move the email called [the subject from step 1] back out of the label "Paid".
-    line: (40,60) (64,60)
-drop top 0 at (16,8) 24x4
-drop top 1 at (16,20) 24x4
-drop top 2 at (16,52) 24x4
-drop top 3 at (16,64) 24x4
-drop then of large 0 at (0,36) 24x4
-drop then of large 1 at (0,48) 24x4
-drop otherwise of large 0 at (32,36) 24x4
-drop otherwise of large 1 at (32,48) 24x4
+line join 0 to box 5: (28,54) (28,58)
+line box 2 to box 3 into then of large: (28,32) (28,34) (12,34) (12,42)
+line box 3 to join 0: (12,50) (12,54) (28,54)
+line box 2 to box 4 into otherwise of large: (28,32) (28,34) (44,34) (44,42)
+line box 4 to join 0: (44,50) (44,54) (28,54)
+undo beside box 5 at (64,60) 24x4: Put it back: move the email called [the subject from step 1] back out of the label "Paid".
+    line: (40,62) (64,62)
+drop top 0 "Before step 1" at (16,8) 24x4
+drop top 1 "Before step 2" at (16,20) 24x4
+drop top 2 "Before step 3" at (16,54) 24x4
+drop top 3 "After step 3" at (16,66) 24x4
+drop then of large 0 "Before step 2.1" at (0,38) 24x4
+drop then of large 1 "After step 2.1" at (0,50) 24x4
+drop otherwise of large 0 "Before step 2.2" at (32,38) 24x4
+drop otherwise of large 1 "After step 2.2" at (32,50) 24x4
 "#
     );
 }
@@ -772,6 +788,7 @@ fn the_morning_workflow_as_a_picture() {
         +-----------+
       +-------+-------+
     Then         Otherwise
+      |               |
       *               |
 +-----------+   .............
 |2.1 Ask me |   :drop here  :
@@ -800,50 +817,56 @@ fn the_morning_workflow_as_a_picture() {
         +-----------+
               *
 
-bounds (0,0) 56x92
+bounds (0,0) 56x94
 box 0: When at (16,0) 24x8
-    When: I press Run.
+    I press Run.
     keys: next 1
 box 1: Do 1 weather at (16,12) 24x8
-    Do: look up today's weather in "Dubai".
+    look up today's weather in "Dubai".
     marks: Leaves this computer
     keys: previous 0, next 2
+    in: top 0
 box 2: If 2 wet at (16,24) 24x8
-    If [the rain from step 1] is yes:
+    [the rain from step 1] is yes:
     keys: previous 1, next 3
-box 3: Ask me first 2.1 plan at (0,40) 24x8
-    Ask me first: "It will rain. What should the family do?" The answer is one of: "Take an umbrella" or "Stay in". It can be answered by me or Sam. If nobody answers within 2 hours, it asks Sam and waits 1 hour more. If there is still no answer, the workflow stops.
+    in: top 1
+box 3: Ask me first 2.1 plan at (0,42) 24x8
+    "It will rain. What should the family do?" The answer is one of: "Take an umbrella" or "Stay in". It can be answered by me or Sam. If nobody answers within 2 hours, it asks Sam and waits 1 hour more. If there is still no answer, the workflow stops.
     keys: previous 2, next 4
-box 4: Do 2.2 send at (0,52) 24x8
-    Do: send [the choice from step 2.1] to "Family".
-    marks: Cannot be undone, Leaves this computer, Asks you first
+    in: then of wet 0
+box 4: Do 2.2 send at (0,54) 24x8
+    send [the choice from step 2.1] to "Family".
+    marks: Cannot be undone, Leaves this computer
     keys: previous 3, next 5
-box 5: Wait 3 pause at (16,68) 24x8
-    Wait 10 minutes.
+    in: then of wet 1
+box 5: Wait 3 pause at (16,70) 24x8
+    10 minutes.
     keys: previous 4, next 6
-box 6: Stop 4 done at (16,80) 24x8
-    Stop and say: "Morning summary finished: [the summary from step 1]".
+    in: top 2
+box 6: Stop 4 done at (16,82) 24x8
+    say: "Morning summary finished: [the summary from step 1]".
     keys: previous 5
-column then of wet: "Then" at (0,36) 24x28, heading at (2,36) 20x2
-column otherwise of wet: "Otherwise" at (32,36) 24x28, heading at (34,36) 20x2
-join 0: of wet at (28,64)
+    in: top 3
+column then of wet: "Then" at (0,36) 24x30, heading at (2,36) 20x2
+column otherwise of wet: "Otherwise" at (32,36) 24x30, heading at (34,36) 20x2
+join 0: of wet at (28,66)
 line box 0 to box 1: (28,8) (28,12)
 line box 1 to box 2: (28,20) (28,24)
-line join 0 to box 5: (28,64) (28,68)
-line box 5 to box 6: (28,76) (28,80)
-line box 2 to box 3 into then of wet: (28,32) (28,34) (12,34) (12,40)
-line box 3 to box 4: (12,48) (12,52)
-line box 4 to join 0: (12,60) (12,64) (28,64)
-line box 2 to join 0 into otherwise of wet: (28,32) (28,34) (44,34) (44,64) (28,64)
-drop top 0 at (16,8) 24x4
-drop top 1 at (16,20) 24x4
-drop top 2 at (16,64) 24x4
-drop top 3 at (16,76) 24x4
-drop top 4 at (16,88) 24x4
-drop then of wet 0 at (0,36) 24x4
-drop then of wet 1 at (0,48) 24x4
-drop then of wet 2 at (0,60) 24x4
-drop otherwise of wet 0 at (32,40) 24x8 (empty list)
+line join 0 to box 5: (28,66) (28,70)
+line box 5 to box 6: (28,78) (28,82)
+line box 2 to box 3 into then of wet: (28,32) (28,34) (12,34) (12,42)
+line box 3 to box 4: (12,50) (12,54)
+line box 4 to join 0: (12,62) (12,66) (28,66)
+line box 2 to join 0 into otherwise of wet: (28,32) (28,34) (44,34) (44,66) (28,66)
+drop top 0 "Before step 1" at (16,8) 24x4
+drop top 1 "Before step 2" at (16,20) 24x4
+drop top 2 "Before step 3" at (16,66) 24x4
+drop top 3 "Before step 4" at (16,78) 24x4
+drop top 4 "After step 4" at (16,90) 24x4
+drop then of wet 0 "Before step 2.1" at (0,38) 24x4
+drop then of wet 1 "Before step 2.2" at (0,50) 24x4
+drop then of wet 2 "After step 2.2" at (0,62) 24x4
+drop otherwise of wet 0 "In Otherwise of step 2" at (32,42) 24x8 (empty list)
 "#
     );
 }
@@ -869,6 +892,7 @@ fn an_undo_line_goes_round_a_box_and_straight_past_an_empty_column() {
                         +-----------+
                       +-------+-----------------------+
                     Then                         Otherwise
+                      |                               |
                       *                               |
                 +-----------+                   .............
                 |1.1 Do     |                   :drop here  :   +-----------+
@@ -883,6 +907,7 @@ fn an_undo_line_goes_round_a_box_and_straight_past_an_empty_column() {
                 +-----------+                         |
               +-------+---------------+               |
             Then                 Otherwise            |
+              |                       |               |
               *                       *               |
         +-----------+           +-----------+         |
         |1.2.1 If   |           |1.2.3 Do   |         |
@@ -891,6 +916,7 @@ fn an_undo_line_goes_round_a_box_and_straight_past_an_empty_column() {
         +-----------+           +-----------+         |
       +-------+-------+               *               |
     Then         Otherwise            |               |
+      |               |               |               |
       *               |               |               |
 +-----------+   .............         |               |
 |1.2.1.1 Do |   :drop here  :         |               |         +-----------+
@@ -923,6 +949,7 @@ fn an_undo_line_goes_round_a_box_and_straight_past_an_empty_column() {
                         +-----------+
               +---------------+-------+
             Then                 Otherwise
+              |                       |
               |                       *
         .............           +-----------+
         :drop here  :           |2.1 If     |
@@ -931,6 +958,7 @@ fn an_undo_line_goes_round_a_box_and_straight_past_an_empty_column() {
         .............           +-----------+
               |               +-------+-------+
               |             Then         Otherwise
+              |               |               |
               |               *               *
               |         +-----------+   +-----------+
               |         |2.1.1 Do   |   |2.1.2 Do   |           +-----------+
@@ -961,6 +989,7 @@ fn an_undo_line_goes_round_a_box_and_straight_past_an_empty_column() {
                         +-----------+
                       +-------+-------+
                     Then         Otherwise
+                      |               |
                       |               |
                 .............   .............
                 :drop here  :   :drop here  :
@@ -995,7 +1024,8 @@ fn a_workflow_with_only_a_when_is_one_box_and_one_place_to_drop() {
       "step": null,
       "kind": "when",
       "number": null,
-      "sentence": "When: I press Run.",
+      "slot": null,
+      "sentence": "I press Run.",
       "marks": [],
       "rect": {
         "x": 0,
@@ -1025,6 +1055,7 @@ fn a_workflow_with_only_a_when_is_one_box_and_one_place_to_drop() {
         "sequence": "top",
         "index": 0
       },
+      "name": "The first step",
       "rect": {
         "x": 0,
         "y": 12,
@@ -1048,10 +1079,11 @@ fn every_part_of_a_scene_is_saved_under_a_plain_name() {
             "step": "file",
             "kind": "do",
             "number": "3",
-            "sentence": "Do: move the email called [the subject from step 1] to the label \"Paid\".",
+            "slot": {"sequence": "top", "index": 2},
+            "sentence": "move the email called [the subject from step 1] to the label \"Paid\".",
             "marks": ["leaves_this_computer"],
-            "rect": {"x": 16, "y": 56, "width": 24, "height": 8},
-            "tidy": {"x": 16, "y": 56},
+            "rect": {"x": 16, "y": 58, "width": 24, "height": 8},
+            "tidy": {"x": 16, "y": 58},
             "neighbours": {"previous": 4, "next": null, "left": null, "right": null},
         })
     );
@@ -1061,12 +1093,12 @@ fn every_part_of_a_scene_is_saved_under_a_plain_name() {
             "sequence": {"otherwise": {"of": "large"}},
             "label": "Otherwise",
             "heading": {"x": 34, "y": 36, "width": 20, "height": 2},
-            "rect": {"x": 32, "y": 36, "width": 24, "height": 16},
+            "rect": {"x": 32, "y": 36, "width": 24, "height": 18},
         })
     );
     assert_eq!(
         saved["joins"][0],
-        serde_json::json!({"of": "large", "at": {"x": 28, "y": 52}})
+        serde_json::json!({"of": "large", "at": {"x": 28, "y": 54}})
     );
     assert_eq!(
         saved["lines"][4],
@@ -1074,7 +1106,7 @@ fn every_part_of_a_scene_is_saved_under_a_plain_name() {
             "from": {"box": 3},
             "to": {"join": 0},
             "enters": null,
-            "points": [{"x": 12, "y": 48}, {"x": 12, "y": 52}, {"x": 28, "y": 52}],
+            "points": [{"x": 12, "y": 50}, {"x": 12, "y": 54}, {"x": 28, "y": 54}],
         })
     );
     assert_eq!(
@@ -1084,13 +1116,13 @@ fn every_part_of_a_scene_is_saved_under_a_plain_name() {
     assert_eq!(
         saved["undo_lane"],
         serde_json::json!({
-            "rect": {"x": 64, "y": 0, "width": 24, "height": 68},
+            "rect": {"x": 64, "y": 0, "width": 24, "height": 70},
             "items": [{
                 "step": "file",
                 "beside": 5,
                 "text": "Put it back: move the email called [the subject from step 1] back out of the label \"Paid\".",
-                "rect": {"x": 64, "y": 58, "width": 24, "height": 4},
-                "line": [{"x": 40, "y": 60}, {"x": 64, "y": 60}],
+                "rect": {"x": 64, "y": 60, "width": 24, "height": 4},
+                "line": [{"x": 40, "y": 62}, {"x": 64, "y": 62}],
             }],
         })
     );
@@ -1098,7 +1130,8 @@ fn every_part_of_a_scene_is_saved_under_a_plain_name() {
         saved["drop_targets"][4],
         serde_json::json!({
             "slot": {"sequence": {"then": {"of": "large"}}, "index": 0},
-            "rect": {"x": 0, "y": 36, "width": 24, "height": 4},
+            "name": "Before step 2.1",
+            "rect": {"x": 0, "y": 38, "width": 24, "height": 4},
             "empty_list": false,
         })
     );
@@ -1194,16 +1227,38 @@ fn every_step_has_exactly_one_box_with_the_words_of_the_step_list() {
         );
         let numbers = definition.numbers();
         let lines = sentences(&definition, &catalogue, &zone);
-        assert_eq!(scene.boxes[0].sentence, lines[0].text);
-        let lines: BTreeMap<&StepId, &str> = lines
+        // A box holds the step list's own line, less the kind word the box
+        // shows as its heading and the few letters that join it on.
+        let kind_then_words = |one: &FlowBox, line: &str| {
+            let lead = line
+                .strip_suffix(one.sentence.as_str())
+                .unwrap_or_else(|| panic!("{:?} is not the end of {line:?}", one.sentence));
+            assert!(
+                lead.starts_with(one.kind.words()) && lead.len() <= one.kind.words().len() + 5,
+                "{lead:?} is more than the kind word of {:?}",
+                one.kind
+            );
+            assert_ne!(one.sentence, "");
+        };
+        kind_then_words(&scene.boxes[0], &lines[0].text);
+        assert_eq!(scene.boxes[0].slot, None);
+        let lines: Vec<&str> = lines
             .iter()
-            .filter_map(|line| Some((line.step.as_ref()?, line.text.as_str())))
+            .filter(|line| line.step.is_some())
+            .map(|line| line.text.as_str())
             .collect();
-        for (one, row) in scene.boxes[1..].iter().zip(&rows) {
+        assert_eq!(lines.len(), rows.len());
+        for ((one, row), line) in scene.boxes[1..].iter().zip(&rows).zip(lines) {
             let id = row.step.id();
             assert_eq!(one.step.as_ref(), Some(id));
             assert_eq!(one.number.as_ref(), numbers.get(id));
-            assert_eq!(one.sentence, lines[id]);
+            kind_then_words(one, line);
+            // The box says where its step is, and that is where it is.
+            let slot = one.slot.as_ref().expect("a step is in a list");
+            let list = definition
+                .sequence(&slot.sequence)
+                .expect("the list exists");
+            assert!(std::ptr::eq(&raw const list[slot.index], row.step));
             assert_eq!(
                 one.kind,
                 match row.step {
@@ -1280,6 +1335,92 @@ fn there_is_a_drop_target_for_every_gap_and_no_other() {
             let (x, y) = middle(target.rect);
             assert!(target.rect.contains(x, y));
             assert_eq!(slot_at(&scene, x, y).as_ref(), Some(&target.slot));
+        }
+    }
+}
+
+#[test]
+fn every_gap_is_named_in_plain_words_by_the_steps_beside_it() {
+    for definition in many() {
+        let scene = scene(&definition);
+        let numbers = definition.numbers();
+        let number = |step: &Step| numbers[step.id()].as_str();
+        let mut names = Vec::new();
+        for target in &scene.drop_targets {
+            let list = definition.sequence(&target.slot.sequence).unwrap();
+            let expected = match (list.get(target.slot.index), list.last()) {
+                (Some(next), _) => format!("Before step {}", number(next)),
+                (None, Some(last)) => format!("After step {}", number(last)),
+                (None, None) => match &target.slot.sequence {
+                    SequenceRef::Top => "The first step".to_owned(),
+                    SequenceRef::Then { of } => format!("In Then of step {}", numbers[of]),
+                    SequenceRef::Otherwise { of } => {
+                        format!("In Otherwise of step {}", numbers[of])
+                    }
+                },
+            };
+            assert_eq!(target.name, expected);
+            names.push(target.name.as_str());
+        }
+        // No two gaps of one picture share a name.
+        let count = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), count);
+    }
+    let names: Vec<String> = scene(&morning())
+        .drop_targets
+        .into_iter()
+        .map(|target| target.name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Before step 1",
+            "Before step 2",
+            "Before step 3",
+            "Before step 4",
+            "After step 4",
+            "Before step 2.1",
+            "Before step 2.2",
+            "After step 2.2",
+            "In Otherwise of step 2",
+        ]
+    );
+}
+
+#[test]
+fn a_column_heading_has_room_of_its_own() {
+    for definition in many() {
+        let scene = scene(&definition);
+        for column in &scene.columns {
+            assert!(inside(column.heading, column.rect));
+            assert_eq!(column.heading.y, column.rect.y, "at the top of its column");
+            assert!(
+                scene
+                    .boxes
+                    .iter()
+                    .all(|one| !overlap(one.rect, column.heading)),
+                "a box is in the room of a heading"
+            );
+            assert!(
+                scene
+                    .drop_targets
+                    .iter()
+                    .all(|target| !overlap(target.rect, column.heading)),
+                "a drop target shares the room of a heading"
+            );
+            // The line into the column runs through the middle of the heading.
+            let (x, _) = middle(column.heading);
+            assert_eq!(x, column.rect.x + column.rect.width / 2);
+        }
+        // So the first gap of a column is as tall as every other gap.
+        for target in scene
+            .drop_targets
+            .iter()
+            .filter(|target| !target.empty_list)
+        {
+            assert_eq!(target.rect.height, ROW_GAP);
         }
     }
 }
@@ -1713,7 +1854,10 @@ fn left_and_right_go_to_the_nearest_box_in_the_other_column() {
     // nearer, and the box level with this one there.
     assert_eq!(sideways("y2"), (Some("b"), None));
     assert_eq!(sideways("y3"), (Some("b2"), None));
-    assert_eq!(sideways("y4"), (Some("b3"), None));
+    // The heading of the inner column puts its boxes half a row out of step
+    // with the outer one, so y4 sits exactly between b2 and b3. The upper one
+    // wins a tie; b3 is still one Down away.
+    assert_eq!(sideways("y4"), (Some("b2"), None));
 
     // An empty column has nothing to go to.
     let morning = self::scene(&morning());
@@ -1730,8 +1874,14 @@ fn marks_say_what_a_person_should_know_before_a_step_runs() {
     use Mark::{AsksYouFirst, CannotBeUndone, LeavesThisComputer};
     let morning = morning();
     assert_eq!(marks_of(&morning, "weather"), [LeavesThisComputer]);
+    // The morning workflow asks with a choice, and only a yes covers a step
+    // that cannot be undone, so its send does not earn the mark.
     assert_eq!(
         marks_of(&morning, "send"),
+        [CannotBeUndone, LeavesThisComputer]
+    );
+    assert_eq!(
+        marks_of(&testing::morning_with_a_yes(), "send"),
         [CannotBeUndone, LeavesThisComputer, AsksYouFirst]
     );
     for plain in ["wet", "plan", "pause", "done"] {
@@ -1756,8 +1906,8 @@ fn marks_say_what_a_person_should_know_before_a_step_runs() {
         .insert("replace".to_owned(), Input::Value(Value::YesNo(true)));
     assert_eq!(marks_of(&moving, "only"), [CannotBeUndone]);
 
-    // "Asks you first" is the checker's rule: a question directly before,
-    // and not one that carries on when nobody answers.
+    // "Asks you first" is the checker's rule: a yes-or-no question directly
+    // before, and not one that carries on when nobody answers.
     let mut asked = testing::asked_first("message.send");
     assert!(marks_of(&asked, "only").contains(&AsksYouFirst));
     let Step::AskMeFirst(question) = &mut asked.steps[0] else {

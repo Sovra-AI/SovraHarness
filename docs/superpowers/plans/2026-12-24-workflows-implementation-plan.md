@@ -3,9 +3,11 @@
 > **Status.** The [earlier plan](2026-12-23-agentic-workflows-plan.md), its
 > [research](2026-12-23-agentic-workflows-research.md) and the
 > [attack review](2026-12-24-workflow-attack-review.md) are on the branch
-> `feat/workflows`, and so is the crash test of the journal; two pieces are
-> in progress on the branches `feat/chat-ai-in-models` and
-> `feat/workflows-core`; nothing is on `main`.
+> `feat/workflows`, with the crash test of the journal, the pure workflow core
+> and the flow layout. The move of My AIs into Models is on `main` as source
+> version 0.65.0. No workflow code is on `main`, and you cannot create or run
+> a workflow in Sovra yet. [State of work today](#13-state-of-work-today)
+> lists each piece.
 
 Date: 2026-12-24. Written against Sovra source version 0.62.0. Nothing
 described here is built yet except where "exists today" or "in progress" says
@@ -1009,14 +1011,18 @@ version.
 | Piece | Branch | State |
 | --- | --- | --- |
 | Plan, research, attack review | `feat/workflows` | Pushed |
-| My AIs into Models | `feat/chat-ai-in-models` | 22 files changed, **uncommitted**. Compiles; no interface test has run. Phone fixtures need regenerating |
-| Workflow core | `feat/workflows-core` | 5 of 8 files written (about 5,700 lines), **uncommitted, never compiled** |
-| Crash test | `test/journal-crash-durability` | Committed and merged into `feat/workflows` |
+| My AIs into Models | `main` | On `main` as source version 0.65.0. The full local gate passed on the version tree and the page was checked in a running build |
+| The same move on the phones | `chore/chat-ai-in-models` in each phone repository | Tests, fixtures and comments updated; draft pull requests open. Android: unit tests pass, no emulator run. iPhone: protocol tests pass in a Linux container; **not built in Xcode, not run on a simulator or device** |
+| Crash test | `feat/workflows` | Merged |
+| Workflow core | `feat/workflows` | Merged: definitions, checker, journal, the function that says what to do next, the store port, the sentences and the card. Library code, wired to nothing |
+| Review of the core | `review/workflows-core-findings` | An independent review found 14 defects and proved each with a failing test (25 tests). The fixes are in progress on `fix/workflows-core-review` and are **not merged** |
+| Flow layout | `feat/workflows` | Merged: turns a workflow into boxes, lines, an undo lane and drop targets. Library code |
+| The Workflows place, and the flow canvas | `feat/workflows-place`, `feat/workflows-canvas` | In progress |
 
-The table records each piece as it stands. The crash test is merged; the
-other two pieces of code are in progress and had no commit on their branches
-when this file was added to the repository. Nothing is on main, and you
-cannot create or run a workflow in Sovra yet.
+The table records each piece as it stands. Until the review fixes are merged
+the core has known defects: none of it is reachable from the app. Nothing of
+the engine is on `main`, and you cannot create or run a workflow in Sovra
+yet.
 
 ## 14. What cannot be proven on this computer
 

@@ -18,22 +18,31 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::marker::PhantomData;
 
 use rust_decimal::Decimal;
-use serde::de::Error as _;
+use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::WorkflowError;
 use super::effects::ActionName;
+use super::start_time::StartTime;
+use crate::Timestamp;
 use crate::connection_catalogue::CatalogueKind;
 use crate::group::ContentHash;
-use crate::{ScheduleCadence, Timestamp};
 
 /// The stored format this Sovra reads and writes.
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The largest workflow file Sovra reads.
 pub const MAX_DEFINITION_BYTES: usize = 256 * 1024;
+/// The most one step's result may hold, counted as the letters in it plus a
+/// little for every value. A driver checks a result with
+/// [`Value::check_size`] before it writes it, and the journal refuses a
+/// larger one.
+pub const MAX_RESULT_BYTES: usize = 256 * 1024;
+/// How many lists and groups may sit inside one another in a step's result.
+pub const MAX_RESULT_DEPTH: usize = 16;
 /// The most steps a workflow may hold, and the highest its own limit may be set.
 pub const MAX_STEPS: u32 = 200;
 /// How many **If** steps may sit inside one another.
@@ -48,7 +57,7 @@ pub const MAX_WAIT_MS: u64 = 30 * 86_400_000;
 pub const MAX_TRIES: u32 = 5;
 /// The most times one action may be used in a run.
 pub const MAX_ACTION_CALLS: u32 = 100;
-/// The most times a run may send something out.
+/// The most times a run may make a call that leaves this computer.
 pub const MAX_SENDS: u32 = 100;
 /// The most runs one workflow may start in a day.
 pub const MAX_RUNS_PER_DAY: u32 = 1_000;
@@ -91,6 +100,53 @@ macro_rules! text_id {
     };
 }
 pub(super) use text_id;
+
+/// Reads a group of named things and refuses a name that is written twice.
+///
+/// A plain map keeps the last one and says nothing. Another reader of the same
+/// file (a phone, a person, a tool that checks what was approved) may keep the
+/// first, and the two would then disagree about what the workflow does. Every
+/// map this module reads goes through here.
+pub(super) fn unique_map<'de, D, K, V>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+where
+    D: Deserializer<'de>,
+    K: Deserialize<'de> + Ord + fmt::Display,
+    V: Deserialize<'de>,
+{
+    struct Unique<K, V>(PhantomData<(K, V)>);
+
+    impl<'de, K, V> Visitor<'de> for Unique<K, V>
+    where
+        K: Deserialize<'de> + Ord + fmt::Display,
+        V: Deserialize<'de>,
+    {
+        type Value = BTreeMap<K, V>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a group of named things")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
+            let mut found = BTreeMap::new();
+            while let Some(name) = access.next_key::<K>()? {
+                if found.contains_key(&name) {
+                    // Worded like serde's own refusal of a repeated field, so
+                    // `plain_reason` reads both the same way.
+                    return Err(A::Error::custom(format!("duplicate field `{name}`")));
+                }
+                let value = access.next_value()?;
+                found.insert(name, value);
+            }
+            Ok(found)
+        }
+    }
+
+    deserializer.deserialize_map(Unique(PhantomData))
+}
+
+/// Starts a refusal that is already written for a person. `plain_reason`
+/// shows what follows it as it is.
+pub(super) const PLAIN: &str = "plain words: ";
 
 text_id!(
     /// The name a workflow is kept under.
@@ -225,10 +281,53 @@ pub enum Value {
     Number(Number),
     YesNo(bool),
     List(Vec<Self>),
-    Record(BTreeMap<String, Self>),
+    Record(#[serde(deserialize_with = "unique_map")] BTreeMap<String, Self>),
 }
 
 impl Value {
+    /// Whether this value is small and shallow enough to be kept as a step's
+    /// result: no more than [`MAX_RESULT_BYTES`] in all and no more than
+    /// [`MAX_RESULT_DEPTH`] lists or groups inside one another.
+    ///
+    /// What an action gives back comes from outside. A driver calls this
+    /// before it writes a result, and the journal refuses one that fails it.
+    pub fn check_size(&self) -> Result<(), WorkflowError> {
+        let mut left = MAX_RESULT_BYTES;
+        if self.spend(&mut left, 1) {
+            Ok(())
+        } else {
+            Err(WorkflowError::ResultTooLarge)
+        }
+    }
+
+    /// Takes this value's size out of `left`. False as soon as there is not
+    /// enough left or the value sits too deep, so a huge value is never
+    /// walked to its end.
+    fn spend(&self, left: &mut usize, depth: usize) -> bool {
+        // Every value costs a little, so a long list of empty lists is not free.
+        const EACH: usize = 8;
+        if depth > MAX_RESULT_DEPTH {
+            return false;
+        }
+        let own = match self {
+            Self::Text(text) => text.len(),
+            Self::Number(_) | Self::YesNo(_) | Self::List(_) => 0,
+            Self::Record(fields) => fields.keys().map(String::len).sum(),
+        };
+        let Some(rest) = own
+            .checked_add(EACH)
+            .and_then(|cost| left.checked_sub(cost))
+        else {
+            return false;
+        };
+        *left = rest;
+        match self {
+            Self::Text(_) | Self::Number(_) | Self::YesNo(_) => true,
+            Self::List(items) => items.iter().all(|item| item.spend(left, depth + 1)),
+            Self::Record(fields) => fields.values().all(|field| field.spend(left, depth + 1)),
+        }
+    }
+
     pub fn text(text: impl Into<String>) -> Self {
         Self::Text(text.into())
     }
@@ -306,7 +405,7 @@ pub enum Shape {
     Number,
     YesNo,
     List(Box<Self>),
-    Record(BTreeMap<String, Self>),
+    Record(#[serde(deserialize_with = "unique_map")] BTreeMap<String, Self>),
 }
 
 impl Shape {
@@ -402,6 +501,15 @@ pub enum Input {
     From(Reference),
     /// Text with earlier results dropped in.
     Template(Template),
+    /// A value whoever built the workflow could not know, with the question to
+    /// put to the person ("Which folder?"). It is part of the stored form and
+    /// of the hash. A workflow that still holds one is never ready: the
+    /// checker reports each blank and [`start`](super::start) refuses it.
+    ///
+    /// Only an input can be blank. A [`Reference`] and a [`Template`] resolve
+    /// to a [`Value`], and no value is a blank, so nothing can turn into one
+    /// while a run is going.
+    Blank { ask: String },
 }
 
 /// What starts a run. Other ways to start arrive in later phases.
@@ -410,25 +518,10 @@ pub enum Input {
 pub enum When {
     /// The person presses **Run**.
     ByHand,
-    /// At a time, by the same rules as Schedules.
-    AtATime {
-        #[serde(deserialize_with = "strict_cadence")]
-        cadence: ScheduleCadence,
-    },
-}
-
-/// Reads a schedule timing and refuses any part of it the timing does not keep.
-/// The schedule types ignore fields they do not know, which a workflow must not.
-fn strict_cadence<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ScheduleCadence, D::Error> {
-    let given = serde_json::Value::deserialize(deserializer)?;
-    let cadence: ScheduleCadence =
-        serde_json::from_value(given.clone()).map_err(D::Error::custom)?;
-    let kept = serde_json::to_value(cadence).map_err(D::Error::custom)?;
-    if kept == given {
-        Ok(cadence)
-    } else {
-        Err(D::Error::custom("unknown field `cadence`"))
-    }
+    /// At a time on the clock. The timing is kept in this module's own form
+    /// (see [`StartTime`]), so nothing added to Schedules can change a
+    /// workflow's hash.
+    AtATime { cadence: StartTime },
 }
 
 /// One step. Steps form a tree: only **If** holds other steps.
@@ -469,7 +562,11 @@ pub struct DoStep {
     /// The kind of connection the action works through, when it needs one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<ConnectionKind>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "unique_map"
+    )]
     pub inputs: BTreeMap<String, Input>,
 }
 
@@ -674,7 +771,9 @@ pub enum Overlap {
 pub struct Budgets {
     /// How many times one action may be used in a run.
     pub calls_per_action: u32,
-    /// How many times a run may send something out.
+    /// How many times a run may make a call that leaves this computer: a send,
+    /// and a look-up on another computer too. It counts calls, not how much
+    /// any one of them carries.
     pub sends_per_run: u32,
 }
 
@@ -731,11 +830,23 @@ pub struct Place {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EditorOnly {
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "unique_map"
+    )]
     pub places: BTreeMap<StepId, Place>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "unique_map"
+    )]
     pub labels: BTreeMap<StepId, String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "unique_map"
+    )]
     pub notes: BTreeMap<StepId, String>,
 }
 
@@ -937,7 +1048,7 @@ pub(super) fn references_of(step: &Step) -> Vec<&Reference> {
 
 fn input_references<'a>(input: &'a Input, found: &mut Vec<&'a Reference>) {
     match input {
-        Input::Value(_) => {}
+        Input::Value(_) | Input::Blank { .. } => {}
         Input::From(reference) => found.push(reference),
         Input::Template(template) => template_references(template, found),
     }
@@ -1001,6 +1112,11 @@ fn write_canonical(value: &serde_json::Value, text: &mut String) {
 /// A parse failure in words a person can act on.
 fn plain_reason(error: &serde_json::Error) -> String {
     let detail = error.to_string();
+    if let Some(written) = detail.strip_prefix(PLAIN) {
+        // The reader adds where in the file it stopped; a person has no use for it.
+        let end = written.rfind(" at line ").unwrap_or(written.len());
+        return written.get(..end).unwrap_or(written).to_owned();
+    }
     let named = detail
         .split_once('`')
         .and_then(|(_, rest)| rest.split_once('`'))
@@ -1017,6 +1133,10 @@ fn plain_reason(error: &serde_json::Error) -> String {
         Some(name) if detail.starts_with("missing field") => {
             format!("This workflow is missing its \"{name}\".")
         }
+        Some(name) if detail.starts_with("duplicate field") => format!(
+            "This workflow says two things about \"{name}\". Sovra does not load a workflow \
+             that gives one name twice."
+        ),
         Some(_) | None => format!(
             "This is not a workflow Sovra can read (line {}, column {}).",
             error.line(),
@@ -1339,5 +1459,117 @@ mod tests {
             value.shape().at(&path(&["from", "name"])),
             Some(&Shape::Text)
         );
+    }
+
+    #[test]
+    fn a_name_written_twice_is_refused_wherever_names_are_read() {
+        let twice = |old: &str, new: &str| {
+            let text = invoice_json().replacen(old, new, 1);
+            assert_ne!(text, invoice_json(), "the example has moved: {old}");
+            Definition::from_json(&text)
+        };
+        let says_two_things = |name: &str| {
+            Err(WorkflowError::Unreadable(format!(
+                "This workflow says two things about \"{name}\". Sovra does not load a \
+                 workflow that gives one name twice."
+            )))
+        };
+        // An input of a step.
+        assert_eq!(
+            twice(
+                r#""inputs": {"label": {"value": {"text": "Invoices"}}}"#,
+                r#""inputs": {"label": {"value": {"text": "Invoices"}}, "label": {"value": {"text": "Private"}}}"#,
+            ),
+            says_two_things("label")
+        );
+        // A part of the workflow itself, and of a step.
+        assert_eq!(
+            twice(
+                r#""id": "invoices","#,
+                r#""id": "invoices", "id": "other","#
+            ),
+            says_two_things("id")
+        );
+        assert_eq!(
+            twice(
+                r#""action": "mail.newest_invoice","#,
+                r#""action": "mail.newest_invoice", "action": "message.send","#,
+            ),
+            says_two_things("action")
+        );
+        // What only the editor uses.
+        assert_eq!(
+            twice(
+                r#""schema_version": 1,"#,
+                r#""schema_version": 1, "editor": {"notes": {"read": "a", "read": "b"}},"#,
+            ),
+            says_two_things("read")
+        );
+        // A group of named values, and a group of named kinds of value.
+        let value = r#"{"record":{"a":{"text":"1"},"a":{"text":"2"}}}"#;
+        assert!(serde_json::from_str::<Value>(value).is_err());
+        let shape = r#"{"record":{"a":"text","a":"number"}}"#;
+        assert!(serde_json::from_str::<Shape>(shape).is_err());
+        // Written once, both read.
+        let value = r#"{"record":{"a":{"text":"1"},"b":{"text":"2"}}}"#;
+        assert!(serde_json::from_str::<Value>(value).is_ok());
+    }
+
+    #[test]
+    fn a_start_time_that_cannot_be_read_is_named_for_what_it_is() {
+        let weekdays =
+            r#""when": {"at_a_time": {"cadence": {"weekdays": {"hour": 9, "minute": 0}}}}"#;
+        let long = "9".repeat(60);
+        let cases = [
+            ("2026-12-8T9:00", "2026-12-8T9:00"),
+            (
+                "9223372036854775807-01-01T00:00",
+                "9223372036854775807-01-01T00:00",
+            ),
+            ("next Tuesday", "next Tuesday"),
+            // Only the start of what was written is repeated back.
+            (long.as_str(), &long[..40]),
+        ];
+        for (written, shown) in cases {
+            let when = format!(
+                r#""when": {{"at_a_time": {{"cadence": {{"once_at": {{"at": "{written}"}}}}}}}}"#
+            );
+            let text = invoice_json().replacen(weekdays, &when, 1);
+            assert_ne!(text, invoice_json());
+            assert_eq!(
+                Definition::from_json(&text),
+                Err(WorkflowError::Unreadable(format!(
+                    "This workflow's start time (\"{shown}\") is not a time Sovra can read. \
+                     Write it like 2026-12-08T09:00."
+                )))
+            );
+        }
+        // One that can be read is read, and written back the same way.
+        let when = r#""when": {"at_a_time": {"cadence": {"once_at": {"at": "2026-12-08T09:00"}}}}"#;
+        let text = invoice_json().replacen(weekdays, when, 1);
+        let definition = Definition::from_json(&text).unwrap();
+        assert!(
+            definition.canonical_json().contains(
+                r#""when":{"at_a_time":{"cadence":{"once_at":{"at":"2026-12-08T09:00"}}}}"#
+            )
+        );
+    }
+
+    #[test]
+    fn a_blank_is_part_of_the_stored_form() {
+        let blank = Input::Blank {
+            ask: "Which folder?".to_owned(),
+        };
+        let saved = serde_json::to_string(&blank).unwrap();
+        assert_eq!(saved, r#"{"blank":{"ask":"Which folder?"}}"#);
+        assert_eq!(serde_json::from_str::<Input>(&saved).unwrap(), blank);
+        // It refers to nothing.
+        let mut definition = invoices();
+        let Step::Do(step) = &mut definition.steps[0] else {
+            panic!("expected a Do step");
+        };
+        step.inputs.insert("label".to_owned(), blank);
+        assert_eq!(references_of(&definition.steps[0]), [] as [&Reference; 0]);
+        assert_ne!(definition.hash(), invoices().hash());
     }
 }

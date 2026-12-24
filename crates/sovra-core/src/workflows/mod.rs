@@ -10,6 +10,9 @@
 //!   [`RunState`], and [`next`], which says what a driver must do now;
 //! - the sentences and the "What this can do" card written from a definition
 //!   ([`sentences`], [`can_do_card`]);
+//! - a run read back step by step for a person ([`run_view`]);
+//! - when a workflow starts by the clock, in a stored form of its own
+//!   ([`StartTime`]);
 //! - the storage port a driver appends to ([`WorkflowStore`]).
 //!
 //! Nothing here is wired into the app yet. There is no `Command`, no `Event`, no
@@ -21,26 +24,45 @@
 //! [`Reference`] (which step, which field), and a [`Template`] only substitutes
 //! such references into text.
 
+mod actions;
 mod address;
+mod builtin;
 mod check;
 mod definition;
+mod edit;
 mod effects;
 mod flow;
 mod run;
+mod start_time;
 mod store;
 mod summary;
 #[cfg(test)]
 mod testing;
+mod view;
 
+// The tests a review of this module left behind, one for each fault it found.
+#[cfg(test)]
+mod regressions;
+
+pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gaps};
 pub use address::{SequenceRef, Slot};
+pub use builtin::{
+    BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, PickableAction, builtin_action_names,
+    builtin_actions, pickable_actions,
+};
 pub use check::{Finding, FindingKind, Report, Severity, check};
 pub use definition::{
     AskKind, AskStep, Budgets, Comparison, ConnectionKind, Definition, DefinitionHash, DoStep,
     EditorOnly, FieldKind, FormField, IfStep, Input, Limits, MAX_ACTION_CALLS,
-    MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_QUEUE, MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY, MAX_SENDS,
-    MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES, MAX_WAIT_MS, Number, OnExpiry, OutlineRow, Overlap,
-    Part, Place, Reference, SCHEMA_VERSION, Shape, Step, StepId, StepPath, StopStep, Template,
-    Value, WaitFor, WaitStep, When, Who, WorkflowId,
+    MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_QUEUE, MAX_RESULT_BYTES, MAX_RESULT_DEPTH,
+    MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY, MAX_SENDS, MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES,
+    MAX_WAIT_MS, Number, OnExpiry, OutlineRow, Overlap, Part, Place, Reference, SCHEMA_VERSION,
+    Shape, Step, StepId, StepPath, StopStep, Template, Value, WaitFor, WaitStep, When, Who,
+    WorkflowId,
+};
+pub use edit::{
+    Applied, Edit, EditHistory, Refusal, RefusalKind, Reverse, Widening, WideningKind, apply_edit,
+    apply_edits, apply_reverse, edit_widens, widenings,
 };
 pub use effects::{
     ActionCatalogue, ActionFacts, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, Phrase,
@@ -52,14 +74,16 @@ pub use flow::{
     UndoLane, layout, slot_at,
 };
 pub use run::{
-    Answer, Asked, Attempt, AttemptOutcome, Choice, Effect, Expiry, JournalEntry, LimitHit,
-    NotRunReason, Outcome, Rejected, RepeatKey, RunEvent, RunId, RunState, RunStatus,
-    StartDecision, StartLoad, StartedBy, StepPlanned, StopReason, TimerRef, TimerSet,
-    TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId, WaitOpened, WhenExpired, fold,
-    load, may_start, next, repeat_key, start, undo_key, wake_at,
+    Answer, Asked, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry, JournalEntry,
+    JournalHead, LimitHit, Lost, NotRunReason, Occurrence, Outcome, Rejected, RepeatKey, RunEvent,
+    RunId, RunState, RunStatus, StartDecision, StartLoad, StartedBy, StepPlanned, StopReason,
+    TimerRef, TimerSet, TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId, WaitOpened,
+    WhenExpired, fold, load, may_start, next, repeat_key, start, undo_key, wake_at,
 };
+pub use start_time::{ClockTime, MAX_START_GAP_MS, StartDay, StartTime};
 pub use store::{DueTimer, OpenWait, RunIndex, StartClaim, StoredJournal, WorkflowStore};
 pub use summary::{CanDoCard, Sentence, can_do_card, sentences};
+pub use view::{RunView, StepState, StepView, run_view};
 
 /// Everything in this module that can be refused: a workflow that cannot be read,
 /// a journal entry that does not fit the run, a wrong version handed to [`next`],
@@ -135,11 +159,40 @@ pub enum WorkflowError {
     NothingToPutBack,
     #[error("putting that step back has already been tried, and it is tried once")]
     AlreadyPutBack,
+    #[error("that step cannot start until a person has said yes to it")]
+    NotApproved,
+    #[error("that step is not exactly what the person said yes to, so it does not start")]
+    NotWhatWasApproved,
+    #[error("a person has already decided what to do about that step, and their answer stands")]
+    PersonDecided,
+    #[error("this question no longer needs an answer: Sovra has since learnt what happened")]
+    NoLongerAsked,
+    #[error("what that step gave back is too large for Sovra to keep")]
+    ResultTooLarge,
+    #[error("that step is not inside a repeat, so it has no place in one")]
+    NotInARepeat,
+    #[error("that entry belongs to another run")]
+    WrongRun,
     #[error(
         "part of this run's history is missing: entry {expected} should come next, and entry \
          {found} was found. Sovra does nothing more with this run"
     )]
     JournalGap { expected: u64, found: u64 },
+    #[error(
+        "part of this run's history is there twice: entry {expected} should come next, and \
+         entry {found} was found again. Sovra does nothing more with this run"
+    )]
+    JournalRepeat { expected: u64, found: u64 },
+    #[error(
+        "entry {at} of this run's history belongs to another run. Sovra does nothing more with \
+         this run"
+    )]
+    JournalWrongRun { at: u64 },
+    #[error(
+        "this run's history does not hold together at entry {at}: that entry or the one before \
+         it was changed after it was written. Sovra does nothing more with this run"
+    )]
+    JournalChanged { at: u64 },
     #[error(
         "this run's history does not match its record: {recorded} entries were written and \
          {found} were found. Sovra does nothing more with this run"

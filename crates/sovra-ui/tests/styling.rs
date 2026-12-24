@@ -90,6 +90,8 @@ mod training;
 mod voice;
 #[path = "styling/whatsapp_link.rs"]
 mod whatsapp_link;
+#[path = "styling/workflow_flow.rs"]
+mod workflow_flow;
 #[path = "styling/workflows_place.rs"]
 mod workflows_place;
 #[path = "styling/workspace_fit.rs"]

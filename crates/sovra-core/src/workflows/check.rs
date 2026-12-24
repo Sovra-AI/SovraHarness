@@ -4,9 +4,10 @@
 //! It names the step by the number the person sees and says what to change.
 //!
 //! The checker also orders the risk. A step that cannot be put back must have
-//! an **Ask me first** directly before it, with nothing in between, and after
-//! it only steps that read or are safe to repeat may follow. A run that fails
-//! late then never leaves behind something that should have been undone first.
+//! an **Ask me first** that asks yes or no directly before it, with nothing in
+//! between, and after it nothing may follow that can end the run early: only
+//! steps that read or are safe to repeat, and waits that run their full time.
+//! A run that has done something final then always gets to its end.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,11 +15,10 @@ use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Comparison, Definition, DoStep, IfStep, Input,
     MAX_ACTION_CALLS, MAX_DEPTH, MAX_QUEUE, MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY, MAX_SENDS,
     MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES, MAX_WAIT_MS, OnExpiry, Part, Reference, SCHEMA_VERSION,
-    Shape, Step, StepId, StopStep, Template, Value, WaitFor, WaitStep, When, Who,
+    Shape, Step, StepId, StopStep, Template, WaitFor, WaitStep, When, Who, references_of,
 };
 use super::effects::{ActionCatalogue, ActionSpec, EffectClass};
 use super::summary::{field_words, span_words};
-use crate::ScheduleCadence;
 
 /// The most choices or boxes one question may hold.
 const MAX_ANSWER_PARTS: usize = 10;
@@ -26,6 +26,10 @@ const MAX_NAME_CHARS: usize = 40;
 const MAX_ID_CHARS: usize = 64;
 const MAX_TITLE_CHARS: usize = 80;
 const MAX_DESCRIPTION_CHARS: usize = 500;
+/// How far into **If** steps the checker follows a file. `size` reports the
+/// first step past [`MAX_DEPTH`]; this only keeps a hostile file from being
+/// walked without end.
+const WALK_DEPTH: usize = MAX_DEPTH * 4;
 
 /// How much a finding matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -52,14 +56,22 @@ pub enum FindingKind {
     UndeclaredClass,
     Connection,
     Input,
+    /// A value nobody has filled in yet. The message holds the question to
+    /// put to the person.
+    Blank,
     Reference,
     Comparison,
     Question,
     Waiting,
     SecretLooking,
-    /// A step that cannot be put back has no **Ask me first** directly before it.
+    /// A step that cannot be put back has no **Ask me first** that asks yes or
+    /// no directly before it.
     NeedsAskFirst,
-    /// A step that can fail for good comes after one that cannot be put back.
+    /// A step uses the answer to the very question that asks whether it may
+    /// go ahead, so what a yes covers would depend on the yes.
+    UsesOwnApproval,
+    /// Something that can end the run early comes after a step that cannot be
+    /// put back.
     AfterFinal,
     NeverRuns,
     EmptyIf,
@@ -104,6 +116,8 @@ impl Report {
 
 /// Checks `definition` against the actions this Sovra has.
 pub fn check(definition: &Definition, catalogue: &ActionCatalogue) -> Report {
+    let mut branches = BTreeMap::new();
+    branches_into(&definition.steps, &mut Vec::new(), &mut branches);
     let mut checker = Checker {
         definition,
         catalogue,
@@ -114,16 +128,44 @@ pub fn check(definition: &Definition, catalogue: &ActionCatalogue) -> Report {
             .map(|row| (row.step.id(), row.number))
             .rev()
             .collect(),
+        branches,
         seen: BTreeSet::new(),
+        a_wait_is_too_long: false,
     };
     checker.format_and_names();
+    checker.secrets();
     checker.limits();
     checker.start_time();
     checker.size();
     let mut scope = Scope::default();
-    checker.sequence(&definition.steps, None, 0, 0, &mut scope);
+    checker.sequence(&definition.steps, None, 0, 0, &mut scope, true);
+    checker.fits_its_own_limits();
     Report {
         findings: checker.findings,
+    }
+}
+
+/// Which branch of which **If** each step sits in, outermost first. `true` is
+/// the branch taken when the **If** holds.
+type Branches<'a> = BTreeMap<&'a StepId, Vec<(&'a StepId, bool)>>;
+
+fn branches_into<'a>(
+    steps: &'a [Step],
+    around: &mut Vec<(&'a StepId, bool)>,
+    found: &mut Branches<'a>,
+) {
+    for step in steps {
+        // The first step keeps a name that is used twice, as everywhere else.
+        found.entry(step.id()).or_insert_with(|| around.clone());
+        if let Step::If(inner) = step
+            && around.len() < WALK_DEPTH
+        {
+            for (branch, taken) in [(&inner.then, true), (&inner.otherwise, false)] {
+                around.push((&inner.id, taken));
+                branches_into(branch, around, found);
+                around.pop();
+            }
+        }
     }
 }
 
@@ -141,12 +183,66 @@ enum Gives {
 }
 
 /// What is true at one point of the walk.
-#[derive(Debug, Clone, Default)]
+///
+/// One scope is carried through the whole walk. A branch adds to it and its
+/// additions are taken out again when the branch ends, so nothing is copied
+/// for each **If**: a file with thousands of them is still checked in a blink.
+#[derive(Debug, Default)]
 struct Scope<'a> {
     /// Steps that have certainly run by now, with what each gives back.
     sure: BTreeMap<&'a StepId, Gives>,
+    /// What was put into `sure`, in order, with what it replaced.
+    added: Vec<(&'a StepId, Option<Gives>)>,
     /// The number of a step before this point that cannot be put back.
     after_final: Option<String>,
+}
+
+impl<'a> Scope<'a> {
+    fn give(&mut self, step: &'a StepId, gives: Gives) {
+        let before = self.sure.insert(step, gives);
+        self.added.push((step, before));
+    }
+
+    /// Takes out everything given since `mark`, newest first.
+    fn leave(&mut self, mark: usize) {
+        while self.added.len() > mark {
+            match self.added.pop() {
+                Some((step, Some(before))) => {
+                    self.sure.insert(step, before);
+                }
+                Some((step, None)) => {
+                    self.sure.remove(step);
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+/// Where a piece of text sits in a workflow's file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place<'t> {
+    Title,
+    Description,
+    Step(&'t str),
+    Note(&'t str),
+    Label(&'t str),
+    Elsewhere,
+}
+
+/// The places that hold secret-looking text, each once, in reading order.
+#[derive(Debug, Default)]
+struct Found<'t> {
+    seen: BTreeSet<Place<'t>>,
+    order: Vec<Place<'t>>,
+}
+
+impl<'t> Found<'t> {
+    fn add(&mut self, place: Place<'t>) {
+        if self.seen.insert(place) {
+            self.order.push(place);
+        }
+    }
 }
 
 struct Checker<'a> {
@@ -155,8 +251,11 @@ struct Checker<'a> {
     findings: Vec<Finding>,
     /// Every step's number, the first one winning when a name is used twice.
     everywhere: BTreeMap<&'a StepId, String>,
+    branches: Branches<'a>,
     /// Steps the walk has passed, whether or not they always run.
     seen: BTreeSet<&'a StepId>,
+    /// One wait alone outlasts the run, and has been reported.
+    a_wait_is_too_long: bool,
 }
 
 impl<'a> Checker<'a> {
@@ -236,8 +335,85 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
-        self.secrets(&definition.title, None, "This workflow's name");
-        self.secrets(&definition.description, None, "This workflow's description");
+    }
+
+    /// Looks for a password or a key in every piece of text the file holds.
+    ///
+    /// It reads the saved form itself and not a list of fields, so a place
+    /// that is added to the format later is looked at without anyone
+    /// remembering to: notes and labels, people's names, the words beside a
+    /// box, the names of fields, the names of steps.
+    fn secrets(&mut self) {
+        let Ok(saved) = serde_json::to_value(self.definition) else {
+            return;
+        };
+        let mut found = Found::default();
+        let serde_json::Value::Object(parts) = &saved else {
+            return;
+        };
+        for (name, part) in parts {
+            match name.as_str() {
+                "title" => texts_in(part, Place::Title, &mut found),
+                "description" => texts_in(part, Place::Description, &mut found),
+                "editor" => {
+                    let pinned = |kind: &str| part.get(kind).and_then(serde_json::Value::as_object);
+                    for (step, note) in pinned("notes").into_iter().flatten() {
+                        texts_in(note, Place::Note(step), &mut found);
+                    }
+                    for (step, label) in pinned("labels").into_iter().flatten() {
+                        texts_in(label, Place::Label(step), &mut found);
+                    }
+                    // A step's name is looked at where the step is; a note
+                    // can be pinned to a name no step has.
+                    for kind in ["notes", "labels", "places"] {
+                        for step in pinned(kind).into_iter().flatten().map(|(step, _)| step) {
+                            if looks_like_a_secret(step) {
+                                found.add(Place::Elsewhere);
+                            }
+                        }
+                    }
+                }
+                _ => texts_in(part, Place::Elsewhere, &mut found),
+            }
+        }
+        for place in found.order {
+            let numbered = |step: &str| self.everywhere.get(&StepId::from(step)).cloned();
+            let (step, what) = match place {
+                Place::Title => (None, "This workflow's name".to_owned()),
+                Place::Description => (None, "This workflow's description".to_owned()),
+                Place::Elsewhere => (None, "This workflow".to_owned()),
+                Place::Step(step) => (
+                    Some(step),
+                    numbered(step).map_or_else(
+                        || "This workflow".to_owned(),
+                        |number| format!("Step {number}"),
+                    ),
+                ),
+                Place::Note(step) => (
+                    Some(step),
+                    numbered(step).map_or_else(
+                        || "A note in this workflow".to_owned(),
+                        |number| format!("The note on step {number}"),
+                    ),
+                ),
+                Place::Label(step) => (
+                    Some(step),
+                    numbered(step).map_or_else(
+                        || "A label in this workflow".to_owned(),
+                        |number| format!("The label on step {number}"),
+                    ),
+                ),
+            };
+            let step = step.map(StepId::from);
+            self.error(
+                FindingKind::SecretLooking,
+                step.as_ref(),
+                format!(
+                    "{what} holds text that looks like a password or a key. A workflow never \
+                     holds one. Link the account instead."
+                ),
+            );
+        }
     }
 
     fn limits(&mut self) {
@@ -278,7 +454,8 @@ impl<'a> Checker<'a> {
         }
         if limits.budgets.sends_per_run > MAX_SENDS {
             wrong.push(format!(
-                "The limit on how much one run may send must be no more than {MAX_SENDS}."
+                "The limit on how many times one run may send something out must be no more \
+                 than {MAX_SENDS}."
             ));
         }
         if !(1..=MAX_RUNS_PER_DAY).contains(&limits.runs_per_day) {
@@ -296,35 +473,15 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A start by the clock is bounded here, the one-off kind included: a
+    /// date that does not exist, or one too far off to do arithmetic with, is
+    /// refused before anything tries to turn it into a moment.
     fn start_time(&mut self) {
         let cadence = match self.definition.when {
             When::ByHand => return,
             When::AtATime { cadence } => cadence,
         };
-        let on_the_clock = |hour: u8, minute: u8| hour <= 23 && minute <= 59;
-        let fault = match cadence {
-            ScheduleCadence::Daily { hour, minute }
-            | ScheduleCadence::Weekdays { hour, minute }
-            | ScheduleCadence::Weekly { hour, minute, .. } => {
-                (!on_the_clock(hour, minute)).then_some("that is not a time on the clock")
-            }
-            ScheduleCadence::EveryHours { hours } => {
-                (hours == 0).then_some("it must repeat at least an hour apart")
-            }
-            ScheduleCadence::EveryMinutes { minutes } => {
-                (minutes == 0).then_some("it must repeat at least a minute apart")
-            }
-            ScheduleCadence::EveryFor {
-                every_ms,
-                window_ms,
-            } => (every_ms < 60_000 || window_ms < every_ms)
-                .then_some("it must repeat at least a minute apart, for at least that long"),
-            ScheduleCadence::Once { delay_ms } => {
-                (delay_ms < 0).then_some("it cannot start in the past")
-            }
-            ScheduleCadence::OnceAt { .. } => None,
-        };
-        if let Some(fault) = fault {
+        if let Some(fault) = cadence.fault() {
             self.error(
                 FindingKind::StartTime,
                 None,
@@ -367,8 +524,72 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What every run must spend, set against what the workflow allows itself.
+    /// A workflow that cannot fit never finishes: each run does its first
+    /// steps, which may be the ones that cannot be put back, and is then
+    /// stopped by a limit.
+    fn fits_its_own_limits(&mut self) {
+        let limits = self.definition.limits;
+        let steps = &self.definition.steps;
+        // Each try, question and wait starts one "step" of the limit.
+        let started = span(steps, 0, &|step| match step {
+            Step::Do(_) | Step::AskMeFirst(_) | Step::Wait(_) => (1, 1),
+            Step::If(_) | Step::Stop(_) => (0, 0),
+        });
+        if started.least > u64::from(limits.max_steps) && limits.max_steps > 0 {
+            self.error(
+                FindingKind::Limits,
+                None,
+                format!(
+                    "Every run of this workflow starts at least {} steps, and its limit on \
+                     steps is {}, so no run can finish. Raise the limit, or take steps out.",
+                    started.least, limits.max_steps
+                ),
+            );
+        }
+        // A wait for a length of time always takes that long. A wait until a
+        // moment and a question may take anything up to their limit.
+        let waited = span(steps, 0, &|step| match step {
+            Step::Wait(wait) => match wait.wait {
+                WaitFor::Duration { ms } => (ms, ms),
+                WaitFor::Until { at_most_ms, .. } => (0, at_most_ms),
+            },
+            Step::AskMeFirst(ask) => (0, longest_answer_ms(ask)),
+            Step::Do(_) | Step::If(_) | Step::Stop(_) => (0, 0),
+        });
+        if self.a_wait_is_too_long {
+            // Already reported at the step, which is where to fix it.
+        } else if waited.least > limits.run_time_ms {
+            self.error(
+                FindingKind::Waiting,
+                None,
+                format!(
+                    "Every run of this workflow waits at least {}, longer than the {} one run \
+                     may take, so no run can finish. Give the workflow more time, or its \
+                     waits less.",
+                    span_words(waited.least),
+                    span_words(limits.run_time_ms)
+                ),
+            );
+        } else if waited.most > limits.run_time_ms {
+            self.warn(
+                FindingKind::Waiting,
+                None,
+                format!(
+                    "The waits in this workflow can add up to {}, longer than the {} one run \
+                     may take. A run that waits that long is stopped by its time limit. Give \
+                     the workflow more time, or its waits less.",
+                    span_words(waited.most),
+                    span_words(limits.run_time_ms)
+                ),
+            );
+        }
+    }
+
     /// Checks the steps of one sequence in order, and says whether the
-    /// sequence always ends the run.
+    /// sequence always ends the run. `last` is true when nothing can run after
+    /// this sequence: it is the workflow's own, or a branch of an **If** that
+    /// is itself the last thing to run.
     fn sequence(
         &mut self,
         steps: &'a [Step],
@@ -376,6 +597,7 @@ impl<'a> Checker<'a> {
         offset: usize,
         depth: usize,
         scope: &mut Scope<'a>,
+        last: bool,
     ) -> bool {
         let mut ended_by: Option<String> = None;
         for (index, step) in steps.iter().enumerate() {
@@ -396,20 +618,53 @@ impl<'a> Checker<'a> {
             }
             self.step_name(step.id(), &number);
             let previous = index.checked_sub(1).and_then(|before| steps.get(before));
+            let nothing_follows = last && index + 1 == steps.len();
             let (ends, gives) = match step {
-                Step::Do(inner) => (false, self.do_step(inner, &number, previous, scope)),
-                Step::AskMeFirst(inner) => (false, self.ask_step(inner, &number, scope)),
+                Step::Do(inner) => (false, self.do_step(inner, step, &number, previous, scope)),
+                Step::AskMeFirst(inner) => {
+                    self.ends_early_after_final(
+                        scope,
+                        &inner.id,
+                        &number,
+                        "a no, or no answer, at",
+                        "Ask before",
+                    );
+                    (false, self.ask_step(inner, &number, scope))
+                }
                 Step::If(inner) => {
                     // An If gives nothing back, and the steps inside it may say so.
-                    scope.sure.insert(&inner.id, Gives::Nothing);
+                    scope.give(&inner.id, Gives::Nothing);
                     self.seen.insert(&inner.id);
-                    (self.if_step(inner, &number, depth, scope), Gives::Nothing)
+                    let ends = self.if_step(inner, &number, depth, scope, nothing_follows);
+                    (ends, Gives::Nothing)
                 }
                 Step::Wait(inner) => {
+                    match inner.wait {
+                        WaitFor::Duration { .. } => {}
+                        // A wait until a moment stops the run when its own
+                        // limit comes first.
+                        WaitFor::Until { .. } => self.ends_early_after_final(
+                            scope,
+                            &inner.id,
+                            &number,
+                            "a wait that runs out at",
+                            "Wait for a length of time instead, or move the wait before",
+                        ),
+                    }
                     self.wait_step(inner, &number);
                     (false, Gives::Nothing)
                 }
                 Step::Stop(inner) => {
+                    // A Stop with nothing after it ends nothing early.
+                    if !nothing_follows {
+                        self.ends_early_after_final(
+                            scope,
+                            &inner.id,
+                            &number,
+                            "the stop at",
+                            "Move the stop before",
+                        );
+                    }
                     self.stop_step(inner, &number, scope);
                     (true, Gives::Nothing)
                 }
@@ -418,9 +673,34 @@ impl<'a> Checker<'a> {
                 ended_by = Some(number);
             }
             self.seen.insert(step.id());
-            scope.sure.insert(step.id(), gives);
+            scope.give(step.id(), gives);
         }
         ended_by.is_some()
+    }
+
+    /// Reports a step that can end the run when a step that cannot be put
+    /// back has already been done. `how` finishes "…and {how} step N would
+    /// end the workflow there"; `fix` starts the way out.
+    fn ends_early_after_final(
+        &mut self,
+        scope: &Scope<'a>,
+        id: &StepId,
+        number: &str,
+        how: &str,
+        fix: &str,
+    ) {
+        let Some(earlier) = &scope.after_final else {
+            return;
+        };
+        self.error(
+            FindingKind::AfterFinal,
+            Some(id),
+            format!(
+                "Step {number} comes after step {earlier}, which cannot be put back, and {how} \
+                 step {number} would end the workflow there with step {earlier} already done. \
+                 {fix} step {earlier}, or split this into two workflows."
+            ),
+        );
     }
 
     fn step_name(&mut self, id: &'a StepId, number: &str) {
@@ -450,6 +730,7 @@ impl<'a> Checker<'a> {
     fn do_step(
         &mut self,
         step: &'a DoStep,
+        whole: &'a Step,
         number: &str,
         previous: Option<&'a Step>,
         scope: &mut Scope<'a>,
@@ -499,15 +780,64 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
+        if class.changes() {
+            self.covered_by_its_own_answer(whole, number, previous);
+        }
         if class == EffectClass::Final {
             self.ask_comes_first(step, number, previous);
             scope.after_final.get_or_insert_with(|| number.to_owned());
         }
+        if spec.is_some_and(ActionSpec::leaves_computer)
+            && self.definition.limits.budgets.sends_per_run == 0
+        {
+            self.error(
+                FindingKind::Limits,
+                id,
+                format!(
+                    "Step {number} sends something out or looks something up on another \
+                     computer, and this workflow's limit on that is 0, so step {number} can \
+                     never run. Raise the limit, or remove the step."
+                ),
+            );
+        }
         Gives::Result(spec.map_or_else(|| Shape::Record(BTreeMap::new()), ActionSpec::output_shape))
     }
 
-    /// A step that cannot be put back needs a question directly before it, and
-    /// one that silence cannot get past.
+    /// A yes covers exactly what the step after it will do, inputs and all.
+    /// A step that takes one of its inputs from that same yes would make what
+    /// was approved depend on the approval.
+    fn covered_by_its_own_answer(&mut self, step: &Step, number: &str, previous: Option<&Step>) {
+        let asked = match previous {
+            Some(Step::AskMeFirst(asked)) => match asked.answer {
+                AskKind::Approval => asked,
+                AskKind::Choice { .. } | AskKind::Form { .. } => return,
+            },
+            Some(Step::Do(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => return,
+        };
+        if references_of(step)
+            .iter()
+            .any(|reference| reference.step == asked.id)
+        {
+            let theirs = self.everywhere.get(&asked.id).map_or_else(
+                || format!("\"{}\"", asked.id),
+                |theirs| format!("step {theirs}"),
+            );
+            self.error(
+                FindingKind::UsesOwnApproval,
+                Some(step.id()),
+                format!(
+                    "Step {number} uses the answer to {theirs}, the question that asks whether \
+                     step {number} may go ahead. A yes covers exactly what step {number} will \
+                     do, so that cannot depend on the answer. Take the answer out of step \
+                     {number}."
+                ),
+            );
+        }
+    }
+
+    /// A step that cannot be put back needs a yes-or-no question directly
+    /// before it, and one that silence cannot get past. A choice or a form
+    /// does not do: none of its answers is a yes.
     fn ask_comes_first(&mut self, step: &DoStep, number: &str, previous: Option<&Step>) {
         let id = Some(&step.id);
         let asked = match previous {
@@ -525,6 +855,24 @@ impl<'a> Checker<'a> {
                 return;
             }
         };
+        let asks_for = match asked.answer {
+            AskKind::Approval => None,
+            AskKind::Choice { .. } => Some("a choice"),
+            AskKind::Form { .. } => Some("something to fill in"),
+        };
+        if let Some(asks_for) = asks_for {
+            self.error(
+                FindingKind::NeedsAskFirst,
+                id,
+                format!(
+                    "Step {number} cannot be put back once it is done, so the step right before \
+                     it must ask for a yes or a no. The step before it asks for {asks_for}, and \
+                     no answer to that is a yes. Add an \"Ask me first\" that asks yes or no \
+                     directly before step {number}."
+                ),
+            );
+            return;
+        }
         match asked.on_expiry {
             OnExpiry::Refuse | OnExpiry::AskSomeoneElse { .. } => {}
             OnExpiry::Skip => self.error(
@@ -597,7 +945,9 @@ impl<'a> Checker<'a> {
                         given.words()
                     ))
                 }
-                (Input::From(_) | Input::Template(_), Some(_) | None) => None,
+                // A blank is reported for what it is; what fills it in is
+                // checked when it is filled in.
+                (Input::From(_) | Input::Template(_) | Input::Blank { .. }, Some(_) | None) => None,
             };
             if let Some(why) = refusal {
                 self.error(
@@ -627,16 +977,42 @@ impl<'a> Checker<'a> {
         scope: &Scope<'a>,
     ) -> Option<Shape> {
         match input {
-            Input::Value(value) => {
-                self.secrets_in_value(value, id, number);
-                Some(value.shape())
-            }
+            Input::Value(value) => Some(value.shape()),
             Input::From(reference) => self.reference(reference, id, number, scope),
             Input::Template(template) => {
                 self.template(template, id, number, scope);
                 Some(Shape::Text)
             }
+            Input::Blank { ask } => {
+                let ask = ask.trim();
+                self.error(
+                    FindingKind::Blank,
+                    Some(id),
+                    if ask.is_empty() {
+                        format!(
+                            "Step {number} still has a blank. Fill it in before this workflow \
+                             is turned on."
+                        )
+                    } else {
+                        format!(
+                            "Step {number} still has a blank: \"{ask}\" Fill it in before this \
+                             workflow is turned on."
+                        )
+                    },
+                );
+                None
+            }
         }
+    }
+
+    /// The **If** two steps sit in opposite branches of, when they do: one of
+    /// them never runs when the other does.
+    fn apart_at(&self, one: &StepId, other: &StepId) -> Option<&'a StepId> {
+        let (one, other) = (self.branches.get(one)?, self.branches.get(other)?);
+        one.iter()
+            .zip(other)
+            .find(|(here, there)| here != there)
+            .and_then(|((here, _), (there, _))| (here == there).then_some(*here))
     }
 
     /// Checks one use of an earlier result and returns its kind of value.
@@ -649,19 +1025,27 @@ impl<'a> Checker<'a> {
     ) -> Option<Shape> {
         let from = &reference.step;
         let Some(gives) = scope.sure.get(from) else {
-            let message = match self.everywhere.get(from) {
-                Some(theirs) if self.seen.contains(from) => format!(
+            let other_branch = self
+                .apart_at(id, from)
+                .and_then(|branch| self.everywhere.get(branch));
+            let message = match (self.everywhere.get(from), other_branch) {
+                (Some(theirs), Some(branch)) => format!(
+                    "Step {number} uses a result of step {theirs}, which is in the other \
+                     branch of step {branch} and never runs when step {number} does. Use a \
+                     step that runs before step {branch}."
+                ),
+                (Some(theirs), None) if self.seen.contains(from) => format!(
                     "Step {number} uses a result of step {theirs}, which only runs sometimes. \
                      Use a step that always runs before step {number}."
                 ),
-                Some(theirs) if theirs == number => {
+                (Some(theirs), None) if theirs == number => {
                     format!("Step {number} uses its own result, which it does not have yet.")
                 }
-                Some(theirs) => format!(
+                (Some(theirs), None) => format!(
                     "Step {number} uses a result of step {theirs}, which has not run yet at \
                      that point."
                 ),
-                None => format!(
+                (None, Some(_) | None) => format!(
                     "Step {number} uses a result of \"{from}\", and there is no step with \
                      that name."
                 ),
@@ -718,7 +1102,7 @@ impl<'a> Checker<'a> {
     fn template(&mut self, template: &Template, id: &StepId, number: &str, scope: &Scope<'a>) {
         for part in &template.0 {
             match part {
-                Part::Text(words) => self.secrets(words, Some(id), &format!("Step {number}")),
+                Part::Text(_) => {}
                 Part::From(reference) => {
                     let shape = self.reference(reference, id, number, scope);
                     if let Some(shape) = shape.filter(|shape| !shape.is_plain()) {
@@ -810,11 +1194,6 @@ impl<'a> Checker<'a> {
             self.error(FindingKind::Question, id, message);
         }
         self.template(&step.question, &step.id, number, scope);
-        if let AskKind::Choice { options } = &step.answer {
-            for option in options {
-                self.secrets(option, id, &format!("Step {number}"));
-            }
-        }
 
         let (second, passed_on) = match &step.on_expiry {
             OnExpiry::Refuse | OnExpiry::Skip => (0, false),
@@ -841,7 +1220,7 @@ impl<'a> Checker<'a> {
                 ),
             );
         } else {
-            self.fits_in_the_run(step.expires_after_ms.saturating_add(second), id, number);
+            self.fits_in_the_run(longest_answer_ms(step), id, number);
         }
 
         let shape = step.answer.result_shape();
@@ -864,6 +1243,7 @@ impl<'a> Checker<'a> {
     fn fits_in_the_run(&mut self, wait_ms: u64, id: Option<&StepId>, number: &str) {
         let run_ms = self.definition.limits.run_time_ms;
         if wait_ms > run_ms {
+            self.a_wait_is_too_long = true;
             self.error(
                 FindingKind::Waiting,
                 id,
@@ -883,6 +1263,7 @@ impl<'a> Checker<'a> {
         number: &str,
         depth: usize,
         scope: &mut Scope<'a>,
+        last: bool,
     ) -> bool {
         let id = &step.id;
         let left = self.reference(&step.left, id, number, scope);
@@ -927,21 +1308,16 @@ impl<'a> Checker<'a> {
                     (Some(_) | None, Some(_) | None) => None,
                 }
             }
-            Comparison::IsOneOf { values } => {
-                for value in values {
-                    self.secrets_in_value(value, id, number);
+            Comparison::IsOneOf { values } => match &left {
+                _ if values.is_empty() => {
+                    Some("it has nothing to compare with. Add at least one value".to_owned())
                 }
-                match &left {
-                    _ if values.is_empty() => {
-                        Some("it has nothing to compare with. Add at least one value".to_owned())
-                    }
-                    Some(left) if values.iter().any(|value| !value.fits(left)) => Some(format!(
-                        "it compares {} with a list that holds another kind of thing",
-                        left.words()
-                    )),
-                    Some(_) | None => None,
-                }
-            }
+                Some(left) if values.iter().any(|value| !value.fits(left)) => Some(format!(
+                    "it compares {} with a list that holds another kind of thing",
+                    left.words()
+                )),
+                Some(_) | None => None,
+            },
         };
         if let Some(fault) = fault {
             self.error(
@@ -961,23 +1337,29 @@ impl<'a> Checker<'a> {
             );
         }
         // Past any depth Sovra accepts, which `size` has already reported.
-        if depth >= MAX_DEPTH * 4 {
+        if depth >= WALK_DEPTH {
             return false;
         }
-        let mut then = scope.clone();
-        let then_ends = self.sequence(&step.then, Some(number), 0, depth + 1, &mut then);
-        let mut otherwise = scope.clone();
+        // Each branch starts from what was true before the If and leaves the
+        // scope as it found it. What happened inside a branch is not certain
+        // afterwards, except that a step that cannot be put back may have run.
+        let before = scope.after_final.clone();
+        let mark = scope.added.len();
+        let then_ends = self.sequence(&step.then, Some(number), 0, depth + 1, scope, last);
+        let then_final = std::mem::replace(&mut scope.after_final, before.clone());
+        scope.leave(mark);
         let otherwise_ends = self.sequence(
             &step.otherwise,
             Some(number),
             step.then.len(),
             depth + 1,
-            &mut otherwise,
+            scope,
+            last,
         );
-        // What happened inside a branch is not certain afterwards, except
-        // that a step that cannot be put back may have run.
+        let otherwise_final = std::mem::replace(&mut scope.after_final, before);
+        scope.leave(mark);
         if scope.after_final.is_none() {
-            scope.after_final = then.after_final.or(otherwise.after_final);
+            scope.after_final = then_final.or(otherwise_final);
         }
         then_ends && otherwise_ends
     }
@@ -1012,36 +1394,98 @@ impl<'a> Checker<'a> {
     fn stop_step(&mut self, step: &StopStep, number: &str, scope: &Scope<'a>) {
         self.template(&step.message, &step.id, number, scope);
     }
+}
 
-    fn secrets_in_value(&mut self, value: &Value, id: &StepId, number: &str) {
-        match value {
-            Value::Text(text) => self.secrets(text, Some(id), &format!("Step {number}")),
-            Value::Number(_) | Value::YesNo(_) => {}
-            Value::List(items) => {
-                for item in items {
-                    self.secrets_in_value(item, id, number);
-                }
-            }
-            Value::Record(fields) => {
-                for field in fields.values() {
-                    self.secrets_in_value(field, id, number);
-                }
-            }
+/// The longest a question may wait for its answer, a second round included.
+fn longest_answer_ms(step: &AskStep) -> u64 {
+    let second = match &step.on_expiry {
+        OnExpiry::Refuse | OnExpiry::Skip => 0,
+        OnExpiry::AskSomeoneElse {
+            expires_after_ms, ..
+        } => *expires_after_ms,
+    };
+    step.expires_after_ms.saturating_add(second)
+}
+
+/// The least and the most a run can spend of something on its way through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Spent {
+    least: u64,
+    most: u64,
+}
+
+impl Spent {
+    const NOTHING: Self = Self { least: 0, most: 0 };
+
+    fn then(self, (least, most): (u64, u64)) -> Self {
+        Self {
+            least: self.least.saturating_add(least),
+            most: self.most.saturating_add(most),
         }
     }
 
-    fn secrets(&mut self, text: &str, id: Option<&StepId>, place: &str) {
-        if looks_like_a_secret(text) {
-            self.error(
-                FindingKind::SecretLooking,
-                id,
-                format!(
-                    "{place} holds text that looks like a password or a key. A workflow never \
-                     holds one. Link the account instead."
-                ),
-            );
+    fn after(self, earlier: Self) -> Self {
+        earlier.then((self.least, self.most))
+    }
+
+    /// Either of two ways through.
+    fn or(one: Option<Self>, other: Option<Self>) -> Option<Self> {
+        match (one, other) {
+            (Some(one), Some(other)) => Some(Self {
+                least: one.least.min(other.least),
+                most: one.most.max(other.most),
+            }),
+            (Some(only), None) | (None, Some(only)) => Some(only),
+            (None, None) => None,
         }
     }
+}
+
+/// What the ways through one list of steps spend.
+struct Ways {
+    /// The ways that come out at the end of the list. `None` when every way
+    /// ends the run inside it.
+    through: Option<Spent>,
+    /// The ways that end the run at a **Stop** inside the list.
+    stopped: Option<Spent>,
+}
+
+/// What a run spends of `cost` over every way through `steps`. A way ends
+/// where the list ends or at a **Stop**, whichever it meets first.
+fn span(steps: &[Step], depth: usize, cost: &impl Fn(&Step) -> (u64, u64)) -> Spent {
+    let ways = ways(steps, depth, cost);
+    Spent::or(ways.through, ways.stopped).unwrap_or(Spent::NOTHING)
+}
+
+fn ways(steps: &[Step], depth: usize, cost: &impl Fn(&Step) -> (u64, u64)) -> Ways {
+    let mut through = Some(Spent::NOTHING);
+    let mut stopped = None;
+    for step in steps {
+        // Nothing after an unavoidable Stop is ever reached.
+        let Some(so_far) = through else { break };
+        match step {
+            Step::Do(_) | Step::AskMeFirst(_) | Step::Wait(_) => {
+                through = Some(so_far.then(cost(step)));
+            }
+            Step::Stop(_) => {
+                stopped = Spent::or(stopped, Some(so_far));
+                through = None;
+            }
+            // Past the depth the checker follows, an If is left out.
+            Step::If(_) if depth >= WALK_DEPTH => {}
+            Step::If(inner) => {
+                let then = ways(&inner.then, depth + 1, cost);
+                let otherwise = ways(&inner.otherwise, depth + 1, cost);
+                let from_here = |spent: Option<Spent>| spent.map(|spent| spent.after(so_far));
+                stopped = Spent::or(
+                    stopped,
+                    Spent::or(from_here(then.stopped), from_here(otherwise.stopped)),
+                );
+                through = Spent::or(from_here(then.through), from_here(otherwise.through));
+            }
+        }
+    }
+    Ways { through, stopped }
 }
 
 fn who_faults(who: &[Who], number: &str) -> Vec<String> {
@@ -1081,6 +1525,46 @@ fn is_short_name(name: &str, most: usize) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_".contains(&byte))
 }
 
+/// Every place under `value` that holds secret-looking text, names of fields
+/// included. A step inside `value` is named as the place of what it holds.
+fn texts_in<'t>(value: &'t serde_json::Value, place: Place<'t>, found: &mut Found<'t>) {
+    match value {
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {}
+        serde_json::Value::String(text) => {
+            if looks_like_a_secret(text) {
+                found.add(place);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                texts_in(item, place, found);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            // A step is saved as its kind's name around it, with its own name
+            // inside: from here down, text belongs to that step.
+            let place = step_saved_as(fields).map_or(place, Place::Step);
+            for (name, field) in fields {
+                if looks_like_a_secret(name) {
+                    found.add(place);
+                }
+                texts_in(field, place, found);
+            }
+        }
+    }
+}
+
+/// The name of the step `fields` is the saved form of, when it is one.
+fn step_saved_as(fields: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
+    const KINDS: [&str; 5] = ["do", "ask_me_first", "if", "wait", "stop"];
+    let mut only = fields.iter();
+    let (kind, inside) = only.next()?;
+    if only.next().is_some() || !KINDS.contains(&kind.as_str()) {
+        return None;
+    }
+    inside.get("id")?.as_str()
+}
+
 fn looks_like_a_secret_name(name: &str) -> bool {
     const WORDS: [&str; 9] = [
         "password",
@@ -1099,7 +1583,41 @@ fn looks_like_a_secret_name(name: &str) -> bool {
 
 /// Whether `text` holds something shaped like a key a service hands out. A
 /// workflow names the kind of connection it needs and never the key itself.
+///
+/// A key is looked for wherever it sits: after "key=", inside brackets or
+/// quotes, in any mix of capitals, and inside a web address.
 fn looks_like_a_secret(text: &str) -> bool {
+    if text.contains("-----BEGIN") {
+        return true;
+    }
+    // ASCII only, so every position in one is the same position in the other.
+    let lowered = text.to_ascii_lowercase();
+    holds_a_key(text, &lowered) || holds_a_bearer(text, &lowered) || holds_a_login(&lowered)
+}
+
+/// The shortest thing Sovra takes for a key.
+const KEY_CHARS: usize = 16;
+
+/// The run of letters, digits, "-", "_" and "." that `text` starts with.
+fn token(text: &str) -> &str {
+    let end = text
+        .find(|letter: char| !(letter.is_ascii_alphanumeric() || "-_.".contains(letter)))
+        .unwrap_or(text.len());
+    text.get(..end).unwrap_or(text)
+}
+
+/// Whether the character before `at` is a letter or a digit: the text there is
+/// the middle of a word and not the start of something.
+fn mid_word(text: &str, at: usize) -> bool {
+    text.get(..at)
+        .and_then(|before| before.chars().next_back())
+        .is_some_and(char::is_alphanumeric)
+}
+
+/// A key by the way it starts. Written exactly as the service writes it, the
+/// start is enough. In another mix of capitals it must also hold a digit, so
+/// that an ordinary long word is not taken for one.
+fn holds_a_key(text: &str, lowered: &str) -> bool {
     const STARTS: [&str; 10] = [
         "sk-",
         "ghp_",
@@ -1112,30 +1630,67 @@ fn looks_like_a_secret(text: &str) -> bool {
         "eyJ",
         "glpat-",
     ];
-    if text.contains("-----BEGIN") {
-        return true;
-    }
-    let mut words = text.split_whitespace().peekable();
-    while let Some(word) = words.next() {
-        let long_enough = word.len() >= 16;
-        if long_enough && STARTS.iter().any(|start| word.starts_with(start)) {
-            return true;
-        }
-        if word == "Bearer" && words.peek().is_some_and(|next| next.len() >= 16) {
-            return true;
-        }
-    }
-    false
+    STARTS.iter().any(|start| {
+        let small = start.to_ascii_lowercase();
+        lowered.match_indices(&small).any(|(at, _)| {
+            let found = token(text.get(at..).unwrap_or(""));
+            !mid_word(lowered, at)
+                && found.len() >= KEY_CHARS
+                && (found.starts_with(start) || found.bytes().any(|byte| byte.is_ascii_digit()))
+        })
+    })
+}
+
+/// "Bearer" and then a long token, in any mix of capitals.
+fn holds_a_bearer(text: &str, lowered: &str) -> bool {
+    const WORD: &str = "bearer";
+    lowered.match_indices(WORD).any(|(at, _)| {
+        let rest = text.get(at + WORD.len()..).unwrap_or("");
+        let after = rest.trim_start();
+        let found = after.split_whitespace().next().unwrap_or("");
+        let as_written = text
+            .get(at..)
+            .is_some_and(|here| here.starts_with("Bearer"));
+        !mid_word(lowered, at)
+            && after.len() < rest.len()
+            && found.len() >= KEY_CHARS
+            && (as_written || found.bytes().any(|byte| byte.is_ascii_digit()))
+    })
+}
+
+/// A web address that carries a login: a name and password before the "@", or
+/// a password, key or token among the things after the "?".
+fn holds_a_login(lowered: &str) -> bool {
+    lowered.match_indices("://").any(|(at, mark)| {
+        let address = lowered.get(at + mark.len()..).unwrap_or("");
+        let address = address.split_whitespace().next().unwrap_or("");
+        let host_end = address.find(['/', '?', '#']).unwrap_or(address.len());
+        let (host, rest) = address.split_at(host_end);
+        let in_host = host
+            .rsplit_once('@')
+            .and_then(|(login, _)| login.split_once(':'))
+            .is_some_and(|(_, password)| !password.is_empty());
+        let in_rest = rest.split(['?', '&', '#', ';']).any(|part| {
+            part.split_once('=')
+                .is_some_and(|(name, value)| looks_like_a_secret_name(name) && value.len() >= 8)
+        });
+        in_host || in_rest
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Timestamp;
     use crate::connection_catalogue::CatalogueKind;
-    use crate::workflows::definition::{ConnectionKind, FieldKind, FormField, Number, WorkflowId};
+    use crate::workflows::definition::{
+        ConnectionKind, FieldKind, FormField, Number, Value, WorkflowId,
+    };
     use crate::workflows::effects::ActionName;
+    use crate::workflows::start_time::{ClockTime, StartTime};
     use crate::workflows::testing::{
-        approval, asked_first, catalogue, invoices, morning, one_step, only_step,
+        approval, asked_first, catalogue, invoices, morning, morning_with_a_yes, one_step,
+        only_step,
     };
 
     fn messages(definition: &Definition) -> Vec<String> {
@@ -1416,7 +1971,8 @@ mod tests {
              and then there is nothing to use.",
         );
 
-        let mut definition = morning();
+        let mut definition = morning_with_a_yes();
+        definition.steps.pop();
         definition.steps.push(Step::Stop(StopStep {
             id: StepId::from("end"),
             message: Template(vec![Part::From(Reference::new("weather", []))]),
@@ -1425,7 +1981,7 @@ mod tests {
             "a whole result put into a sentence",
             definition,
             FindingKind::Reference,
-            "Step 5 puts the result into a sentence, and it is a group of details, not one \
+            "Step 4 puts the result into a sentence, and it is a group of details, not one \
              piece of text.",
         );
 
@@ -1615,7 +2171,7 @@ mod tests {
 
         let mut definition = invoices();
         definition.when = When::AtATime {
-            cadence: ScheduleCadence::Daily {
+            cadence: StartTime::Daily {
                 hour: 25,
                 minute: 0,
             },
@@ -1715,15 +2271,208 @@ mod tests {
             .steps
             .push(renamed(only_step("message.send"), "second"));
         add(
-            "two messages in one workflow",
+            "a question after a message",
             definition,
             FindingKind::AfterFinal,
-            "Step 4 comes after step 2, which cannot be put back. Only steps that read, or \
-             that are safe to repeat, may follow it. Move step 2 later, or split this into two \
-             workflows.",
+            "Step 3 comes after step 2, which cannot be put back, and a no, or no answer, at \
+             step 3 would end the workflow there with step 2 already done. Ask before step 2, \
+             or split this into two workflows.",
         );
 
-        let mut definition = morning();
+        let mut definition = asked_first("message.send");
+        definition.steps.push(Step::If(IfStep {
+            id: StepId::from("enough"),
+            left: Reference::new("ask", ["approved"]),
+            test: Comparison::Equals {
+                value: Input::Value(Value::YesNo(true)),
+            },
+            then: vec![Step::Stop(StopStep {
+                id: StepId::from("end"),
+                message: Template::plain("Sent"),
+            })],
+            otherwise: Vec::new(),
+        }));
+        definition
+            .steps
+            .push(renamed(only_step("notify.show"), "tell"));
+        add(
+            "a stop that can cut a run short after a message",
+            definition,
+            FindingKind::AfterFinal,
+            "Step 3.1 comes after step 2, which cannot be put back, and the stop at step 3.1 \
+             would end the workflow there with step 2 already done. Move the stop before step \
+             2, or split this into two workflows.",
+        );
+
+        let mut definition = asked_first("message.send");
+        definition.steps.push(Step::Wait(WaitStep {
+            id: StepId::from("hold"),
+            wait: WaitFor::Until {
+                at: Timestamp(1_798_189_200_000),
+                at_most_ms: 60_000,
+            },
+        }));
+        add(
+            "a wait that can run out after a message",
+            definition,
+            FindingKind::AfterFinal,
+            "Step 3 comes after step 2, which cannot be put back, and a wait that runs out at \
+             step 3 would end the workflow there with step 2 already done. Wait for a length \
+             of time instead, or move the wait before step 2, or split this into two workflows.",
+        );
+
+        add(
+            "a choice before a message, inside a branch",
+            morning(),
+            FindingKind::NeedsAskFirst,
+            "Step 2.2 cannot be put back once it is done, so the step right before it must ask \
+             for a yes or a no. The step before it asks for a choice, and no answer to that is \
+             a yes. Add an \"Ask me first\" that asks yes or no directly before step 2.2.",
+        );
+
+        let mut definition = asked_first("message.send");
+        ask_step(&mut definition, 0).answer = AskKind::Choice {
+            options: vec!["Send it".to_owned(), "Do not send it".to_owned()],
+        };
+        add(
+            "a choice where a yes or no is needed",
+            definition,
+            FindingKind::NeedsAskFirst,
+            "Step 2 cannot be put back once it is done, so the step right before it must ask \
+             for a yes or a no. The step before it asks for a choice, and no answer to that is \
+             a yes. Add an \"Ask me first\" that asks yes or no directly before step 2.",
+        );
+
+        let mut definition = asked_first("notify.show");
+        do_step(&mut definition, 1).inputs.insert(
+            "message".to_owned(),
+            Input::Template(Template(vec![
+                Part::Text("Approved: ".to_owned()),
+                Part::From(Reference::new("ask", ["approved"])),
+            ])),
+        );
+        add(
+            "a step that uses the yes that lets it through",
+            definition,
+            FindingKind::UsesOwnApproval,
+            "Step 2 uses the answer to step 1, the question that asks whether step 2 may go \
+             ahead. A yes covers exactly what step 2 will do, so that cannot depend on the \
+             answer. Take the answer out of step 2.",
+        );
+
+        let mut definition = one_step("files.move");
+        do_step(&mut definition, 0).inputs.insert(
+            "folder".to_owned(),
+            Input::Blank {
+                ask: "Which folder?".to_owned(),
+            },
+        );
+        add(
+            "a blank nobody has filled in",
+            definition,
+            FindingKind::Blank,
+            "Step 1 still has a blank: \"Which folder?\" Fill it in before this workflow is \
+             turned on.",
+        );
+
+        let mut definition = one_step("weather.today");
+        definition.limits.budgets.sends_per_run = 0;
+        add(
+            "a look-up with nothing allowed out",
+            definition,
+            FindingKind::Limits,
+            "Step 1 sends something out or looks something up on another computer, and this \
+             workflow's limit on that is 0, so step 1 can never run. Raise the limit, or remove \
+             the step.",
+        );
+
+        let mut definition = asked_first("notify.show");
+        definition.limits.max_steps = 1;
+        add(
+            "more steps than its own limit",
+            definition,
+            FindingKind::Limits,
+            "Every run of this workflow starts at least 2 steps, and its limit on steps is 1, \
+             so no run can finish. Raise the limit, or take steps out.",
+        );
+
+        let mut definition = one_step("notify.show");
+        for id in ["first", "second"] {
+            definition.steps.push(Step::Wait(WaitStep {
+                id: StepId::from(id),
+                wait: WaitFor::Duration { ms: 2_400_000 },
+            }));
+        }
+        add(
+            "waits that outlast the run between them",
+            definition,
+            FindingKind::Waiting,
+            "Every run of this workflow waits at least 1 hour and 20 minutes, longer than the \
+             1 hour one run may take, so no run can finish. Give the workflow more time, or its \
+             waits less.",
+        );
+
+        let mut definition = invoices();
+        definition.when = When::AtATime {
+            cadence: StartTime::OnceAt {
+                at: ClockTime::parse("2026-02-30T09:00").unwrap(),
+            },
+        };
+        add(
+            "a start on a day that does not exist",
+            definition,
+            FindingKind::StartTime,
+            "This workflow's start time cannot be used: that is not a date Sovra can use.",
+        );
+
+        let mut definition = invoices();
+        let Step::If(step) = &mut definition.steps[1] else {
+            panic!("expected an If");
+        };
+        let Step::Do(tell) = &mut step.otherwise[0] else {
+            panic!("expected a Do step");
+        };
+        tell.inputs.insert(
+            "message".to_owned(),
+            Input::Template(Template(vec![Part::From(Reference::new(
+                "approve",
+                ["approved"],
+            ))])),
+        );
+        add(
+            "a result from the other branch",
+            definition,
+            FindingKind::Reference,
+            "Step 2.2 uses a result of step 2.1, which is in the other branch of step 2 and \
+             never runs when step 2.2 does. Use a step that runs before step 2.",
+        );
+
+        let mut definition = one_step("notify.show");
+        definition.editor.notes.insert(
+            StepId::from("only"),
+            "Sam's key is sk-live-4f9a8b7c6d5e4f3a2b1c".to_owned(),
+        );
+        add(
+            "a key in a note",
+            definition,
+            FindingKind::SecretLooking,
+            "The note on step 1 holds text that looks like a password or a key. A workflow \
+             never holds one. Link the account instead.",
+        );
+
+        let mut definition = asked_first("notify.show");
+        ask_step(&mut definition, 0).who = vec![Who::Person {
+            name: "ghp_0123456789abcdefghij0123456789abcdef".to_owned(),
+        }];
+        add(
+            "a key where a person's name goes",
+            definition,
+            FindingKind::SecretLooking,
+            "Step 1 holds text that looks like a password or a key. A workflow never holds \
+             one. Link the account instead.",
+        );
+
+        let mut definition = morning_with_a_yes();
         definition
             .steps
             .insert(2, renamed(only_step("mail.move"), "file"));
@@ -1731,8 +2480,8 @@ mod tests {
             "a step that can fail for good after an If that may have sent",
             definition,
             FindingKind::AfterFinal,
-            "Step 3 comes after step 2.2, which cannot be put back. Only steps that read, or \
-             that are safe to repeat, may follow it. Move step 2.2 later, or split this into \
+            "Step 3 comes after step 2.3, which cannot be put back. Only steps that read, or \
+             that are safe to repeat, may follow it. Move step 2.3 later, or split this into \
              two workflows.",
         );
 
@@ -1743,7 +2492,7 @@ mod tests {
     fn the_examples_may_be_turned_on() {
         for definition in [
             invoices(),
-            morning(),
+            morning_with_a_yes(),
             one_step("weather.today"),
             one_step("mail.move"),
             one_step("files.move"),
@@ -1758,7 +2507,7 @@ mod tests {
     #[test]
     fn each_refused_workflow_is_told_exactly_why() {
         let corpus = refused();
-        assert!(corpus.len() >= 40, "only {} cases", corpus.len());
+        assert!(corpus.len() >= 55, "only {} cases", corpus.len());
         for (what, definition, kind, message) in corpus {
             let report = check(&definition, &catalogue());
             assert!(!report.is_ready(), "{what}: was not refused");
@@ -1833,16 +2582,16 @@ mod tests {
     #[test]
     fn a_step_inside_a_branch_may_follow_its_own_question_only() {
         // Asked inside the branch, directly before the message: allowed.
-        assert!(check(&morning(), &catalogue()).is_ready());
+        assert!(check(&morning_with_a_yes(), &catalogue()).is_ready());
         // The other branch is not "after" the message.
-        let mut definition = morning();
+        let mut definition = morning_with_a_yes();
         let Step::If(step) = &mut definition.steps[1] else {
             panic!("expected an If");
         };
         step.otherwise = vec![renamed(only_step("mail.move"), "file")];
         assert_eq!(messages(&definition), [] as [&str; 0]);
-        // Reading and repeat-safe steps may follow a message; so may waiting,
-        // asking and stopping.
+        // Reading and repeat-safe steps may follow a message; so may a wait
+        // for a length of time, and a stop with nothing after it.
         let mut definition = asked_first("message.send");
         definition
             .steps
@@ -1850,7 +2599,14 @@ mod tests {
         definition
             .steps
             .push(renamed(only_step("notify.show"), "tell"));
-        definition.steps.push(approval("more"));
+        definition.steps.push(Step::Wait(WaitStep {
+            id: StepId::from("pause"),
+            wait: WaitFor::Duration { ms: 60_000 },
+        }));
+        definition.steps.push(Step::Stop(StopStep {
+            id: StepId::from("end"),
+            message: Template::plain("Sent"),
+        }));
         assert_eq!(messages(&definition), [] as [&str; 0]);
     }
 
@@ -1880,9 +2636,21 @@ mod tests {
             "replace".to_owned(),
             Input::From(Reference::new("ask", ["replace"])),
         );
+        // Filling in a box is not a yes, so the form alone does not do.
+        assert_eq!(
+            messages(&definition),
+            [
+                "Step 2 cannot be put back once it is done, so the step right before it must \
+              ask for a yes or a no. The step before it asks for something to fill in, and \
+              no answer to that is a yes. Add an \"Ask me first\" that asks yes or no \
+              directly before step 2."
+            ]
+        );
+        // A yes or no after the form, directly before the move, does.
+        definition.steps.insert(1, approval("go"));
         assert_eq!(messages(&definition), [] as [&str; 0]);
-        // With the question taken away it is refused.
-        definition.steps.remove(0);
+        // With that question taken away it is refused again.
+        definition.steps.remove(1);
         let report = check(&definition, &catalogue());
         assert!(
             report
@@ -1950,6 +2718,274 @@ mod tests {
             otherwise: Vec::new(),
         }));
         assert_eq!(messages(&definition), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn waits_that_may_add_up_past_the_run_are_worth_knowing() {
+        // Each wait fits inside the hour a run has. Together they may not: a
+        // question opened 55 minutes in can wait 10 more.
+        let mut definition = asked_first("notify.show");
+        definition.steps.insert(
+            0,
+            Step::Wait(WaitStep {
+                id: StepId::from("pause"),
+                wait: WaitFor::Duration { ms: 3_300_000 },
+            }),
+        );
+        let report = check(&definition, &catalogue());
+        assert!(report.is_ready(), "{:#?}", report.findings);
+        let warnings: Vec<&Finding> = report.warnings().collect();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].kind, FindingKind::Waiting);
+        assert_eq!(
+            warnings[0].message,
+            "The waits in this workflow can add up to 1 hour and 5 minutes, longer than the 1 \
+             hour one run may take. A run that waits that long is stopped by its time limit. \
+             Give the workflow more time, or its waits less."
+        );
+        // The way through that waits least is what must fit.
+        let mut definition = one_step("weather.today");
+        let long = |id: &str| {
+            Step::Wait(WaitStep {
+                id: StepId::from(id),
+                wait: WaitFor::Duration { ms: 2_400_000 },
+            })
+        };
+        definition.steps.push(Step::If(IfStep {
+            id: StepId::from("wet"),
+            left: Reference::new("only", ["rain"]),
+            test: Comparison::Equals {
+                value: Input::Value(Value::YesNo(true)),
+            },
+            then: vec![long("first"), long("second")],
+            otherwise: Vec::new(),
+        }));
+        let report = check(&definition, &catalogue());
+        assert!(report.is_ready(), "{:#?}", report.findings);
+        assert_eq!(report.warnings().count(), 1);
+    }
+
+    #[test]
+    fn a_workflow_is_measured_along_its_shortest_way_through() {
+        let step = |id: &str| renamed(only_step("notify.show"), id);
+        let mut definition = one_step("weather.today");
+        definition.steps.push(Step::If(IfStep {
+            id: StepId::from("wet"),
+            left: Reference::new("only", ["rain"]),
+            test: Comparison::Equals {
+                value: Input::Value(Value::YesNo(true)),
+            },
+            then: vec![step("a"), step("b"), step("c")],
+            otherwise: vec![Step::Stop(StopStep {
+                id: StepId::from("dry"),
+                message: Template::plain("Dry"),
+            })],
+        }));
+        definition.steps.push(step("after"));
+        // The dry way starts one step and stops; the wet way starts five.
+        definition.limits.max_steps = 1;
+        assert_eq!(messages(&definition), [] as [&str; 0]);
+        // With no way out through the Stop, every run needs all five.
+        let Step::If(inner) = &mut definition.steps[1] else {
+            panic!("expected an If");
+        };
+        inner.otherwise = vec![step("d"), step("e"), step("f")];
+        assert_eq!(
+            messages(&definition),
+            [
+                "Every run of this workflow starts at least 5 steps, and its limit on steps is 1, \
+              so no run can finish. Raise the limit, or take steps out."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_key_is_looked_for_in_every_piece_of_text_the_file_holds() {
+        let key = "sk-live-4f9a8b7c6d5e4f3a2b1c";
+        let places: Vec<(&str, Definition)> = vec![
+            ("the title", {
+                let mut definition = one_step("notify.show");
+                definition.title = format!("Use {key}");
+                definition
+            }),
+            ("a label", {
+                let mut definition = one_step("notify.show");
+                definition
+                    .editor
+                    .labels
+                    .insert(StepId::from("only"), key.to_owned());
+                definition
+            }),
+            ("a note on a step that is not there", {
+                let mut definition = one_step("notify.show");
+                definition
+                    .editor
+                    .notes
+                    .insert(StepId::from("gone"), key.to_owned());
+                definition
+            }),
+            ("the words beside a box", {
+                let mut definition = asked_first("notify.show");
+                ask_step(&mut definition, 0).answer = AskKind::Form {
+                    fields: vec![FormField {
+                        name: "amount".to_owned(),
+                        label: format!("Amount ({key})"),
+                        kind: FieldKind::Number,
+                    }],
+                };
+                definition
+            }),
+            ("the name of a field", {
+                let mut definition = one_step("notify.show");
+                do_step(&mut definition, 0).inputs.insert(
+                    "message".to_owned(),
+                    Input::Value(Value::record([(key, Value::text("x"))])),
+                );
+                definition
+            }),
+            ("a blank's question", {
+                let mut definition = one_step("notify.show");
+                do_step(&mut definition, 0).inputs.insert(
+                    "message".to_owned(),
+                    Input::Blank {
+                        ask: format!("Is it {key}?"),
+                    },
+                );
+                definition
+            }),
+            ("a step inside an If", {
+                let mut definition = invoices();
+                let Step::If(step) = &mut definition.steps[1] else {
+                    panic!("expected an If");
+                };
+                let Step::Do(tell) = &mut step.otherwise[0] else {
+                    panic!("expected a Do step");
+                };
+                tell.inputs
+                    .insert("message".to_owned(), fixed(&format!("key={key}")));
+                definition
+            }),
+        ];
+        for (place, definition) in places {
+            let report = check(&definition, &catalogue());
+            assert!(
+                report
+                    .errors()
+                    .any(|finding| finding.kind == FindingKind::SecretLooking),
+                "{place}: {:#?}",
+                report.findings
+            );
+        }
+        // The step inside the If is the one that is named.
+        let mut definition = invoices();
+        let Step::If(step) = &mut definition.steps[1] else {
+            panic!("expected an If");
+        };
+        let Step::Do(tell) = &mut step.otherwise[0] else {
+            panic!("expected a Do step");
+        };
+        tell.inputs
+            .insert("message".to_owned(), fixed(&format!("key={key}")));
+        let report = check(&definition, &catalogue());
+        let found = report.errors().next().unwrap();
+        assert_eq!(found.step, Some(StepId::from("tell")));
+        assert!(found.message.starts_with("Step 2.2 holds text"));
+    }
+
+    #[test]
+    fn ordinary_words_are_not_taken_for_keys() {
+        for text in [
+            "Ask me first before sending anything",
+            "risk-assessment-for-the-third-quarter",
+            "The bearer of this note is responsible for it",
+            "Bearer shares",
+            "https://example.com/reports/2026?page=2&sort=newest",
+            "https://example.com:8080/a@b",
+            "Reads the newest invoice and asks before a large one is paid.",
+            "eyjafjallajokull-and-other-volcanoes",
+            "task-list-for-the-family-holiday",
+        ] {
+            assert!(!looks_like_a_secret(text), "{text}");
+        }
+        for text in [
+            "AKIAIOSFODNNEXAMPLEX",
+            "akia0123456789abcdef",
+            "token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.abc",
+            "Bearer abcdefghijklmnopqrstuvwxyz",
+            "https://example.com/feed?api_key=4f9a8b7c6d5e",
+            "-----BEGIN PRIVATE KEY-----",
+        ] {
+            assert!(looks_like_a_secret(text), "{text}");
+        }
+    }
+
+    /// The checker meets files Sovra did not write, so its work must grow in
+    /// step with the file and no faster. This builds the largest file Sovra
+    /// reads, shaped to be the worst case for a checker that copies what it
+    /// knows at every **If**: thousands of them, each after thousands of
+    /// steps.
+    #[test]
+    fn the_largest_file_sovra_reads_is_checked_in_well_under_a_second() {
+        use crate::workflows::definition::MAX_DEFINITION_BYTES;
+
+        let mut definition = one_step("weather.today");
+        let pair = |index: usize| {
+            [
+                Step::Wait(WaitStep {
+                    id: StepId::from(format!("w{index}").as_str()),
+                    wait: WaitFor::Duration { ms: 1_000 },
+                }),
+                Step::If(IfStep {
+                    id: StepId::from(format!("i{index}").as_str()),
+                    left: Reference::new("only", ["rain"]),
+                    test: Comparison::IsEmpty,
+                    then: vec![Step::Wait(WaitStep {
+                        id: StepId::from(format!("t{index}").as_str()),
+                        wait: WaitFor::Duration { ms: 1_000 },
+                    })],
+                    otherwise: Vec::new(),
+                }),
+            ]
+        };
+        let one = serde_json::to_string(&pair(1_000)).unwrap().len();
+        let pairs = (MAX_DEFINITION_BYTES - 2_000) / one;
+        for index in 0..pairs {
+            definition.steps.extend(pair(index));
+        }
+        let text = serde_json::to_string(&definition).unwrap();
+        assert!(
+            text.len() <= MAX_DEFINITION_BYTES && text.len() > MAX_DEFINITION_BYTES * 9 / 10,
+            "{} bytes",
+            text.len()
+        );
+        let definition = Definition::from_json(&text).unwrap();
+        let steps = definition.outline().len();
+        assert!(steps > 3_000, "only {steps} steps");
+
+        let started = std::time::Instant::now();
+        let report = check(&definition, &catalogue());
+        let took = started.elapsed();
+        assert!(!report.is_ready());
+        assert!(
+            took < std::time::Duration::from_secs(1),
+            "checking {steps} steps took {took:?}"
+        );
+        // Shown with --nocapture, for anyone who wants the number.
+        println!("checked {steps} steps in {took:?}");
+        // Nothing was skipped to get there: the last step was looked at.
+        let last = format!("w{}", pairs - 1);
+        let mut broken = definition;
+        let Some(Step::If(inner)) = broken.steps.last_mut() else {
+            panic!("expected an If");
+        };
+        inner.left = Reference::new(&last, []);
+        let report = check(&broken, &catalogue());
+        assert!(
+            report
+                .errors()
+                .any(|finding| finding.kind == FindingKind::Reference),
+            "the last step was not checked"
+        );
     }
 
     #[test]
