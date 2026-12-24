@@ -105,10 +105,15 @@ flowchart LR
   whether it is news, and the inbox is saved (owner-only file
   `notifications/inbox.json`), published to the window and to phones. To add a new
   kind of notification, add a case to `Deriver::observe` and a test; do not send
-  notifications from features directly. The one exception has a notification
-  and no event to stand for it: a workflow's own **Show a notification** step
-  posts through `NotificationPoster`, which hands the item to the same inbox
-  and hears whether it was taken in. Nothing starts that step yet.
+  notifications from features directly. A workflow run that waits for an answer
+  is one such case: each open question is one item, taken away when it is
+  answered or runs out of time
+  ([Workflow internals](workflow-internals.md#the-bell-and-staying-when-the-window-closes)).
+  The one exception has a notification and no event to stand for it: a
+  workflow's own **Show a notification** step posts through
+  `NotificationPoster`, which hands the item to the same inbox and hears
+  whether it was taken in. No screen starts a workflow yet, so nobody sees
+  either item today.
 - **Updates** (`sovra-runtime/src/updates.rs`) run on one worker, so checks,
   downloads and installs never overlap. The first check waits 20 seconds after
   start (skipped if one ran in the last hour), then every 6 hours plus a random

@@ -504,6 +504,9 @@ pub struct WorkspaceState {
     /// Saved workflows and the one that is open, folded from
     /// [`Event::WorkflowDesk`].
     pub workflow_desk: crate::workflow_desk::DeskState,
+    /// Runs, open questions and whether everything is stopped, folded from
+    /// [`Event::Workflow`].
+    pub workflow_runs: crate::workflow_runs::RunsState,
     /// Shared, so the Decisions page reads it on every redraw without
     /// copying every record; a decision event copies it only while a reader
     /// still holds the old one.
@@ -611,6 +614,7 @@ impl WorkspaceState {
             team: crate::teams::TeamRoster::default(),
             artifacts: crate::artifacts::ArtifactLibrary::default(),
             workflow_desk: crate::workflow_desk::DeskState::default(),
+            workflow_runs: crate::workflow_runs::RunsState::default(),
             decisions: std::sync::Arc::default(),
             records: std::sync::Arc::default(),
             projects: crate::projects::ProjectsState::default(),
@@ -1654,6 +1658,10 @@ impl WorkspaceState {
             }
             Event::WorkflowDesk(event) => {
                 self.workflow_desk.apply(event);
+                None
+            }
+            Event::Workflow(event) => {
+                self.workflow_runs.apply(event);
                 None
             }
             Event::Decisions(event) => {

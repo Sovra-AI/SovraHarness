@@ -81,6 +81,7 @@ pub mod workflow_builder;
 pub mod workflow_chat;
 pub mod workflow_desk;
 pub mod workflow_files;
+pub mod workflow_runs;
 pub mod workflows;
 mod workspace;
 

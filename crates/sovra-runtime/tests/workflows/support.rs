@@ -249,6 +249,17 @@ pub(crate) struct Store {
     life: Arc<Life>,
 }
 
+impl Store {
+    /// A way to the disk for a driver the test does not start itself: the
+    /// one the runtime starts when it is given this store.
+    pub(crate) fn on(disk: &Arc<Disk>, life: &Arc<Life>) -> Self {
+        Self {
+            disk: Arc::clone(disk),
+            life: Arc::clone(life),
+        }
+    }
+}
+
 #[async_trait]
 impl WorkflowStore for Store {
     async fn next_owner(&self) -> Result<u64, WorkflowError> {

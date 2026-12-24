@@ -1077,6 +1077,108 @@ fn a_new_workflow_is_listed_opened_and_matched_to_its_request() {
 }
 
 #[test]
+fn a_helpers_request_always_carries_the_mark_and_a_count_from_zero_never_does() {
+    for number in [0, 1, 4, u64::from(u32::MAX), HELPER_REQUEST_MARK | 9] {
+        let sent = match (HelperRequest::CreateDraft {
+            request_id: number,
+            title: "Morning summary".into(),
+            description: String::new(),
+        })
+        .into_command()
+        {
+            DeskCommand::CreateDraft { request_id, .. } => request_id,
+            other => panic!("a draft is asked for: {other:?}"),
+        };
+        assert!(is_helper_request(sent), "{number}");
+        assert_eq!(sent, helper_request_id(number));
+        assert_eq!(
+            sent & !HELPER_REQUEST_MARK,
+            number & !HELPER_REQUEST_MARK,
+            "the asker's own number is still there to be read"
+        );
+    }
+    // A screen counting its requests up from zero stays clear of the mark.
+    for own in [0, 1, 4, u64::from(u32::MAX), HELPER_REQUEST_MARK - 1] {
+        assert!(!is_helper_request(own), "{own}");
+    }
+}
+
+#[test]
+fn what_the_helper_made_or_was_refused_is_never_taken_for_the_persons() {
+    let mut state = DeskState::default();
+    // The person asked for a draft under number 4 and has one open meanwhile.
+    let mine = seen_as("mine", "My own");
+    state.apply(&DeskEvent::Opened { view: mine.clone() });
+
+    // The helper's draft arrives, under the helper's number 4.
+    let helpers = seen_as("helpers", "Built in chat");
+    state.apply(&DeskEvent::Created {
+        request_id: helper_request_id(4),
+        by: Proposer::Helper,
+        view: helpers.clone(),
+    });
+    assert_eq!(state.created, None, "it answers nothing the person asked");
+    assert_eq!(state.open, Some(mine.clone()), "what is open stays open");
+    assert!(
+        state.row(&WorkflowId::from("helpers")).is_some(),
+        "it is in the list"
+    );
+
+    // Neither half of the rule is enough for it to count as the person's:
+    // not who made it, and not the number alone.
+    state.apply(&DeskEvent::Created {
+        request_id: 4,
+        by: Proposer::Helper,
+        view: helpers.clone(),
+    });
+    state.apply(&DeskEvent::Created {
+        request_id: helper_request_id(4),
+        by: Proposer::Person,
+        view: helpers,
+    });
+    assert_eq!(state.created, None);
+    assert_eq!(state.open, Some(mine));
+
+    // A draft of the helper's that was refused, or could not be saved, is
+    // the helper's to hear about.
+    state.apply(&DeskEvent::Refused {
+        id: None,
+        request_id: Some(helper_request_id(5)),
+        refusal: DeskRefusal::plain(Asked::Create, Proposer::Helper, "No."),
+    });
+    state.apply(&DeskEvent::Failed {
+        id: None,
+        request_id: Some(helper_request_id(6)),
+        message: "Sovra could not save this workflow.".into(),
+    });
+    assert_eq!(state.refusal, None);
+    assert_eq!(state.notice, None);
+    // So is a change of the helper's that was refused, to the workflow the
+    // person has open and with no number on it at all.
+    state.apply(&DeskEvent::Refused {
+        id: Some(WorkflowId::from("mine")),
+        request_id: None,
+        refusal: DeskRefusal::plain(Asked::Edit, Proposer::Helper, "No."),
+    });
+    assert_eq!(state.refusal, None);
+    assert_eq!(state.open_refusal(), None);
+    // The person's own refused change to it is shown.
+    state.apply(&refused(Some("mine")));
+    assert!(state.open_refusal().is_some());
+    state.refusal = None;
+
+    // The person's own draft, under their number 4, is theirs.
+    let made = seen_as("made", "Mine too");
+    state.apply(&DeskEvent::Created {
+        request_id: 4,
+        by: Proposer::Person,
+        view: made.clone(),
+    });
+    assert_eq!(state.created, Some((4, WorkflowId::from("made"))));
+    assert_eq!(state.open, Some(made));
+}
+
+#[test]
 fn a_change_updates_the_row_and_the_open_workflow_only_when_it_is_that_one() {
     let mut state = DeskState::default();
     let first = seen_as("a", "First");

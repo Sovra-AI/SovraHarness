@@ -28,6 +28,7 @@ use crate::code::{CodeEvent, event_session};
 use crate::protocol::Event;
 use crate::schedules::{RunOutcome, ScheduleEvent};
 use crate::updates::{UpdateEvent, UpdateStatus};
+use crate::workflow_runs::{QuestionRow, WorkflowEvent};
 
 /// Most items the inbox keeps.
 pub const MAX_KEPT: usize = 100;
@@ -62,7 +63,8 @@ pub enum NotificationKind {
     General,
     /// A coding agent: it needs the person, finished, or could not carry on.
     Agent,
-    /// A workflow's own **Show a notification** step.
+    /// A workflow: one of its runs waits for the person's answer, or its own
+    /// **Show a notification** step has something to say.
     Workflow,
 }
 
@@ -418,6 +420,16 @@ pub struct Deriver {
     seeded: bool,
     /// Every coding agent, so an item can say which one and what it wants.
     agents: AgentBoard,
+    /// The key of every workflow question that has an item now, so an item
+    /// is taken away when its question is answered or runs out of time.
+    workflow_questions: BTreeSet<String>,
+}
+
+/// The key of the one item an open workflow question has. `question` is
+/// [`QuestionRow::key`](crate::workflow_runs::QuestionRow::key), so the same
+/// question read again is the same item.
+pub fn workflow_question_key(question: &str) -> String {
+    format!("workflow-question:{question}")
 }
 
 /// The key of the one item a coding agent has at a time: what it needs now replaces
@@ -641,7 +653,46 @@ impl Deriver {
         if let Event::Code(event) = event {
             return self.agent(event, now);
         }
+        if let Event::Workflow(WorkflowEvent::Questions { questions, .. }) = event {
+            return self.workflow_questions(questions, now);
+        }
         Vec::new()
+    }
+
+    /// One item for each open question: "Morning note needs you", with the
+    /// question cut short under it. The list is every question that is open,
+    /// so an item whose question is no longer in it is taken away: it was
+    /// answered, it ran out of time, or its run ended.
+    fn workflow_questions(&mut self, questions: &[QuestionRow], now: Timestamp) -> Vec<Derived> {
+        let open: BTreeSet<String> = questions
+            .iter()
+            .map(|question| workflow_question_key(&question.key()))
+            .collect();
+        let mut derived: Vec<Derived> = self
+            .workflow_questions
+            .difference(&open)
+            .cloned()
+            .map(Derived::Retract)
+            .collect();
+        // Posting the same words again changes nothing, so a list read twice
+        // neither adds an item nor raises the computer's notification again.
+        derived.extend(questions.iter().map(|question| {
+            let title = if question.title.trim().is_empty() {
+                "A workflow needs you".to_owned()
+            } else {
+                format!("{} needs you", question.title)
+            };
+            Derived::Post(Notification::new(
+                workflow_question_key(&question.key()),
+                NotificationKind::Workflow,
+                Priority::High,
+                title,
+                summary(&question.words),
+                now,
+            ))
+        }));
+        self.workflow_questions = open;
+        derived
     }
 
     fn schedules(

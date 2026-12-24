@@ -32,7 +32,14 @@ impl Fixture {
         let folder = tempfile::tempdir().unwrap();
         let (sender, events) = async_channel::unbounded();
         let artifacts = ArtifactRuntime::new(None, sender.clone(), folder.path().into(), None);
-        let desk = WorkflowDesk::start(None, artifacts, sender, &tokio::runtime::Handle::current());
+        let (turned_off, _nobody_listens) = async_channel::unbounded();
+        let desk = WorkflowDesk::start(
+            None,
+            artifacts,
+            sender,
+            turned_off,
+            &tokio::runtime::Handle::current(),
+        );
         let builders = ChatBuilders::new(desk.reader());
         Self {
             desk,
@@ -357,7 +364,12 @@ async fn a_draft_is_built_in_small_edits_through_a_refusal_to_ready() {
 async fn a_folder_given_by_a_bare_name_is_refused_and_a_blank_is_taken() {
     let fixture = Fixture::new();
     let (turn, view) = made(&fixture).await;
-    let why = builtin_actions()
+    // The list of actions the desk decides with is the one the port checks
+    // a place against.
+    let why = fixture
+        .desk
+        .reader()
+        .catalogue()
         .get(&ActionName::from("files.list"))
         .expect("listing files is built in")
         .inputs["folder"]

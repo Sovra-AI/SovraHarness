@@ -21,6 +21,7 @@ use crate::code::{CallState, CodeEvent};
 use crate::remote_control::RemoteEvent;
 use crate::training::tune::TunePhase;
 use crate::training::{TrainingPhase, TrainingState};
+use crate::workflow_runs::WorkflowEvent;
 
 /// How long Sovra waits with no window and nothing left to do before it quits.
 pub const LINGER: Duration = Duration::from_mins(10);
@@ -48,6 +49,11 @@ pub struct Residency {
     pub terminals: usize,
     /// Chat and team replies being written.
     pub replies: usize,
+    /// Workflow runs in progress that are not waiting for the person: working,
+    /// or waiting for a time or for their turn.
+    pub workflows: usize,
+    /// Workflow runs waiting for the person's answer.
+    pub workflow_questions: usize,
     pub training: bool,
     /// The person left phone access on, whether or not a phone can get in right now.
     pub phone_access: bool,
@@ -87,6 +93,16 @@ impl Residency {
             self.replies,
             "reply is being written",
             "replies are being written",
+        );
+        counted(
+            self.workflows,
+            "workflow is running",
+            "workflows are running",
+        );
+        counted(
+            self.workflow_questions,
+            "workflow needs you",
+            "workflows need you",
         );
         if self.training {
             parts.push("training is running".to_owned());
@@ -135,6 +151,19 @@ impl Residency {
             "reply that is being written",
             "replies that are being written",
         );
+        // A run is kept step by step, so quitting does not end it: it waits,
+        // and carries on when Sovra is opened again. Until then it does
+        // nothing, and a question's time keeps running.
+        counted(
+            self.workflows,
+            "workflow run, until Sovra is opened again",
+            "workflow runs, until Sovra is opened again",
+        );
+        counted(
+            self.workflow_questions,
+            "workflow waiting for your answer, until Sovra is opened again",
+            "workflows waiting for your answer, until Sovra is opened again",
+        );
         if self.training {
             lines.push("Training".to_owned());
         }
@@ -162,10 +191,13 @@ impl Residency {
     }
 
     /// Everything an update would stop for good, one line each: phone access comes
-    /// back by itself when the new version starts. An update with any asks first.
+    /// back by itself when the new version starts, and so do workflow runs, which
+    /// carry on from where they were. An update with any asks first.
     pub fn update_stops(&self) -> Vec<String> {
         Self {
             phone_access: false,
+            workflows: 0,
+            workflow_questions: 0,
             ..*self
         }
         .will_stop()
@@ -232,6 +264,9 @@ pub struct Tracker {
     commands: BTreeSet<(String, String)>,
     terminals: BTreeSet<(String, u32)>,
     replies: usize,
+    /// Workflow runs in progress, and how many of them wait for the person.
+    workflow_runs: usize,
+    workflow_questions: usize,
     training: bool,
     phone_access: bool,
     last: Residency,
@@ -249,6 +284,10 @@ impl Tracker {
             Event::Code(CodeEvent::Delta { .. }) => return None,
             Event::Code(event) => self.code(event),
             Event::Training(event) => self.training = teaches(&event.0),
+            Event::Workflow(WorkflowEvent::Standing(standing)) => {
+                self.workflow_runs = standing.in_progress;
+                self.workflow_questions = standing.needs_you;
+            }
             Event::RemoteControl(event) => {
                 if let RemoteEvent::State(state) = event.as_ref() {
                     self.phone_access = state.generation.is_some() || state.coming_back;
@@ -333,6 +372,9 @@ impl Tracker {
             commands: self.commands.len(),
             terminals: self.terminals.len(),
             replies: self.replies,
+            // A run that waits for the person is counted once, as a question.
+            workflows: self.workflow_runs.saturating_sub(self.workflow_questions),
+            workflow_questions: self.workflow_questions.min(self.workflow_runs),
             training: self.training,
             phone_access: self.phone_access,
         };
