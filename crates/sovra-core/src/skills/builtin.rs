@@ -56,6 +56,7 @@ impl Skill {
             "try-first" => "Choose which helper to try first",
             "what-to-teach" => "See what is ready to teach",
             "schedules" => "One-time and repeating tasks that run on their own",
+            "workflows" => "Automate a task",
             "agents" => "Use a cheap AI for easy questions and a strong one for hard ones",
             "development" => "Test Sovra while developing",
             "report-bug" => "Report a problem with Sovra",
@@ -234,6 +235,10 @@ impl Skill {
             "schedules" => (
                 "Opens Schedules so you can set a one-time or repeating task in plain words (in 1 minute, just once, or every morning at 6:15), including a WhatsApp or Telegram text that goes out at that time, different messages that take turns each run, a set number of messages spaced apart (ten notes, one every 10 minutes), a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time.".to_owned(),
                 "/schedules ".to_owned(),
+            ),
+            "workflows" => (
+                "When an invoice arrives, read it, ask me if it is over 500, then file it.".to_owned(),
+                "/workflows When an invoice arrives, read it, ask me if it is over 500, then file it.".to_owned(),
             ),
             "agents" => (
                 "Open Models, turn on Choose an AI by how hard the question is under Your chat AI, pick a strong AI that thinks hard for complex questions, then try: Think hard: plan a week of dinners for a family of four on a budget.".to_owned(),
@@ -860,6 +865,15 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Open one-time and repeating tasks that run on their own, including a WhatsApp or Telegram text, a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time.",
             SkillAction::Schedules,
             &[],
+        ),
+        action(
+            "workflows",
+            "Automate a task",
+            // Temporary (plan wave 2): the last sentence goes once a workflow can
+            // be built and run.
+            "Describe a task you want done the same way every time, like filing each new invoice, and find it on the Workflows page. Sovra cannot build or run workflows in this version yet, so for now the page shows what you asked for.",
+            SkillAction::Workflows,
+            &["workflow", "automate"],
         ),
         action(
             "agents",
@@ -1515,6 +1529,7 @@ fn action(
         "find-patterns" => "Optional words, like research",
         "install-plugin" => "A GitHub address (https or SSH) or a folder's full path",
         "tell-sessions" => "What the sessions should know",
+        "workflows" => "What you want done, in your own words",
         "bring-in" | "update-copy" => {
             "The session's number, like 2 (blank for the one you have open)"
         }

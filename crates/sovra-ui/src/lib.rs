@@ -64,6 +64,7 @@ mod server_settings;
 mod service_connect_view;
 mod settings_view;
 mod shell;
+mod side_pane;
 mod sidebar;
 mod silent_copy;
 mod skill_help;
@@ -80,6 +81,7 @@ mod window_bound;
 mod window_host;
 mod work_log;
 pub mod workflow_panel;
+mod workflows_view;
 
 use gpui_kit::{App, Global};
 use sovra_runtime::Client;

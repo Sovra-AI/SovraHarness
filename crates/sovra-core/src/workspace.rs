@@ -51,10 +51,13 @@ pub enum NavTab {
     Plugins,
     /// Chats, files and notes kept together for one piece of work.
     Projects,
+    /// Tasks Sovra does the same way every time. Appended, like the pages
+    /// before it, so existing discriminants stay stable.
+    Workflows,
 }
 
 impl NavTab {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Chat,
         Self::Projects,
         Self::Code,
@@ -67,6 +70,7 @@ impl NavTab {
         Self::Plugins,
         Self::Models,
         Self::Schedules,
+        Self::Workflows,
         Self::Connections,
         Self::Settings,
     ];
@@ -87,6 +91,7 @@ impl NavTab {
             Self::Training => "Training",
             Self::Plugins => "Plugins",
             Self::Projects => "Projects",
+            Self::Workflows => "Workflows",
         }
     }
 
@@ -106,6 +111,7 @@ impl NavTab {
             Self::Training => crate::models::ChromeKey::NavTraining,
             Self::Plugins => crate::models::ChromeKey::NavPlugins,
             Self::Projects => crate::models::ChromeKey::NavProjects,
+            Self::Workflows => crate::models::ChromeKey::NavWorkflows,
         }
     }
 
@@ -125,6 +131,7 @@ impl NavTab {
             Self::Training => crate::models::ChromeKey::NavTrainingTooltip,
             Self::Plugins => crate::models::ChromeKey::NavPluginsTooltip,
             Self::Projects => crate::models::ChromeKey::NavProjectsTooltip,
+            Self::Workflows => crate::models::ChromeKey::NavWorkflowsTooltip,
         }
     }
 
@@ -192,10 +199,12 @@ pub enum TourStep {
     Training,
     /// Projects: chats, files and notes for one thing, kept together.
     Projects,
+    /// Workflows: tasks done the same way every time.
+    Workflows,
 }
 
 impl TourStep {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Welcome,
         Self::ConnectAi,
         Self::AskAnything,
@@ -207,6 +216,7 @@ impl TourStep {
         Self::Team,
         Self::Code,
         Self::Schedules,
+        Self::Workflows,
         Self::SavedWork,
         Self::Groups,
         Self::Training,
@@ -229,10 +239,11 @@ impl TourStep {
             Self::Team => 8,
             Self::Code => 9,
             Self::Schedules => 10,
-            Self::SavedWork => 11,
-            Self::Groups => 12,
-            Self::Training => 13,
-            Self::MakeItYours => 14,
+            Self::Workflows => 11,
+            Self::SavedWork => 12,
+            Self::Groups => 13,
+            Self::Training => 14,
+            Self::MakeItYours => 15,
         }
     }
 
@@ -253,6 +264,7 @@ impl TourStep {
             Self::Team => NavTab::Team,
             Self::Code => NavTab::Code,
             Self::Schedules => NavTab::Schedules,
+            Self::Workflows => NavTab::Workflows,
             Self::SavedWork => NavTab::Artifacts,
             Self::Groups => NavTab::Groups,
             Self::Training => NavTab::Training,
@@ -273,6 +285,7 @@ impl TourStep {
             Self::Team => "Meet your AI team",
             Self::Code => "Build and fix software",
             Self::Schedules => "Put jobs on autopilot",
+            Self::Workflows => "Hand over a routine task",
             Self::SavedWork => "Find your saved work",
             Self::Groups => "Share with family or a team",
             Self::Training => "Teach your own small AI",
@@ -316,6 +329,11 @@ impl TourStep {
             Self::Schedules => {
                 "Ask Sovra to do something on its own at a set time, like a morning news summary every weekday. You can pause a job anytime. Keep Sovra open so jobs can run."
             }
+            // Temporary (plan wave 2): the last sentence goes once a workflow
+            // can be built and run.
+            Self::Workflows => {
+                "A workflow is a task with several steps that Sovra does the same way every time, like reading each new invoice, asking you about the large ones and filing the rest. You describe it in chat in ordinary words. Sovra cannot build or run workflows in this version yet. This page is where yours will be kept."
+            }
             Self::SavedWork => {
                 "Letters, lists, tables, code and pictures that Sovra makes are kept here, so nothing gets lost. Press Save under any reply to add it. Open a saved piece to read it, copy it or save it to your computer."
             }
@@ -358,6 +376,7 @@ impl TourStep {
             Self::Schedules => {
                 Some("Press Create schedule, then type what Sovra should do and when.")
             }
+            Self::Workflows => Some("Press Describe a task in chat, then say what you want done."),
             Self::Training => Some(
                 "Press Start training to try the garden sample. Nothing starts, and no text leaves this computer, until you press the button.",
             ),
@@ -3031,6 +3050,51 @@ mod tests {
         }
         let connect = TourStep::ConnectAi.explanation();
         assert!(connect.contains("OpenRouter") && connect.contains("Ollama"));
+    }
+
+    #[test]
+    fn workflows_is_a_page_after_schedules_with_its_own_tour_stop() {
+        // Appended: the pages that were there keep their numbers, which the
+        // sidebar uses in its element ids.
+        assert_eq!(NavTab::Projects as usize, 13);
+        assert_eq!(NavTab::Workflows as usize, 14);
+        let place = |tab| NavTab::ALL.iter().position(|each| *each == tab);
+        assert_eq!(
+            place(NavTab::Workflows),
+            place(NavTab::Schedules).map(|at| at + 1)
+        );
+        assert_eq!(NavTab::Workflows.label(), "Workflows");
+        let english = crate::models::UiLanguage::english();
+        assert_eq!(NavTab::Workflows.label_in(&english), "Workflows");
+        assert_eq!(
+            crate::models::chrome(&english, NavTab::Workflows.tooltip_key()),
+            "Tasks Sovra does the same way every time"
+        );
+        assert_eq!(
+            window_title(
+                ScreenRoute::MainWorkspace,
+                NavTab::Workflows,
+                "Sovra",
+                &english,
+                0
+            ),
+            "Workflows — Sovra"
+        );
+
+        let step = TourStep::Workflows;
+        assert_eq!(step.target_tab(), NavTab::Workflows);
+        assert_eq!(step.previous(), Some(TourStep::Schedules));
+        assert_eq!(step.next(), Some(TourStep::SavedWork));
+        assert_eq!(TourStep::COUNT, 16);
+        // The stop is honest about what this version does.
+        assert!(
+            step.explanation()
+                .contains("cannot build or run workflows in this version yet")
+        );
+        assert!(
+            step.try_this()
+                .is_some_and(|words| words.contains("Describe a task in chat"))
+        );
     }
 
     fn loaded(onboarding_completed: bool) -> Event {
