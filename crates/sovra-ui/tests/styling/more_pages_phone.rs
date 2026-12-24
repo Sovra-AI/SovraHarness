@@ -1,11 +1,13 @@
 //! Every non-Chat sidebar tab observed and navigated through a paired phone's request path.
 //!
-//! Covers all 14 options reachable from the mobile **More** menu (`Projects`, `Code`,
+//! Covers all 13 options reachable from the mobile **More** menu (`Projects`, `Code`,
 //! `Skills`, `Plugins`, `Team`, `Artifacts`, `Schedules`, `Groups`, `Models`, `Training`,
-//! `My AIs`, `Knowledge`, `Connections`, `Settings`), verifying:
+//! `Knowledge`, `Connections`, `Settings`), verifying:
 //! - Canonical `active_tab`, `active_tab_title`, and complete `nav_tabs` metadata.
 //! - Every page's primary scroller exposes `Role::ScrollView` with an accessible label.
 //! - `Sidebar navigation` exposes `Role::ScrollView` on both docked and short/collapsed windows.
+//! - `Models` holds **Your chat AI** and **Browse all models**; the sidebar, and so
+//!   the **More** menu, has no separate page for the chat AI.
 //! - Interactive controls (including `Team` member cards, `Schedules` rows, `Skills` cards,
 //!   and `Artifacts` tabs) stay visible, distinct, and tappable on phones.
 //! - Remote-only OS file pickers (`Training -> Use a text file`, `Knowledge -> Add folders`,
@@ -30,7 +32,7 @@ use sovra_core::{
 };
 use sovra_ui::design;
 
-const EXPECTED_TABS: [&str; 15] = [
+const EXPECTED_TABS: [&str; 14] = [
     "Chat",
     "Projects",
     "Code",
@@ -42,7 +44,6 @@ const EXPECTED_TABS: [&str; 15] = [
     "Groups",
     "Models",
     "Training",
-    "My AIs",
     "Knowledge",
     "Connections",
     "Settings",
@@ -175,7 +176,15 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
         names(&initial)
     );
 
-    let pages: [(&str, &str, Option<&str>); 13] = [
+    // The chat AI has no page of its own: a phone's More list is the sidebar's
+    // buttons, and none of them is named for it.
+    assert!(
+        anywhere(&initial, "Button", "My AIs").is_none(),
+        "the sidebar still lists My AIs: {}",
+        names(&initial)
+    );
+
+    let pages: [(&str, &str, Option<&str>); 12] = [
         ("Projects", "Projects", Some("more-projects")),
         ("Skills", "Skills", Some("more-skills")),
         ("Plugins", "Plugins", Some("more-plugins")),
@@ -185,7 +194,6 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
         ("Groups", "Groups", Some("more-groups")),
         ("Models", "Models", Some("more-models")),
         ("Training", "Training", Some("more-training")),
-        ("My AIs", "My AIs", None),
         ("Knowledge", "Knowledge", Some("more-knowledge")),
         ("Connections", "Connections", Some("more-connections")),
         ("Settings", "Settings", Some("more-settings")),
@@ -214,6 +222,20 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
         }
         if let Some(name) = fixture_name {
             keep(name, &view);
+        }
+        if tab == "Models" {
+            // What the My AIs page held is read here, with the full list one press away.
+            for (role, label) in [
+                ("Heading", "Your chat AI"),
+                ("Heading", "Browse all models"),
+                ("Button", "Open the full list of models"),
+            ] {
+                assert!(
+                    anywhere(&view, role, label).is_some(),
+                    "Models has no {role} {label:?}: {}",
+                    names(&view)
+                );
+            }
         }
         if tab == "Team" {
             assert!(

@@ -8,6 +8,10 @@ mod agent_progress;
 mod artifact_library;
 #[path = "styling/artifact_source.rs"]
 mod artifact_source;
+#[path = "styling/chat_ai_on_models.rs"]
+mod chat_ai_on_models;
+#[path = "styling/chat_ai_phone.rs"]
+mod chat_ai_phone;
 #[path = "styling/code_agents.rs"]
 mod code_agents;
 #[path = "styling/code_console.rs"]
@@ -54,8 +58,6 @@ mod messaging;
 mod microsoft;
 #[path = "styling/more_pages_phone.rs"]
 mod more_pages_phone;
-#[path = "styling/my_ais_phone.rs"]
-mod my_ais_phone;
 #[path = "styling/notifications.rs"]
 mod notifications;
 #[path = "styling/plugins.rs"]
@@ -296,7 +298,7 @@ fn buttons_and_clickable_controls_use_pointer_cursor(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn my_ais_actions_are_keyboard_operable(cx: &mut TestAppContext) {
+fn your_chat_ai_actions_are_keyboard_operable(cx: &mut TestAppContext) {
     use sovra_core::{
         Event, NavTab,
         models::{ModelConnection, ModelEvent, ModelKey, ModelPreferences, ProviderKind},
@@ -327,13 +329,13 @@ fn my_ais_actions_are_keyboard_operable(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(16));
     cx.run_until_parked();
-    cx.update_window(window.into(), |_, window, cx| {
-        for (id, destination) in [
-            ("my-ais-chat-btn", NavTab::Chat),
-            ("open-models-catalog-btn", NavTab::Models),
-        ] {
+    for (id, destination) in [
+        ("models-home-chat", NavTab::Chat),
+        ("models-home-change", NavTab::Models),
+    ] {
+        cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            nav::click_in_sidebar(window, "nav-my-ais", cx);
+            nav::click_in_sidebar(window, "nav-models", cx);
             window.render_frame(cx);
             for _ in 0..50 {
                 window.press("tab", cx);
@@ -347,9 +349,22 @@ fn my_ais_actions_are_keyboard_operable(cx: &mut TestAppContext) {
                 "keyboard focus must reach {id}"
             );
             window.press("space", cx);
-            window.render_frame(cx);
-            assert_eq!(shell.read(cx).workspace().active_tab, destination);
-        }
+        })
+        .unwrap();
+        // Go to chat tells the shell, which answers once the press is done.
+        cx.run_until_parked();
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.workspace().active_tab),
+            destination,
+            "{id}"
+        );
+    }
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("models-home-change-choices").is_some(),
+            "Change model lists the other AIs in place"
+        );
     })
     .unwrap();
 }
@@ -417,7 +432,6 @@ fn workspace_pages_and_actions_fit_compact_windows(cx: &mut TestAppContext) {
             Theme::change(mode, Some(window), cx);
             window.render_frame(cx);
             for (tab, page) in [
-                ("nav-my-ais", "sovra-my-ais-view"),
                 ("nav-knowledge", "sovra-knowledge-view"),
                 ("nav-schedules", "sovra-schedules-view"),
                 ("nav-skills", "sovra-skills-view"),
@@ -692,7 +706,6 @@ fn workspace_pages_fit_at_double_interface_size(cx: &mut TestAppContext) {
             ("nav-team", "sovra-team-view"),
             ("nav-artifacts", "sovra-artifacts-view"),
             ("nav-training", "training-page"),
-            ("nav-my-ais", "sovra-my-ais-view"),
             ("nav-knowledge", "sovra-knowledge-view"),
             ("nav-schedules", "sovra-schedules-view"),
             ("nav-skills", "sovra-skills-view"),

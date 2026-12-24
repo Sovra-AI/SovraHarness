@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use sovra_core::models::{ModelCommand, ModelInfo, ModelKey, RecommendedModelCard, SetupStage};
 
+use crate::ai_tiers_view::{heading, said};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{GoToChat, ModelsView, StartSystemTour, caption, pill};
 
@@ -198,6 +199,9 @@ impl ModelsView {
         self.form_subscriptions.clear();
         self.selected = None;
         self.compare_open = false;
+        // The home opens from its top, where **Your chat AI** is, also when it was
+        // left scrolled down.
+        self.home_scroll.set_offset(gpui_kit::Point::default());
         cx.notify();
     }
 
@@ -600,7 +604,11 @@ impl ModelsView {
                     .w_full()
                     .min_w_0()
                     .gap(t.space.small)
-                    .child(caption("Your chat model · Ready", cx))
+                    .child(said(
+                        "models-home-active-status",
+                        "Ready to answer in Chat",
+                        cx,
+                    ))
                     .child(
                         div()
                             .w_full()
@@ -917,7 +925,27 @@ impl ModelsView {
                 ));
         }
 
-        content = content.child(next);
+        // The simple part comes first: one AI and what to do with it, or the next
+        // setup step.
+        content = content.child(
+            v_flex()
+                .id("models-chat-ai")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(heading("models-chat-ai-title", "Your chat AI", cx))
+                .child(next),
+        );
+        // How long it thinks and an AI per difficulty belong with a chat AI that
+        // answers. During setup they wait below the steps that get one.
+        let tiers = self
+            .ai_tiers
+            .as_ref()
+            .and_then(gpui_kit::WeakEntity::upgrade);
+        if active.is_some() {
+            content = content.children(tiers.clone());
+        }
         // Per-file AIs only matter once chat works; during setup they are a distraction.
         content = content.children(active.is_some().then(|| {
             v_flex()
@@ -1096,9 +1124,35 @@ impl ModelsView {
                     ),
             );
         }
+        if active.is_none() {
+            content = content.children(tiers);
+        }
+        content = content.child(
+            v_flex()
+                .id("models-browse-section")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(heading("models-browse-title", "Browse all models", cx))
+                .child(said(
+                    "models-browse-note",
+                    "Every model from the services you connected, with its price and what it is good for. Compare them, or choose a different one.",
+                    cx,
+                ))
+                .child(
+                    h_flex().w_full().min_w_0().flex_wrap().child(
+                        design::button("models-open-catalog", "Open the full list", cx)
+                            .accessibility_label("Open the full list of models")
+                            .on_click(cx.listener(|view, _, _, cx| view.open_model_catalog(cx))),
+                    ),
+                ),
+        );
 
         v_flex()
             .id("models-setup-home")
+            // A phone reads a page that names its scroller whole, and scrolls this
+            // to reach what is below the window's edge.
             .role(gpui_kit::Role::ScrollView)
             .aria_label("Models")
             .test_support()
@@ -1107,6 +1161,7 @@ impl ModelsView {
             .min_h_0()
             .p(t.space.large)
             .overflow_y_scroll()
+            .track_scroll(&self.home_scroll)
             .child(content)
     }
 }

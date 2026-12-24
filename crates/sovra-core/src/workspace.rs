@@ -31,7 +31,6 @@ pub enum ScreenRoute {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavTab {
     Chat,
-    MyAis,
     Knowledge,
     Models,
     Schedules,
@@ -55,7 +54,7 @@ pub enum NavTab {
 }
 
 impl NavTab {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 14] = [
         Self::Chat,
         Self::Projects,
         Self::Code,
@@ -63,7 +62,6 @@ impl NavTab {
         Self::Artifacts,
         Self::Groups,
         Self::Training,
-        Self::MyAis,
         Self::Knowledge,
         Self::Skills,
         Self::Plugins,
@@ -77,7 +75,6 @@ impl NavTab {
         match self {
             Self::Code => "Code",
             Self::Chat => "Chat",
-            Self::MyAis => "My AIs",
             Self::Knowledge => "Knowledge",
             Self::Models => "Models",
             Self::Schedules => "Schedules",
@@ -97,7 +94,6 @@ impl NavTab {
         match self {
             Self::Code => crate::models::ChromeKey::NavCode,
             Self::Chat => crate::models::ChromeKey::NavChat,
-            Self::MyAis => crate::models::ChromeKey::NavMyAis,
             Self::Knowledge => crate::models::ChromeKey::NavKnowledge,
             Self::Models => crate::models::ChromeKey::NavModels,
             Self::Schedules => crate::models::ChromeKey::NavSchedules,
@@ -117,7 +113,6 @@ impl NavTab {
         match self {
             Self::Code => crate::models::ChromeKey::NavCodeTooltip,
             Self::Chat => crate::models::ChromeKey::NavChatTooltip,
-            Self::MyAis => crate::models::ChromeKey::NavMyAisTooltip,
             Self::Knowledge => crate::models::ChromeKey::NavKnowledgeTooltip,
             Self::Models => crate::models::ChromeKey::NavModelsTooltip,
             Self::Schedules => crate::models::ChromeKey::NavSchedulesTooltip,
@@ -3007,12 +3002,8 @@ mod tests {
 
     #[test]
     fn tour_explains_every_main_page_in_plain_words() {
-        // Each page a newcomer can open from the menu, except the advanced AI picker
-        // (reached from Models), gets its own stop.
+        // Each page a newcomer can open from the menu gets its own stop.
         for tab in NavTab::ALL {
-            if tab == NavTab::MyAis {
-                continue;
-            }
             assert!(
                 TourStep::ALL.iter().any(|step| step.target_tab() == tab),
                 "the tour never shows {tab:?}"

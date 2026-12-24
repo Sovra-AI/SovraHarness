@@ -1,5 +1,6 @@
-//! My AIs: how long the chat AI thinks, and a different AI for simple, medium and
-//! complex questions, sorted by the quick rules or by Laya on this computer.
+//! Under **Your chat AI** on Models: how long the chat AI thinks, and a different
+//! AI for simple, medium and complex questions, sorted by the quick rules or by
+//! Laya on this computer.
 //!
 //! State lives in the runtime (`ModelPreferences::tier_routing`); this view only
 //! shows it and sends [`ModelCommand::SetTierRouting`] when a picker changes.
@@ -38,7 +39,7 @@ const CHAT_MODEL: &str = "";
 const USE_CHAT_MODEL: &str = "Use my chat AI";
 /// What the thinking pickers say before a level is chosen.
 const AI_DECIDES: &str = "AI decides";
-/// The chat AI's thinking picker, on My AIs.
+/// The chat AI's thinking picker, on Models.
 const CHAT_THINKING: &str = "Chat AI thinking";
 /// The question box under "Try a question".
 const TEST_QUESTION: &str = "Type a question to see how it is sorted";
@@ -103,7 +104,7 @@ fn shown_thinking(select: &Entity<Selector>, cx: &gpui_kit::App) -> &'static str
 }
 
 /// A section title a phone reads as a heading.
-fn heading(
+pub(crate) fn heading(
     id: impl Into<gpui_kit::ElementId>,
     text: &'static str,
     cx: &gpui_kit::App,
@@ -121,7 +122,7 @@ fn heading(
 
 /// An explanation under a title. Drawn text is never reported, so it is named too:
 /// a phone shows the same words.
-fn said(
+pub(crate) fn said(
     id: impl Into<gpui_kit::ElementId>,
     text: impl Into<gpui_kit::SharedString>,
     cx: &gpui_kit::App,
@@ -267,7 +268,7 @@ impl AiTiersView {
         self.sync(window, cx);
     }
 
-    /// The level the chat picker is showing. My AIs and the composer share this picker.
+    /// The level the chat picker is showing. Models and the composer share this picker.
     pub(crate) fn shown_chat_thinking(&self, cx: &gpui_kit::App) -> ThinkingLevel {
         self.chat_thinking
             .read(cx)

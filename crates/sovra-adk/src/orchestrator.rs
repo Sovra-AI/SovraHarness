@@ -652,7 +652,7 @@ mod tests {
             default_sovra_srx_agents()
                 .iter()
                 .any(|spec| spec.id == sovra_core::DEEP_RESEARCH_AGENT_ID),
-            "roster still lists DeepResearchAgent for Skills / My AIs"
+            "roster still lists DeepResearchAgent for Skills"
         );
     }
 

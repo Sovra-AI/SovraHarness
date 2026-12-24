@@ -182,7 +182,6 @@ pub enum ChromeKey {
     NavArtifacts,
     NavSchedules,
     NavModels,
-    NavMyAis,
     NavKnowledge,
     NavSkills,
     NavSettings,
@@ -192,7 +191,6 @@ pub enum ChromeKey {
     NavArtifactsTooltip,
     NavSchedulesTooltip,
     NavModelsTooltip,
-    NavMyAisTooltip,
     NavKnowledgeTooltip,
     NavSkillsTooltip,
     NavSettingsTooltip,
@@ -288,7 +286,7 @@ impl ChromeKey {
         CHROME_PLACES[self as usize] as usize
     }
 
-    pub const ALL: [Self; 103] = [
+    pub const ALL: [Self; 101] = [
         Self::LoginWelcomeTitle,
         Self::LoginWelcomeSubtitle,
         Self::LoginCreateTitle,
@@ -313,7 +311,6 @@ impl ChromeKey {
         Self::NavArtifacts,
         Self::NavSchedules,
         Self::NavModels,
-        Self::NavMyAis,
         Self::NavKnowledge,
         Self::NavSkills,
         Self::NavSettings,
@@ -323,7 +320,6 @@ impl ChromeKey {
         Self::NavArtifactsTooltip,
         Self::NavSchedulesTooltip,
         Self::NavModelsTooltip,
-        Self::NavMyAisTooltip,
         Self::NavKnowledgeTooltip,
         Self::NavSkillsTooltip,
         Self::NavSettingsTooltip,
@@ -1079,7 +1075,6 @@ fn arabic(key: ChromeKey) -> &'static str {
         ChromeKey::NavArtifacts => "المحفوظات",
         ChromeKey::NavSchedules => "الجداول",
         ChromeKey::NavModels => "النماذج",
-        ChromeKey::NavMyAis => "مساعداي",
         ChromeKey::NavKnowledge => "المعرفة",
         ChromeKey::NavSkills => "المهارات",
         ChromeKey::NavSettings | ChromeKey::SettingsTitle => "الإعدادات",
@@ -1089,7 +1084,6 @@ fn arabic(key: ChromeKey) -> &'static str {
         ChromeKey::NavArtifactsTooltip => "المستندات والرمز والجداول والملاحظات المحفوظة",
         ChromeKey::NavSchedulesTooltip => "المهام والإيجازات المحفوظة لتشغيلها في أي وقت",
         ChromeKey::NavModelsTooltip => "اربط واختر نموذج الذكاء الاصطناعي",
-        ChromeKey::NavMyAisTooltip => "اعرض الذكاء الاصطناعي الذي يجيب عن رسائلك أو غيّره",
         ChromeKey::NavKnowledgeTooltip => "شاهد كيف يتذكّر Sovra الحقائق ويقرأ ملفاتك",
         ChromeKey::NavSkillsTooltip => "اختصارات وسير عمل جاهزة",
         ChromeKey::NavSettingsTooltip => "المظهر وحجم النص وكيف يكلّمك Sovra",
@@ -1199,7 +1193,6 @@ fn english(key: ChromeKey) -> &'static str {
         ChromeKey::NavArtifacts => "Artifacts",
         ChromeKey::NavSchedules => "Schedules",
         ChromeKey::NavModels => "Models",
-        ChromeKey::NavMyAis => "My AIs",
         ChromeKey::NavKnowledge => "Knowledge",
         ChromeKey::NavSkills => "Skills",
         ChromeKey::NavSettings | ChromeKey::SettingsTitle => "Settings",
@@ -1209,7 +1202,6 @@ fn english(key: ChromeKey) -> &'static str {
         ChromeKey::NavArtifactsTooltip => "Saved documents, code, tables & notes",
         ChromeKey::NavSchedulesTooltip => "Saved tasks & briefings to run anytime",
         ChromeKey::NavModelsTooltip => "Connect & choose which AI model to use",
-        ChromeKey::NavMyAisTooltip => "See or change the AI that answers your messages",
         ChromeKey::NavKnowledgeTooltip => "See how Sovra remembers facts & reads your files",
         ChromeKey::NavSkillsTooltip => "Reusable /slash shortcuts & workflows",
         ChromeKey::NavSettingsTooltip => "Appearance, text size, and how Sovra talks to you",

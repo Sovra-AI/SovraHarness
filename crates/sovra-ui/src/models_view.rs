@@ -200,6 +200,13 @@ pub struct ModelsView {
     pub(crate) groups: sovra_core::group::GroupsView,
     pub(crate) groups_form: crate::groups_view::GroupsForm,
     pub(crate) connections_scroll: gpui_kit::ScrollHandle,
+    /// How long the chat AI thinks and an AI per question difficulty, drawn under
+    /// the chat AI on the model home. The shell owns that view. It holds this one,
+    /// so it is held weakly here.
+    pub(crate) ai_tiers: Option<gpui_kit::WeakEntity<crate::ai_tiers_view::AiTiersView>>,
+    /// Where the model home is scrolled, so opening it again shows **Your chat AI**
+    /// at its top.
+    pub(crate) home_scroll: gpui_kit::ScrollHandle,
     /// What the person typed to find a link on the Connections page.
     pub(crate) connection_search: Entity<InputState>,
     scroll: UniformListScrollHandle,
@@ -450,6 +457,8 @@ impl ModelsView {
             groups: sovra_core::group::GroupsView::default(),
             groups_form,
             connections_scroll: gpui_kit::ScrollHandle::new(),
+            ai_tiers: None,
+            home_scroll: gpui_kit::ScrollHandle::new(),
             connection_search,
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,

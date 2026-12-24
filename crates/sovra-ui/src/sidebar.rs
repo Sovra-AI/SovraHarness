@@ -34,10 +34,9 @@ const PRIMARY_TABS: [NavTab; 9] = [
     NavTab::Groups,
 ];
 
-const AI_SETUP_TABS: [NavTab; 6] = [
+const AI_SETUP_TABS: [NavTab; 5] = [
     NavTab::Models,
     NavTab::Training,
-    NavTab::MyAis,
     NavTab::Knowledge,
     NavTab::Connections,
     NavTab::Settings,
@@ -420,7 +419,6 @@ fn nav_tab_meta(tab: NavTab) -> (&'static str, IconName) {
         NavTab::Artifacts => ("nav-artifacts", IconName::LibraryBig),
         NavTab::Schedules => ("nav-schedules", IconName::Calendar),
         NavTab::Models => ("nav-models", IconName::Box),
-        NavTab::MyAis => ("nav-my-ais", IconName::User),
         NavTab::Knowledge => ("nav-knowledge", IconName::Database),
         NavTab::Skills => ("nav-skills", IconName::BookOpen),
         NavTab::Settings => ("nav-settings", IconName::Settings),

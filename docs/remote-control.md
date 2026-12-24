@@ -680,19 +680,30 @@ picker's name again to see what it is now set to.
 nor close. Pressed through phone control it does not open; the page says to type the
 folder's path instead. A phone offers the folder box and the projects, not that button.
 
-## My AIs on a phone
+<a id="my-ais-on-a-phone"></a>
 
-A phone rebuilds My AIs from the same observation, so every control on the page has
-a name, and its headings and explanations are named too (`Heading` and plain text).
-`crates/sovra-ui/tests/styling/my_ais_phone.rs` presses each control through the
+## Your chat AI on a phone
+
+**Your chat AI** is the first part of **Models**: the chat AI, how long it thinks,
+and an AI for each question difficulty. A phone opens it with **More → Models**.
+The desktop sidebar has no **My AIs** entry, so a phone lists none: a phone's
+**More** list is the sidebar's entries, read from the observation.
+
+A phone rebuilds Models from the same observation, so every control of this part
+has a name, and its headings and explanations are named too (`Heading` and plain text).
+`crates/sovra-ui/tests/styling/chat_ai_phone.rs` presses each control through the
 phone's own request path and keeps the observations in
-`crates/sovra-ui/tests/fixtures/phone/my-ais*.json`, which the phone apps test against.
+`crates/sovra-ui/tests/fixtures/phone/my-ais*.json`, which the phone apps test
+against. The files keep that name so the phone apps find them where they did.
 
 | What | Role | Name |
 | --- | --- | --- |
-| The page, scrolled as one | `ScrollView` | `My AIs`. A page that names its scroller is read whole: what is under the window's edge is reported (`visible: false`) and a phone scrolls this before pressing it |
-| The chat AI | text | its name, then what it is doing (`This AI answers your chat messages.`) |
-| Go to the chat, change the AI | `Button` | `Chat` (opens the chat with the box ready; a phone follows to its Chat screen), `Change AI` (`Connect AI` or `Choose AI` before one is ready) |
+| The page, scrolled as one | `ScrollView` | `Models`. A page that names its scroller is read whole: what is under the window's edge is reported (`visible: false`) and a phone scrolls this before pressing it |
+| The page's title | `active_tab_title` | `Models`, with `active_tab` `Models`. See [Native result payloads](#native-result-payloads) |
+| The parts of the page | `Heading` | `Your chat AI` at the top and `Browse all models` at the end. The same words name a `Button` at the top, so go by the role as well as the name |
+| The chat AI | text | `Ready to answer in Chat`, its name, its estimated cost and what it is good for |
+| Go to the chat, change the AI | `Button` | `Go to chat` (opens the chat with the box ready; a phone follows to its Chat screen), `Change the selected AI` (`checked` while the other AIs are listed; each is a `Button` named `Use <name>. <cost>. <good for>`). Before a chat AI is ready the next setup step is here instead, such as `Add OpenRouter key` |
+| The full catalog | `Button` | `Open the full list of models` at the end of the page, and `Browse all models` at its top |
 | How long the chat AI thinks | `ComboBox` | `Chat AI thinking: <level>` |
 | Sorting by difficulty | `Switch` | `Choose an AI by how hard the question is`, `checked` while on |
 | Each difficulty's AI and thinking | `ComboBox` | `AI for simple questions: <name>` (`Use my chat AI` when none is set), `Thinking for simple questions: <level>`, and the same for `medium` and `complex` |
@@ -701,7 +712,7 @@ phone's own request path and keeps the observations in
 | Try a question | `TextInput`, `Button` | `Type a question to see how it is sorted`, then `Sort it` (or Enter); the answer is text |
 
 A picker names what it is set to after `: `, since what it shows is never reported.
-While a My AIs picker is open, each of its choices is a `ListBoxOption` named with
+While one of these pickers is open, each of its choices is a `ListBoxOption` named with
 the choice, and the picker is `expanded`. Pressing a choice sets it and closes the
 list; Escape closes it unchanged. Its search box (`Search...`) is reported too, for a
 list too long to show at once.
