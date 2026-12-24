@@ -48,8 +48,13 @@ flowchart LR
   to go on. `load` also compares the journal with the store's own count of it,
   which is what shows a journal that was cut short at the end.
 - **An owner counter stops a stale driver.** A driver that starts takes a higher
-  number, and an entry carrying a lower one is refused. `Resumed` marks the
-  take-over, so a step the old driver left open is known to be interrupted.
+  number, and an entry carrying a lower one is refused. A driver that takes a
+  run over writes `Resumed` first, so a step the old driver left open is known
+  to be interrupted.
+- **A question is one journal entry.** It holds what is asked, a hash of exactly
+  that, who may answer, when it runs out of time and what happens then. An
+  answer names the hash, is used once, and is refused after the time limit.
+  Silence never counts as yes.
 
 ## What happens after a crash
 

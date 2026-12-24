@@ -100,6 +100,7 @@ pub struct InputSpec {
     pub shape: Shape,
     pub required: bool,
     /// What the text must be, when the input is text with a meaning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<TextRule>,
 }
 
