@@ -1,0 +1,1 @@
+- **Groundwork for building a workflow step by step.** The small checked edits a workflow is built and changed through, each with an exact undo, are written and tested as library code. Nothing is on screen yet. See [Workflow internals](docs/workflow-internals.md#building-a-workflow-through-checked-edits).

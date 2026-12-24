@@ -29,6 +29,7 @@ mod address;
 mod builtin;
 mod check;
 mod definition;
+mod edit;
 mod effects;
 mod flow;
 mod run;
@@ -58,6 +59,10 @@ pub use definition::{
     MAX_WAIT_MS, Number, OnExpiry, OutlineRow, Overlap, Part, Place, Reference, SCHEMA_VERSION,
     Shape, Step, StepId, StepPath, StopStep, Template, Value, WaitFor, WaitStep, When, Who,
     WorkflowId,
+};
+pub use edit::{
+    Applied, Edit, EditHistory, Refusal, RefusalKind, Reverse, Widening, WideningKind, apply_edit,
+    apply_edits, apply_reverse, edit_widens, widenings,
 };
 pub use effects::{
     ActionCatalogue, ActionFacts, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, Phrase,
