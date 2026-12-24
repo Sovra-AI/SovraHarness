@@ -880,9 +880,10 @@ with the checker once. One that may be refused for a finding reads it twice.
 ## Where runs are kept
 
 `crates/sovra-store-surreal/src/workflows.rs` implements the `WorkflowStore`
-adapter, and nothing uses it yet: the app does not hand it to anything, and the
-driver in `sovra-runtime` has only been run against a store kept in memory.
-there is still no driver.
+adapter. The app hands it to the runtime as the store for runs, and the
+driver runs on it
+([Running a workflow from the app](#running-a-workflow-from-the-app)). The
+driver's own tests in `sovra-runtime` use a store kept in memory.
 
 `SurrealStore` implements both `MemoryStore` and `WorkflowStore`. The
 database lets one opening hold a folder at a time and turns a second away, so
@@ -1473,21 +1474,27 @@ workflow yet, so nothing reaches it from a window.
 | `sovra-files/src/workflow_files/` | `LocalWorkflowFiles`: the file actions on this computer's disks | File IO belongs to the adapter that already opens folders without following links |
 | `sovra-runtime/src/workflow_actions/` | `BuiltinActionRunner`: every action, its deadline, and the notification, chat and note actions | The inbox, saved chats and the artifact library are owned by the runtime, and only the runtime may wait |
 
-A caller builds the runner like this, inside the runtime:
+The composition root makes the file actions, and the runtime builds the
+runner around them at start-up (`serve` in `sovra-runtime/src/lib.rs`):
 
 ```rust
+// In sovra-app:
 let files: Arc<dyn WorkflowFiles> =
     Arc::new(LocalWorkflowFiles::new(records_folder, sovra_folders, now));
+// In the runtime, inside its tokio runtime:
 let runner: Arc<dyn ActionRunner> = Arc::new(
     BuiltinActionRunner::new(notifications.poster(), chats.lines(), artifacts.clone(), files)
-        .with_titles(|workflow| /* what the workflow is called */ None),
+        .with_titles(move |workflow| titles.of(workflow)),
 );
 ```
 
 - `records_folder` is a private folder of Sovra's own, the same one every
-  time Sovra starts.
+  time Sovra starts. The app uses `workflow-records` in its data folder.
 - `sovra_folders` are the folders Sovra keeps its own files in. The caller
-  says where they are; nothing in the runner looks them up.
+  says where they are; nothing in the runner looks them up. The app gives its
+  data folder.
+- `titles` is the desk's `WorkflowTitles`: what each workflow is called, as
+  the desk last read it.
 - `now` is the moment Sovra starts. Old records are cleared against it, once,
   inside `new`, which therefore reads the record folder and belongs where
   Sovra starts.
@@ -1742,8 +1749,9 @@ what carries the actions out, and the driver's waiting times.
   `LocalWorkflowFiles`, because the runtime may not name the crate that has
   it. `Runner(..)` hands in a runner whole, which is how a test scripts one.
 - **The app closes Sovra's own folder to workflows.** `LocalWorkflowFiles` is
-  given the app's data folder as Sovra's own, and the database, the saved
-  chats and every key are under it. Its records of calls are in
+  given the app's data folder as Sovra's own: the database, the saved chats
+  and every other folder `sovra-app` hands out are under it. Its records of
+  calls are in
   `workflow-records` inside that folder, the same on every start: a call is
   known never to have happened only because no record of it is there.
 - **A workflow's chat is named after the workflow.** The runner asks

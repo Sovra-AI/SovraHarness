@@ -278,11 +278,16 @@ fn main() -> anyhow::Result<ExitCode> {
             Ok(Arc::new(store) as Arc<dyn MemoryStore>)
         })
     });
-    // Nothing in this build carries out the built-in workflow actions yet, so
-    // nobody takes the runs' store: workflows are kept and changed, and never
-    // run. Handing `take_runs_store` and a runner to `workflows` below is all
-    // that starting them takes.
-    drop(take_runs_store);
+    // What carries out a workflow's file actions, on this computer's own
+    // disks. Its records make a repeated call count once, so their folder is
+    // the same on every start. Everything Sovra keeps is under the data
+    // folder, the database included, and no workflow may be pointed there.
+    let workflow_files: Arc<dyn sovra_core::workflow_files::WorkflowFiles> =
+        Arc::new(sovra_files::LocalWorkflowFiles::new(
+            data_dir.as_path().join("workflow-records"),
+            vec![data_dir.as_path().to_path_buf()],
+            started_at(),
+        ));
     let model_repository = sovra_providers::ModelRepository::new(
         data_dir.as_path().join("models"),
         credential_store(&data_dir),
@@ -467,7 +472,12 @@ fn main() -> anyhow::Result<ExitCode> {
                 policy: sovra_core::updates::CheckPolicy::default(),
                 startup_delay: std::time::Duration::from_secs(20),
             }),
-            workflows: None,
+            workflows: Some(sovra_runtime::WorkflowServices::new(
+                take_runs_store,
+                sovra_runtime::WorkflowActions::BuiltIn {
+                    files: workflow_files,
+                },
+            )),
         },
     )
     .context("failed to start the runtime")?;
@@ -618,6 +628,16 @@ fn read_model_keys() -> std::collections::BTreeMap<String, sovra_core::models::M
             })
     })
     .collect()
+}
+
+/// The moment Sovra starts, for what is cleared away by age at start-up.
+fn started_at() -> sovra_core::Timestamp {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+        });
+    sovra_core::Timestamp(millis)
 }
 
 /// Terminal settings live beside the other app data; commands start in the person's

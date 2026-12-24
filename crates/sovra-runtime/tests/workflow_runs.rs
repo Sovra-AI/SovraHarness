@@ -27,8 +27,8 @@ use sovra_core::workflows::{
 use sovra_core::{AgentConfig, Command, Event, MemoryStore};
 use sovra_runtime::workflows::DriverSettings;
 use sovra_runtime::{
-    Client, RuntimeServices, WorkflowServices, WorkflowStoreGiver, WorkflowStoreTaker,
-    workflow_store_handoff,
+    Client, RuntimeServices, WorkflowActions, WorkflowServices, WorkflowStoreGiver,
+    WorkflowStoreTaker, workflow_store_handoff,
 };
 
 use crate::workflow_desk::{DiskStore, Events, recv, stop, wait_ready};
@@ -174,7 +174,9 @@ impl Computer {
                 memory,
                 workflows: Some(WorkflowServices {
                     store,
-                    runner: Arc::clone(&self.script) as Arc<dyn ActionRunner>,
+                    actions: WorkflowActions::Runner(
+                        Arc::clone(&self.script) as Arc<dyn ActionRunner>
+                    ),
                     settings: self.settings,
                 }),
                 ..RuntimeServices::default()

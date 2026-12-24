@@ -843,14 +843,18 @@ fn an_open_workflow_question_is_one_item_until_it_is_answered() {
     let ask = workflow_question("r1", "Morning summary", long);
 
     assert_eq!(
-        feed(&mut deriver, &mut inbox, &questions(std::slice::from_ref(&ask)), 10),
+        feed(
+            &mut deriver,
+            &mut inbox,
+            &questions(std::slice::from_ref(&ask)),
+            10
+        ),
         [Posted::Fresh]
     );
     let item = &inbox.items()[0];
     assert_eq!(item.title, "Morning summary needs you");
     assert_eq!(
-        item.body,
-        "Send the summary of this morning's new emails to the whole family group now?",
+        item.body, "Send the summary of this morning's new emails to the whole family group now?",
         "the question, cut short"
     );
     assert_eq!(item.kind, NotificationKind::Workflow);
@@ -860,7 +864,12 @@ fn an_open_workflow_question_is_one_item_until_it_is_answered() {
 
     // Read again, it is the same item and no new alert.
     assert_eq!(
-        feed(&mut deriver, &mut inbox, &questions(std::slice::from_ref(&ask)), 20),
+        feed(
+            &mut deriver,
+            &mut inbox,
+            &questions(std::slice::from_ref(&ask)),
+            20
+        ),
         [Posted::Unchanged]
     );
     assert_eq!(inbox.items().len(), 1);
@@ -893,7 +902,10 @@ fn a_dismissed_workflow_question_does_not_come_back_when_the_list_is_read_again(
     let ask = workflow_question("r1", "", "Go ahead?");
     for derived in deriver.observe(&questions(std::slice::from_ref(&ask)), Timestamp(1)) {
         if let Derived::Post(item) = derived {
-            assert_eq!(item.title, "A workflow needs you", "a workflow with no title");
+            assert_eq!(
+                item.title, "A workflow needs you",
+                "a workflow with no title"
+            );
             inbox.post(item, Timestamp(1));
         }
     }

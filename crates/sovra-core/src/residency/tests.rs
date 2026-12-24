@@ -452,7 +452,11 @@ fn a_workflow_run_in_progress_or_waiting_for_an_answer_keeps_sovra() {
     // A run carries on after an update, so an update does not ask about it.
     assert_eq!(many.update_stops(), [] as [String; 0]);
 
-    assert_eq!(workflows(&mut tracker, 5, 2), None, "the same counts are no news");
+    assert_eq!(
+        workflows(&mut tracker, 5, 2),
+        None,
+        "the same counts are no news"
+    );
     let done = workflows(&mut tracker, 0, 0).expect("everything ended");
     assert!(!done.stays());
 }

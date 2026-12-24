@@ -91,7 +91,41 @@ enum Message {
 pub(crate) struct WorkflowDesk {
     messages: Sender<Message>,
     events: Sender<Event>,
+    titles: WorkflowTitles,
     task: tokio::task::JoinHandle<()>,
+}
+
+/// What each workflow is called, kept where it can be read without waiting.
+///
+/// Asking the desk means waiting in its queue, and what names a workflow's
+/// own chat is asked from a place that cannot wait. The desk writes a title
+/// here whenever it reads a workflow, so this is as new as the desk's last
+/// look at it.
+#[derive(Clone, Default)]
+pub(crate) struct WorkflowTitles(Arc<Mutex<BTreeMap<WorkflowId, String>>>);
+
+impl WorkflowTitles {
+    pub(crate) fn of(&self, id: &WorkflowId) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()
+    }
+
+    fn keep(&self, id: &WorkflowId, title: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.clone(), title.to_owned());
+    }
+
+    fn forget(&self, id: &WorkflowId) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+    }
 }
 
 impl WorkflowDesk {
@@ -103,8 +137,10 @@ impl WorkflowDesk {
         handle: &tokio::runtime::Handle,
     ) -> Self {
         let (messages, inbox) = async_channel::bounded(QUEUE);
+        let titles = WorkflowTitles::default();
         let worker = Worker {
             turned_off,
+            titles: titles.clone(),
             artifacts,
             records: store.map_or_else(|| Records::Session(BTreeMap::new()), Records::Store),
             events: events.clone(),
@@ -116,8 +152,14 @@ impl WorkflowDesk {
         Self {
             messages,
             events,
+            titles,
             task,
         }
+    }
+
+    /// What each workflow is called, readable without waiting.
+    pub(crate) fn titles(&self) -> WorkflowTitles {
+        self.titles.clone()
     }
 
     pub(crate) fn send(&self, command: DeskCommand) {
@@ -418,6 +460,8 @@ struct Worker {
     /// Told the name of each workflow that is turned off, so whatever runs
     /// workflows stops its runs. The desk knows nothing of what listens.
     turned_off: Sender<WorkflowId>,
+    /// Each workflow's title, written whenever the desk reads the workflow.
+    titles: WorkflowTitles,
 }
 
 impl Worker {
@@ -650,6 +694,9 @@ impl Worker {
                     continue;
                 }
             };
+            // The saved title serves until the workflow itself is read.
+            self.titles
+                .keep(&WorkflowId::new(artifact.id.clone()), &artifact.title);
             entries.insert(
                 WorkflowId::new(artifact.id.clone()),
                 Entry {
@@ -734,6 +781,7 @@ impl Worker {
             &zone,
         );
         entry.row = WorkflowRow::of(&seen);
+        self.titles.keep(&seen.id, &seen.definition.title);
         Ok(Box::new(seen))
     }
 
@@ -1014,6 +1062,7 @@ impl Worker {
                 tracing::warn!(workflow = %id, %error, "a new workflow could not be saved");
                 Stop::failed(NOT_SAVED)
             })?;
+        self.titles.keep(&id, &artifact.title);
         if let Some(entries) = &mut self.entries {
             entries.insert(
                 id.clone(),
@@ -1390,6 +1439,7 @@ impl Worker {
         if let Some(entries) = &mut self.entries {
             entries.remove(id);
         }
+        self.titles.forget(id);
         tracing::info!(workflow = %id, "workflow deleted");
         self.emit(DeskEvent::Deleted { id: id.clone() }).await;
         Ok(())
@@ -1937,6 +1987,7 @@ mod tests {
             catalogue: ActionCatalogue::default(),
             asked: Mutex::new(None),
             turned_off: async_channel::unbounded().0,
+            titles: WorkflowTitles::default(),
             entries: Some(BTreeMap::from([(
                 id.clone(),
                 Entry {

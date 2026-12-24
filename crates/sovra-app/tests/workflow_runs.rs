@@ -3,8 +3,10 @@
 //! This is where the runtime and the database crate meet: the desk and the
 //! driver are the real ones, driven through `Client`, and one opened store on
 //! disk serves memory, the desk's records and the runs' journals, the way the
-//! app wires it. Only the runner is a script, which keeps a record of what it
-//! was asked to do and does each thing once for each key.
+//! app wires it. In most tests the runner is a script, which keeps a record of
+//! what it was asked to do and does each thing once for each key. The last two
+//! use the runner the app uses, on real folders: a folder is made, a note is
+//! saved and a line is written, and Sovra's own folder is closed to a workflow.
 //!
 //! "Sovra stopped dead" is the store and the runner going away at an exact
 //! entry of a run's journal: from then on nothing reaches the disk and nothing
@@ -20,7 +22,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use sovra_core::artifacts::{Artifact, ArtifactCommand, ArtifactEvent};
+use sovra_core::workflow_chat::workflow_chat_id;
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowView};
+use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
     QuestionKind, QuestionRow, RunWatch, RunsState, StartAnswer, WorkflowCommand, WorkflowEvent,
 };
@@ -30,9 +35,12 @@ use sovra_core::workflows::{
     SequenceRef, Slot, StartClaim, Step, StepId, StepState, StoredJournal, Template,
     TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore, builtin_actions,
 };
-use sovra_core::{AgentConfig, Command, Event, MemoryStore, Timestamp};
+use sovra_core::{AgUiEvent, AgentConfig, Command, Event, MemoryStore, Timestamp};
+use sovra_files::LocalWorkflowFiles;
 use sovra_runtime::workflows::DriverSettings;
-use sovra_runtime::{Client, RuntimeServices, WorkflowServices, workflow_store_handoff};
+use sovra_runtime::{
+    Client, RuntimeServices, WorkflowActions, WorkflowServices, workflow_store_handoff,
+};
 use sovra_store_surreal::{StoreConfig, SurrealStore};
 
 /// The database opens on a disk the rest of the suite is using too.
@@ -278,10 +286,71 @@ impl Computer {
             std::process::id()
         ));
         std::fs::create_dir_all(&root).unwrap();
+        // A folder is named to a workflow by its real location.
+        let root = std::fs::canonicalize(&root).unwrap();
         Self {
             root,
             world: Arc::new(World::default()),
         }
+    }
+
+    /// Where this computer's Sovra keeps everything of its own.
+    fn sovras_folder(&self) -> PathBuf {
+        self.root.join("sovra")
+    }
+
+    /// A folder of the person's, outside Sovra's own.
+    fn documents(&self) -> PathBuf {
+        let documents = self.root.join("documents");
+        std::fs::create_dir_all(&documents).unwrap();
+        documents
+    }
+
+    /// Starts Sovra with what the app itself hands the runtime: the database
+    /// under Sovra's folder, and the built-in actions carried out for real,
+    /// with the file actions on this computer's disk and Sovra's folder
+    /// closed to them.
+    fn start_as_the_app_does(&self) -> Sovra {
+        let data = self.sovras_folder();
+        std::fs::create_dir_all(&data).unwrap();
+        let config = StoreConfig::on_disk(data.join("memory"));
+        let (give_runs_store, take_runs_store) = workflow_store_handoff();
+        let now = Timestamp(
+            i64::try_from(
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis(),
+            )
+            .unwrap(),
+        );
+        let files: Arc<dyn WorkflowFiles> = Arc::new(LocalWorkflowFiles::new(
+            data.join("workflow-records"),
+            vec![data.clone()],
+            now,
+        ));
+        let client = sovra_runtime::start_with_services(
+            "workflow-runs-test",
+            AgentConfig::default(),
+            RuntimeServices {
+                memory: Some(Box::new(move || {
+                    Box::pin(async move {
+                        let store = SurrealStore::open(config)
+                            .await
+                            .unwrap_or_else(|error| panic!("the database opens: {error}"));
+                        give_runs_store.give(Arc::new(store.clone()));
+                        Ok(Arc::new(store) as Arc<dyn MemoryStore>)
+                    })
+                })),
+                workflows: Some(WorkflowServices::new(
+                    take_runs_store,
+                    WorkflowActions::BuiltIn { files },
+                )),
+                ..RuntimeServices::default()
+            },
+        )
+        .unwrap();
+        Sovra::watching(client)
     }
 
     fn start(&self) -> Sovra {
@@ -313,10 +382,10 @@ impl Computer {
                 })),
                 workflows: Some(WorkflowServices {
                     store: take_runs_store,
-                    runner: Arc::new(Runner {
+                    actions: WorkflowActions::Runner(Arc::new(Runner {
                         world: Arc::clone(&self.world),
                         life: Arc::clone(life),
-                    }),
+                    })),
                     settings: DriverSettings {
                         longest_nap: Duration::from_millis(200),
                         retry_nap: Duration::from_millis(50),
@@ -329,18 +398,7 @@ impl Computer {
             },
         )
         .unwrap();
-        let mut sovra = Sovra {
-            events: client.events(),
-            client,
-            runs: RunsState::default(),
-            starts: Vec::new(),
-            stops: 0,
-            refused: Vec::new(),
-        };
-        sovra.until("Sovra to be ready", |event, _| {
-            matches!(event, Event::Ready { .. }).then_some(())
-        });
-        sovra
+        Sovra::watching(client)
     }
 }
 
@@ -361,6 +419,11 @@ struct Sovra {
     stops: usize,
     /// Why each thing that was refused was refused, in order.
     refused: Vec<String>,
+    /// Every line written into a chat while this Sovra ran: which chat, and
+    /// the words.
+    said: Vec<(String, String)>,
+    /// What is under Artifacts, as last listed.
+    artifacts: Option<Vec<Artifact>>,
 }
 
 /// A clock to wait by, shared by every test in this file.
@@ -375,6 +438,23 @@ fn clock() -> &'static tokio::runtime::Runtime {
 }
 
 impl Sovra {
+    fn watching(client: Client) -> Self {
+        let mut sovra = Self {
+            events: client.events(),
+            client,
+            runs: RunsState::default(),
+            starts: Vec::new(),
+            stops: 0,
+            refused: Vec::new(),
+            said: Vec::new(),
+            artifacts: None,
+        };
+        sovra.until("Sovra to be ready", |event, _| {
+            matches!(event, Event::Ready { .. }).then_some(())
+        });
+        sovra
+    }
+
     /// The next event, folded into what the screens show. `None` when none
     /// comes within `wait`.
     fn take(&mut self, wait: Duration) -> Option<Event> {
@@ -382,6 +462,16 @@ impl Sovra {
             .block_on(async { tokio::time::timeout(wait, self.events.recv()).await })
             .ok()?
             .expect("the runtime is running");
+        match &event {
+            Event::AgUi {
+                session_id,
+                event: AgUiEvent::TextMessageContent { delta, .. },
+            } => self.said.push((session_id.clone(), delta.clone())),
+            Event::Artifacts(ArtifactEvent::Loaded(artifacts)) => {
+                self.artifacts = Some(artifacts.clone());
+            }
+            _ => {}
+        }
         if let Event::Workflow(event) = &event {
             self.runs.apply(event);
             match event {
@@ -417,19 +507,58 @@ impl Sovra {
         self.client.send(Command::Workflow(command)).unwrap();
     }
 
-    /// Makes the workflow every test here runs, as a person would: a draft,
-    /// then its steps as checked edits. It says "Starting", asks, saves a
-    /// note, and says "Done".
-    fn build(&mut self) -> Box<WorkflowView> {
+    /// Makes a workflow as a person would, a draft and then its steps as
+    /// checked edits, and turns it on.
+    fn build_of(&mut self, title: &str, steps: Vec<Step>) -> Box<WorkflowView> {
         let DeskEvent::Created { view, .. } = self.desk(DeskCommand::CreateDraft {
             request_id: 1,
-            title: "Morning note".into(),
+            title: title.into(),
             description: String::new(),
             by: Proposer::Person,
         }) else {
             panic!("a workflow is made");
         };
-        let steps = [
+        let edits = steps
+            .into_iter()
+            .enumerate()
+            .map(|(index, step)| Edit::AddStep {
+                at: Slot::new(SequenceRef::Top, index),
+                step,
+            })
+            .collect();
+        let changed = self.desk(DeskCommand::ApplyEdits {
+            id: view.id.clone(),
+            edits,
+            by: Proposer::Person,
+        });
+        let DeskEvent::Changed { view, .. } = changed else {
+            panic!("the steps are added: {changed:?}");
+        };
+        assert_eq!(view.turn_on_blockers, Vec::<String>::new());
+        let turned_on = self.desk(DeskCommand::TurnOn {
+            id: view.id.clone(),
+            seen: view.hash,
+            by: PersonAt::ThisComputer,
+        });
+        let DeskEvent::TurnedOn { view } = turned_on else {
+            panic!("the workflow is turned on: {turned_on:?}");
+        };
+        view
+    }
+
+    /// What is under Artifacts now.
+    fn library(&mut self) -> Vec<Artifact> {
+        self.artifacts = None;
+        self.client
+            .send(Command::Artifacts(ArtifactCommand::Load))
+            .unwrap();
+        self.until("Artifacts to be listed", |_, sovra| sovra.artifacts.clone())
+    }
+
+    /// Makes the workflow most tests here run. It says "Starting", asks,
+    /// saves a note, and says "Done".
+    fn build(&mut self) -> Box<WorkflowView> {
+        let steps = vec![
             act("first", "chat.say", &[("text", "Starting")]),
             Step::AskMeFirst(AskStep {
                 id: StepId::from("ask"),
@@ -446,30 +575,7 @@ impl Sovra {
             ),
             act("last", "chat.say", &[("text", "Done")]),
         ];
-        let edits = steps
-            .into_iter()
-            .enumerate()
-            .map(|(index, step)| Edit::AddStep {
-                at: Slot::new(SequenceRef::Top, index),
-                step,
-            })
-            .collect();
-        let DeskEvent::Changed { view, .. } = self.desk(DeskCommand::ApplyEdits {
-            id: view.id.clone(),
-            edits,
-            by: Proposer::Person,
-        }) else {
-            panic!("the steps are added");
-        };
-        assert_eq!(view.turn_on_blockers, Vec::<String>::new());
-        let DeskEvent::TurnedOn { view } = self.desk(DeskCommand::TurnOn {
-            id: view.id.clone(),
-            seen: view.hash,
-            by: PersonAt::ThisComputer,
-        }) else {
-            panic!("the workflow is turned on");
-        };
-        view
+        self.build_of("Morning note", steps)
     }
 
     fn press(&self, view: &WorkflowView, press: &str) {
@@ -773,5 +879,177 @@ fn stopping_everything_holds_after_sovra_is_closed_and_opened_again() {
         panic!("workflows run again");
     };
     all_done(&sovra.see_through(&run));
+    sovra.close();
+}
+
+/// Everything in `folder`, and in the folders inside it, by its location
+/// under `folder`.
+fn everything_in(folder: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut to_look = vec![folder.to_path_buf()];
+    while let Some(looking) = to_look.pop() {
+        for entry in std::fs::read_dir(&looking).unwrap() {
+            let path = entry.unwrap().path();
+            found.push(
+                path.strip_prefix(folder)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            if path.is_dir() {
+                to_look.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn the_apps_own_runner_makes_a_folder_saves_a_note_and_writes_a_line_for_real() {
+    let computer = Computer::new("real");
+    let documents = computer.documents();
+    let mut sovra = computer.start_as_the_app_does();
+    let on = sovra.build_of(
+        "Tidy the invoices",
+        vec![
+            act(
+                "folder",
+                "files.make_folder",
+                &[("name", "Paid"), ("folder", documents.to_str().unwrap())],
+            ),
+            act(
+                "note",
+                "note.save",
+                &[("title", "Invoices"), ("text", "The Paid folder is ready.")],
+            ),
+            act("line", "chat.say", &[("text", "All tidy.")]),
+        ],
+    );
+
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    let watched = sovra.see_through(&run);
+    let states: Vec<StepState> = watched.steps.iter().map(|step| step.state).collect();
+    assert_eq!(states, [StepState::Done; 3], "{}", watched.status);
+
+    // The folder is on the disk, where the person pointed.
+    assert!(documents.join("Paid").is_dir());
+    assert_eq!(everything_in(&documents), ["Paid"]);
+    // The note is under Artifacts, once.
+    let notes: Vec<Artifact> = sovra
+        .library()
+        .into_iter()
+        .filter(|artifact| artifact.title == "Invoices")
+        .collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].content, "The Paid folder is ready.");
+    // The line is in this workflow's own chat, and nowhere else.
+    let chat = workflow_chat_id(&on.id);
+    assert_eq!(sovra.said, [(chat.clone(), "All tidy.".to_owned())]);
+    sovra.close();
+
+    // Opened again: the chat was saved with its line, under the workflow's
+    // name, and the note is still there once.
+    let mut sovra = computer.start_as_the_app_does();
+    sovra.client.send(Command::LoadChatHistory).unwrap();
+    let thread = sovra.until("the saved chats", |event, _| match event {
+        Event::ChatHistoryLoaded { threads } => {
+            threads.iter().find(|thread| thread.id == chat).cloned()
+        }
+        _ => None,
+    });
+    assert_eq!(thread.title, "Tidy the invoices");
+    let lines: Vec<&str> = thread
+        .messages
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(lines, ["All tidy."]);
+    let notes = sovra
+        .library()
+        .into_iter()
+        .filter(|artifact| artifact.title == "Invoices")
+        .count();
+    assert_eq!(notes, 1);
+    sovra.close();
+}
+
+#[test]
+fn a_workflow_pointed_at_sovras_own_folder_is_refused_and_changes_nothing() {
+    let computer = Computer::new("own-folder");
+    let documents = computer.documents();
+    let own = computer.sovras_folder();
+    let mut sovra = computer.start_as_the_app_does();
+    let on = sovra.build_of(
+        "Look inside Sovra",
+        vec![
+            act(
+                "folder",
+                "files.make_folder",
+                &[("name", "Mine now"), ("folder", own.to_str().unwrap())],
+            ),
+            act("line", "chat.say", &[("text", "Made it.")]),
+        ],
+    );
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+
+    // The step is refused, and the run asks what to do about it.
+    let question = sovra.until("the run to say the step did not work", |_, sovra| {
+        sovra.question(&run)
+    });
+    assert!(
+        question
+            .words
+            .contains("Sovra keeps its own files there, so a workflow cannot use that folder."),
+        "{}",
+        question.words
+    );
+    let QuestionKind::Decision { choices } = &question.kind else {
+        panic!(
+            "a step that did not work asks what to do: {:?}",
+            question.kind
+        );
+    };
+    assert!(
+        choices
+            .iter()
+            .any(|choice| choice.choice == Choice::LeaveIt),
+        "{choices:?}"
+    );
+    sovra.send(WorkflowCommand::Answer {
+        run: run.clone(),
+        wait: question.wait.clone(),
+        answer: Answer::Decision {
+            choice: Choice::LeaveIt,
+        },
+        content: question.content,
+        by: PersonAt::ThisComputer,
+    });
+    sovra.send(WorkflowCommand::OpenRun { run: run.clone() });
+    let watched = sovra.until("the run to end", |_, sovra| {
+        sovra
+            .runs
+            .watched
+            .as_ref()
+            .filter(|watched| watched.run == run && !watched.in_progress)
+            .map(|watched| (**watched).clone())
+    });
+    assert_eq!(watched.steps[1].state, StepState::NotReached);
+
+    // Nothing was made in Sovra's folder, nothing was said, and the person's
+    // own folder was not touched.
+    assert!(!own.join("Mine now").exists());
+    assert!(
+        !everything_in(&own)
+            .iter()
+            .any(|inside| inside.contains("Mine now")),
+        "something of that name is inside Sovra's folder"
+    );
+    assert_eq!(sovra.said, Vec::<(String, String)>::new());
+    assert_eq!(everything_in(&documents), Vec::<String>::new());
     sovra.close();
 }

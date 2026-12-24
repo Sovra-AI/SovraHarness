@@ -175,9 +175,7 @@ pub fn may_run_now(
         return Err("This workflow is off. Turn it on before you run it.".to_owned());
     }
     let Some(version) = &standing.in_use else {
-        return Err(
-            "This workflow has no version that can be run. Turn it on again.".to_owned(),
-        );
+        return Err("This workflow has no version that can be run. Turn it on again.".to_owned());
     };
     if version.in_use.hash != seen {
         return Err(
@@ -341,10 +339,16 @@ pub struct DecisionChoice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuestionKind {
     YesOrNo,
-    Choice { options: Vec<String> },
-    Form { fields: Vec<FormField> },
+    Choice {
+        options: Vec<String>,
+    },
+    Form {
+        fields: Vec<FormField>,
+    },
     /// A step went wrong, or Sovra cannot tell whether it happened.
-    Decision { choices: Vec<DecisionChoice> },
+    Decision {
+        choices: Vec<DecisionChoice>,
+    },
 }
 
 /// One question waiting for an answer: small enough for a bell and a card.
@@ -522,7 +526,11 @@ impl RunsState {
                 self.listed = Some(runs);
             }
             WorkflowEvent::Questions { questions, more } => {
-                self.questions = questions.iter().take(MAX_QUESTIONS_SHOWN).cloned().collect();
+                self.questions = questions
+                    .iter()
+                    .take(MAX_QUESTIONS_SHOWN)
+                    .cloned()
+                    .collect();
                 self.more_questions =
                     more.saturating_add(questions.len().saturating_sub(MAX_QUESTIONS_SHOWN));
             }

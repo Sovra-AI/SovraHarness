@@ -25,6 +25,7 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use sovra_core::Event;
 use sovra_core::workflow_desk::WorkflowStanding;
+use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
     MAX_NOT_RUN_SHOWN, MAX_QUESTIONS_SHOWN, MAX_RUNS_SHOWN, NotRunRow, QuestionRow, RunRow,
     RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat, WorkflowCommand, WorkflowEvent,
@@ -115,30 +116,58 @@ impl WorkflowStoreTaker {
     }
 }
 
+/// What carries a workflow's actions out.
+pub enum WorkflowActions {
+    /// The built-in actions, carried out for real. The runtime builds their
+    /// runner from the inbox, the saved chats and the artifact library it
+    /// already owns. `files` does the file actions: the composition root
+    /// supplies the one over local disks, because the runtime may not name
+    /// the crate that has it.
+    BuiltIn { files: Arc<dyn WorkflowFiles> },
+    /// A runner the caller brings, such as a test's script.
+    Runner(Arc<dyn ActionRunner>),
+}
+
 /// What the runtime needs to run workflows.
 pub struct WorkflowServices {
     /// Where runs are kept.
     pub store: WorkflowStoreTaker,
-    /// What carries out the actions. The runtime owns none of its own.
-    pub runner: Arc<dyn ActionRunner>,
+    pub actions: WorkflowActions,
     /// How long the driver waits for things. The defaults suit a running
     /// Sovra; a test shortens them.
     pub settings: DriverSettings,
 }
 
 impl WorkflowServices {
-    pub fn new(store: WorkflowStoreTaker, runner: Arc<dyn ActionRunner>) -> Self {
+    pub fn new(store: WorkflowStoreTaker, actions: WorkflowActions) -> Self {
         Self {
             store,
-            runner,
+            actions,
             settings: DriverSettings::default(),
         }
+    }
+}
+
+/// What the service is started with, once the runtime has built the runner.
+pub(crate) struct BringUp {
+    pub(crate) store: WorkflowStoreTaker,
+    pub(crate) runner: Arc<dyn ActionRunner>,
+    pub(crate) settings: DriverSettings,
+}
+
+impl std::fmt::Debug for WorkflowActions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::BuiltIn { .. } => "WorkflowActions::BuiltIn",
+            Self::Runner(_) => "WorkflowActions::Runner",
+        })
     }
 }
 
 impl std::fmt::Debug for WorkflowServices {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WorkflowServices")
+            .field("actions", &self.actions)
             .field("settings", &self.settings)
             .finish_non_exhaustive()
     }
@@ -158,7 +187,7 @@ impl WorkflowRuns {
     /// Starts the service. It answers commands at once, and the driver comes
     /// up behind it. `turned_off` names each workflow the desk turns off.
     pub(crate) fn start(
-        services: Option<WorkflowServices>,
+        services: Option<BringUp>,
         desk: DeskReader,
         turned_off: Receiver<WorkflowId>,
         events: Sender<Event>,
@@ -223,11 +252,11 @@ impl WorkflowRuns {
 /// is tried again, so a database that is slow to open does not leave Sovra
 /// without workflows until it is restarted.
 async fn bring_up(
-    services: WorkflowServices,
+    services: BringUp,
     definitions: Arc<DeskDefinitions>,
     ready: oneshot::Sender<Result<WorkflowDriver, &'static str>>,
 ) {
-    let WorkflowServices {
+    let BringUp {
         store,
         runner,
         settings,

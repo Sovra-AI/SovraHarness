@@ -106,13 +106,6 @@ impl NotificationsRuntime {
     }
 
     /// The way to post a notification that no event stands for.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "used once the workflow action runner is given to the driver at start-up"
-        )
-    )]
     pub(crate) fn poster(&self) -> NotificationPoster {
         NotificationPoster {
             posts: self.posts.clone(),

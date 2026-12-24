@@ -85,7 +85,8 @@ pub mod workflow_actions;
 mod workflow_desk;
 mod workflow_runs;
 pub use workflow_runs::{
-    WorkflowServices, WorkflowStoreGiver, WorkflowStoreTaker, workflow_store_handoff,
+    WorkflowActions, WorkflowServices, WorkflowStoreGiver, WorkflowStoreTaker,
+    workflow_store_handoff,
 };
 pub mod workflows;
 pub use ai_tiers::LayaSetup;
@@ -873,16 +874,6 @@ async fn serve(
         &handle,
         memory_control.projects().clone(),
     );
-    // After the inbox and the counting: a question that waits becomes an item
-    // behind the bell, and a run in progress keeps Sovra when its window closes.
-    // The driver itself comes up in the background, once its store is open.
-    let workflow_runs = workflow_runs::WorkflowRuns::start(
-        workflow_services,
-        workflow_desk.reader(),
-        workflows_turned_off,
-        events.clone(),
-        &handle,
-    );
     let screens = screens::ScreenRuntime::new(
         artifact_library.clone(),
         screen_store,
@@ -1032,6 +1023,38 @@ async fn serve(
     }
     let mut chat_history =
         chat_history::ChatHistoryRuntime::start(memory.clone(), events.clone(), &handle);
+    // After the inbox and the counting: a question that waits becomes an item
+    // behind the bell, and a run in progress keeps Sovra when its window closes.
+    // After the saved chats too: the built-in actions write into them. The driver
+    // itself comes up in the background, once its store is open.
+    let workflow_runs = workflow_runs::WorkflowRuns::start(
+        workflow_services.map(|services| {
+            let runner: Arc<dyn sovra_core::workflows::ActionRunner> = match services.actions {
+                WorkflowActions::Runner(runner) => runner,
+                WorkflowActions::BuiltIn { files } => {
+                    let titles = workflow_desk.titles();
+                    Arc::new(
+                        workflow_actions::BuiltinActionRunner::new(
+                            notifications.poster(),
+                            chat_history.lines(),
+                            artifact_library.clone(),
+                            files,
+                        )
+                        .with_titles(move |workflow| titles.of(workflow)),
+                    )
+                }
+            };
+            workflow_runs::BringUp {
+                store: services.store,
+                runner,
+                settings: services.settings,
+            }
+        }),
+        workflow_desk.reader(),
+        workflows_turned_off,
+        events.clone(),
+        &handle,
+    );
     if memory.is_some() {
         chat_history.load();
     }
