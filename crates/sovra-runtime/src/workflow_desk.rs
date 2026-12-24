@@ -1194,3 +1194,82 @@ fn unread_row(artifact: &Artifact, record: &DeskRecord, problem: Option<String>)
         problem,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use sovra_core::workflows::{SequenceRef, Slot, Step, WaitFor, WaitStep};
+
+    use super::*;
+
+    fn one_change(draft: &Definition) -> (Vec<Edit>, Applied) {
+        let edits = vec![Edit::AddStep {
+            at: Slot::new(SequenceRef::Top, 0),
+            step: Step::Wait(WaitStep {
+                id: StepId::from("pause"),
+                wait: WaitFor::Duration { ms: 1_000 },
+            }),
+        }];
+        let applied = apply_edits(draft, &edits, &builtin_actions()).unwrap();
+        (edits, applied)
+    }
+
+    /// The built-in list never changes while Sovra runs, so this starts the
+    /// worker under another list, as a later Sovra with actions from plugins
+    /// would find itself after one was added.
+    #[test]
+    fn a_change_of_the_list_of_actions_forgets_every_way_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (events, _kept) = async_channel::unbounded();
+        let artifacts = ArtifactRuntime::new(None, events.clone(), dir.path().into(), None);
+        let id = WorkflowId::from("art-1-0");
+        let draft = Definition::draft(id.clone(), "Wait a little");
+        let artifact = Artifact::from_draft(
+            "art-1-0".into(),
+            ArtifactDraft {
+                title: draft.title.clone(),
+                kind: ArtifactKind::Workflow,
+                language: "json".into(),
+                content: saved_text(&draft).unwrap(),
+                source: ArtifactSource::default(),
+            },
+            Timestamp(1),
+        );
+        let record = DeskRecord::default();
+        let mut history = EditHistory::default();
+        let (edits, applied) = one_change(&draft);
+        history.record(edits, applied.reverse);
+        let mut worker = Worker {
+            artifacts,
+            records: Records::Session(BTreeMap::new()),
+            events,
+            catalogue: ActionCatalogue::default(),
+            entries: Some(BTreeMap::from([(
+                id.clone(),
+                Entry {
+                    row: unread_row(&artifact, &record, None),
+                    record,
+                    history,
+                    proposals: Vec::new(),
+                },
+            )])),
+        };
+        let can_undo = |worker: &mut Worker| {
+            worker
+                .entry(&id)
+                .is_ok_and(|entry| entry.history.can_undo())
+        };
+        assert!(can_undo(&mut worker));
+
+        worker.follow_catalogue();
+        assert!(!can_undo(&mut worker), "made under another list of actions");
+        assert_eq!(worker.catalogue, builtin_actions());
+
+        // Under the same list, nothing is forgotten.
+        let (edits, applied) = one_change(&draft);
+        if let Ok(entry) = worker.entry(&id) {
+            entry.history.record(edits, applied.reverse);
+        }
+        worker.follow_catalogue();
+        assert!(can_undo(&mut worker));
+    }
+}
