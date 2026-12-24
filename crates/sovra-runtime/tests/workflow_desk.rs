@@ -1,0 +1,1783 @@
+//! Workflows as saved things, driven through the runtime's `Client`: made,
+//! changed by checked edits, kept in versions, turned on and off, deleted.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use sovra_core::artifacts::{
+    Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
+};
+use sovra_core::records::RecordRow;
+use sovra_core::workflow_desk::{
+    Asked, ChangeKind, DESK_RECORD, DeskCommand, DeskEvent, DeskRecord, DeskRefusal, HelperRequest,
+    KeptWhy, MAX_PROPOSALS, PersonAt, ProposalId, Proposer, Settled, WorkflowView,
+};
+use sovra_core::workflows::{
+    ActionName, Definition, DoStep, Edit, Input, Limits, Place, RefusalKind, SequenceRef, Slot,
+    Step, StepId, Value, WideningKind, WorkflowId,
+};
+use sovra_core::{
+    Command, Episode, EpisodeId, Event, FactId, MemoryCandidate, MemoryClaim, MemoryError,
+    MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryPolicy, MemoryStore, NewEpisode, NewFact,
+    RecallQuery, RecalledFact, Timestamp,
+};
+use sovra_runtime::Client;
+
+const WAIT: Duration = Duration::from_secs(30);
+
+// ---------------------------------------------------------------------------
+// A store that keeps what it is given in files
+// ---------------------------------------------------------------------------
+
+/// Artifacts and records as one file each, written before the call returns.
+/// A second runtime opened on a copy of the folder sees exactly what a new
+/// start of Sovra would see.
+struct DiskStore {
+    dir: PathBuf,
+    /// Writes fail, as a full or busy disk would make them.
+    broken: AtomicBool,
+}
+
+impl DiskStore {
+    fn at(dir: &Path) -> Arc<Self> {
+        std::fs::create_dir_all(dir.join("artifacts")).expect("the test's own files are in order");
+        std::fs::create_dir_all(dir.join("records")).expect("the test's own files are in order");
+        Arc::new(Self {
+            dir: dir.to_owned(),
+            broken: AtomicBool::new(false),
+        })
+    }
+
+    fn artifact_path(dir: &Path, id: &str) -> PathBuf {
+        dir.join("artifacts").join(format!("{id}.json"))
+    }
+
+    fn record_path(dir: &Path, kind: &str, id: &str) -> PathBuf {
+        dir.join("records").join(format!("{kind}--{id}.json"))
+    }
+
+    fn check(&self) -> Result<(), MemoryError> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(MemoryError::Backend("the disk is full".into()));
+        }
+        Ok(())
+    }
+
+    fn write(path: &Path, text: &str) -> Result<(), MemoryError> {
+        let partial = path.with_extension("partial");
+        std::fs::write(&partial, text)
+            .and_then(|()| std::fs::rename(&partial, path))
+            .map_err(|error| MemoryError::Backend(error.to_string()))
+    }
+}
+
+#[async_trait::async_trait]
+impl MemoryStore for DiskStore {
+    async fn health(&self) -> Result<(), MemoryError> {
+        Ok(())
+    }
+
+    async fn memory_policy(&self) -> Result<MemoryPolicy, MemoryError> {
+        Ok(MemoryPolicy {
+            enabled: false,
+            generation: 0,
+        })
+    }
+
+    async fn set_memory_enabled(&self, _: bool) -> Result<MemoryPolicy, MemoryError> {
+        self.memory_policy().await
+    }
+
+    async fn enqueue_memory(&self, _: MemoryInput) -> Result<EpisodeId, MemoryError> {
+        Err(MemoryError::Backend("unused in the workflow tests".into()))
+    }
+
+    async fn claim_memory(&self, _: Timestamp) -> Result<Option<MemoryClaim>, MemoryError> {
+        Ok(None)
+    }
+
+    async fn save_memory_extraction(
+        &self,
+        _: &MemoryClaim,
+        _: &MemoryExtractedChunk,
+        _: Timestamp,
+    ) -> Result<(), MemoryError> {
+        Ok(())
+    }
+
+    async fn complete_memory(
+        &self,
+        _: &MemoryClaim,
+        _: Vec<MemoryCandidate>,
+        _: &str,
+        _: Timestamp,
+    ) -> Result<Vec<FactId>, MemoryError> {
+        Ok(Vec::new())
+    }
+
+    async fn fail_memory(&self, _: &MemoryClaim, _: &str, _: Timestamp) -> Result<(), MemoryError> {
+        Ok(())
+    }
+
+    async fn memory_job(&self, id: &EpisodeId) -> Result<MemoryJob, MemoryError> {
+        Err(MemoryError::Backend(format!("no job for {}", id.0)))
+    }
+
+    async fn record_episode(&self, _: NewEpisode) -> Result<EpisodeId, MemoryError> {
+        Err(MemoryError::Backend("unused in the workflow tests".into()))
+    }
+
+    async fn episode(&self, _: &EpisodeId) -> Result<Episode, MemoryError> {
+        Err(MemoryError::Backend("unused in the workflow tests".into()))
+    }
+
+    async fn recent_episodes(&self, _: &str, _: usize) -> Result<Vec<Episode>, MemoryError> {
+        Ok(Vec::new())
+    }
+
+    async fn save_fact(&self, _: NewFact) -> Result<FactId, MemoryError> {
+        Err(MemoryError::Backend("unused in the workflow tests".into()))
+    }
+
+    async fn invalidate_fact(&self, _: &FactId, _: Timestamp) -> Result<(), MemoryError> {
+        Ok(())
+    }
+
+    async fn recall(&self, _: RecallQuery) -> Result<Vec<RecalledFact>, MemoryError> {
+        Ok(Vec::new())
+    }
+
+    async fn list_artifacts(&self) -> Result<Vec<Artifact>, MemoryError> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(self.dir.join("artifacts"))
+            .expect("the test's own files are in order")
+        {
+            let path = entry.expect("the test's own files are in order").path();
+            if path.extension().is_some_and(|ending| ending == "json") {
+                let text =
+                    std::fs::read_to_string(&path).expect("the test's own files are in order");
+                found.push(serde_json::from_str(&text).expect("the test's own files are in order"));
+            }
+        }
+        Ok(found)
+    }
+
+    async fn save_artifact(&self, artifact: &Artifact) -> Result<(), MemoryError> {
+        self.check()?;
+        Self::write(
+            &Self::artifact_path(&self.dir, &artifact.id),
+            &serde_json::to_string(artifact).expect("the test's own files are in order"),
+        )
+    }
+
+    async fn delete_artifact(&self, id: &str, _: Timestamp) -> Result<(), MemoryError> {
+        self.check()?;
+        let path = Self::artifact_path(&self.dir, id);
+        // Soft: the file stays, under a name the list does not read.
+        std::fs::rename(&path, path.with_extension("deleted"))
+            .map_err(|error| MemoryError::Backend(error.to_string()))
+    }
+
+    async fn list_records(&self, _: &str, _: usize, _: usize) -> Result<Vec<String>, MemoryError> {
+        Ok(Vec::new())
+    }
+
+    async fn record(&self, kind: &str, id: &str) -> Result<Option<String>, MemoryError> {
+        let path = Self::record_path(&self.dir, kind, id);
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Ok(None);
+        };
+        let saved: serde_json::Value =
+            serde_json::from_str(&text).expect("the test's own files are in order");
+        Ok(saved["json"].as_str().map(str::to_owned))
+    }
+
+    async fn save_record(&self, row: &RecordRow, expected: u64) -> Result<(), MemoryError> {
+        self.check()?;
+        let path = Self::record_path(&self.dir, &row.kind, &row.id);
+        let current = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|saved| saved["revision"].as_u64())
+            .unwrap_or(0);
+        if current != expected || row.revision != expected + 1 {
+            return Err(MemoryError::Backend(
+                "This record changed. Reopen it before trying again.".into(),
+            ));
+        }
+        Self::write(
+            &path,
+            &serde_json::json!({ "revision": row.revision, "json": row.record_json }).to_string(),
+        )
+    }
+}
+
+/// The workflow's text as it is in its file now.
+fn on_disk(dir: &Path, id: &WorkflowId) -> String {
+    let text = std::fs::read_to_string(DiskStore::artifact_path(dir, id.as_str()))
+        .expect("the test's own files are in order");
+    let artifact: Artifact =
+        serde_json::from_str(&text).expect("the test's own files are in order");
+    assert_eq!(artifact.kind, ArtifactKind::Workflow);
+    artifact.content
+}
+
+fn artifact_on_disk(dir: &Path, id: &WorkflowId) -> Artifact {
+    let text = std::fs::read_to_string(DiskStore::artifact_path(dir, id.as_str()))
+        .expect("the test's own files are in order");
+    serde_json::from_str(&text).expect("the test's own files are in order")
+}
+
+fn record_on_disk(dir: &Path, id: &WorkflowId) -> DeskRecord {
+    let text = std::fs::read_to_string(DiskStore::record_path(dir, DESK_RECORD, id.as_str()))
+        .expect("the test's own files are in order");
+    let saved: serde_json::Value =
+        serde_json::from_str(&text).expect("the test's own files are in order");
+    DeskRecord::from_json(
+        saved["json"]
+            .as_str()
+            .expect("the test's own files are in order"),
+    )
+    .expect("the test's own files are in order")
+}
+
+/// Every byte under `dir`, to look for something that must not be there.
+fn everything_under(dir: &Path) -> String {
+    let mut all = String::new();
+    for entry in std::fs::read_dir(dir).expect("the test's own files are in order") {
+        let path = entry.expect("the test's own files are in order").path();
+        if path.is_dir() {
+            all.push_str(&everything_under(&path));
+        } else {
+            all.push_str(&String::from_utf8_lossy(
+                &std::fs::read(&path).expect("the test's own files are in order"),
+            ));
+        }
+    }
+    all
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("the test's own files are in order");
+    for entry in std::fs::read_dir(from).expect("the test's own files are in order") {
+        let path = entry.expect("the test's own files are in order").path();
+        let target = to.join(path.file_name().expect("the test's own files are in order"));
+        if path.is_dir() {
+            copy_folder(&path, &target);
+        } else {
+            std::fs::copy(&path, &target).expect("the test's own files are in order");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Starting, sending, waiting
+// ---------------------------------------------------------------------------
+
+type Events = async_channel::Receiver<Event>;
+
+fn recv(events: &Events) -> Event {
+    // A clock for the wait, shared by every test in this file.
+    static CLOCK: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    let clock = CLOCK.get_or_init(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a clock for the tests")
+    });
+    clock
+        .block_on(async { tokio::time::timeout(WAIT, events.recv()).await })
+        .expect("timed out waiting for the runtime")
+        .expect("the runtime stopped")
+}
+
+fn wait_ready(events: &Events) {
+    while !matches!(recv(events), Event::Ready { .. }) {}
+}
+
+/// A runtime with no storage: everything is kept for the run.
+fn started() -> (Client, Events) {
+    let client = sovra_runtime::start("9.9.9").expect("runtime starts");
+    let events = client.events();
+    wait_ready(&events);
+    (client, events)
+}
+
+fn started_on(store: &Arc<DiskStore>) -> (Client, Events) {
+    let store = Arc::clone(store);
+    let memory: sovra_runtime::MemoryFactory = Box::new(move || {
+        let store = Arc::clone(&store);
+        Box::pin(async move { Ok(store as Arc<dyn MemoryStore>) })
+    });
+    let client =
+        sovra_runtime::start_with_config("9.9.9", sovra_core::AgentConfig::default(), Some(memory))
+            .expect("runtime starts");
+    let events = client.events();
+    wait_ready(&events);
+    (client, events)
+}
+
+fn stop(client: &Client, events: &Events) {
+    client
+        .send(Command::Shutdown)
+        .expect("runtime accepts shutdown");
+    while !matches!(recv(events), Event::Stopped) {}
+}
+
+fn send(client: &Client, command: DeskCommand) {
+    client
+        .send(Command::WorkflowDesk(command))
+        .expect("runtime accepts workflow commands");
+}
+
+fn next_desk(events: &Events) -> DeskEvent {
+    loop {
+        if let Event::WorkflowDesk(event) = recv(events) {
+            return event;
+        }
+    }
+}
+
+fn next_artifact(events: &Events) -> ArtifactEvent {
+    loop {
+        if let Event::Artifacts(event) = recv(events) {
+            return event;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Building edits
+// ---------------------------------------------------------------------------
+
+fn act(name: &str, action: &str, inputs: &[(&str, &str)]) -> Step {
+    Step::Do(DoStep {
+        id: StepId::from(name),
+        action: ActionName::from(action),
+        connection: None,
+        inputs: inputs
+            .iter()
+            .map(|(input, text)| ((*input).to_owned(), Input::Value(Value::text(*text))))
+            .collect(),
+    })
+}
+
+fn say(name: &str, text: &str) -> Step {
+    act(name, "chat.say", &[("text", text)])
+}
+
+fn notify(name: &str) -> Step {
+    act(
+        name,
+        "notify.show",
+        &[("title", "Done"), ("text", "It is done")],
+    )
+}
+
+fn add(index: usize, step: Step) -> Edit {
+    Edit::AddStep {
+        at: Slot::new(SequenceRef::Top, index),
+        step,
+    }
+}
+
+fn rename(title: &str) -> Edit {
+    Edit::Rename {
+        title: Some(title.to_owned()),
+        description: None,
+    }
+}
+
+fn step_names(view: &WorkflowView) -> Vec<&str> {
+    view.definition
+        .steps
+        .iter()
+        .map(|step| step.id().as_str())
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// The steps of a test
+// ---------------------------------------------------------------------------
+
+fn create(client: &Client, events: &Events, title: &str) -> Box<WorkflowView> {
+    send(
+        client,
+        DeskCommand::CreateDraft {
+            request_id: 11,
+            title: title.into(),
+            description: String::new(),
+            by: Proposer::Person,
+        },
+    );
+    match next_desk(events) {
+        DeskEvent::Created {
+            request_id: 11,
+            by: Proposer::Person,
+            view,
+        } => view,
+        other => panic!("a workflow is made: {other:?}"),
+    }
+}
+
+fn edit_as(
+    client: &Client,
+    events: &Events,
+    id: &WorkflowId,
+    by: Proposer,
+    edits: Vec<Edit>,
+) -> DeskEvent {
+    send(
+        client,
+        DeskCommand::ApplyEdits {
+            id: id.clone(),
+            edits,
+            by,
+        },
+    );
+    next_desk(events)
+}
+
+/// The person makes a change that is accepted.
+fn change(
+    client: &Client,
+    events: &Events,
+    id: &WorkflowId,
+    edits: Vec<Edit>,
+) -> Box<WorkflowView> {
+    match edit_as(client, events, id, Proposer::Person, edits) {
+        DeskEvent::Changed {
+            view,
+            change: ChangeKind::Edited,
+            by: Proposer::Person,
+            ..
+        } => view,
+        other => panic!("the person's change is made: {other:?}"),
+    }
+}
+
+fn refusal(event: DeskEvent) -> DeskRefusal {
+    match event {
+        DeskEvent::Refused { refusal, .. } => refusal,
+        other => panic!("refused: {other:?}"),
+    }
+}
+
+fn open(client: &Client, events: &Events, id: &WorkflowId) -> Box<WorkflowView> {
+    send(client, DeskCommand::Open { id: id.clone() });
+    match next_desk(events) {
+        DeskEvent::Opened { view } => view,
+        other => panic!("opened: {other:?}"),
+    }
+}
+
+fn turn_on(client: &Client, events: &Events, view: &WorkflowView) -> DeskEvent {
+    send(
+        client,
+        DeskCommand::TurnOn {
+            id: view.id.clone(),
+            seen: view.hash,
+            by: PersonAt::ThisComputer,
+        },
+    );
+    next_desk(events)
+}
+
+/// A workflow with one step that says hello. It is ready to turn on.
+fn hello(client: &Client, events: &Events) -> Box<WorkflowView> {
+    let made = create(client, events, "Say hello");
+    change(
+        client,
+        events,
+        &made.id,
+        vec![add(0, say("hello", "Hello"))],
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Making, changing, undo and redo
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_workflow_is_made_changed_undone_and_redone() {
+    let (client, events) = started();
+    send(&client, DeskCommand::List);
+    assert_eq!(next_desk(&events), DeskEvent::Listed { workflows: vec![] });
+
+    let made = create(&client, &events, "  Morning summary ");
+    assert_eq!(made.definition.title, "Morning summary");
+    assert!(
+        made.id.as_str().starts_with("art-"),
+        "a workflow is an artifact"
+    );
+    assert_eq!(made.definition.id, made.id);
+    assert!(!made.on && made.in_use.is_none());
+    assert!(!made.can_undo && !made.can_redo);
+    assert_ne!(
+        made.turn_on_blockers,
+        Vec::<String>::new(),
+        "it has no steps yet"
+    );
+
+    send(
+        &client,
+        DeskCommand::ApplyEdits {
+            id: made.id.clone(),
+            edits: vec![add(0, say("hello", "Hello"))],
+            by: Proposer::Person,
+        },
+    );
+    let DeskEvent::Changed {
+        view,
+        change: ChangeKind::Edited,
+        by: Proposer::Person,
+        widened,
+    } = next_desk(&events)
+    else {
+        panic!("the first step is added");
+    };
+    assert_eq!(step_names(&view), ["hello"]);
+    assert!(widened.iter().any(|w| w.kind == WideningKind::NewAction));
+    assert!(view.can_undo && !view.can_redo);
+    assert_eq!(view.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(view.sentences.len(), 2);
+
+    send(
+        &client,
+        DeskCommand::Undo {
+            id: made.id.clone(),
+        },
+    );
+    let DeskEvent::Changed {
+        view: undone,
+        change: ChangeKind::Undone,
+        ..
+    } = next_desk(&events)
+    else {
+        panic!("undone");
+    };
+    assert_eq!(undone.definition, made.definition, "exactly as it was");
+    assert!(!undone.can_undo && undone.can_redo);
+
+    send(
+        &client,
+        DeskCommand::Redo {
+            id: made.id.clone(),
+        },
+    );
+    let DeskEvent::Changed {
+        view: redone,
+        change: ChangeKind::Redone,
+        widened,
+        ..
+    } = next_desk(&events)
+    else {
+        panic!("redone");
+    };
+    assert_eq!(redone.definition, view.definition);
+    assert_ne!(widened, Vec::new(), "redoing it widens again, and says so");
+    assert!(redone.can_undo && !redone.can_redo);
+
+    send(
+        &client,
+        DeskCommand::Redo {
+            id: made.id.clone(),
+        },
+    );
+    assert_eq!(
+        refusal(next_desk(&events)).reasons,
+        ["There is nothing to redo."]
+    );
+
+    send(&client, DeskCommand::List);
+    let DeskEvent::Listed { workflows } = next_desk(&events) else {
+        panic!("listed");
+    };
+    assert_eq!(workflows.len(), 1);
+    assert_eq!(workflows[0].id, made.id);
+    assert!(workflows[0].ready && !workflows[0].on);
+    stop(&client, &events);
+}
+
+#[test]
+fn two_workflows_with_one_title_are_listed_apart() {
+    let (client, events) = started();
+    let first = create(&client, &events, "Morning summary");
+    let second = create(&client, &events, "Morning summary");
+    assert_ne!(first.id, second.id);
+    send(&client, DeskCommand::List);
+    let DeskEvent::Listed { workflows } = next_desk(&events) else {
+        panic!("listed");
+    };
+    let shown: Vec<&str> = workflows.iter().map(|row| row.shown_as.as_str()).collect();
+    assert_eq!(shown, ["Morning summary", "Morning summary (2)"]);
+    stop(&client, &events);
+}
+
+#[test]
+fn a_workflow_that_is_not_there_is_said_plainly() {
+    let (client, events) = started();
+    send(
+        &client,
+        DeskCommand::Open {
+            id: WorkflowId::from("art-0-0"),
+        },
+    );
+    assert_eq!(
+        next_desk(&events),
+        DeskEvent::Failed {
+            id: Some(WorkflowId::from("art-0-0")),
+            request_id: None,
+            message: "That workflow is no longer here.".into(),
+        }
+    );
+    stop(&client, &events);
+}
+
+// ---------------------------------------------------------------------------
+// The helper
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DiskStore::at(dir.path());
+    let (client, events) = started_on(&store);
+    let base = hello(&client, &events);
+    let id = base.id.clone();
+
+    // A change that lets the workflow do nothing new is made at once.
+    let DeskEvent::Changed {
+        view: renamed,
+        by: Proposer::Helper,
+        widened,
+        ..
+    } = edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![rename("Greet")],
+    )
+    else {
+        panic!("the helper's harmless change is made");
+    };
+    assert_eq!(renamed.definition.title, "Greet");
+    assert_eq!(widened, Vec::new());
+    let before = on_disk(dir.path(), &id);
+
+    // One that lets it do more is not made.
+    let DeskEvent::ProposalWaiting { view, proposal } = edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![add(1, notify("tell"))],
+    ) else {
+        panic!("the helper's widening change waits");
+    };
+    assert_eq!(view.definition, renamed.definition, "nothing is changed");
+    assert_eq!(view.hash, renamed.hash);
+    assert_eq!(
+        on_disk(dir.path(), &id),
+        before,
+        "the saved copy is the same bytes"
+    );
+    assert_eq!(view.proposals.len(), 1);
+    let shown = &view.proposals[0];
+    assert_eq!(shown.id, proposal);
+    assert!(
+        shown
+            .widens
+            .iter()
+            .any(|w| w.kind == WideningKind::NewAction)
+    );
+    assert_eq!(shown.before, view.sentences);
+    assert_eq!(shown.after.len(), shown.before.len() + 1);
+    assert_eq!(record_on_disk(dir.path(), &id).proposals.len(), 1);
+
+    // While it waits, the workflow is not turned on.
+    let refused = refusal(turn_on(&client, &events, &view));
+    assert_eq!(refused.asked, Asked::TurnOn);
+    assert_eq!(
+        refused.reasons,
+        [
+            "A suggestion from Sovra's helper is waiting for your answer. Accept or decline it \
+          first."
+        ]
+    );
+
+    send(
+        &client,
+        DeskCommand::AcceptProposal {
+            id: id.clone(),
+            proposal,
+        },
+    );
+    let DeskEvent::ProposalSettled {
+        view: accepted,
+        proposal: settled,
+        outcome: Settled::Accepted,
+    } = next_desk(&events)
+    else {
+        panic!("accepted");
+    };
+    assert_eq!(settled, proposal);
+    assert_eq!(step_names(&accepted), ["hello", "tell"]);
+    assert_eq!(accepted.proposals, Vec::new());
+    assert_eq!(
+        Definition::from_json(&on_disk(dir.path(), &id)).unwrap(),
+        accepted.definition
+    );
+    assert_eq!(record_on_disk(dir.path(), &id).proposals, Vec::new());
+
+    // The person may take the helper's accepted change back.
+    send(&client, DeskCommand::Undo { id: id.clone() });
+    let DeskEvent::Changed {
+        view: undone,
+        change: ChangeKind::Undone,
+        ..
+    } = next_desk(&events)
+    else {
+        panic!("undone");
+    };
+    assert_eq!(step_names(&undone), ["hello"]);
+
+    // Accepting it twice is refused: it no longer waits.
+    send(&client, DeskCommand::AcceptProposal { id, proposal });
+    assert_eq!(
+        refusal(next_desk(&events)).reasons,
+        ["That suggestion is no longer waiting."]
+    );
+    stop(&client, &events);
+}
+
+#[test]
+fn a_declined_suggestion_is_gone_and_nothing_changed() {
+    let (client, events) = started();
+    let base = hello(&client, &events);
+    let id = base.id.clone();
+    let DeskEvent::ProposalWaiting { proposal, .. } = edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![add(1, notify("tell"))],
+    ) else {
+        panic!("waits");
+    };
+    send(
+        &client,
+        DeskCommand::DeclineProposal {
+            id: id.clone(),
+            proposal,
+        },
+    );
+    let DeskEvent::ProposalSettled {
+        view,
+        outcome: Settled::Declined,
+        ..
+    } = next_desk(&events)
+    else {
+        panic!("declined");
+    };
+    assert_eq!(view.definition, base.definition);
+    assert_eq!(view.proposals, Vec::new());
+    assert_eq!(view.turn_on_blockers, Vec::<String>::new());
+    send(&client, DeskCommand::DeclineProposal { id, proposal });
+    assert_eq!(refusal(next_desk(&events)).asked, Asked::DeclineProposal);
+    stop(&client, &events);
+}
+
+#[test]
+fn only_a_few_suggestions_wait_and_one_the_workflow_outgrows_is_taken_away() {
+    let (client, events) = started();
+    let base = hello(&client, &events);
+    let id = base.id.clone();
+    let mut waiting = Vec::new();
+    for index in 0..MAX_PROPOSALS {
+        let name = format!("tell-{index}");
+        let DeskEvent::ProposalWaiting { proposal, view } = edit_as(
+            &client,
+            &events,
+            &id,
+            Proposer::Helper,
+            vec![add(1, notify(&name))],
+        ) else {
+            panic!("waits");
+        };
+        assert_eq!(view.proposals.len(), index + 1);
+        waiting.push(proposal);
+    }
+    let refused = refusal(edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![add(1, notify("one-more"))],
+    ));
+    assert_eq!(refused.by, Proposer::Helper);
+    assert!(refused.words().contains("already waiting"), "{refused:?}");
+    assert_eq!(
+        refused.fix.as_deref(),
+        Some("Accept or decline one of the waiting suggestions first.")
+    );
+
+    // The person adds a step with the name the first suggestion wanted. That
+    // suggestion no longer fits, so it is taken away and said to be.
+    send(
+        &client,
+        DeskCommand::ApplyEdits {
+            id,
+            edits: vec![add(1, say("tell-0", "Mine"))],
+            by: Proposer::Person,
+        },
+    );
+    let DeskEvent::Changed { view, .. } = next_desk(&events) else {
+        panic!("the person's change is made");
+    };
+    assert_eq!(view.proposals.len(), MAX_PROPOSALS - 1);
+    let DeskEvent::ProposalSettled {
+        proposal,
+        outcome: Settled::NoLongerFits { reason },
+        view,
+    } = next_desk(&events)
+    else {
+        panic!("the suggestion that no longer fits is settled");
+    };
+    assert_eq!(proposal, waiting[0]);
+    assert!(
+        reason.contains("already a step called \"tell-0\""),
+        "{reason}"
+    );
+    assert_eq!(view.proposals.len(), MAX_PROPOSALS - 1);
+    stop(&client, &events);
+}
+
+/// By construction: [`HelperRequest`] has no kind for turning on. By test:
+/// nothing a helper can send turns a workflow on, or changes what is in use.
+#[test]
+fn nothing_the_helper_can_send_turns_a_workflow_on_or_changes_what_is_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DiskStore::at(dir.path());
+    let (client, events) = started_on(&store);
+    let ready = hello(&client, &events);
+    let id = ready.id.clone();
+    let mut limits = Limits::starter();
+    limits.runs_per_day += 10;
+    let asks = |id: &WorkflowId| {
+        vec![
+            HelperRequest::List,
+            HelperRequest::Open { id: id.clone() },
+            HelperRequest::ApplyEdits {
+                id: id.clone(),
+                edits: vec![rename("The helper's name for it")],
+            },
+            HelperRequest::ApplyEdits {
+                id: id.clone(),
+                edits: vec![Edit::PlaceBox {
+                    step: StepId::from("hello"),
+                    place: Place { x: 4, y: 2 },
+                }],
+            },
+            HelperRequest::ApplyEdits {
+                id: id.clone(),
+                edits: vec![add(1, notify("tell"))],
+            },
+            HelperRequest::ApplyEdits {
+                id: id.clone(),
+                edits: vec![Edit::SetLimits { limits }],
+            },
+            HelperRequest::CreateDraft {
+                request_id: 5,
+                title: "The helper's own".into(),
+                description: String::new(),
+            },
+        ]
+    };
+
+    // On a workflow that is off and ready: it stays off.
+    for request in asks(&id) {
+        send(&client, request.into_command());
+        let event = next_desk(&events);
+        assert!(
+            !matches!(event, DeskEvent::TurnedOn { .. }),
+            "a helper turned a workflow on: {event:?}"
+        );
+        if let DeskEvent::Created { view, by, .. } = &event {
+            assert_eq!(*by, Proposer::Helper);
+            assert!(!view.on, "what the helper makes is off");
+            assert!(!record_on_disk(dir.path(), &view.id).on);
+        }
+    }
+    let seen = open(&client, &events, &id);
+    assert!(!seen.on && seen.in_use.is_none());
+    assert!(!record_on_disk(dir.path(), &id).on);
+    assert_eq!(seen.proposals.len(), 2, "both widening changes wait");
+
+    // The person declines them and turns it on.
+    for proposal in seen.proposals.iter().map(|proposal| proposal.id) {
+        send(
+            &client,
+            DeskCommand::DeclineProposal {
+                id: id.clone(),
+                proposal,
+            },
+        );
+        assert!(matches!(
+            next_desk(&events),
+            DeskEvent::ProposalSettled { .. }
+        ));
+    }
+    let seen = open(&client, &events, &id);
+    let DeskEvent::TurnedOn { view: on } = turn_on(&client, &events, &seen) else {
+        panic!("the person turns it on");
+    };
+    let in_use = on.in_use.clone().unwrap();
+
+    // On a workflow that is on: what is in use never moves.
+    for request in asks(&id) {
+        send(&client, request.into_command());
+        let event = next_desk(&events);
+        assert!(!matches!(
+            event,
+            DeskEvent::TurnedOn { .. } | DeskEvent::TurnedOff { .. }
+        ));
+    }
+    let seen = open(&client, &events, &id);
+    assert!(seen.on);
+    assert_eq!(seen.in_use.as_ref(), Some(&in_use));
+    assert_eq!(record_on_disk(dir.path(), &id).in_use, Some(in_use.clone()));
+    // What is in use is still the text that was turned on.
+    let kept =
+        &artifact_on_disk(dir.path(), &id).versions[usize::try_from(in_use.version).unwrap()];
+    assert_eq!(
+        Definition::from_json(&kept.content).unwrap().hash(),
+        in_use.hash
+    );
+    stop(&client, &events);
+}
+
+// ---------------------------------------------------------------------------
+// Nothing is lost
+// ---------------------------------------------------------------------------
+
+#[test]
+fn every_change_is_on_disk_before_its_event_and_reads_back_with_the_same_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("live");
+    let store = DiskStore::at(&live);
+    let (client, events) = started_on(&store);
+    let made = create(&client, &events, "Say hello");
+    let id = made.id.clone();
+    let saved = Definition::from_json(&on_disk(&live, &id)).unwrap();
+    assert_eq!(
+        saved, made.definition,
+        "a new workflow is saved before it is announced"
+    );
+
+    let edits = [
+        vec![add(0, say("hello", "Hello"))],
+        vec![Edit::PlaceBox {
+            step: StepId::from("hello"),
+            place: Place { x: 3, y: -1 },
+        }],
+        vec![add(1, notify("tell")), rename("Say hello and tell me")],
+    ];
+    let mut last = made;
+    for (round, edits) in edits.into_iter().enumerate() {
+        let view = change(&client, &events, &id, edits);
+        // The moment the event arrives, Sovra is "killed": the folder is
+        // copied as it stands, before the runtime is asked for anything else.
+        let frozen = dir.path().join(format!("frozen-{round}"));
+        copy_folder(&live, &frozen);
+        let text = on_disk(&frozen, &id);
+        let back = Definition::from_json(&text).unwrap();
+        assert_eq!(back, view.definition, "round {round}");
+        assert_eq!(back.hash(), view.hash, "round {round}");
+
+        // A new start on that folder has the change.
+        let (again, again_events) = started_on(&DiskStore::at(&frozen));
+        let reopened = open(&again, &again_events, &id);
+        assert_eq!(reopened.definition, view.definition, "round {round}");
+        assert_eq!(reopened.hash, view.hash);
+        assert!(!reopened.can_undo, "undo is for one run");
+        stop(&again, &again_events);
+        last = view;
+    }
+    assert_eq!(step_names(&last), ["hello", "tell"]);
+    assert_eq!(last.definition.editor.places.len(), 1);
+    stop(&client, &events);
+}
+
+#[test]
+fn what_waits_and_what_is_on_are_there_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DiskStore::at(dir.path());
+    let (client, events) = started_on(&store);
+    let ready = hello(&client, &events);
+    let id = ready.id.clone();
+    let DeskEvent::TurnedOn { view: on } = turn_on(&client, &events, &ready) else {
+        panic!("turned on");
+    };
+    let DeskEvent::ProposalWaiting { proposal, .. } = edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![add(1, notify("tell"))],
+    ) else {
+        panic!("waits");
+    };
+    stop(&client, &events);
+
+    let (client, events) = started_on(&DiskStore::at(dir.path()));
+    send(&client, DeskCommand::List);
+    let DeskEvent::Listed { workflows } = next_desk(&events) else {
+        panic!("listed");
+    };
+    assert_eq!(workflows.len(), 1);
+    assert!(workflows[0].on && workflows[0].proposal_waiting && !workflows[0].ready);
+    let seen = open(&client, &events, &id);
+    assert!(seen.on);
+    assert_eq!(seen.in_use, on.in_use);
+    assert_eq!(seen.proposals.len(), 1);
+    assert_eq!(seen.proposals[0].id, proposal);
+    assert_ne!(seen.proposals[0].widens, Vec::new());
+    assert!(!seen.can_undo);
+    send(&client, DeskCommand::Undo { id });
+    assert_eq!(
+        refusal(next_desk(&events)).reasons,
+        ["There is nothing to undo."]
+    );
+    stop(&client, &events);
+}
+
+#[test]
+fn a_change_that_cannot_be_saved_is_not_made_and_says_so_plainly() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DiskStore::at(dir.path());
+    let (client, events) = started_on(&store);
+    let base = hello(&client, &events);
+    let id = base.id.clone();
+    let before = on_disk(dir.path(), &id);
+
+    store.broken.store(true, Ordering::SeqCst);
+    let event = edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Person,
+        vec![rename("Never saved")],
+    );
+    assert_eq!(
+        event,
+        DeskEvent::Failed {
+            id: Some(id.clone()),
+            request_id: None,
+            message: "Sovra could not save this change, so it was not made. Try again.".into(),
+        }
+    );
+    send(
+        &client,
+        DeskCommand::CreateDraft {
+            request_id: 3,
+            title: "Never made".into(),
+            description: String::new(),
+            by: Proposer::Person,
+        },
+    );
+    assert!(matches!(
+        next_desk(&events),
+        DeskEvent::Failed {
+            request_id: Some(3),
+            ..
+        }
+    ));
+    store.broken.store(false, Ordering::SeqCst);
+
+    assert_eq!(on_disk(dir.path(), &id), before);
+    let seen = open(&client, &events, &id);
+    assert_eq!(seen.definition, base.definition);
+    // It works again once the disk does, and undo still reaches the step
+    // from before.
+    let renamed = change(&client, &events, &id, vec![rename("Saved now")]);
+    assert_eq!(renamed.definition.title, "Saved now");
+    send(&client, DeskCommand::List);
+    let DeskEvent::Listed { workflows } = next_desk(&events) else {
+        panic!("listed");
+    };
+    assert_eq!(
+        workflows.len(),
+        1,
+        "the workflow that could not be made is not listed"
+    );
+    stop(&client, &events);
+}
+
+// ---------------------------------------------------------------------------
+// Refusals
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_refused_change_leaves_the_saved_copy_byte_for_byte_and_gives_the_reason_and_the_fix() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DiskStore::at(dir.path());
+    let (client, events) = started_on(&store);
+    let base = hello(&client, &events);
+    let id = base.id.clone();
+    let before = std::fs::read(DiskStore::artifact_path(dir.path(), id.as_str())).unwrap();
+    let record_before =
+        std::fs::read(DiskStore::record_path(dir.path(), DESK_RECORD, id.as_str())).unwrap();
+
+    for by in [Proposer::Person, Proposer::Helper] {
+        let event = edit_as(
+            &client,
+            &events,
+            &id,
+            by,
+            vec![add(1, say("hello", "Again"))],
+        );
+        let DeskEvent::Refused {
+            id: Some(about),
+            request_id: None,
+            refusal,
+        } = event
+        else {
+            panic!("a name that is taken is refused");
+        };
+        assert_eq!(about, id);
+        assert_eq!(refusal.by, by);
+        assert_eq!(refusal.kind, Some(RefusalKind::NameTaken));
+        assert_eq!(refusal.edit, Some(0));
+        assert_eq!(
+            refusal.reasons,
+            [
+                "There is already a step called \"hello\" in this workflow. Every step needs its \
+              own name."
+            ]
+        );
+        assert_eq!(
+            refusal.fix.as_deref(),
+            Some("Call the new step something else, such as \"hello-2\".")
+        );
+        // A batch is all or nothing: the good edit beside the bad one is not made.
+        let event = edit_as(
+            &client,
+            &events,
+            &id,
+            by,
+            vec![
+                rename("Half done"),
+                Edit::RemoveStep {
+                    step: StepId::from("nobody"),
+                },
+            ],
+        );
+        assert_eq!(refusal_of(&event).edit, Some(1));
+    }
+    assert_eq!(
+        std::fs::read(DiskStore::artifact_path(dir.path(), id.as_str())).unwrap(),
+        before
+    );
+    assert_eq!(
+        std::fs::read(DiskStore::record_path(dir.path(), DESK_RECORD, id.as_str())).unwrap(),
+        record_before
+    );
+    let seen = open(&client, &events, &id);
+    assert_eq!(seen.definition, base.definition);
+    assert!(seen.can_undo, "the refusals left the history alone");
+    stop(&client, &events);
+}
+
+fn refusal_of(event: &DeskEvent) -> &DeskRefusal {
+    match event {
+        DeskEvent::Refused { refusal, .. } => refusal,
+        other => panic!("refused: {other:?}"),
+    }
+}
+
+#[test]
+fn text_that_looks_like_a_key_is_refused_and_never_reaches_the_disk() {
+    const SECRET: &str = "4f9a8b7c6d5e4f3a2b1c";
+    let dir = tempfile::tempdir().unwrap();
+    let store = DiskStore::at(dir.path());
+    let (client, events) = started_on(&store);
+    let base = hello(&client, &events);
+    let id = base.id.clone();
+    let key = format!("sk-live-{SECRET}");
+
+    let attempts = [
+        vec![add(1, say("leak", &key))],
+        vec![rename(&key)],
+        vec![Edit::SetNote {
+            step: StepId::from("hello"),
+            note: key.clone(),
+        }],
+        vec![Edit::SetLabel {
+            step: StepId::from("hello"),
+            label: key.clone(),
+        }],
+    ];
+    for by in [Proposer::Person, Proposer::Helper] {
+        for edits in &attempts {
+            let event = edit_as(&client, &events, &id, by, edits.clone());
+            assert_eq!(
+                refusal_of(&event).kind,
+                Some(RefusalKind::SecretLooking),
+                "{edits:?}"
+            );
+        }
+    }
+    // Nor as the name or the description of a new workflow.
+    for (title, description) in [(key.as_str(), ""), ("Fine", key.as_str())] {
+        send(
+            &client,
+            DeskCommand::CreateDraft {
+                request_id: 9,
+                title: title.into(),
+                description: description.into(),
+                by: Proposer::Helper,
+            },
+        );
+        let DeskEvent::Refused {
+            id: None,
+            request_id: Some(9),
+            refusal,
+        } = next_desk(&events)
+        else {
+            panic!("a workflow is not made with a key in it");
+        };
+        assert_eq!(refusal.asked, Asked::Create);
+        assert_eq!(refusal.kind, Some(RefusalKind::SecretLooking));
+    }
+    stop(&client, &events);
+    assert!(
+        !everything_under(dir.path()).contains(SECRET),
+        "the key was written somewhere"
+    );
+    assert_eq!(
+        std::fs::read_dir(dir.path().join("artifacts"))
+            .unwrap()
+            .count(),
+        1,
+        "no workflow was made for the refused ones"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// On, off and versions
+// ---------------------------------------------------------------------------
+
+#[test]
+fn turning_on_keeps_a_version_that_says_who_changed_it_and_what_it_widened() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DiskStore::at(dir.path());
+    let (client, events) = started_on(&store);
+    let made = create(&client, &events, "Say hello");
+    let id = made.id.clone();
+
+    // Not ready: it has no steps.
+    let refused = refusal(turn_on(&client, &events, &made));
+    assert_eq!(refused.asked, Asked::TurnOn);
+    assert_eq!(refused.reasons, made.turn_on_blockers);
+    assert!(!record_on_disk(dir.path(), &id).on);
+
+    let with_step = change(&client, &events, &id, vec![add(0, say("hello", "Hello"))]);
+    let DeskEvent::Changed { view: ready, .. } = edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![rename("Greet")],
+    ) else {
+        panic!("renamed by the helper");
+    };
+
+    // The person pressed Turn on while looking at an older workflow.
+    let refused = refusal(turn_on(&client, &events, &with_step));
+    assert_eq!(
+        refused.reasons,
+        [
+            "This workflow has changed since you last looked at it. Look at it again, then turn \
+          it on."
+        ]
+    );
+
+    let DeskEvent::TurnedOn { view: on } = turn_on(&client, &events, &ready) else {
+        panic!("turned on");
+    };
+    assert!(on.on && !on.changes_not_in_use);
+    let in_use = on.in_use.clone().unwrap();
+    assert_eq!((in_use.hash, in_use.version), (ready.hash, 0));
+    assert_eq!(in_use.by, PersonAt::ThisComputer);
+    assert_eq!(on.versions.len(), 1);
+    let first = &on.versions[0];
+    assert_eq!(first.hash, Some(ready.hash));
+    assert_eq!(first.why, Some(KeptWhy::TurnedOn));
+    assert_eq!(first.proposed_by.unwrap().words(), "you and Sovra's helper");
+    assert_ne!(first.widened, Vec::<String>::new(), "its first step is new");
+    assert!(first.in_use);
+    // The version in the artifact is the text that was turned on.
+    let artifact = artifact_on_disk(dir.path(), &id);
+    assert_eq!(artifact.versions.len(), 1);
+    assert_eq!(artifact.versions[0].content, artifact.content);
+    assert_eq!(artifact.title, "Greet");
+    let record = record_on_disk(dir.path(), &id);
+    assert!(record.on);
+    assert_eq!(record.in_use, Some(in_use.clone()));
+
+    // Turning on again as it is keeps no second version.
+    let DeskEvent::TurnedOn { view: again } = turn_on(&client, &events, &on) else {
+        panic!("still on");
+    };
+    assert_eq!(again.versions.len(), 1);
+
+    // A later change is not in use until the person turns it on.
+    let wider = change(&client, &events, &id, vec![add(1, notify("tell"))]);
+    assert!(wider.on && wider.changes_not_in_use);
+    assert_eq!(
+        wider.in_use.as_ref(),
+        Some(&in_use),
+        "the old version stays in use"
+    );
+    assert!(
+        wider
+            .widened_since_on
+            .iter()
+            .any(|w| w.kind == WideningKind::NewAction)
+    );
+    send(&client, DeskCommand::List);
+    let DeskEvent::Listed { workflows } = next_desk(&events) else {
+        panic!("listed");
+    };
+    assert!(workflows[0].on && workflows[0].changes_not_in_use);
+
+    let DeskEvent::TurnedOn { view: on } = turn_on(&client, &events, &wider) else {
+        panic!("the new version is turned on with the same command");
+    };
+    assert!(!on.changes_not_in_use);
+    assert_eq!(on.widened_since_on, Vec::new());
+    let now_in_use = on.in_use.clone().unwrap();
+    assert_eq!((now_in_use.hash, now_in_use.version), (wider.hash, 1));
+    assert_eq!(on.versions.len(), 2);
+    let second = &on.versions[0];
+    assert_eq!(second.version, 1);
+    assert_eq!(second.proposed_by.unwrap().words(), "you");
+    assert!(second.in_use && !on.versions[1].in_use);
+    assert_eq!(second.widened.len(), wider.widened_since_on.len());
+
+    // Turning off always works, and remembers what was last in use.
+    send(&client, DeskCommand::TurnOff { id: id.clone() });
+    let DeskEvent::TurnedOff { view: off } = next_desk(&events) else {
+        panic!("turned off");
+    };
+    assert!(!off.on && !off.changes_not_in_use);
+    assert_eq!(off.in_use, Some(now_in_use));
+    assert!(!record_on_disk(dir.path(), &id).on);
+    send(&client, DeskCommand::TurnOff { id });
+    assert!(matches!(next_desk(&events), DeskEvent::TurnedOff { .. }));
+    stop(&client, &events);
+}
+
+#[test]
+fn a_kept_version_is_brought_back_as_the_working_copy_and_what_is_in_use_stays() {
+    let (client, events) = started();
+    let first = hello(&client, &events);
+    let id = first.id.clone();
+    let DeskEvent::TurnedOn { view: on } = turn_on(&client, &events, &first) else {
+        panic!("turned on");
+    };
+    let in_use = on.in_use.clone();
+
+    // Asking to keep what is already kept adds nothing.
+    send(&client, DeskCommand::KeepVersion { id: id.clone() });
+    let DeskEvent::Changed {
+        view,
+        change: ChangeKind::VersionKept { version: 0 },
+        ..
+    } = next_desk(&events)
+    else {
+        panic!("already kept as version 0");
+    };
+    assert_eq!(view.versions.len(), 1);
+
+    let second = change(&client, &events, &id, vec![add(1, notify("tell"))]);
+    send(&client, DeskCommand::KeepVersion { id: id.clone() });
+    let DeskEvent::Changed {
+        view,
+        change: ChangeKind::VersionKept { version: 1 },
+        ..
+    } = next_desk(&events)
+    else {
+        panic!("kept as version 1");
+    };
+    assert_eq!(view.versions[0].why, Some(KeptWhy::Asked));
+    assert_eq!(view.versions[0].proposed_by.unwrap().words(), "you");
+    assert_eq!(
+        view.definition, second.definition,
+        "keeping changes nothing"
+    );
+
+    // A third state nobody asked to keep.
+    let third = change(&client, &events, &id, vec![rename("Third")]);
+    assert!(third.can_undo);
+
+    send(
+        &client,
+        DeskCommand::RestoreVersion {
+            id: id.clone(),
+            version: 0,
+        },
+    );
+    let DeskEvent::Changed {
+        view: restored,
+        change: ChangeKind::Restored { version: 0 },
+        by: Proposer::Person,
+        ..
+    } = next_desk(&events)
+    else {
+        panic!("restored");
+    };
+    assert_eq!(restored.definition, first.definition);
+    assert_eq!(restored.hash, first.hash);
+    assert!(
+        !restored.can_undo && !restored.can_redo,
+        "the history starts again"
+    );
+    assert!(restored.on);
+    assert_eq!(restored.in_use, in_use, "what is in use did not move");
+    assert!(
+        !restored.changes_not_in_use,
+        "it is the version in use again"
+    );
+    // What was the working copy was kept first, so nothing is lost.
+    assert_eq!(restored.versions.len(), 3);
+    assert_eq!(restored.versions[0].why, Some(KeptWhy::BeforeRestore));
+
+    // And it can be brought back, which is how a restore is undone.
+    send(
+        &client,
+        DeskCommand::RestoreVersion {
+            id: id.clone(),
+            version: 2,
+        },
+    );
+    let DeskEvent::Changed {
+        view: back,
+        change: ChangeKind::Restored { version: 2 },
+        widened,
+        ..
+    } = next_desk(&events)
+    else {
+        panic!("restored again");
+    };
+    assert_eq!(back.definition, third.definition);
+    assert_eq!(
+        back.versions.len(),
+        3,
+        "the copy it replaced was already kept"
+    );
+    assert!(back.changes_not_in_use);
+    assert_ne!(widened, Vec::new(), "it can do more than the first could");
+    assert_eq!(back.in_use, in_use);
+
+    send(&client, DeskCommand::RestoreVersion { id, version: 40 });
+    assert_eq!(
+        refusal(next_desk(&events)).reasons,
+        ["That version is no longer here."]
+    );
+    stop(&client, &events);
+}
+
+// ---------------------------------------------------------------------------
+// Deleting, and the Artifacts page
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_workflow_that_is_on_is_turned_off_before_it_is_deleted_from_either_page() {
+    let (client, events) = started();
+    let ready = hello(&client, &events);
+    let id = ready.id.clone();
+    assert!(matches!(
+        turn_on(&client, &events, &ready),
+        DeskEvent::TurnedOn { .. }
+    ));
+
+    send(&client, DeskCommand::Delete { id: id.clone() });
+    let refused = refusal(next_desk(&events));
+    assert_eq!(refused.asked, Asked::Delete);
+    assert_eq!(
+        refused.words(),
+        "This workflow is on, and a workflow that is on is not deleted. Turn it off first."
+    );
+
+    // The same rule when Delete is pressed on the Artifacts page.
+    client
+        .send(Command::Artifacts(ArtifactCommand::Delete {
+            id: id.as_str().to_owned(),
+        }))
+        .unwrap();
+    let mut told_desk = false;
+    let mut told_artifacts = false;
+    while !(told_desk && told_artifacts) {
+        match recv(&events) {
+            Event::WorkflowDesk(DeskEvent::Refused { refusal, .. }) => {
+                assert_eq!(refusal.asked, Asked::Delete);
+                told_desk = true;
+            }
+            Event::Artifacts(ArtifactEvent::Error(message)) => {
+                assert!(message.contains("Turn it off first."), "{message}");
+                told_artifacts = true;
+            }
+            Event::Artifacts(ArtifactEvent::Deleted { .. })
+            | Event::WorkflowDesk(DeskEvent::Deleted { .. }) => {
+                panic!("a workflow that is on was deleted")
+            }
+            _ => {}
+        }
+    }
+    assert!(open(&client, &events, &id).on, "it is still there, and on");
+
+    send(&client, DeskCommand::TurnOff { id: id.clone() });
+    assert!(matches!(next_desk(&events), DeskEvent::TurnedOff { .. }));
+    client
+        .send(Command::Artifacts(ArtifactCommand::Delete {
+            id: id.as_str().to_owned(),
+        }))
+        .unwrap();
+    assert_eq!(next_desk(&events), DeskEvent::Deleted { id });
+    send(&client, DeskCommand::List);
+    assert_eq!(next_desk(&events), DeskEvent::Listed { workflows: vec![] });
+    client
+        .send(Command::Artifacts(ArtifactCommand::Load))
+        .unwrap();
+    loop {
+        if let ArtifactEvent::Loaded(artifacts) = next_artifact(&events) {
+            assert_eq!(artifacts, Vec::new(), "it left Artifacts too");
+            break;
+        }
+    }
+    stop(&client, &events);
+}
+
+#[test]
+fn a_workflow_is_in_artifacts_and_can_only_be_changed_through_the_desk() {
+    let (client, events) = started();
+    let made = hello(&client, &events);
+    let id = made.id.clone();
+    client
+        .send(Command::Artifacts(ArtifactCommand::Load))
+        .unwrap();
+    let saved = loop {
+        if let ArtifactEvent::Loaded(mut artifacts) = next_artifact(&events) {
+            assert_eq!(artifacts.len(), 1);
+            break artifacts.remove(0);
+        }
+    };
+    assert_eq!(saved.id, id.as_str());
+    assert_eq!(saved.kind, ArtifactKind::Workflow);
+    assert_eq!(saved.title, "Say hello");
+    assert_eq!(saved.language, "json");
+    assert!(saved.kind.previews_as_source());
+    assert_eq!(
+        Definition::from_json(&saved.content).unwrap(),
+        made.definition
+    );
+    assert_eq!(
+        saved.versions,
+        Vec::new(),
+        "an edit does not make a version"
+    );
+
+    // Typing over it on the Artifacts page is refused.
+    client
+        .send(Command::Artifacts(ArtifactCommand::Edit {
+            id: saved.id.clone(),
+            title: "Mine now".into(),
+            content: "{}".into(),
+        }))
+        .unwrap();
+    assert_eq!(
+        next_artifact(&events),
+        ArtifactEvent::Error(
+            "A workflow is changed on the Workflows page, where every change is checked first."
+                .into()
+        )
+    );
+    // And a finished workflow file is not taken from a chat or a tool.
+    client
+        .send(Command::Artifacts(ArtifactCommand::Save(ArtifactDraft {
+            title: "Whole workflow".into(),
+            kind: ArtifactKind::Workflow,
+            language: "json".into(),
+            content: saved.content,
+            source: ArtifactSource::default(),
+        })))
+        .unwrap();
+    let ArtifactEvent::Error(message) = next_artifact(&events) else {
+        panic!("a whole workflow file is refused");
+    };
+    assert!(message.contains("one checked step at a time"), "{message}");
+
+    let seen = open(&client, &events, &id);
+    assert_eq!(seen.definition, made.definition);
+    send(&client, DeskCommand::List);
+    let DeskEvent::Listed { workflows } = next_desk(&events) else {
+        panic!("listed");
+    };
+    assert_eq!(workflows.len(), 1);
+
+    // Another kind of artifact is still deleted the way it always was.
+    client
+        .send(Command::Artifacts(ArtifactCommand::Save(ArtifactDraft {
+            title: "A note".into(),
+            kind: ArtifactKind::Note,
+            language: String::new(),
+            content: "Remember the milk".into(),
+            source: ArtifactSource::default(),
+        })))
+        .unwrap();
+    let ArtifactEvent::Saved(note) = next_artifact(&events) else {
+        panic!("saved");
+    };
+    client
+        .send(Command::Artifacts(ArtifactCommand::Delete {
+            id: note.id.clone(),
+        }))
+        .unwrap();
+    assert_eq!(
+        next_artifact(&events),
+        ArtifactEvent::Deleted { id: note.id }
+    );
+    stop(&client, &events);
+}
+
+// ---------------------------------------------------------------------------
+// One at a time
+// ---------------------------------------------------------------------------
+
+#[test]
+fn changes_sent_at_the_same_moment_are_made_one_after_the_other() {
+    const EACH: usize = 12;
+    let dir = tempfile::tempdir().unwrap();
+    let store = DiskStore::at(dir.path());
+    let (client, events) = started_on(&store);
+    let made = create(&client, &events, "Busy");
+    let id = made.id.clone();
+
+    let senders: Vec<_> = ["left", "right"]
+        .into_iter()
+        .map(|side| {
+            let client = client.clone();
+            let id = id.clone();
+            std::thread::spawn(move || {
+                for index in 0..EACH {
+                    send(
+                        &client,
+                        DeskCommand::ApplyEdits {
+                            id: id.clone(),
+                            edits: vec![add(0, say(&format!("{side}-{index}"), "Hello"))],
+                            by: Proposer::Person,
+                        },
+                    );
+                }
+            })
+        })
+        .collect();
+    for sender in senders {
+        sender.join().unwrap();
+    }
+
+    // Each change saw the one before it: the steps grow by exactly one each
+    // time, and every earlier step is still there.
+    let mut before: Vec<String> = Vec::new();
+    for round in 1..=EACH * 2 {
+        let DeskEvent::Changed { view, .. } = next_desk(&events) else {
+            panic!("every change is made");
+        };
+        let now: Vec<String> = step_names(&view).into_iter().map(str::to_owned).collect();
+        assert_eq!(now.len(), round);
+        assert_eq!(
+            now[1..],
+            before[..],
+            "round {round} built on the round before"
+        );
+        before = now;
+    }
+    for side in ["left", "right"] {
+        // Each sender's own changes were made in the order it sent them.
+        let own: Vec<&String> = before
+            .iter()
+            .rev()
+            .filter(|name| name.starts_with(side))
+            .collect();
+        let sent: Vec<String> = (0..EACH).map(|index| format!("{side}-{index}")).collect();
+        assert_eq!(own, sent.iter().collect::<Vec<_>>());
+    }
+    let saved = Definition::from_json(&on_disk(dir.path(), &id)).unwrap();
+    assert_eq!(saved.steps.len(), EACH * 2);
+    // All of them can be taken back, one at a time.
+    for left in (0..EACH * 2).rev() {
+        send(&client, DeskCommand::Undo { id: id.clone() });
+        let DeskEvent::Changed { view, .. } = next_desk(&events) else {
+            panic!("undone");
+        };
+        assert_eq!(view.definition.steps.len(), left);
+    }
+    stop(&client, &events);
+}
+
+#[test]
+fn a_proposal_id_is_not_reused_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (client, events) = started_on(&DiskStore::at(dir.path()));
+    let base = hello(&client, &events);
+    let id = base.id.clone();
+    let DeskEvent::ProposalWaiting {
+        proposal: first, ..
+    } = edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![add(1, notify("tell"))],
+    )
+    else {
+        panic!("waits");
+    };
+    send(
+        &client,
+        DeskCommand::DeclineProposal {
+            id: id.clone(),
+            proposal: first,
+        },
+    );
+    assert!(matches!(
+        next_desk(&events),
+        DeskEvent::ProposalSettled { .. }
+    ));
+    stop(&client, &events);
+
+    let (client, events) = started_on(&DiskStore::at(dir.path()));
+    let DeskEvent::ProposalWaiting {
+        proposal: second, ..
+    } = edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![add(1, notify("tell"))],
+    )
+    else {
+        panic!("waits");
+    };
+    assert_ne!(
+        first, second,
+        "an old yes can never land on a new suggestion"
+    );
+    assert_eq!(first, ProposalId(0));
+    stop(&client, &events);
+}

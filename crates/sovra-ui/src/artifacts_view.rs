@@ -51,6 +51,7 @@ pub(crate) fn kind_icon(kind: ArtifactKind) -> IconName {
         ArtifactKind::Data => IconName::Braces,
         ArtifactKind::Note => IconName::StickyNote,
         ArtifactKind::Screen => IconName::AppWindow,
+        ArtifactKind::Workflow => IconName::Route,
     }
 }
 
@@ -1598,7 +1599,9 @@ impl ArtifactsView {
             }
         }
         // A screen is changed by saying what to change, beside the screen itself.
-        if !self.editing && artifact.kind != ArtifactKind::Screen {
+        // A workflow is changed on its own page, where every change is checked.
+        if !self.editing && !matches!(artifact.kind, ArtifactKind::Screen | ArtifactKind::Workflow)
+        {
             actions = actions.child(
                 design::button("artifact-edit", "Edit", cx)
                     .icon(Icon::new(IconName::Pencil))
@@ -2523,4 +2526,21 @@ fn artifact_card(
                         .on_click(cx.listener(move |view, _, _, cx| view.show(&details, cx)))
                 })),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A workflow is told from every other kind of saved work at a glance, a
+    /// diagram included, which is the kind it looks most like.
+    #[test]
+    fn a_workflow_has_an_icon_no_other_kind_of_saved_work_uses() {
+        let workflow = kind_icon(ArtifactKind::Workflow).path();
+        for info in KINDS {
+            if info.kind != ArtifactKind::Workflow {
+                assert_ne!(kind_icon(info.kind).path(), workflow, "{}", info.label);
+            }
+        }
+    }
 }

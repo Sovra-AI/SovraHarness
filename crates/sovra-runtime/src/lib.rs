@@ -82,6 +82,8 @@ pub use terminal::TerminalConfig;
 mod teams;
 mod training;
 pub mod workflow_actions;
+mod workflow_desk;
+pub mod workflows;
 pub use ai_tiers::LayaSetup;
 pub use groups::{GroupServices, QrEncoder, TransportFactory, TransportFuture};
 pub use models::ModelsConfig;
@@ -843,6 +845,12 @@ async fn serve(
         terminal.project_access(),
     );
     artifact_library.attach_mining(Arc::clone(&code_tools));
+    let workflow_desk = workflow_desk::WorkflowDesk::start(
+        memory.clone(),
+        artifact_library.clone(),
+        events.clone(),
+        &handle,
+    );
     // Before the runtimes whose events become notifications (Code, updates,
     // schedules): everything started from here emits through the inbox, which picks
     // out what to tell. Ready goes through it too and stays ahead of the saved list.
@@ -1234,6 +1242,7 @@ async fn serve(
             Command::Storage(command) => storage.send(command),
             Command::Microsoft(command) => microsoft.send(command),
             Command::Schedule(command) => schedules.send(command),
+            Command::WorkflowDesk(command) => workflow_desk.send(command),
             Command::Group(command) => {
                 if let Err(reply) = groups.send(command) {
                     let _ = events.send(Event::Group(reply)).await;
@@ -1400,6 +1409,11 @@ async fn serve(
                 project_prep.run(&handle, request, enabled);
             }
             Command::Explore(request) => explorer.search(&handle, request),
+            // A workflow that is on must be turned off before it is deleted,
+            // whichever page asks, so the desk looks at every delete first.
+            Command::Artifacts(sovra_core::artifacts::ArtifactCommand::Delete { id }) => {
+                workflow_desk.delete_artifact(id);
+            }
             Command::Artifacts(command) => artifact_library.handle(&handle, command),
             Command::Screens(command) => screens.handle(&handle, command),
             Command::Connections(command) => {
@@ -1937,6 +1951,8 @@ async fn serve(
     code.stop().await;
     training.stop().await;
     screens.stop();
+    // Before the library: a change being saved goes through it.
+    workflow_desk.stop().await;
     artifact_library.stop().await;
     memory_taps.abort_all();
     while memory_taps.join_next().await.is_some() {}

@@ -3,17 +3,21 @@
 This page is for people working on Sovra's code. It describes the pure core of
 the workflow engine in `crates/sovra-core/src/workflows/`.
 
-**It is library code with tests, and nothing in Sovra runs it.** The
-[Workflows page](workflows.md) has none of it behind it. A person cannot make,
-run or see a workflow in Sovra yet. The design it follows is the
-[agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
+**It is library code with tests, and nothing in Sovra runs a workflow.** One
+part is wired into the app: [the workflow desk](#the-workflow-desk) keeps
+workflows and changes them through `Command::WorkflowDesk`, which no screen
+sends yet. The [Workflows page](workflows.md) has none of it behind it. A
+person cannot make, run or see a workflow in Sovra yet. The design it follows
+is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
 
 | Built | Not built |
 | --- | --- |
-| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | The driver in the runtime that does what `next` says |
-| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | Anything that starts the runner of the built-in actions |
-| The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), which nothing starts yet | |
-| A Workflows page and a view that draws the picture, both wired to nothing | Any `Command` or `Event`, and any screen wired to the engine |
+| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | Anything that hands the runner of the built-in actions to the driver |
+| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | A `Command` or `Event` for running a workflow: none reaches the driver |
+| A driver in the runtime that does what `next` says ([The driver](#the-driver)), which nothing starts yet | The driver and the real database run together: the layering rules keep the runtime from depending on the database crate, even in its tests |
+| The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), which nothing starts yet | Any screen wired to the engine, to runs or to the desk |
+| The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which no screen uses yet | |
+| A Workflows page and a view that draws the picture, both wired to nothing | |
 
 ## The parts
 
@@ -48,7 +52,7 @@ flowchart LR
     J[("Journal<br/>numbered entries")] --> F["fold<br/>journal to RunState"]
     F --> N["next<br/>state + workflow + now"]
     N --> E["Effects<br/>run a step, ask, wait,<br/>reach a limit, finish"]
-    E --> D["Driver<br/>(sovra-runtime, not built)"]
+    E --> D["Driver<br/>(sovra-runtime)"]
     D -- "appends what happened" --> J
 ```
 
@@ -385,11 +389,18 @@ a later piece.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
   same time, Run another workflow.
-- The driver in the runtime. The runner it will hand calls to exists
-  ([Carrying the built-in actions out](#carrying-the-built-in-actions-out))
-  and nothing starts it.
-- Any `Command` or `Event`, and any screen wired to the engine. A Workflows
-  page and a view that draws the picture exist, and neither is wired to it.
+- Anything that connects the two halves that now exist.
+  [The driver](#the-driver) is built and is handed a runner, and
+  [the runner of the built-in actions](#carrying-the-built-in-actions-out) is
+  built. Nothing builds the one and hands it to the other.
+- A `Command` or `Event` for running a workflow. None reaches the driver and
+  the app does not start it. [The workflow desk](#the-workflow-desk) has its
+  own commands and events for saving and changing a workflow.
+- Any screen wired to the engine, to runs or to the desk. A Workflows page and
+  a view that draws the picture exist, and neither is wired to them.
+- The driver and the real database run together. The layering rules keep the
+  runtime from depending on the database crate, even in its tests, so the
+  driver is tested on a store kept in memory and the adapter is tested alone.
 
 ## The workflow as a picture
 
@@ -634,8 +645,9 @@ that nothing a file name contains can reach outside its folder:
 
 ## Building a workflow through checked edits
 
-`edit.rs` is how a workflow is built and changed. Nothing calls it yet: there
-is no `Command`, no chat tool and no screen. A person will build a workflow by
+`edit.rs` is how a workflow is built and changed. [The workflow
+desk](#the-workflow-desk) is its one caller. There is no chat tool and no
+screen yet. A person will build a workflow by
 chatting and by dragging boxes in the picture, and both end as the same
 `Edit`. The helper in chat never writes a whole workflow. It proposes edits,
 and this module makes each one, has the checker read the result, and accepts
@@ -871,8 +883,8 @@ with the checker once. One that may be refused for a finding reads it twice.
 ## Where runs are kept
 
 `crates/sovra-store-surreal/src/workflows.rs` implements the `WorkflowStore`
-port on the embedded database that already holds memory. It is the storage
-adapter, and nothing uses it yet: the app does not hand it to anything, and
+adapter, and nothing uses it yet: the app does not hand it to anything, and the
+driver in `sovra-runtime` has only been run against a store kept in memory.
 there is still no driver.
 
 `SurrealStore` implements both `MemoryStore` and `WorkflowStore`. The
@@ -960,6 +972,444 @@ when it opens a second folder with `sync=never`.
 - A database put back whole to an earlier moment is not detected, as above:
   the head, the index, the used events and the owner counter go back with
   the entries. An owner number could then be handed out a second time.
+
+## The driver
+
+`crates/sovra-runtime/src/workflows/` is the service that carries runs
+forward. It does what `next` says, writes every outcome into the journal
+through the `WorkflowStore` port, and picks unfinished runs up again when
+Sovra starts.
+
+**It is a service with a Rust API and nothing else.** No `Command` or `Event`
+reaches it, the app does not start it, and no screen shows a run. It is given
+a runner and has none of its own: the built-in actions are still not carried
+out by anything in Sovra.
+
+| File | Holds |
+| --- | --- |
+| `mod.rs` | What a driver is given (`DriverPorts`), the types its API speaks, `DefinitionSource`, `WorkflowClock` |
+| `driver.rs` | `WorkflowDriver`, the handle, and the one task behind it that decides starts, turns and who gets a stop or an answer |
+| `run.rs` | The task that carries one run: ask `next`, write the entry, act, write how it ended |
+| `timers.rs` | The one timer of the whole driver |
+| `gate.rs` | What the driver refuses by itself until the gate exists |
+| `control.rs` | Where "stop everything" is remembered |
+| `signals.rs` | How a stop, an answer or a nudge reaches a run's task |
+
+```mermaid
+flowchart LR
+    A["Caller<br/>start, answer, stop"] --> S["Supervisor<br/>one task"]
+    T["Timer<br/>one task"] -- "these runs are due" --> S
+    S -- "starts a task for a run<br/>that has something to do" --> R["Run task<br/>one for each active run"]
+    R -- "entry first, then the action" --> J[("Journal<br/>through the store port")]
+    R -- "one call" --> X["Runner<br/>through the runner port"]
+    J -- "what is due" --> T
+```
+
+### What it is given
+
+Everything arrives when it starts, in `DriverPorts`: the store, the runner,
+the action catalogue, a `DefinitionSource`, a clock and a few waiting times.
+
+- **`DefinitionSource`** hands back one exact version of a workflow, by its
+  name and hash. A run keeps to the version it started with, so the driver
+  asks for that one. `MemoryDefinitions` keeps versions in memory for tests;
+  the real source comes with the piece that keeps workflows.
+- **`WorkflowClock`** says what time it is and where the person's day starts.
+  The driver reads no other clock, so a test moves time by hand.
+
+### What a caller can do
+
+Every method is on `WorkflowDriver`, which is cheap to clone.
+
+| Method | Does |
+| --- | --- |
+| `start_run(StartRequest)` | Starts a run of one version of a workflow for one event: a press by hand with its press id, or a time it was due |
+| `answer(run, wait, by, answer, content)` | Answers an open question: who, what, and the hash of the question they were shown |
+| `stop_run(run, by)` | Stops one run |
+| `stop_workflow(workflow, by)` | Stops every run of one workflow that is in progress |
+| `stop_everything(by)` and `resume_everything()` | Stops every run and refuses every start, until told otherwise |
+| `run(run)` | One run read back as a `RunSnapshot`: its state, its steps as `RunView`, why its journal cannot be trusted when it cannot, whether it waits its turn, and whether the driver set it aside |
+| `runs_in_progress()`, `open_questions()` | What the store's index lists |
+| `report()` | The driver's own accounting: its tasks, the runs it knows, the runs waiting their turn, the not-run list, the runs it set aside |
+| `subscribe()` | Notices of what changed |
+| `recovered()`, `look_at_timers()`, `shutdown()` | Wait until unfinished runs are read back; look at the clock now; stop |
+
+A notice is small: which run, which workflow, how many entries its journal
+now holds, and whether it started, asked, ended or was set aside. It never
+holds what an entry holds. A subscriber that falls more than 256 notices
+behind is told how many it missed and reads again.
+
+**One sentence says where a run stands.** `RunSnapshot::status_words` gives
+the sentence a screen shows. It is the core's own sentence for the run, with
+what only the driver knows said first:
+
+| The run | The sentence |
+| --- | --- |
+| Was set aside | The reason it was set aside |
+| Has a journal that cannot be trusted | What is wrong with the journal |
+| Waits behind another run of its workflow | "Waiting for its turn." |
+| Any other | The core's sentence: `RunView::status` |
+
+### Starting
+
+- **The limits decide.** The driver counts the workflow's runs in progress,
+  those waiting their turn and those started today, and asks `may_start`.
+  The answer is one of five: started, waiting its turn, already started by
+  this event, skipped, or not run.
+- **One event, one run.** The store claims the event and writes the first
+  entry together, so the same event never starts two runs, whatever the
+  timing and whichever copy of Sovra asked.
+- **A run that waits its turn is in the journal.** It is claimed like any
+  start and has only its first entry. It keeps its place after a restart,
+  and the same event delivered again is told which run it is. When the run
+  before it ends, the one that has waited longest goes. Its time limit counts
+  from when it was claimed, so a run that waits past its limit ends without
+  starting. By its journal it looks like a run that has just started: the
+  core has no word for "waiting its turn". Its snapshot says so
+  (`waiting_its_turn`), and `report()` lists these runs.
+- **Too much is refused before anything is written.** What a run is started
+  with is bounded by the core ([Everything in an entry is
+  bounded](#everything-in-an-entry-is-bounded)). A start with more is refused
+  in the core's words. It writes nothing and does not use the event up, so
+  the same press with less still starts its run.
+- **A start that did not happen is kept**, on a list of at most 200, with
+  why: a daily limit, a full queue, or everything stopped. It claimed
+  nothing, so the same event can still start a run later. A skip is the
+  workflow's own setting and is not listed.
+
+### Carrying a run
+
+A run has a task only while it has something to do. The task:
+
+1. takes what arrived for the run: a stop first, then answers;
+2. asks `next`;
+3. writes the entry each effect starts with, at the head of the journal,
+   **before** it does anything;
+4. for a step, calls the runner, and writes how the call ended;
+5. ends when `next` has nothing for it. The journal and its index are then
+   all that is left of the run.
+
+- **The state is kept by applying each entry that was written.** The journal
+  is read again only when the store says another writer got there first.
+- **The deadline is kept.** The task waits for the runner until the step's
+  deadline and no longer. Then it stops waiting, and `next` says to write
+  that no answer came. A runner that never answers holds up nothing.
+- **A result is checked before it is written**: small enough to keep and of
+  the shape the action declares. One that fails is "cannot tell", because
+  the action was called.
+- **Before a person is asked whether a step happened, the runner is.** For a
+  try nobody can vouch for, of a step that is not safe to repeat, the driver
+  calls `already_happened` with the same call and waits a short time. A clear
+  answer is written. Without one, the question the core opens stands.
+- **An answer the core refuses is not written.** The caller is told why in
+  the core's words, and no step runs because of it.
+- **No undo is run.** `next` asks for none, so the driver has nothing to do
+  for one. The way back each step declares is still written with the step.
+
+### What is refused before a gate exists
+
+There is no gate yet. Until there is, one function,
+`gate::refused_before_the_gate`, refuses two things:
+
+- a call whose facts say it leaves this computer, a look-up included;
+- an action the runner does not list.
+
+The step is written first and then `RefusedByGate`, with a sentence a person
+can read. No runner is called and none is asked. The run ends as "a step was
+not allowed". The gate replaces that one function.
+
+### Waiting, and the one timer
+
+- **A waiting run holds no task.** A run that waits for a person, a time or
+  its turn costs its rows in the store and one small entry in the driver:
+  its workflow, the event that started it and two times.
+- **One timer serves every run.** It asks the store what falls due within the
+  next minute, sleeps until the earliest of those, and names the runs that
+  are due. It reads no journal. A run that starts to wait for something
+  sooner rings it.
+- **It looks again at least once a minute**, so a computer that slept or a
+  clock that was set is noticed.
+- **The port has no "what is next" query.** `due_timers` takes an instant,
+  so the timer asks for everything due up to a minute ahead. A query for the
+  earliest moment alone would let it sleep longer.
+
+### Starting again after a crash
+
+When a driver starts it takes a new owner number, lists the runs in progress
+and reads each one back, sixteen at a time.
+
+- **A run that reads back whole is taken over.** The driver writes `Resumed`
+  with its number and goes on from what `next` says. What that means for a
+  step that was running is in the table under
+  [What happens after a crash](#what-happens-after-a-crash).
+- **A run that does not read back is set aside.** A gap, a changed entry or a
+  cut-short end means the run is listed with the reason in plain words, and
+  left exactly as it is. Nothing is written to it, an answer or a stop for it
+  is turned away, and it no longer counts as a run of its workflow, so the
+  workflow can run again.
+- **A run whose version of the workflow is gone is set aside too.** It can
+  still be stopped.
+- **No start is decided until every run has been read back**, and no start
+  hangs. A start that arrives before then waits for it, five seconds at
+  most. After that the caller is told `Busy`, which from a start always means
+  "Sovra is still starting up", and nothing was started. A run the store
+  cannot hand over is tried again every five seconds and counts as not read
+  back until it is.
+
+### Two copies of Sovra on one store
+
+The copy that started later has the higher number and owns every run. The
+store refuses an entry from the earlier copy. When that happens, the earlier
+copy stops what it is doing with the run at once and reads it back. If a
+newer owner has written to it, the run is set aside as taken over. Because a
+step is written before it is called, a copy that can no longer write can no
+longer start a step.
+
+### Stopping
+
+| Stop | Writes | Holds after a restart because |
+| --- | --- | --- |
+| One run | `Stopped`, then `Finished` | Both are in the journal |
+| Every run of a workflow | The same, for each run in progress, waiting ones included | The same. It does not keep the workflow from starting again: turning a workflow off is not built |
+| Everything | A marker, then the same for every run | The marker is a run in the store |
+
+- **A stop needs no runner and no AI.** It is one journal entry.
+- **A stop returns once it is in the journal.** From then on the run starts
+  nothing. An action already running is heard out, or given up on at its
+  deadline, and the run then ends as stopped.
+- **"Stop everything" is remembered as a run.** The store port keeps runs and
+  has no place for a setting. So stopping everything starts a marker run of a
+  workflow called `sovra.stop-everything`, a name no person's workflow can
+  have, and letting workflows run again ends it. While a marker run is in
+  progress, every start is refused. A driver that starts and finds one stops
+  each run it takes over, which finishes a stop that a crash cut short.
+- **A marker that cannot be read keeps everything stopped.** Letting
+  workflows run again is then refused with the reason.
+
+### What is logged
+
+Run and step names, entry numbers, kinds and counts. Never an input, a
+result, the words of a question or an answer.
+
+### What is proven, and what is not
+
+The tests in `crates/sovra-runtime/tests/workflows/` drive the service
+through its API and read the journal and what the runner saw.
+
+- **Killed at every point.** A workflow that reads, tells, asks and then does
+  something that cannot be put back is stopped dead after each of its ten
+  entries, and just before and just after each of its three calls. A second
+  driver on the same store ends the run every time. The last step is done
+  once and called once. A step that is safe to repeat is called again under
+  the same key. A last step lost in the middle of its call ends in "Sovra
+  cannot tell whether this happened".
+- The same event delivered twenty times at once, through one driver and
+  through two, starts one run.
+- A thousand runs waiting on a question hold no task, and each wakes when
+  answered.
+- A store that fails on an entry, whether or not the entry was written, and
+  a runner that panics: no step is called that was not written down, and
+  none is called twice.
+- A step that is given more than a run's history keeps ends the run before
+  its action is called. A start with too much is refused and writes nothing.
+- A start while unfinished runs cannot be read back is told to try again
+  after its short wait, and starts nothing. Once they are read back, the
+  same start is decided with them counted.
+- **The store in these tests is in memory.** The runtime may not depend on
+  the database crate. That the database keeps what it is given is proven in
+  that crate; the two have not been run together.
+
+## The workflow desk
+
+The desk is where a workflow becomes a saved thing: made, changed, kept in
+versions, turned on and off, deleted. It is wired end to end through
+`Command::WorkflowDesk` and `Event::WorkflowDesk`, and tested through
+`Client`. No screen and no chat tool sends those commands yet, and nothing
+runs a workflow that is on.
+
+| File | Holds |
+| --- | --- |
+| `crates/sovra-core/src/workflow_desk.rs` | The commands and events, who may change what, when a workflow may be turned on, the record kept beside a workflow, and what a screen reads. Pure. |
+| `crates/sovra-runtime/src/workflow_desk.rs` | One worker that reads and writes: the artifact, the record, and the history for **Undo**. |
+
+```mermaid
+flowchart TD
+    P["A person<br/>click, drag, pick"] -- "DeskCommand" --> D
+    H["Sovra's helper<br/>HelperRequest"] -- "into_command" --> D
+    D["The desk<br/>one command at a time"] --> E["decide<br/>apply_edits, then who and what it widens"]
+    E -- "made" --> S["Save the working copy"]
+    S --> C["Changed"]
+    E -- "the helper's, and it widens" --> W["Kept as a suggestion<br/>ProposalWaiting"]
+    E -- "refused" --> R["Refused<br/>reasons and the fix"]
+```
+
+### Where a workflow is kept
+
+A workflow is an artifact of the kind **Workflow** (`ArtifactKind::Workflow`).
+
+- **Its name** is the artifact's id. The workflow's own `id` is the same
+  text, and it never changes. Its title is in the workflow and can be changed
+  with a `rename` edit; two workflows may share a title, and the list numbers
+  the second ("Morning summary (2)").
+- **Its content is the working copy**: the whole saved form, `editor`
+  included, set out in lines. A workflow close to the largest size Sovra
+  reads is saved without the line breaks, because the spacing would take it
+  past that size.
+- **Its versions are the artifact's versions**, oldest first. A version is
+  added when the workflow is turned on, when the person asks to keep one, and
+  before an earlier version is brought back over a working copy that no
+  version holds. An ordinary edit adds none. A version whose text is already
+  kept is not kept twice.
+- **Deleting** is the artifact's soft delete.
+
+On the Artifacts page a workflow is listed under **Workflows** and opens as
+source. It is not run from there, and **Edit** is not offered: the runtime
+refuses `ArtifactCommand::Edit` on a workflow, so typing over the saved form
+cannot skip the checks. Nothing but the desk can save an artifact of this
+kind: `save_artifact`, **Save** and a kept copy of someone else's are told to
+use the Workflows page. **Delete** on the Artifacts page goes to the desk
+first, which applies its own rule.
+
+Beside the artifact the desk keeps one small record for each workflow
+(`DeskRecord`), in the table company records use, under the kind
+`workflow_desk` and the workflow's id. The artifact machinery has nowhere to
+say who changed a version or what it widened, and being on is no part of a
+workflow, so both live here:
+
+| In the record | Means |
+| --- | --- |
+| `on` | Whether the workflow is on. Off until a person turns it on. |
+| `in_use` | The version last turned on: its hash, its number among the versions, who turned it on (at this computer, or on which phone) and when. It stays after turning off. |
+| `since_version` | Whether the person, the helper or both have changed the working copy since the last version. |
+| `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before, what it can do that the version before could not (as sentences), and why it was kept. |
+| `proposals` | The helper's suggestions that wait: the edits, and when. |
+| `revision` | Counts saves, so an old copy is never written over a newer one. |
+
+Only an artifact that has a record is a workflow to the desk. A new workflow's
+record is written before its artifact, so no workflow exists without its
+"off".
+
+### Saved before it is told
+
+Every accepted change is written to the artifact, and the write acknowledged,
+before the event that announces it. A test copies the store's folder the
+moment each event arrives and starts a second runtime on the copy: the change
+is there, and the workflow reads back through `Definition::from_json` with
+the hash the event carried.
+
+Where two things are written, the order is chosen so that closing Sovra
+between them leaves nothing wrong:
+
+- Who changed the workflow is saved before the change. The worst case is a
+  version that names someone who changed nothing.
+- A version is added to the artifact before the record says it is in use, so
+  the version in use can always be found.
+- An accepted suggestion is applied before it is taken off the list. If
+  Sovra closes in between, the suggestion is found not to fit any more and is
+  taken away.
+
+One worker takes commands from one queue, so two changes to a workflow are
+made one after the other and never mixed.
+
+### Who may change what
+
+Every change is a list of `Edit` given to `apply_edits` with the built-in
+actions. There is no command that carries a whole workflow. Each edit command
+says who proposes it (`Proposer`), and `decide` is the whole rule:
+
+| Who | The change | What happens |
+| --- | --- | --- |
+| The person | Accepted, widens nothing | Made at once |
+| The person | Accepted, widens something | Made at once. `Changed` carries what it widens, and it shows in what changed since the workflow was last turned on |
+| The helper | Accepted, widens nothing | Made at once |
+| The helper | Accepted, widens something | Not made. Kept as a suggestion: `ProposalWaiting` |
+| Either | Refused by the checked edits | `Refused`, with the reason and the fix, in the checker's words |
+
+- **A suggestion** is shown with what it would widen and the workflow in
+  sentences before and after. Only the person accepts or declines it.
+  Accepting makes the change and names the helper as who changed that
+  version. At most three wait on one workflow; a fourth that widens is
+  refused with a plain reason.
+- **A suggestion is always worked out against the workflow as it is.** After
+  each change the desk tries every waiting suggestion again. One that no
+  longer fits is taken away and announced as `ProposalSettled` with
+  `NoLongerFits`. So what the person accepts is what they were shown.
+- **Only the edits and the time are saved** for a suggestion. What it widens
+  is worked out again when it is read.
+- **A refusal is an answer, not a fault.** `DeskRefusal` has the reasons, the
+  fix, the steps and which edit of the batch failed.
+
+### Undo and redo
+
+Each workflow has an `EditHistory` in the worker's memory. **Undo** gives its
+`Reverse` to `apply_reverse`; **Redo** gives the edits to `apply_edits`
+again. Both are the person's: a redo that widens is made and says so. The
+history is for one run of Sovra. It is never saved, and it is forgotten when
+a version is brought back and when the list of actions is no longer the one
+the ways back were made under. A change that cannot be saved leaves the
+history as it was.
+
+### On and off
+
+Only a person turns a workflow on. `HelperRequest` is everything the helper
+may ask (list, open, make a draft, propose edits), and turning on is not in
+it. `DeskCommand::person_only` says the same of every command.
+
+`TurnOn` names the workflow the person was looking at (`seen`, a hash).
+`turn_on_blockers` is the one place the conditions live, and it refuses, with
+every reason, unless:
+
+- the workflow has not changed since the person looked at it;
+- the checker's report on it has no errors;
+- no suggestion of the helper's is waiting.
+
+"One successful try first" is not built. It is one more field in
+`TurnOnFacts` and one more line in that function.
+
+Turning on keeps the working copy as a version and records it as the one in
+use. Later edits change only the working copy: the view says
+`changes_not_in_use`, lists `widened_since_on`, and the same command puts the
+new version into use. Turning off needs only the record, so it works for a
+workflow whose saved file cannot be read. A workflow that is on is not
+deleted, from either page, until it is turned off.
+
+**Nothing reads the version in use yet.** A driver finds it in the artifact's
+versions at `in_use.version`, and checks its hash against `in_use.hash`.
+
+### Bringing a version back
+
+`RestoreVersion` makes a kept version the working copy. The working copy it
+replaces is kept as a version first, unless a version already holds it, so a
+restore is taken back by restoring that one. What is in use does not move.
+
+### What a screen reads
+
+`DeskState` is folded from the events and sits in `WorkspaceState` as
+`workflow_desk`. It holds the list (`WorkflowRow`: id, title, the title as
+shown, on, changes not in use, a suggestion waiting, ready, and why it cannot
+be opened when it cannot), one open workflow (`WorkflowView`), the last
+refusal and the last thing that could not be saved.
+
+`WorkflowView` has the working copy, its hash, the checker's report, the
+sentences, the "What this can do" card, the suggestions, what widened since
+it was turned on, whether undo and redo are possible, the newest 50 versions
+and how many older ones there are, and why it cannot be turned on. The
+picture is not in it: a screen calls `layout` on the working copy.
+
+### What is not done
+
+- No screen and no chat tool. Nothing sends `DeskCommand` but tests.
+- Nothing runs a workflow that is on, and nothing asks for one successful try.
+- A workflow someone shared cannot be kept as your own workflow. Taking one
+  in whole needs the review a widening gets, for everything in it.
+- The checker's secret rule finds text shaped like a key, a token or a login
+  in a web address. It does not know an ordinary password typed into a
+  sentence.
+- Kept versions are never thrown away, and an artifact is saved whole, so a
+  workflow with very many versions is written in full on every edit.
+- A record that cannot be read leaves its workflow out of the list. The
+  artifact stays in Artifacts.
+
 
 ## Carrying the built-in actions out
 

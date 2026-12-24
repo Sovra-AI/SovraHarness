@@ -1,0 +1,1 @@
+- **Groundwork for workflows: carrying a run forward.** Sovra can now take a workflow run from one step to the next, pick it up again after a crash or a restart, wake it when a wait is over or a question runs out of time, and stop one run, one workflow or everything. Nothing is on screen yet and nothing starts it. See [Workflow internals](docs/workflow-internals.md#the-driver).

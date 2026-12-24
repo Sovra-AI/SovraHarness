@@ -310,6 +310,11 @@ impl ArtifactRuntime {
             ArtifactCommand::Edit { id, title, content } => {
                 let mut library = self.library().await;
                 match library.as_ref().and_then(|library| library.get(&id)) {
+                    // Typing over a workflow's saved form would skip the checks
+                    // every change to it goes through.
+                    Some(existing) if existing.kind == ArtifactKind::Workflow => {
+                        ArtifactEvent::Error(WORKFLOW_CHANGED_ELSEWHERE.into())
+                    }
                     Some(existing) => {
                         let mut edited = existing.clone();
                         edited.edit(&title, &content, crate::now());
@@ -484,6 +489,7 @@ impl ArtifactRuntime {
     /// not another entry, so Artifacts holds one copy per agent and file and
     /// earlier contents stay in its versions.
     pub(crate) async fn save_code_result(&self, draft: ArtifactDraft) -> Result<(), String> {
+        not_a_workflow(&draft)?;
         let mut held = self.library().await;
         let earlier = held.as_ref().and_then(|library| {
             library
@@ -528,6 +534,7 @@ impl ArtifactRuntime {
         draft: ArtifactDraft,
         previous: Option<&(String, sovra_core::Timestamp)>,
     ) -> Result<SavedPreview, String> {
+        not_a_workflow(&draft)?;
         let mut held = self.library().await;
         let reuse = held.as_ref().and_then(|library| match previous {
             Some((id, version)) => library
@@ -575,7 +582,51 @@ impl ArtifactRuntime {
         })
     }
 
+    /// A name and a time for something about to be saved, for work whose own
+    /// text has to hold its name.
+    pub(crate) fn new_id(&self) -> (String, sovra_core::Timestamp) {
+        let at = crate::now();
+        let sequence = self.inner.sequence.fetch_add(1, Ordering::Relaxed);
+        (artifact_id(at, sequence), at)
+    }
+
+    /// Saves a new workflow under the name its own text already holds. Only
+    /// the workflow desk calls this: it is the one way a workflow comes to be
+    /// in Artifacts, after its text went through the checked edits.
+    pub(crate) async fn save_workflow(
+        &self,
+        id: String,
+        at: sovra_core::Timestamp,
+        draft: ArtifactDraft,
+    ) -> Result<Artifact, String> {
+        let artifact = Artifact::from_draft(id, draft, at);
+        self.persist(&artifact).await?;
+        if let Some(library) = self.library().await.as_mut() {
+            library.put(artifact.clone());
+        }
+        let _ = self
+            .inner
+            .events
+            .send(Event::Artifacts(ArtifactEvent::Saved(Box::new(
+                artifact.clone(),
+            ))))
+            .await;
+        Ok(artifact)
+    }
+
+    /// Every saved workflow.
+    pub(crate) async fn workflows(&self) -> Result<Vec<Artifact>, String> {
+        let held = self.library().await;
+        let library = held.as_ref().ok_or(COULD_NOT_OPEN)?;
+        Ok(library
+            .values()
+            .filter(|item| item.kind == ArtifactKind::Workflow)
+            .cloned()
+            .collect())
+    }
+
     pub(crate) async fn save(&self, draft: ArtifactDraft) -> Result<Artifact, String> {
+        not_a_workflow(&draft)?;
         if draft.kind == ArtifactKind::Project
             && let Err(error) = sovra_core::artifacts::WebsiteProject::parse(&draft.content)
         {
@@ -628,6 +679,11 @@ impl ArtifactRuntime {
         id: &str,
         draft: ArtifactDraft,
     ) -> Result<Artifact, NotKept> {
+        // A workflow comes to be in Artifacts through the workflow desk and
+        // no other way, this one included.
+        if not_a_workflow(&draft).is_err() {
+            return Err(NotKept::NotTheirs);
+        }
         let mut held = self.library().await;
         let library = held.as_mut().ok_or(NotKept::CouldNotOpen)?;
         if let Some(existing) = library.get(id) {
@@ -668,6 +724,11 @@ impl ArtifactRuntime {
         let Some(existing) = library.get(id) else {
             return Ok(());
         };
+        // A saved workflow is nobody's to remove this way, whatever the
+        // caller's own check would say.
+        if existing.kind == ArtifactKind::Workflow {
+            return Err(NotKept::NotTheirs);
+        }
         theirs(existing).map_err(NotKept::Refused)?;
         if let Some(store) = &self.inner.store {
             store
@@ -853,6 +914,23 @@ impl ArtifactRuntime {
 }
 
 const COULD_NOT_OPEN: &str = "Your saved work could not be opened. Try again.";
+
+const WORKFLOW_CHANGED_ELSEWHERE: &str =
+    "A workflow is changed on the Workflows page, where every change is checked first.";
+
+/// A workflow is never saved as a finished file from a chat, a tool or a copy:
+/// it is built step by step through the workflow desk, which checks each
+/// change. Anything else that offers one is told where to go.
+fn not_a_workflow(draft: &ArtifactDraft) -> Result<(), String> {
+    if draft.kind == ArtifactKind::Workflow {
+        return Err(
+            "A workflow is not saved as a finished file. It is built on the Workflows page, \
+             one checked step at a time."
+                .into(),
+        );
+    }
+    Ok(())
+}
 
 fn missing() -> ArtifactEvent {
     ArtifactEvent::Error("That artifact is no longer in your library.".into())
