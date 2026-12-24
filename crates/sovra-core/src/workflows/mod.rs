@@ -21,6 +21,7 @@
 //! [`Reference`] (which step, which field), and a [`Template`] only substitutes
 //! such references into text.
 
+mod address;
 mod check;
 mod definition;
 mod effects;
@@ -30,6 +31,7 @@ mod summary;
 #[cfg(test)]
 mod testing;
 
+pub use address::{SequenceRef, Slot};
 pub use check::{Finding, FindingKind, Report, Severity, check};
 pub use definition::{
     AskKind, AskStep, Budgets, Comparison, ConnectionKind, Definition, DefinitionHash, DoStep,
