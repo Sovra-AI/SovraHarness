@@ -50,6 +50,7 @@ mod text_tool_calls;
 mod thinking;
 mod web_search;
 mod work_log;
+mod workflows;
 mod working_context;
 
 pub use artifacts::ArtifactSaver;
