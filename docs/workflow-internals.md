@@ -311,3 +311,218 @@ The picture holds exactly the steps `Definition::outline` lists. An **If**
 nested deeper than the outline reads is drawn closed, and `not_shown` counts
 the steps inside it. The walk over the steps never calls itself, so a deep
 workflow cannot run the stack out.
+
+## Building a workflow through checked edits
+
+`edit.rs` is how a workflow is built and changed. Nothing calls it yet: there
+is no `Command`, no chat tool and no screen. A person will build a workflow by
+chatting and by dragging boxes in the picture, and both end as the same
+`Edit`. The helper in chat never writes a whole workflow. It proposes edits,
+and this module makes each one, has the checker read the result, and accepts
+or refuses it.
+
+```mermaid
+flowchart LR
+    C["Chat<br/>the helper proposes edits"] --> E["Edit"]
+    P["Picture<br/>slot_at turns a drag into a Slot"] --> E
+    E --> A["apply_edits<br/>on a copy, then check"]
+    A -- "accepted" --> R["Applied<br/>workflow, way back,<br/>report, what it widens"]
+    A -- "refused" --> X["Refusal<br/>reason, fix, steps"]
+```
+
+| Function | Does |
+| --- | --- |
+| `apply_edit(definition, edit, catalogue)` | Makes one edit |
+| `apply_edits(definition, edits, catalogue)` | Makes several as one change: all of them or none |
+| `apply_reverse(definition, reverse, catalogue)` | Takes a change back |
+| `widenings(before, after, catalogue)` | Lists what a change lets the workflow do that it could not do before |
+| `edit_widens(definition, edit, catalogue)` | Whether one edit widens anything |
+| `Definition::draft(id, title)` | An empty workflow: started by hand, starter limits, no steps |
+| `Definition::new_step_id(hint)` | A name for a new step that nothing else has |
+| `EditHistory` | The order of changes, for **Undo** and **Redo** |
+
+`Applied` holds the new workflow, the way back (`Reverse`), the checker's
+report on the new workflow, and `widens`.
+
+### The edits and their saved form
+
+An edit is saved as its kind's name around its parts, like a step. Names are
+in `snake_case`, anything unknown is refused, and a part that is required and
+missing is refused. A list of edits is a plain JSON list. A test pins every
+line below.
+
+A step is named by its short name (`"step": "file"`). A place for a step is a
+`Slot`: the list (`"top"`, `{"then": {"of": "large"}}` or
+`{"otherwise": {"of": "large"}}`) and the gap in it, counted from 0.
+
+| Edit | Saved form |
+| --- | --- |
+| Add a step at a gap | `{"add_step":{"at":{"sequence":"top","index":0},"step":{"wait":{"id":"pause","wait":{"duration":{"ms":60000}}}}}}` |
+| Remove a step | `{"remove_step":{"step":"tell"}}` |
+| Move a step to a gap | `{"move_step":{"step":"file","to":{"sequence":{"then":{"of":"large"}},"index":1}}}` |
+| Replace what a step is, keeping its name | `{"replace_step":{"step":"pause","with":{"stop":{"id":"pause","message":[{"text":"Done"}]}}}}` |
+| Give a **Do** step an input | `{"set_input":{"step":"file","input":"label","give":{"value":{"text":"Paid"}}}}` |
+| The same, as a blank | `{"set_input":{"step":"file","input":"label","give":{"blank":{"ask":"Which label?"}}}}` |
+| The same, from an earlier step | `{"set_input":{"step":"file","input":"subject","give":{"from":{"step":"read","field":["subject"]}}}}` |
+| Take an input away | `{"clear_input":{"step":"file","input":"label"}}` |
+| Set the **When** | `{"set_when":{"when":"by_hand"}}` or `{"set_when":{"when":{"at_a_time":{"cadence":{"weekdays":{"hour":9,"minute":0}}}}}}` |
+| Set the limits (all of them) | `{"set_limits":{"limits":{"max_steps":20,"step_time_ms":60000,"run_time_ms":3600000,"tries_per_step":3,"overlap":"skip","queue_at_most":5,"runs_per_day":50,"budgets":{"calls_per_action":10,"sends_per_run":3}}}}` |
+| Rename (either part may be left out) | `{"rename":{"title":"Morning news","description":"What happened overnight."}}` |
+| Place a box | `{"place_box":{"step":"read","place":{"x":4,"y":-2}}}` |
+| Clear a box's place | `{"clear_place":{"step":"read"}}` |
+| Tidy: clear every place | `"tidy"` |
+| Set a step's label | `{"set_label":{"step":"read","label":"Read the post"}}` |
+| Clear a step's label | `{"clear_label":{"step":"read"}}` |
+| Set a step's note | `{"set_note":{"step":"read","note":"Ask Sam"}}` |
+| Clear a step's note | `{"clear_note":{"step":"read"}}` |
+| Set every place, label and note at once | `{"set_editor":{"editor":{"places":{"read":{"x":1,"y":2}},"labels":{"read":"Read"}}}}` |
+
+The step inside `add_step` and `replace_step`, the input inside `set_input`,
+and the `when` and `limits` are written exactly as they are in a stored
+workflow.
+
+What each edit does:
+
+- **Add.** Every name in the new step, and in the steps under it, must be new.
+- **Remove.** An **If** takes the steps under it with it. The places, labels
+  and notes of every step that goes are dropped too.
+- **Move.** The gap is named as the lists stand before the move, the way the
+  picture shows them while a box is dragged. An **If** moves with the steps
+  under it. A gap beside the step itself leaves it where it is. A step cannot
+  move into its own branch.
+- **Replace.** The new step must carry the same name. The step keeps its own
+  place, label and note; those of steps it used to hold are dropped.
+- **Rename.** A part that is left out stays as it is. To clear the
+  description, give `""`.
+- **The last eight** touch only `editor`, so they never change the hash.
+  `Edit::is_editor_only` says which they are. A place, label or note is pinned
+  only to a step that is there. `set_editor` is mostly written by Sovra itself,
+  as the way back from **Tidy** and from taking steps out.
+
+### What is refused, and what is only unfinished
+
+A change is made on a copy, the checker reads the result, and its findings
+are compared with the findings on the workflow as it was. A finding is matched
+by its kind and its step, never by its words, because adding a step changes the
+numbers of the ones after it. So a fault that was already there never blocks
+another edit, or the edit that mends it.
+
+**Refused**, whichever edit causes it:
+
+- A step or a gap that is not there; a step moved into its own branch; an
+  input set on a step that is not a **Do**; new contents under another name; a
+  name that is already used.
+- A change that brings in one of these checker findings, which the workflow
+  did not have before:
+
+  | `FindingKind` | Means |
+  | --- | --- |
+  | `StepName` | A step name Sovra cannot use |
+  | `TooManySteps` | More steps than Sovra allows |
+  | `TooDeep` | More **If** steps inside one another than Sovra allows |
+  | `NeedsAskFirst` | A step that cannot be undone has no yes-or-no question directly before it |
+  | `AfterFinal` | Something that can end the run comes after a step that cannot be undone |
+  | `UsesOwnApproval` | A step uses the answer to its own approval |
+  | `SecretLooking` | Text that looks like a password or a key |
+
+- A result that could not be saved and read back, such as one too large to
+  keep.
+- A change that could not be taken back exactly. This happens only in a
+  workflow from a file where two steps share a name.
+
+**Accepted as a draft.** Every other error only means the workflow is not
+finished: `Format`, `Names`, `Limits`, `StartTime`, `NoSteps`,
+`UnknownAction`, `Connection`, `Input`, `Blank`, `Reference`, `Comparison`,
+`Question` and `Waiting`. The edit is made and `Applied::report` carries
+them. Such a workflow is not ready, and `start` still refuses it.
+
+A `Refusal` has a kind, a reason, a fix where one is obvious, the steps it is
+about, and which edit of a batch could not be made. The reason is written for
+a person with no technical knowledge. A step that is in the workflow is named
+by the number the person sees now, because the workflow stays as it is. A
+step the change would have added is named as new:
+
+> The new step "send" cannot be undone once it is done, so it needs a
+> yes-or-no question directly before it, and one that stops the workflow when
+> nobody answers. This change would leave it without one. Put a yes-or-no
+> question directly before the new step "send".
+
+Three things to know:
+
+- **Only the result of a batch is judged.** A question and the step it covers
+  are added together with `apply_edits`, in either order, when the step could
+  not be added alone.
+- **Swapping one secret for another on the same step is not seen as new.** The
+  checker reports one finding for a step however many secrets it holds. The
+  workflow stays not ready either way.
+- **The earlier step in an `AfterFinal` refusal is read from the checker's
+  sentence.** A `Finding` carries only the later step. When the sentence does
+  not read as expected, the refusal says "a step that cannot be undone".
+
+### The way back
+
+`Applied::reverse` is a `Reverse`: the edits that undo the change, in order,
+and the hash of the workflow they are for. `apply_reverse` gives back a
+workflow equal to the one before in every part, `editor` included, and with
+the same hash.
+
+- **It is tried before an edit is accepted.** For an edit that adds, removes,
+  moves or replaces a step, the way back is run on a copy and compared.
+- **It is a type of its own** because `apply_reverse` does not compare
+  findings: going back to where a workflow was must always work, even to a
+  workflow that has a fault. Such a workflow is not ready. Edits written by a
+  person or a helper are a list of `Edit` and always go through `apply_edits`.
+- **It is refused for any other workflow.** The hash covers everything but
+  `editor`, so the picture may have been tidied in between.
+- **Saved form:** `{"applies_to":"<the hash as 64 hex digits>","edits":[…]}`.
+- Removing a step with a place, label or note gives a way back of two edits:
+  `add_step`, then `set_editor` with everything the editor kept.
+
+`EditHistory` keeps the order for **Undo** and **Redo** and makes no edits
+itself. `record(edits, reverse)` notes a change that was made and clears what
+could be redone. `undo()` hands back the `Reverse` to give `apply_reverse`.
+`redo()` hands back the edits to give `apply_edits` again. It keeps a bounded
+number of changes (100 unless told otherwise) and forgets the oldest first.
+
+### What a change widens
+
+`widenings` compares two workflows and returns a list of `Widening`: a kind,
+the steps it is about, and a sentence. `Applied::widens` holds the same list
+for every accepted change, so a screen can show it first and by itself.
+Tightening and neutral changes give nothing: other text, labels, layout, lower
+limits, an added question.
+
+| `WideningKind` | Reported when |
+| --- | --- |
+| `NewAction` | A step uses an action the workflow did not use |
+| `NewConnection` | A step works through a kind of connection the workflow did not use |
+| `LeavesThisComputer` | A step leaves this computer and none did before |
+| `SendsSomewhereNew` | A step that leaves this computer goes somewhere new, or is given something no step was given before |
+| `LooserClass` | A step can now do more: change where it only read, or do something that cannot be undone |
+| `UndoChanged` | A step's way back is gone or is another one |
+| `RunsInOtherCases` | A step that changes or sends something moved out of a branch it was in |
+| `QuestionRemoved` | A question is gone |
+| `QuestionMoved` | A yes-or-no question no longer stands directly before the step it covered |
+| `NotYesOrNo` | A yes-or-no question now asks for a choice or a form |
+| `MorePeopleMayAnswer` | Someone new may answer, a second round included |
+| `LongerToAnswer` | A question waits longer, a second round included |
+| `CarriesOnUnanswered` | A question now lets the run carry on when nobody answers |
+| `StopRemoved` | A **Stop** is gone |
+| `IfChanged` | What an **If** looks at, or what it compares that with, changed |
+| `LimitRaised` | Any limit or budget went up, or runs now queue where they were skipped |
+| `WhenChanged` | The **When** changed |
+
+- **An action does not say which input is where it sends to.** `ActionSpec`
+  has `sends_to`, a description of the place, and nothing on its inputs. So
+  every changed input of a step that leaves this computer counts as widening,
+  the text of a message as much as who it goes to.
+- **A step is judged as the checker judges it**: by the worst it could do as
+  it is written.
+- A step is numbered in the sentence as it is after the change. A step the
+  change took out is described without a number.
+
+### Speed
+
+An edit on a workflow of the largest size Sovra allows is made in well under
+a quarter of a second in a debug build. An accepted edit reads the workflow
+with the checker once. One that may be refused for a finding reads it twice.
