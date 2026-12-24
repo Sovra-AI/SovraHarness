@@ -1,0 +1,959 @@
+//! The file actions that change a folder: copy, remove that copy, move, move
+//! back, and make a folder.
+//!
+//! Each one goes the same way. It looks first and refuses in plain words
+//! while nothing is changed. It writes down that it is about to change
+//! something. It asks the shared watch whether anyone still waits, and stops
+//! when nobody does. Then it makes the change in one step that cannot land on
+//! another file, and writes down that it finished.
+//!
+//! A file that has to be written is written under a working name in the
+//! folder it is going to, put on the disk, and only then given its own name.
+//! So a crash leaves the folder as it was or as it was meant to be, and never
+//! half a file under the name the step was asked for.
+
+use std::io::{self, Read as _, Seek as _, Write as _};
+
+use cap_std::fs::File;
+use sovra_core::workflow_files::CallWatch;
+use sovra_core::workflows::{ActionCall, RepeatKey, TextRule, Value};
+
+use super::faults::Point;
+use super::fingerprint::{CHUNK, Fingerprint, Marking, ReadStop, of_file};
+use super::folder::{
+    Folder, Opened, Placed, Seen, create_new, look, open_file, open_folder, place_new, place_over,
+    still_names, sync_folder,
+};
+use super::record::Record;
+use super::{
+    Given, Halt, LocalWorkflowFiles, of_earlier_start, out_of_time, refuse_working_name,
+    started_earlier, working_name,
+};
+
+/// What a copy and a move give back: the name the file has where it now is,
+/// and the mark its undo knows it by.
+fn copied(name: &str, mark: &Fingerprint) -> Value {
+    Value::record([
+        ("file", Value::text(name)),
+        ("fingerprint", Value::text(mark.text())),
+    ])
+}
+
+/// What an action that gives nothing back gives back.
+fn nothing() -> Value {
+    Value::record([])
+}
+
+fn made(made: bool, location: &str) -> Value {
+    Value::record([
+        ("made", Value::YesNo(made)),
+        ("folder", Value::text(location)),
+    ])
+}
+
+/// Why the name `name` in `folder` cannot be given to a new file.
+fn taken(seen: &Seen, name: &str, folder: &Folder) -> String {
+    let what = match seen {
+        Seen::File(_) => "a file",
+        Seen::Folder => "a folder",
+        Seen::Link => "a link",
+        Seen::Other | Seen::Nothing => "something",
+    };
+    format!(
+        "There is already {what} called \"{name}\" in \"{}\", and Sovra never writes over \
+         anything.",
+        folder.name()
+    )
+}
+
+fn cannot_look(folder: &Folder) -> Halt {
+    Halt::Refused(format!("Sovra could not look in \"{}\".", folder.name()))
+}
+
+/// What `name` in `folder` is now, for the words of a refusal.
+fn seen_now(folder: &Folder, name: &str) -> Seen {
+    look(&folder.dir, name).unwrap_or(Seen::Other)
+}
+
+fn in_both(file: &str, from: &Folder, into: &Folder) -> String {
+    format!(
+        "\"{file}\" is now in both \"{}\" and \"{}\": Sovra put it in the second and could not \
+         then take it out of the first.",
+        from.name(),
+        into.name()
+    )
+}
+
+fn no_mark_in_record() -> Halt {
+    Halt::Unsure(
+        "Sovra's own record of this step does not say which file it was working on.".to_owned(),
+    )
+}
+
+/// The mark of everything in an open file.
+fn mark_of(
+    opened: &mut Opened,
+    name: &str,
+    folder: &Folder,
+    watch: &CallWatch,
+) -> Result<Fingerprint, Halt> {
+    of_file(&mut opened.file, watch).map_err(|stop| match stop {
+        ReadStop::OutOfTime => out_of_time(),
+        ReadStop::Failed(kind) => {
+            tracing::debug!(?kind, "a workflow file could not be read to its end");
+            Halt::Refused(format!(
+                "Sovra could not read \"{name}\" in \"{}\".",
+                folder.name()
+            ))
+        }
+    })
+}
+
+/// A file written under its working name, whole and on the disk.
+struct Staged {
+    name: String,
+    mark: Fingerprint,
+}
+
+/// Why writing the working file stopped.
+enum Fill {
+    OutOfTime,
+    Read(io::ErrorKind),
+    Write(io::Error),
+    Crashed,
+}
+
+/// What a folder holds under a name, measured against one mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    Nothing,
+    /// The very file the mark is of.
+    It,
+    /// Something else: other content, a folder, a link.
+    Else,
+}
+
+/// What the two folders of a move show about a move that had started.
+enum Evidence {
+    /// The file is where it was going and no longer where it came from.
+    Finished,
+    /// The file is in both folders.
+    InBoth,
+    /// The file is where it came from, and the move can simply be made.
+    NotYet,
+    /// Neither: someone has been here since, and the reason says what is
+    /// there now.
+    Unclear(String),
+}
+
+/// One move, forwards or back.
+pub(super) struct Moving<'a> {
+    file: &'a str,
+    from: Folder,
+    into: Folder,
+    /// Replace an ordinary file of the same name. Never when moving back.
+    replace: bool,
+    /// The mark the file must still have. Only when moving back.
+    expected: Option<Fingerprint>,
+}
+
+impl LocalWorkflowFiles {
+    /// Removes Sovra's working file. Says whether it is known to be gone.
+    fn unstage(into: &Folder, working: &str) -> bool {
+        match into.dir.remove_file(working) {
+            Ok(()) => true,
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+        }
+    }
+
+    /// Copies everything in `source` into `out`, working out its mark on the
+    /// way, and waits until it is on the disk.
+    fn fill(
+        &self,
+        source: &mut File,
+        out: &mut File,
+        watch: &CallWatch,
+    ) -> Result<Fingerprint, Fill> {
+        source.rewind().map_err(|error| Fill::Read(error.kind()))?;
+        let mut marking = Marking::new();
+        let mut chunk = vec![0; CHUNK];
+        let mut first = true;
+        loop {
+            if watch.stopped() {
+                return Err(Fill::OutOfTime);
+            }
+            let read = match source.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(Fill::Read(error.kind())),
+            };
+            out.write_all(&chunk[..read]).map_err(Fill::Write)?;
+            marking.take(&chunk[..read]);
+            if std::mem::take(&mut first) {
+                self.faults
+                    .reach(Point::TempPartWritten)
+                    .map_err(|_| Fill::Crashed)?;
+            }
+        }
+        // The bytes reach the disk before the name does.
+        out.sync_all().map_err(Fill::Write)?;
+        Ok(marking.finish())
+    }
+
+    /// Writes `source` under this call's working name in `into`. On any
+    /// failure the working file is cleared away again before this returns.
+    fn stage(
+        &self,
+        key: &RepeatKey,
+        source: &mut Opened,
+        what: &str,
+        into: &Folder,
+        watch: &CallWatch,
+    ) -> Result<Staged, Halt> {
+        let name = working_name(key);
+        let place = into.name();
+        // An earlier try with this key may have left its working file.
+        match look(&into.dir, &name) {
+            Ok(Seen::Nothing) => {}
+            Ok(Seen::File(_) | Seen::Link | Seen::Other) if Self::unstage(into, &name) => {}
+            Ok(Seen::File(_) | Seen::Link | Seen::Other | Seen::Folder) | Err(_) => {
+                return Err(Halt::Refused(format!(
+                    "Sovra could not clear away a file it left half-written in \"{place}\" \
+                     earlier, so it did nothing."
+                )));
+            }
+        }
+        let cannot_write = |error: &io::Error| {
+            tracing::debug!(kind = ?error.kind(), "a workflow working file could not be written");
+            match error.kind() {
+                io::ErrorKind::PermissionDenied => {
+                    format!("Sovra is not allowed to put files in \"{place}\".")
+                }
+                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => format!(
+                    "There is not enough room on the disk to put \"{what}\" in \"{place}\"."
+                ),
+                _ => format!("Sovra could not write \"{what}\" into \"{place}\"."),
+            }
+        };
+        let mut out =
+            create_new(&into.dir, &name).map_err(|error| Halt::Refused(cannot_write(&error)))?;
+        self.faults.reach(Point::TempCreated)?;
+        let mark = match self.fill(&mut source.file, &mut out, watch) {
+            Ok(mark) => mark,
+            Err(Fill::Crashed) => return Err(Halt::Crashed),
+            Err(stop) => {
+                drop(out);
+                if !Self::unstage(into, &name) {
+                    return Err(Halt::Unsure(format!(
+                        "Sovra stopped part-way through writing \"{what}\" into \"{place}\" and \
+                         could not clear away the part it had written, a file whose name starts \
+                         with \".sovra-\"."
+                    )));
+                }
+                return Err(match stop {
+                    Fill::OutOfTime => out_of_time(),
+                    Fill::Read(kind) => {
+                        tracing::debug!(?kind, "a workflow file could not be read to its end");
+                        Halt::Refused(format!("Sovra could not read all of \"{what}\"."))
+                    }
+                    Fill::Write(error) => Halt::Refused(cannot_write(&error)),
+                    Fill::Crashed => Halt::Crashed,
+                });
+            }
+        };
+        drop(out);
+        // The new file may be used as the one it was made from may: a script
+        // stays a script. Not every disk keeps this, so a failure is let go.
+        let _ = into.dir.set_permissions(&name, source.found.permissions());
+        self.faults.reach(Point::TempSynced)?;
+        Ok(Staged { name, mark })
+    }
+
+    /// The mark an earlier call with this key wrote down before it changed
+    /// anything.
+    fn mark_in(started: &Record) -> Result<Fingerprint, Halt> {
+        started
+            .fingerprint
+            .as_deref()
+            .and_then(Fingerprint::parse)
+            .ok_or_else(no_mark_in_record)
+    }
+
+    /// What `name` in `folder` is, measured against `mark`.
+    fn holds(
+        &self,
+        folder: &Folder,
+        name: &str,
+        mark: &Fingerprint,
+        watch: &CallWatch,
+    ) -> Result<Holds, Halt> {
+        match look(&folder.dir, name) {
+            Ok(Seen::Nothing) => Ok(Holds::Nothing),
+            // A file of another size is another file, without reading it.
+            Ok(Seen::File(found)) if found.len() != mark.size() => Ok(Holds::Else),
+            Ok(Seen::File(_)) => {
+                let mut opened = open_file(folder, name, &self.faults)?;
+                if mark_of(&mut opened, name, folder, watch)? == *mark {
+                    Ok(Holds::It)
+                } else {
+                    Ok(Holds::Else)
+                }
+            }
+            Ok(Seen::Folder | Seen::Link | Seen::Other) => Ok(Holds::Else),
+            Err(_) => Err(Halt::Unsure(format!(
+                "Sovra could not look in \"{}\".",
+                folder.name()
+            ))),
+        }
+    }
+
+    // ---- files.copy ------------------------------------------------------
+
+    /// `files.copy`: a copy of a file under a new name, never over anything.
+    pub(super) fn copy(
+        &self,
+        call: &ActionCall,
+        given: &Given<'_>,
+        watch: &CallWatch,
+        earlier: Option<&Record>,
+    ) -> Result<Value, Halt> {
+        let file = given.text("file")?;
+        let name = given.text("name")?;
+        refuse_working_name(file)?;
+        refuse_working_name(name)?;
+        let from = open_folder(given.text("from")?)?;
+        let into = open_folder(given.text("into")?)?;
+        if let Some(started) = earlier
+            && let Some(mark) = self
+                .copy_there(started, &into, name, watch)
+                .map_err(of_earlier_start)?
+        {
+            // An earlier call with this key made the copy and never got to
+            // say so. Its working name may still be beside the copy.
+            Self::unstage(&into, &working_name(&call.key));
+            let result = copied(name, &mark);
+            self.note_done(call, Some(&mark), &result);
+            return Ok(result);
+        }
+        let mut source = open_file(&from, file, &self.faults)?;
+        // For the words only: the step that gives the copy its name is what
+        // refuses a name that is taken.
+        let seen = look(&into.dir, name).map_err(|_| cannot_look(&into))?;
+        if !matches!(seen, Seen::Nothing) {
+            return Err(Halt::Refused(taken(&seen, name, &into)));
+        }
+        if !watch.begin_changes() {
+            return Err(out_of_time());
+        }
+        let staged = self.stage(&call.key, &mut source, file, &into, watch)?;
+        if let Err(halt) = self.note_started(call, Some(&staged.mark)) {
+            Self::unstage(&into, &staged.name);
+            return Err(halt);
+        }
+        self.faults.reach(Point::RecordStarted)?;
+        // The last look before the step that cannot be taken back.
+        if watch.stopped() {
+            Self::unstage(&into, &staged.name);
+            self.take_back_note(call);
+            return Err(out_of_time());
+        }
+        self.faults.reach(Point::BeforePublish)?;
+        match place_new(&into.dir, &staged.name, &into.dir, name, &self.faults)? {
+            Placed::Done => {}
+            // The copy has its name. Only Sovra's working name is left
+            // beside it, and a second try at removing that costs nothing.
+            Placed::Both => {
+                Self::unstage(&into, &staged.name);
+            }
+            Placed::NameTaken => {
+                Self::unstage(&into, &staged.name);
+                self.take_back_note(call);
+                return Err(Halt::Refused(taken(&seen_now(&into, name), name, &into)));
+            }
+            Placed::OtherDisk | Placed::Failed(_) => {
+                Self::unstage(&into, &staged.name);
+                self.take_back_note(call);
+                return Err(Halt::Refused(format!(
+                    "Sovra could not put \"{name}\" in \"{}\".",
+                    into.name()
+                )));
+            }
+        }
+        self.faults.reach(Point::Published)?;
+        sync_folder(&into.dir);
+        let result = copied(name, &staged.mark);
+        self.note_done(call, Some(&staged.mark), &result);
+        self.faults.reach(Point::RecordDone)?;
+        Ok(result)
+    }
+
+    /// Whether the copy a started call was making is there: its mark when it
+    /// is, `None` when nothing has its name, and "cannot tell" when something
+    /// else does.
+    fn copy_there(
+        &self,
+        started: &Record,
+        into: &Folder,
+        name: &str,
+        watch: &CallWatch,
+    ) -> Result<Option<Fingerprint>, Halt> {
+        let mark = Self::mark_in(started)?;
+        match self.holds(into, name, &mark, watch)? {
+            Holds::It => Ok(Some(mark)),
+            Holds::Nothing => Ok(None),
+            Holds::Else => Err(Halt::Unsure(format!(
+                "What is called \"{name}\" in \"{}\" is not the file Sovra was copying.",
+                into.name()
+            ))),
+        }
+    }
+
+    pub(super) fn copy_settled(
+        &self,
+        given: &Given<'_>,
+        started: &Record,
+        watch: &CallWatch,
+    ) -> Result<Value, Halt> {
+        let name = given.text("name")?;
+        let into = open_folder(given.text("into")?)?;
+        match self.copy_there(started, &into, name, watch)? {
+            Some(mark) => Ok(copied(name, &mark)),
+            // It may have been made and removed again since.
+            None => Err(Halt::Unsure(format!(
+                "There is no file called \"{name}\" in \"{}\" now.",
+                into.name()
+            ))),
+        }
+    }
+
+    // ---- files.remove_copy -----------------------------------------------
+
+    /// `files.remove_copy`: removes the copy a step made, and only while it
+    /// is still exactly that copy.
+    pub(super) fn remove_copy(
+        &self,
+        call: &ActionCall,
+        given: &Given<'_>,
+        watch: &CallWatch,
+    ) -> Result<Value, Halt> {
+        let file = given.text("file")?;
+        refuse_working_name(file)?;
+        let folder = open_folder(given.text("folder")?)?;
+        let place = folder.name();
+        let Some(expected) = Fingerprint::parse(given.text("fingerprint")?) else {
+            return Err(Halt::Refused(format!(
+                "Sovra cannot tell which file this step made, so it left \"{file}\" in \
+                 \"{place}\" alone."
+            )));
+        };
+        let seen = look(&folder.dir, file).map_err(|_| cannot_look(&folder))?;
+        if matches!(seen, Seen::Nothing) {
+            // A copy that is already gone counts as removed.
+            self.note_done(call, Some(&expected), &nothing());
+            return Ok(nothing());
+        }
+        let mut copy = open_file(&folder, file, &self.faults)?;
+        if mark_of(&mut copy, file, &folder, watch)? != expected {
+            return Err(Halt::Refused(format!(
+                "\"{file}\" in \"{place}\" has changed since Sovra copied it there, so Sovra \
+                 left it alone."
+            )));
+        }
+        self.note_started(call, Some(&expected))?;
+        self.faults.reach(Point::RecordStarted)?;
+        if !watch.begin_changes() {
+            self.take_back_note(call);
+            return Err(out_of_time());
+        }
+        self.faults.reach(Point::BeforeRemove)?;
+        // The name must still be the file that was read: something else may
+        // have taken the name since.
+        if !still_names(&folder.dir, file, &copy.found) {
+            self.take_back_note(call);
+            return Err(Halt::Refused(format!(
+                "\"{file}\" in \"{place}\" was changed at the last moment, so Sovra left it \
+                 alone."
+            )));
+        }
+        let removed = if self.faults.fails(Point::BeforeRemove) {
+            Err(io::ErrorKind::Other)
+        } else {
+            folder.dir.remove_file(file).map_err(|error| error.kind())
+        };
+        match removed {
+            Ok(()) | Err(io::ErrorKind::NotFound) => {}
+            Err(kind) => {
+                tracing::debug!(?kind, "a workflow copy could not be removed");
+                self.take_back_note(call);
+                return Err(Halt::Refused(format!(
+                    "Sovra could not remove \"{file}\" from \"{place}\"."
+                )));
+            }
+        }
+        self.faults.reach(Point::Removed)?;
+        sync_folder(&folder.dir);
+        self.note_done(call, Some(&expected), &nothing());
+        self.faults.reach(Point::RecordDone)?;
+        Ok(nothing())
+    }
+
+    pub(super) fn remove_copy_settled(given: &Given<'_>) -> Result<Value, Halt> {
+        let file = given.text("file")?;
+        let folder = open_folder(given.text("folder")?)?;
+        match look(&folder.dir, file) {
+            Ok(Seen::Nothing) => Ok(nothing()),
+            Ok(Seen::File(_) | Seen::Folder | Seen::Link | Seen::Other) => {
+                Err(Halt::Unsure(format!(
+                    "Something called \"{file}\" is in \"{}\" now.",
+                    folder.name()
+                )))
+            }
+            Err(_) => Err(cannot_look(&folder)),
+        }
+    }
+
+    // ---- files.move and files.move_back ----------------------------------
+
+    /// The move `files.move` was asked for.
+    pub(super) fn moving<'a>(given: &Given<'a>) -> Result<Moving<'a>, Halt> {
+        let file = given.text("file")?;
+        refuse_working_name(file)?;
+        Ok(Moving {
+            file,
+            from: open_folder(given.text("from")?)?,
+            into: open_folder(given.text("into")?)?,
+            replace: given.yes("replace"),
+            expected: None,
+        })
+    }
+
+    /// The move `files.move_back` was asked for: out of where the file was
+    /// moved to, back into where it came from.
+    pub(super) fn moving_back<'a>(given: &Given<'a>) -> Result<Moving<'a>, Halt> {
+        let file = given.text("file")?;
+        refuse_working_name(file)?;
+        let Some(expected) = Fingerprint::parse(given.text("fingerprint")?) else {
+            return Err(Halt::Refused(format!(
+                "Sovra cannot tell which file this step moved, so it left \"{file}\" where it is."
+            )));
+        };
+        Ok(Moving {
+            file,
+            from: open_folder(given.text("out_of")?)?,
+            into: open_folder(given.text("back_into")?)?,
+            replace: false,
+            expected: Some(expected),
+        })
+    }
+
+    /// `files.move`: a file from one folder into another. Onto a file of the
+    /// same name only when told to replace.
+    pub(super) fn move_file(
+        &self,
+        call: &ActionCall,
+        given: &Given<'_>,
+        watch: &CallWatch,
+        earlier: Option<&Record>,
+    ) -> Result<Value, Halt> {
+        let plan = Self::moving(given)?;
+        let mark = self.carry_move(call, &plan, watch, earlier)?;
+        let result = copied(plan.file, &mark);
+        self.note_done(call, Some(&mark), &result);
+        self.faults.reach(Point::RecordDone)?;
+        Ok(result)
+    }
+
+    /// `files.move_back`: puts a moved file back, and only while it is still
+    /// exactly the file that was moved.
+    pub(super) fn move_back(
+        &self,
+        call: &ActionCall,
+        given: &Given<'_>,
+        watch: &CallWatch,
+        earlier: Option<&Record>,
+    ) -> Result<Value, Halt> {
+        let plan = Self::moving_back(given)?;
+        let mark = self.carry_move(call, &plan, watch, earlier)?;
+        self.note_done(call, Some(&mark), &nothing());
+        self.faults.reach(Point::RecordDone)?;
+        Ok(nothing())
+    }
+
+    pub(super) fn move_settled(
+        &self,
+        plan: &Moving<'_>,
+        started: &Record,
+        watch: &CallWatch,
+    ) -> Result<Value, Halt> {
+        let mark = Self::mark_in(started)?;
+        match self.move_evidence(plan, &mark, watch)? {
+            Evidence::Finished if plan.expected.is_some() => Ok(nothing()),
+            Evidence::Finished => Ok(copied(plan.file, &mark)),
+            Evidence::InBoth => Err(Halt::Unsure(format!(
+                "\"{}\" is in both \"{}\" and \"{}\".",
+                plan.file,
+                plan.from.name(),
+                plan.into.name()
+            ))),
+            // It may have been moved and moved back again since.
+            Evidence::NotYet => Err(Halt::Unsure(format!(
+                "\"{}\" is in \"{}\" now.",
+                plan.file,
+                plan.from.name()
+            ))),
+            Evidence::Unclear(why) => Err(Halt::Unsure(why)),
+        }
+    }
+
+    fn move_evidence(
+        &self,
+        plan: &Moving<'_>,
+        mark: &Fingerprint,
+        watch: &CallWatch,
+    ) -> Result<Evidence, Halt> {
+        let here = self.holds(&plan.from, plan.file, mark, watch)?;
+        let there = self.holds(&plan.into, plan.file, mark, watch)?;
+        let (file, from, into) = (plan.file, plan.from.name(), plan.into.name());
+        Ok(match (here, there) {
+            (Holds::Nothing, Holds::It) => Evidence::Finished,
+            (Holds::It, Holds::It) => Evidence::InBoth,
+            (Holds::It, Holds::Nothing) => Evidence::NotYet,
+            // A move that replaces has not been made while the file it would
+            // replace is still there.
+            (Holds::It, Holds::Else) if plan.replace => Evidence::NotYet,
+            (Holds::Nothing, Holds::Nothing) => Evidence::Unclear(format!(
+                "\"{file}\" is now in neither \"{from}\" nor \"{into}\"."
+            )),
+            (Holds::It | Holds::Nothing | Holds::Else, Holds::Else)
+            | (Holds::Else, Holds::Nothing | Holds::It) => Evidence::Unclear(format!(
+                "What is called \"{file}\" in \"{from}\" or in \"{into}\" is no longer the file \
+                 Sovra was moving."
+            )),
+        })
+    }
+
+    /// Takes the file out of the folder it came from, once it is known to be
+    /// in the folder it was going to. Says whether it is gone.
+    fn remove_source(&self, plan: &Moving<'_>, source: &Opened) -> bool {
+        !self.faults.fails(Point::BeforeRemoveSource)
+            // Only the very file that was read: another may have taken its
+            // name since.
+            && still_names(&plan.from.dir, plan.file, &source.found)
+            && plan.from.dir.remove_file(plan.file).is_ok()
+    }
+
+    fn carry_move(
+        &self,
+        call: &ActionCall,
+        plan: &Moving<'_>,
+        watch: &CallWatch,
+        earlier: Option<&Record>,
+    ) -> Result<Fingerprint, Halt> {
+        let (file, from, into) = (plan.file, &plan.from, &plan.into);
+        if let Some(started) = earlier {
+            let mark = Self::mark_in(started)?;
+            match self
+                .move_evidence(plan, &mark, watch)
+                .map_err(of_earlier_start)?
+            {
+                Evidence::Finished => return Ok(mark),
+                Evidence::InBoth => {
+                    // An earlier call got the file there and stopped before
+                    // it took it from here. Finishing is all that is left.
+                    let source = open_file(from, file, &self.faults)?;
+                    if !self.remove_source(plan, &source) {
+                        return Err(Halt::Unsure(in_both(file, from, into)));
+                    }
+                    sync_folder(&from.dir);
+                    return Ok(mark);
+                }
+                Evidence::NotYet => {}
+                Evidence::Unclear(why) => return Err(Halt::Unsure(started_earlier(&why))),
+            }
+        }
+        if let Some(expected) = &plan.expected
+            && matches!(look(&from.dir, file), Ok(Seen::Nothing))
+        {
+            // A file that is already back counts as moved back.
+            return match self.holds(into, file, expected, watch)? {
+                Holds::It => Ok(expected.clone()),
+                Holds::Nothing | Holds::Else => Err(Halt::Refused(format!(
+                    "There is no file called \"{file}\" in \"{}\" any more, so there is nothing \
+                     to move back.",
+                    from.name()
+                ))),
+            };
+        }
+        let mut source = open_file(from, file, &self.faults)?;
+        if from.location == into.location {
+            return Err(Halt::Refused(format!(
+                "\"{file}\" is already in \"{}\".",
+                into.name()
+            )));
+        }
+        let mark = mark_of(&mut source, file, from, watch)?;
+        if let Some(expected) = &plan.expected
+            && mark != *expected
+        {
+            return Err(Halt::Refused(format!(
+                "\"{file}\" in \"{}\" has changed since Sovra moved it there, so Sovra left it \
+                 where it is.",
+                from.name()
+            )));
+        }
+        // For the words only: the step that moves the file is what refuses a
+        // name that is taken.
+        let seen = look(&into.dir, file).map_err(|_| cannot_look(into))?;
+        match (&seen, plan.replace) {
+            (Seen::Nothing, true | false) | (Seen::File(_), true) => {}
+            (Seen::Folder | Seen::Link | Seen::Other, true) => {
+                return Err(Halt::Refused(format!(
+                    "\"{file}\" in \"{}\" is not an ordinary file, so Sovra will not replace it.",
+                    into.name()
+                )));
+            }
+            (Seen::File(_) | Seen::Folder | Seen::Link | Seen::Other, false) => {
+                return Err(Halt::Refused(Self::name_taken(plan, &seen)));
+            }
+        }
+        self.note_started(call, Some(&mark))?;
+        self.faults.reach(Point::RecordStarted)?;
+        if !watch.begin_changes() {
+            self.take_back_note(call);
+            return Err(out_of_time());
+        }
+        self.faults.reach(Point::BeforePlace)?;
+        let placed = if self.faults.other_disk() {
+            Placed::OtherDisk
+        } else if plan.replace {
+            place_over(&from.dir, file, &into.dir, file)
+        } else {
+            place_new(&from.dir, file, &into.dir, file, &self.faults)?
+        };
+        match placed {
+            Placed::Done => {
+                // What arrived must be the file that was read.
+                if !still_names(&into.dir, file, &source.found) {
+                    return Err(Halt::Unsure(format!(
+                        "Something else changed \"{file}\" at the same moment, so Sovra cannot \
+                         be sure what is now in \"{}\".",
+                        into.name()
+                    )));
+                }
+                self.faults.reach(Point::Placed)?;
+            }
+            Placed::Both => return Err(Halt::Unsure(in_both(file, from, into))),
+            Placed::NameTaken => {
+                self.take_back_note(call);
+                return Err(Halt::Refused(Self::name_taken(plan, &seen_now(into, file))));
+            }
+            Placed::Failed(kind) => {
+                self.take_back_note(call);
+                return Err(Halt::Refused(Self::could_not_move(plan, kind)));
+            }
+            Placed::OtherDisk => self.move_across(call, plan, &mut source, &mark, watch)?,
+        }
+        sync_folder(&from.dir);
+        sync_folder(&into.dir);
+        Ok(mark)
+    }
+
+    /// Why a move cannot land: the name is taken where the file is going.
+    fn name_taken(plan: &Moving<'_>, seen: &Seen) -> String {
+        if plan.expected.is_some() {
+            format!(
+                "Something else called \"{}\" is now in \"{}\", so Sovra left the one in \"{}\" \
+                 where it is.",
+                plan.file,
+                plan.into.name(),
+                plan.from.name()
+            )
+        } else {
+            taken(seen, plan.file, &plan.into)
+        }
+    }
+
+    fn could_not_move(plan: &Moving<'_>, kind: io::ErrorKind) -> String {
+        tracing::debug!(?kind, "a workflow file could not be moved");
+        let (file, from, into) = (plan.file, plan.from.name(), plan.into.name());
+        match kind {
+            io::ErrorKind::PermissionDenied => format!(
+                "Sovra is not allowed to move \"{file}\" out of \"{from}\" or into \"{into}\"."
+            ),
+            _ => format!("Sovra could not move \"{file}\" from \"{from}\" into \"{into}\"."),
+        }
+    }
+
+    /// A move between two disks. No disk can do that in one step, so it is
+    /// done in an order that never leaves the file in neither folder: copied
+    /// under a working name, put on the disk, given its name, and only then
+    /// taken out of the folder it came from. Anything that goes wrong after
+    /// the file has its new name is "cannot tell", with what is known.
+    fn move_across(
+        &self,
+        call: &ActionCall,
+        plan: &Moving<'_>,
+        source: &mut Opened,
+        mark: &Fingerprint,
+        watch: &CallWatch,
+    ) -> Result<(), Halt> {
+        let (file, from, into) = (plan.file, &plan.from, &plan.into);
+        let staged = match self.stage(&call.key, source, file, into, watch) {
+            Ok(staged) => staged,
+            Err(Halt::Refused(why)) => {
+                self.take_back_note(call);
+                return Err(Halt::Refused(why));
+            }
+            Err(halt @ (Halt::Unsure(_) | Halt::Crashed)) => return Err(halt),
+        };
+        let give_up = |why: String| {
+            Self::unstage(into, &staged.name);
+            self.take_back_note(call);
+            Halt::Refused(why)
+        };
+        if staged.mark != *mark {
+            return Err(give_up(format!(
+                "\"{file}\" changed while Sovra was moving it, so Sovra left it in \"{}\".",
+                from.name()
+            )));
+        }
+        if watch.stopped() {
+            return Err(give_up(super::OUT_OF_TIME.to_owned()));
+        }
+        self.faults.reach(Point::BeforePublish)?;
+        let published = if plan.replace {
+            place_over(&into.dir, &staged.name, &into.dir, file)
+        } else {
+            place_new(&into.dir, &staged.name, &into.dir, file, &self.faults)?
+        };
+        match published {
+            Placed::Done => {}
+            Placed::Both => {
+                Self::unstage(into, &staged.name);
+            }
+            Placed::NameTaken => {
+                return Err(give_up(Self::name_taken(plan, &seen_now(into, file))));
+            }
+            Placed::OtherDisk => {
+                return Err(give_up(Self::could_not_move(plan, io::ErrorKind::Other)));
+            }
+            Placed::Failed(kind) => return Err(give_up(Self::could_not_move(plan, kind))),
+        }
+        self.faults.reach(Point::Published)?;
+        sync_folder(&into.dir);
+        self.faults.reach(Point::BeforeRemoveSource)?;
+        if !self.remove_source(plan, source) {
+            return Err(Halt::Unsure(in_both(file, from, into)));
+        }
+        self.faults.reach(Point::SourceRemoved)?;
+        Ok(())
+    }
+
+    // ---- files.make_folder -----------------------------------------------
+
+    /// `files.make_folder`: a new folder inside a folder, or the one that is
+    /// already there.
+    pub(super) fn make_folder(
+        &self,
+        call: &ActionCall,
+        given: &Given<'_>,
+        watch: &CallWatch,
+        started: bool,
+    ) -> Result<Value, Halt> {
+        let name = given.text("name")?;
+        refuse_working_name(name)?;
+        let parent = open_folder(given.text("folder")?)?;
+        let place = parent.name();
+        let location = parent.location_of(name);
+        // The location is given back for a later step to be pointed at, so it
+        // must be one Sovra would take.
+        if let Err(why) = TextRule::FolderLocation.check(&location) {
+            return Err(Halt::Refused(format!(
+                "Sovra could not use a folder called \"{name}\" in \"{place}\", because {why}."
+            )));
+        }
+        match look(&parent.dir, name).map_err(|_| cannot_look(&parent))? {
+            Seen::Nothing => {}
+            Seen::Folder => {
+                // Already there. An earlier call with this key that got as
+                // far as starting is taken to have made it.
+                let result = made(started, &location);
+                self.note_done(call, None, &result);
+                return Ok(result);
+            }
+            Seen::File(_) => {
+                return Err(Halt::Refused(format!(
+                    "There is already a file called \"{name}\" in \"{place}\", so a folder of \
+                     that name cannot be made."
+                )));
+            }
+            Seen::Link => {
+                return Err(Halt::Refused(format!(
+                    "\"{name}\" in \"{place}\" is a link to somewhere else, and Sovra does not \
+                     follow links."
+                )));
+            }
+            Seen::Other => {
+                return Err(Halt::Refused(format!(
+                    "There is already something called \"{name}\" in \"{place}\", so a folder of \
+                     that name cannot be made."
+                )));
+            }
+        }
+        self.note_started(call, None)?;
+        self.faults.reach(Point::RecordStarted)?;
+        if !watch.begin_changes() {
+            self.take_back_note(call);
+            return Err(out_of_time());
+        }
+        self.faults.reach(Point::BeforeMakeFolder)?;
+        let result = match parent.dir.create_dir(name) {
+            Ok(()) => {
+                self.faults.reach(Point::FolderMade)?;
+                sync_folder(&parent.dir);
+                made(true, &location)
+            }
+            // Someone made it in the same moment. It is there, which is all
+            // this step is for.
+            Err(error)
+                if error.kind() == io::ErrorKind::AlreadyExists
+                    && matches!(look(&parent.dir, name), Ok(Seen::Folder)) =>
+            {
+                made(false, &location)
+            }
+            Err(error) => {
+                tracing::debug!(kind = ?error.kind(), "a workflow folder could not be made");
+                self.take_back_note(call);
+                return Err(Halt::Refused(match error.kind() {
+                    io::ErrorKind::PermissionDenied => {
+                        format!("Sovra is not allowed to make a folder in \"{place}\".")
+                    }
+                    io::ErrorKind::AlreadyExists => taken(&seen_now(&parent, name), name, &parent),
+                    _ => format!("Sovra could not make the folder \"{name}\" in \"{place}\"."),
+                }));
+            }
+        };
+        self.note_done(call, None, &result);
+        self.faults.reach(Point::RecordDone)?;
+        Ok(result)
+    }
+
+    pub(super) fn make_folder_settled(given: &Given<'_>) -> Result<Value, Halt> {
+        let name = given.text("name")?;
+        let parent = open_folder(given.text("folder")?)?;
+        match look(&parent.dir, name) {
+            Ok(Seen::Folder) => Ok(made(true, &parent.location_of(name))),
+            // It may have been made and removed again since.
+            Ok(Seen::Nothing) => Err(Halt::Unsure(format!(
+                "There is no folder called \"{name}\" in \"{}\" now.",
+                parent.name()
+            ))),
+            Ok(Seen::File(_) | Seen::Link | Seen::Other) => Err(Halt::Unsure(format!(
+                "What is called \"{name}\" in \"{}\" is not a folder.",
+                parent.name()
+            ))),
+            Err(_) => Err(cannot_look(&parent)),
+        }
+    }
+}

@@ -1,0 +1,434 @@
+//! The file actions of a workflow, carried out on this computer's disks
+//! behind the core [`WorkflowFiles`] port.
+//!
+//! Seven actions: list a folder, read a text file, copy, remove that copy,
+//! move, move back, and make a folder. What each takes and gives back is
+//! declared in `sovra_core::workflows`; this module only does it.
+//!
+//! - [`folder`] is the one way in: a folder is opened by its full location
+//!   through no link, and a file by its one name from the folder that is open.
+//! - [`change`] holds the actions that change a folder, [`read`] the two
+//!   that only look.
+//! - [`record`] is Sovra's own note of what it started and finished under
+//!   each key, which is how the same call twice counts once and how a call
+//!   nobody could vouch for is settled afterwards.
+//! - [`fingerprint`] is the mark by which an undo knows the file its own step
+//!   made.
+//!
+//! Every answer is one of three: it happened, it did not happen, or nobody
+//! can tell. Nothing here logs a name, a location or what a file holds.
+
+mod change;
+mod faults;
+mod fingerprint;
+mod folder;
+mod read;
+mod record;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+
+use sovra_core::workflow_files::{CallWatch, WorkflowFiles, inputs_refused};
+use sovra_core::workflows::{
+    ActionCall, ActionOutcome, ActionSpec, BuiltinAction, RepeatKey, Value,
+};
+
+use self::faults::Faults;
+use self::fingerprint::Fingerprint;
+use self::record::{Record, Records, Stage};
+
+/// How a part of a call ended early.
+#[derive(Debug)]
+enum Halt {
+    /// Nothing was changed, or everything that was has been taken back: the
+    /// call did not happen. The reason is for a person.
+    Refused(String),
+    /// Something may have been changed: nobody can tell from here.
+    Unsure(String),
+    /// A test stopped the call here as a crash would, with nothing tidied
+    /// up. Never made outside tests.
+    Crashed,
+}
+
+const OUT_OF_TIME: &str =
+    "The time this step was given ran out before it was finished, and nothing was changed.";
+const STILL_RUNNING: &str = "This step is still being carried out.";
+const RECORD_UNREADABLE: &str = "Sovra could not read its own record of this step, so it cannot \
+                                 tell whether the step was already carried out.";
+const NEVER_STARTED: &str = "Sovra has no record of starting this step, so nothing was changed.";
+const READS_CHANGE_NOTHING: &str =
+    "Reading changes nothing, so this step can simply be done again.";
+
+fn out_of_time() -> Halt {
+    Halt::Refused(OUT_OF_TIME.to_owned())
+}
+
+/// The reason for a call whose key an earlier call had already begun to
+/// change something under: whatever this call found, that one may have done
+/// more.
+fn started_earlier(reason: &str) -> String {
+    format!("Sovra started this step earlier and cannot tell whether it finished. {reason}")
+}
+
+/// What the folders showed about an earlier start, said as that.
+fn of_earlier_start(halt: Halt) -> Halt {
+    match halt {
+        Halt::Unsure(reason) => Halt::Unsure(started_earlier(&reason)),
+        refused @ (Halt::Refused(_) | Halt::Crashed) => refused,
+    }
+}
+
+/// The file actions, sorted by whether they change anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileAction {
+    List,
+    ReadText,
+    Change(Changing),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Changing {
+    Copy,
+    RemoveCopy,
+    Move,
+    MoveBack,
+    MakeFolder,
+}
+
+impl FileAction {
+    fn of(action: BuiltinAction) -> Option<Self> {
+        match action {
+            BuiltinAction::FilesList => Some(Self::List),
+            BuiltinAction::FilesReadText => Some(Self::ReadText),
+            BuiltinAction::FilesCopy => Some(Self::Change(Changing::Copy)),
+            BuiltinAction::FilesRemoveCopy => Some(Self::Change(Changing::RemoveCopy)),
+            BuiltinAction::FilesMove => Some(Self::Change(Changing::Move)),
+            BuiltinAction::FilesMoveBack => Some(Self::Change(Changing::MoveBack)),
+            BuiltinAction::FilesMakeFolder => Some(Self::Change(Changing::MakeFolder)),
+            BuiltinAction::NotifyShow
+            | BuiltinAction::ChatSay
+            | BuiltinAction::NoteSave
+            | BuiltinAction::NoteRemove => None,
+        }
+    }
+}
+
+/// What a call was given, already checked against what its action takes.
+struct Given<'a>(&'a BTreeMap<String, Value>);
+
+impl<'a> Given<'a> {
+    fn text(&self, name: &str) -> Result<&'a str, Halt> {
+        self.maybe_text(name)
+            .ok_or_else(|| Halt::Refused(format!("This step was not given \"{name}\".")))
+    }
+
+    fn maybe_text(&self, name: &str) -> Option<&'a str> {
+        match self.0.get(name) {
+            Some(Value::Text(text)) => Some(text),
+            Some(Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_)) | None => {
+                None
+            }
+        }
+    }
+
+    fn yes(&self, name: &str) -> bool {
+        matches!(self.0.get(name), Some(Value::YesNo(true)))
+    }
+}
+
+/// The name Sovra writes a file under while it is still writing it, in the
+/// folder the file is going to. It is made from the call's key, so a second
+/// try of the same call finds what the first left and clears it away.
+fn working_name(key: &RepeatKey) -> String {
+    let key = key.to_string();
+    format!(".sovra-{}.part", &key[..key.len().min(32)])
+}
+
+/// Whether `name` is one Sovra keeps for a file it is still writing. No step
+/// may list, read, move or make one: it is half a file.
+fn is_working_name(name: &str) -> bool {
+    name.strip_prefix(".sovra-")
+        .and_then(|rest| rest.strip_suffix(".part"))
+        .is_some_and(|key| {
+            key.len() == 32
+                && key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+}
+
+fn refuse_working_name(name: &str) -> Result<(), Halt> {
+    if is_working_name(name) {
+        return Err(Halt::Refused(format!(
+            "\"{name}\" is a name Sovra keeps for a file it is still writing, so no step may use \
+             it."
+        )));
+    }
+    Ok(())
+}
+
+/// A key that is being carried out right now. Dropping it says the call has
+/// ended, however it ended.
+struct Running<'a> {
+    keys: &'a Mutex<BTreeSet<RepeatKey>>,
+    key: RepeatKey,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.keys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.key);
+    }
+}
+
+/// The file actions of a workflow on this computer.
+///
+/// One of these is shared by every run. It keeps no folder open between
+/// calls and holds no location: every call opens what it names.
+#[derive(Debug)]
+pub struct LocalWorkflowFiles {
+    records: Records,
+    /// The keys being carried out right now, so one key is never worked on
+    /// twice at once and a call that is still going is never called finished.
+    running: Mutex<BTreeSet<RepeatKey>>,
+    faults: Faults,
+}
+
+impl LocalWorkflowFiles {
+    /// `records` is a private folder of Sovra's own, outside every folder a
+    /// workflow may name, where a small note of each changing call is kept.
+    /// It must be the same folder every time Sovra starts: a call is known
+    /// never to have happened only because no note of it is there.
+    pub fn new(records: PathBuf) -> Self {
+        Self {
+            records: Records::new(records),
+            running: Mutex::new(BTreeSet::new()),
+            faults: Faults::default(),
+        }
+    }
+
+    fn enter(&self, key: RepeatKey) -> Option<Running<'_>> {
+        let entered = self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key);
+        // Made only for the call that got in: dropping one takes the key out
+        // again, which a call that was turned away must never do.
+        if entered {
+            Some(Running {
+                keys: &self.running,
+                key,
+            })
+        } else {
+            None
+        }
+    }
+
+    fn is_running(&self, key: &RepeatKey) -> bool {
+        self.running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(key)
+    }
+
+    /// The record an earlier call with this key left, when it is this
+    /// action's.
+    fn earlier(&self, call: &ActionCall) -> Result<Option<Record>, Halt> {
+        match self.records.read(&call.key) {
+            Ok(Some(record)) if record.action == call.action.as_str() => Ok(Some(record)),
+            Ok(Some(_)) => Err(Halt::Unsure(
+                "Sovra's own record of this step is for a different action, so Sovra did nothing \
+                 and cannot tell what was done before."
+                    .to_owned(),
+            )),
+            Ok(None) => Ok(None),
+            Err(error) => {
+                tracing::warn!(kind = ?error.kind(), key = %call.key, "a workflow file record could not be read");
+                Err(Halt::Unsure(RECORD_UNREADABLE.to_owned()))
+            }
+        }
+    }
+
+    /// Writes down, before anything is changed, that this call is about to
+    /// change something. A call that cannot write this down changes nothing.
+    fn note_started(&self, call: &ActionCall, mark: Option<&Fingerprint>) -> Result<(), Halt> {
+        let record = Record::started(call.action.as_str(), mark.map(Fingerprint::text));
+        self.records.write(&call.key, &record).map_err(|error| {
+            tracing::warn!(kind = ?error.kind(), key = %call.key, "a workflow file record could not be written");
+            Halt::Refused(
+                "Sovra could not write down what it was about to do, so it did nothing.".to_owned(),
+            )
+        })
+    }
+
+    /// Writes down that this call finished and what it gave back. The call
+    /// has happened whether or not this can be written: without it, a later
+    /// question is answered from the folder itself.
+    fn note_done(&self, call: &ActionCall, mark: Option<&Fingerprint>, result: &Value) {
+        let record = Record::done(
+            call.action.as_str(),
+            mark.map(Fingerprint::text),
+            result.clone(),
+        );
+        if let Err(error) = self.records.write(&call.key, &record) {
+            tracing::warn!(kind = ?error.kind(), key = %call.key, "a finished workflow file step could not be written down");
+        }
+    }
+
+    /// Takes back the note that this call was about to change something,
+    /// because it is now known to have changed nothing.
+    fn take_back_note(&self, call: &ActionCall) {
+        if let Err(error) = self.records.forget(&call.key) {
+            // The note stays, and a later question looks at the folder.
+            tracing::warn!(kind = ?error.kind(), key = %call.key, "a workflow file record could not be removed");
+        }
+    }
+
+    fn change(
+        &self,
+        kind: Changing,
+        call: &ActionCall,
+        given: &Given<'_>,
+        watch: &CallWatch,
+    ) -> Result<Value, Halt> {
+        let Some(_running) = self.enter(call.key) else {
+            return Err(Halt::Unsure(STILL_RUNNING.to_owned()));
+        };
+        let earlier = self.earlier(call)?;
+        // The same key again is the same action: nothing more is done.
+        if let Some(Record {
+            stage: Stage::Done,
+            result: Some(result),
+            ..
+        }) = &earlier
+        {
+            return Ok(result.clone());
+        }
+        let started = earlier.is_some();
+        let ended = match kind {
+            Changing::Copy => self.copy(call, given, watch, earlier.as_ref()),
+            Changing::RemoveCopy => self.remove_copy(call, given, watch),
+            Changing::Move => self.move_file(call, given, watch, earlier.as_ref()),
+            Changing::MoveBack => self.move_back(call, given, watch, earlier.as_ref()),
+            Changing::MakeFolder => self.make_folder(call, given, watch, started),
+        };
+        match ended {
+            // An earlier call with this key had begun to change something.
+            // That this one was refused does not say what that one did.
+            Err(Halt::Refused(reason)) if started => Err(Halt::Unsure(started_earlier(&reason))),
+            other => other,
+        }
+    }
+
+    /// Looks at the folders to see what a call that started, and never said
+    /// it finished, left behind. It changes nothing.
+    fn settle(&self, kind: Changing, given: &Given<'_>, started: &Record) -> Result<Value, Halt> {
+        // Nobody is waiting on a deadline here that this could outlast: the
+        // caller holds its own.
+        let watch = CallWatch::new();
+        match kind {
+            Changing::Copy => self.copy_settled(given, started, &watch),
+            Changing::RemoveCopy => Self::remove_copy_settled(given),
+            Changing::Move => self.move_settled(&Self::moving(given)?, started, &watch),
+            Changing::MoveBack => self.move_settled(&Self::moving_back(given)?, started, &watch),
+            Changing::MakeFolder => Self::make_folder_settled(given),
+        }
+    }
+}
+
+/// The spec of a file action, or the outcome for a call that is not one.
+fn file_action(call: &ActionCall) -> Result<(FileAction, ActionSpec), ActionOutcome> {
+    BuiltinAction::named(&call.action)
+        .and_then(|action| Some((FileAction::of(action)?, action.spec())))
+        .ok_or_else(|| ActionOutcome::DidNotHappen {
+            reason: format!(
+                "\"{}\" is not something Sovra does with files.",
+                call.action
+            ),
+        })
+}
+
+fn outcome(spec: &ActionSpec, ended: Result<Value, Halt>) -> ActionOutcome {
+    match ended {
+        Ok(result) => ActionOutcome::happened(spec, result),
+        Err(Halt::Refused(reason)) => ActionOutcome::DidNotHappen { reason },
+        Err(Halt::Unsure(reason)) => ActionOutcome::CannotTell { reason },
+        Err(Halt::Crashed) => ActionOutcome::CannotTell {
+            reason: "This step was stopped part-way.".to_owned(),
+        },
+    }
+}
+
+impl WorkflowFiles for LocalWorkflowFiles {
+    fn carry_out(&self, call: &ActionCall, watch: &CallWatch) -> ActionOutcome {
+        let (action, spec) = match file_action(call) {
+            Ok(found) => found,
+            Err(outcome) => return outcome,
+        };
+        if let Some(reason) = inputs_refused(&spec, &call.inputs) {
+            return ActionOutcome::DidNotHappen { reason };
+        }
+        let given = Given(&call.inputs);
+        let ended = match action {
+            FileAction::List => Self::list(&given, watch),
+            FileAction::ReadText => self.read_text(&given, watch),
+            FileAction::Change(kind) => self.change(kind, call, &given, watch),
+        };
+        outcome(&spec, ended)
+    }
+
+    fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
+        let (action, spec) = match file_action(call) {
+            Ok(found) => found,
+            Err(outcome) => return outcome,
+        };
+        let kind = match action {
+            FileAction::List | FileAction::ReadText => {
+                return ActionOutcome::DidNotHappen {
+                    reason: READS_CHANGE_NOTHING.to_owned(),
+                };
+            }
+            FileAction::Change(kind) => kind,
+        };
+        let cannot_tell = |reason: &str| ActionOutcome::CannotTell {
+            reason: reason.to_owned(),
+        };
+        if self.is_running(&call.key) {
+            return cannot_tell(STILL_RUNNING);
+        }
+        let started = match self.earlier(call) {
+            // Written before the first change, so no note means no change.
+            Ok(None) => {
+                return ActionOutcome::DidNotHappen {
+                    reason: NEVER_STARTED.to_owned(),
+                };
+            }
+            Ok(Some(Record {
+                stage: Stage::Done,
+                result: Some(result),
+                ..
+            })) => return ActionOutcome::happened(&spec, result),
+            Ok(Some(started)) => started,
+            Err(Halt::Refused(reason) | Halt::Unsure(reason)) => return cannot_tell(&reason),
+            Err(Halt::Crashed) => return cannot_tell(RECORD_UNREADABLE),
+        };
+        if let Some(reason) = inputs_refused(&spec, &call.inputs) {
+            return cannot_tell(&reason);
+        }
+        // A call that started may have changed something. Whatever the
+        // folders show, short of the finished thing, is "cannot tell".
+        match self.settle(kind, &Given(&call.inputs), &started) {
+            Ok(result) => ActionOutcome::happened(&spec, result),
+            Err(Halt::Refused(reason) | Halt::Unsure(reason)) => {
+                cannot_tell(&started_earlier(&reason))
+            }
+            Err(Halt::Crashed) => cannot_tell("This step was stopped part-way."),
+        }
+    }
+}
