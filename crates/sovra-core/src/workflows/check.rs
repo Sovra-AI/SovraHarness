@@ -11,6 +11,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::Serialize;
+
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Comparison, Definition, DoStep, IfStep, Input,
     MAX_ACTION_CALLS, MAX_DEPTH, MAX_QUEUE, MAX_READ_DEPTH, MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY,
@@ -30,7 +32,8 @@ const MAX_TITLE_CHARS: usize = 80;
 const MAX_DESCRIPTION_CHARS: usize = 500;
 
 /// How much a finding matters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Severity {
     /// The workflow may be turned on, and the person should know this first.
     Warning,
@@ -40,7 +43,8 @@ pub enum Severity {
 
 /// What a finding is about, for grouping and for tests. The message is what a
 /// person reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FindingKind {
     Format,
     Names,
@@ -81,22 +85,24 @@ pub enum FindingKind {
 }
 
 /// One thing the checker found.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
     pub severity: Severity,
     pub kind: FindingKind,
     /// The step it is about, when it is about one.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<StepId>,
     /// A second step it is about, when the fault lies between two: the step
     /// that cannot be put back, for [`FindingKind::AfterFinal`], and the
     /// question, for [`FindingKind::UsesOwnApproval`]. Whoever words the
     /// finding again reads the step from here and never from `message`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub other: Option<StepId>,
     pub message: String,
 }
 
 /// Everything the checker found, in reading order.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Report {
     pub findings: Vec<Finding>,
 }

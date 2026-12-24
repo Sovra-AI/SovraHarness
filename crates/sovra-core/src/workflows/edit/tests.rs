@@ -560,10 +560,134 @@ fn a_way_back_is_saved_with_the_workflow_it_is_for() {
         )),
         "{saved}"
     );
-    let read: Reverse = serde_json::from_str(&saved).unwrap();
-    assert_eq!(read, made.reverse);
-    let odd = saved.replacen(r#""applies_to""#, r#""for""#, 1);
-    assert!(serde_json::from_str::<Reverse>(&odd).is_err());
+    // It can be written out and it cannot be read in: `Reverse` is given no
+    // way to be made from text, so only applying an edit makes one. What was
+    // written out holds exactly its two parts.
+    let value: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    let parts: Vec<&String> = value.as_object().unwrap().keys().collect();
+    assert_eq!(parts, ["applies_to", "edits"]);
+    // The edits in it are ordinary edits, which is what a history replays.
+    let edits: Vec<Edit> = serde_json::from_value(value["edits"].clone()).unwrap();
+    assert_eq!(edits, made.reverse.edits());
+    // Sent through `apply_edits` like any other edits, they are judged like
+    // any other: a way back cannot be used to slip past the comparison.
+    let unsafe_back = applied(&asked_first("message.send"), &remove("only"));
+    let as_plain_edits = unsafe_back.reverse.edits().to_vec();
+    let without_question = applied(&unsafe_back.definition, &replace(wait("ask"))).definition;
+    assert_eq!(
+        refused(&without_question, &as_plain_edits).kind,
+        RefusalKind::NeedsAskFirst
+    );
+}
+
+#[test]
+fn what_travels_in_events_is_saved_under_plain_names() {
+    use crate::workflows::{
+        CanDoCard, RunView, Sentence, Severity, StepState, StepView, can_do_card, run_view,
+        sentences,
+    };
+    fn saved(value: &impl Serialize) -> String {
+        serde_json::to_string(value).unwrap()
+    }
+    let zone = LocalZone::utc();
+    let catalogue = catalogue();
+
+    // A refusal, with and without the parts it may leave out.
+    let refusal = refused(&invoices(), &[remove("nobody")]);
+    assert_eq!(
+        saved(&refusal),
+        r#"{"kind":"no_such_step","reason":"There is no step called \"nobody\" in this workflow.","steps":[],"edit":0}"#
+    );
+    let refusal: Refusal = refused(&invoices(), &[add(top(3), act("send", "message.send"))]);
+    assert_eq!(
+        saved(&refusal),
+        r#"{"kind":"needs_ask_first","reason":"The new step \"send\" cannot be undone once it is done, so it needs a yes-or-no question directly before it, and one that stops the workflow when nobody answers. This change would leave it without one.","fix":"Put a yes-or-no question directly before the new step \"send\".","steps":["send"]}"#
+    );
+    assert_eq!(
+        saved(&[
+            RefusalKind::IntoItsOwnBranch,
+            RefusalKind::PlaceFromEarlierStep
+        ]),
+        r#"["into_its_own_branch","place_from_earlier_step"]"#
+    );
+
+    // A widening.
+    let widening: Widening = applied(&invoices(), &remove("approve")).widens.remove(0);
+    assert_eq!(
+        saved(&widening),
+        r#"{"kind":"question_removed","steps":["approve"],"words":"The question \"Pay … …?\" is no longer asked."}"#
+    );
+    assert_eq!(
+        saved(&[WideningKind::ChangesSomewhereNew, WideningKind::LimitRaised]),
+        r#"["changes_somewhere_new","limit_raised"]"#
+    );
+
+    // A finding, alone and in a report.
+    let mut after = asked_first("message.send");
+    after.steps.push(approval("again"));
+    let report: Report = check(&after, &catalogue);
+    let finding: Finding = report.findings[0].clone();
+    assert_eq!(finding.kind, FindingKind::AfterFinal);
+    let finding_saved = saved(&finding);
+    assert!(
+        finding_saved.starts_with(
+            r#"{"severity":"error","kind":"after_final","step":"again","other":"only","message":"Step 3 comes after step 2, which cannot be put back"#
+        ),
+        "{finding_saved}"
+    );
+    assert_eq!(
+        saved(&report),
+        format!(r#"{{"findings":[{finding_saved}]}}"#)
+    );
+    let empty: Report = check(
+        &Definition::draft(WorkflowId::from("new"), "New"),
+        &catalogue,
+    );
+    assert_eq!(
+        saved(&empty),
+        r#"{"findings":[{"severity":"error","kind":"no_steps","message":"This workflow has no steps yet. Add at least one."}]}"#
+    );
+    assert_eq!(
+        saved(&[Severity::Warning, Severity::Error]),
+        r#"["warning","error"]"#
+    );
+    assert_eq!(
+        saved(&[FindingKind::UndoOnlyAction, FindingKind::NeedsAskFirst]),
+        r#"["undo_only_action","needs_ask_first"]"#
+    );
+
+    // A sentence: the When line, and a step's.
+    let lines: Vec<Sentence> = sentences(&one_step("notify.show"), &catalogue, &zone);
+    assert_eq!(
+        saved(&lines),
+        r#"[{"depth":0,"text":"When: I press Run."},{"step":"only","number":"1","depth":0,"text":"Do: show a notification saying \"Hello\"."}]"#
+    );
+
+    // The card.
+    let card: CanDoCard = can_do_card(&asked_first("message.send"), &catalogue, &zone);
+    assert_eq!(
+        saved(&card),
+        r#"{"reads":[],"changes":["Messages in your WhatsApp. This cannot be put back"],"sends":["People you message on WhatsApp: \"Family\""],"asks":["At step 1, it asks me: \"Go ahead?\" If nobody answers within 10 minutes, the workflow stops."]}"#
+    );
+
+    // A run read back.
+    let mut trial = testing::Trial::new(asked_first("message.send"));
+    trial.open_wait();
+    let view: RunView = run_view(&trial.state(), &trial.definition);
+    assert_eq!(
+        saved(&view),
+        r#"{"status":"Waiting for an answer.","steps":[{"step":"ask","number":"1","depth":0,"state":"needs_you","tries":1,"started_at":1000},{"step":"only","number":"2","depth":0,"state":"not_reached","tries":0}]}"#
+    );
+    let step: StepView = view.steps[0].clone();
+    assert_eq!(step.state, StepState::NeedsYou);
+    assert_eq!(
+        saved(&[
+            StepState::CannotTell,
+            StepState::PutBack,
+            StepState::NotReached
+        ]),
+        r#"["cannot_tell","put_back","not_reached"]"#
+    );
 }
 
 // ---------------------------------------------------------------------------

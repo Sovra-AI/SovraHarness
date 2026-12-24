@@ -200,8 +200,13 @@ impl Edit {
 /// does not ask whether the result is less safe than what it started from:
 /// going back to where a workflow was must always be possible. Edits a person
 /// or a helper wrote are a list of [`Edit`] and go through [`apply_edits`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+///
+/// A way back is only ever made by applying an edit. It can be written out,
+/// to be shown or kept in a record, and it cannot be read in: nothing that
+/// arrives from a file, a phone or a helper is ever a way back, so the one
+/// way to change a workflow without the safety comparison cannot be forged.
+/// A history of them lives in memory ([`EditHistory`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Reverse {
     applies_to: DefinitionHash,
     edits: Vec<Edit>,
@@ -241,7 +246,8 @@ pub struct Applied {
 
 /// What a refusal is about, for grouping and for tests. The reason is what a
 /// person reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RefusalKind {
     NoSuchStep,
     /// The gap named for a step is not in this workflow.
@@ -281,17 +287,19 @@ pub enum RefusalKind {
 /// A step that is in the workflow is named by the number the person sees now,
 /// because the workflow stays as it is. A step the change would have added is
 /// named as new.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Refusal {
     pub kind: RefusalKind,
     /// Why, in plain words.
     pub reason: String,
     /// The obvious way to make the change work, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
     /// The steps the reason is about.
     pub steps: Vec<StepId>,
     /// Which edit of a batch could not be made, the first being 0. `None`
     /// when the edits could all be made and the result is what was refused.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub edit: Option<usize>,
 }
 
@@ -1542,7 +1550,8 @@ impl Default for EditHistory {
 // ---------------------------------------------------------------------------
 
 /// What kind of widening this is, for grouping and for tests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WideningKind {
     /// An action the workflow did not use before.
     NewAction,
@@ -1584,7 +1593,7 @@ pub enum WideningKind {
 }
 
 /// One thing a change lets a workflow do that it could not do before.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Widening {
     pub kind: WideningKind,
     /// The steps it is about. A step is numbered in `words` as it is after

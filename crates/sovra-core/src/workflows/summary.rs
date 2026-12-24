@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use serde::Serialize;
+
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Branch, CHOICE, Comparison, Definition, DoStep, IfStep,
     Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor, When, Who,
@@ -21,12 +23,14 @@ use crate::time_zone::LocalZone;
 use crate::{ScheduleCadence, Weekday};
 
 /// One line of a workflow read aloud.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Sentence {
     /// The step this line is about. `None` for the **When** line and for an
     /// "Otherwise:" heading.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<StepId>,
     /// "1", "2.1": the number shown beside the step.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<String>,
     /// How far in the line sits: the number of **If** steps around it.
     pub depth: usize,
@@ -46,7 +50,7 @@ impl fmt::Display for Sentence {
 }
 
 /// What a workflow may read, change and send, and when it asks.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CanDoCard {
     pub reads: Vec<String>,
     pub changes: Vec<String>,

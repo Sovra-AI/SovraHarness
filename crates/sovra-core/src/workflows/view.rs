@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+
 use super::definition::{Definition, Step, StepId};
 use super::run::{
     Answer, Asked, Attempt, AttemptOutcome, Choice, Outcome, RunState, RunStatus, UndoEnd, WaitEnd,
@@ -19,7 +21,8 @@ use crate::Timestamp;
 /// A trial run, which shows what a step *would* do without doing it, is a
 /// later piece. It will add its own state here ("would do"); nothing below
 /// stands in for it today.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StepState {
     /// The run has not come to it.
     NotReached,
@@ -63,7 +66,7 @@ impl StepState {
 }
 
 /// One step of a run, as a person sees it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StepView {
     pub step: StepId,
     /// "1", "2.1": the number shown beside the step.
@@ -75,13 +78,15 @@ pub struct StepView {
     /// question. 0 for a step that has not started and for an **If**.
     pub tries: u32,
     /// When it first started.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<Timestamp>,
     /// When the journal last heard how it ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<Timestamp>,
 }
 
 /// A run, step by step.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RunView {
     /// Where the run stands, in a sentence.
     pub status: String,
