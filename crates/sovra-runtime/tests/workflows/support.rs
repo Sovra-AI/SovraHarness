@@ -1,0 +1,1046 @@
+//! What the workflow driver's tests share: a store that keeps what it is given
+//! across "restarts", a runner that records every call and does what a test
+//! tells it to, a clock moved by hand, and a way to stop a driver dead at an
+//! exact point.
+//!
+//! The store here is in memory. The runtime may not depend on the database
+//! crate, so durability on a real disk is proven in that crate's own tests;
+//! these prove what the driver does with a store that keeps its promises.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use sovra_core::Timestamp;
+use sovra_core::workflows::{
+    ActionCall, ActionCatalogue, ActionName, ActionOutcome, ActionRunner, ActionSpec, Answer,
+    AskKind, AskStep, Comparison, Definition, DefinitionHash, DoStep, DueTimer, EditorOnly,
+    EffectClass, IfStep, Input, InputSpec, JournalEntry, JournalHead, Limits, OnExpiry, OpenWait,
+    Outcome, Part, Phrase, Reference, RepeatKey, RunEvent, RunId, RunIndex, SCHEMA_VERSION, Shape,
+    StartClaim, Step, StepId, StoredJournal, Template, TriggerEventId, UndoDeclaration, UndoSource,
+    Value, WaitFor, WaitOpened, WaitStep, When, Who, WorkflowError, WorkflowId, WorkflowStore,
+};
+use sovra_runtime::workflows::{
+    DriverPorts, DriverSettings, MemoryDefinitions, StartOutcome, StartRequest, StartTrigger,
+    WorkflowClock, WorkflowDriver,
+};
+use tokio::sync::Notify;
+
+pub(crate) const MINUTE: i64 = 60_000;
+pub(crate) const DAY: i64 = 86_400_000;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// ---- stopping a driver dead ----
+
+/// Where a driver is stopped dead, as if Sovra had been killed there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CrashPoint {
+    Never,
+    /// Straight after the n-th entry reached the store.
+    AfterWrite(u64),
+    /// Just before the n-th call reached the runner.
+    BeforeCall(u64),
+    /// Just after the n-th call was carried out, before anyone heard.
+    AfterCall(u64),
+}
+
+/// One driver's life. Once it has died, its store and its runner never answer
+/// again: nothing it was about to do happens, and nothing it had already
+/// committed is lost.
+pub(crate) struct Life {
+    point: CrashPoint,
+    dead: AtomicBool,
+    writes: AtomicU64,
+    calls: AtomicU64,
+    died: Notify,
+}
+
+impl Life {
+    pub(crate) fn until(point: CrashPoint) -> Arc<Self> {
+        Arc::new(Self {
+            point,
+            dead: AtomicBool::new(false),
+            writes: AtomicU64::new(0),
+            calls: AtomicU64::new(0),
+            died: Notify::new(),
+        })
+    }
+
+    pub(crate) fn long() -> Arc<Self> {
+        Self::until(CrashPoint::Never)
+    }
+
+    pub(crate) fn writes(&self) -> u64 {
+        self.writes.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn calls(&self) -> u64 {
+        self.calls.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn is_dead(&self) -> bool {
+        self.dead.load(Ordering::SeqCst)
+    }
+
+    /// Never returns once the driver is dead.
+    async fn alive(&self) {
+        if self.is_dead() {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    async fn die(&self) {
+        self.dead.store(true, Ordering::SeqCst);
+        self.died.notify_one();
+        std::future::pending::<()>().await;
+    }
+
+    /// Resolves when the driver has been stopped dead.
+    pub(crate) async fn died(&self) {
+        while !self.is_dead() {
+            self.died.notified().await;
+        }
+    }
+
+    async fn wrote(&self) {
+        let count = self.writes.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.point == CrashPoint::AfterWrite(count) {
+            self.die().await;
+        }
+    }
+}
+
+// ---- the store ----
+
+struct KeptRun {
+    workflow: WorkflowId,
+    entries: Vec<JournalEntry>,
+    /// Kept apart from the entries, as the port asks.
+    head: JournalHead,
+    index: RunIndex,
+}
+
+#[derive(Default)]
+struct Kept {
+    owners: u64,
+    runs: BTreeMap<RunId, KeptRun>,
+    used: BTreeMap<(WorkflowId, TriggerEventId), RunId>,
+}
+
+/// How the store lets a driver down on one append.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// It says it failed, and wrote nothing.
+    NotWritten,
+    /// It says it failed, and the entry is on the disk all the same.
+    WrittenAnyway,
+}
+
+#[derive(Default)]
+struct Faults {
+    /// What the next appends do, in order. After these they work.
+    next: VecDeque<Fault>,
+    /// Every append fails and writes nothing, until this is cleared.
+    broken: bool,
+}
+
+/// What is on disk: it outlives every driver a test starts on it.
+#[derive(Default)]
+pub(crate) struct Disk {
+    kept: Mutex<Kept>,
+    faults: Mutex<Faults>,
+}
+
+impl Disk {
+    /// The next appends fail as `faults` say, one each.
+    pub(crate) fn fail_appends<const N: usize>(&self, faults: [Fault; N]) {
+        lock(&self.faults).next.extend(faults);
+    }
+
+    /// Every append fails from now on, or works again.
+    pub(crate) fn break_appends(&self, broken: bool) {
+        lock(&self.faults).broken = broken;
+    }
+
+    fn fault(&self) -> Option<Fault> {
+        let mut faults = lock(&self.faults);
+        if faults.broken {
+            return Some(Fault::NotWritten);
+        }
+        faults.next.pop_front()
+    }
+
+    pub(crate) fn journal(&self, run: &RunId) -> Vec<JournalEntry> {
+        lock(&self.kept)
+            .runs
+            .get(run)
+            .map(|kept| kept.entries.clone())
+            .unwrap_or_default()
+    }
+
+    /// The journal with the store's own record of where it ends, as a driver
+    /// is handed it.
+    pub(crate) fn stored(&self, run: &RunId) -> StoredJournal {
+        let kept = lock(&self.kept);
+        let kept = kept.runs.get(run).expect("the run is on the disk");
+        StoredJournal {
+            entries: kept.entries.clone(),
+            head: kept.head,
+        }
+    }
+
+    pub(crate) fn events(&self, run: &RunId) -> Vec<RunEvent> {
+        self.journal(run)
+            .into_iter()
+            .map(|entry| entry.event)
+            .collect()
+    }
+
+    /// Every run of a workflow a person could have made.
+    pub(crate) fn runs(&self) -> Vec<RunId> {
+        lock(&self.kept)
+            .runs
+            .iter()
+            .filter(|(_, kept)| !kept.workflow.as_str().contains('.'))
+            .map(|(run, _)| run.clone())
+            .collect()
+    }
+
+    /// Takes an entry out behind the store's back.
+    pub(crate) fn lose_entry(&self, run: &RunId, at: usize) {
+        if let Some(kept) = lock(&self.kept).runs.get_mut(run) {
+            kept.entries.remove(at);
+        }
+    }
+
+    /// Changes an entry behind the store's back.
+    pub(crate) fn change_entry(&self, run: &RunId, at: usize) {
+        if let Some(entry) = lock(&self.kept)
+            .runs
+            .get_mut(run)
+            .and_then(|kept| kept.entries.get_mut(at))
+        {
+            entry.at = Timestamp(entry.at.0 + 1);
+        }
+    }
+}
+
+/// One driver's way to the disk. It keeps the port's promises: one event
+/// starts one run, an entry is taken only at the head, and a driver that was
+/// replaced can no longer write.
+pub(crate) struct Store {
+    disk: Arc<Disk>,
+    life: Arc<Life>,
+}
+
+#[async_trait]
+impl WorkflowStore for Store {
+    async fn next_owner(&self) -> Result<u64, WorkflowError> {
+        self.life.alive().await;
+        let mut kept = lock(&self.disk.kept);
+        kept.owners += 1;
+        Ok(kept.owners)
+    }
+
+    async fn start_run(
+        &self,
+        workflow: &WorkflowId,
+        trigger: &TriggerEventId,
+        run: &RunId,
+        first: JournalEntry,
+        index: RunIndex,
+    ) -> Result<StartClaim, WorkflowError> {
+        self.life.alive().await;
+        {
+            let mut kept = lock(&self.disk.kept);
+            let claim = (workflow.clone(), trigger.clone());
+            if let Some(earlier) = kept.used.get(&claim) {
+                return Ok(StartClaim::AlreadyUsed {
+                    run: earlier.clone(),
+                });
+            }
+            if first.run != *run {
+                return Err(WorkflowError::WrongRun);
+            }
+            if first.seq != 0 || first.prev.is_some() || kept.runs.contains_key(run) {
+                return Err(WorkflowError::Conflict {
+                    expected: first.seq,
+                    found: 0,
+                });
+            }
+            kept.used.insert(claim, run.clone());
+            kept.runs.insert(
+                run.clone(),
+                KeptRun {
+                    workflow: workflow.clone(),
+                    head: JournalHead {
+                        count: 1,
+                        last: Some(first.hash()),
+                    },
+                    entries: vec![first],
+                    index,
+                },
+            );
+        }
+        self.life.wrote().await;
+        Ok(StartClaim::Started)
+    }
+
+    async fn append(
+        &self,
+        run: &RunId,
+        entry: JournalEntry,
+        index: RunIndex,
+    ) -> Result<(), WorkflowError> {
+        self.life.alive().await;
+        let fault = self.disk.fault();
+        let failed = || Err(WorkflowError::Backend("the test broke the disk".to_owned()));
+        if fault == Some(Fault::NotWritten) {
+            return failed();
+        }
+        {
+            let mut kept = lock(&self.disk.kept);
+            let kept = kept
+                .runs
+                .get_mut(run)
+                .ok_or_else(|| WorkflowError::NotFound(run.to_string()))?;
+            if entry.run != *run {
+                return Err(WorkflowError::WrongRun);
+            }
+            if entry.seq != kept.head.count || entry.prev != kept.head.last {
+                return Err(WorkflowError::Conflict {
+                    expected: entry.seq,
+                    found: kept.head.count,
+                });
+            }
+            if kept
+                .entries
+                .iter()
+                .any(|earlier| earlier.owner > entry.owner)
+            {
+                return Err(WorkflowError::StaleOwner);
+            }
+            kept.head = JournalHead {
+                count: kept.head.count + 1,
+                last: Some(entry.hash()),
+            };
+            kept.entries.push(entry);
+            kept.index = index;
+        }
+        self.life.wrote().await;
+        if fault == Some(Fault::WrittenAnyway) {
+            return failed();
+        }
+        Ok(())
+    }
+
+    async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
+        self.life.alive().await;
+        let kept = lock(&self.disk.kept);
+        let kept = kept
+            .runs
+            .get(run)
+            .ok_or_else(|| WorkflowError::NotFound(run.to_string()))?;
+        Ok(StoredJournal {
+            entries: kept.entries.clone(),
+            head: kept.head,
+        })
+    }
+
+    async fn runs_in_progress(&self) -> Result<Vec<(RunId, WorkflowId)>, WorkflowError> {
+        self.life.alive().await;
+        let kept = lock(&self.disk.kept);
+        Ok(kept
+            .runs
+            .iter()
+            .filter(|(_, kept)| kept.index.in_progress)
+            .map(|(run, kept)| (run.clone(), kept.workflow.clone()))
+            .collect())
+    }
+
+    async fn runs_started_since(
+        &self,
+        workflow: &WorkflowId,
+        since: Timestamp,
+    ) -> Result<u32, WorkflowError> {
+        self.life.alive().await;
+        let kept = lock(&self.disk.kept);
+        let count = kept
+            .runs
+            .values()
+            .filter(|kept| kept.workflow == *workflow)
+            .filter(|kept| kept.entries.first().is_some_and(|first| first.at >= since))
+            .count();
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
+    async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
+        self.life.alive().await;
+        let kept = lock(&self.disk.kept);
+        Ok(kept
+            .runs
+            .iter()
+            .flat_map(|(run, kept)| {
+                kept.index.waits.iter().map(|wait| OpenWait {
+                    run: run.clone(),
+                    workflow: kept.workflow.clone(),
+                    wait: wait.clone(),
+                })
+            })
+            .collect())
+    }
+
+    async fn due_timers(&self, now: Timestamp) -> Result<Vec<DueTimer>, WorkflowError> {
+        self.life.alive().await;
+        let kept = lock(&self.disk.kept);
+        Ok(kept
+            .runs
+            .iter()
+            .flat_map(|(run, kept)| {
+                kept.index
+                    .timers
+                    .iter()
+                    .filter(|(_, due_at)| *due_at <= now)
+                    .map(|(timer, due_at)| DueTimer {
+                        run: run.clone(),
+                        timer: timer.clone(),
+                        due_at: *due_at,
+                    })
+            })
+            .collect())
+    }
+}
+
+// ---- the runner ----
+
+/// What the runner does with the next call of an action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cue {
+    /// Carry it out and say so.
+    Succeed,
+    /// Do nothing, and say for certain that nothing was done.
+    Refuse,
+    /// Never answer.
+    Hang,
+    /// Carry it out, then lose the answer: "cannot tell".
+    LoseAnswer,
+    /// Wait until the test lets it go, then carry it out and say so.
+    Hold,
+    /// Panic, as a runner with a fault of its own might.
+    Panic,
+}
+
+/// One call, as the runner saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Seen {
+    pub(crate) action: String,
+    pub(crate) key: RepeatKey,
+    pub(crate) run: RunId,
+    pub(crate) inputs: BTreeMap<String, Value>,
+}
+
+#[derive(Default)]
+struct Happened {
+    /// Every call that reached the runner, in order.
+    calls: Vec<Seen>,
+    /// What was actually done, once for each key, with what it gave back.
+    done: BTreeMap<RepeatKey, (String, Value)>,
+    /// Every time the runner was asked whether a call had already happened.
+    asked: Vec<Seen>,
+    cues: BTreeMap<String, VecDeque<Cue>>,
+    results: BTreeMap<String, Value>,
+}
+
+/// Everything outside Sovra: it outlives every driver a test starts.
+#[derive(Default)]
+pub(crate) struct World {
+    happened: Mutex<Happened>,
+    let_go: Notify,
+    /// Whether the place calls go to keeps a record of the keys it has seen.
+    keeps_keys: AtomicBool,
+}
+
+impl World {
+    /// The next calls of `action` go as `cues` say, in order; later ones
+    /// succeed.
+    pub(crate) fn cue<const N: usize>(&self, action: &str, cues: [Cue; N]) {
+        lock(&self.happened)
+            .cues
+            .entry(action.to_owned())
+            .or_default()
+            .extend(cues);
+    }
+
+    /// What `action` gives back from now on.
+    pub(crate) fn gives(&self, action: &str, result: Value) {
+        lock(&self.happened)
+            .results
+            .insert(action.to_owned(), result);
+    }
+
+    pub(crate) fn keeps_keys(&self) {
+        self.keeps_keys.store(true, Ordering::SeqCst);
+    }
+
+    /// Lets one held call go.
+    pub(crate) fn let_go(&self) {
+        self.let_go.notify_one();
+    }
+
+    pub(crate) fn calls(&self) -> Vec<Seen> {
+        lock(&self.happened).calls.clone()
+    }
+
+    pub(crate) fn calls_of(&self, action: &str) -> Vec<Seen> {
+        self.calls()
+            .into_iter()
+            .filter(|seen| seen.action == action)
+            .collect()
+    }
+
+    /// How many times `action` was actually done.
+    pub(crate) fn done(&self, action: &str) -> usize {
+        lock(&self.happened)
+            .done
+            .values()
+            .filter(|(done, _)| done == action)
+            .count()
+    }
+
+    pub(crate) fn asked(&self) -> Vec<Seen> {
+        lock(&self.happened).asked.clone()
+    }
+
+    fn seen(call: &ActionCall) -> Seen {
+        Seen {
+            action: call.action.to_string(),
+            key: call.key,
+            run: call.run.clone(),
+            inputs: call.inputs.clone(),
+        }
+    }
+
+    fn result_of(happened: &Happened, action: &str) -> Value {
+        happened
+            .results
+            .get(action)
+            .cloned()
+            .unwrap_or_else(|| match action {
+                "test.read" => Value::record([("total", Value::number(700))]),
+                "test.save" => Value::record([("note", Value::text("note-1"))]),
+                _ => Value::record([]),
+            })
+    }
+
+    /// Does the thing, once for each key: a second call with a key already
+    /// seen changes nothing and gives back what the first gave.
+    fn carry_out(&self, call: &ActionCall) -> Value {
+        let mut happened = lock(&self.happened);
+        let result = Self::result_of(&happened, call.action.as_str());
+        happened
+            .done
+            .entry(call.key)
+            .or_insert((call.action.to_string(), result))
+            .1
+            .clone()
+    }
+}
+
+pub(crate) struct Runner {
+    world: Arc<World>,
+    life: Arc<Life>,
+}
+
+#[async_trait]
+impl ActionRunner for Runner {
+    fn actions(&self) -> Vec<ActionName> {
+        // Everything in the catalogue but "test.ghost", which nothing runs.
+        [
+            "test.read",
+            "test.tell",
+            "test.save",
+            "test.unsave",
+            "test.send",
+            "web.fetch",
+            "mail.send",
+        ]
+        .into_iter()
+        .map(ActionName::from)
+        .collect()
+    }
+
+    async fn carry_out(&self, call: &ActionCall) -> ActionOutcome {
+        self.life.alive().await;
+        let count = self.life.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.life.point == CrashPoint::BeforeCall(count) {
+            self.life.die().await;
+        }
+        let cue = {
+            let mut happened = lock(&self.world.happened);
+            happened.calls.push(World::seen(call));
+            happened
+                .cues
+                .get_mut(call.action.as_str())
+                .and_then(VecDeque::pop_front)
+                .unwrap_or(Cue::Succeed)
+        };
+        match cue {
+            Cue::Hang => std::future::pending::<()>().await,
+            Cue::Panic => panic!("the test told this runner to panic"),
+            Cue::Hold => self.world.let_go.notified().await,
+            Cue::Refuse => {
+                return ActionOutcome::DidNotHappen {
+                    reason: "The test said this could not be done.".to_owned(),
+                };
+            }
+            Cue::Succeed | Cue::LoseAnswer => {}
+        }
+        let result = self.world.carry_out(call);
+        if self.life.point == CrashPoint::AfterCall(count) {
+            self.life.die().await;
+        }
+        // A driver that is dead hears nothing.
+        self.life.alive().await;
+        match cue {
+            Cue::LoseAnswer => ActionOutcome::CannotTell {
+                reason: "The answer was lost on the way back.".to_owned(),
+            },
+            // Handed over unchecked: whether a result may be kept is for the
+            // driver to find out, and some tests give it one that may not.
+            Cue::Succeed | Cue::Hold | Cue::Hang | Cue::Refuse | Cue::Panic => {
+                ActionOutcome::Happened { result }
+            }
+        }
+    }
+
+    async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
+        self.life.alive().await;
+        let mut happened = lock(&self.world.happened);
+        happened.asked.push(World::seen(call));
+        if !self.world.keeps_keys.load(Ordering::SeqCst) {
+            return ActionOutcome::CannotTell {
+                reason: "This place cannot be asked.".to_owned(),
+            };
+        }
+        match happened.done.get(&call.key) {
+            Some((_, result)) => ActionOutcome::Happened {
+                result: result.clone(),
+            },
+            None => ActionOutcome::DidNotHappen {
+                reason: "This place never saw that key.".to_owned(),
+            },
+        }
+    }
+}
+
+// ---- the actions and the workflows ----
+
+fn spec(name: &str, class: EffectClass) -> ActionSpec {
+    ActionSpec {
+        name: ActionName::from(name),
+        sentence: vec![Phrase::Words(format!("do {name}"))],
+        touches: "things the tests made up".to_owned(),
+        sends_to: None,
+        connection: None,
+        inputs: BTreeMap::new(),
+        output: BTreeMap::new(),
+        declared_class: Some(class),
+        stricter: Vec::new(),
+        undo: None,
+    }
+}
+
+fn takes_text<const N: usize>(names: [&str; N]) -> BTreeMap<String, InputSpec> {
+    names
+        .into_iter()
+        .map(|name| (name.to_owned(), InputSpec::required(Shape::Text)))
+        .collect()
+}
+
+/// One action of each class that stays on this computer, one that leaves it,
+/// and one nothing can carry out.
+pub(crate) fn catalogue() -> ActionCatalogue {
+    ActionCatalogue::new([
+        ActionSpec {
+            output: BTreeMap::from([("total".to_owned(), Shape::Number)]),
+            ..spec("test.read", EffectClass::Reads)
+        },
+        ActionSpec {
+            inputs: takes_text(["message"]),
+            ..spec("test.tell", EffectClass::RepeatSafe)
+        },
+        ActionSpec {
+            inputs: takes_text(["text"]),
+            output: BTreeMap::from([("note".to_owned(), Shape::Text)]),
+            undo: Some(UndoDeclaration {
+                action: ActionName::from("test.unsave"),
+                inputs: BTreeMap::from([(
+                    "note".to_owned(),
+                    UndoSource::Result(vec!["note".to_owned()]),
+                )]),
+            }),
+            ..spec("test.save", EffectClass::CanBeUndone)
+        },
+        ActionSpec {
+            inputs: takes_text(["note"]),
+            ..spec("test.unsave", EffectClass::RepeatSafe)
+        },
+        // Cannot be put back, and stays on this computer.
+        ActionSpec {
+            inputs: takes_text(["text"]),
+            ..spec("test.send", EffectClass::Final)
+        },
+        // Only looks something up, on another computer.
+        ActionSpec {
+            sends_to: Some("a web site".to_owned()),
+            inputs: takes_text(["address"]),
+            ..spec("web.fetch", EffectClass::Reads)
+        },
+        // Cannot be put back, and goes to someone else.
+        ActionSpec {
+            sends_to: Some("someone you write to".to_owned()),
+            inputs: takes_text(["text"]),
+            ..spec("mail.send", EffectClass::Final)
+        },
+        // Described, and no runner offers it.
+        ActionSpec {
+            inputs: takes_text(["message"]),
+            ..spec("test.ghost", EffectClass::RepeatSafe)
+        },
+    ])
+}
+
+pub(crate) fn text(words: &str) -> Input {
+    Input::Value(Value::text(words))
+}
+
+/// The total the step called "read" gave back.
+pub(crate) fn the_total() -> Reference {
+    Reference::new("read", ["total"])
+}
+
+pub(crate) fn act<const N: usize>(id: &str, action: &str, inputs: [(&str, Input); N]) -> Step {
+    Step::Do(DoStep {
+        id: StepId::from(id),
+        action: ActionName::from(action),
+        connection: None,
+        inputs: inputs
+            .into_iter()
+            .map(|(name, input)| (name.to_owned(), input))
+            .collect(),
+    })
+}
+
+pub(crate) fn read() -> Step {
+    act("read", "test.read", [])
+}
+
+/// Shows a message that holds the total the "read" step gave back.
+pub(crate) fn tell_the_total(id: &str) -> Step {
+    act(
+        id,
+        "test.tell",
+        [(
+            "message",
+            Input::Template(Template(vec![
+                Part::Text("The total is ".to_owned()),
+                Part::From(the_total()),
+            ])),
+        )],
+    )
+}
+
+pub(crate) fn tell(id: &str) -> Step {
+    act(id, "test.tell", [("message", text("Hello"))])
+}
+
+/// A yes-or-no question to the person, open for ten minutes. Silence is no.
+pub(crate) fn ask(id: &str) -> Step {
+    Step::AskMeFirst(AskStep {
+        id: StepId::from(id),
+        question: Template::plain("Go ahead?"),
+        answer: AskKind::Approval,
+        who: vec![Who::Me],
+        expires_after_ms: 10 * 60_000,
+        on_expiry: OnExpiry::Refuse,
+    })
+}
+
+pub(crate) fn pause(id: &str, ms: u64) -> Step {
+    Step::Wait(WaitStep {
+        id: StepId::from(id),
+        wait: WaitFor::Duration { ms },
+    })
+}
+
+pub(crate) fn when_large(then: Vec<Step>, otherwise: Vec<Step>) -> Step {
+    Step::If(IfStep {
+        id: StepId::from("large"),
+        left: the_total(),
+        test: Comparison::IsMoreThan {
+            value: Input::Value(Value::number(500)),
+        },
+        then,
+        otherwise,
+    })
+}
+
+/// A workflow started by hand, with the limits a new workflow starts with.
+pub(crate) fn workflow(id: &str, steps: Vec<Step>) -> Definition {
+    Definition {
+        schema_version: SCHEMA_VERSION,
+        id: WorkflowId::from(id),
+        title: format!("Workflow {id}"),
+        description: String::new(),
+        when: When::ByHand,
+        steps,
+        limits: Limits::starter(),
+        editor: EditorOnly::default(),
+    }
+}
+
+/// Reads, tells, asks, then does something that cannot be put back.
+pub(crate) fn read_ask_send(id: &str) -> Definition {
+    workflow(
+        id,
+        vec![
+            read(),
+            tell_the_total("tell"),
+            ask("ask"),
+            act("send", "test.send", [("text", text("Paid"))]),
+        ],
+    )
+}
+
+// ---- a test's whole set-up ----
+
+/// A disk, a world, the workflows and a clock. Drivers come and go on it.
+pub(crate) struct Rig {
+    pub(crate) disk: Arc<Disk>,
+    pub(crate) world: Arc<World>,
+    definitions: Mutex<Arc<MemoryDefinitions>>,
+    now: Arc<AtomicI64>,
+    kept: Mutex<BTreeMap<WorkflowId, DefinitionHash>>,
+}
+
+impl Rig {
+    pub(crate) fn new() -> Self {
+        Self {
+            disk: Arc::new(Disk::default()),
+            world: Arc::new(World::default()),
+            definitions: Mutex::new(Arc::new(MemoryDefinitions::new())),
+            // Noon, so a few hours either way stay inside one day.
+            now: Arc::new(AtomicI64::new(20_000 * DAY + DAY / 2)),
+            kept: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// A rig that keeps `definition`.
+    pub(crate) fn with(definition: Definition) -> Self {
+        let rig = Self::new();
+        rig.keep(definition);
+        rig
+    }
+
+    pub(crate) fn keep(&self, definition: Definition) {
+        let id = definition.id.clone();
+        let hash = lock(&self.definitions).keep(definition);
+        lock(&self.kept).insert(id, hash);
+    }
+
+    /// Sovra no longer has any version of any workflow. A driver started
+    /// from here on finds none.
+    pub(crate) fn lose_the_workflows(&self) {
+        *lock(&self.definitions) = Arc::new(MemoryDefinitions::new());
+    }
+
+    pub(crate) fn now(&self) -> Timestamp {
+        Timestamp(self.now.load(Ordering::SeqCst))
+    }
+
+    /// Moves the clock on. Nothing notices until a driver looks at it.
+    pub(crate) fn advance(&self, ms: i64) {
+        self.now.fetch_add(ms, Ordering::SeqCst);
+    }
+
+    /// A driver that lives until the test drops it.
+    pub(crate) async fn driver(&self) -> WorkflowDriver {
+        self.driver_for(&Life::long()).await
+    }
+
+    /// A driver that is stopped dead where `life` says.
+    pub(crate) async fn driver_for(&self, life: &Arc<Life>) -> WorkflowDriver {
+        let now = Arc::clone(&self.now);
+        let definitions: Arc<MemoryDefinitions> = Arc::clone(&lock(&self.definitions));
+        let driver = WorkflowDriver::start(DriverPorts {
+            store: Arc::new(Store {
+                disk: Arc::clone(&self.disk),
+                life: Arc::clone(life),
+            }),
+            runner: Arc::new(Runner {
+                world: Arc::clone(&self.world),
+                life: Arc::clone(life),
+            }),
+            catalogue: Arc::new(catalogue()),
+            definitions,
+            clock: WorkflowClock::new(
+                move || Timestamp(now.load(Ordering::SeqCst)),
+                |at| Timestamp(at.0 - at.0.rem_euclid(DAY)),
+            ),
+            settings: DriverSettings {
+                // Short, so a test that forgets to ring the timer still ends.
+                longest_nap: Duration::from_millis(40),
+                retry_nap: Duration::from_millis(20),
+                settle_wait: Duration::from_millis(200),
+                save_pause: Duration::from_millis(2),
+                ..DriverSettings::default()
+            },
+        })
+        .await
+        .expect("the driver starts on a store that answers");
+        // A driver that is stopped dead while it reads back never finishes.
+        tokio::select! {
+            read_back = driver.recovered() => {
+                read_back.expect("the driver reads back what was left");
+            }
+            () = life.died() => {}
+        }
+        driver
+    }
+
+    pub(crate) fn request(&self, workflow: &str, press: &str) -> StartRequest {
+        let workflow = WorkflowId::from(workflow);
+        let definition = *lock(&self.kept)
+            .get(&workflow)
+            .expect("the rig keeps this workflow");
+        StartRequest {
+            workflow,
+            definition,
+            trigger: StartTrigger::ByHand {
+                press: press.to_owned(),
+                by: Who::Me,
+            },
+            input: BTreeMap::new(),
+        }
+    }
+
+    /// Presses **Run** and gives back the run this press belongs to.
+    pub(crate) async fn press(
+        &self,
+        driver: &WorkflowDriver,
+        workflow: &str,
+        press: &str,
+    ) -> RunId {
+        match driver
+            .start_run(self.request(workflow, press))
+            .await
+            .expect("the start is not refused")
+        {
+            StartOutcome::Started { run }
+            | StartOutcome::Queued { run }
+            | StartOutcome::AlreadyStarted { run } => run,
+            other @ (StartOutcome::Skipped | StartOutcome::NotRun { .. }) => {
+                panic!("the press started no run: {other:?}")
+            }
+        }
+    }
+}
+
+/// Looks again every few milliseconds until `look` finds something, and fails
+/// the test, naming `what`, if that takes ten seconds.
+pub(crate) async fn until<T>(what: &str, mut look: impl AsyncFnMut() -> Option<T>) -> T {
+    let give_up = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(found) = look().await {
+            return found;
+        }
+        assert!(
+            tokio::time::Instant::now() < give_up,
+            "gave up waiting for {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+/// How the run ended, once it has.
+pub(crate) async fn ended(driver: &WorkflowDriver, run: &RunId) -> Outcome {
+    until("the run to end", async || {
+        let snapshot = driver.run(run).await.expect("the run can be read");
+        snapshot.state.outcome().cloned()
+    })
+    .await
+}
+
+/// The question the run is waiting on, once it is.
+pub(crate) async fn question(driver: &WorkflowDriver, run: &RunId) -> WaitOpened {
+    until("the run to ask", async || {
+        let open = driver
+            .open_questions()
+            .await
+            .expect("questions can be read");
+        open.into_iter()
+            .find(|open| open.run == *run)
+            .map(|open| open.wait)
+    })
+    .await
+}
+
+/// Waits until no run has a task: everything in progress is waiting.
+pub(crate) async fn all_waiting(driver: &WorkflowDriver) {
+    until("every run to wait", async || {
+        let report = driver.report().await.expect("the driver answers");
+        (report.run_tasks == 0 && report.recovering == 0).then_some(())
+    })
+    .await;
+}
+
+pub(crate) async fn say(
+    driver: &WorkflowDriver,
+    run: &RunId,
+    wait: &WaitOpened,
+    answer: Answer,
+) -> Result<(), sovra_runtime::workflows::DriverError> {
+    driver
+        .answer(run, wait.wait.clone(), Who::Me, answer, wait.content)
+        .await
+}
+
+/// The kinds of entry in a journal, in order: what a test reads a run by.
+pub(crate) fn kinds(events: &[RunEvent]) -> Vec<&'static str> {
+    events
+        .iter()
+        .map(|event| match event {
+            RunEvent::Started { .. } => "started",
+            RunEvent::Resumed => "resumed",
+            RunEvent::StepPlanned(_) => "planned",
+            RunEvent::StepFinished { .. } => "finished-step",
+            RunEvent::StepFailed { .. } => "failed-step",
+            RunEvent::OutcomeUnknown { .. } => "unknown",
+            RunEvent::RefusedByGate { .. } => "refused",
+            RunEvent::WaitOpened(_) => "asked",
+            RunEvent::WaitAnswered { .. } => "answered",
+            RunEvent::WaitExpired { .. } => "expired",
+            RunEvent::TimerSet(_) => "timer",
+            RunEvent::TimerFired { .. } => "fired",
+            RunEvent::UndoStarted(_) => "undo",
+            RunEvent::UndoFinished { .. } => "undone",
+            RunEvent::UndoFailed { .. } => "undo-failed",
+            RunEvent::LimitReached { .. } => "limit",
+            RunEvent::Stopped { .. } => "stopped",
+            RunEvent::Finished { .. } => "ended",
+        })
+        .collect()
+}
+
+/// How many entries of one kind a journal holds.
+pub(crate) fn count(events: &[RunEvent], kind: &str) -> usize {
+    kinds(events)
+        .into_iter()
+        .filter(|found| *found == kind)
+        .count()
+}
