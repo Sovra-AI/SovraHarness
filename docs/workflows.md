@@ -4,11 +4,16 @@ A workflow is a task Sovra does the same way every time. You say what you want
 in ordinary words, for example "When an invoice arrives, read it, ask me if it
 is over 500, then file it".
 
-**Sovra cannot build or run a workflow in this version.** What is here is the
+**Sovra cannot run a workflow in this version.** What is here is the
 place where workflows will live: a page, a way to describe a task, and a
 shortcut. Nothing you describe is carried out, and nothing runs by itself. To
 have Sovra do one thing at a set time today, use [Schedules](schedules.md).
 What is planned is on the [roadmap](roadmap.md).
+
+Sovra's helper can build a draft from a description: say what you want done
+in an ordinary chat, and it shows a short plan, waits for your answer, then
+builds the steps. The draft is off and cannot be turned on yet. You find it
+under **Workflows** on the **Artifacts** page.
 
 ## Open Workflows
 
@@ -35,7 +40,8 @@ them. Sending them again replaces what the page shows.
 
 ## What this version does not do
 
-- It does not build a workflow from your words, and it does not run one.
+- The Workflows page does not build a workflow from your words, and nothing
+  runs one.
 - It keeps what you asked for only until you sign out or close Sovra. Nothing
   is saved to disk, so write down anything you want to keep.
 - It does not send your words to an AI.

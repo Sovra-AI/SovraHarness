@@ -266,10 +266,6 @@ impl DeskReader {
     /// Does one of the things Sovra's helper may ask for, and says how it
     /// went: the workflow as it now is, the refusal with its reasons and fix,
     /// or that the change waits for the person.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the chat tools are its caller, and arrive next")
-    )]
     pub(crate) async fn ask(&self, request: HelperRequest) -> HelperAnswer {
         self.answered(request.into_command(), false).await
     }

@@ -82,6 +82,7 @@ pub use terminal::TerminalConfig;
 mod teams;
 mod training;
 pub mod workflow_actions;
+mod workflow_builder;
 mod workflow_desk;
 mod workflow_runs;
 pub use workflow_runs::{
@@ -865,6 +866,7 @@ async fn serve(
         workflow_turned_off,
         &handle,
     );
+    let workflow_builders = workflow_builder::ChatBuilders::new(workflow_desk.reader());
     // Before the runtimes whose events become notifications (Code, updates,
     // schedules): everything started from here emits through the inbox, which picks
     // out what to tell. Ready goes through it too and stays ahead of the saved list.
@@ -1845,6 +1847,13 @@ async fn serve(
                 // the prompt's task, once the AI is chosen.
                 let equip: Equip = if private_access {
                     let saver = artifact_library.saver(&session_id, memory_control.projects());
+                    // This message is the person's: the turn it starts is what
+                    // "they have answered since the plan" is counted by.
+                    let workflow_tools = workflow_builders.for_turn(
+                        &session_id,
+                        &skill_catalog,
+                        schedules.is_unattended(&session_id),
+                    );
                     let screen_maker = screens.maker();
                     let terminal_access = terminal.access();
                     let schedule_tools = schedules.tools_for(&session_id);
@@ -1868,6 +1877,10 @@ async fn serve(
                         };
                         let base = base.with_chrome(chrome_bridge).unwrap_or(base);
                         let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
+                        let base = match workflow_tools {
+                            Some(builder) => base.with_workflow_builder(&builder).unwrap_or(base),
+                            None => base,
+                        };
                         base.with_reply_input_observer(observer).unwrap_or(base)
                     })
                 } else {

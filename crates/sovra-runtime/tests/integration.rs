@@ -33,6 +33,7 @@ mod skills;
 mod storage;
 mod teams_artifacts;
 mod voice;
+mod workflow_chat_tools;
 mod workflow_desk;
 mod workflow_runs;
 mod workflows;

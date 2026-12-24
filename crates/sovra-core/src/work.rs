@@ -536,6 +536,15 @@ pub fn describe_step(tool: &str, args: &Value) -> (StepKind, String) {
         "build_screen" => (StepKind::Write, with("Designing", &["title"])),
         "change_screen" => (StepKind::Write, "Changing your screen".to_owned()),
         "read_screen" => (StepKind::Read, "Looking at your screen".to_owned()),
+        "workflow_list" => (StepKind::Read, "Looking at your workflows".to_owned()),
+        "workflow_actions" => (StepKind::Read, "Checking what a workflow can do".to_owned()),
+        "workflow_read" => (StepKind::Read, "Reading a workflow".to_owned()),
+        "workflow_plan" => (StepKind::Plan, "Planning a workflow".to_owned()),
+        "workflow_create" => (
+            StepKind::Write,
+            with("Starting a workflow called", &["name"]),
+        ),
+        "workflow_edit" => (StepKind::Write, "Changing a workflow".to_owned()),
         "run_terminal_command" => (StepKind::Run, with("Running", &["command"])),
         "load_skill" => (
             StepKind::Plan,
@@ -792,6 +801,24 @@ mod tests {
         activity.finish_step("c1", true, 120);
         activity.finish_step("missing", false, 130);
         assert_eq!(activity, finished);
+    }
+
+    #[test]
+    fn building_a_workflow_reads_as_plain_sentences() {
+        let (kind, label) = describe_step("workflow_create", &json!({"name": "File my invoices"}));
+        assert_eq!(kind, StepKind::Write);
+        assert_eq!(label, "Starting a workflow called “File my invoices”");
+        for tool in [
+            "workflow_list",
+            "workflow_actions",
+            "workflow_read",
+            "workflow_plan",
+            "workflow_edit",
+        ] {
+            let (kind, label) = describe_step(tool, &json!({}));
+            assert_ne!(kind, StepKind::Other, "{tool} has words of its own");
+            assert!(!label.contains('_') && !label.starts_with("Using"));
+        }
     }
 
     #[test]

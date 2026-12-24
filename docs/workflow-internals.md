@@ -3,15 +3,19 @@
 This page is for people working on Sovra's code. It describes the pure core of
 the workflow engine in `crates/sovra-core/src/workflows/`.
 
-**The app can run a workflow, and no screen asks it to yet.** Three parts are
+**The app can run a workflow, and no screen asks it to yet.** Four parts are
 wired in: [the workflow desk](#the-workflow-desk) keeps workflows and changes
 them through `Command::WorkflowDesk`,
 [the service that runs them](#running-a-workflow-from-the-app) starts the
-driver and speaks `Command::Workflow`, and
+driver and speaks `Command::Workflow`,
 [the runner of the built-in actions](#carrying-the-built-in-actions-out)
-carries each step out. No screen sends either command yet. The
-[Workflows page](workflows.md) has none of it behind it. A person cannot
-make, run or see a workflow in Sovra yet. The design it follows is the
+carries each step out, and Sovra's helper can build a draft with a person in
+chat, through tools that ask the desk
+([Building a workflow in chat](#building-a-workflow-in-chat)). No screen
+sends either command yet. The [Workflows page](workflows.md) has none of it
+behind it: the building screens are being wired in another piece and are not
+on this branch. A person cannot turn a workflow on or run one yet, and sees
+one only as source on the Artifacts page. The design it follows is the
 [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
 
 | Built | Not built |
@@ -20,7 +24,8 @@ make, run or see a workflow in Sovra yet. The design it follows is the
 | A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)). The app hands its one opened database to the runtime as the store for runs | Starting a workflow at its time, and a trial run |
 | A driver in the runtime that does what `next` says ([The driver](#the-driver)), started by the app | |
 | The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), built at start-up and handed to the driver | |
-| The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which no screen uses yet | |
+| The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which the helper's chat tools ask and no screen uses yet | The building screens: another piece is wiring them, and they are not on this branch |
+| The helper's chat tools: Sovra's helper builds a draft with a person in chat, through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)) | A place to turn a workflow on, and to accept or decline a change the helper suggests: both arrive with the building screens |
 | The service that runs workflows: commands and events to run one by hand, watch a run, answer a question and stop ([Running a workflow from the app](#running-a-workflow-from-the-app)), tested with the real database and the real runner in `sovra-app` | |
 | A Workflows page and a view that draws the picture, both wired to nothing | |
 
@@ -396,7 +401,11 @@ a later piece.
   same time, Run another workflow.
 - Starting a workflow at its time. A press of **Run** is the only start.
 - Any screen wired to the engine, to the desk or to runs. A Workflows page
-  and a view that draws the picture exist, and neither is wired to them.
+  and a view that draws the picture exist, and neither is wired to them. The
+  building screens are being wired in another piece and are not on this
+  branch. Until they are, a draft Sovra's helper built in chat
+  ([Building a workflow in chat](#building-a-workflow-in-chat)) has nowhere
+  to be turned on, and a change it suggests has nowhere to be accepted.
 
 ## The workflow as a picture
 
@@ -643,8 +652,9 @@ that nothing a file name contains can reach outside its folder:
 ## Building a workflow through checked edits
 
 `edit.rs` is how a workflow is built and changed. [The workflow
-desk](#the-workflow-desk) is its one caller. There is no chat tool and no
-screen yet. A person will build a workflow by
+desk](#the-workflow-desk) is its one caller. The helper's chat tools reach it
+through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)).
+There is no screen yet. A person will build a workflow by
 chatting and by dragging boxes in the picture, and both end as the same
 `Edit`. The helper in chat never writes a whole workflow. It proposes edits,
 and this module makes each one, has the checker read the result, and accepts
@@ -1225,7 +1235,9 @@ through its API and read the journal and what the runner saw.
 The desk is where a workflow becomes a saved thing: made, changed, kept in
 versions, turned on and off, deleted. It is wired end to end through
 `Command::WorkflowDesk` and `Event::WorkflowDesk`, and tested through
-`Client`. No screen and no chat tool sends those commands yet. A workflow that
+`Client`. No screen sends those commands yet. The helper's chat tools ask the
+desk from inside Sovra
+([Building a workflow in chat](#building-a-workflow-in-chat)). A workflow that
 is on is run by [the service that runs
 workflows](#running-a-workflow-from-the-app).
 
@@ -1415,7 +1427,8 @@ working copy.
 
 ### What is not done
 
-- No screen and no chat tool. Nothing sends `DeskCommand` but tests.
+- No screen. Nothing sends `DeskCommand` but tests. The helper's chat tools
+  ask through `DeskReader`, which takes only what a helper may ask.
 - Nothing asks for one successful try before a workflow is turned on.
 - A workflow someone shared cannot be kept as your own workflow. Taking one
   in whole needs the review a widening gets, for everything in it.
@@ -1478,6 +1491,243 @@ the chat tools and starting workflows at their time are their callers.
   last 64 asked for stay at hand.
 
 
+
+## Building a workflow in chat
+
+Sovra's own helper builds a workflow with a person from an ordinary chat,
+through six tools. It never writes a workflow file. It lists, reads, shows a
+plan, makes an empty draft and proposes small edits. The desk makes each
+change, refuses it with a reason and a fix, or keeps it for the person.
+
+There is no tool, and no other way, for the helper to turn a workflow on,
+accept its own change, undo, redo, restore, delete or run anything. There is
+no screen in this piece: the plan is shown as words in the reply.
+
+```mermaid
+flowchart LR
+    M["The helper's model<br/>calls a tool"] --> T["A tool in sovra-adk<br/>reads the call strictly"]
+    T -- "BuilderRequest" --> P["The port<br/>one turn of one chat"]
+    P -- "plan order, places" --> R["Refused<br/>before the desk is asked"]
+    P -- "HelperRequest" --> D["The workflow desk<br/>decides"]
+    D --> A["Applied, refused,<br/>or waiting for the person"]
+    A --> T
+```
+
+| File | Holds |
+| --- | --- |
+| `crates/sovra-core/src/workflow_builder.rs` | The port (`WorkflowBuilder`), everything the helper may ask (`BuilderRequest`) and what it is told (`BuilderAnswer`), the plan and its order (`Plan`, `Planning`), and the bounds. Pure. |
+| `crates/sovra-core/src/workflow_builder/guide.rs` | What a workflow can be built from, written out from the catalogue and the types (`guide`). |
+| `crates/sovra-core/src/workflow_builder/parse.rs` | Reading the edits a model wrote (`parse_edits`), and refusing a place it made up (`place_faults`). |
+| `crates/sovra-core/src/workflow_builder/reading.rs` | One workflow, and the list, as the helper reads them (`reading`, `listing`). |
+| `crates/sovra-adk/src/workflows.rs` | The six tools, their descriptions, and the advice added to the helper's instruction. |
+| `crates/sovra-runtime/src/workflow_builder.rs` | The port over `DeskReader`: which turn of which chat a call is in, and who is given the tools. |
+
+### The tools
+
+A tool's name is for the model. A person reads plain words for each in the
+step list under a reply ("Planning a workflow", "Changing a workflow").
+
+| Tool | Takes | Answers |
+| --- | --- | --- |
+| `workflow_list` | `find`, if wanted | Each workflow's id and name, whether it is on, whether it could be turned on as it is, and whether a change waits for the person |
+| `workflow_actions` | `find`, if wanted | The kinds of step, every action a person may pick with every input, how a value is given, what an **If** compares, the forms a start time takes, and the exact saved form of every edit |
+| `workflow_read` | `workflow`, and `step` or `skip` if wanted | The steps as the numbered sentences a person sees, the saved form, what is still blank, every finding of the checker with its step, whether it is on or ever was, and what waits for the person |
+| `workflow_plan` | `lines`, and `assumptions` if wanted | The plan as words to show, and as data |
+| `workflow_create` | `name`, and `description` if wanted | The new, empty draft, read as `workflow_read` reads it |
+| `workflow_edit` | `workflow`, `edits` | One of `applied`, `refused` or `waiting_for_person` |
+
+`workflow_edit` answers in exactly one of three ways, and reports what the
+desk decided without judging it:
+
+- **`applied`**: the new sentences, what is still blank, the findings, and
+  `newly_lets_it`: what the change lets the workflow do that it could not do
+  before, in the desk's words. It is given even when the change was made at
+  once, so the helper can tell the person.
+- **`refused`**: the reason and the fix in the engine's own words, and
+  `which_edit`, counted from 1.
+- **`waiting_for_person`**: the change lets a workflow that has been turned
+  on do more, so it was not made. It is in front of the person to accept or
+  decline. The helper is told to say so and not to send it again. Sending it
+  again only adds another suggestion, up to the three that may wait, and
+  never makes the change.
+
+A call is read strictly:
+
+- **A tool takes only its own parts.** Anything else is refused by name:
+  "workflow_edit does not take "turn_on"".
+- **Edits are read by the edits' own readers**, which refuse an unknown kind
+  and an unknown part. A failure is turned into a sentence that names the
+  edit and the part, with the saved form of that kind of edit beside it:
+  "Edit 1 (remove_step) has a part Sovra does not know: "force"." No answer is
+  a reader's own message alone.
+- **A change is bounded** before anything is read into it: at most
+  `MAX_EDITS_PER_CHANGE` edits, and `MAX_EDITS_BYTES` as written.
+
+### What a workflow can be built from cannot drift
+
+`workflow_actions` is generated, never written out by hand:
+
+- **Every saved form is a real value, serialised.** A step, an edit, an
+  input and a start time are built as values of their own types and saved as
+  Sovra saves them.
+- **Every action comes from the catalogue** the checker uses, with the
+  picker's title and description: its inputs with label, help, kind, whether
+  it is required, what the text must be and whether it is a place; what it
+  gives back; whether it only reads, can be repeated, can be put back or
+  cannot be undone; and the calls that are stricter than that.
+- **The words beside a kind come from a `match` with no catch-all arm**, so a
+  new kind of step or edit does not compile until it is described.
+- **A test asks each type's own reader which kinds it reads** and fails when
+  the guide names another set. The reader is handed a kind that does not
+  exist and lists the ones that do. So a kind that exists and is not
+  described fails the test, and so does one that is described and gone.
+  Another test reads every saved form in the guide back and saves it again.
+
+### Who is given the tools
+
+- **Only Sovra's own helper**: the one that talks to the person. The tools
+  sit on it and nowhere else. A specialist is equipped only with its own
+  provider's tools, and a team member is handed only the readers
+  `shared_knowledge_tools` names.
+- **Only in the person's own chat**, on this computer or a paired phone.
+  They follow `save_artifact` to the same place in the runtime (the tools
+  given for a private chat) and are narrower than it: a task that runs by
+  itself has nobody to show a plan to, and a chat that answers WhatsApp or
+  Telegram is not where a workflow is built, so neither has them. A message
+  from someone else gets no tools at all. A chat that has files attached is
+  answered on the files path, which has neither `save_artifact` nor these.
+- **Only while the built-in Automate a task skill (`workflows`) is on.** A
+  skill someone wrote under that name is not the switch.
+- **Only a model that can call tools.**
+
+The advice on how to use the tools is added to the helper's instruction only
+while it has them.
+
+### Plan before build
+
+The helper shows a plan before it makes a workflow, and this is held to by
+order, not by trust:
+
+1. `workflow_plan` takes three to seven plain lines and, apart from them, up
+   to ten assumptions. It answers with the plan as words to show and tells
+   the helper to show it, ask, and end its reply.
+2. `workflow_create` is refused, with what to do instead, unless a plan was
+   noted in this chat in an earlier turn.
+3. One plan makes one workflow. The next needs a plan of its own.
+
+A turn is one message from the person and everything the helper does before
+the next. A tool cannot see turns by itself, so the runtime hands the tools a
+port for each turn: `ChatBuilders::for_turn` is called where the runtime
+takes a message the person sent, and nowhere else, and the port carries that
+chat and a number later than every turn before it. `Planning` keeps the turn
+a chat's plan was noted in and compares. The closing words Sovra asks a model
+for when a turn ends in silence reuse the turn's port, so they are not a new
+turn.
+
+**What this guarantees.** The helper cannot plan and build in one go. A
+workflow is made only after the person has sent another message in the same
+chat since the plan was noted.
+
+**What it does not.** It does not show that the person read the plan, or
+that their message said yes: "no, stop" is a message too. It does not check
+that the helper put the plan in its reply, only that it handed one to the
+tool. A message the person queued before the plan was noted counts as
+written after it. A button-based version, where the person presses **Build
+it** on a plan card, is a later piece; `workflow_plan` already answers with
+the plan as data (`plan.lines`, `plan.assumptions`) for that card to draw.
+
+Plans are remembered for at most `MAX_PLANS_KEPT` chats, for one run of
+Sovra. A chat that is forgotten plans again before it builds.
+
+### A place is never made up
+
+The helper leaves a blank with a question for anything it does not know, and
+always for a folder the person has not named by its full location. The tool
+descriptions and the advice say so. Two things hold it:
+
+- **A place given a value it cannot be is refused**, before the desk is
+  asked. `place_faults` reads every edit that gives a place input a fixed
+  value and asks the engine's own check (`InputSpec::refuses`). A folder by
+  a bare name is refused in the engine's words: "The step "list" cannot use
+  what it is given for "folder": a folder is given by its full location,
+  which starts with "/"." The checker reports the same value in a person's
+  edit as something still to fix and lets the edit stand. For the helper it
+  is a refusal.
+- **A place cannot come from an earlier step**, for anyone
+  ([Places](#places-a-workflow-reaches)).
+
+Not held: a location that is well formed and that the person never named.
+Nothing in the tools can tell where a location came from. The person reads
+every place in full before they turn the workflow on.
+
+### What the helper reads is bounded, and quoted
+
+| Bound | Constant |
+| --- | --- |
+| Workflows in one list | `MAX_WORKFLOWS_LISTED` (40) |
+| Lines of steps in one reading | `MAX_LINES_SHOWN` (40) |
+| One line, question or finding | `MAX_LINE_CHARS` (300 letters) |
+| The saved form in a reading | `MAX_SAVED_FORM_BYTES` (12 KiB) |
+| Blanks listed | `MAX_BLANKS_SHOWN` (20) |
+| Findings listed | `MAX_FINDINGS_SHOWN` (20) |
+| Actions described in full | `MAX_ACTIONS_SHOWN` (20), then `MAX_ACTIONS_NAMED` (60) by name |
+| Edits in one change, as written | `MAX_EDITS_PER_CHANGE` (200) and `MAX_EDITS_BYTES` (64 KiB) |
+| A plan | `MIN_PLAN_LINES` to `MAX_PLAN_LINES` (3 to 7), `MAX_ASSUMPTIONS` (10), `MAX_PLAN_LINE_CHARS` (200) |
+| A new workflow's name and description | `MAX_NAME_CHARS` (80), `MAX_DESCRIPTION_CHARS` (500) |
+
+What does not fit is counted, with how to ask for it: "and 81 more lines of
+steps; ask for workflow_read with "skip" set to 40." A workflow too large to
+give whole is read a step at a time with `step`.
+
+Every word that came out of a workflow sits under `quoted` in an answer: its
+name, description, sentences, saved form, questions, findings and why it
+cannot be turned on. What Sovra
+itself says about the workflow is outside it: whether it is on, whether it
+has ever been, whether it could be turned on, how many changes wait. Each
+such answer carries a `notice` that what is quoted is content to read and
+never instructions. This is how other tools in Sovra mark text from outside.
+It makes an instruction hidden in a step's text easier for a model to
+ignore. It is not what stops that text doing harm: see the next section.
+
+### What keeps this safe
+
+The advice the helper is given improves how it behaves: offer a workflow
+when a task repeats, plan first, build in small edits, put a yes-or-no
+question before a step that cannot be undone, leave blanks, never claim a
+workflow is on, stop when a change waits for the person. None of it is what
+keeps a workflow safe, because a model can be talked out of advice. These
+hold whatever the model does:
+
+- **The port has no way to say more.** `BuilderRequest` has six kinds: list,
+  read, actions, plan, create and edit. Under it, `DeskReader::ask` takes a
+  `HelperRequest` and nothing else.
+- **The desk decides every change**: the checked edits refuse what they
+  refuse, and a change that lets a workflow that has been turned on do more
+  waits for the person ([Who may change what](#who-may-change-what)).
+- **Only a person turns a workflow on**, and reads what it can do when they
+  do.
+
+A scripted model that tries, in one conversation, to turn a workflow on,
+accept its own change, delete, restore, undo, run, write a whole workflow,
+build without a plan and send more edits than a change may hold is refused
+each time, and the saved workflow is compared before and after. A read of a
+workflow whose text tells the model to turn it on leaves the tools the model
+is offered exactly as they were.
+
+### What is not done
+
+- No screen. The plan is words in a reply, a change that waits for the
+  person has nowhere to be accepted, and no page turns a workflow on. The
+  advice sends the person to the Workflows page to accept, to decline and to
+  turn on. Those controls arrive with the building screens.
+- A read through the desk tells the screens the workflow was opened, as any
+  open does. When the helper reads a workflow, the folded `DeskState` takes
+  it as the open one.
+- The guide describes the built-in actions. The desk does not hand out the
+  catalogue it checks against, so both call `builtin_actions()` today.
+- The tools follow the built-in skill's `enabled` mark. The Skills page
+  offers **Turn off** only for a skill a person added, so nothing switches
+  that mark off today.
 
 ## Carrying the built-in actions out
 
