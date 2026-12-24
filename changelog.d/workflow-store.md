@@ -1,0 +1,1 @@
+- **Sovra now says outright that each save reaches the disk before it carries on.** The database already worked this way. Stating it means a later version of the database cannot change that quietly. Nothing changes for what you have saved.
