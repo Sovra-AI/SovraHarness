@@ -33,7 +33,7 @@ use sovra_core::workflows::{
     BoxKind, Definition, Edit, FlowScene, Report, Sentence, SequenceRef, Severity, Slot, StepId,
 };
 
-use super::step_words::{finding_look, kind_icon, mark_icon};
+use super::step_words::{finding_look, kind_icon, mark_icon, wrapping_button};
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use rows::{Found, RowKind, Rows, StepRow};
 
@@ -1011,18 +1011,21 @@ impl StepsList {
         if let Some(words) = words {
             return row
                 .child(
-                    design::button(("workflow-steps-add", target), words.clone(), cx)
-                        .ghost()
-                        .icon(IconName::Plus)
-                        // The keyboard adds a step with A, so that Tab goes
-                        // from the list straight to the buttons of its row.
-                        .tab_stop(false)
-                        .accessibility_label(if last_of_all && !place.empty_list {
-                            SharedString::from(format!("Add a step: {name}"))
-                        } else {
-                            SharedString::from(words)
-                        })
-                        .on_click(add),
+                    wrapping_button(
+                        ("workflow-steps-add", target),
+                        IconName::Plus,
+                        words.clone(),
+                        cx,
+                    )
+                    // The keyboard adds a step with A, so that Tab goes from
+                    // the list straight to the buttons of its row.
+                    .tab_stop(false)
+                    .accessibility_label(if last_of_all && !place.empty_list {
+                        SharedString::from(format!("Add a step: {name}"))
+                    } else {
+                        SharedString::from(words)
+                    })
+                    .on_click(add),
                 )
                 .into_any_element();
         }

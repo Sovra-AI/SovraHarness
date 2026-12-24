@@ -10,6 +10,8 @@
 use std::collections::BTreeMap;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::{App, ElementId, ParentElement as _, SharedString, Styled as _, div};
 use sovra_core::workflows::{
     ActionCatalogue, ActionName, ActionSpec, AskKind, AskStep, BoxKind, BuiltinAction, Comparison,
     Definition, DoStep, Edit, IfStep, Input, MAX_READ_DEPTH, Mark, OnExpiry, PickableAction,
@@ -63,6 +65,26 @@ pub(super) const fn finding_look(severity: Severity) -> (IconName, &'static str)
         Severity::Error => (IconName::CircleX, "Needs fixing"),
         Severity::Warning => (IconName::Info, "Worth knowing"),
     }
+}
+
+/// A button whose words go on to a second line where one line has no room, so
+/// that nothing is cut off in a narrow pane at a large text size.
+pub(super) fn wrapping_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    words: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    let t = crate::design::tokens(cx);
+    let words = words.into();
+    crate::design::button(id, "", cx)
+        .ghost()
+        .h_auto()
+        .justify_start()
+        .py(t.space.compact)
+        .icon(icon)
+        .accessibility_label(words.clone())
+        .child(div().min_w_0().whitespace_normal().child(words))
 }
 
 /// The words a picker shows for an action, when it is one a person may pick.

@@ -950,11 +950,11 @@ fn the_selected_step_is_marked_and_the_when_opens(cx: &mut TestAppContext) {
 
     // The When is the first row, and opens as the When.
     stage.with(cx, |window, cx| {
-        window.click("workflow-steps-when-sentence", cx)
+        window.click("workflow-steps-when-sentence", cx);
     });
     assert_eq!(stage.reported(), vec![StepsListEvent::OpenWhen]);
     stage.with(cx, |_, cx| {
-        assert_eq!(stage.list.read(cx).keyboard_step(), None)
+        assert_eq!(stage.list.read(cx).keyboard_step(), None);
     });
 }
 

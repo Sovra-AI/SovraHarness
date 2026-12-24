@@ -1481,7 +1481,7 @@ fn a_question_reports_who_answers_how_long_it_waits_and_what_then(cx: &mut TestA
         assert_eq!(value(window, "workflow-step-expires"), "10");
     });
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-expires", "20")
+        fill(window, cx, "workflow-step-expires", "20");
     });
     expect(&stage, edits, &|asked| asked.expires_after_ms = 20 * 60_000);
     stage.rejects(
@@ -1495,12 +1495,12 @@ fn a_question_reports_who_answers_how_long_it_waits_and_what_then(cx: &mut TestA
         press(window, cx, "workflow-step-expires-unit-hours");
     });
     expect(&stage, edits, &|asked| {
-        asked.expires_after_ms = 20 * 3_600_000
+        asked.expires_after_ms = 20 * 3_600_000;
     });
 
     // What happens when nobody answers. Stopping is where it starts.
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-expiry-carry-on")
+        press(window, cx, "workflow-step-expiry-carry-on");
     });
     expect(&stage, edits, &|asked| asked.on_expiry = OnExpiry::Skip);
     let edits = stage.change(cx, |window, cx| {
@@ -1514,7 +1514,7 @@ fn a_question_reports_who_answers_how_long_it_waits_and_what_then(cx: &mut TestA
         };
     });
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-else-name", "Alex")
+        fill(window, cx, "workflow-step-else-name", "Alex");
     });
     expect(&stage, edits, &|asked| {
         asked.on_expiry = OnExpiry::AskSomeoneElse {
@@ -1523,7 +1523,7 @@ fn a_question_reports_who_answers_how_long_it_waits_and_what_then(cx: &mut TestA
         };
     });
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-else-expires", "1")
+        fill(window, cx, "workflow-step-else-expires", "1");
     });
     expect(&stage, edits, &|asked| {
         asked.on_expiry = OnExpiry::AskSomeoneElse {
@@ -1532,7 +1532,7 @@ fn a_question_reports_who_answers_how_long_it_waits_and_what_then(cx: &mut TestA
         };
     });
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-expiry-stop")
+        press(window, cx, "workflow-step-expiry-stop");
     });
     expect(&stage, edits, &|asked| asked.on_expiry = OnExpiry::Refuse);
     stage.with(cx, |window, _| {
@@ -1623,7 +1623,7 @@ fn an_if_reports_what_it_looks_at_and_what_it_checks(cx: &mut TestAppContext) {
     );
     stage.settles(cx, "workflow-step-compare-value", "5");
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-compare-is")
+        press(window, cx, "workflow-step-compare-is");
     });
     expect(&stage, edits, &|step| {
         step.test = Comparison::Equals { value: number(5) }
@@ -1631,7 +1631,7 @@ fn an_if_reports_what_it_looks_at_and_what_it_checks(cx: &mut TestAppContext) {
 
     // One of several values, added, changed and taken away.
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-compare-one-of")
+        press(window, cx, "workflow-step-compare-one-of");
     });
     expect(&stage, edits, &|step| {
         step.test = Comparison::IsOneOf {
@@ -1639,7 +1639,7 @@ fn an_if_reports_what_it_looks_at_and_what_it_checks(cx: &mut TestAppContext) {
         };
     });
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-one-of-add")
+        press(window, cx, "workflow-step-one-of-add");
     });
     expect(&stage, edits, &|step| {
         step.test = Comparison::IsOneOf {
@@ -1647,7 +1647,7 @@ fn an_if_reports_what_it_looks_at_and_what_it_checks(cx: &mut TestAppContext) {
         };
     });
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-one-of-1", "7")
+        fill(window, cx, "workflow-step-one-of-1", "7");
     });
     expect(&stage, edits, &|step| {
         step.test = Comparison::IsOneOf {
@@ -1683,7 +1683,7 @@ fn an_if_reports_what_it_looks_at_and_what_it_checks(cx: &mut TestAppContext) {
         assert!(!there(window, "workflow-step-compare-value"));
     });
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-compare-contains")
+        press(window, cx, "workflow-step-compare-contains");
     });
     expect(&stage, edits, &|step| {
         step.test = Comparison::Contains {
@@ -1720,7 +1720,7 @@ fn an_if_reports_what_it_looks_at_and_what_it_checks(cx: &mut TestAppContext) {
     });
     stage.with(cx, |window, _| assert_eq!(offers(window), ["is"]));
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-compare-is")
+        press(window, cx, "workflow-step-compare-is");
     });
     expect(&stage, edits, &|step| {
         step.test = Comparison::Equals {
@@ -1773,7 +1773,7 @@ fn a_wait_and_a_stop_report_every_change(cx: &mut TestAppContext) {
         assert_eq!(value(window, "workflow-step-wait-for"), "10");
     });
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-wait-for", "3")
+        fill(window, cx, "workflow-step-wait-for", "3");
     });
     assert_eq!(edits, waited(WaitFor::Duration { ms: 180_000 }));
     let edits = stage.change(cx, |window, cx| {
@@ -1784,7 +1784,7 @@ fn a_wait_and_a_stop_report_every_change(cx: &mut TestAppContext) {
     // Until a date and time, on the person's own clock: it starts a day from
     // now, and never waits longer than the length it had.
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-wait-kind-until")
+        press(window, cx, "workflow-step-wait-kind-until");
     });
     assert_eq!(
         edits,
@@ -1825,7 +1825,7 @@ fn a_wait_and_a_stop_report_every_change(cx: &mut TestAppContext) {
     );
     stage.settles(cx, "workflow-step-wait-until", "2027-01-05 14:30");
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-wait-limit", "2")
+        fill(window, cx, "workflow-step-wait-limit", "2");
     });
     assert_eq!(
         edits,
@@ -1835,7 +1835,7 @@ fn a_wait_and_a_stop_report_every_change(cx: &mut TestAppContext) {
         })
     );
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-wait-kind-for")
+        press(window, cx, "workflow-step-wait-kind-for");
     });
     assert_eq!(edits, waited(WaitFor::Duration { ms: 2 * HOUR }));
     stage.with(cx, |window, _| {
@@ -1907,7 +1907,7 @@ fn the_start_reports_every_form_and_says_when_it_next_starts(cx: &mut TestAppCon
         assert!(!there(window, "workflow-step-next-start"));
     });
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-start-at-a-time")
+        press(window, cx, "workflow-step-start-at-a-time");
     });
     assert_eq!(edits, starts(StartTime::Daily { hour: 9, minute: 0 }));
     stage.with(cx, |window, _| {
@@ -1921,7 +1921,7 @@ fn the_start_reports_every_form_and_says_when_it_next_starts(cx: &mut TestAppCon
         assert!(label(window, "workflow-step-clock-help").contains("Times are in"));
     });
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-clock", "14:30")
+        fill(window, cx, "workflow-step-clock", "14:30");
     });
     assert_eq!(
         edits,
@@ -1955,7 +1955,7 @@ fn the_start_reports_every_form_and_says_when_it_next_starts(cx: &mut TestAppCon
         })
     );
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-start-form-weekly")
+        press(window, cx, "workflow-step-start-form-weekly");
     });
     assert_eq!(
         edits,
@@ -1966,7 +1966,7 @@ fn the_start_reports_every_form_and_says_when_it_next_starts(cx: &mut TestAppCon
         })
     );
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-start-day-friday")
+        press(window, cx, "workflow-step-start-day-friday");
     });
     assert_eq!(
         edits,
@@ -1985,11 +1985,11 @@ fn the_start_reports_every_form_and_says_when_it_next_starts(cx: &mut TestAppCon
         );
     });
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-start-form-hours")
+        press(window, cx, "workflow-step-start-form-hours");
     });
     assert_eq!(edits, starts(StartTime::EveryHours { hours: 1 }));
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-every", "4")
+        fill(window, cx, "workflow-step-every", "4");
     });
     assert_eq!(edits, starts(StartTime::EveryHours { hours: 4 }));
     stage.with(cx, |window, _| {
@@ -2010,7 +2010,7 @@ fn the_start_reports_every_form_and_says_when_it_next_starts(cx: &mut TestAppCon
     });
     assert_eq!(edits, starts(StartTime::EveryMinutes { minutes: 30 }));
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-start-form-once")
+        press(window, cx, "workflow-step-start-form-once");
     });
     assert_eq!(
         edits,
@@ -2035,7 +2035,7 @@ fn the_start_reports_every_form_and_says_when_it_next_starts(cx: &mut TestAppCon
         );
     });
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-start-by-hand")
+        press(window, cx, "workflow-step-start-by-hand");
     });
     assert_eq!(edits, vec![Edit::SetWhen { when: When::ByHand }]);
     stage.with(cx, |window, _| {
@@ -2085,7 +2085,7 @@ fn the_limits_are_under_more_with_what_each_protects(cx: &mut TestAppContext) {
     assert_eq!(stage.reported(), Vec::new());
 
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-limit-steps", "40")
+        fill(window, cx, "workflow-step-limit-steps", "40");
     });
     expect(&stage, edits, &|limits| limits.max_steps = 40);
     let edits = stage.change(cx, |window, cx| {
@@ -2118,7 +2118,7 @@ fn the_limits_are_under_more_with_what_each_protects(cx: &mut TestAppContext) {
         expect(&stage, edits, &change);
     }
     let edits = stage.change(cx, |window, cx| {
-        press(window, cx, "workflow-step-overlap-queue")
+        press(window, cx, "workflow-step-overlap-queue");
     });
     expect(&stage, edits, &|limits| limits.overlap = Overlap::Queue);
     let edits = stage.change(cx, |window, cx| {
@@ -2137,7 +2137,7 @@ fn the_limits_are_under_more_with_what_each_protects(cx: &mut TestAppContext) {
     // Asked for the limits, the editor opens with them showing.
     let stage = Stage::tall(cx, &sample::with_a_question(), EditorSubject::Limits);
     stage.with(cx, |window, _| {
-        assert!(there(window, "workflow-step-limits"))
+        assert!(there(window, "workflow-step-limits"));
     });
 }
 
@@ -2147,7 +2147,7 @@ fn a_step_takes_a_name_and_a_note_and_is_removed(cx: &mut TestAppContext) {
     let stage = Stage::tall(cx, &sample::with_a_question(), of("before"));
     let before = || step("before");
     let edits = stage.change(cx, |window, cx| {
-        fill(window, cx, "workflow-step-label", "Say hello")
+        fill(window, cx, "workflow-step-label", "Say hello");
     });
     assert_eq!(
         edits,

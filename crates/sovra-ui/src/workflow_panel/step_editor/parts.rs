@@ -16,7 +16,9 @@ use gpui_kit::{
 };
 use sovra_core::workflows::{Part, Reference, Template, pickable_actions};
 
-use super::super::step_words::{NewStep, SourceStep, Wanted, reference_words, sources_for};
+use super::super::step_words::{
+    NewStep, SourceStep, Wanted, reference_words, sources_for, wrapping_button,
+};
 use super::{FieldId, Picker, StepEditor};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 
@@ -486,13 +488,12 @@ impl StepEditor {
             .children(rows)
             .child(
                 h_flex().w_full().min_w_0().flex_wrap().child(
-                    design::button(
+                    wrapping_button(
                         SharedString::from(format!("workflow-step-{}-add", owner.dom())),
+                        IconName::Plus,
                         "Put in something from an earlier step",
                         cx,
                     )
-                    .ghost()
-                    .icon(IconName::Plus)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let picker = Picker::Piece(toggle.clone());
                         this.picker = (this.picker.as_ref() != Some(&picker)).then_some(picker);
