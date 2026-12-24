@@ -545,3 +545,165 @@ fn a_switched_off_skill_is_said_on_the_page_and_in_chat(cx: &mut TestAppContext)
     .unwrap();
     asked_no_ai(&desk.commands);
 }
+
+/// The sidebar's entries in the order the full list shows them.
+const SIDEBAR: [(&str, NavTab); 15] = [
+    ("nav-chat", NavTab::Chat),
+    ("nav-projects", NavTab::Projects),
+    ("nav-code", NavTab::Code),
+    ("nav-skills", NavTab::Skills),
+    ("nav-plugins", NavTab::Plugins),
+    ("nav-team", NavTab::Team),
+    ("nav-artifacts", NavTab::Artifacts),
+    ("nav-schedules", NavTab::Schedules),
+    ("nav-workflows", NavTab::Workflows),
+    ("nav-groups", NavTab::Groups),
+    ("nav-models", NavTab::Models),
+    ("nav-training", NavTab::Training),
+    ("nav-knowledge", NavTab::Knowledge),
+    ("nav-connections", NavTab::Connections),
+    ("nav-settings", NavTab::Settings),
+];
+
+/// The list the entry scrolls in: the icon rail, or the full list of pages.
+fn sidebar_list(window: &Window, id: &'static str) -> Bounds<Pixels> {
+    let path = window.find(id).path().to_vec();
+    let list = ["chat-history-rail-collapsed", "sidebar-nav-scroll"]
+        .into_iter()
+        .find(|list| path.contains(&gpui_kit::ElementId::Name((*list).into())))
+        .unwrap_or_else(|| panic!("{id} is in no sidebar list: {path:?}"));
+    window.find(list).bounds()
+}
+
+/// Whether the entry can be seen and pressed: its middle is inside its list.
+fn in_its_list(window: &Window, id: &'static str) -> bool {
+    let (entry, list) = (window.find(id), sidebar_list(window, id));
+    let middle = entry.bounds().center().y;
+    entry.visible() && middle > list.top() && middle < list.bottom()
+}
+
+#[gpui_kit::test]
+fn every_sidebar_entry_is_reached_by_scrolling_and_by_keyboard(cx: &mut TestAppContext) {
+    // One more row than before: at these sizes the list is longer than its room,
+    // so the last entries are only there by scrolling. 1366x500 is the wide,
+    // short window whose full sidebar scrolls as one list.
+    for (size, rail) in [
+        ((640., 420., 100), true),
+        ((1280., 820., 100), false),
+        ((640., 420., 200), true),
+        ((1280., 820., 200), true),
+        ((1366., 500., 100), false),
+    ] {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let (width, height, scale) = size;
+            let where_ = format!("{width}×{height} @{scale}% {mode:?}");
+            let desk = desk(cx, size, mode);
+            let shell = desk.shell.clone();
+            cx.update_window(desk.window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                // Below Expanded the sidebar is the icon rail, and it has Workflows.
+                assert_eq!(
+                    window.try_find("chat-history-rail-collapsed").is_some(),
+                    rail,
+                    "{where_}"
+                );
+                let workflows = window.find("nav-workflows");
+                assert_eq!(workflows.label(), Some("Workflows"), "{where_}");
+                assert!(
+                    window
+                        .find(("nav-icon", NavTab::Workflows as usize))
+                        .bounds()
+                        .size
+                        .width
+                        > px(0.),
+                    "Workflows has no icon at {where_}"
+                );
+
+                // By scrolling: each entry comes into its list and opens its page.
+                for (id, tab) in SIDEBAR {
+                    nav::reveal_in_sidebar(window, id, cx);
+                    window.render_frame(cx);
+                    assert!(
+                        in_its_list(window, id),
+                        "{id} cannot be scrolled into view at {where_}: {:?} in {:?}",
+                        window.find(id).bounds(),
+                        sidebar_list(window, id)
+                    );
+                    let entry = window.find(id).bounds();
+                    assert!(
+                        entry.left() >= px(0.)
+                            && entry.right() <= px(width) + px(1.)
+                            && entry.size.height > px(0.),
+                        "{id} leaves the window at {where_}: {entry:?}"
+                    );
+                    window.click(id, cx);
+                    window.render_frame(cx);
+                    assert_eq!(
+                        shell.read(cx).workspace().active_tab,
+                        tab,
+                        "pressing {id} at {where_}"
+                    );
+                    assert_eq!(window.find(id).checked(), Some(true), "{id} at {where_}");
+                }
+
+                // By keyboard: from the top, Tab walks the entries in order, the
+                // one holding the keyboard is brought into view, and Enter opens it.
+                nav::click_in_sidebar(window, "nav-chat", cx);
+                window.render_frame(cx);
+                let mut walked = Vec::new();
+                for _ in 0..80 {
+                    window.press("tab", cx);
+                    window.render_frame(cx);
+                    let Some((id, tab)) = SIDEBAR
+                        .into_iter()
+                        .find(|(id, _)| window.find(*id).focused() == Some(true))
+                    else {
+                        if walked.len() == SIDEBAR.len() {
+                            break;
+                        }
+                        continue;
+                    };
+                    if walked.last() == Some(&id) {
+                        continue;
+                    }
+                    assert!(
+                        in_its_list(window, id),
+                        "{id} holds the keyboard out of sight at {where_}: {:?} in {:?}",
+                        window.find(id).bounds(),
+                        sidebar_list(window, id)
+                    );
+                    walked.push(id);
+                    if matches!(tab, NavTab::Workflows | NavTab::Settings) {
+                        window.press("enter", cx);
+                        window.render_frame(cx);
+                        assert_eq!(
+                            shell.read(cx).workspace().active_tab,
+                            tab,
+                            "Enter on {id} at {where_}"
+                        );
+                        // Opening a page hands the keyboard to the window; walk on
+                        // from the entry that was pressed.
+                        for _ in 0..80 {
+                            if window.find(id).focused() == Some(true) {
+                                break;
+                            }
+                            window.press("tab", cx);
+                            window.render_frame(cx);
+                        }
+                    }
+                }
+                let mut expected: Vec<&str> = SIDEBAR.iter().map(|(id, _)| *id).collect();
+                if rail {
+                    // The rail lists the pages in `NavTab::ALL` order.
+                    expected = NavTab::ALL
+                        .iter()
+                        .map(|tab| SIDEBAR.iter().find(|(_, each)| each == tab).unwrap().0)
+                        .collect();
+                }
+                assert_eq!(walked, expected, "Tab order at {where_}");
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+}

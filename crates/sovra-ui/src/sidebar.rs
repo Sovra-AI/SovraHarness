@@ -11,9 +11,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    App, Context, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
-    TestSupportExt as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, Context, ElementId, Entity, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, TestSupportExt as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _,
 };
 use sovra_core::models::ChromeKey;
 use sovra_core::{NavTab, WorkspaceState};
@@ -42,6 +43,75 @@ const AI_SETUP_TABS: [NavTab; 5] = [
     NavTab::Connections,
     NavTab::Settings,
 ];
+
+/// Keeps the page a person has tabbed to in view. The list of pages is longer
+/// than its room in a small window or at a large text size, and the keyboard can
+/// land on an entry below the fold; the list then scrolls just enough to show it.
+///
+/// One of these belongs to each sidebar that can be on screen: the docked one
+/// (the full list or the icon rail) and the drawer that opens over the rail.
+pub(crate) struct NavKeyboard {
+    /// The list the entries scroll in.
+    scroll: ScrollHandle,
+    /// One handle per page, by its `NavTab` number, so the shell can tell which
+    /// entry holds the keyboard.
+    focus: [FocusHandle; NavTab::ALL.len()],
+    /// How the sidebar was last drawn, which says where each entry is in the list.
+    chrome: std::cell::Cell<SidebarChrome>,
+    /// The entry that held the keyboard in the last frame.
+    last: Option<NavTab>,
+}
+
+impl NavKeyboard {
+    pub(crate) fn new(cx: &mut App) -> Self {
+        Self {
+            scroll: ScrollHandle::new(),
+            focus: std::array::from_fn(|_| cx.focus_handle()),
+            chrome: std::cell::Cell::new(SidebarChrome::Docked),
+            last: None,
+        }
+    }
+
+    fn focus(&self, tab: NavTab) -> &FocusHandle {
+        &self.focus[tab as usize]
+    }
+
+    /// Where `tab`'s row is among the children of the scrolling list.
+    fn row(&self, tab: NavTab) -> Option<usize> {
+        let place = |tabs: &[NavTab]| tabs.iter().position(|each| *each == tab);
+        // The full list: the main pages, the group's heading, then the setup pages.
+        let listed = || {
+            place(&PRIMARY_TABS).or_else(|| Some(PRIMARY_TABS.len() + 1 + place(&AI_SETUP_TABS)?))
+        };
+        match self.chrome.get() {
+            // After the expand and new-chat buttons.
+            SidebarChrome::Collapsed => Some(RAIL_LEAD + place(&NavTab::ALL)?),
+            SidebarChrome::Docked => listed(),
+            // After the brand row and the new-chat button.
+            SidebarChrome::Short => Some(SHORT_LEAD + listed()?),
+        }
+    }
+
+    /// Called by the shell before each frame: when the keyboard has moved to
+    /// another entry, the list scrolls the least it can to show that entry.
+    pub(crate) fn follow(&mut self, window: &Window) {
+        let now = NavTab::ALL
+            .into_iter()
+            .find(|tab| self.focus(*tab).is_focused(window));
+        if now == self.last {
+            return;
+        }
+        self.last = now;
+        if let Some(row) = now.and_then(|tab| self.row(tab)) {
+            self.scroll.scroll_to_item(row);
+        }
+    }
+}
+
+/// Children of the rail's list before its first page: expand and new chat.
+const RAIL_LEAD: usize = 2;
+/// Children of the short sidebar's list before its first page: brand and new chat.
+const SHORT_LEAD: usize = 2;
 
 /// The docked sidebar, rendered by its own entity so `Shell` can embed it with
 /// [`Entity::cached`]: GPUI then reuses its last layout and paint until it is
@@ -107,7 +177,7 @@ impl Render for Sidebar {
 
 /// How the sidebar fits the window. A short window cannot keep the page list
 /// and the history floor on screen together, so those share one scroller.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SidebarChrome {
     Collapsed,
     Short,
@@ -126,17 +196,24 @@ impl SidebarChrome {
     }
 }
 
+/// The two text boxes in the sidebar's list of conversations.
+pub(crate) struct HistoryInputs<'a> {
+    pub(crate) search: &'a Entity<InputState>,
+    pub(crate) rename: &'a Entity<InputState>,
+}
+
 pub(crate) fn render_sidebar(
     state: &WorkspaceState,
     skills: &sovra_core::skills::SkillCatalog,
     connections_summary: Option<&str>,
-    history_search_input: &Entity<InputState>,
-    rename_thread_input: &Entity<InputState>,
+    history: &HistoryInputs<'_>,
     chrome: SidebarChrome,
+    keys: &NavKeyboard,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    keys.chrome.set(chrome);
     if matches!(chrome, SidebarChrome::Collapsed) {
-        return render_collapsed_sidebar(state, cx).into_any_element();
+        return render_collapsed_sidebar(state, keys, cx).into_any_element();
     }
     let t = design::tokens(cx);
     let border = cx.theme().border;
@@ -158,9 +235,10 @@ pub(crate) fn render_sidebar(
     };
     let brand = render_brand_header(cx);
     let new_chat = render_new_chat_button(cx);
-    let pages = render_nav_list(state, connections_summary, cx);
-    let history =
-        render_chat_history_section(state, skills, history_search_input, rename_thread_input, cx);
+    // The rows are the scrolling list's own children, so it can bring the one
+    // that holds the keyboard into view.
+    let pages = render_nav_list(state, connections_summary, keys, cx);
+    let history = render_chat_history_section(state, skills, history.search, history.rename, cx);
     let footer = render_sidebar_footer(state, cx);
     let divider = div().w_full().border_b_1().border_color(border);
     // A short window is shorter than the history floor plus the page list, so a
@@ -180,9 +258,10 @@ pub(crate) fn render_sidebar(
                     .min_h_0()
                     .w_full()
                     .overflow_y_scroll()
+                    .track_scroll(&keys.scroll)
                     .child(brand)
                     .child(new_chat)
-                    .child(pages)
+                    .children(pages)
                     .child(divider)
                     .child(history)
                     .child(footer),
@@ -210,7 +289,8 @@ pub(crate) fn render_sidebar(
                         .min_h_0()
                         .flex_shrink(1.0)
                         .overflow_y_scroll()
-                        .child(pages),
+                        .track_scroll(&keys.scroll)
+                        .children(pages),
                 )
                 .child(divider)
                 .child(history),
@@ -269,6 +349,7 @@ fn rail_btn(
 
 fn render_collapsed_sidebar(
     state: &WorkspaceState,
+    keys: &NavKeyboard,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -332,6 +413,7 @@ fn render_collapsed_sidebar(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&keys.scroll)
                 .test_support()
                 .items_center()
                 .gap(t.space.hair)
@@ -347,6 +429,7 @@ fn render_collapsed_sidebar(
                         tab.label_in(&state.language),
                         cx,
                     )
+                    .track_focus(keys.focus(tab))
                     .selected(is_active)
                     // The open page, for phones and screen readers.
                     .toggled(is_active)
@@ -482,28 +565,34 @@ fn nav_context_badge(
     }
 }
 
+/// The rows of the page list, in order: the main pages, the setup group's
+/// heading, then the setup pages ([`NavKeyboard::row`] counts them the same way).
+/// Each row after the first keeps a hair's gap above it.
 fn render_nav_list(
     state: &WorkspaceState,
     connections_summary: Option<&str>,
+    keys: &NavKeyboard,
     cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
+) -> Vec<AnyElement> {
     let t = design::tokens(cx);
     let active = state.active_tab;
     let tour = state.tour_step.map(|s| (s.target_tab(), s.step_number()));
-    let mut list = v_flex().w_full().gap(t.space.hair);
-    for tab in PRIMARY_TABS {
+    let page = |tab: NavTab, cx: &mut Context<Shell>| {
         let spot = tour
             .filter(|(t_tab, _)| *t_tab == tab)
             .map(|(_, n)| format!("Step {n}"));
-        list = list.child(render_nav_item(
+        render_nav_item(
             tab,
             tab == active,
             spot,
             nav_context_badge(tab, state, connections_summary),
+            keys,
             cx,
-        ));
-    }
-    list = list.child(
+        )
+        .into_any_element()
+    };
+    let mut rows: Vec<AnyElement> = PRIMARY_TABS.into_iter().map(|tab| page(tab, cx)).collect();
+    rows.push(
         div()
             .id("sidebar-group-ai-setup")
             .test_support()
@@ -512,21 +601,20 @@ fn render_nav_list(
             .pb(t.space.hair)
             .sovra_text(TextRole::Caption, cx)
             .text_color(cx.theme().muted_foreground)
-            .child(design::chrome(cx, ChromeKey::NavGroupAiSetup)),
+            .child(design::chrome(cx, ChromeKey::NavGroupAiSetup))
+            .into_any_element(),
     );
-    for tab in AI_SETUP_TABS {
-        let spot = tour
-            .filter(|(t_tab, _)| *t_tab == tab)
-            .map(|(_, n)| format!("Step {n}"));
-        list = list.child(render_nav_item(
-            tab,
-            tab == active,
-            spot,
-            nav_context_badge(tab, state, connections_summary),
-            cx,
-        ));
-    }
-    list
+    rows.extend(AI_SETUP_TABS.into_iter().map(|tab| page(tab, cx)));
+    rows.into_iter()
+        .enumerate()
+        .map(|(at, row)| {
+            div()
+                .w_full()
+                .when(at > 0, |spaced| spaced.mt(t.space.hair))
+                .child(row)
+                .into_any_element()
+        })
+        .collect()
 }
 
 fn badge_pill(
@@ -559,6 +647,7 @@ fn render_nav_item(
     is_active: bool,
     spotlight_badge: Option<String>,
     context_badge: Option<(String, bool)>,
+    keys: &NavKeyboard,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -598,6 +687,7 @@ fn render_nav_item(
     design::button(id, "", cx)
         .tooltip(tooltip)
         .accessibility_label(label)
+        .track_focus(keys.focus(tab))
         .ghost()
         .small()
         .min_h(t.layout.navigation_height)

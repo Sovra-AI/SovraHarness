@@ -142,6 +142,10 @@ pub struct Shell {
     history_overlay_open: bool,
     /// The pane beside the chat: which one shows, docked or over the chat.
     pub(crate) side: crate::side_pane::SideSlot,
+    /// Keeps the sidebar entry that holds the keyboard in view: one for the
+    /// docked sidebar, one for the drawer that opens over the rail.
+    nav_keys: crate::sidebar::NavKeyboard,
+    drawer_keys: crate::sidebar::NavKeyboard,
     /// The window is short for its text size: the composer leaves out its tips.
     pub(crate) short_window: bool,
     /// The window's (width, height) in rems, for pop-up panels that must fit inside it.
@@ -1633,6 +1637,8 @@ impl Shell {
             history_compact: Self::sidebar_rail(window),
             history_overlay_open: false,
             side: crate::side_pane::SideSlot::new(design::WidthClass::of_window(window), cx),
+            nav_keys: crate::sidebar::NavKeyboard::new(cx),
+            drawer_keys: crate::sidebar::NavKeyboard::new(cx),
             short_window: design::is_short_window(window),
             window_rems: design::window_room(window),
             composer_input,
@@ -1828,9 +1834,12 @@ impl Shell {
             &self.state,
             &self.skills,
             connections_summary.as_deref(),
-            &self.history_search_input,
-            &self.rename_thread_input,
+            &crate::sidebar::HistoryInputs {
+                search: &self.history_search_input,
+                rename: &self.rename_thread_input,
+            },
             SidebarChrome::from_flags(self.history_compact || self.state.history_collapsed, short),
+            &self.nav_keys,
             cx,
         )
         .into_any_element()
@@ -4103,6 +4112,8 @@ impl Render for Shell {
             workspace.update(cx, |workspace, _| workspace.set_visible(visible));
         }
         self.side.fit(design::WidthClass::of_window(window));
+        self.nav_keys.follow(window);
+        self.drawer_keys.follow(window);
         self.short_window = design::is_short_window(window);
         self.window_rems = design::window_room(window);
         if self.history_compact != compact {
@@ -4768,11 +4779,14 @@ impl Shell {
                                 &self.state,
                                 &self.skills,
                                 connections_summary.as_deref(),
-                                &self.history_search_input,
-                                &self.rename_thread_input,
+                                &crate::sidebar::HistoryInputs {
+                                    search: &self.history_search_input,
+                                    rename: &self.rename_thread_input,
+                                },
                                 // A drawer scrolls as one list so conversation history
                                 // cannot squeeze its navigation out of a small window.
                                 SidebarChrome::Short,
+                                &self.drawer_keys,
                                 cx,
                             ))
                         }),

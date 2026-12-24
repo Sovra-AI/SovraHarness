@@ -347,6 +347,12 @@ history and the profile together. Above that threshold the page list and
 history can scroll independently. The drawer always uses the short layout.
 This decision is independent of the chat box's 20rem window threshold.
 
+The page list is longer than its room in the default window, so its last
+entries are reached by scrolling. Tab reaches every entry in every form, and
+the list scrolls the least it can to show the entry that holds the keyboard
+(`NavKeyboard` in `sidebar.rs`), in the full list, the short list, the icon
+rail and the drawer.
+
 Use these checks when reviewing a layout change. The web guidance supplies
 test cases for the native app, not a claim of browser conformance.
 
