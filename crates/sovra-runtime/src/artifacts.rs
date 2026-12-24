@@ -22,6 +22,20 @@ use sovra_core::artifacts::{
 use sovra_core::{Event, MemoryStore};
 use tokio::sync::Mutex;
 
+/// Why [`ArtifactRuntime::save_once`] or [`ArtifactRuntime::remove_own`] did
+/// not do what it was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NotKept {
+    /// The library could not be read. Nothing was changed.
+    CouldNotOpen,
+    /// Something of another kind is saved under that id. Nothing was changed.
+    NotTheirs,
+    /// The caller's own check refused, for this reason. Nothing was changed.
+    Refused(String),
+    /// The change was sent to the store and the store did not confirm it.
+    NotConfirmed,
+}
+
 /// Where an agent's preview was saved, and whether it is a new entry in Artifacts.
 pub(crate) struct SavedPreview {
     pub(crate) id: String,
@@ -601,6 +615,82 @@ impl ArtifactRuntime {
             ))))
             .await;
         Ok(artifact)
+    }
+
+    /// Saves `draft` under an id its maker chose, once. A second save under
+    /// the same id changes nothing and gives back what the first saved, so a
+    /// maker that derives the id from what it is doing can safely try again.
+    ///
+    /// The library is held from the look to the write, so two saves of one id
+    /// at the same moment make one entry.
+    pub(crate) async fn save_once(
+        &self,
+        id: &str,
+        draft: ArtifactDraft,
+    ) -> Result<Artifact, NotKept> {
+        let mut held = self.library().await;
+        let library = held.as_mut().ok_or(NotKept::CouldNotOpen)?;
+        if let Some(existing) = library.get(id) {
+            // The id stands for the save itself, whoever asks again. Only
+            // something of another kind under it is not this save.
+            return if existing.kind == draft.kind {
+                Ok(existing.clone())
+            } else {
+                Err(NotKept::NotTheirs)
+            };
+        }
+        let artifact = Artifact::from_draft(id.to_owned(), draft, crate::now());
+        self.persist(&artifact)
+            .await
+            .map_err(|_| NotKept::NotConfirmed)?;
+        library.put(artifact.clone());
+        drop(held);
+        let _ = self
+            .inner
+            .events
+            .send(Event::Artifacts(ArtifactEvent::Saved(Box::new(
+                artifact.clone(),
+            ))))
+            .await;
+        Ok(artifact)
+    }
+
+    /// Soft-deletes `id` unless `theirs` gives a reason the saved item is not
+    /// the caller's to remove, in words for a person. An item that is not in
+    /// the library counts as already removed.
+    pub(crate) async fn remove_own(
+        &self,
+        id: &str,
+        theirs: impl FnOnce(&Artifact) -> Result<(), String>,
+    ) -> Result<(), NotKept> {
+        let mut held = self.library().await;
+        let library = held.as_mut().ok_or(NotKept::CouldNotOpen)?;
+        let Some(existing) = library.get(id) else {
+            return Ok(());
+        };
+        theirs(existing).map_err(NotKept::Refused)?;
+        if let Some(store) = &self.inner.store {
+            store
+                .delete_artifact(id, crate::now())
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "failed to delete artifact");
+                    NotKept::NotConfirmed
+                })?;
+        }
+        library.remove(id);
+        drop(held);
+        if let Some(website) = self.inner.websites.lock().await.remove(id) {
+            website.stop().await;
+        }
+        let _ = self
+            .inner
+            .events
+            .send(Event::Artifacts(ArtifactEvent::Deleted {
+                id: id.to_owned(),
+            }))
+            .await;
+        Ok(())
     }
 
     /// Publish success only after the storage port acknowledges the write.

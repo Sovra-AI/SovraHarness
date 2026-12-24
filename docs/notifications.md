@@ -105,7 +105,10 @@ flowchart LR
   whether it is news, and the inbox is saved (owner-only file
   `notifications/inbox.json`), published to the window and to phones. To add a new
   kind of notification, add a case to `Deriver::observe` and a test; do not send
-  notifications from features directly.
+  notifications from features directly. The one exception has a notification
+  and no event to stand for it: a workflow's own **Show a notification** step
+  posts through `NotificationPoster`, which hands the item to the same inbox
+  and hears whether it was taken in. Nothing starts that step yet.
 - **Updates** (`sovra-runtime/src/updates.rs`) run on one worker, so checks,
   downloads and installs never overlap. The first check waits 20 seconds after
   start (skipped if one ran in the last hour), then every 6 hours plus a random

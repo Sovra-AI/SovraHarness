@@ -11,7 +11,8 @@ run or see a workflow in Sovra yet. The design it follows is the
 | Built | Not built |
 | --- | --- |
 | This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | The driver in the runtime that does what `next` says |
-| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | Anything that carries a built-in action out |
+| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | Anything that starts the runner of the built-in actions |
+| The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), which nothing starts yet | |
 | A Workflows page and a view that draws the picture, both wired to nothing | Any `Command` or `Event`, and any screen wired to the engine |
 
 ## The parts
@@ -384,7 +385,9 @@ a later piece.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
   same time, Run another workflow.
-- The driver in the runtime, and anything that carries a built-in action out.
+- The driver in the runtime. The runner it will hand calls to exists
+  ([Carrying the built-in actions out](#carrying-the-built-in-actions-out))
+  and nothing starts it.
 - Any `Command` or `Event`, and any screen wired to the engine. A Workflows
   page and a view that draws the picture exist, and neither is wired to it.
 
@@ -483,8 +486,9 @@ workflow cannot run the stack out.
 
 ## The first actions, and the port that runs them
 
-Two more files, both pure. Neither does anything: nothing in Sovra carries an
-action out yet, and no screen lists them.
+Two more files, both pure. Neither does anything by itself, and no screen
+lists the actions. What carries them out is described under
+[Carrying the built-in actions out](#carrying-the-built-in-actions-out).
 
 | File | Holds |
 | --- | --- |
@@ -586,8 +590,9 @@ and changes `into`, and every other folder is one the action changes. `file`,
   gave back. The fingerprint is text by which the runner knows the exact file
   again, and it changes when the file's contents do. An undo removes or moves
   the file only while the fingerprint still matches, so a file someone has
-  changed since is left alone. A removed copy goes to the computer's bin where
-  there is one. A removed note is a soft delete.
+  changed since is left alone. A removed copy is deleted, not put in the
+  computer's bin ([why](#what-is-not-done-and-not-proven)). A removed note is
+  a soft delete.
 - **A move that replaces is final.** The file it lands on is gone, so that call
   has no way back and the checker asks for a yes-or-no question directly before
   it. An ordinary move never lands on a file that is already there.
@@ -619,11 +624,10 @@ that nothing a file name contains can reach outside its folder:
 
 ### Not done here
 
-- No runner: the runtime does not carry these actions out yet.
-- A runner of one of the three undo actions must still refuse anything that
-  is not what its own step made: a note this run did not save, or a file
-  whose fingerprint does not match. The journal hands it only what the step
-  recorded; whether the thing is still that thing only the runner can tell.
+- The journal hands an undo only what its step recorded. Whether the thing is
+  still that thing, the core cannot tell: the runner refuses a note this run
+  did not save and a file whose fingerprint does not match
+  ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)).
 - A run does not refuse a step that uses an undo-only action when it was
   started some other way than through `start`. The checker refuses the
   workflow, and `start` runs the checker.
@@ -956,3 +960,187 @@ when it opens a second folder with `sync=never`.
 - A database put back whole to an earlier moment is not detected, as above:
   the head, the index, the used events and the owner counter go back with
   the entries. An owner number could then be handed out a second time.
+
+## Carrying the built-in actions out
+
+The eleven built-in actions now have a runner behind the `ActionRunner` port.
+**Nothing starts it yet:** no driver is handed one, Sovra's start-up does not
+build one, and no screen reaches it. A caller builds it, and the tests do.
+
+| Where | What it holds | Why there |
+| --- | --- | --- |
+| `sovra-core/src/workflow_files.rs` | `WorkflowFiles`, the port the seven file actions cross; `CallWatch`; `inputs_refused` | The runtime may not depend on the crate that owns local files, and that crate may not name an async runtime. A pure port is the only way across |
+| `sovra-core/src/workflow_chat.rs` | Which chat thread is a workflow's, how it is first made, and how one of its lines is marked | The action that writes a line and the screen that opens the chat must find the same thread |
+| `sovra-files/src/workflow_files/` | `LocalWorkflowFiles`: the file actions on this computer's disks | File IO belongs to the adapter that already opens folders without following links |
+| `sovra-runtime/src/workflow_actions/` | `BuiltinActionRunner`: every action, its deadline, and the notification, chat and note actions | The inbox, saved chats and the artifact library are owned by the runtime, and only the runtime may wait |
+
+A caller builds the runner like this, inside the runtime:
+
+```rust
+let files: Arc<dyn WorkflowFiles> = Arc::new(LocalWorkflowFiles::new(records_folder));
+let runner: Arc<dyn ActionRunner> = Arc::new(
+    BuiltinActionRunner::new(notifications.poster(), chats.lines(), artifacts.clone(), files)
+        .with_titles(|workflow| /* what the workflow is called */ None),
+);
+```
+
+`records_folder` is a private folder of Sovra's own, the same one every time
+Sovra starts. The composition root makes `LocalWorkflowFiles` and passes it
+down, as it does every other adapter.
+
+### One call, three answers, and a deadline
+
+- **Every call is checked again.** `inputs_refused` holds what a call was
+  given against what its action takes, on both sides of the files port: each
+  required input is there, each is of its shape and passes its rule, and
+  nothing else came with them. A refusal is "it did not happen", in words that
+  name the input: `"File" cannot be used, because a file name may not be empty
+  or name a folder.`
+- **A call whose time is already up does nothing.** After that, the runner
+  waits for each action no longer than the call's deadline.
+- **A deadline never guesses.** A disk cannot be stopped in the middle of a
+  write, and a thread that is writing cannot be cancelled. So the caller and
+  the worker share a `CallWatch`. The worker calls `begin_changes` directly
+  before the first thing it changes. A caller that gives up calls `stop`,
+  which answers in one step that cannot be raced: either nothing had been
+  changed, and the worker is now barred from beginning ("it did not happen"),
+  or the worker had begun ("cannot tell"). The worker looks at the watch
+  between the parts of long work and takes back what it still can.
+- **The log holds the action, the key, the run and which of the three
+  answers.** Never a title, a line, a note, a name, a location or a reason.
+
+| Action | "It did not happen" | "Cannot tell" |
+| --- | --- | --- |
+| `notify.show` | The inbox took nothing in: it is stopped or has too much waiting | The inbox took the post in and did not answer in time, or stopped first |
+| `chat.say` | Chats are kept nowhere, have stopped, or the chat could not be read | The chat was written and the store did not confirm it, or no answer came in time |
+| `note.save` | Saved work could not be read | The note was sent to the store and not confirmed, or time ran out while saving |
+| `note.remove` | Saved work could not be read; the note is not this run's; the note was changed since | The removal was sent to the store and not confirmed, or time ran out |
+| `files.list`, `files.read_text` | Every refusal and every deadline: a read changes nothing | Never |
+| `files.copy` | Refused before the copy got its name: no such file, a name that is taken, a link, no room, out of time while writing | An earlier call with the same key had started and the folder does not show how it ended |
+| `files.remove_copy` | The file changed since, is not an ordinary file, or the disk refused to remove it | As for a copy |
+| `files.move`, `files.move_back` | Refused before the file moved, or the disk refused the move | The file is in both folders; something else changed it at the same moment; an earlier call had started |
+| `files.make_folder` | Something else has the name, or the disk refused | An earlier call had started and the folder is not there |
+
+A file action that outlasts its deadline is "it did not happen" when the
+worker had not begun to change anything, and "cannot tell" when it had.
+
+### The notification, the line and the note
+
+- **`notify.show` posts through the inbox** (`NotificationPoster`), as kind
+  `NotificationKind::Workflow` and at high priority, so it is also shown by the
+  computer's own notifications. Its key is made from the call's key. The same
+  call again changes nothing; the same key with other words replaces its item.
+  One the person dismissed does not come back, and the step still counts as
+  done.
+- **`chat.say` writes into the workflow's own chat.** `workflow_chat_id` gives
+  the thread's id from the workflow's id: `workflow-chat-` and 32 hex digits
+  of a hash, the same for ever, and unlike any ordinary, scheduled or
+  messaging chat's id. `workflow_chat_thread` makes the thread the first time:
+  called what the workflow is called, and listed with scheduled chats.
+  `is_workflow_chat` tells it from a scheduled run's by its id. The thread
+  type has two kinds and no third; a third would change how every saved chat
+  is written.
+- **A workflow's line says who wrote it.** `workflow_chat_line` builds it: on
+  the assistant's side of the chat, with `speaker.member_id` starting
+  `workflow:`. `is_workflow_line` is what a renderer asks. The line's id is
+  made from the call's key, and a line whose id is already in the chat is not
+  added again.
+- **A line goes through the one owner of saved chats** (`ChatLines`), in order
+  with every snapshot the window saves. A chat that is already there keeps its
+  title, its pin and what a person wrote in it.
+- **`note.save` saves under an id made from the call's key**
+  (`ArtifactRuntime::save_once`), so the same save twice is one note, even
+  when the first answer was lost. The note's source names the workflow's chat
+  and the run that saved it.
+- **`note.remove` is the library's soft delete** (`remove_own`). It removes a
+  note only when the note's own record names this run and the note has not
+  been changed since. A note that is already gone counts as removed.
+
+### The file actions
+
+- **A folder is opened one part at a time**, each part from the part before
+  it and never through a link (`open_dir_nofollow`). A link anywhere in the
+  location is refused: `"/home/sam/Inbox" is reached through a link, and Sovra
+  only opens a folder where it really is.`
+- **A file is opened by its one name from the open folder**, never through a
+  link and never waiting on a pipe. The open file itself is then asked what it
+  is. A folder, a link, a pipe or a device is refused in plain words.
+- **Everything after that goes through the open folder.** Swapping the folder
+  for a link while a call runs changes nothing outside it: the call carries on
+  in the folder it opened.
+- **A new file is written under a working name first**
+  (`.sovra-<32 hex>.part`, made from the call's key), put on the disk, and
+  only then given its own name in one step that fails when the name is taken.
+  On Linux that step is a rename that refuses to replace (`renameat2`). Where
+  there is none, a second name is made for the file and the working name
+  removed. No step may list, read, move or make a working name.
+- **A move inside one disk is that same single step.** A move told to replace
+  is an ordinary rename, which replaces an ordinary file and nothing else.
+- **A move between two disks is done in an order that never loses the file:**
+  copied under a working name, put on the disk, given its name, and only then
+  taken out of the folder it came from. If that last step fails the answer is
+  "cannot tell", and the reason says the file is in both folders.
+- **The fingerprint is `b3-<size in bytes>-<BLAKE3 hash of the content>`.**
+  It is the same for the same content wherever the file is and whatever it is
+  called, and different as soon as one byte is. Nothing about dates or places
+  is in it: a file that was moved to another disk and back is still the file,
+  and two invoices of the same size saved in the same second are not. An undo
+  reads the whole file again and acts only when the fingerprint matches;
+  otherwise it says the file has changed since.
+- **`files.list` keeps only the first 500 names in order while it walks the
+  folder**, so a folder of a million files costs no more memory than a small
+  one. A name that is not text is left out.
+- **`files.read_text` reads at most four times `MAX_TEXT_READ_BYTES` of the
+  file** to find that much text, decodes it strictly, and never makes up a
+  letter: a file that does not decode is "not a text file".
+
+### Sovra's own record of what it started
+
+A folder cannot be asked whether a key was already carried out. So each
+changing file action keeps one small file for each key, in Sovra's private
+record folder and never in a folder a workflow names:
+
+| Record | Means | A call with that key | Asked afterwards |
+| --- | --- | --- | --- |
+| None | No call ever got as far as changing anything | Runs | "It did not happen" |
+| Started | A call was about to change something | Looks at the folders first: finishes, gives back the result, or says it cannot tell | "It happened" only when the folders show the finished thing; otherwise "cannot tell" |
+| Done | The call finished, with this result | Changes nothing and gives the result back | "It happened", with the result |
+
+- **The record is on the disk before the first change.** A call that cannot
+  write it changes nothing.
+- **"Done" is not checked against the folder again.** A copy that was made
+  and then removed by hand is still a copy that happened, and making it again
+  would be a second action.
+- **A record that cannot be read is never taken for no record.**
+- **One key is never worked on twice at once.** A second call, and a question
+  asked meanwhile, are answered "this step is still being carried out".
+
+### What is not done, and not proven
+
+- **Nothing starts the runner.** It is not given to a driver and Sovra's
+  start-up does not build it.
+- **The window is not told about a new line.** It sees it the next time chats
+  are loaded. A snapshot of the same chat that the window saves afterwards,
+  from before the line, would write over it.
+- **A removed copy is deleted, not put in the computer's bin.** Nothing in
+  the workspace reaches a bin. The copy is removed only while it is exactly
+  what the step made, so the file it was copied from still holds its content
+  unless someone has removed that too.
+- **Old records and stray working files are not cleared away.** A record is
+  about 200 bytes. A working file is left only by a crash, and is cleared by
+  the next call with the same key.
+- **A folder whose location has a link in it cannot be used**, even an
+  ordinary one such as `/home` on a system where that is a link.
+- **Between a last look and the step it guards there is a moment.** A file
+  swapped for another in that moment is caught where it can be (the open
+  refuses a link, and a moved file is compared with the one that was read),
+  and a removal can still take away a file that took the name in the same
+  instant.
+- **Tested on Linux only.** On macOS and Windows the rename that refuses to
+  replace is not used, so a move there gives the file a second name and then
+  removes the first, with a moment when it has both. Folders on disks that
+  fold capitals or accents, Windows locations, and disks with no second names
+  for a file (FAT, exFAT) are untested.
+- **Two real disks are not tested.** The path for a move between disks is
+  driven by making one disk answer as two would.
+- **A power cut is not tested**, as for the store.

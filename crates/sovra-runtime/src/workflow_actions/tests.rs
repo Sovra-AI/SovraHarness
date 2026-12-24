@@ -1,0 +1,1444 @@
+//! The runner against the real inbox, the real owner of saved chats and the
+//! real artifact library, each over a store kept in memory as this crate's
+//! other tests keep theirs. The file actions are tested against real folders
+//! in `sovra-files`, which this crate may not depend on: here a stand-in
+//! behind the same port shows that each file action reaches the port, that
+//! its answer comes back unchanged, and what a deadline makes of a worker
+//! that is still going.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use async_channel::{Receiver, Sender};
+use sovra_core::artifacts::{ArtifactCommand, ArtifactEvent};
+use sovra_core::group::ContentHash;
+use sovra_core::notifications::{Inbox, NotificationCommand, NotificationEvent};
+use sovra_core::workflow_chat::{is_workflow_chat, is_workflow_line};
+use sovra_core::workflows::{EffectClass, builtin_actions, runner_gaps};
+use sovra_core::{
+    ChatMessage, ChatThread, ConversationKind, Episode, EpisodeId, Event, FactId, MemoryCandidate,
+    MemoryClaim, MemoryError, MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryPolicy,
+    MemoryStore, MessageRole, NewEpisode, NewFact, RecallQuery, RecalledFact,
+};
+
+use super::*;
+use crate::chat_history::ChatHistoryRuntime;
+use crate::notifications::NotificationsRuntime;
+
+// ---- a store in memory ----------------------------------------------------
+
+/// What a test asks the store to do wrong.
+#[derive(Default)]
+struct Trouble {
+    chat_reads_fail: AtomicBool,
+    chat_writes_fail: AtomicBool,
+    artifact_reads_fail: AtomicBool,
+    artifact_writes_fail: AtomicBool,
+    /// The write is made, and the answer that it was is lost.
+    answers_are_lost: AtomicBool,
+    /// A write never comes back.
+    writes_never_return: AtomicBool,
+}
+
+/// Saved chats and saved work, kept in memory.
+#[derive(Default)]
+struct Shelf {
+    chats: Mutex<BTreeMap<String, ChatThread>>,
+    artifacts: Mutex<BTreeMap<String, Artifact>>,
+    /// Soft-deleted artifacts: taken off the list, never destroyed.
+    removed: Mutex<BTreeMap<String, Artifact>>,
+    trouble: Trouble,
+}
+
+fn unused<T>() -> Result<T, MemoryError> {
+    Err(MemoryError::Backend("unused in this test".into()))
+}
+
+fn failed<T>() -> Result<T, MemoryError> {
+    Err(MemoryError::Backend("the disk is busy".into()))
+}
+
+impl Shelf {
+    async fn write(&self, fails: &AtomicBool, write: impl FnOnce()) -> Result<(), MemoryError> {
+        if self.trouble.writes_never_return.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        if fails.load(Ordering::SeqCst) {
+            return failed();
+        }
+        write();
+        if self.trouble.answers_are_lost.load(Ordering::SeqCst) {
+            return failed();
+        }
+        Ok(())
+    }
+
+    fn thread(&self, workflow: &str) -> Option<ChatThread> {
+        let id = workflow_chat_id(&WorkflowId::from(workflow));
+        self.chats.lock().unwrap().get(&id).cloned()
+    }
+
+    fn notes(&self) -> Vec<Artifact> {
+        self.artifacts.lock().unwrap().values().cloned().collect()
+    }
+}
+
+#[async_trait]
+impl MemoryStore for Shelf {
+    async fn save_chat_thread(&self, thread: &ChatThread) -> Result<(), MemoryError> {
+        self.write(&self.trouble.chat_writes_fail, || {
+            self.chats
+                .lock()
+                .unwrap()
+                .insert(thread.id.clone(), thread.clone());
+        })
+        .await
+    }
+    async fn list_chat_threads(&self, _: usize) -> Result<Vec<ChatThread>, MemoryError> {
+        if self.trouble.chat_reads_fail.load(Ordering::SeqCst) {
+            return failed();
+        }
+        Ok(self.chats.lock().unwrap().values().cloned().collect())
+    }
+    async fn list_artifacts(&self) -> Result<Vec<Artifact>, MemoryError> {
+        if self.trouble.artifact_reads_fail.load(Ordering::SeqCst) {
+            return failed();
+        }
+        Ok(self.notes())
+    }
+    async fn save_artifact(&self, artifact: &Artifact) -> Result<(), MemoryError> {
+        self.write(&self.trouble.artifact_writes_fail, || {
+            self.artifacts
+                .lock()
+                .unwrap()
+                .insert(artifact.id.clone(), artifact.clone());
+        })
+        .await
+    }
+    async fn delete_artifact(&self, id: &str, _: Timestamp) -> Result<(), MemoryError> {
+        self.write(&self.trouble.artifact_writes_fail, || {
+            if let Some(gone) = self.artifacts.lock().unwrap().remove(id) {
+                self.removed.lock().unwrap().insert(id.to_owned(), gone);
+            }
+        })
+        .await
+    }
+    async fn health(&self) -> Result<(), MemoryError> {
+        Ok(())
+    }
+    async fn memory_policy(&self) -> Result<MemoryPolicy, MemoryError> {
+        unused()
+    }
+    async fn set_memory_enabled(&self, _: bool) -> Result<MemoryPolicy, MemoryError> {
+        unused()
+    }
+    async fn enqueue_memory(&self, _: MemoryInput) -> Result<EpisodeId, MemoryError> {
+        unused()
+    }
+    async fn claim_memory(&self, _: Timestamp) -> Result<Option<MemoryClaim>, MemoryError> {
+        unused()
+    }
+    async fn save_memory_extraction(
+        &self,
+        _: &MemoryClaim,
+        _: &MemoryExtractedChunk,
+        _: Timestamp,
+    ) -> Result<(), MemoryError> {
+        unused()
+    }
+    async fn complete_memory(
+        &self,
+        _: &MemoryClaim,
+        _: Vec<MemoryCandidate>,
+        _: &str,
+        _: Timestamp,
+    ) -> Result<Vec<FactId>, MemoryError> {
+        unused()
+    }
+    async fn fail_memory(&self, _: &MemoryClaim, _: &str, _: Timestamp) -> Result<(), MemoryError> {
+        unused()
+    }
+    async fn memory_job(&self, _: &EpisodeId) -> Result<MemoryJob, MemoryError> {
+        unused()
+    }
+    async fn record_episode(&self, _: NewEpisode) -> Result<EpisodeId, MemoryError> {
+        unused()
+    }
+    async fn episode(&self, _: &EpisodeId) -> Result<Episode, MemoryError> {
+        unused()
+    }
+    async fn recent_episodes(&self, _: &str, _: usize) -> Result<Vec<Episode>, MemoryError> {
+        unused()
+    }
+    async fn save_fact(&self, _: NewFact) -> Result<FactId, MemoryError> {
+        unused()
+    }
+    async fn invalidate_fact(&self, _: &FactId, _: Timestamp) -> Result<(), MemoryError> {
+        unused()
+    }
+    async fn recall(&self, _: RecallQuery) -> Result<Vec<RecalledFact>, MemoryError> {
+        unused()
+    }
+}
+
+// ---- a stand-in for the files port ----------------------------------------
+
+/// What the worker saw of the shared watch once it was let go on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SeenByWorker {
+    told_to_stop: bool,
+    may_begin: bool,
+}
+
+/// Stands where the adapter over local disks stands. It touches no disk.
+#[derive(Default)]
+struct StandInFiles {
+    carried_out: Mutex<Vec<ActionCall>>,
+    asked: Mutex<Vec<ActionCall>>,
+    answer: Mutex<Option<ActionOutcome>>,
+    /// The worker waits here, as on a disk that does not answer.
+    waits_for: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    /// The worker begins to change something before it waits.
+    begins_first: AtomicBool,
+    falls_over: AtomicBool,
+    seen: Mutex<Option<SeenByWorker>>,
+}
+
+impl StandInFiles {
+    fn answers(&self, outcome: ActionOutcome) {
+        *self.answer.lock().unwrap() = Some(outcome);
+    }
+
+    /// Makes the next call wait until the sender this gives back is used.
+    fn blocks(&self) -> std::sync::mpsc::Sender<()> {
+        let (let_go, waits) = std::sync::mpsc::channel();
+        *self.waits_for.lock().unwrap() = Some(waits);
+        let_go
+    }
+
+    fn answer(&self) -> ActionOutcome {
+        self.answer
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(ActionOutcome::Happened { result: nothing() })
+    }
+}
+
+impl WorkflowFiles for StandInFiles {
+    fn carry_out(&self, call: &ActionCall, watch: &CallWatch) -> ActionOutcome {
+        self.carried_out.lock().unwrap().push(call.clone());
+        assert!(
+            !self.falls_over.load(Ordering::SeqCst),
+            "the worker fell over"
+        );
+        if self.begins_first.load(Ordering::SeqCst) {
+            assert!(watch.begin_changes());
+        }
+        let waits = self.waits_for.lock().unwrap().take();
+        if let Some(waits) = waits {
+            let _ = waits.recv();
+            *self.seen.lock().unwrap() = Some(SeenByWorker {
+                told_to_stop: watch.stopped(),
+                may_begin: watch.begin_changes(),
+            });
+        }
+        self.answer()
+    }
+
+    fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
+        self.asked.lock().unwrap().push(call.clone());
+        self.answer()
+    }
+}
+
+// ---- the bench ------------------------------------------------------------
+
+/// Everything a runner needs, real, and the runner over it.
+struct Bench {
+    _scratch: tempfile::TempDir,
+    shelf: Arc<Shelf>,
+    /// Everything the window would have been sent.
+    window: Receiver<Event>,
+    /// Held so the inbox keeps running: it stops when nothing can reach it.
+    _tap: Sender<Event>,
+    inbox: NotificationsRuntime,
+    chats: ChatHistoryRuntime,
+    notes: ArtifactRuntime,
+    files: Arc<StandInFiles>,
+    runner: BuiltinActionRunner,
+}
+
+impl Bench {
+    fn new() -> Self {
+        Self::over(Arc::new(Shelf::default()), true)
+    }
+
+    fn over(shelf: Arc<Shelf>, with_store: bool) -> Self {
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        let handle = tokio::runtime::Handle::current();
+        let (to_window, window) = async_channel::unbounded();
+        let (inbox, tap) = NotificationsRuntime::start(
+            Some(scratch.path().join("notifications")),
+            to_window.clone(),
+            &handle,
+            crate::projects::ProjectGate::default(),
+        );
+        let store = with_store.then(|| shelf.clone() as Arc<dyn MemoryStore>);
+        let chats = ChatHistoryRuntime::start(store.clone(), to_window.clone(), &handle);
+        let notes = ArtifactRuntime::new(store, to_window, scratch.path().join("views"), None);
+        let files = Arc::new(StandInFiles::default());
+        let runner =
+            BuiltinActionRunner::new(inbox.poster(), chats.lines(), notes.clone(), files.clone())
+                .with_titles(|workflow| {
+                    (workflow.as_str() == "tidy-invoices").then(|| "Tidy invoices".to_owned())
+                });
+        Self {
+            _scratch: scratch,
+            shelf,
+            window,
+            _tap: tap,
+            inbox,
+            chats,
+            notes,
+            files,
+            runner,
+        }
+    }
+
+    fn inbox(&self) -> Inbox {
+        self.inbox.reader().borrow().clone()
+    }
+
+    /// Everything sent to the window since the last look.
+    fn sent_to_window(&self) -> Vec<Event> {
+        let mut sent = Vec::new();
+        while let Ok(event) = self.window.try_recv() {
+            sent.push(event);
+        }
+        sent
+    }
+}
+
+fn key(number: u8) -> RepeatKey {
+    RepeatKey(ContentHash([number; 32]))
+}
+
+fn words(value: &str) -> Value {
+    Value::text(value)
+}
+
+/// One call of `action` by the run `run` of the workflow "tidy-invoices",
+/// with plenty of time.
+fn call_by(run: &str, action: BuiltinAction, number: u8, given: &[(&str, Value)]) -> ActionCall {
+    let inputs: BTreeMap<String, Value> = given
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), value.clone()))
+        .collect();
+    ActionCall {
+        run: RunId::from(run),
+        workflow: WorkflowId::from("tidy-invoices"),
+        action: action.action_name(),
+        connection: None,
+        class: action.spec().facts().class_of_call(&inputs),
+        inputs,
+        key: key(number),
+        deadline: Timestamp(crate::now().0 + 30_000),
+        leaves_computer: false,
+    }
+}
+
+fn call(action: BuiltinAction, number: u8, given: &[(&str, Value)]) -> ActionCall {
+    call_by("run-1", action, number, given)
+}
+
+/// The same call with only `milliseconds` left.
+fn within(mut call: ActionCall, milliseconds: i64) -> ActionCall {
+    call.deadline = Timestamp(crate::now().0 + milliseconds);
+    call
+}
+
+fn notify(number: u8, title: &str, text: &str) -> ActionCall {
+    call(
+        BuiltinAction::NotifyShow,
+        number,
+        &[("title", words(title)), ("text", words(text))],
+    )
+}
+
+fn say(number: u8, text: &str) -> ActionCall {
+    call(BuiltinAction::ChatSay, number, &[("text", words(text))])
+}
+
+fn save_note(number: u8, title: &str, text: &str) -> ActionCall {
+    call(
+        BuiltinAction::NoteSave,
+        number,
+        &[("title", words(title)), ("text", words(text))],
+    )
+}
+
+fn remove_note(run: &str, number: u8, note: &str) -> ActionCall {
+    call_by(
+        run,
+        BuiltinAction::NoteRemove,
+        number,
+        &[("note", words(note))],
+    )
+}
+
+/// A sample call of each file action. The folders are never opened here.
+fn file_calls() -> Vec<ActionCall> {
+    let folder = if cfg!(windows) {
+        "C:\\Users\\Sam\\Inbox"
+    } else {
+        "/home/sam/Inbox"
+    };
+    vec![
+        call(BuiltinAction::FilesList, 20, &[("folder", words(folder))]),
+        call(
+            BuiltinAction::FilesReadText,
+            21,
+            &[("file", words("a.txt")), ("folder", words(folder))],
+        ),
+        call(
+            BuiltinAction::FilesCopy,
+            22,
+            &[
+                ("file", words("a.pdf")),
+                ("from", words(folder)),
+                ("into", words(folder)),
+                ("name", words("b.pdf")),
+            ],
+        ),
+        call(
+            BuiltinAction::FilesRemoveCopy,
+            23,
+            &[
+                ("file", words("b.pdf")),
+                ("folder", words(folder)),
+                ("fingerprint", words("b3-0-00")),
+            ],
+        ),
+        call(
+            BuiltinAction::FilesMove,
+            24,
+            &[
+                ("file", words("a.pdf")),
+                ("from", words(folder)),
+                ("into", words(folder)),
+            ],
+        ),
+        call(
+            BuiltinAction::FilesMoveBack,
+            25,
+            &[
+                ("file", words("a.pdf")),
+                ("out_of", words(folder)),
+                ("back_into", words(folder)),
+                ("fingerprint", words("b3-0-00")),
+            ],
+        ),
+        call(
+            BuiltinAction::FilesMakeFolder,
+            26,
+            &[("name", words("2026")), ("folder", words(folder))],
+        ),
+    ]
+}
+
+/// The sample move, with only `milliseconds` left.
+fn a_move_within(milliseconds: i64) -> ActionCall {
+    within(file_calls().remove(4), milliseconds)
+}
+
+fn happened(outcome: ActionOutcome) -> Value {
+    match outcome {
+        ActionOutcome::Happened { result } => result,
+        other => panic!("expected it to happen, got {other:?}"),
+    }
+}
+
+fn did_not_happen_because(outcome: ActionOutcome) -> String {
+    match outcome {
+        ActionOutcome::DidNotHappen { reason } => reason,
+        other => panic!("expected it not to happen, got {other:?}"),
+    }
+}
+
+fn cannot_tell_because(outcome: ActionOutcome) -> String {
+    match outcome {
+        ActionOutcome::CannotTell { reason } => reason,
+        other => panic!("expected nobody to be able to tell, got {other:?}"),
+    }
+}
+
+fn note_of(result: &Value) -> String {
+    match result.at(&["note".to_owned()]) {
+        Some(Value::Text(note)) => note.clone(),
+        other => panic!("expected the note's name, got {other:?}"),
+    }
+}
+
+fn a_note_of_the_persons_own(title: &str) -> ArtifactDraft {
+    ArtifactDraft {
+        title: title.to_owned(),
+        kind: ArtifactKind::Note,
+        language: String::new(),
+        content: "mine".to_owned(),
+        source: ArtifactSource::default(),
+    }
+}
+
+// ---- the catalogue ---------------------------------------------------------
+
+#[tokio::test]
+async fn the_runner_carries_out_exactly_what_the_catalogue_describes() {
+    let bench = Bench::new();
+    let offered: Vec<String> = bench
+        .runner
+        .actions()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            "notify.show",
+            "chat.say",
+            "note.save",
+            "note.remove",
+            "files.list",
+            "files.read_text",
+            "files.copy",
+            "files.remove_copy",
+            "files.move",
+            "files.move_back",
+            "files.make_folder",
+        ]
+    );
+    // Every action a workflow may name has a runner, the undo-only ones
+    // included, and the runner offers nothing nobody has described.
+    assert_eq!(runner_gaps(&builtin_actions(), &bench.runner), []);
+    // A driver holds it without naming it.
+    let shared: Arc<dyn ActionRunner> = Arc::new(bench.runner);
+    assert_eq!(shared.actions().len(), 11);
+}
+
+#[tokio::test]
+async fn a_call_is_checked_again_before_anything_is_done() {
+    let bench = Bench::new();
+    // An action nobody has described.
+    let mut unknown = notify(1, "Hello", "There");
+    unknown.action = ActionName::from("message.send");
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&unknown).await),
+        "Sovra has nothing that does \"message.send\"."
+    );
+    assert_eq!(
+        cannot_tell_because(bench.runner.already_happened(&unknown).await),
+        "This action has no way to ask whether it already happened."
+    );
+    // Something missing, something of the wrong kind, a name that climbs.
+    let missing = call(BuiltinAction::NotifyShow, 2, &[("title", words("Hello"))]);
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&missing).await),
+        "This step was not given \"Message\"."
+    );
+    let wrong = call(BuiltinAction::ChatSay, 3, &[("text", Value::number(3))]);
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&wrong).await),
+        "\"What to say\" cannot be used, because it must be text and it is a number."
+    );
+    let mut climbing = file_calls().remove(4);
+    climbing
+        .inputs
+        .insert("file".to_owned(), words("../secret.txt"));
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&climbing).await),
+        "\"File\" cannot be used, because a file name may not be empty or name a folder."
+    );
+    // None of them reached anything.
+    assert_eq!(bench.inbox().items(), []);
+    assert!(bench.shelf.chats.lock().unwrap().is_empty());
+    assert_eq!(bench.shelf.notes(), [] as [Artifact; 0]);
+    assert!(bench.files.carried_out.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_call_whose_time_is_already_up_does_nothing() {
+    let bench = Bench::new();
+    let mut calls = vec![
+        notify(1, "Hello", "There"),
+        say(2, "All done"),
+        save_note(3, "Weekly summary", "Nothing new"),
+        remove_note("run-1", 4, "workflow-note-x"),
+    ];
+    calls.extend(file_calls());
+    assert_eq!(calls.len(), 11);
+    for call in calls {
+        for late in [0, -1, -60_000] {
+            assert_eq!(
+                did_not_happen_because(bench.runner.carry_out(&within(call.clone(), late)).await),
+                "The time this step was given had run out before it started.",
+                "{}",
+                call.action
+            );
+        }
+    }
+    assert_eq!(bench.inbox().items(), []);
+    assert!(bench.shelf.chats.lock().unwrap().is_empty());
+    assert_eq!(bench.shelf.notes(), [] as [Artifact; 0]);
+    assert!(bench.files.carried_out.lock().unwrap().is_empty());
+}
+
+// ---- notify.show -----------------------------------------------------------
+
+#[tokio::test]
+async fn a_notification_is_shown_once_under_its_key() {
+    let bench = Bench::new();
+    let first = notify(1, "Invoices", "Three new files");
+    assert_eq!(happened(bench.runner.carry_out(&first).await), nothing());
+    let inbox = bench.inbox();
+    assert_eq!(inbox.items().len(), 1);
+    let item = &inbox.items()[0];
+    assert_eq!(item.key, format!("workflow:{}", key(1)));
+    assert_eq!(item.kind, NotificationKind::Workflow);
+    assert_eq!(item.priority, Priority::High);
+    assert_eq!(item.title, "Invoices");
+    assert_eq!(item.body, "Three new files");
+    assert_eq!((item.count, item.news, item.read), (1, 1, false));
+    assert_eq!(inbox.unread(), 1);
+    // The window is sent the list, and the item to show outside Sovra too.
+    let sent = bench.sent_to_window();
+    assert!(sent.iter().any(|event| matches!(
+        event,
+        Event::Notifications(NotificationEvent::Inbox(inbox)) if inbox.items().len() == 1
+    )));
+    let alerts: Vec<&str> = sent
+        .iter()
+        .filter_map(|event| match event {
+            Event::Notifications(NotificationEvent::Alert(alert)) => Some(alert.title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(alerts, ["Invoices"]);
+
+    // The same call again: still one item, and it is not announced again.
+    assert_eq!(happened(bench.runner.carry_out(&first).await), nothing());
+    assert_eq!(bench.inbox().items().len(), 1);
+    assert_eq!(bench.inbox().items()[0].count, 1);
+    assert_eq!(bench.sent_to_window(), [] as [Event; 0]);
+
+    // The same key with other words replaces its item and never adds one.
+    let reworded = notify(1, "Invoices", "Four new files");
+    assert_eq!(happened(bench.runner.carry_out(&reworded).await), nothing());
+    let inbox = bench.inbox();
+    assert_eq!(inbox.items().len(), 1);
+    assert_eq!(inbox.items()[0].body, "Four new files");
+
+    // Another key is another notification.
+    let second = notify(2, "Backups", "Done");
+    assert_eq!(happened(bench.runner.carry_out(&second).await), nothing());
+    assert_eq!(bench.inbox().items().len(), 2);
+
+    // One the person has dismissed does not come back with the same words,
+    // and the step still counts as done.
+    bench.inbox.send(NotificationCommand::Dismiss {
+        key: format!("workflow:{}", key(2)),
+    });
+    for _ in 0..400 {
+        if bench.inbox().items().len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(bench.inbox().items().len(), 1);
+    assert_eq!(happened(bench.runner.carry_out(&second).await), nothing());
+    assert_eq!(bench.inbox().items().len(), 1);
+    // Nothing can be asked of the inbox afterwards, and nothing needs to be:
+    // the call is safe to make again.
+    assert_eq!(
+        cannot_tell_because(bench.runner.already_happened(&first).await),
+        "This action has no way to ask whether it already happened."
+    );
+}
+
+#[tokio::test]
+async fn a_notification_the_inbox_never_answers_for_is_not_called_shown_or_not_shown() {
+    let bench = Bench::new();
+    let runner_over = |poster: NotificationPoster| {
+        let files: Arc<dyn WorkflowFiles> = bench.files.clone();
+        BuiltinActionRunner::new(poster, bench.chats.lines(), bench.notes.clone(), files)
+    };
+    // An inbox that takes the post in and never says what became of it.
+    let (poster, held) = NotificationPoster::unanswered();
+    let started = Instant::now();
+    assert_eq!(
+        cannot_tell_because(
+            runner_over(poster)
+                .carry_out(&within(notify(1, "Hello", "There"), 150))
+                .await
+        ),
+        "The time this step was given ran out before Sovra's notifications said whether this \
+         one was shown."
+    );
+    assert!(started.elapsed() >= Duration::from_millis(100));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    drop(held);
+
+    // An inbox that goes away with the post taken in and unanswered.
+    let (poster, held) = NotificationPoster::unanswered();
+    let runner = runner_over(poster);
+    let call = notify(2, "Hello", "There");
+    let going_away = async {
+        // It takes the post up and stops before it has said anything.
+        let taken_up = held.recv().await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        drop(taken_up);
+        drop(held);
+    };
+    let (outcome, ()) = tokio::join!(runner.carry_out(&call), going_away);
+    assert_eq!(
+        cannot_tell_because(outcome),
+        "Sovra's notifications stopped before they said whether this one was shown."
+    );
+
+    // An inbox that is not running takes nothing in: that did not happen.
+    let (poster, gone) = NotificationPoster::unanswered();
+    drop(gone);
+    assert_eq!(
+        did_not_happen_because(
+            runner_over(poster)
+                .carry_out(&notify(3, "Hello", "There"))
+                .await
+        ),
+        "Sovra's notifications are not taking anything in right now, so this one was not shown."
+    );
+}
+
+// ---- chat.say --------------------------------------------------------------
+
+#[tokio::test]
+async fn a_line_is_written_once_into_the_workflows_own_chat() {
+    let bench = Bench::new();
+    assert_eq!(
+        happened(bench.runner.carry_out(&say(1, "Found 3 invoices")).await),
+        nothing()
+    );
+    let thread = bench
+        .shelf
+        .thread("tidy-invoices")
+        .expect("the chat was made");
+    // The very chat the core's rule names for this workflow, called what the
+    // workflow is called, listed with the scheduled ones, tied to no schedule.
+    assert_eq!(
+        thread.id,
+        workflow_chat_id(&WorkflowId::from("tidy-invoices"))
+    );
+    assert!(is_workflow_chat(&thread.id));
+    assert!(!thread.id.contains("tidy"));
+    assert_eq!(thread.title, "Tidy invoices");
+    assert_eq!(thread.kind, ConversationKind::Scheduled);
+    assert_eq!(thread.schedule_id, None);
+    assert_eq!(thread.last_message_preview, "Found 3 invoices");
+    assert_eq!(thread.messages.len(), 1);
+    let line = &thread.messages[0];
+    assert_eq!(line.id, format!("workflow-line-{}", key(1)));
+    assert_eq!(line.text, "Found 3 invoices");
+    // Written as the workflow: not by the person, and not as a helper.
+    assert!(is_workflow_line(line));
+    assert_eq!(line.role, MessageRole::Assistant);
+    assert_eq!(line.author, "Workflow");
+    assert!(line.occurred_at.is_some());
+
+    // The same key never adds the line twice.
+    assert_eq!(
+        happened(bench.runner.carry_out(&say(1, "Found 3 invoices")).await),
+        nothing()
+    );
+    assert_eq!(
+        bench.shelf.thread("tidy-invoices").unwrap().messages.len(),
+        1
+    );
+    // Another key adds another line, after the first.
+    assert_eq!(
+        happened(bench.runner.carry_out(&say(2, "Moved them to Paid")).await),
+        nothing()
+    );
+    let thread = bench.shelf.thread("tidy-invoices").unwrap();
+    let said: Vec<&str> = thread
+        .messages
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(said, ["Found 3 invoices", "Moved them to Paid"]);
+    assert_eq!(thread.last_message_preview, "Moved them to Paid");
+
+    // Another workflow has another chat, called "Workflow" when nothing
+    // says what the workflow is called.
+    let mut other = say(3, "Hello from elsewhere");
+    other.workflow = WorkflowId::from("weekly-report");
+    assert_eq!(happened(bench.runner.carry_out(&other).await), nothing());
+    let elsewhere = bench.shelf.thread("weekly-report").unwrap();
+    assert_eq!(elsewhere.title, "Workflow");
+    assert_eq!(elsewhere.messages.len(), 1);
+    assert_eq!(
+        bench.shelf.thread("tidy-invoices").unwrap().messages.len(),
+        2
+    );
+    assert_eq!(bench.shelf.chats.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_line_is_added_to_what_is_already_in_the_chat() {
+    let bench = Bench::new();
+    // The chat is there already, with something a person wrote in it.
+    let workflow = WorkflowId::from("tidy-invoices");
+    let mut thread = workflow_chat_thread(&workflow, "Renamed by me", Timestamp(1));
+    thread
+        .messages
+        .push(ChatMessage::user("user-1", "What did you move?", "Earlier"));
+    thread.pinned = true;
+    bench
+        .shelf
+        .chats
+        .lock()
+        .unwrap()
+        .insert(thread.id.clone(), thread);
+
+    assert_eq!(
+        happened(bench.runner.carry_out(&say(1, "Three invoices")).await),
+        nothing()
+    );
+    let thread = bench.shelf.thread("tidy-invoices").unwrap();
+    let said: Vec<(&str, bool)> = thread
+        .messages
+        .iter()
+        .map(|line| (line.text.as_str(), is_workflow_line(line)))
+        .collect();
+    assert_eq!(
+        said,
+        [("What did you move?", false), ("Three invoices", true)]
+    );
+    // What the person made of the chat is kept.
+    assert_eq!(thread.title, "Renamed by me");
+    assert!(thread.pinned);
+}
+
+#[tokio::test]
+async fn a_line_that_cannot_be_written_says_which_of_the_three_it_is() {
+    let bench = Bench::new();
+    let trouble = &bench.shelf.trouble;
+
+    // The chat cannot be read: nothing was changed.
+    trouble.chat_reads_fail.store(true, Ordering::SeqCst);
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&say(1, "Hello")).await),
+        "Sovra could not open this workflow's chat, so the line was not written."
+    );
+    trouble.chat_reads_fail.store(false, Ordering::SeqCst);
+    assert!(bench.shelf.thread("tidy-invoices").is_none());
+
+    // The write is refused, or made and its answer lost: from here those
+    // are the same, and neither is "did not happen".
+    trouble.chat_writes_fail.store(true, Ordering::SeqCst);
+    let unconfirmed =
+        "Sovra could not confirm that the line was written into this workflow's chat.";
+    assert_eq!(
+        cannot_tell_because(bench.runner.carry_out(&say(1, "Hello")).await),
+        unconfirmed
+    );
+    trouble.chat_writes_fail.store(false, Ordering::SeqCst);
+    trouble.answers_are_lost.store(true, Ordering::SeqCst);
+    assert_eq!(
+        cannot_tell_because(bench.runner.carry_out(&say(1, "Hello")).await),
+        unconfirmed
+    );
+    trouble.answers_are_lost.store(false, Ordering::SeqCst);
+    // It did land that time. The same key again finds it and adds nothing.
+    assert_eq!(
+        bench.shelf.thread("tidy-invoices").unwrap().messages.len(),
+        1
+    );
+    assert_eq!(
+        happened(bench.runner.carry_out(&say(1, "Hello")).await),
+        nothing()
+    );
+    assert_eq!(
+        bench.shelf.thread("tidy-invoices").unwrap().messages.len(),
+        1
+    );
+
+    // A store that never answers: the call ends when its time is up.
+    trouble.writes_never_return.store(true, Ordering::SeqCst);
+    let started = Instant::now();
+    assert_eq!(
+        cannot_tell_because(bench.runner.carry_out(&within(say(2, "Late"), 150)).await),
+        "The time this step was given ran out before Sovra's chats said whether the line was \
+         written."
+    );
+    assert!(started.elapsed() >= Duration::from_millis(100));
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn a_line_has_nowhere_to_go_when_chats_are_not_kept_or_have_stopped() {
+    // Chats are kept nowhere on this computer.
+    let bench = Bench::over(Arc::new(Shelf::default()), false);
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&say(1, "Hello")).await),
+        "Sovra has nowhere to keep chats on this computer right now, so the line was not written."
+    );
+    // Chats have stopped.
+    let mut bench = Bench::new();
+    bench.chats.stop().await;
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&say(1, "Hello")).await),
+        "Sovra's chats are not taking anything in right now, so the line was not written."
+    );
+    assert!(bench.shelf.chats.lock().unwrap().is_empty());
+}
+
+// ---- note.save and note.remove ---------------------------------------------
+
+#[tokio::test]
+async fn a_note_is_saved_once_under_its_key_and_says_which_run_saved_it() {
+    let bench = Bench::new();
+    let save = save_note(1, "Weekly summary", "Nothing new this week");
+    let result = happened(bench.runner.carry_out(&save).await);
+    let id = format!("workflow-note-{}", key(1));
+    assert_eq!(result, Value::record([("note", words(&id))]));
+
+    let notes = bench.shelf.notes();
+    assert_eq!(notes.len(), 1);
+    let note = &notes[0];
+    assert_eq!(note.id, id);
+    assert_eq!(note.kind, ArtifactKind::Note);
+    assert_eq!(note.title, "Weekly summary");
+    assert_eq!(note.content, "Nothing new this week");
+    // Traced back to the workflow's own chat, and to the run that saved it.
+    assert_eq!(
+        note.source.session_id,
+        workflow_chat_id(&WorkflowId::from("tidy-invoices"))
+    );
+    assert_eq!(note.source.message_id, "workflow-run:run-1");
+    assert_eq!(note.source.author, "Workflow");
+    assert!(!note.train_ok && !note.pinned);
+    // It is in the library the Artifacts page reads, and the window is told.
+    assert_eq!(bench.notes.get(&id).await.as_ref(), Some(note));
+    assert!(bench.sent_to_window().iter().any(|event| matches!(
+        event,
+        Event::Artifacts(ArtifactEvent::Saved(saved)) if saved.id == id
+    )));
+
+    // The same key again gives back the same note and saves nothing.
+    assert_eq!(happened(bench.runner.carry_out(&save).await), result);
+    assert_eq!(bench.shelf.notes().len(), 1);
+    assert_eq!(bench.sent_to_window(), [] as [Event; 0]);
+    // Asked afterwards, Sovra finds it.
+    assert_eq!(happened(bench.runner.already_happened(&save).await), result);
+    // The same key from another run of the same event is the same save.
+    let again = call_by(
+        "run-2",
+        BuiltinAction::NoteSave,
+        1,
+        &[
+            ("title", words("Weekly summary")),
+            ("text", words("Nothing new this week")),
+        ],
+    );
+    assert_eq!(happened(bench.runner.carry_out(&again).await), result);
+    assert_eq!(bench.shelf.notes().len(), 1);
+    assert_eq!(
+        bench.shelf.notes()[0].source.message_id,
+        "workflow-run:run-1"
+    );
+
+    // Another key is another note.
+    let other = happened(
+        bench
+            .runner
+            .carry_out(&save_note(2, "Second", "More"))
+            .await,
+    );
+    assert_ne!(note_of(&other), id);
+    assert_eq!(bench.shelf.notes().len(), 2);
+}
+
+#[tokio::test]
+async fn a_note_that_cannot_be_saved_says_which_of_the_three_it_is() {
+    let bench = Bench::new();
+    let trouble = &bench.shelf.trouble;
+    let save = save_note(1, "Weekly summary", "Nothing new");
+
+    // Asked before anything was saved: not found is not "did not happen".
+    let not_found = "Sovra cannot find a note this step saved. It may not have been saved, or it \
+                     may have been removed since.";
+    assert_eq!(
+        cannot_tell_because(bench.runner.already_happened(&save).await),
+        not_found
+    );
+
+    // The write is refused: Sovra cannot vouch for it either way.
+    trouble.artifact_writes_fail.store(true, Ordering::SeqCst);
+    assert_eq!(
+        cannot_tell_because(bench.runner.carry_out(&save).await),
+        "Sovra could not confirm that the note was saved."
+    );
+    trouble.artifact_writes_fail.store(false, Ordering::SeqCst);
+    assert_eq!(bench.shelf.notes(), [] as [Artifact; 0]);
+
+    // The write is made and its answer lost. Asked afterwards Sovra still
+    // cannot tell, and the same key again leaves exactly one note.
+    trouble.answers_are_lost.store(true, Ordering::SeqCst);
+    assert_eq!(
+        cannot_tell_because(bench.runner.carry_out(&save).await),
+        "Sovra could not confirm that the note was saved."
+    );
+    trouble.answers_are_lost.store(false, Ordering::SeqCst);
+    assert_eq!(bench.shelf.notes().len(), 1);
+    assert_eq!(
+        cannot_tell_because(bench.runner.already_happened(&save).await),
+        not_found
+    );
+    let result = happened(bench.runner.carry_out(&save).await);
+    assert_eq!(bench.shelf.notes().len(), 1);
+    assert_eq!(happened(bench.runner.already_happened(&save).await), result);
+
+    // A store that never answers: the call ends when its time is up, and
+    // the library is not left held.
+    trouble.writes_never_return.store(true, Ordering::SeqCst);
+    let started = Instant::now();
+    assert_eq!(
+        cannot_tell_because(
+            bench
+                .runner
+                .carry_out(&within(save_note(2, "Late", "Late"), 150))
+                .await
+        ),
+        "The time this step was given ran out while the note was being saved, so Sovra cannot \
+         tell whether it was."
+    );
+    assert!(started.elapsed() >= Duration::from_millis(100));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    trouble.writes_never_return.store(false, Ordering::SeqCst);
+    assert_eq!(happened(bench.runner.carry_out(&save).await), result);
+
+    // Saved work that cannot be read at all: nothing was changed.
+    let shelf = Arc::new(Shelf::default());
+    shelf
+        .trouble
+        .artifact_reads_fail
+        .store(true, Ordering::SeqCst);
+    let bench = Bench::over(shelf, true);
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&save).await),
+        "Your saved work could not be opened, so the note was not saved."
+    );
+    assert_eq!(
+        did_not_happen_because(
+            bench
+                .runner
+                .carry_out(&remove_note("run-1", 2, "workflow-note-x"))
+                .await
+        ),
+        "Your saved work could not be opened, so the note was not removed."
+    );
+}
+
+#[tokio::test]
+async fn a_note_is_removed_by_the_run_that_saved_it_and_by_no_other() {
+    let bench = Bench::new();
+    let save = save_note(1, "Weekly summary", "Nothing new");
+    let id = note_of(&happened(bench.runner.carry_out(&save).await));
+    bench.sent_to_window();
+
+    // Another run may not remove it.
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&remove_note("run-2", 2, &id)).await),
+        "Sovra did not remove \"Weekly summary\", because this run did not save it."
+    );
+    assert_eq!(bench.shelf.notes().len(), 1);
+
+    // The run that saved it may: the undo is handed what the step gave back.
+    let undo = remove_note("run-1", 3, &id);
+    assert_eq!(happened(bench.runner.carry_out(&undo).await), nothing());
+    assert_eq!(bench.shelf.notes(), [] as [Artifact; 0]);
+    assert!(bench.notes.get(&id).await.is_none());
+    // A soft delete: it left Artifacts and was not destroyed.
+    assert_eq!(
+        bench.shelf.removed.lock().unwrap()[&id].content,
+        "Nothing new"
+    );
+    assert!(bench.sent_to_window().iter().any(|event| matches!(
+        event,
+        Event::Artifacts(ArtifactEvent::Deleted { id: gone }) if *gone == id
+    )));
+    // Again: a note that is already gone counts as removed.
+    assert_eq!(happened(bench.runner.carry_out(&undo).await), nothing());
+    assert_eq!(
+        happened(
+            bench
+                .runner
+                .carry_out(&remove_note("run-1", 4, "no-such-note"))
+                .await
+        ),
+        nothing()
+    );
+    // Asked afterwards whether the save happened, Sovra can no longer tell.
+    assert_eq!(
+        cannot_tell_because(bench.runner.already_happened(&save).await),
+        "Sovra cannot find a note this step saved. It may not have been saved, or it may have \
+         been removed since."
+    );
+}
+
+#[tokio::test]
+async fn a_note_that_is_not_the_runs_own_untouched_note_is_left_alone() {
+    let bench = Bench::new();
+    // Something the person saved themselves.
+    let own = bench
+        .notes
+        .save(a_note_of_the_persons_own("My own note"))
+        .await
+        .expect("saved");
+    assert_eq!(
+        did_not_happen_because(
+            bench
+                .runner
+                .carry_out(&remove_note("run-1", 1, &own.id))
+                .await
+        ),
+        "Sovra did not remove \"My own note\", because this run did not save it."
+    );
+    // Something that carries the run's name without being a note.
+    let page = bench
+        .notes
+        .save(ArtifactDraft {
+            title: "A page".into(),
+            kind: ArtifactKind::Webpage,
+            language: "html".into(),
+            content: "<p>hi</p>".into(),
+            source: ArtifactSource {
+                message_id: "workflow-run:run-1".into(),
+                ..ArtifactSource::default()
+            },
+        })
+        .await
+        .expect("saved");
+    assert_eq!(
+        did_not_happen_because(
+            bench
+                .runner
+                .carry_out(&remove_note("run-1", 2, &page.id))
+                .await
+        ),
+        "Sovra did not remove \"A page\", because this run did not save it."
+    );
+
+    // The run's own note, changed by the person since.
+    let id = note_of(&happened(
+        bench
+            .runner
+            .carry_out(&save_note(3, "Weekly summary", "Nothing new"))
+            .await,
+    ));
+    bench.notes.handle(
+        &tokio::runtime::Handle::current(),
+        ArtifactCommand::Edit {
+            id: id.clone(),
+            title: "Weekly summary".into(),
+            content: "Nothing new, except what I added".into(),
+        },
+    );
+    for _ in 0..400 {
+        if bench
+            .notes
+            .get(&id)
+            .await
+            .is_some_and(|note| !note.versions.is_empty())
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&remove_note("run-1", 4, &id)).await),
+        "Sovra did not remove \"Weekly summary\", because it has been changed since this run \
+         saved it."
+    );
+    assert_eq!(bench.shelf.notes().len(), 3);
+    assert_eq!(
+        bench.notes.get(&id).await.unwrap().content,
+        "Nothing new, except what I added"
+    );
+}
+
+#[tokio::test]
+async fn a_note_that_cannot_be_removed_says_which_of_the_three_it_is() {
+    let bench = Bench::new();
+    let trouble = &bench.shelf.trouble;
+    let id = note_of(&happened(
+        bench
+            .runner
+            .carry_out(&save_note(1, "Weekly summary", "Nothing new"))
+            .await,
+    ));
+    let undo = remove_note("run-1", 2, &id);
+
+    trouble.artifact_writes_fail.store(true, Ordering::SeqCst);
+    assert_eq!(
+        cannot_tell_because(bench.runner.carry_out(&undo).await),
+        "Sovra could not confirm that the note was removed."
+    );
+    trouble.artifact_writes_fail.store(false, Ordering::SeqCst);
+    assert_eq!(bench.shelf.notes().len(), 1);
+
+    trouble.writes_never_return.store(true, Ordering::SeqCst);
+    assert_eq!(
+        cannot_tell_because(bench.runner.carry_out(&within(undo.clone(), 150)).await),
+        "The time this step was given ran out while the note was being removed, so Sovra cannot \
+         tell whether it was."
+    );
+    trouble.writes_never_return.store(false, Ordering::SeqCst);
+
+    // The same undo again, once the store answers, removes it.
+    assert_eq!(happened(bench.runner.carry_out(&undo).await), nothing());
+    assert_eq!(bench.shelf.notes(), [] as [Artifact; 0]);
+}
+
+#[tokio::test]
+async fn saving_a_note_and_putting_it_back_leaves_artifacts_as_it_was() {
+    let bench = Bench::new();
+    let kept = bench
+        .notes
+        .save(a_note_of_the_persons_own("Kept"))
+        .await
+        .expect("saved");
+    let save = save_note(1, "Weekly summary", "Nothing new");
+    let result = happened(bench.runner.carry_out(&save).await);
+    // The undo is filled in from what the step gave back, by the rule the
+    // journal fills it with, and runs under a key of its own.
+    let undo = BuiltinAction::NoteSave
+        .spec()
+        .undo
+        .expect("saving a note can be put back");
+    assert_eq!(undo.action.as_str(), "note.remove");
+    let mut put_back = call(BuiltinAction::NoteRemove, 2, &[]);
+    put_back.inputs = undo
+        .fill(
+            &save.inputs,
+            Some(&result),
+            &BuiltinAction::NoteRemove.spec().inputs,
+        )
+        .expect("the undo can be filled in");
+    assert_eq!(happened(bench.runner.carry_out(&put_back).await), nothing());
+    let left: Vec<String> = bench
+        .shelf
+        .notes()
+        .into_iter()
+        .map(|note| note.id)
+        .collect();
+    assert_eq!(left, [kept.id]);
+}
+
+// ---- the file actions, as far as the port --------------------------------
+
+#[tokio::test]
+async fn every_file_action_is_handed_to_the_files_port_and_its_answer_comes_back() {
+    let bench = Bench::new();
+    let calls = file_calls();
+    assert_eq!(calls.len(), 7);
+    let answer = ActionOutcome::DidNotHappen {
+        reason: "There is no file called \"a.pdf\" in \"Inbox\".".to_owned(),
+    };
+    bench.files.answers(answer.clone());
+    for call in &calls {
+        assert_eq!(
+            bench.runner.carry_out(call).await,
+            answer,
+            "{}",
+            call.action
+        );
+        assert_eq!(
+            bench.runner.already_happened(call).await,
+            answer,
+            "{}",
+            call.action
+        );
+    }
+    // Each call reached the port whole: nothing added, nothing left out.
+    assert_eq!(*bench.files.carried_out.lock().unwrap(), calls);
+    assert_eq!(*bench.files.asked.lock().unwrap(), calls);
+    // A move told to replace is the same action, and arrives as the final
+    // call it is.
+    let mut replace = calls[4].clone();
+    replace
+        .inputs
+        .insert("replace".to_owned(), Value::YesNo(true));
+    replace.class = BuiltinAction::FilesMove
+        .spec()
+        .facts()
+        .class_of_call(&replace.inputs);
+    assert_eq!(replace.class, EffectClass::Final);
+    assert_eq!(bench.runner.carry_out(&replace).await, answer);
+    assert_eq!(
+        bench.files.carried_out.lock().unwrap().last(),
+        Some(&replace)
+    );
+}
+
+/// Waits for the worker that was let go on to say what it saw.
+async fn seen_by_worker(files: &StandInFiles) -> SeenByWorker {
+    for _ in 0..1_000 {
+        if let Some(seen) = *files.seen.lock().unwrap() {
+            return seen;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the worker never went on");
+}
+
+#[tokio::test]
+async fn a_file_action_on_a_disk_that_does_not_answer_ends_at_its_deadline() {
+    // The worker is stuck before it has changed anything: opening a folder
+    // on a disk that has gone away, say.
+    let bench = Bench::new();
+    let let_go = bench.files.blocks();
+    let started = Instant::now();
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&a_move_within(150)).await),
+        "The time this step was given ran out before anything was changed."
+    );
+    assert!(started.elapsed() >= Duration::from_millis(100));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    // "Did not happen" is a promise: when the disk answers at last, the
+    // worker finds it may no longer begin.
+    let_go.send(()).unwrap();
+    assert_eq!(
+        seen_by_worker(&bench.files).await,
+        SeenByWorker {
+            told_to_stop: true,
+            may_begin: false
+        }
+    );
+
+    // The worker is stuck after it began to change something.
+    let bench = Bench::new();
+    bench.files.begins_first.store(true, Ordering::SeqCst);
+    let let_go = bench.files.blocks();
+    let started = Instant::now();
+    assert_eq!(
+        cannot_tell_because(bench.runner.carry_out(&a_move_within(150)).await),
+        "The time this step was given ran out while Sovra was working on the files, so it \
+         cannot tell yet how far it got."
+    );
+    assert!(started.elapsed() >= Duration::from_millis(100));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let_go.send(()).unwrap();
+    assert_eq!(
+        seen_by_worker(&bench.files).await,
+        SeenByWorker {
+            told_to_stop: true,
+            may_begin: false
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_file_worker_that_falls_over_is_answered_for_honestly() {
+    let bench = Bench::new();
+    bench.files.falls_over.store(true, Ordering::SeqCst);
+    assert_eq!(
+        did_not_happen_because(bench.runner.carry_out(&file_calls().remove(2)).await),
+        "Sovra's work on the files stopped before anything was changed."
+    );
+}
+
+// ---- nothing private is logged ---------------------------------------------
+
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+    type Writer = Self;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+#[tokio::test]
+async fn the_log_names_the_action_and_how_it_ended_and_nothing_a_person_wrote() {
+    let captured = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(captured.clone())
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .finish();
+    let _logging = tracing::subscriber::set_default(subscriber);
+
+    let bench = Bench::new();
+    happened(
+        bench
+            .runner
+            .carry_out(&notify(1, "SECRET-TITLE", "SECRET-BODY"))
+            .await,
+    );
+    happened(bench.runner.carry_out(&say(2, "SECRET-LINE")).await);
+    let note = happened(
+        bench
+            .runner
+            .carry_out(&save_note(3, "SECRET-NOTE-TITLE", "SECRET-NOTE-TEXT"))
+            .await,
+    );
+    did_not_happen_because(
+        bench
+            .runner
+            .carry_out(&remove_note("run-2", 4, &note_of(&note)))
+            .await,
+    );
+    bench.files.answers(ActionOutcome::CannotTell {
+        reason: "SECRET-REASON".to_owned(),
+    });
+    let mut reading = file_calls().remove(1);
+    reading
+        .inputs
+        .insert("file".to_owned(), words("SECRET-FILE.txt"));
+    cannot_tell_because(bench.runner.carry_out(&reading).await);
+    bench
+        .shelf
+        .trouble
+        .chat_writes_fail
+        .store(true, Ordering::SeqCst);
+    cannot_tell_because(bench.runner.carry_out(&say(5, "SECRET-LINE-2")).await);
+
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    // It says which action, under which key, and which of the three.
+    assert!(log.contains("workflow action"), "{log}");
+    assert!(log.contains("action=notify.show"), "{log}");
+    assert!(log.contains("action=files.read_text"), "{log}");
+    assert!(log.contains(&format!("key={}", key(1))), "{log}");
+    for ended in ["happened", "did not happen", "cannot tell"] {
+        assert!(
+            log.contains(&format!("ended=\"{ended}\"")),
+            "{ended}: {log}"
+        );
+    }
+    // And nothing a person wrote, nor a reason that may quote it.
+    assert!(!log.contains("SECRET"), "{log}");
+    assert!(!log.contains("/home/sam"), "{log}");
+    assert!(!log.contains("a.txt"), "{log}");
+}

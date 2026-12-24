@@ -9,6 +9,92 @@ enum Action {
     Load,
     Save(Box<ChatThread>),
     Delete { session: String, at: Timestamp },
+    Say(Box<Say>),
+}
+
+/// One line to add to a conversation that Sovra itself writes into, such as a
+/// workflow's own chat.
+struct Say {
+    /// The conversation as it is made when this line is its first. Its id
+    /// says which conversation the line goes into.
+    first: ChatThread,
+    /// The line. Its id is its key: a line whose id is already in the
+    /// conversation is not added a second time.
+    line: sovra_core::ChatMessage,
+    at: Timestamp,
+    heard: tokio::sync::oneshot::Sender<Result<Said, NotSaid>>,
+}
+
+/// What became of a line that was to be added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Said {
+    Added,
+    /// A line with this key was already there. Nothing was changed.
+    AlreadyThere,
+}
+
+/// Why a line was not added, or may not have been.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotSaid {
+    /// Chats are kept nowhere on this computer right now. Nothing was changed.
+    NowhereToKeep,
+    /// The conversation could not be read. Nothing was changed.
+    CouldNotOpen,
+    /// The conversation was written and the store did not confirm it.
+    NotConfirmed,
+}
+
+/// Adds lines to conversations through the one ordered owner of saved chats,
+/// so a line never races a snapshot of the same conversation.
+#[derive(Clone)]
+pub(crate) struct ChatLines {
+    commands: Sender<Action>,
+}
+
+impl ChatLines {
+    /// Asks for `line` to be added to the conversation `first` names. When
+    /// that conversation is not saved yet it starts as `first`; when it is,
+    /// the saved one is kept as it is and only the line is added. `None`
+    /// means chats have stopped and nothing was taken in.
+    pub(crate) fn say(
+        &self,
+        first: ChatThread,
+        line: sovra_core::ChatMessage,
+        at: Timestamp,
+    ) -> Option<tokio::sync::oneshot::Receiver<Result<Said, NotSaid>>> {
+        let (heard, hears) = tokio::sync::oneshot::channel();
+        self.commands
+            .try_send(Action::Say(Box::new(Say {
+                first,
+                line,
+                at,
+                heard,
+            })))
+            .ok()
+            .map(|()| hears)
+    }
+}
+
+/// Adds one line to its conversation, once.
+async fn say(store: Option<&Arc<dyn MemoryStore>>, say: &Say) -> Result<Said, NotSaid> {
+    let Some(store) = store else {
+        return Err(NotSaid::NowhereToKeep);
+    };
+    let found = store.chat_thread(&say.first.id).await.map_err(|error| {
+        tracing::warn!(%error, "failed to open a conversation to add a line");
+        NotSaid::CouldNotOpen
+    })?;
+    let mut thread = found.unwrap_or_else(|| say.first.clone());
+    if thread.messages.iter().any(|line| line.id == say.line.id) {
+        return Ok(Said::AlreadyThere);
+    }
+    thread.messages.push(say.line.clone());
+    thread.refresh_summary(say.at.max(thread.updated_at));
+    store.save_chat_thread(&thread).await.map_err(|error| {
+        tracing::warn!(%error, "failed to save a conversation after adding a line");
+        NotSaid::NotConfirmed
+    })?;
+    Ok(Said::Added)
 }
 
 /// How often reading the saved chats is tried before giving up.
@@ -180,6 +266,27 @@ impl ChatHistoryRuntime {
                 }
                 Applied::Done
             }
+            Action::Say(asked) => {
+                // Never kept to be tried again: whoever asked hears how it
+                // ended and asks again with the same key if they want to.
+                let ended = say(store, &asked).await;
+                let _ = asked.heard.send(ended);
+                Applied::Done
+            }
+        }
+    }
+
+    /// The way to add single lines to conversations Sovra itself writes into.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used once the workflow action runner is given to the driver at start-up"
+        )
+    )]
+    pub(crate) fn lines(&self) -> ChatLines {
+        ChatLines {
+            commands: self.commands.clone(),
         }
     }
 
@@ -232,6 +339,7 @@ mod tests {
                 Action::Load => "load".to_owned(),
                 Action::Save(thread) => format!("save {} {}", thread.id, thread.title),
                 Action::Delete { session, .. } => format!("delete {session}"),
+                Action::Say(asked) => format!("say {} {}", asked.first.id, asked.line.id),
             })
             .collect()
     }
