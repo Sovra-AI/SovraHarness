@@ -120,15 +120,20 @@ pub(super) fn compared_shape(test: &Comparison, left: Option<&Shape>) -> Shape {
     match (test, left) {
         (Comparison::IsMoreThan { .. }, _) => Shape::Number,
         (Comparison::Contains { .. }, Some(Shape::List(of))) => (**of).clone(),
-        (Comparison::Contains { .. }, _) => Shape::Text,
         (
             Comparison::Equals { .. } | Comparison::IsEmpty | Comparison::IsOneOf { .. },
-            Some(shape @ (Shape::Text | Shape::Number | Shape::YesNo)),
+            Some(shape @ (Shape::Number | Shape::YesNo)),
         ) => shape.clone(),
+        // Words, or something whose kind is not known yet, is compared with
+        // words.
         (
-            Comparison::Equals { .. } | Comparison::IsEmpty | Comparison::IsOneOf { .. },
-            Some(Shape::List(_) | Shape::Record(_)) | None,
-        ) => Shape::Text,
+            Comparison::Contains { .. }
+            | Comparison::Equals { .. }
+            | Comparison::IsEmpty
+            | Comparison::IsOneOf { .. },
+            Some(Shape::Text | Shape::List(_) | Shape::Record(_)) | None,
+        )
+        | (Comparison::Contains { .. }, Some(Shape::Number | Shape::YesNo)) => Shape::Text,
     }
 }
 
@@ -406,11 +411,10 @@ impl StepEditor {
                 (Comparison::Equals { value }, Some(shape)) => fits(value, shape),
                 (Comparison::Contains { value }, Some(Shape::Text)) => fits(value, &Shape::Text),
                 (Comparison::Contains { value }, Some(Shape::List(of))) => fits(value, of),
-                (Comparison::Contains { .. }, Some(_)) => false,
                 (Comparison::IsMoreThan { value }, Some(Shape::Number)) => {
                     fits(value, &Shape::Number)
                 }
-                (Comparison::IsMoreThan { .. }, Some(_)) => false,
+                (Comparison::Contains { .. } | Comparison::IsMoreThan { .. }, Some(_)) => false,
                 (Comparison::IsOneOf { values }, Some(shape)) => {
                     values.iter().all(|value| value.fits(shape))
                 }

@@ -163,6 +163,10 @@ pub(super) fn reference_words(definition: &Definition, reference: &Reference) ->
     }
 }
 
+/// The step that stands beside a step that was found: the one before it, or
+/// the one after it. `None` at that end of its list.
+struct Beside<'a>(Option<&'a Step>);
+
 /// The steps that have certainly run by the time `user` does, in order, and
 /// the step directly before `user` in its own list. `None` when `user` is not
 /// in the workflow.
@@ -174,11 +178,11 @@ fn sure_before<'a>(
     user: &StepId,
     sure: &mut Vec<&'a Step>,
     depth: usize,
-) -> Option<Option<&'a Step>> {
+) -> Option<Beside<'a>> {
     let mut previous = None;
     for step in steps {
         if step.id() == user {
-            return Some(previous);
+            return Some(Beside(previous));
         }
         if let Step::If(inner) = step
             && depth < MAX_READ_DEPTH
@@ -290,7 +294,7 @@ pub(super) fn sources_for(
     wanted: Wanted<'_>,
 ) -> Vec<SourceStep> {
     let mut sure = Vec::new();
-    let Some(previous) = sure_before(&definition.steps, user, &mut sure, 0) else {
+    let Some(Beside(previous)) = sure_before(&definition.steps, user, &mut sure, 0) else {
         return Vec::new();
     };
     let own_question = definition
@@ -390,7 +394,7 @@ impl SpanUnit {
 /// 1.5 hours. Less than a second reads as 0 seconds.
 pub(super) fn split_span(ms: u64) -> (u64, SpanUnit) {
     for unit in [SpanUnit::Days, SpanUnit::Hours, SpanUnit::Minutes] {
-        if ms > 0 && ms % unit.ms() == 0 {
+        if ms > 0 && ms.is_multiple_of(unit.ms()) {
             return (ms / unit.ms(), unit);
         }
     }
@@ -592,10 +596,10 @@ pub(super) fn guards_final(
     catalogue: &ActionCatalogue,
     ask: &StepId,
 ) -> bool {
-    fn after<'a>(steps: &'a [Step], id: &StepId, depth: usize) -> Option<Option<&'a Step>> {
+    fn after<'a>(steps: &'a [Step], id: &StepId, depth: usize) -> Option<Beside<'a>> {
         for (at, step) in steps.iter().enumerate() {
             if step.id() == id {
-                return Some(steps.get(at + 1));
+                return Some(Beside(steps.get(at + 1)));
             }
             if let Step::If(inner) = step
                 && depth < MAX_READ_DEPTH
@@ -610,11 +614,13 @@ pub(super) fn guards_final(
         None
     }
     match after(&definition.steps, ask, 0) {
-        Some(Some(Step::Do(step))) => {
+        Some(Beside(Some(Step::Do(step)))) => {
             catalogue.facts(&step.action).strictest_class(&step.inputs)
                 == sovra_core::workflows::EffectClass::Final
         }
-        Some(Some(Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None)
+        Some(Beside(
+            Some(Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None,
+        ))
         | None => false,
     }
 }

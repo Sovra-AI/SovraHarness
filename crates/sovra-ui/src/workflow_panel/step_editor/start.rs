@@ -1,7 +1,7 @@
 //! What the step editor shows for what starts a workflow, and for the limits
 //! every workflow has.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::ButtonVariants as _, h_flex};
@@ -263,11 +263,10 @@ impl StepEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut parts = self.top_notes(&BTreeMap::new(), cx);
+        let mut parts = self.top_notes(&BTreeSet::new(), cx);
         let when = self.definition.when;
-        let mut start = self
-            .section("workflow-step-start-part", "When it starts", cx)
-            .child(Self::choices(
+        let mut start =
+            Self::section("workflow-step-start-part", "When it starts", cx).child(Self::choices(
                 "workflow-step-start",
                 "",
                 vec![
@@ -275,7 +274,7 @@ impl StepEditor {
                     ("at-a-time", "At a time".to_owned()),
                 ],
                 Some(usize::from(matches!(when, When::AtATime { .. }))),
-                pick(|this, at, _, cx| {
+                &pick(|this, at, _, cx| {
                     let edits = match (at, this.definition.when) {
                         (0, When::AtATime { .. }) => this.set_when(When::ByHand),
                         (1, When::ByHand) => this.set_when(When::AtATime {
@@ -309,7 +308,7 @@ impl StepEditor {
                     ("once", "Once, at a date and time".to_owned()),
                 ],
                 form,
-                pick(|this, at, _, cx| {
+                &pick(|this, at, _, cx| {
                     if let Some(cadence) = this.start_form(at) {
                         let edits = this.set_when(When::AtATime { cadence });
                         // The boxes under the choice are for another form now.
@@ -349,7 +348,7 @@ impl StepEditor {
                             "On",
                             days,
                             DAYS.iter().position(|(day, ..)| *day == weekday),
-                            pick(|this, at, _, cx| {
+                            &pick(|this, at, _, cx| {
                                 let (Some((weekday, ..)), When::AtATime { cadence }) =
                                     (DAYS.get(at), this.definition.when)
                                 else {
@@ -473,15 +472,13 @@ impl StepEditor {
 
     fn limits_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let limits = self.definition.limits;
-        let mut section = self
-            .section("workflow-step-limits", "Limits", cx)
-            .child(Self::help(
-                "workflow-step-limits-help".to_owned(),
-                "Every workflow has limits. A run that reaches one stops and says which. \
+        let mut section = Self::section("workflow-step-limits", "Limits", cx).child(Self::help(
+            "workflow-step-limits-help".to_owned(),
+            "Every workflow has limits. A run that reaches one stops and says which. \
                  Raising a limit lets this workflow do more, so Sovra shows it to you as a \
                  change of its own before the workflow is turned on.",
-                cx,
-            ));
+            cx,
+        ));
         for limit in Limit::ALL {
             if limit == Limit::Queue && limits.overlap == Overlap::Skip {
                 continue;
@@ -512,7 +509,7 @@ impl StepEditor {
                         ("queue", "Let it wait its turn".to_owned()),
                     ],
                     Some(usize::from(limits.overlap == Overlap::Queue)),
-                    pick(|this, at, _, cx| {
+                    &pick(|this, at, _, cx| {
                         let mut limits = this.definition.limits;
                         limits.overlap = if at == 0 {
                             Overlap::Skip

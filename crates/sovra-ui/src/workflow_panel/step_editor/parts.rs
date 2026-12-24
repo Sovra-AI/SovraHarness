@@ -12,8 +12,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
 use sovra_core::workflows::{Part, Reference, Template, pickable_actions};
 
@@ -173,7 +172,6 @@ impl StepEditor {
 
     /// A group of fields under a heading.
     pub(super) fn section(
-        &self,
         id: &str,
         title: &str,
         cx: &App,
@@ -286,7 +284,7 @@ impl StepEditor {
         label: &str,
         options: Vec<Option2>,
         chosen: Option<usize>,
-        pick: Pick,
+        pick: &Pick,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -818,7 +816,7 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let list = self.action_list(true, window, cx);
-        self.section("workflow-step-new", "Choose what the new step does", cx)
+        Self::section("workflow-step-new", "Choose what the new step does", cx)
             .children(self.field_notes(&FieldId::Action, cx))
             .child(list)
             .into_any_element()

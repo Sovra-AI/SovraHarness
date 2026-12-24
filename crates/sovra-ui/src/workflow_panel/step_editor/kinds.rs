@@ -1,7 +1,7 @@
 //! What the step editor shows for each kind of step: a **Do** and its inputs,
 //! an **Ask me first**, an **If**, a **Wait** and a **Stop**.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::ButtonVariants as _, h_flex, switch::Switch, v_flex};
@@ -29,7 +29,6 @@ const ONLY_WRITTEN_HERE: &str =
     "A folder has to be chosen here, so you can see exactly where this workflow reaches.";
 const NOT_CHECKED_YET: &str = "Sovra goes by the name written here. It does not yet check that \
      the person answering is really them.";
-
 
 impl StepEditor {
     pub(super) fn step_parts(
@@ -70,7 +69,7 @@ impl StepEditor {
                 .map(|unit| (unit.key(), unit.words().to_owned()))
                 .collect(),
             chosen,
-            pick(move |this, at, _, cx| {
+            &pick(move |this, at, _, cx| {
                 let Some(unit) = SpanUnit::ALL.get(at).copied() else {
                     return;
                 };
@@ -125,10 +124,9 @@ impl StepEditor {
         let t = design::tokens(cx);
         let catalogue = self.catalogue.clone();
         let spec = catalogue.get(&step.action);
-        let mut names: BTreeMap<String, ()> =
-            step.inputs.keys().map(|name| (name.clone(), ())).collect();
+        let mut names: BTreeSet<String> = step.inputs.keys().cloned().collect();
         if let Some(spec) = spec {
-            names.extend(spec.inputs.keys().map(|name| (name.clone(), ())));
+            names.extend(spec.inputs.keys().cloned());
         }
         let mut parts = self.top_notes(&names, cx);
 
@@ -176,7 +174,7 @@ impl StepEditor {
         let choosing = self.choosing_action;
         let list = choosing.then(|| self.action_list(false, window, cx));
         parts.push(
-            self.section("workflow-step-does", "What this step does", cx)
+            Self::section("workflow-step-does", "What this step does", cx)
                 .child(Self::label(&title, cx))
                 .child(Self::help(
                     "workflow-step-does-help".to_owned(),
@@ -237,7 +235,7 @@ impl StepEditor {
             let field = FieldId::How(name.clone());
             let of = name.clone();
             parts.push(
-                self.section(
+                Self::section(
                     &format!("workflow-step-part-{name}"),
                     &label_of(name, ""),
                     cx,
@@ -285,7 +283,7 @@ impl StepEditor {
         name: &str,
         wanted: &InputSpec,
         stricter: bool,
-        names: &BTreeMap<String, ()>,
+        names: &BTreeSet<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -328,19 +326,20 @@ impl StepEditor {
             .get(&self.key(&field))
             .copied()
             .or(stored)
-            .filter(|how| ways.contains(how) || is_folder)
+            .filter(|how| ways.contains(how))
             .or_else(|| ways.first().copied())
             .unwrap_or(How::Later);
 
-        let mut block = self
-            .section(&format!("workflow-step-part-{name}"), &heading, cx)
-            .when(!wanted.help.is_empty(), |section| {
+        let mut block = Self::section(&format!("workflow-step-part-{name}"), &heading, cx).when(
+            !wanted.help.is_empty(),
+            |section| {
                 section.child(Self::help(
                     format!("workflow-step-part-{name}-help"),
                     &wanted.help,
                     cx,
                 ))
-            });
+            },
+        );
 
         if is_folder {
             let (icon, said) = match given {
@@ -430,7 +429,7 @@ impl StepEditor {
                 "How to give it",
                 options,
                 ways.iter().position(|way| *way == how),
-                pick(move |this, at, _, cx| {
+                &pick(move |this, at, _, cx| {
                     let Some(way) = offered.get(at).copied() else {
                         return;
                     };
@@ -635,13 +634,13 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let t = design::tokens(cx);
-        let mut parts = self.top_notes(&BTreeMap::new(), cx);
+        let mut parts = self.top_notes(&BTreeSet::new(), cx);
         let guards = guards_final(&self.definition, &self.catalogue, &step.id);
 
         let question =
             self.text_with_results(&Owner::Question, "Question", &step.question, window, cx);
         parts.push(
-            self.section("workflow-step-question-part", "The question", cx)
+            Self::section("workflow-step-question-part", "The question", cx)
                 .child(Self::help(
                     "workflow-step-question-help".to_owned(),
                     "What Sovra asks, in your own words.",
@@ -652,7 +651,7 @@ impl StepEditor {
         );
 
         // The answer.
-        let mut answer = self.section("workflow-step-answer-part", "The answer", cx);
+        let mut answer = Self::section("workflow-step-answer-part", "The answer", cx);
         if guards {
             answer = answer.child(Self::line(
                 "workflow-step-answer-locked".to_owned(),
@@ -679,7 +678,7 @@ impl StepEditor {
                     ("details", "A few details".to_owned()),
                 ],
                 Some(chosen),
-                pick(move |this, at, _, cx| {
+                &pick(move |this, at, _, cx| {
                     let built = this.with_ask(|ask| {
                         ask.answer = match (at, &ask.answer) {
                             (0, _) => AskKind::Approval,
@@ -795,7 +794,7 @@ impl StepEditor {
                             ("yes-no", "Yes or no".to_owned()),
                         ],
                         kinds.iter().position(|kind| *kind == detail.kind),
-                        pick(move |this, picked, _, cx| {
+                        &pick(move |this, picked, _, cx| {
                             let built = this.with_ask(|ask| {
                                 if let AskKind::Form { fields } = &mut ask.answer
                                     && let (Some(detail), Some(kind)) =
@@ -866,9 +865,8 @@ impl StepEditor {
             [Who::Person { name }, ..] => Some(name.clone()),
             [Who::Me, ..] => Some(String::new()),
         };
-        let mut who = self
-            .section("workflow-step-who-part", "Who may answer", cx)
-            .child(Self::choices(
+        let mut who =
+            Self::section("workflow-step-who-part", "Who may answer", cx).child(Self::choices(
                 "workflow-step-who",
                 "",
                 vec![
@@ -876,7 +874,7 @@ impl StepEditor {
                     ("someone", "Someone I name".to_owned()),
                 ],
                 Some(usize::from(named.is_some())),
-                pick(|this, at, _, cx| {
+                &pick(|this, at, _, cx| {
                     let built = this.with_ask(|ask| {
                         let me = ask.who == [Who::Me];
                         match (at, me) {
@@ -934,15 +932,14 @@ impl StepEditor {
             OnExpiry::AskSomeoneElse { .. } => 2,
         };
         let codes: Vec<u8> = ways.iter().map(|(_, code)| *code).collect();
-        let mut waiting = self
-            .section("workflow-step-waits-part", "How long it waits", cx)
+        let mut waiting = Self::section("workflow-step-waits-part", "How long it waits", cx)
             .child(waits)
             .child(Self::choices(
                 "workflow-step-expiry",
                 "When nobody answers in time",
                 ways.into_iter().map(|(option, _)| option).collect(),
                 codes.iter().position(|code| *code == now),
-                pick(move |this, at, _, cx| {
+                &pick(move |this, at, _, cx| {
                     let code = codes.get(at).copied().unwrap_or(0);
                     let built = this.with_ask(|ask| {
                         ask.on_expiry = match (code, &ask.on_expiry) {
@@ -1012,14 +1009,14 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let t = design::tokens(cx);
-        let mut parts = self.top_notes(&BTreeMap::new(), cx);
+        let mut parts = self.top_notes(&BTreeSet::new(), cx);
         let left = self.looked_at_shape(step);
         let unset = step.left.step.as_str() == NOTHING_YET;
 
         let open = self.picker == Some(Picker::LookAt);
         let list = open.then(|| self.source_list(Wanted::LookAt, None, window, cx));
         parts.push(
-            self.section("workflow-step-look-part", "What to look at", cx)
+            Self::section("workflow-step-look-part", "What to look at", cx)
                 .child(Self::line(
                     "workflow-step-look-at".to_owned(),
                     IconName::Link,
@@ -1087,14 +1084,13 @@ impl StepEditor {
             Comparison::IsOneOf { .. } => 4,
         };
         let codes: Vec<u8> = offered.iter().map(|(_, code)| *code).collect();
-        let mut compare = self
-            .section("workflow-step-compare-part", "What to check", cx)
-            .child(Self::choices(
+        let mut compare =
+            Self::section("workflow-step-compare-part", "What to check", cx).child(Self::choices(
                 "workflow-step-compare",
                 "It",
                 offered.into_iter().map(|(option, _)| option).collect(),
                 codes.iter().position(|code| *code == now),
-                pick(move |this, at, _, cx| {
+                &pick(move |this, at, _, cx| {
                     let code = codes.get(at).copied().unwrap_or(3);
                     let built = this.with_if(|step| {
                         let kept = match &step.test {
@@ -1173,7 +1169,7 @@ impl StepEditor {
                         "Compare with",
                         vec![("yes", "yes".to_owned()), ("no", "no".to_owned())],
                         on,
-                        pick(|this, at, _, cx| {
+                        &pick(|this, at, _, cx| {
                             let built = this.with_if(|step| {
                                 let value = Input::Value(Value::YesNo(at == 0));
                                 if let Comparison::Equals { .. } = step.test {
@@ -1251,7 +1247,7 @@ impl StepEditor {
                         )
                         .children(self.field_notes(&field, cx));
                 }
-                let adds = wanted.clone();
+                let adds = wanted;
                 compare = compare.child(
                     h_flex().w_full().min_w_0().flex_wrap().child(
                         design::button("workflow-step-one-of-add", "Add a value", cx)
@@ -1294,11 +1290,10 @@ impl StepEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut parts = self.top_notes(&BTreeMap::new(), cx);
+        let mut parts = self.top_notes(&BTreeSet::new(), cx);
         let until = matches!(step.wait, WaitFor::Until { .. });
-        let mut wait = self
-            .section("workflow-step-wait-part", "How long to wait", cx)
-            .child(Self::choices(
+        let mut wait =
+            Self::section("workflow-step-wait-part", "How long to wait", cx).child(Self::choices(
                 "workflow-step-wait-kind",
                 "Wait",
                 vec![
@@ -1306,10 +1301,9 @@ impl StepEditor {
                     ("until", "Until a date and time".to_owned()),
                 ],
                 Some(usize::from(until)),
-                pick(|this, at, _, cx| {
+                &pick(|this, at, _, cx| {
                     // A day from now, on the minute, is where "until" starts.
                     let tomorrow = Timestamp((this.now.0 / 60_000) * 60_000 + 86_400_000);
-                    let most = this.definition.limits.run_time_ms;
                     let built = this.with_wait(|wait| {
                         wait.wait = match (at, wait.wait) {
                             (0, WaitFor::Until { at_most_ms, .. }) => {
@@ -1317,7 +1311,8 @@ impl StepEditor {
                             }
                             (1, WaitFor::Duration { ms }) => WaitFor::Until {
                                 at: tomorrow,
-                                at_most_ms: ms.max(86_400_000).min(most.max(ms)),
+                                // The length they had is the longest it may now wait.
+                                at_most_ms: ms,
                             },
                             (_, same) => same,
                         };
@@ -1368,10 +1363,10 @@ impl StepEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut parts = self.top_notes(&BTreeMap::new(), cx);
+        let mut parts = self.top_notes(&BTreeSet::new(), cx);
         let message = self.text_with_results(&Owner::Message, "Message", &step.message, window, cx);
         parts.push(
-            self.section(
+            Self::section(
                 "workflow-step-message-part",
                 "What it says when it stops",
                 cx,

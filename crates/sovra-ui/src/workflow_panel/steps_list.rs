@@ -24,10 +24,10 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
-    list, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    Window, div, list, px,
 };
 use sovra_core::workflows::{
     BoxKind, Definition, Edit, FlowScene, Report, Sentence, SequenceRef, Severity, Slot, StepId,
@@ -85,12 +85,16 @@ enum Drag {
         step: StepId,
         from: Point<Pixels>,
     },
-    /// The step is being dragged.
+    /// The step is being dragged. `target` is the place it would go to if it
+    /// were let go now, worked out each time the pointer moves.
     Carry {
         step: StepId,
-        at: Point<Pixels>,
+        target: Option<usize>,
     },
 }
+
+/// How many frames after a row is asked for the list looks at it again.
+const REVEAL_FRAMES: u8 = 2;
 
 /// A workflow as a list of sentences. See the module documentation.
 pub struct StepsList {
@@ -110,12 +114,16 @@ pub struct StepsList {
     /// The **If** a person asked to remove, while the list asks whether the
     /// steps under it should go too.
     removing: Option<StepId>,
+    /// The row to bring into sight, and for how many more frames to look:
+    /// a row grows once the keyboard is on it, so it is looked at again once
+    /// it has been drawn.
+    reveal: Option<(usize, u8)>,
 }
 
 impl std::fmt::Debug for StepsList {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StepsList")
-            .field("rows", &self.rows.rows.len())
+            .field("rows", &self.rows.all.len())
             .field("editable", &self.editable)
             .field("cursor", &self.cursor)
             .field("mode", &self.mode)
@@ -168,6 +176,7 @@ impl StepsList {
             mode: Mode::Idle,
             drag: Drag::None,
             removing: None,
+            reveal: None,
         }
     }
 
@@ -214,7 +223,7 @@ impl StepsList {
             self.removing = None;
         }
         let top = self.list.logical_scroll_top();
-        self.list.reset(self.rows.rows.len());
+        self.list.reset(self.rows.all.len());
         self.list.scroll_to(top);
         cx.notify();
     }
@@ -233,7 +242,7 @@ impl StepsList {
             .copied()
         {
             self.cursor = self.selected.clone().map(Cursor::Step);
-            self.list.scroll_to_reveal_item(row);
+            self.reveal = Some((row, REVEAL_FRAMES));
         }
         cx.notify();
     }
@@ -265,6 +274,27 @@ impl StepsList {
     // -----------------------------------------------------------------------
     // Places
     // -----------------------------------------------------------------------
+
+    /// Moves the list so that the row at `row` is in sight: whole when it
+    /// fits, and from its first line when it does not. A row that has never
+    /// been drawn has no height yet, so it is put at the top.
+    fn bring_into_sight(&self, row: usize) {
+        let top = ListOffset {
+            item_ix: row,
+            offset_in_item: Pixels::ZERO,
+        };
+        let view = self.list.viewport_bounds();
+        match self.list.bounds_for_item(row) {
+            Some(drawn) if view.size.height > Pixels::ZERO => {
+                if drawn.top() < view.top() || drawn.size.height > view.size.height {
+                    self.list.scroll_to(top);
+                } else if drawn.bottom() > view.bottom() {
+                    self.list.scroll_by(drawn.bottom() - view.bottom());
+                }
+            }
+            Some(_) | None => self.list.scroll_to(top),
+        }
+    }
 
     fn cursor_row(&self) -> Option<usize> {
         match self.cursor.as_ref()? {
@@ -345,15 +375,13 @@ impl StepsList {
         }
     }
 
-    /// The place a dragged step would go to if it were let go now: the
-    /// nearest one it may go to among those in sight.
-    fn carried_target(&self) -> Option<usize> {
-        let Drag::Carry { step, at } = &self.drag else {
-            return None;
-        };
+    /// The place a step dragged to `at` would go to: the nearest one it may
+    /// go to among those in sight. This asks the list where its rows are, so
+    /// it is for when the pointer moves and never for drawing a row.
+    fn target_under(&self, step: &StepId, at: Point<Pixels>) -> Option<usize> {
         let row = self.rows.by_step.get(step).copied()?;
         let view = self.list.viewport_bounds();
-        if !view.contains(at) {
+        if !view.contains(&at) {
             return None;
         }
         self.places_for(row)
@@ -364,6 +392,14 @@ impl StepsList {
             })
             .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
             .map(|(_, target)| target)
+    }
+
+    /// The place a dragged step would go to if it were let go now.
+    fn carried_target(&self) -> Option<usize> {
+        match &self.drag {
+            Drag::Carry { target, .. } => *target,
+            Drag::None | Drag::Press { .. } => None,
+        }
     }
 
     /// The gap that is lit: the one a drag is over, or the one the keyboard chose.
@@ -383,7 +419,7 @@ impl StepsList {
     // -----------------------------------------------------------------------
 
     fn put_cursor(&mut self, row: usize, cx: &mut Context<Self>) {
-        let cursor = match self.rows.rows.get(row).map(|row| &row.kind) {
+        let cursor = match self.rows.all.get(row).map(|row| &row.kind) {
             Some(RowKind::Step(step)) => Cursor::Step(step.step.clone()),
             Some(RowKind::When { .. }) => Cursor::When,
             Some(RowKind::Heading { .. } | RowKind::Gap { .. }) | None => return,
@@ -395,12 +431,12 @@ impl StepsList {
             self.cursor = Some(cursor);
             self.removing = None;
         }
-        self.list.scroll_to_reveal_item(row);
+        self.reveal = Some((row, REVEAL_FRAMES));
         cx.notify();
     }
 
     fn open(&mut self, row: usize, cx: &mut Context<Self>) {
-        match self.rows.rows.get(row).map(|row| &row.kind) {
+        match self.rows.all.get(row).map(|row| &row.kind) {
             Some(RowKind::Step(step)) => {
                 cx.emit(StepsListEvent::OpenStep {
                     step: step.step.clone(),
@@ -437,7 +473,7 @@ impl StepsList {
         if let Mode::Moving { target, .. } | Mode::Adding { target } = &mode
             && let Some(row) = self.rows.gap_row.get(target)
         {
-            self.list.scroll_to_reveal_item(*row);
+            self.reveal = Some((*row, REVEAL_FRAMES));
         }
         self.mode = mode;
         cx.notify();
@@ -621,8 +657,8 @@ impl StepsList {
                     .to_pixels(window.rem_size());
                 if (at.x - from.x).abs().max((at.y - from.y).abs()) > slop {
                     self.drag = Drag::Carry {
+                        target: self.target_under(step, at),
                         step: step.clone(),
-                        at,
                     };
                     self.mode = Mode::Idle;
                     self.removing = None;
@@ -631,8 +667,8 @@ impl StepsList {
             }
             Drag::Carry { step, .. } => {
                 self.drag = Drag::Carry {
+                    target: self.target_under(step, at),
                     step: step.clone(),
-                    at,
                 };
                 // Near the top or the bottom edge the list moves on, so a
                 // step can be carried further than what is in sight.
@@ -972,12 +1008,15 @@ impl StepsList {
         } else {
             None
         };
-        match words {
-            Some(words) => row
+        if let Some(words) = words {
+            return row
                 .child(
                     design::button(("workflow-steps-add", target), words.clone(), cx)
                         .ghost()
                         .icon(IconName::Plus)
+                        // The keyboard adds a step with A, so that Tab goes
+                        // from the list straight to the buttons of its row.
+                        .tab_stop(false)
                         .accessibility_label(if last_of_all && !place.empty_list {
                             SharedString::from(format!("Add a step: {name}"))
                         } else {
@@ -985,25 +1024,24 @@ impl StepsList {
                         })
                         .on_click(add),
                 )
-                .into_any_element(),
-            None => {
-                let label = SharedString::from(format!("Add a step: {name}"));
-                row.child(
-                    div()
-                        .opacity(w.plus_idle_opacity)
-                        .hover(|spot| spot.opacity(1.))
-                        .child(
-                            design::round_icon_button(("workflow-steps-add", target), w.plus)
-                                .icon(IconName::Plus)
-                                .ghost()
-                                .accessibility_label(label.clone())
-                                .tooltip(label)
-                                .on_click(add),
-                        ),
-                )
-                .into_any_element()
-            }
+                .into_any_element();
         }
+        let label = SharedString::from(format!("Add a step: {name}"));
+        row.child(
+            div()
+                .opacity(w.plus_idle_opacity)
+                .hover(|spot| spot.opacity(1.))
+                .child(
+                    design::round_icon_button(("workflow-steps-add", target), w.plus)
+                        .icon(IconName::Plus)
+                        .ghost()
+                        .tab_stop(false)
+                        .accessibility_label(label.clone())
+                        .tooltip(label)
+                        .on_click(add),
+                ),
+        )
+        .into_any_element()
     }
 
     /// The buttons of the row the keyboard is on: everything that can be done
@@ -1098,7 +1136,7 @@ impl StepsList {
 
     /// The one question the list asks: whether an **If** should go with the
     /// steps under it.
-    fn remove_question(&self, at: usize, row: &StepRow, cx: &mut Context<Self>) -> AnyElement {
+    fn remove_question(at: usize, row: &StepRow, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let id = &row.step;
         let inside = match row.inside {
@@ -1368,7 +1406,7 @@ impl StepsList {
                         card.child(self.step_actions(at, row, cx))
                     })
                     .when(self.removing.as_ref() == Some(id), |card| {
-                        card.child(self.remove_question(at, row, cx))
+                        card.child(Self::remove_question(at, row, cx))
                     }),
             )
             .into_any_element()
@@ -1376,7 +1414,7 @@ impl StepsList {
 
     fn row(&self, at: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.rows.clone();
-        let Some(row) = rows.rows.get(at) else {
+        let Some(row) = rows.all.get(at) else {
             return div().into_any_element();
         };
         match &row.kind {
@@ -1458,6 +1496,15 @@ impl StepsList {
 impl Render for StepsList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = design::tokens(cx);
+        // Before the rows are laid out, while the list can still be asked
+        // where they were.
+        if let Some((row, left)) = self.reveal.take() {
+            self.bring_into_sight(row);
+            if left > 0 {
+                self.reveal = Some((row, left - 1));
+                cx.on_next_frame(window, |_, _, cx| cx.notify());
+            }
+        }
         v_flex()
             .id("workflow-steps")
             .test_support()

@@ -72,7 +72,7 @@ pub(super) struct Row {
 /// Every row, top to bottom, and where to find things in them.
 #[derive(Debug, Default)]
 pub(super) struct Rows {
-    pub(super) rows: Vec<Row>,
+    pub(super) all: Vec<Row>,
     pub(super) by_step: HashMap<StepId, usize>,
     /// The rows the arrow keys stop on: the **When**, then every step.
     pub(super) stops: Vec<usize>,
@@ -176,19 +176,19 @@ impl Rows {
     /// The rows under the step at `row`: everything up to the next row that is
     /// no deeper than it.
     pub(super) fn under(&self, row: usize) -> std::ops::Range<usize> {
-        let depth = self.rows.get(row).map_or(0, |row| row.depth);
+        let depth = self.all.get(row).map_or(0, |row| row.depth);
         let end = self
-            .rows
+            .all
             .iter()
             .enumerate()
             .skip(row + 1)
             .find(|(_, later)| later.depth <= depth)
-            .map_or(self.rows.len(), |(at, _)| at);
+            .map_or(self.all.len(), |(at, _)| at);
         row + 1..end
     }
 
     pub(super) fn step(&self, row: usize) -> Option<&StepRow> {
-        match &self.rows.get(row)?.kind {
+        match &self.all.get(row)?.kind {
             RowKind::Step(step) => Some(step),
             RowKind::When { .. } | RowKind::Heading { .. } | RowKind::Gap { .. } => None,
         }
@@ -206,7 +206,7 @@ impl Found {
 
 impl<'a> Builder<'a> {
     fn push(&mut self, depth: usize, kind: RowKind) {
-        let at = self.out.rows.len();
+        let at = self.out.all.len();
         match &kind {
             RowKind::When { .. } => self.out.stops.push(at),
             RowKind::Step(step) => {
@@ -219,7 +219,7 @@ impl<'a> Builder<'a> {
             }
             RowKind::Heading { .. } => {}
         }
-        self.out.rows.push(Row { depth, kind });
+        self.out.all.push(Row { depth, kind });
     }
 
     fn gap(&mut self, slot: &Slot, depth: usize) {

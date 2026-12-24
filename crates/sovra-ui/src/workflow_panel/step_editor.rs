@@ -18,7 +18,7 @@ mod kinds;
 mod parts;
 mod start;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -237,6 +237,8 @@ pub struct StepEditor {
     problems: HashMap<Key, SharedString>,
     /// The fields whose change has been sent and not yet answered.
     sent: Vec<Key>,
+    /// The boxes to fill in again from the workflow when they are next drawn.
+    resync: HashSet<Key>,
     refused: Option<Refused>,
     /// What the last change did besides what was asked: which inputs a new
     /// action kept.
@@ -294,6 +296,7 @@ impl StepEditor {
             drafts: HashMap::new(),
             problems: HashMap::new(),
             sent: Vec::new(),
+            resync: HashSet::new(),
             refused: None,
             notice: None,
             picker: None,
@@ -322,6 +325,9 @@ impl StepEditor {
         for key in std::mem::take(&mut self.sent) {
             self.drafts.remove(&key);
             self.how.remove(&key);
+            // Its box shows what the workflow holds now, as the workflow
+            // writes it.
+            self.resync.insert(key);
         }
         self.refused = None;
         if let Some((_, step)) = &self.adding
@@ -398,6 +404,7 @@ impl StepEditor {
             self.drafts.remove(key);
             self.how.remove(key);
             // The box is filled in again from the workflow on the next frame.
+            self.resync.insert(key.clone());
         }
         let here = self.subject_key();
         let field = from
@@ -435,7 +442,7 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) {
         let field = FieldId::How(input.to_owned());
-        let key = (format!("step:{step}"), field.clone());
+        let key = (format!("step:{step}"), field);
         match edits::folder(&self.definition, &self.catalogue, step, input, location) {
             Ok(edits) => {
                 self.problems.remove(&key);
@@ -488,19 +495,43 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         let key = self.key(field);
-        if self.drafts.get(&key).is_some_and(|draft| draft == accepted) {
-            self.drafts.remove(&key);
-        }
-        let draft = self.drafts.get(&key).cloned();
+        let again = self.resync.remove(&key);
+        let searching = matches!(field, FieldId::ActionSearch | FieldId::SourceSearch);
         if let Some(known) = self.fields.get_mut(field) {
-            known.accepted = accepted.to_owned();
+            let changed = known.accepted != accepted;
+            accepted.clone_into(&mut known.accepted);
             let input = known.input.clone();
-            if draft.is_none() && input.read(cx).value().as_ref() != accepted {
-                let accepted = accepted.to_owned();
-                input.update(cx, |input, cx| input.set_value(accepted, window, cx));
+            if searching {
+                return input;
+            }
+            // What is typed and not saved is read from the box itself on
+            // every draw, so it never depends on when the box's own events
+            // arrive. The box follows the workflow when what it held was
+            // sent or refused, and when the workflow changed under a box
+            // nobody had typed in.
+            let shown = input.read(cx).value().to_string();
+            let untouched = !self.drafts.contains_key(&key);
+            if again || (changed && untouched) {
+                self.drafts.remove(&key);
+                if shown != accepted {
+                    let accepted = accepted.to_owned();
+                    input.update(cx, |input, cx| input.set_value(accepted, window, cx));
+                }
+            } else if shown == accepted {
+                self.drafts.remove(&key);
+            } else {
+                self.drafts.insert(key, shown);
             }
             return input;
         }
+        if again || self.drafts.get(&key).is_some_and(|draft| draft == accepted) {
+            self.drafts.remove(&key);
+        }
+        let draft = if searching {
+            None
+        } else {
+            self.drafts.get(&key).cloned()
+        };
         let start = draft.unwrap_or_else(|| accepted.to_owned());
         let placeholder = placeholder.to_owned();
         let input = cx.new(|cx| {
@@ -535,17 +566,12 @@ impl StepEditor {
     }
 
     fn typed(&mut self, field: &FieldId, cx: &mut Context<Self>) {
-        let Some(known) = self.fields.get(field) else {
+        if !self.fields.contains_key(field) {
             return;
-        };
-        let text = known.input.read(cx).value().to_string();
-        let key = self.key(field);
-        if text == known.accepted {
-            self.drafts.remove(&key);
-        } else {
-            self.drafts.insert(key.clone(), text);
         }
-        self.problems.remove(&key);
+        // Whether the text is saved is read from the box when it is drawn.
+        // What was said about the old text no longer holds.
+        self.problems.remove(&self.key(field));
         cx.notify();
     }
 
@@ -565,6 +591,7 @@ impl StepEditor {
             Ok(edits) if edits.is_empty() => {
                 // Written another way, it is what the workflow holds already.
                 self.drafts.remove(&key);
+                self.resync.insert(key);
                 cx.notify();
             }
             Ok(edits) => self.send_from(key, edits, cx),
@@ -700,15 +727,15 @@ impl StepEditor {
     }
 
     /// The input of a **Do** step a finding is about, when its words name one.
-    fn input_named(finding: &Finding, inputs: &BTreeMap<String, ()>) -> Option<String> {
+    fn input_named(finding: &Finding, inputs: &BTreeSet<String>) -> Option<String> {
         inputs
-            .keys()
+            .iter()
             .find(|name| finding.message.contains(&format!("\"{name}\"")))
             .cloned()
     }
 
     /// The findings to show beside the input called `input`.
-    pub(super) fn findings_beside(&self, input: &str, all: &BTreeMap<String, ()>) -> Vec<&Finding> {
+    pub(super) fn findings_beside(&self, input: &str, all: &BTreeSet<String>) -> Vec<&Finding> {
         self.findings()
             .into_iter()
             .filter(|finding| Self::input_named(finding, all).as_deref() == Some(input))
@@ -737,11 +764,7 @@ impl StepEditor {
             Some(EditorSubject::Step(step)) => match self.definition.find(step) {
                 Some(found) => {
                     let (number, text) = self.words.get(step).cloned().unwrap_or_default();
-                    (
-                        kind_icon(kind_of(found)),
-                        format!("Step {number}"),
-                        text,
-                    )
+                    (kind_icon(kind_of(found)), format!("Step {number}"), text)
                 }
                 None => (
                     IconName::CircleDashed,
@@ -817,7 +840,7 @@ impl StepEditor {
     /// What stands over the fields: a refusal that belongs to no field, what
     /// the last change did, and what the checker found that belongs to no
     /// field.
-    fn top_notes(&self, beside_fields: &BTreeMap<String, ()>, cx: &App) -> Vec<AnyElement> {
+    fn top_notes(&self, beside_fields: &BTreeSet<String>, cx: &App) -> Vec<AnyElement> {
         let mut notes = Vec::new();
         if let Some(refused) = &self.refused
             && refused.subject == self.subject_key()
@@ -968,24 +991,29 @@ impl StepEditor {
             cx,
         );
         let remove_id = id.clone();
-        self.section("workflow-step-about", "Name and note", cx)
+        Self::section("workflow-step-about", "Name and note", cx)
             .child(name)
             .child(note)
             .child(
-                h_flex().w_full().min_w_0().flex_wrap().gap(t.space.compact).child(
-                    design::button("workflow-step-remove", "Remove this step", cx)
-                        .ghost()
-                        .icon(IconName::Trash)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if inside > 0 && !this.removing {
-                                this.removing = true;
-                                cx.notify();
-                                return;
-                            }
-                            let step = remove_id.clone();
-                            this.send(&FieldId::Remove, vec![Edit::RemoveStep { step }], cx);
-                        })),
-                ),
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.compact)
+                    .child(
+                        design::button("workflow-step-remove", "Remove this step", cx)
+                            .ghost()
+                            .icon(IconName::Trash)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if inside > 0 && !this.removing {
+                                    this.removing = true;
+                                    cx.notify();
+                                    return;
+                                }
+                                let step = remove_id.clone();
+                                this.send(&FieldId::Remove, vec![Edit::RemoveStep { step }], cx);
+                            })),
+                    ),
             )
             .when(self.removing && inside > 0, |section| {
                 let confirm = id.clone();
@@ -1026,15 +1054,17 @@ impl StepEditor {
                                         cx,
                                     )
                                     .danger()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let step = confirm.clone();
-                                        this.removing = false;
-                                        this.send(
-                                            &FieldId::Remove,
-                                            vec![Edit::RemoveStep { step }],
-                                            cx,
-                                        );
-                                    })),
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            let step = confirm.clone();
+                                            this.removing = false;
+                                            this.send(
+                                                &FieldId::Remove,
+                                                vec![Edit::RemoveStep { step }],
+                                                cx,
+                                            );
+                                        },
+                                    )),
                                 )
                                 .child(
                                     design::button("workflow-step-remove-no", "Keep them", cx)
