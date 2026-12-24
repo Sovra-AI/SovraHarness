@@ -81,6 +81,9 @@ fn until(from: Timestamp, to: Timestamp) -> Duration {
     Duration::from_millis(u64::try_from(to.0.saturating_sub(from.0)).unwrap_or(0))
 }
 
+/// The least the timer sleeps between two looks at the store.
+const SHORTEST_NAP: Duration = Duration::from_millis(10);
+
 fn after(at: Timestamp, nap: Duration) -> Timestamp {
     Timestamp(at.0.saturating_add(i64::try_from(nap.as_millis()).unwrap_or(i64::MAX)))
 }
@@ -130,7 +133,8 @@ pub(super) async fn keep_time(
                 settings.retry_nap
             }
         };
-        let planned = bell.sleep_until(after(now, nap));
+        // Never a busy loop, whatever the settings say.
+        let planned = bell.sleep_until(after(now, nap.max(SHORTEST_NAP)));
         let mut wake = tokio::time::Instant::now() + until(clock.now(), planned);
         loop {
             tokio::select! {

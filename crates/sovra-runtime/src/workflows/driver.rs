@@ -888,6 +888,11 @@ impl Supervisor {
         };
         if let Some(known) = self.known.get_mut(run) {
             known.deadline = facts.deadline;
+            if !held {
+                // Its task was let go on, so it is not waiting its turn,
+                // whatever an earlier look at it could not find out.
+                known.queued = false;
+            }
             return held && !known.queued;
         }
         self.known.insert(

@@ -4,12 +4,14 @@
 use std::collections::BTreeSet;
 
 use sovra_core::workflows::{
-    Answer, Definition, NotRunReason, Outcome, Overlap, RunId, TriggerEventId, WorkflowError,
+    Answer, Choice, Definition, LimitHit, NotRunReason, Outcome, Overlap, RunId, StopReason,
+    TriggerEventId, WorkflowError,
 };
 use sovra_runtime::workflows::{DriverError, NotRunWhy, StartOutcome};
 
 use super::support::{
-    CrashPoint, DAY, Life, Rig, act, all_waiting, ask, ended, question, say, tell, text, workflow,
+    CrashPoint, Cue, DAY, Life, Rig, act, all_waiting, ask, ended, question, say, tell, text,
+    workflow,
 };
 
 /// Asks, then tells: a run of it waits until it is answered.
@@ -248,6 +250,52 @@ async fn a_restart_gives_a_run_that_had_not_begun_its_turn_when_nothing_else_is_
     let asked = question(&driver, &second).await;
     say(&driver, &second, &asked, Answer::Yes).await.unwrap();
     assert_eq!(ended(&driver, &second).await, Outcome::Done);
+}
+
+/// A run's time counts from when its event was claimed. One that waits its
+/// turn past its own limit ends without ever starting a step.
+#[tokio::test]
+async fn a_run_that_waits_its_turn_past_its_own_time_ends_without_starting() {
+    let mut definition = workflow("line", vec![tell("tell")]);
+    definition.limits.overlap = Overlap::Queue;
+    let rig = Rig::with(definition);
+    // The first run's step fails every try, so it waits for a person, for
+    // as long as that takes.
+    rig.world
+        .cue("test.tell", [Cue::Refuse, Cue::Refuse, Cue::Refuse]);
+    let driver = rig.driver().await;
+    let first = rig.press(&driver, "line", "press-1").await;
+    let trouble = question(&driver, &first).await;
+    let second = queued(press_and_tick(&rig, &driver, "press-2").await);
+    all_waiting(&driver).await;
+
+    // An hour is all a run of this workflow has.
+    rig.advance(60 * 60_000);
+    driver.look_at_timers().await.unwrap();
+    assert_eq!(
+        ended(&driver, &second).await,
+        Outcome::Stopped {
+            why: StopReason::Limit {
+                limit: LimitHit::RunTime
+            }
+        }
+    );
+    assert_eq!(rig.disk.events(&second).len(), 3);
+    // Only the first run's three tries ever reached the runner.
+    assert_eq!(rig.world.calls().len(), 3);
+    assert!(rig.world.calls().iter().all(|seen| seen.run == first));
+
+    // The first run still waits, and can still be decided.
+    all_waiting(&driver).await;
+    assert_eq!(driver.report().await.unwrap().runs_known, 1);
+    let leave = Answer::Decision {
+        choice: Choice::LeaveIt,
+    };
+    say(&driver, &first, &trouble, leave).await.unwrap();
+    assert!(matches!(
+        ended(&driver, &first).await,
+        Outcome::Failed { .. }
+    ));
 }
 
 #[tokio::test]

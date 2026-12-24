@@ -8,7 +8,7 @@ use sovra_core::workflows::{
 use sovra_runtime::workflows::{DriverError, NotRunWhy, SetAsideWhy, StartOutcome};
 
 use super::support::{
-    CrashPoint, Cue, Life, Rig, all_waiting, ask, ended, kinds, question, say, tell, until,
+    CrashPoint, Cue, Life, Rig, all_waiting, ask, count, ended, kinds, question, say, tell, until,
     workflow,
 };
 
@@ -163,6 +163,18 @@ async fn stopping_a_workflow_stops_each_of_its_runs_and_no_other() {
         .await
         .unwrap();
     assert!(matches!(again, StartOutcome::Started { .. }));
+    assert_eq!(rig.world.calls(), []);
+
+    // After a restart the stopped runs are still stopped, and nothing else is.
+    drop(driver);
+    let driver = rig.driver().await;
+    all_waiting(&driver).await;
+    for run in [&first, &second] {
+        assert_eq!(ended(&driver, run).await, stopped_by_me());
+        assert_eq!(count(&rig.disk.events(run), "resumed"), 0);
+    }
+    assert_eq!(driver.runs_in_progress().await.unwrap().len(), 2);
+    assert_eq!(driver.open_questions().await.unwrap().len(), 2);
     assert_eq!(rig.world.calls(), []);
 }
 
