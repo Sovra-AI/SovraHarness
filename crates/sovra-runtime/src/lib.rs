@@ -82,6 +82,10 @@ pub use terminal::TerminalConfig;
 mod teams;
 mod training;
 mod workflow_desk;
+mod workflow_runs;
+pub use workflow_runs::{
+    WorkflowServices, WorkflowStoreGiver, WorkflowStoreTaker, workflow_store_handoff,
+};
 pub mod workflows;
 pub use ai_tiers::LayaSetup;
 pub use groups::{GroupServices, QrEncoder, TransportFactory, TransportFuture};
@@ -492,6 +496,7 @@ pub fn start_with_auth(
             projects: None,
             updates: None,
             presence: None,
+            workflows: None,
         },
     )
 }
@@ -565,6 +570,9 @@ pub struct RuntimeServices {
     /// Answers other copies of Sovra, counts what keeps this one running, and stops
     /// in order on a signal. `None` for runs without a window.
     pub presence: Option<PresenceConfig>,
+    /// Where workflow runs are kept and what carries their actions out. `None`
+    /// leaves workflows to be built and kept, and never run.
+    pub workflows: Option<WorkflowServices>,
 }
 
 impl std::fmt::Debug for RuntimeServices {
@@ -686,6 +694,7 @@ async fn serve(
         projects: projects_directory,
         updates: updates_config,
         presence,
+        workflows: workflow_services,
     } = services;
     // First, so another copy is answered while the saved work is still opening, and
     // last in front of the window, so it counts what every service reports.
@@ -844,10 +853,14 @@ async fn serve(
         terminal.project_access(),
     );
     artifact_library.attach_mining(Arc::clone(&code_tools));
+    // The desk names each workflow it turns off; whatever runs workflows
+    // listens, and the desk knows nothing more of it.
+    let (workflow_turned_off, workflows_turned_off) = async_channel::unbounded();
     let workflow_desk = workflow_desk::WorkflowDesk::start(
         memory.clone(),
         artifact_library.clone(),
         events.clone(),
+        workflow_turned_off,
         &handle,
     );
     // Before the runtimes whose events become notifications (Code, updates,
@@ -858,6 +871,16 @@ async fn serve(
         events,
         &handle,
         memory_control.projects().clone(),
+    );
+    // After the inbox and the counting: a question that waits becomes an item
+    // behind the bell, and a run in progress keeps Sovra when its window closes.
+    // The driver itself comes up in the background, once its store is open.
+    let workflow_runs = workflow_runs::WorkflowRuns::start(
+        workflow_services,
+        workflow_desk.reader(),
+        workflows_turned_off,
+        events.clone(),
+        &handle,
     );
     let screens = screens::ScreenRuntime::new(
         artifact_library.clone(),
@@ -1242,6 +1265,7 @@ async fn serve(
             Command::Microsoft(command) => microsoft.send(command),
             Command::Schedule(command) => schedules.send(command),
             Command::WorkflowDesk(command) => workflow_desk.send(command),
+            Command::Workflow(command) => workflow_runs.send(command),
             Command::Group(command) => {
                 if let Err(reply) = groups.send(command) {
                     let _ = events.send(Event::Group(reply)).await;
@@ -1950,6 +1974,8 @@ async fn serve(
     code.stop().await;
     training.stop().await;
     screens.stop();
+    // The runs first: a run asks the desk for its version of the workflow.
+    workflow_runs.stop().await;
     // Before the library: a change being saved goes through it.
     workflow_desk.stop().await;
     artifact_library.stop().await;

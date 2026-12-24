@@ -267,12 +267,22 @@ fn main() -> anyhow::Result<ExitCode> {
     // The composition root picks the memory backend; the runtime opens it on its own
     // executor. Swapping to a remote server (or another backend) happens here only.
     let memory_dir = data_dir.as_path().join("memory");
+    // One opening of the database serves both memory and workflow runs: a
+    // folder has one owner at a time. The runs' store is handed over from
+    // inside the memory factory, once the database is open.
+    let (give_runs_store, take_runs_store) = sovra_runtime::workflow_store_handoff();
     let memory: sovra_runtime::MemoryFactory = Box::new(move || {
         Box::pin(async move {
             let store = SurrealStore::open(StoreConfig::on_disk(memory_dir)).await?;
+            give_runs_store.give(Arc::new(store.clone()));
             Ok(Arc::new(store) as Arc<dyn MemoryStore>)
         })
     });
+    // Nothing in this build carries out the built-in workflow actions yet, so
+    // nobody takes the runs' store: workflows are kept and changed, and never
+    // run. Handing `take_runs_store` and a runner to `workflows` below is all
+    // that starting them takes.
+    drop(take_runs_store);
     let model_repository = sovra_providers::ModelRepository::new(
         data_dir.as_path().join("models"),
         credential_store(&data_dir),
@@ -457,6 +467,7 @@ fn main() -> anyhow::Result<ExitCode> {
                 policy: sovra_core::updates::CheckPolicy::default(),
                 startup_delay: std::time::Duration::from_secs(20),
             }),
+            workflows: None,
         },
     )
     .context("failed to start the runtime")?;

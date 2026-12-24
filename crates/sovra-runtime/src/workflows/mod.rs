@@ -14,8 +14,8 @@
 //! Everything it needs arrives through [`DriverPorts`]. It names no database,
 //! carries out no action itself, and reads no clock but the one it is given.
 //!
-//! It is a service with a Rust API and nothing else: no `Command`, no `Event`
-//! and no screen reach it yet.
+//! It is a service with a Rust API. `crate::workflow_runs` starts it, owns it
+//! and puts `Command::Workflow` and `Event::Workflow` in front of it.
 
 mod control;
 mod driver;
@@ -40,8 +40,9 @@ pub use driver::{Notices, Stopped, StoppedEverything, WorkflowDriver};
 /// Where a driver finds the exact version of a workflow a run keeps to.
 ///
 /// A run names its workflow and the hash it started with, and finishes on that
-/// version whatever is edited later. The real source arrives with the piece
-/// that keeps workflows; [`MemoryDefinitions`] is enough for tests.
+/// version whatever is edited later. The real source is the workflow desk's
+/// (`crate::workflow_desk::DeskDefinitions`); [`MemoryDefinitions`] is enough
+/// for tests.
 #[async_trait]
 pub trait DefinitionSource: Send + Sync {
     /// The version `hash` of `workflow`, or `None` when Sovra no longer has it.

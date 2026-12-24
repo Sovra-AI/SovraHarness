@@ -399,3 +399,82 @@ fn an_update_asks_about_work_but_not_about_phone_access_alone() {
         "2 sessions are working and phone access is on. Open Sovra to see it or to stop it."
     );
 }
+
+fn workflows(tracker: &mut Tracker, in_progress: usize, needs_you: usize) -> Option<Residency> {
+    tracker.observe(&Event::Workflow(WorkflowEvent::Standing(
+        crate::workflow_runs::RunsStanding {
+            in_progress,
+            needs_you,
+            questions: needs_you,
+            everything_stopped: None,
+        },
+    )))
+}
+
+#[test]
+fn a_workflow_run_in_progress_or_waiting_for_an_answer_keeps_sovra() {
+    let mut tracker = Tracker::default();
+    assert_eq!(workflows(&mut tracker, 0, 0), None, "nothing runs");
+    assert!(!tracker.now().stays());
+
+    let running = workflows(&mut tracker, 1, 0).expect("a run started");
+    assert!(running.stays());
+    assert_eq!((running.workflows, running.workflow_questions), (1, 0));
+    assert_eq!(running.sentence(), "1 workflow is running.");
+    assert_eq!(
+        running.will_stop(),
+        ["1 workflow run, until Sovra is opened again"]
+    );
+    assert!(!running.interrupts_agents());
+
+    // The same run now waits for the person: counted once, as a question.
+    let asking = workflows(&mut tracker, 1, 1).expect("it asked");
+    assert_eq!((asking.workflows, asking.workflow_questions), (0, 1));
+    assert_eq!(asking.sentence(), "1 workflow needs you.");
+    assert_eq!(
+        asking.keep_question().0,
+        "Keep Sovra running?",
+        "no session is interrupted"
+    );
+
+    let many = workflows(&mut tracker, 5, 2).expect("more started");
+    assert_eq!(
+        many.sentence(),
+        "3 workflows are running and 2 workflows need you."
+    );
+    assert_eq!(
+        many.will_stop(),
+        [
+            "3 workflow runs, until Sovra is opened again",
+            "2 workflows waiting for your answer, until Sovra is opened again"
+        ]
+    );
+    // A run carries on after an update, so an update does not ask about it.
+    assert_eq!(many.update_stops(), [] as [String; 0]);
+
+    assert_eq!(workflows(&mut tracker, 5, 2), None, "the same counts are no news");
+    let done = workflows(&mut tracker, 0, 0).expect("everything ended");
+    assert!(!done.stays());
+}
+
+#[test]
+fn other_workflow_events_are_not_counted() {
+    let mut tracker = Tracker::default();
+    assert_eq!(
+        tracker.observe(&Event::Workflow(WorkflowEvent::Resumed)),
+        None
+    );
+    assert_eq!(
+        tracker.observe(&Event::Workflow(WorkflowEvent::Questions {
+            questions: Vec::new(),
+            more: 0
+        })),
+        None
+    );
+}
+
+#[test]
+fn an_older_sovra_that_says_nothing_of_workflows_reads_as_none_running() {
+    let old: Residency = serde_json::from_str(r#"{"working":1}"#).unwrap();
+    assert_eq!((old.workflows, old.workflow_questions), (0, 0));
+}

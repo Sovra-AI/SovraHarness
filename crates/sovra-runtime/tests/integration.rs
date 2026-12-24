@@ -34,4 +34,5 @@ mod storage;
 mod teams_artifacts;
 mod voice;
 mod workflow_desk;
+mod workflow_runs;
 mod workflows;

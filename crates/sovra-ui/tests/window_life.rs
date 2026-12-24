@@ -45,6 +45,8 @@ const WORKING: Residency = Residency {
     commands: 0,
     terminals: 0,
     replies: 0,
+    workflows: 0,
+    workflow_questions: 0,
     training: false,
     phone_access: false,
 };
@@ -705,6 +707,8 @@ fn the_questions_fit_every_window_and_work_by_keyboard(cx: &mut TestAppContext) 
         commands: 2,
         terminals: 2,
         replies: 1,
+        workflows: 2,
+        workflow_questions: 1,
         training: true,
         phone_access: true,
     };

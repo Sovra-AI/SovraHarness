@@ -99,10 +99,12 @@ impl WorkflowDesk {
         store: Option<Arc<dyn MemoryStore>>,
         artifacts: ArtifactRuntime,
         events: Sender<Event>,
+        turned_off: Sender<WorkflowId>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
         let (messages, inbox) = async_channel::bounded(QUEUE);
         let worker = Worker {
+            turned_off,
             artifacts,
             records: store.map_or_else(|| Records::Session(BTreeMap::new()), Records::Store),
             events: events.clone(),
@@ -144,10 +146,6 @@ impl WorkflowDesk {
     }
 
     /// A way for other parts of the runtime to ask the desk and be answered.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the callers arrive with the next pieces")
-    )]
     pub(crate) fn reader(&self) -> DeskReader {
         DeskReader {
             messages: self.messages.clone(),
@@ -177,14 +175,6 @@ pub(crate) struct DeskReader {
     messages: Sender<Message>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the callers arrive with the next pieces: the chat tools ask, and whatever \
-                  runs workflows reads the version in use"
-    )
-)]
 impl DeskReader {
     async fn asked<T>(
         &self,
@@ -201,6 +191,10 @@ impl DeskReader {
     /// Does one of the things Sovra's helper may ask for, and says how it
     /// went: the workflow as it now is, the refusal with its reasons and fix,
     /// or that the change waits for the person.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the chat tools are its caller, and arrive next")
+    )]
     pub(crate) async fn ask(&self, request: HelperRequest) -> HelperAnswer {
         let command = request.into_command();
         match self.asked(|reply| Message::Asked { command, reply }).await {
@@ -233,6 +227,13 @@ impl DeskReader {
     }
 
     /// Every workflow that is on, with the version in use and what starts it.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "starting workflows at their time is its caller, and arrives later"
+        )
+    )]
     pub(crate) async fn on_workflows(&self) -> Result<Vec<OnWorkflow>, String> {
         self.asked(|reply| Message::OnList { reply }).await?
     }
@@ -249,13 +250,6 @@ pub(crate) struct DeskDefinitions {
     at_hand: Mutex<VecDeque<(WorkflowId, DefinitionHash, Arc<Definition>)>>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the driver is given this when the app starts it, in the next piece"
-    )
-)]
 impl DeskDefinitions {
     pub(crate) fn new(desk: DeskReader) -> Self {
         Self {
@@ -421,6 +415,9 @@ struct Worker {
     /// Who inside Sovra is waiting to hear how the command being handled
     /// went. They are handed the first event it sends.
     asked: Mutex<Option<oneshot::Sender<DeskEvent>>>,
+    /// Told the name of each workflow that is turned off, so whatever runs
+    /// workflows stops its runs. The desk knows nothing of what listens.
+    turned_off: Sender<WorkflowId>,
 }
 
 impl Worker {
@@ -1358,6 +1355,9 @@ impl Worker {
             self.write_record(id, record).await?;
             tracing::info!(workflow = %id, "workflow turned off");
         }
+        // Said every time, also for one that was off already: a run that
+        // slipped in must not outlive the person's "off".
+        let _ = self.turned_off.try_send(id.clone());
         if let Ok((artifact, working)) = self.working(id).await {
             let seen = self.view(&artifact, &working)?;
             self.emit(DeskEvent::TurnedOff { view: seen }).await;
@@ -1514,10 +1514,12 @@ mod tests {
             let folder = tempfile::tempdir().unwrap();
             let (sender, events) = async_channel::unbounded();
             let artifacts = ArtifactRuntime::new(None, sender.clone(), folder.path().into(), None);
+            let (turned_off, _nobody_listens) = async_channel::unbounded();
             let desk = WorkflowDesk::start(
                 None,
                 artifacts.clone(),
                 sender,
+                turned_off,
                 &tokio::runtime::Handle::current(),
             );
             Self {
@@ -1934,6 +1936,7 @@ mod tests {
             events,
             catalogue: ActionCatalogue::default(),
             asked: Mutex::new(None),
+            turned_off: async_channel::unbounded().0,
             entries: Some(BTreeMap::from([(
                 id.clone(),
                 Entry {
