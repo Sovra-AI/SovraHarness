@@ -12,7 +12,7 @@ use super::definition::{
     Template, Value, WaitFor, WaitStep, When, Who, WorkflowId,
 };
 use super::effects::{
-    ActionCatalogue, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, Phrase,
+    ActionCatalogue, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, Phrase, PlaceKind,
     StricterCall, TextRule, UndoDeclaration, UndoSource,
 };
 use super::run::{
@@ -149,7 +149,14 @@ fn every_action() -> ActionCatalogue {
         ActionSpec {
             sends_to: Some("people you message on WhatsApp".to_owned()),
             connection: Some(ConnectionKind(CatalogueKind::WhatsApp)),
-            inputs: text_inputs(["text", "to"]),
+            // Who it goes to is a place; what it says is not.
+            inputs: BTreeMap::from([
+                ("text".to_owned(), InputSpec::required(Shape::Text)),
+                (
+                    "to".to_owned(),
+                    InputSpec::required(Shape::Text).with_place(PlaceKind::SendsTo),
+                ),
+            ]),
             declared_class: Some(EffectClass::Final),
             ..bare(
                 "message.send",
@@ -179,7 +186,10 @@ fn every_action() -> ActionCatalogue {
                     "name".to_owned(),
                     InputSpec::required(Shape::Text).with_rule(TextRule::FileName),
                 ),
-                ("folder".to_owned(), InputSpec::required(Shape::Text)),
+                (
+                    "folder".to_owned(),
+                    InputSpec::required(Shape::Text).with_place(PlaceKind::Changes),
+                ),
                 ("replace".to_owned(), InputSpec::optional(Shape::YesNo)),
             ]),
             output: shapes([("moved", Shape::YesNo)]),
@@ -208,7 +218,13 @@ fn every_action() -> ActionCatalogue {
             )
         },
         ActionSpec {
-            inputs: text_inputs(["name", "folder"]),
+            inputs: BTreeMap::from([
+                ("name".to_owned(), InputSpec::required(Shape::Text)),
+                (
+                    "folder".to_owned(),
+                    InputSpec::required(Shape::Text).with_place(PlaceKind::Changes),
+                ),
+            ]),
             declared_class: Some(EffectClass::RepeatSafe),
             ..bare(
                 "files.move_back",

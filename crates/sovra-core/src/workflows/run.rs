@@ -23,7 +23,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::WorkflowError;
-use super::check::check;
+use super::check::{check, place_noun};
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, CHOICE, Comparison, ConnectionKind, Definition,
     DefinitionHash, DoStep, IfStep, Input, Limits, OnExpiry, Overlap, Part, Reference, Step,
@@ -2827,6 +2827,25 @@ impl<'a> Walk<'a> {
         };
         let unknown = ActionFacts::UNKNOWN;
         let facts = self.head.actions.get(&step.action).unwrap_or(&unknown);
+        // A place is written in the workflow. The checker refuses a workflow
+        // that takes one from an earlier step, and a run that was started
+        // some other way is held to the same line here: where a step reaches
+        // is never decided by what an earlier step read.
+        for (name, spec) in &facts.inputs {
+            let worked_out = match step.inputs.get(name) {
+                Some(Input::From(_) | Input::Template(_)) => true,
+                Some(Input::Value(_) | Input::Blank { .. }) | None => false,
+            };
+            if spec.place.is_some() && worked_out {
+                let what = place_noun(spec);
+                return Err(failed(format!(
+                    "{} is given its {what} (\"{}\") by an earlier step, and a {what} must be \
+                     written in the workflow, so Sovra did not start it.",
+                    self.called(&step.id),
+                    name.replace('_', " ")
+                )));
+            }
+        }
         let mut inputs = BTreeMap::new();
         for (name, input) in &step.inputs {
             let value = self.resolve(input).map_err(failed)?;

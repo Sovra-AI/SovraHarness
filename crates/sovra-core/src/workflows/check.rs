@@ -18,7 +18,7 @@ use super::definition::{
     Part, Reference, SCHEMA_VERSION, Shape, Step, StepId, StopStep, Template, WaitFor, WaitStep,
     When, Who, references_of,
 };
-use super::effects::{ActionCatalogue, ActionSpec, EffectClass};
+use super::effects::{ActionCatalogue, ActionSpec, EffectClass, InputSpec, TextRule};
 use super::summary::{field_words, span_words};
 
 /// The most choices or boxes one question may hold.
@@ -56,6 +56,9 @@ pub enum FindingKind {
     UndeclaredClass,
     Connection,
     Input,
+    /// A place a step reads from, changes or sends to is taken from an
+    /// earlier step, where it must be written in the workflow.
+    PlaceFromEarlierStep,
     /// A value nobody has filled in yet. The message holds the question to
     /// put to the person.
     Blank,
@@ -972,6 +975,25 @@ impl<'a> Checker<'a> {
                 );
                 continue;
             };
+            // A place is written in the workflow. One that an earlier step
+            // hands over could be set by whatever that step read.
+            let worked_out = match input {
+                Input::From(_) | Input::Template(_) => true,
+                Input::Value(_) | Input::Blank { .. } => false,
+            };
+            if wanted.place.is_some() && worked_out {
+                let what = place_noun(wanted);
+                self.error(
+                    FindingKind::PlaceFromEarlierStep,
+                    id,
+                    format!(
+                        "Step {number} is given its {what} (\"{name}\") by an earlier step. Type \
+                         or pick the {what} for step {number}; a {what} cannot come from an \
+                         earlier step."
+                    ),
+                );
+                continue;
+            }
             let refusal = match (input, given) {
                 (Input::Value(value), _) => wanted.refuses(value),
                 (Input::From(_) | Input::Template(_), Some(given)) if given != wanted.shape => {
@@ -1429,6 +1451,15 @@ impl<'a> Checker<'a> {
 
     fn stop_step(&mut self, step: &StopStep, number: &str, scope: &Scope<'a>) {
         self.template(&step.message, &step.id, number, scope);
+    }
+}
+
+/// What a person calls the place an input names: "folder" for the location
+/// of one, "place" for any other.
+pub(super) fn place_noun(input: &InputSpec) -> &'static str {
+    match input.rule {
+        Some(TextRule::FolderLocation) => "folder",
+        Some(TextRule::FileName | TextRule::EmailAddress) | None => "place",
     }
 }
 
@@ -1938,6 +1969,42 @@ mod tests {
             definition,
             FindingKind::Reference,
             "Step 3 uses a result of \"ghost\", and there is no step with that name.",
+        );
+
+        // Who a message goes to is a place, and a place is written in the
+        // workflow: here it would be whatever the weather service sent back.
+        let mut definition = asked_first("message.send");
+        definition.steps.insert(0, only_step("weather.today"));
+        definition.steps[0] = renamed(definition.steps[0].clone(), "weather");
+        do_step(&mut definition, 2).inputs.insert(
+            "to".to_owned(),
+            Input::From(Reference::new("weather", ["summary"])),
+        );
+        add(
+            "who a message goes to, taken from an earlier step",
+            definition,
+            FindingKind::PlaceFromEarlierStep,
+            "Step 3 is given its place (\"to\") by an earlier step. Type or pick the place for \
+             step 3; a place cannot come from an earlier step.",
+        );
+
+        // The same in text built round what an earlier step gave back.
+        let mut definition = one_step("files.move");
+        definition.steps.insert(0, only_step("weather.today"));
+        definition.steps[0] = renamed(definition.steps[0].clone(), "weather");
+        do_step(&mut definition, 1).inputs.insert(
+            "folder".to_owned(),
+            Input::Template(Template(vec![
+                Part::Text("Archive/".to_owned()),
+                Part::From(Reference::new("weather", ["summary"])),
+            ])),
+        );
+        add(
+            "a folder built from what an earlier step gave back",
+            definition,
+            FindingKind::PlaceFromEarlierStep,
+            "Step 2 is given its place (\"folder\") by an earlier step. Type or pick the place \
+             for step 2; a place cannot come from an earlier step.",
         );
 
         let mut definition = invoices();

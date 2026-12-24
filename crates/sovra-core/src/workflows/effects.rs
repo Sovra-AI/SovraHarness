@@ -50,6 +50,10 @@ impl EffectClass {
     }
 }
 
+/// The longest location of a folder Sovra takes, in bytes. Longer than any
+/// folder a person picks, and short enough to be shown and read in full.
+pub const MAX_FOLDER_LOCATION_BYTES: usize = 1024;
+
 /// What a piece of text must be before it is handed to an action. Text that
 /// came from an earlier step is checked at the moment it is used, so a file
 /// name read from an email cannot climb out of its folder.
@@ -60,6 +64,12 @@ pub enum TextRule {
     FileName,
     /// One email address.
     EmailAddress,
+    /// The full location of one folder on this computer, as this operating
+    /// system writes it: `/home/sam/Invoices`, or `C:\Users\Sam\Invoices` on
+    /// Windows. Every part of it is a plain name: no ".", no "..", and no
+    /// empty part, so the text names one folder and cannot be read as a way
+    /// from some other one.
+    FolderLocation,
 }
 
 impl TextRule {
@@ -67,7 +77,10 @@ impl TextRule {
     ///
     /// A workflow made on one computer runs on another, so a file name is
     /// judged by the rules of every operating system at once: what leaves its
-    /// folder on Windows is refused on a Mac too.
+    /// folder on Windows is refused on a Mac too. A folder's location is the
+    /// other way round: it is where a folder is on *this* computer, so only
+    /// this operating system's own form is taken, and a workflow that comes
+    /// from another kind of computer has its folders picked again.
     pub fn check(self, text: &str) -> Result<(), &'static str> {
         if text.chars().any(does_not_show) {
             // What a person is shown in a question must be what the action is
@@ -112,7 +125,100 @@ impl TextRule {
                     Err("it is not one email address")
                 }
             }
+            Self::FolderLocation => {
+                if !plain {
+                    return Err("a folder's location may not hold a line break or a tab");
+                }
+                if text.len() > MAX_FOLDER_LOCATION_BYTES {
+                    return Err("that folder's location is too long for Sovra to keep");
+                }
+                // Each system takes only its own form. On a computer that is
+                // neither, Sovra has no folder it could open.
+                if cfg!(windows) {
+                    windows_location(text)
+                } else if cfg!(unix) {
+                    unix_location(text)
+                } else {
+                    Err("this computer has no folders Sovra can open")
+                }
+            }
         }
+    }
+}
+
+const NOT_PLAIN_PARTS: &str = "a folder's location may not hold \".\", \"..\" or an empty part";
+
+/// Whether `text` is the full location of a folder as a Mac or a Linux
+/// computer writes it: a "/", then names with one "/" between them.
+fn unix_location(text: &str) -> Result<(), &'static str> {
+    let Some(rest) = text.strip_prefix('/') else {
+        return Err("a folder is given by its full location, which starts with \"/\"");
+    };
+    // "/" alone is the top folder, which has no parts.
+    if rest.is_empty() {
+        return Ok(());
+    }
+    if rest
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err(NOT_PLAIN_PARTS);
+    }
+    Ok(())
+}
+
+/// Whether `text` is the full location of a folder as Windows writes it: a
+/// drive, then names with one "\" between them.
+///
+/// A folder on another computer (`\\server\share`) is not taken: an action
+/// that says it stays on this computer must not be handed one.
+fn windows_location(text: &str) -> Result<(), &'static str> {
+    let mut letters = text.chars();
+    let drive = letters
+        .next()
+        .is_some_and(|letter| letter.is_ascii_alphabetic());
+    let colon = letters.next() == Some(':');
+    let slash = letters.next() == Some('\\');
+    if !(drive && colon && slash) {
+        return Err(
+            "a folder is given by its full location, which starts with a drive such as \"C:\\\"",
+        );
+    }
+    let rest = letters.as_str();
+    // "C:\" alone is the top folder of a drive, which has no parts.
+    if rest.is_empty() {
+        return Ok(());
+    }
+    for part in rest.split('\\') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err(NOT_PLAIN_PARTS);
+        }
+        // What Windows would read as something other than this name: another
+        // separator, a drive or a hidden stream, a pattern, a device, or a
+        // name whose last dots and spaces it quietly drops.
+        let odd = part.contains(['/', ':', '*', '?', '"', '<', '>', '|'])
+            || part.ends_with('.')
+            || part.ends_with(char::is_whitespace)
+            || is_device_name(part);
+        if odd {
+            return Err("a folder's location holds a name this computer cannot use");
+        }
+    }
+    Ok(())
+}
+
+/// The last name in a folder's location, which is how a sentence shows a
+/// folder: `Paid` for `/home/sam/Paid`. The whole text for the top folder,
+/// which has no name of its own, and for text that is not a folder's location
+/// at all, so that a wrong value is seen for what it is.
+pub(super) fn folder_name(location: &str) -> &str {
+    if TextRule::FolderLocation.check(location).is_err() {
+        return location;
+    }
+    let separator = if cfg!(windows) { '\\' } else { '/' };
+    match location.rsplit(separator).next() {
+        Some(name) if !name.is_empty() => name,
+        Some(_) | None => location,
     }
 }
 
@@ -166,6 +272,30 @@ fn is_device_name(name: &str) -> bool {
     })
 }
 
+/// What an action does at a place one of its inputs names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceKind {
+    /// It reads from the place and changes nothing there.
+    ReadsFrom,
+    /// It changes things in the place.
+    Changes,
+    /// It sends to the place: a person, an address, another computer.
+    SendsTo,
+}
+
+impl PlaceKind {
+    /// "read from", "change things in", "send to": what an action can do at
+    /// such a place, to go after "can" and before the place.
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::ReadsFrom => "read from",
+            Self::Changes => "change things in",
+            Self::SendsTo => "send to",
+        }
+    }
+}
+
 /// One input an action takes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputSpec {
@@ -174,6 +304,23 @@ pub struct InputSpec {
     /// What the text must be, when the input is text with a meaning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<TextRule>,
+    /// What the action does at the place this input names, when it names
+    /// one: the folder it reads from, the folder it changes, who it sends to.
+    ///
+    /// A place is written in the workflow and never worked out during a run:
+    /// the checker refuses a step that takes one from an earlier step, and a
+    /// run refuses to start one. So where a workflow can reach is fixed
+    /// before it reads anything from outside, and a person is shown all of
+    /// it before they turn it on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<PlaceKind>,
+    /// A few words for a picker: "Folder to move into".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// One line on what to give, for a picker and for telling a model what
+    /// the input is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub help: String,
 }
 
 impl InputSpec {
@@ -182,6 +329,9 @@ impl InputSpec {
             shape,
             required: true,
             rule: None,
+            place: None,
+            label: String::new(),
+            help: String::new(),
         }
     }
 
@@ -190,6 +340,9 @@ impl InputSpec {
             shape,
             required: false,
             rule: None,
+            place: None,
+            label: String::new(),
+            help: String::new(),
         }
     }
 
@@ -197,6 +350,35 @@ impl InputSpec {
     pub fn with_rule(mut self, rule: TextRule) -> Self {
         self.rule = Some(rule);
         self
+    }
+
+    /// Says that this input names a place, and what the action does there.
+    #[must_use]
+    pub fn with_place(mut self, place: PlaceKind) -> Self {
+        self.place = Some(place);
+        self
+    }
+
+    /// Gives the input its label and its one line of help.
+    #[must_use]
+    pub fn described(mut self, label: &str, help: &str) -> Self {
+        label.clone_into(&mut self.label);
+        help.clone_into(&mut self.help);
+        self
+    }
+
+    /// This input as a run records it: what it must be and whether it is a
+    /// place, without the words a picker shows. Those are no part of what a
+    /// run keeps to, so rewording one never changes a journal.
+    fn as_recorded(&self) -> Self {
+        Self {
+            shape: self.shape.clone(),
+            required: self.required,
+            rule: self.rule,
+            place: self.place,
+            label: String::new(),
+            help: String::new(),
+        }
     }
 
     /// Why `value` cannot be given to this input, or `None` when it can.
@@ -366,8 +548,20 @@ impl ActionSpec {
             leaves_computer: self.leaves_computer(),
             undo: self.undo.clone(),
             stricter: self.stricter.clone(),
-            inputs: self.inputs.clone(),
+            inputs: self
+                .inputs
+                .iter()
+                .map(|(name, input)| (name.clone(), input.as_recorded()))
+                .collect(),
         }
+    }
+
+    /// The inputs of this action that name a place, with what it does there,
+    /// in the order of their names.
+    pub fn places(&self) -> impl Iterator<Item = (&str, PlaceKind)> {
+        self.inputs
+            .iter()
+            .filter_map(|(name, input)| Some((name.as_str(), input.place?)))
     }
 
     pub fn output_shape(&self) -> Shape {
@@ -753,6 +947,164 @@ mod tests {
         ] {
             assert!(TextRule::EmailAddress.check(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_folder_is_a_full_location_in_the_form_of_one_computer() {
+        let not_plain = Err("a folder's location may not hold \".\", \"..\" or an empty part");
+        // A Mac or a Linux computer.
+        let not_full = Err("a folder is given by its full location, which starts with \"/\"");
+        for good in [
+            "/",
+            "/home/sam/Invoices",
+            "/home/sam/My invoices (2026)",
+            "/Users/sam/r\u{00E9}sum\u{00E9}s",
+            // Dots in a name are not a way up, and neither is a name that
+            // only starts with them.
+            "/home/sam/.config",
+            "/home/sam/a..b",
+            "/home/sam/...",
+            // What Windows would not take is an ordinary name here.
+            "/home/sam/a:b",
+            "/home/sam/back\\slash",
+        ] {
+            assert_eq!(unix_location(good), Ok(()), "{good:?}");
+        }
+        for (bad, why) in [
+            ("", not_full),
+            ("Invoices", not_full),
+            ("home/sam", not_full),
+            ("~/Invoices", not_full),
+            ("./Invoices", not_full),
+            ("../Invoices", not_full),
+            ("C:\\Users\\Sam", not_full),
+            ("\\\\server\\share", not_full),
+            ("/home/sam/..", not_plain),
+            ("/home/../etc", not_plain),
+            ("/home/./sam", not_plain),
+            ("/home//sam", not_plain),
+            ("//home/sam", not_plain),
+            ("/home/sam/", not_plain),
+        ] {
+            assert_eq!(unix_location(bad), why, "{bad:?}");
+        }
+        // Windows.
+        let not_full = Err(
+            "a folder is given by its full location, which starts with a drive such as \"C:\\\"",
+        );
+        let odd = Err("a folder's location holds a name this computer cannot use");
+        for good in [
+            "C:\\",
+            "d:\\Invoices",
+            "C:\\Users\\Sam\\My invoices (2026)",
+            "C:\\Users\\Sam\\.config",
+            "C:\\Users\\Sam\\a..b",
+        ] {
+            assert_eq!(windows_location(good), Ok(()), "{good:?}");
+        }
+        for (bad, why) in [
+            ("", not_full),
+            ("Invoices", not_full),
+            ("C:", not_full),
+            ("C:Invoices", not_full),
+            ("C:/Users/Sam", not_full),
+            ("\\Users\\Sam", not_full),
+            ("/home/sam", not_full),
+            // A folder on another computer is not on this one.
+            ("\\\\server\\share\\Invoices", not_full),
+            ("\\\\?\\C:\\Users", not_full),
+            ("1:\\Users", not_full),
+            ("C:\\Users\\..", not_plain),
+            ("C:\\Users\\..\\Windows", not_plain),
+            ("C:\\Users\\.\\Sam", not_plain),
+            ("C:\\Users\\\\Sam", not_plain),
+            ("C:\\Users\\Sam\\", not_plain),
+            ("C:\\Users/Sam", odd),
+            ("C:\\Users\\Sam:hidden", odd),
+            ("C:\\Users\\*", odd),
+            ("C:\\Users\\Sam.", odd),
+            ("C:\\Users\\Sam ", odd),
+            ("C:\\Users\\NUL", odd),
+            ("C:\\Users\\com1.txt\\x", odd),
+        ] {
+            assert_eq!(windows_location(bad), why, "{bad:?}");
+        }
+        // This computer takes its own form and not the other one.
+        let (ours, theirs) = if cfg!(windows) {
+            ("C:\\Users\\Sam\\Paid", "/home/sam/Paid")
+        } else {
+            ("/home/sam/Paid", "C:\\Users\\Sam\\Paid")
+        };
+        let rule = TextRule::FolderLocation;
+        assert_eq!(rule.check(ours), Ok(()));
+        assert!(rule.check(theirs).is_err());
+        // In either form: nothing that does not show, no line break, and a
+        // bounded length.
+        assert_eq!(
+            rule.check(&format!("{ours}\u{202E}")),
+            Err("it holds characters that do not show")
+        );
+        assert_eq!(
+            rule.check(&format!("{ours}\t")),
+            Err("a folder's location may not hold a line break or a tab")
+        );
+        let long = format!("{ours}{}", "x".repeat(MAX_FOLDER_LOCATION_BYTES));
+        assert_eq!(
+            rule.check(&long),
+            Err("that folder's location is too long for Sovra to keep")
+        );
+        // A sentence shows a folder by its last name. The top folder has
+        // none, and text that is not a location is shown as it is.
+        assert_eq!(folder_name(ours), "Paid");
+        let top = if cfg!(windows) { "C:\\" } else { "/" };
+        assert_eq!(folder_name(top), top);
+        assert_eq!(folder_name("Paid"), "Paid");
+        assert_eq!(folder_name(theirs), theirs);
+        assert_eq!(
+            serde_json::to_string(&rule).unwrap(),
+            r#""folder_location""#
+        );
+    }
+
+    #[test]
+    fn an_input_says_whether_it_is_a_place_and_what_is_done_there() {
+        let folder = InputSpec::required(Shape::Text)
+            .with_rule(TextRule::FolderLocation)
+            .with_place(PlaceKind::Changes)
+            .described("Folder to move into", "The folder the file is moved to.");
+        assert_eq!(folder.place, Some(PlaceKind::Changes));
+        assert_eq!(
+            serde_json::to_string(&folder).unwrap(),
+            r#"{"shape":"text","required":true,"rule":"folder_location","place":"changes","label":"Folder to move into","help":"The folder the file is moved to."}"#
+        );
+        // An input written before places were declared still reads, as one
+        // that is no place and has no words.
+        let older: InputSpec =
+            serde_json::from_str(r#"{"shape":"text","required":true,"rule":"file_name"}"#).unwrap();
+        assert_eq!(
+            older,
+            InputSpec::required(Shape::Text).with_rule(TextRule::FileName)
+        );
+        assert_eq!(
+            serde_json::to_string(&older).unwrap(),
+            r#"{"shape":"text","required":true,"rule":"file_name"}"#
+        );
+        assert_eq!(
+            [PlaceKind::ReadsFrom, PlaceKind::Changes, PlaceKind::SendsTo].map(PlaceKind::words),
+            ["read from", "change things in", "send to"]
+        );
+        assert_eq!(
+            serde_json::to_string(&[PlaceKind::ReadsFrom, PlaceKind::Changes, PlaceKind::SendsTo])
+                .unwrap(),
+            r#"["reads_from","changes","sends_to"]"#
+        );
+        // An action lists the places among its inputs.
+        let catalogue = catalogue();
+        let send = catalogue.get(&ActionName::from("message.send")).unwrap();
+        assert_eq!(
+            send.places().collect::<Vec<_>>(),
+            [("to", PlaceKind::SendsTo)]
+        );
     }
 
     #[test]

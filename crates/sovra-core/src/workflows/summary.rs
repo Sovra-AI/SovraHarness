@@ -12,7 +12,10 @@ use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Branch, CHOICE, Comparison, Definition, DoStep, IfStep,
     Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor, When, Who,
 };
-use super::effects::{ActionCatalogue, ActionName, EffectClass, Phrase};
+use super::effects::{
+    ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, Phrase, PlaceKind, TextRule,
+    folder_name,
+};
 use super::run::Covered;
 use crate::time_zone::LocalZone;
 use crate::{ScheduleCadence, Weekday};
@@ -155,29 +158,56 @@ pub fn can_do_card(
                     );
                     continue;
                 };
-                let touches = capitalised(&spec.touches);
+                // What is touched, and each place the step names for it in
+                // full: `Files in a folder you choose: "/home/sam/Paid"`. An
+                // action that names no place is listed by what it touches.
+                let listed = |what: &str, kind: PlaceKind, ending: &str| -> Vec<String> {
+                    let what = capitalised(what);
+                    let places = places_named(spec, &step.inputs, kind);
+                    if places.is_empty() {
+                        return vec![format!("{what}{ending}")];
+                    }
+                    places
+                        .into_iter()
+                        .map(|place| format!("{what}: {place}{ending}"))
+                        .collect()
+                };
                 // The card says the most this step could do as it is written.
                 let facts = spec.facts();
                 let class = facts.strictest_class(&step.inputs);
-                match class {
-                    EffectClass::Reads => add(&mut card.reads, touches),
+                let put_back = match class {
+                    EffectClass::Reads => None,
                     EffectClass::RepeatSafe | EffectClass::CanBeUndone
                         if facts.undo_of_call(class).is_some() =>
                     {
-                        add(
-                            &mut card.changes,
-                            format!("{touches}. This can be put back"),
-                        );
+                        Some(". This can be put back")
                     }
                     EffectClass::RepeatSafe | EffectClass::CanBeUndone | EffectClass::Final => {
-                        add(
-                            &mut card.changes,
-                            format!("{touches}. This cannot be put back"),
-                        );
+                        Some(". This cannot be put back")
+                    }
+                };
+                match put_back {
+                    None => {
+                        for line in listed(&spec.touches, PlaceKind::ReadsFrom, "") {
+                            add(&mut card.reads, line);
+                        }
+                    }
+                    Some(ending) => {
+                        // A step that changes one place may read from
+                        // another: a copy reads the folder it copies from.
+                        let touches = capitalised(&spec.touches);
+                        for place in places_named(spec, &step.inputs, PlaceKind::ReadsFrom) {
+                            add(&mut card.reads, format!("{touches}: {place}"));
+                        }
+                        for line in listed(&spec.touches, PlaceKind::Changes, ending) {
+                            add(&mut card.changes, line);
+                        }
                     }
                 }
                 if let Some(sends_to) = &spec.sends_to {
-                    add(&mut card.sends, capitalised(sends_to));
+                    for line in listed(sends_to, PlaceKind::SendsTo, "") {
+                        add(&mut card.sends, line);
+                    }
                 }
             }
             Step::AskMeFirst(step) => add(
@@ -415,7 +445,10 @@ impl<'a> Writer<'a> {
         action_words(&spec.sentence, |name| {
             let input = inputs.get(name)?;
             Some(Said {
-                words: self.input(input),
+                words: match input {
+                    Input::Value(value) => value_in(value, spec.inputs.get(name)),
+                    Input::From(_) | Input::Template(_) | Input::Blank { .. } => self.input(input),
+                },
                 yes: match input {
                     Input::Value(Value::YesNo(yes)) => Some(*yes),
                     // Anything else is not a plain yes or no, or is only
@@ -529,13 +562,71 @@ impl Covered {
         action_words(&spec.sentence, |name| {
             let value = self.inputs.get(name)?;
             Some(Said {
-                words: value_words(value),
+                words: value_in(value, spec.inputs.get(name)),
                 yes: match value {
                     Value::YesNo(yes) => Some(*yes),
                     Value::Text(_) | Value::Number(_) | Value::List(_) | Value::Record(_) => None,
                 },
             })
         })
+    }
+
+    /// Every place the action a yes covers can reach, in full, one sentence
+    /// each: `It can change things in "/home/sam/Paid".`
+    ///
+    /// [`Self::words`] shows a folder by its last name, as every sentence
+    /// does. A screen that asks for a yes shows these beside it, so two
+    /// folders of one name are never taken for each other.
+    pub fn places(&self, catalogue: &ActionCatalogue) -> Vec<String> {
+        let Some(spec) = catalogue.get(&self.action) else {
+            return Vec::new();
+        };
+        spec.places()
+            .filter_map(|(name, kind)| {
+                let value = self.inputs.get(name)?;
+                Some(format!("It can {} {}.", kind.words(), value_words(value)))
+            })
+            .collect()
+    }
+}
+
+/// How a fixed value reads in a sentence when it fills the input `spec`
+/// describes. A folder is read out by its last name, which is what a person
+/// calls it; where it is in full is on the card and beside a question.
+fn value_in(value: &Value, spec: Option<&InputSpec>) -> String {
+    match (value, spec.and_then(|spec| spec.rule)) {
+        (Value::Text(location), Some(TextRule::FolderLocation)) => {
+            format!("\"{}\"", folder_name(location))
+        }
+        (Value::Text(_), Some(TextRule::FileName | TextRule::EmailAddress) | None)
+        | (
+            Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_),
+            Some(TextRule::FileName | TextRule::EmailAddress | TextRule::FolderLocation) | None,
+        ) => value_words(value),
+    }
+}
+
+/// The places of one kind that a step names, as the card lists them: a fixed
+/// place in full, and one that is not fixed for what it is.
+pub(super) fn places_named(
+    spec: &ActionSpec,
+    inputs: &BTreeMap<String, Input>,
+    kind: PlaceKind,
+) -> Vec<String> {
+    spec.places()
+        .filter(|(_, at)| *at == kind)
+        .filter_map(|(name, _)| inputs.get(name))
+        .map(place_words)
+        .collect()
+}
+
+/// One place as it is given to a step, in words.
+pub(super) fn place_words(input: &Input) -> String {
+    match input {
+        Input::Value(value) => value_words(value),
+        Input::Blank { .. } => "not chosen yet".to_owned(),
+        // The checker refuses this, and it is still said for what it is.
+        Input::From(_) | Input::Template(_) => "taken from an earlier step".to_owned(),
     }
 }
 
@@ -781,7 +872,7 @@ It will ask:
         let card = can_do_card(&definition, &catalogue(), &zone);
         assert_eq!(
             card.changes,
-            ["Files on this computer. This can be put back"]
+            ["Files on this computer: \"Archive\". This can be put back"]
         );
         assert_eq!(card.sends, [] as [&str; 0]);
         let Step::Do(step) = &mut definition.steps[0] else {
@@ -792,7 +883,7 @@ It will ask:
         let card = can_do_card(&definition, &catalogue(), &zone);
         assert_eq!(
             card.changes,
-            ["Files on this computer. This cannot be put back"]
+            ["Files on this computer: \"Archive\". This cannot be put back"]
         );
         // And its sentence says what makes it so.
         assert_eq!(
@@ -866,7 +957,10 @@ It will ask:
         // is listed beside the message.
         assert_eq!(
             card.sends,
-            ["The weather service", "People you message on WhatsApp"]
+            [
+                "The weather service",
+                "People you message on WhatsApp: \"Family\""
+            ]
         );
         assert_eq!(card.asks.len(), 2);
         assert!(card.asks[0].starts_with("At step 2.1, it asks me or Sam: "));

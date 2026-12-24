@@ -1422,7 +1422,7 @@ fn the_step_that_cannot_be_undone_is_read_from_the_finding_and_never_from_its_wo
         other: Some(id("tell")),
         message: "Worded another way, with step 9 and step 1 in it.".to_owned(),
     };
-    let refusal = refusal_for(&finding, &definition, &definition);
+    let refusal = refusal_for(&finding, &definition, &definition, &catalogue());
     assert_eq!(
         said(&refusal),
         (
@@ -1451,7 +1451,7 @@ fn the_step_that_cannot_be_undone_is_read_from_the_finding_and_never_from_its_wo
         other: None,
         message: "Worded another way.".to_owned(),
     };
-    let refusal = refusal_for(&finding, &definition, &definition);
+    let refusal = refusal_for(&finding, &definition, &definition, &catalogue());
     assert_eq!(
         said(&refusal),
         (
@@ -2459,11 +2459,12 @@ fn a_new_action_connection_or_place_to_send_is_a_widening() {
                 &["send"],
                 "Step 5 works through WhatsApp, which this workflow did not use before."
             ),
+            // The step names who it sends to, so that is what is said, and
+            // said once.
             one(
                 SendsSomewhereNew,
                 &["send"],
-                "Step 5 can send to people you message on WhatsApp. This workflow did not send \
-                 there before."
+                "Step 5 can now send to \"Family\"."
             ),
         ]
     );
@@ -2517,19 +2518,20 @@ fn a_new_action_connection_or_place_to_send_is_a_widening() {
 }
 
 #[test]
-fn what_a_step_that_leaves_this_computer_is_given_is_a_widening_when_it_changes() {
+fn only_a_place_a_step_names_counts_as_somewhere_new() {
     use WideningKind::SendsSomewhereNew;
-    // An action does not say which input is where it sends to, so any of
-    // them counts.
+    // An action says which of its inputs are places. What else a step that
+    // leaves this computer is given may change: it is not where it sends.
     assert_eq!(
         widens(&invoices(), &[give("file", "label", text("Archive"))]),
-        [one(
-            SendsSomewhereNew,
-            &["file"],
-            "Step 3 leaves this computer, and what it is given has changed: \"label\"."
-        )]
+        []
     );
     let sending = asked_first("message.send");
+    assert_eq!(
+        widens(&sending, &[give("only", "text", text("Hello all"))]),
+        []
+    );
+    // Who a message goes to is a place, and is said exactly.
     assert_eq!(
         widens(
             &sending,
@@ -2541,10 +2543,10 @@ fn what_a_step_that_leaves_this_computer_is_given_is_a_widening_when_it_changes(
         [one(
             SendsSomewhereNew,
             &["only"],
-            "Step 2 leaves this computer, and what it is given has changed: \"text\" and \"to\"."
+            "Step 2 can now send to \"Everyone at work\"."
         )]
     );
-    // Filling in a blank names a place for the first time.
+    // A blank reaches nobody. Filling it in names a place for the first time.
     let blank = applied(
         &sending,
         &give(
@@ -2554,14 +2556,47 @@ fn what_a_step_that_leaves_this_computer_is_given_is_a_widening_when_it_changes(
                 ask: "Who to?".to_owned(),
             },
         ),
-    )
-    .definition;
+    );
+    assert_eq!(blank.widens, []);
     assert_eq!(
-        widens(&blank, &[give("only", "to", text("Family"))]),
+        widens(&blank.definition, &[give("only", "to", text("Family"))]),
         [one(
             SendsSomewhereNew,
             &["only"],
-            "Step 2 leaves this computer, and what it is given has changed: \"to\"."
+            "Step 2 can now send to \"Family\"."
+        )]
+    );
+    // A new step that leaves this computer and names no place of its own is
+    // still said: it hands over something this workflow did not hand over.
+    let mut elsewhere = act("again", "weather.today");
+    if let Step::Do(step) = &mut elsewhere {
+        step.inputs.insert("place".to_owned(), text("London"));
+    }
+    let looking = one_step("weather.today");
+    assert_eq!(
+        widens(&looking, &[add(top(1), elsewhere)]),
+        [one(
+            SendsSomewhereNew,
+            &["again"],
+            "Step 2 leaves this computer, and it is given something this workflow did not send \
+             before."
+        )]
+    );
+    assert_eq!(
+        widens(&looking, &[give("only", "place", text("London"))]),
+        []
+    );
+    // Nobody has said what this action does with what it is given, so
+    // anything it is given may be where it sends.
+    assert_eq!(
+        widens(
+            &asked_first("mystery.tool"),
+            &[give("only", "anything", text("at all"))]
+        ),
+        [one(
+            SendsSomewhereNew,
+            &["only"],
+            "Step 2 leaves this computer, and what it is given has changed: \"anything\"."
         )]
     );
     // A second message, to someone else.
@@ -2582,19 +2617,13 @@ fn what_a_step_that_leaves_this_computer_is_given_is_a_widening_when_it_changes(
                 remove("ask"),
             ]
         ),
-        [
-            one(
-                SendsSomewhereNew,
-                &["more"],
-                "Step 2 leaves this computer, and it is given something this workflow did not \
-                 send before."
-            ),
-            one(
-                WideningKind::QuestionRemoved,
-                &["ask"],
-                "The question \"Go ahead?\" is no longer asked."
-            ),
-        ]
+        // The question that went with the old message is not missed: the
+        // message it covered is gone too.
+        [one(
+            SendsSomewhereNew,
+            &["more"],
+            "Step 2 can now send to \"The neighbours\"."
+        )]
     );
     // The very same call under another name sends nothing new.
     assert_eq!(
@@ -2647,6 +2676,11 @@ fn a_step_that_can_do_more_or_can_no_longer_be_undone_is_a_widening() {
                 NewAction,
                 &["only"],
                 "Step 1 does something this workflow did not do before: move the file … into …."
+            ),
+            one(
+                WideningKind::ChangesSomewhereNew,
+                &["only"],
+                "Step 1 can now change things in \"Archive\"."
             ),
             one(
                 UndoChanged,
@@ -2810,10 +2844,29 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
             ),
         ]
     );
-    // Taken out together with the step it covered, nothing is left uncovered.
-    let both_gone = widens(&filing, &[remove("only"), remove("ask")]);
+    // Taken out together with the step it covered, nothing is left
+    // uncovered, so nothing is widened. In either order, and as one change.
+    assert_eq!(widens(&filing, &[remove("only"), remove("ask")]), []);
+    assert_eq!(widens(&filing, &[remove("ask"), remove("only")]), []);
+    // Taken out while its step stays, the step has lost its question.
     assert_eq!(
-        both_gone,
+        widens(&filing, &[remove("ask")]),
+        [one(
+            QuestionRemoved,
+            &["ask"],
+            "The question \"Go ahead?\" is no longer asked."
+        )]
+    );
+    // A question that covered no step guarded everything after it, so
+    // taking it out is said even when the step after it goes too.
+    let mut choosing = asked_first("mail.move");
+    choosing.steps[0] = question("ask", |ask| {
+        ask.answer = AskKind::Choice {
+            options: vec!["Now".to_owned(), "Later".to_owned()],
+        };
+    });
+    assert_eq!(
+        widens(&choosing, &[remove("only"), remove("ask")]),
         [one(
             QuestionRemoved,
             &["ask"],

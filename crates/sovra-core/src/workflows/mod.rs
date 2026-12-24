@@ -65,8 +65,9 @@ pub use edit::{
     apply_edits, apply_reverse, edit_widens, widenings,
 };
 pub use effects::{
-    ActionCatalogue, ActionFacts, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, Phrase,
-    StricterCall, TextRule, UndoDeclaration, UndoSource,
+    ActionCatalogue, ActionFacts, ActionName, ActionSpec, CallTest, EffectClass, InputSpec,
+    MAX_FOLDER_LOCATION_BYTES, Phrase, PlaceKind, StricterCall, TextRule, UndoDeclaration,
+    UndoSource,
 };
 pub use flow::{
     BoxKind, DropTarget, FLOW_BOX_HEIGHT, FLOW_BOX_WIDTH, FLOW_DROP_REACH, FlowBox, FlowColumn,

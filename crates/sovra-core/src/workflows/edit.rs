@@ -34,14 +34,14 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::address::{SequenceRef, Slot};
-use super::check::{Finding, FindingKind, Report, check};
+use super::check::{Finding, FindingKind, Report, check, place_noun};
 use super::definition::{
     AskKind, AskStep, Definition, DefinitionHash, DoStep, EditorOnly, Input, Limits,
     MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_READ_DEPTH, MAX_STEP_NAME_CHARS, MAX_STEPS, OnExpiry,
     Overlap, Part, Place, SCHEMA_VERSION, Step, StepId, Template, When, Who, WorkflowId,
 };
-use super::effects::{ActionCatalogue, ActionName, EffectClass};
-use super::summary::{action_outline, span_words, when_phrase};
+use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, PlaceKind};
+use super::summary::{action_outline, place_words, span_words, when_phrase};
 
 // ---------------------------------------------------------------------------
 // The edits
@@ -263,6 +263,9 @@ pub enum RefusalKind {
     UsesOwnApproval,
     /// A step would use an action that exists only to put another step back.
     UndoOnlyAction,
+    /// A step would take a place it reads from, changes or sends to from an
+    /// earlier step, where a place is written in the workflow.
+    PlaceFromEarlierStep,
     SecretLooking,
     TooLarge,
     CannotBeSaved,
@@ -601,7 +604,7 @@ fn make(
     if mode == Mode::Proposed && report.errors().any(|finding| refuses(finding.kind)) {
         let was = check(definition, catalogue);
         if let Some(finding) = introduced(&was, &report) {
-            return Err(refusal_for(finding, definition, &next));
+            return Err(refusal_for(finding, definition, &next, catalogue));
         }
     }
     read_back(&next)?;
@@ -1003,6 +1006,7 @@ const fn refuses(kind: FindingKind) -> bool {
         | FindingKind::AfterFinal
         | FindingKind::UsesOwnApproval
         | FindingKind::UndoOnlyAction
+        | FindingKind::PlaceFromEarlierStep
         | FindingKind::SecretLooking => true,
         // Not finished yet.
         FindingKind::Format
@@ -1054,7 +1058,12 @@ fn introduced<'a>(was: &Report, now: &'a Report) -> Option<&'a Finding> {
 /// The checker words a finding with the numbers the steps would have after
 /// the change. The change is not made, so the refusal is worded again here
 /// with the numbers the person sees.
-fn refusal_for(finding: &Finding, was: &Definition, next: &Definition) -> Refusal {
+fn refusal_for(
+    finding: &Finding,
+    was: &Definition,
+    next: &Definition,
+    catalogue: &ActionCatalogue,
+) -> Refusal {
     let names = Names::of(was);
     let step = finding.step.as_ref();
     let named = |id: Option<&StepId>| id.map_or_else(|| "a step".to_owned(), |id| names.step(id));
@@ -1180,6 +1189,26 @@ fn refusal_for(finding: &Finding, was: &Definition, next: &Definition) -> Refusa
             )
             .with_fix(format!("Pick another action for {}.", named(step)))
         }
+        FindingKind::PlaceFromEarlierStep => {
+            // "folder" when it is one, "place" for any other.
+            let what = step
+                .and_then(|id| next.find(id))
+                .and_then(|step| match step {
+                    Step::Do(step) => worked_out_place(step, catalogue),
+                    Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+                })
+                .unwrap_or("place");
+            Refusal::new(
+                RefusalKind::PlaceFromEarlierStep,
+                format!(
+                    "{} would be given its {what} by an earlier step. A {what} is written in \
+                     the workflow, so that nothing a step reads can change where the workflow \
+                     reaches.",
+                    start(step)
+                ),
+            )
+            .with_fix(format!("Type or pick the {what} for {}.", named(step)))
+        }
         // `refuses` lets none of these through. Should one arrive, the
         // checker's own sentence is the honest thing to show.
         FindingKind::Format
@@ -1203,6 +1232,20 @@ fn refusal_for(finding: &Finding, was: &Definition, next: &Definition) -> Refusa
         Some(step) => refusal.about(step),
         None => refusal,
     }
+}
+
+/// What a person calls the first place `step` takes from an earlier step:
+/// "folder" or "place". `None` when it takes none that way.
+fn worked_out_place(step: &DoStep, catalogue: &ActionCatalogue) -> Option<&'static str> {
+    let spec = catalogue.get(&step.action)?;
+    spec.inputs
+        .iter()
+        .filter(|(_, input)| input.place.is_some())
+        .find(|(name, _)| match step.inputs.get(*name) {
+            Some(Input::From(_) | Input::Template(_)) => true,
+            Some(Input::Value(_) | Input::Blank { .. }) | None => false,
+        })
+        .map(|(_, input)| place_noun(input))
 }
 
 // ---------------------------------------------------------------------------
@@ -1507,9 +1550,14 @@ pub enum WideningKind {
     NewConnection,
     /// A step hands something to another computer, and none did before.
     LeavesThisComputer,
-    /// A step that leaves this computer goes somewhere new, or is given
-    /// something it was not given before.
+    /// A step can send to someone or somewhere it could not send to before:
+    /// a place it names, or the place its action sends to. Also said of a
+    /// step nobody has described, when anything it is given changes.
     SendsSomewhereNew,
+    /// A step can read from a place it could not read from before.
+    ReadsSomewhereNew,
+    /// A step can change things in a place it could not change before.
+    ChangesSomewhereNew,
     /// A step can now do more than it could: change where it only read, or do
     /// something that cannot be undone.
     LooserClass,
@@ -1552,8 +1600,11 @@ pub struct Widening {
 /// A change that only tightens or leaves things as they were gives nothing:
 /// other text, labels and layout, lower limits, an added question.
 ///
-/// An action does not say which of its inputs is where it sends to, so every
-/// changed input of a step that leaves this computer counts as widening.
+/// An action says which of its inputs are places. A place a step names that
+/// it did not name before is reported with what the step can do there. What
+/// else a step is given may change freely: the words of a message are not
+/// where it goes. Only an action nobody has described is judged by
+/// everything it is given.
 pub fn widenings(
     before: &Definition,
     after: &Definition,
@@ -1565,6 +1616,7 @@ pub fn widenings(
     new_actions(&was, &now, catalogue, &mut found);
     new_connections(&was, &now, catalogue, &mut found);
     leaving(&was, &now, catalogue, &mut found);
+    new_places(&was, &now, catalogue, &mut found);
     step_changes(&was, &now, catalogue, &mut found);
     question_changes(&was, &now, &mut found);
     for seen in &was.rows {
@@ -1820,52 +1872,147 @@ fn leaving(
     let places: BTreeSet<&str> = before.iter().filter_map(|step| place(step)).collect();
     for step in after {
         // The same call as before, under any name, sends nothing new.
-        let same_call = |old: &&DoStep| {
-            old.action == step.action
-                && old.connection == step.connection
-                && old.inputs == step.inputs
-        };
-        if before.iter().any(same_call) {
+        if before.iter().any(|old| same_call(old, step)) {
             continue;
         }
         let number = now.number(&step.id);
-        let words = match (place(step), was.get(&step.id)) {
-            (Some(place), _) if !places.contains(place) => format!(
-                "Step {number} can send to {place}. This workflow did not send there before."
+        let old = same_step_before(was, step);
+        let changed = || -> Vec<String> {
+            let old = old.map(|old| &old.inputs);
+            step.inputs
+                .keys()
+                .chain(old.into_iter().flat_map(BTreeMap::keys))
+                .filter(|name| old.and_then(|old| old.get(*name)) != step.inputs.get(*name))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|name| format!("\"{name}\""))
+                .collect()
+        };
+        let described = catalogue
+            .get(&step.action)
+            .filter(|spec| spec.declared_class.is_some());
+        let words = match (described, old) {
+            // Nobody has said what this action does with what it is given,
+            // so anything it is given may be where it sends.
+            (None, Some(_)) if !changed().is_empty() => format!(
+                "Step {number} leaves this computer, and what it is given has changed: {}.",
+                listed(&changed())
             ),
-            (_, Some(Step::Do(old))) if old.action == step.action => {
-                let changed: Vec<String> = old
-                    .inputs
-                    .keys()
-                    .chain(step.inputs.keys())
-                    .filter(|name| old.inputs.get(*name) != step.inputs.get(*name))
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .map(|name| format!("\"{name}\""))
-                    .collect();
-                if changed.is_empty() {
-                    format!(
-                        "Step {number} leaves this computer, and the account it works through \
-                         has changed."
-                    )
-                } else {
-                    format!(
-                        "Step {number} leaves this computer, and what it is given has changed: \
-                         {}.",
-                        listed(&changed)
-                    )
-                }
-            }
-            (Some(_) | None, Some(_) | None) => format!(
+            (None, Some(_)) => format!(
+                "Step {number} leaves this computer, and the account it works through has \
+                 changed."
+            ),
+            (None, None) => format!(
                 "Step {number} leaves this computer, and it is given something this workflow \
                  did not send before."
             ),
+            // The same step with the same inputs is not the same call, so
+            // what it works through is what changed.
+            (Some(_), Some(old)) if old.inputs == step.inputs => format!(
+                "Step {number} leaves this computer, and the account it works through has \
+                 changed."
+            ),
+            // An action that says where it sends. A place the step names is
+            // reported by itself, exactly, and not a second time here.
+            (Some(spec), _) if names_a_place(spec, step, PlaceKind::SendsTo) => continue,
+            (Some(spec), old) => match (spec.sends_to.as_deref(), old) {
+                (Some(place), _) if !places.contains(place) => format!(
+                    "Step {number} can send to {place}. This workflow did not send there before."
+                ),
+                (_, None) => format!(
+                    "Step {number} leaves this computer, and it is given something this \
+                     workflow did not send before."
+                ),
+                // What it is given has changed, and none of that is where it
+                // sends: the action says which of its inputs are places.
+                (_, Some(_)) => continue,
+            },
         };
         found.push(Widening {
             kind: WideningKind::SendsSomewhereNew,
             steps: vec![step.id.clone()],
             words,
         });
+    }
+}
+
+/// Whether two steps make the very same call.
+fn same_call(old: &DoStep, step: &DoStep) -> bool {
+    old.action == step.action && old.connection == step.connection && old.inputs == step.inputs
+}
+
+/// The step `step` was before the change: one of the same name that used the
+/// same action. A step that took another action's place is a new one.
+fn same_step_before<'a>(was: &Reading<'a>, step: &DoStep) -> Option<&'a DoStep> {
+    match was.get(&step.id) {
+        Some(Step::Do(old)) if old.action == step.action => Some(old),
+        Some(Step::Do(_) | Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_))
+        | None => None,
+    }
+}
+
+/// Whether `step` names a place of `kind` that [`new_places`] can report: one
+/// that is given and is not a blank.
+fn names_a_place(spec: &ActionSpec, step: &DoStep, kind: PlaceKind) -> bool {
+    spec.places()
+        .filter(|(_, at)| *at == kind)
+        .any(|(name, _)| match step.inputs.get(name) {
+            Some(Input::Value(_) | Input::From(_) | Input::Template(_)) => true,
+            Some(Input::Blank { .. }) | None => false,
+        })
+}
+
+/// Every place a step names that it did not name before: a folder it can now
+/// read or change, someone it can now send to. Each is said in full, with
+/// what the step can do there.
+///
+/// Places are compared step by step, never across the workflow: a step that
+/// moved files into one folder and now moves them into another can do
+/// something new, even when some other step already used that folder.
+fn new_places(
+    was: &Reading<'_>,
+    now: &Reading<'_>,
+    catalogue: &ActionCatalogue,
+    found: &mut Vec<Widening>,
+) {
+    let before: Vec<&DoStep> = was.does().map(|(_, step)| step).collect();
+    for (_, step) in now.does() {
+        let Some(spec) = catalogue.get(&step.action) else {
+            continue;
+        };
+        let old = same_step_before(was, step);
+        // The same call as before, under any name, reaches nowhere new.
+        if old.is_none() && before.iter().any(|old| same_call(old, step)) {
+            continue;
+        }
+        let number = now.number(&step.id);
+        for (name, kind) in spec.places() {
+            let Some(given) = step.inputs.get(name) else {
+                continue;
+            };
+            if old.and_then(|old| old.inputs.get(name)) == Some(given) {
+                continue;
+            }
+            let place = match given {
+                Input::Value(_) => place_words(given),
+                // The checker refuses this. Until it is mended, it is said.
+                Input::From(_) | Input::Template(_) => {
+                    "a place taken from an earlier step".to_owned()
+                }
+                // A blank reaches nowhere until it is filled in, and filling
+                // it in is reported then.
+                Input::Blank { .. } => continue,
+            };
+            found.push(Widening {
+                kind: match kind {
+                    PlaceKind::ReadsFrom => WideningKind::ReadsSomewhereNew,
+                    PlaceKind::Changes => WideningKind::ChangesSomewhereNew,
+                    PlaceKind::SendsTo => WideningKind::SendsSomewhereNew,
+                },
+                steps: vec![step.id.clone()],
+                words: format!("Step {number} can now {} {place}.", kind.words()),
+            });
+        }
     }
 }
 
@@ -1997,11 +2144,17 @@ fn question_changes(was: &Reading<'_>, now: &Reading<'_>, found: &mut Vec<Wideni
             found.push(Widening { kind, steps, words });
         };
         let Some(seen) = now.seen(id) else {
-            add(
-                WideningKind::QuestionRemoved,
-                vec![id.clone()],
-                format!("The question {} is no longer asked.", asked(&old.question)),
-            );
+            // A yes-or-no question that went together with the step it
+            // covered leaves nothing uncovered: what it guarded is gone too.
+            let went_with_its_step = matches!(old.answer, AskKind::Approval)
+                && covers(old_seen).is_some_and(|covered| now.get(covered).is_none());
+            if !went_with_its_step {
+                add(
+                    WideningKind::QuestionRemoved,
+                    vec![id.clone()],
+                    format!("The question {} is no longer asked.", asked(&old.question)),
+                );
+            }
             continue;
         };
         let Step::AskMeFirst(ask) = seen.step else {
