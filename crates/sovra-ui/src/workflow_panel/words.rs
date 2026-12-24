@@ -1,0 +1,273 @@
+//! The plain words the Workflows page and the Workflow pane say about a
+//! workflow: its state in one line, the marks on a list row, a kept version,
+//! and which lines of a suggestion are new.
+//!
+//! Nothing here is about what a workflow does. Those words (the sentences, the
+//! card, a refusal, what a change lets the workflow do) are written by
+//! `sovra_core::workflows` and shown as they are. These are only the words
+//! around them, kept in one place and free of any view so they are tested
+//! without a window.
+
+use sovra_core::workflow_desk::{KeptWhy, VersionRow, WorkflowRow, WorkflowView};
+use sovra_core::workflows::{Sentence, StepId};
+use sovra_core::{LocalZone, Timestamp};
+
+/// "3 things", "1 thing".
+fn things(count: usize) -> String {
+    if count == 1 {
+        "1 thing".to_owned()
+    } else {
+        format!("{count} things")
+    }
+}
+
+/// The state of an open workflow in one line, under its name.
+pub(crate) fn status_line(view: &WorkflowView) -> String {
+    let to_fill = view.report.errors().count();
+    let waiting = view.proposals.len();
+    // Whether it has ever been in use decides between a draft and "Off".
+    let was_on = view.in_use.is_some();
+    match (view.on, view.changes_not_in_use) {
+        (true, true) => "On. Changes not in use yet".to_owned(),
+        (true, false) => "On".to_owned(),
+        (false, _) if to_fill > 0 && was_on => format!("Off: {} to fill in", things(to_fill)),
+        (false, _) if to_fill > 0 => format!("Draft: {} to fill in", things(to_fill)),
+        (false, _) if waiting > 0 => "A change is waiting for your answer".to_owned(),
+        (false, _) if was_on => "Off".to_owned(),
+        (false, _) => "Ready to turn on".to_owned(),
+    }
+}
+
+/// "On" or "Off", in a word.
+pub(crate) const fn on_word(on: bool) -> &'static str {
+    if on { "On" } else { "Off" }
+}
+
+/// What a list row says after "On" or "Off".
+pub(crate) fn row_marks(row: &WorkflowRow) -> Vec<&'static str> {
+    let mut marks = Vec::new();
+    if row.problem.is_some() {
+        return marks;
+    }
+    if row.changes_not_in_use {
+        marks.push("Changes not in use yet");
+    }
+    if row.proposal_waiting {
+        marks.push("A change is waiting for you");
+    }
+    // A workflow that is on and unchanged is in use as it is: "Ready" would
+    // only repeat "On".
+    if !row.ready {
+        marks.push("Not ready yet");
+    } else if !row.on {
+        marks.push("Ready");
+    }
+    marks
+}
+
+/// Everything a list row says, as one sentence for a screen reader and a phone.
+pub(crate) fn row_name(row: &WorkflowRow) -> String {
+    let mut name = format!("{}. {}.", row.shown_as, on_word(row.on));
+    for mark in row_marks(row) {
+        name.push(' ');
+        name.push_str(mark);
+        name.push('.');
+    }
+    if let Some(problem) = &row.problem {
+        name.push(' ');
+        name.push_str(problem);
+    }
+    name
+}
+
+/// "Version 3": a person counts from one.
+pub(crate) fn version_title(row: &VersionRow) -> String {
+    format!("Version {}", u64::from(row.version) + 1)
+}
+
+/// Why a version was kept, as a sentence.
+pub(crate) const fn kept_why(why: Option<KeptWhy>) -> &'static str {
+    match why {
+        Some(KeptWhy::Asked) => "You asked Sovra to keep it.",
+        Some(KeptWhy::TurnedOn) => "Kept when the workflow was turned on.",
+        Some(KeptWhy::BeforeRestore) => "Kept before an earlier version was brought back.",
+        None => "Sovra has no note of why it was kept.",
+    }
+}
+
+/// Who changed the workflow before a version was kept, as a sentence.
+pub(crate) fn changed_by(row: &VersionRow) -> String {
+    match row.proposed_by {
+        Some(by) if by.person || by.helper => format!("Changed by {}.", by.words()),
+        Some(_) => "Nothing was changed before it was kept.".to_owned(),
+        None => "Sovra has no note of who changed it.".to_owned(),
+    }
+}
+
+/// A day and a time on the person's own clock: "Today · 14:05".
+pub(crate) fn when_words(zone: &LocalZone, at: Timestamp) -> String {
+    let stamp = zone.rfc3339(at);
+    let clock = stamp
+        .split_once('T')
+        .and_then(|(_, rest)| rest.get(..5))
+        .unwrap_or_default();
+    format!("{} · {clock}", zone.day_words(at))
+}
+
+/// How one line of a suggestion differs from the workflow as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LineMark {
+    Same,
+    /// The step is in both, and reads differently.
+    Changed,
+    /// The step is only in the workflow as it would be.
+    New,
+    /// The step is only in the workflow as it is now.
+    TakenOut,
+}
+
+impl LineMark {
+    /// The word shown beside the line. `None` for a line that is the same.
+    pub(crate) const fn word(self) -> Option<&'static str> {
+        match self {
+            Self::Same => None,
+            Self::Changed => Some("Changed"),
+            Self::New => Some("New"),
+            Self::TakenOut => Some("Taken out"),
+        }
+    }
+}
+
+fn find<'a>(lines: &'a [Sentence], step: &StepId) -> Option<&'a Sentence> {
+    lines.iter().find(|line| line.step.as_ref() == Some(step))
+}
+
+/// Marks each line of `lines` against `other`, the same workflow before or
+/// after a change. A line is matched by its step, never by its place, since
+/// one new step moves every number after it. `missing` is the mark for a step
+/// `other` does not have: [`LineMark::New`] when `lines` is the workflow as it
+/// would be, [`LineMark::TakenOut`] when it is the workflow as it is.
+pub(crate) fn mark_lines(
+    lines: &[Sentence],
+    other: &[Sentence],
+    missing: LineMark,
+) -> Vec<LineMark> {
+    lines
+        .iter()
+        .map(|line| {
+            if let Some(step) = &line.step {
+                return match find(other, step) {
+                    Some(there) if there.text == line.text => LineMark::Same,
+                    Some(_) => LineMark::Changed,
+                    None => missing,
+                };
+            }
+            // The line for when it starts, or a heading such as "Otherwise:".
+            let there = other
+                .iter()
+                .any(|there| there.step.is_none() && there.text == line.text);
+            if there {
+                LineMark::Same
+            } else {
+                LineMark::Changed
+            }
+        })
+        .collect()
+}
+
+/// A line of the workflow as a person reads it: "2.1. Ask me first: …".
+pub(crate) fn numbered(line: &Sentence) -> String {
+    match &line.number {
+        Some(number) => format!("{number}. {}", line.text),
+        None => line.text.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sovra_core::workflow_desk::Authors;
+
+    fn line(step: Option<&str>, number: Option<&str>, text: &str) -> Sentence {
+        Sentence {
+            step: step.map(StepId::from),
+            number: number.map(str::to_owned),
+            depth: 0,
+            text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_new_step_is_new_and_the_steps_it_pushed_down_are_the_same() {
+        let before = [
+            line(None, None, "When I press Run."),
+            line(Some("read"), Some("1"), "Do: read the file."),
+            line(Some("tell"), Some("2"), "Do: show a message."),
+        ];
+        let after = [
+            line(None, None, "When I press Run."),
+            line(Some("read"), Some("1"), "Do: read the file."),
+            line(Some("move"), Some("2"), "Do: move the file."),
+            line(Some("tell"), Some("3"), "Do: show a message, then stop."),
+        ];
+        assert_eq!(
+            mark_lines(&after, &before, LineMark::New),
+            [
+                LineMark::Same,
+                LineMark::Same,
+                LineMark::New,
+                LineMark::Changed
+            ]
+        );
+        assert_eq!(
+            mark_lines(&before, &after, LineMark::TakenOut),
+            [LineMark::Same, LineMark::Same, LineMark::Changed]
+        );
+        // Going the other way, the step that is gone is said to be taken out.
+        assert_eq!(
+            mark_lines(&after, &before[..2], LineMark::TakenOut)[2..],
+            [LineMark::TakenOut, LineMark::TakenOut]
+        );
+        assert_eq!(numbered(&after[2]), "2. Do: move the file.");
+        assert_eq!(numbered(&after[0]), "When I press Run.");
+    }
+
+    #[test]
+    fn a_changed_start_is_marked_changed() {
+        let before = [line(None, None, "When I press Run.")];
+        let after = [line(None, None, "Weekdays at 9:00.")];
+        assert_eq!(
+            mark_lines(&after, &before, LineMark::New),
+            [LineMark::Changed]
+        );
+    }
+
+    #[test]
+    fn a_version_counts_from_one_and_says_who_and_why() {
+        let row = VersionRow {
+            version: 0,
+            kept_at: Timestamp(0),
+            hash: None,
+            proposed_by: Some(Authors {
+                person: true,
+                helper: true,
+            }),
+            why: Some(KeptWhy::TurnedOn),
+            widened: Vec::new(),
+            in_use: true,
+        };
+        assert_eq!(version_title(&row), "Version 1");
+        assert_eq!(changed_by(&row), "Changed by you and Sovra's helper.");
+        assert_eq!(kept_why(row.why), "Kept when the workflow was turned on.");
+        let unknown = VersionRow {
+            proposed_by: None,
+            why: None,
+            ..row
+        };
+        assert_eq!(changed_by(&unknown), "Sovra has no note of who changed it.");
+        assert_eq!(
+            kept_why(unknown.why),
+            "Sovra has no note of why it was kept."
+        );
+    }
+}

@@ -171,6 +171,8 @@ pub struct Shell {
     pub(crate) plugins: crate::plugin_browser::PluginBrowser,
     pub(crate) screen: crate::screen_pane::ScreenPane,
     pub(crate) workflows: crate::workflows_view::WorkflowsPage,
+    /// The workflow open beside the chat (`workflow_panel/pane.rs`).
+    pub(crate) workflow_pane: Entity<crate::workflow_panel::pane::WorkflowPane>,
     pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) notifications_ui: crate::notifications_view::NotificationsUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
@@ -1286,6 +1288,11 @@ impl Shell {
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
                         }
+                        // After the fold above: the page and the pane read the
+                        // desk's state with this event already in it.
+                        if let sovra_core::Event::WorkflowDesk(event) = &event {
+                            shell.workflow_desk_event(event, cx);
+                        }
                         if matches!(&event, sovra_core::Event::Auth(_)) {
                             shell.models.update(cx, |models, cx| {
                                 models.google.sign_in_email.clone_from(&shell.state.google.sign_in_email);
@@ -1563,6 +1570,10 @@ impl Shell {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::projects_view::ProjectsView::new(shell, window, cx))
         };
+        let workflow_pane = {
+            let shell = shell_handle.clone();
+            cx.new(|cx| crate::workflow_panel::pane::WorkflowPane::new(shell, window, cx))
+        };
         let decisions_view = {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::decisions_view::DecisionsView::new(shell, window, cx))
@@ -1654,7 +1665,8 @@ impl Shell {
             skill_library,
             plugins,
             screen: crate::screen_pane::ScreenPane::default(),
-            workflows: crate::workflows_view::WorkflowsPage::default(),
+            workflows: crate::workflows_view::WorkflowsPage::new(window, cx),
+            workflow_pane,
             voice: crate::voice_view::VoiceUi::default(),
             notifications_ui: crate::notifications_view::NotificationsUi::default(),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
@@ -2229,6 +2241,9 @@ impl Shell {
             self.memory_view
                 .update(cx, crate::memory_view::MemoryView::load);
         }
+        if tab == NavTab::Workflows {
+            self.list_workflows(cx);
+        }
         self.models.update(cx, |models, cx| {
             models.remote_only = false;
             models.bug_reports_open = false;
@@ -2478,8 +2493,10 @@ impl Shell {
             .send(Command::Auth(sovra_core::AuthCommand::SignOut));
         self.state.logout();
         self.close_plugin_workspace();
-        // The next person to sign in does not read what this one asked for.
+        // The next person to sign in does not read what this one asked for,
+        // or find this one's workflow open beside their chat.
         self.workflows.forget();
+        self.close_workflow(cx);
         self.refresh(cx);
     }
 

@@ -1,0 +1,200 @@
+//! Small pieces the Workflows page and the Workflow pane both draw with: a
+//! line of words read out by its own name, a heading, and a word in a tag.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme as _, Icon, h_flex};
+use gpui_kit::{
+    AnyElement, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, div,
+};
+
+use crate::design::{self, SovraStyled as _, TextRole};
+
+/// How loud a line of words is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    /// What the person came to read.
+    Plain,
+    /// Beside the point: an explanation, a time, "Saved".
+    Quiet,
+}
+
+/// A paragraph a screen reader and a paired phone read by its own name. It
+/// wraps inside whatever holds it and never runs past its edge.
+pub(crate) fn words(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    role: Role,
+    size: TextRole,
+    tone: Tone,
+    cx: &App,
+) -> Div {
+    let t = design::tokens(cx);
+    let text = text.into();
+    div()
+        .w_full()
+        .min_w_0()
+        .whitespace_normal()
+        .sovra_text(size, cx)
+        .text_color(match tone {
+            Tone::Plain => cx.theme().foreground,
+            Tone::Quiet => t.text_secondary,
+        })
+        .child(
+            design::paragraph(text.clone())
+                .id(id)
+                .test_support()
+                .role(role)
+                .aria_label(text),
+        )
+}
+
+/// The same, read out when it appears: something that happened by itself.
+pub(crate) fn said(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    role: Role,
+    tone: Tone,
+    cx: &App,
+) -> Div {
+    let t = design::tokens(cx);
+    let text = text.into();
+    div()
+        .w_full()
+        .min_w_0()
+        .whitespace_normal()
+        .sovra_text(TextRole::Body, cx)
+        .text_color(match tone {
+            Tone::Plain => cx.theme().foreground,
+            Tone::Quiet => t.text_secondary,
+        })
+        .child(design::announced(
+            design::paragraph(text.clone())
+                .id(id)
+                .test_support()
+                .role(role)
+                .aria_label(text),
+        ))
+}
+
+/// A heading inside a page or a pane.
+pub(crate) fn heading(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> Div {
+    words(
+        id,
+        text,
+        Role::Heading,
+        TextRole::SectionTitle,
+        Tone::Plain,
+        cx,
+    )
+}
+
+/// A short word in a small box, beside what it describes: "On", "New",
+/// "In use". The word is the meaning; the box only sets it apart.
+pub(crate) fn tag(
+    id: impl Into<ElementId>,
+    word: impl Into<SharedString>,
+    strong: bool,
+    cx: &App,
+) -> AnyElement {
+    let t = design::tokens(cx);
+    let word = word.into();
+    let tone = if strong {
+        t.tiles.categories[0]
+    } else {
+        t.tiles.neutral
+    };
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Label)
+        .aria_label(word.clone())
+        .flex_shrink_0()
+        .px(t.space.small)
+        .py(t.space.hair)
+        .rounded(t.radius.small)
+        .bg(tone.background)
+        .text_color(tone.foreground)
+        .sovra_text(TextRole::Caption, cx)
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .child(word)
+        .into_any_element()
+}
+
+/// What kind of thing a marked line is about. Each has its own icon and its
+/// own word, so the colour is never the only sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sign {
+    /// Has to be dealt with before the workflow can be turned on.
+    ToFix,
+    /// A value nobody has given yet.
+    ToFillIn,
+    /// Worth knowing, and may be left as it is.
+    WorthKnowing,
+    /// Something the workflow can do, or can now do.
+    CanDo,
+}
+
+impl Sign {
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::ToFix => "To fix",
+            Self::ToFillIn => "To fill in",
+            Self::WorthKnowing => "Worth knowing",
+            Self::CanDo => "It can",
+        }
+    }
+
+    const fn icon(self) -> IconName {
+        match self {
+            Self::ToFix => IconName::TriangleAlert,
+            Self::ToFillIn => IconName::Pencil,
+            Self::WorthKnowing => IconName::Info,
+            Self::CanDo => IconName::ShieldCheck,
+        }
+    }
+}
+
+/// One line with its sign in front: an icon, then the words. The accessible
+/// name starts with the sign's word, so a screen reader says which it is.
+pub(crate) fn signed(
+    id: impl Into<ElementId>,
+    sign: Sign,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let t = design::tokens(cx);
+    let text = text.into();
+    let name = SharedString::from(format!("{}: {text}", sign.word()));
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .gap(t.space.small)
+        .child(
+            Icon::new(sign.icon())
+                .size(t.layout.icon_small)
+                .flex_shrink_0()
+                .text_color(match sign {
+                    Sign::ToFix => cx.theme().danger,
+                    Sign::ToFillIn => cx.theme().warning,
+                    Sign::WorthKnowing | Sign::CanDo => t.text_secondary,
+                }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::Body, cx)
+                .child(
+                    design::paragraph(text)
+                        .id(id)
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(name),
+                ),
+        )
+}

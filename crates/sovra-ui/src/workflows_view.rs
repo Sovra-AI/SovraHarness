@@ -1,19 +1,30 @@
 //! The Workflows page: where a person's workflows live.
 //!
-//! This version has the first-use page only: what a workflow is, one everyday
-//! example, the way into chat to describe a task, and what the person asked for
-//! last. The list of workflows joins the same column, below the start section,
-//! so nothing here has to move when it arrives.
+//! The page says what a workflow is, lists the person's workflows, starts an
+//! empty one, and keeps the way into chat to describe a task. The list is read
+//! from [`sovra_core::workflow_desk::DeskState`], which the shell folds from
+//! events; the page keeps only what a person is in the middle of here: a name
+//! being typed, and which request it is waiting on.
+//!
+//! Opening a workflow is the pane beside the chat (`workflow_panel/pane.rs`).
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
+use gpui_kit::component::{Disableable as _, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TestSupportExt as _, Window, div,
 };
-use sovra_core::NavTab;
+use sovra_core::workflow_desk::{DeskCommand, DeskEvent, Proposer, UNTITLED, WorkflowRow};
+use sovra_core::{Command, NavTab};
 
+use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
-use crate::shell::Shell;
+use crate::shell::{PendingDelete, Shell};
+use crate::side_pane::SidePane;
+use crate::workflow_panel::pane::Seen;
+use crate::workflow_panel::parts::{self, Tone};
+use crate::workflow_panel::words;
 
 /// The built-in skill behind this page. Its shortcut is what the page's buttons
 /// start in chat, so the page and `/workflows` go through the same checks.
@@ -22,21 +33,57 @@ const SKILL: &str = "workflows";
 const WHAT: &str = "A workflow is a task Sovra does the same way every time. You describe it in your own words, the way you would tell a person.";
 const EXAMPLE: &str =
     "For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”";
-// Temporary (plan wave 2): remove this line, and `status` which shows it, once a
-// workflow can be built and run from here.
-const NOT_YET: &str = "Sovra cannot build or run workflows in this version yet. You can describe a task now, and this page shows what you asked for until you sign out or close Sovra.";
+// Temporary (plan wave 2): remove this line, and `status` which shows it, once
+// Sovra's helper can build a workflow from a description and a workflow can run.
+const NOT_YET: &str = "You can build and change a workflow by hand here. Sovra's helper cannot build one from a description yet, and workflows cannot run yet. You can describe a task now, and this page shows what you asked for until you sign out or close Sovra.";
 const SKILL_OFF: &str = "The “Automate a task” skill is switched off, so there is nothing to start here. Turn it on in Skills to describe a task.";
+const NOT_READY: &str = "Sovra is not ready yet. Try again shortly.";
+const LOADING: &str = "Looking for your workflows…";
+// Temporary (plan wave 2): the second sentence goes once a description builds one.
+const EMPTY: &str =
+    "You have no workflows yet. Start an empty one below and build it step by step.";
 
 /// What the Workflows page keeps between frames.
-#[derive(Default)]
 pub(crate) struct WorkflowsPage {
     /// The words that came with `/workflows`, shown back so none are lost. They
-    /// are kept until the person signs out or Sovra closes; nothing saves a
-    /// workflow yet.
+    /// are kept until the person signs out or Sovra closes.
     asked: Option<String>,
+    /// The box for a new workflow's name, shown in place when it is asked for.
+    name_input: Entity<InputState>,
+    naming: bool,
+    /// The request a new workflow was asked for with, until it is answered.
+    creating: Option<u64>,
+    next_request: u64,
+    /// Why the last new workflow was not made, beside the name that was typed.
+    create_problem: Option<String>,
+    /// Why the list could not be read.
+    list_problem: Option<String>,
+    /// Something that happened to a workflow, said once at the top of the list.
+    notice: Option<String>,
+    _events: Subscription,
 }
 
 impl WorkflowsPage {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder(UNTITLED));
+        let events = cx.subscribe(&name_input, |shell, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                shell.create_workflow(cx);
+            }
+        });
+        Self {
+            asked: None,
+            name_input,
+            naming: false,
+            creating: None,
+            next_request: 0,
+            create_problem: None,
+            list_problem: None,
+            notice: None,
+            _events: events,
+        }
+    }
+
     /// What the person asked for last.
     pub(crate) fn asked(&self) -> Option<&str> {
         self.asked.as_deref()
@@ -45,7 +92,19 @@ impl WorkflowsPage {
     /// Signing out: what one person asked for is not shown to the next.
     pub(crate) fn forget(&mut self) {
         self.asked = None;
+        self.naming = false;
+        self.creating = None;
+        self.create_problem = None;
+        self.list_problem = None;
+        self.notice = None;
     }
+}
+
+fn send(command: DeskCommand, cx: &gpui_kit::App) -> bool {
+    cx.global::<RuntimeClient>()
+        .0
+        .send(Command::WorkflowDesk(command))
+        .is_ok()
 }
 
 impl Shell {
@@ -57,6 +116,168 @@ impl Shell {
             self.workflows.asked = Some(asked.to_owned());
         }
         self.select_tab(NavTab::Workflows, cx);
+    }
+
+    /// Asks for the list of workflows. The page shows what it has meanwhile.
+    pub(crate) fn list_workflows(&mut self, cx: &mut Context<Self>) {
+        self.workflows.list_problem = (!send(DeskCommand::List, cx)).then(|| NOT_READY.to_owned());
+        cx.notify();
+    }
+
+    /// Shows the box for a new workflow's name, in place, with the keyboard in it.
+    fn name_workflow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.workflows
+            .name_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.workflows.naming = true;
+        self.workflows.create_problem = None;
+        self.workflows.notice = None;
+        self.workflows
+            .name_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+        cx.notify();
+    }
+
+    /// Makes the empty workflow the person named. It opens when the desk says
+    /// it is saved.
+    fn create_workflow(&mut self, cx: &mut Context<Self>) {
+        if !self.workflows.naming || self.workflows.creating.is_some() {
+            return;
+        }
+        let title = self.workflows.name_input.read(cx).value().trim().to_owned();
+        self.workflows.next_request += 1;
+        let request_id = self.workflows.next_request;
+        let sent = send(
+            DeskCommand::CreateDraft {
+                request_id,
+                title,
+                description: String::new(),
+                by: Proposer::Person,
+            },
+            cx,
+        );
+        if sent {
+            self.workflows.creating = Some(request_id);
+            self.workflows.create_problem = None;
+        } else {
+            self.workflows.create_problem = Some(NOT_READY.to_owned());
+        }
+        cx.notify();
+    }
+
+    /// Delete on a row whose workflow cannot be opened. It asks twice, like
+    /// every delete.
+    fn delete_unreadable_workflow(&mut self, row: &WorkflowRow, cx: &mut Context<Self>) {
+        if self.confirm_delete(format!("workflow:{}", row.id), cx) {
+            send(DeskCommand::Delete { id: row.id.clone() }, cx);
+        }
+    }
+
+    /// Takes in one thing that happened at the workflow desk, after the state
+    /// has folded it: the page's own requests are answered here, and the pane
+    /// beside the chat follows its workflow.
+    pub(crate) fn workflow_desk_event(&mut self, event: &DeskEvent, cx: &mut Context<Self>) {
+        let page = &mut self.workflows;
+        let mut open = None;
+        match event {
+            DeskEvent::Listed { .. } => page.list_problem = None,
+            DeskEvent::Created {
+                request_id, view, ..
+            } if page.creating == Some(*request_id) => {
+                page.creating = None;
+                page.naming = false;
+                page.create_problem = None;
+                open = Some(view.id.clone());
+            }
+            DeskEvent::Refused {
+                request_id: Some(request_id),
+                refusal,
+                ..
+            } if page.creating == Some(*request_id) => {
+                page.creating = None;
+                page.create_problem = Some(refusal.words());
+            }
+            DeskEvent::Failed {
+                request_id: Some(request_id),
+                message,
+                ..
+            } if page.creating == Some(*request_id) => {
+                page.creating = None;
+                page.create_problem = Some(message.clone());
+            }
+            // Nothing was named: it was the list that could not be read.
+            DeskEvent::Failed {
+                id: None,
+                request_id: None,
+                message,
+            } => page.list_problem = Some(message.clone()),
+            // A row's own Turn off or Delete was refused, or failed.
+            DeskEvent::Refused {
+                id: Some(id),
+                refusal,
+                ..
+            } if self.workflow_pane.read(cx).wanted() != Some(id) => {
+                page.notice = Some(refusal.words());
+            }
+            DeskEvent::Failed {
+                id: Some(id),
+                message,
+                ..
+            } if self.workflow_pane.read(cx).wanted() != Some(id) => {
+                page.notice = Some(message.clone());
+            }
+            DeskEvent::Deleted { id } if self.workflow_pane.read(cx).wanted() != Some(id) => {
+                page.notice = Some("Deleted.".to_owned());
+            }
+            DeskEvent::Opened { .. }
+            | DeskEvent::Created { .. }
+            | DeskEvent::Changed { .. }
+            | DeskEvent::Refused { .. }
+            | DeskEvent::ProposalWaiting { .. }
+            | DeskEvent::ProposalSettled { .. }
+            | DeskEvent::TurnedOn { .. }
+            | DeskEvent::TurnedOff { .. }
+            | DeskEvent::Deleted { .. }
+            | DeskEvent::Failed { .. } => {}
+        }
+        let zone = self.state.local_zone_or_utc();
+        let desk = &self.state.workflow_desk;
+        let seen = self
+            .workflow_pane
+            .update(cx, |pane, cx| pane.desk_event(event, desk, &zone, cx));
+        if let Seen::Gone(title) = seen {
+            // The pane has nothing left to show. Where it was on screen the
+            // person is taken to the list, which says what happened.
+            let showing = self.state.active_tab == NavTab::Chat;
+            self.state.workflow_desk.close();
+            self.side.close(SidePane::Workflow);
+            self.workflows.notice = Some(if title.is_empty() {
+                "That workflow was deleted.".to_owned()
+            } else {
+                format!("“{title}” was deleted.")
+            });
+            if showing {
+                self.select_tab(NavTab::Workflows, cx);
+            }
+        }
+        if let Some(id) = open {
+            self.open_workflow(id, cx);
+        } else if let Some(wanted) = self.workflow_pane.read(cx).wanted().cloned()
+            && matches!(event, DeskEvent::Opened { .. } | DeskEvent::Created { .. })
+            && self
+                .state
+                .workflow_desk
+                .open
+                .as_ref()
+                .is_some_and(|open| open.id != wanted)
+        {
+            // The desk's state holds one open workflow, and something else
+            // just took that place. The pane asks for its own again.
+            send(DeskCommand::Open { id: wanted }, cx);
+        }
+        cx.notify();
     }
 }
 
@@ -80,8 +301,8 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 .asked()
                 .map(|asked| asked_for(asked, skill_on, cx)),
         )
-        .child(start(skill_on, cx));
-    // The list of workflows goes here, as the column's next child.
+        .child(start(shell, skill_on, cx))
+        .child(list(shell, cx));
     v_flex()
         .id("sovra-workflows-view")
         // A phone reaches what is below the window's edge by scrolling this.
@@ -126,21 +347,14 @@ fn intro(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                         .aria_label("Workflows"),
                 ),
         )
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .sovra_text(TextRole::Body, cx)
-                .text_color(t.text_secondary)
-                .child(
-                    design::paragraph(WHAT)
-                        .id("workflows-what")
-                        .test_support()
-                        .role(Role::Note)
-                        .aria_label(WHAT),
-                ),
-        )
+        .child(parts::words(
+            "workflows-what",
+            WHAT,
+            Role::Note,
+            TextRole::Body,
+            Tone::Quiet,
+            cx,
+        ))
 }
 
 /// A paragraph a screen reader and a paired phone can read by its own name.
@@ -151,20 +365,9 @@ fn note(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    div()
-        .w_full()
-        .min_w_0()
+    parts::words(id, text, Role::Note, TextRole::Body, Tone::Plain, cx)
         .p(t.space.medium)
         .sovra_surface(surface, cx)
-        .whitespace_normal()
-        .sovra_text(TextRole::Body, cx)
-        .child(
-            design::paragraph(text)
-                .id(id)
-                .test_support()
-                .role(Role::Note)
-                .aria_label(text),
-        )
 }
 
 /// What came with `/workflows`, in the person's own words, with the way back to
@@ -183,34 +386,15 @@ fn asked_for(asked: &str, skill_on: bool, cx: &mut Context<Shell>) -> impl IntoE
         .p(t.space.medium)
         .gap(t.space.small)
         .sovra_surface(Surface::Matte, cx)
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child(
-                    design::paragraph("You asked for")
-                        .id("workflows-asked-title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_label("You asked for"),
-                ),
-        )
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .sovra_text(TextRole::Reading, cx)
-                .child(
-                    design::paragraph(words.clone())
-                        .id("workflows-asked-text")
-                        .test_support()
-                        .role(Role::Note)
-                        .aria_label(words),
-                ),
-        )
+        .child(parts::heading("workflows-asked-title", "You asked for", cx))
+        .child(parts::words(
+            "workflows-asked-text",
+            words,
+            Role::Note,
+            TextRole::Reading,
+            Tone::Plain,
+            cx,
+        ))
         .children(skill_on.then(|| {
             h_flex().w_full().min_w_0().flex_wrap().child(
                 design::button("workflows-asked-change", "Change it in chat", cx)
@@ -222,8 +406,8 @@ fn asked_for(asked: &str, skill_on: bool, cx: &mut Context<Shell>) -> impl IntoE
         }))
 }
 
-/// The one way to begin, and what this version can and cannot do with it.
-fn start(skill_on: bool, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+/// The two ways to begin, and what this version can and cannot do with them.
+fn start(shell: &Shell, skill_on: bool, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let action = if skill_on {
         // The same path as Try in chat on the Skills page: Chat opens with the
@@ -238,43 +422,312 @@ fn start(skill_on: bool, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 shell.navigate_to_tab(NavTab::Skills, window, cx);
             }))
     };
+    let page = &shell.workflows;
+    let mut actions = h_flex()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .gap(t.space.small)
+        .child(action);
+    if !page.naming {
+        actions = actions.child(
+            design::button("workflows-new", "Start an empty workflow", cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.name_workflow(window, cx))),
+        );
+    }
     v_flex()
         .id("workflows-start")
         .test_support()
         .w_full()
         .min_w_0()
         .gap(t.space.medium)
-        .child(h_flex().w_full().min_w_0().flex_wrap().child(action))
-        .children((!skill_on).then(|| words("workflows-skill-off", SKILL_OFF, cx)))
+        .child(actions)
+        .children(page.naming.then(|| new_workflow(shell, cx)))
+        .children((!skill_on).then(|| {
+            parts::words(
+                "workflows-skill-off",
+                SKILL_OFF,
+                Role::Note,
+                TextRole::Body,
+                Tone::Quiet,
+                cx,
+            )
+        }))
         .child(status(cx))
 }
 
-// Temporary (plan wave 2): says that building and running are not here yet.
-// Remove this function, its call in `start` and `NOT_YET` together.
-fn status(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    words("workflows-status", NOT_YET, cx)
-}
-
-/// A quieter line under the action, still read out by its own name.
-fn words(
-    id: &'static str,
-    text: &'static str,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
+/// The name of a new workflow, asked for in place: a box, Create and Cancel.
+fn new_workflow(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
-    div()
+    let page = &shell.workflows;
+    let busy = page.creating.is_some();
+    v_flex()
+        .id("workflows-new-form")
+        .test_support()
+        .role(Role::Group)
+        .aria_label("A new workflow")
         .w_full()
         .min_w_0()
-        .whitespace_normal()
-        .sovra_text(TextRole::Body, cx)
-        .text_color(t.text_secondary)
+        .gap(t.space.small)
+        .p(t.space.medium)
+        .sovra_surface(Surface::Matte, cx)
+        // Enter makes it (the box's own event); Escape backs out.
+        .capture_action(cx.listener(|shell, _: &Escape, _, cx| {
+            if shell.workflows.creating.is_none() {
+                shell.workflows.naming = false;
+                shell.workflows.create_problem = None;
+                cx.notify();
+            }
+        }))
+        .child(parts::words(
+            "workflows-new-label",
+            "What should it be called? You can change the name later.",
+            Role::Note,
+            TextRole::Body,
+            Tone::Plain,
+            cx,
+        ))
         .child(
-            design::paragraph(text)
-                .id(id)
-                .test_support()
-                .role(Role::Note)
-                .aria_label(text),
+            Input::new(&page.name_input)
+                .id("workflows-new-name")
+                .aria_label("Name for the new workflow")
+                .disabled(busy),
         )
+        .children(page.create_problem.as_ref().map(|problem| {
+            parts::said(
+                "workflows-new-problem",
+                problem.clone(),
+                Role::Alert,
+                Tone::Plain,
+                cx,
+            )
+        }))
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .gap(t.space.small)
+                .child(
+                    design::primary_button(
+                        "workflows-new-create",
+                        if busy { "Creating…" } else { "Create" },
+                        cx,
+                    )
+                    .accessibility_label("Create the workflow and open it")
+                    .disabled(busy)
+                    .on_click(cx.listener(|shell, _, _, cx| shell.create_workflow(cx))),
+                )
+                .child(
+                    design::button("workflows-new-cancel", "Cancel", cx)
+                        .disabled(busy)
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            shell.workflows.naming = false;
+                            shell.workflows.create_problem = None;
+                            cx.notify();
+                        })),
+                ),
+        )
+        .into_any_element()
+}
+
+// Temporary (plan wave 2): says what is not here yet. Remove this function, its
+// call in `start` and `NOT_YET` together.
+fn status(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    parts::words(
+        "workflows-status",
+        NOT_YET,
+        Role::Note,
+        TextRole::Body,
+        Tone::Quiet,
+        cx,
+    )
+}
+
+/// The person's workflows, or what stands in for them: looking, none yet, or
+/// why they could not be read.
+fn list(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let t = design::tokens(cx);
+    let (desk, page) = (&shell.state.workflow_desk, &shell.workflows);
+    let mut list = v_flex()
+        .id("workflows-list")
+        .test_support()
+        .role(Role::Group)
+        .aria_label("Your workflows")
+        .w_full()
+        .min_w_0()
+        .gap(t.space.small)
+        .child(parts::heading("workflows-list-title", "Your workflows", cx))
+        .children(page.notice.as_ref().map(|notice| {
+            parts::said(
+                "workflows-notice",
+                notice.clone(),
+                Role::Status,
+                Tone::Plain,
+                cx,
+            )
+        }));
+    if let Some(problem) = &page.list_problem {
+        list = list
+            .child(parts::said(
+                "workflows-list-failed",
+                problem.clone(),
+                Role::Alert,
+                Tone::Plain,
+                cx,
+            ))
+            .child(
+                h_flex().w_full().min_w_0().child(
+                    design::button("workflows-list-retry", "Try again", cx)
+                        .accessibility_label("Look for your workflows again")
+                        .on_click(cx.listener(|shell, _, _, cx| shell.list_workflows(cx))),
+                ),
+            );
+    } else if !desk.loaded {
+        list = list.child(parts::said(
+            "workflows-loading",
+            LOADING,
+            Role::Status,
+            Tone::Quiet,
+            cx,
+        ));
+    } else if desk.workflows.is_empty() {
+        list = list.child(parts::words(
+            "workflows-empty",
+            EMPTY,
+            Role::Note,
+            TextRole::Body,
+            Tone::Quiet,
+            cx,
+        ));
+    }
+    for (at, one) in desk.workflows.iter().enumerate() {
+        list = list.child(row(at, one, cx));
+    }
+    list.into_any_element()
+}
+
+/// One workflow: its name, On or Off in a word, and where it stands. The whole
+/// row opens it. A workflow whose file cannot be read says why instead, and
+/// offers the two things that still work.
+fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
+    let t = design::tokens(cx);
+    let marks = words::row_marks(one);
+    let about = h_flex()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .gap(t.space.small)
+        .child(parts::tag(
+            ("workflows-row-state", at),
+            words::on_word(one.on),
+            one.on,
+            cx,
+        ))
+        .children(marks.iter().enumerate().map(|(mark, words)| {
+            div()
+                .id(gpui_kit::ElementId::Name(
+                    format!("workflows-row-mark-{at}-{mark}").into(),
+                ))
+                .test_support()
+                .min_w_0()
+                .sovra_text(TextRole::Body, cx)
+                .text_color(t.text_secondary)
+                .child(*words)
+        }));
+    let name = div()
+        .w_full()
+        .min_w_0()
+        .text_left()
+        .whitespace_normal()
+        .sovra_text(TextRole::SectionTitle, cx)
+        .child(one.shown_as.clone());
+    let Some(problem) = &one.problem else {
+        let id = one.id.clone();
+        return design::button(("workflows-row", at), "", cx)
+            .ghost()
+            .accessibility_label(format!("{} Open this workflow", words::row_name(one)))
+            .w_full()
+            .h_auto()
+            .p(t.space.medium)
+            .items_start()
+            .justify_start()
+            .whitespace_normal()
+            .sovra_surface(Surface::Matte, cx)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_start()
+                    .gap(t.space.compact)
+                    .child(name)
+                    .child(about),
+            )
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                // What happened last has been read by now.
+                shell.workflows.notice = None;
+                shell.open_workflow(id.clone(), cx);
+            }))
+            .into_any_element();
+    };
+    let delete_key = format!("workflow:{}", one.id);
+    let armed = PendingDelete::is(cx, &delete_key);
+    let (off, gone) = (one.id.clone(), one.clone());
+    v_flex()
+        .id(("workflows-row", at))
+        .test_support()
+        .role(Role::Group)
+        .aria_label(words::row_name(one))
+        .w_full()
+        .min_w_0()
+        .p(t.space.medium)
+        .gap(t.space.compact)
+        .sovra_surface(Surface::Matte, cx)
+        .child(name)
+        .child(about)
+        .child(parts::words(
+            ("workflows-row-problem", at),
+            format!("This workflow cannot be opened. {problem}"),
+            Role::Note,
+            TextRole::Body,
+            Tone::Plain,
+            cx,
+        ))
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .gap(t.space.small)
+                .children(one.on.then(|| {
+                    design::button(("workflows-row-off", at), "Turn off", cx)
+                        .accessibility_label(format!("Turn off {}", one.shown_as))
+                        .on_click(move |_, _, cx| {
+                            send(DeskCommand::TurnOff { id: off.clone() }, cx);
+                        })
+                }))
+                .child(
+                    design::button(
+                        ("workflows-row-delete", at),
+                        if armed {
+                            "Click again to delete"
+                        } else {
+                            "Delete"
+                        },
+                        cx,
+                    )
+                    .accessibility_label(if armed {
+                        format!("Click again to delete {}", one.shown_as)
+                    } else {
+                        format!("Delete {}", one.shown_as)
+                    })
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.delete_unreadable_workflow(&gone, cx);
+                    })),
+                ),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]

@@ -66,6 +66,18 @@ pub(super) fn picture(bounds: Bounds<Pixels>, job: &PaintJob, window: &mut Windo
         };
         run(&points, head, job.line, None, job.ink, window);
     }
+    // The line into the gap after the last step ends at no box, so it has no
+    // arrowhead: it stops where that gap's way to add a step is drawn.
+    if scene.tail.points.len() > 1 && pane.sees(view, job.index.tail_bounds) {
+        run(
+            &on_screen(&scene.tail.points),
+            Pixels::ZERO,
+            job.line,
+            None,
+            job.ink,
+            window,
+        );
+    }
     let across = job.join * view.zoom;
     for join in &scene.joins {
         let centre = pane.to_screen(view, units(join.at.x), units(join.at.y));
