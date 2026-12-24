@@ -23,12 +23,13 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::WorkflowError;
-use super::check::check;
+use super::check::{check, place_noun};
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, CHOICE, Comparison, ConnectionKind, Definition,
-    DefinitionHash, DoStep, IfStep, Input, Limits, OnExpiry, Overlap, Part, Reference, Step,
-    StepId, StepPath, StopStep, Template, Value, WaitFor, WaitStep, Who, WorkflowId,
-    canonical_json, text_id, unique_map,
+    DefinitionHash, DoStep, IfStep, Input, Limits, MAX_ENTRY_BYTES, MAX_REASON_BYTES,
+    MAX_RESULT_BYTES, MAX_SAID_BYTES, OnExpiry, Overlap, Part, Reference, Step, StepId, StepPath,
+    StopStep, Template, Value, WaitFor, WaitStep, Who, WorkflowId, canonical_json, text_id,
+    unique_map,
 };
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
 use super::summary::field_words;
@@ -731,8 +732,9 @@ pub enum RunEvent {
         /// the journal alone, which is all a store has when it builds the
         /// index that wakes the run.
         run_time_ms: u64,
-        /// What each action the workflow names declared when the run started.
-        /// An action missing here is treated as [`ActionFacts::UNKNOWN`].
+        /// What each action the workflow names declared when the run started,
+        /// and each action one of those declares as its way back. An action
+        /// missing here is treated as [`ActionFacts::UNKNOWN`].
         #[serde(deserialize_with = "unique_map")]
         actions: BTreeMap<ActionName, ActionFacts>,
     },
@@ -817,6 +819,27 @@ pub enum RunEvent {
     },
 }
 
+/// `text` cut to at most `most` bytes, on a whole letter, ending in "…" when
+/// anything was cut off.
+///
+/// A reason comes from outside: a service's own error can be any length. It
+/// is cut and never refused, because how a try ended must always be able to
+/// be written down.
+fn cut_to(text: impl Into<String>, most: usize) -> String {
+    const ELLIPSIS: &str = "…";
+    let mut text = text.into();
+    if text.len() <= most {
+        return text;
+    }
+    let mut end = most.saturating_sub(ELLIPSIS.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text.push_str(ELLIPSIS);
+    text
+}
+
 impl RunEvent {
     /// The try `planned` started gave `result` back.
     pub fn finished(planned: &StepPlanned, result: Value) -> Self {
@@ -828,33 +851,46 @@ impl RunEvent {
         }
     }
 
-    /// The try `planned` started is known not to have happened.
+    /// The try `planned` started is known not to have happened. A reason
+    /// longer than [`MAX_REASON_BYTES`] is cut there and ends in "…".
     pub fn failed(planned: &StepPlanned, reason: impl Into<String>) -> Self {
         Self::StepFailed {
             step: planned.step.clone(),
             occurrence: planned.occurrence.clone(),
             attempt: planned.attempt,
-            reason: reason.into(),
+            reason: cut_to(reason, MAX_REASON_BYTES),
         }
     }
 
-    /// Nobody knows how the try `planned` started ended.
+    /// Nobody knows how the try `planned` started ended. The reason is cut
+    /// as for [`Self::failed`].
     pub fn unknown(planned: &StepPlanned, reason: impl Into<String>) -> Self {
         Self::OutcomeUnknown {
             step: planned.step.clone(),
             occurrence: planned.occurrence.clone(),
             attempt: planned.attempt,
-            reason: reason.into(),
+            reason: cut_to(reason, MAX_REASON_BYTES),
         }
     }
 
-    /// The gate did not allow the try `planned` started.
+    /// The gate did not allow the try `planned` started. The reason is cut
+    /// as for [`Self::failed`].
     pub fn refused_by_gate(planned: &StepPlanned, reason: impl Into<String>) -> Self {
         Self::RefusedByGate {
             step: planned.step.clone(),
             occurrence: planned.occurrence.clone(),
             attempt: planned.attempt,
-            reason: reason.into(),
+            reason: cut_to(reason, MAX_REASON_BYTES),
+        }
+    }
+
+    /// The undo `undo` started did not put its step back. The reason is cut
+    /// as for [`Self::failed`].
+    pub fn undo_failed(undo: &UndoStarted, reason: impl Into<String>) -> Self {
+        Self::UndoFailed {
+            step: undo.step.clone(),
+            occurrence: undo.occurrence.clone(),
+            reason: cut_to(reason, MAX_REASON_BYTES),
         }
     }
 
@@ -962,8 +998,22 @@ impl JournalEntry {
     /// The hash of this whole entry: what the next entry names as the one
     /// before it.
     pub fn hash(&self) -> ContentHash {
+        Self::hash_of(&canonical_json(self))
+    }
+
+    /// How many bytes this entry takes in its saved form: its JSON text with
+    /// no spacing, which is what a store keeps. The journal takes in no
+    /// entry over [`MAX_ENTRY_BYTES`], and a store can count on that.
+    pub fn saved_size(&self) -> usize {
+        // The canonical form has the same letters as the saved form, with
+        // the names in another order, so it is exactly as long.
+        canonical_json(self).len()
+    }
+
+    /// The hash of an entry whose canonical form is `canonical`.
+    fn hash_of(canonical: &str) -> ContentHash {
         let mut hasher = blake3::Hasher::new_derive_key("sovra workflow journal entry v1");
-        hasher.update(canonical_json(self).as_bytes());
+        hasher.update(canonical.as_bytes());
         ContentHash(*hasher.finalize().as_bytes())
     }
 }
@@ -1240,7 +1290,15 @@ impl RunState {
             self.damage = Some(damage.clone());
             return Err(damage);
         }
-        let outcome = self.accept(entry);
+        // Written out once, for its size and for its hash.
+        let canonical = canonical_json(entry);
+        let outcome = if canonical.len() > MAX_ENTRY_BYTES {
+            // Nothing the engine writes is this large. An entry that is was
+            // made some other way, and nothing in it is acted on.
+            Err(WorkflowError::EntryTooLarge)
+        } else {
+            self.accept(entry)
+        };
         if let Err(why) = &outcome {
             self.rejected.push(Rejected {
                 position: self.position,
@@ -1252,7 +1310,7 @@ impl RunState {
         // the fold must name the same owner. A stale entry never lowers it.
         self.owner = self.owner.max(entry.owner);
         self.run.get_or_insert_with(|| entry.run.clone());
-        self.last = Some(entry.hash());
+        self.last = Some(JournalEntry::hash_of(&canonical));
         self.position += 1;
         outcome
     }
@@ -1529,6 +1587,71 @@ impl RunState {
         self.undos.get(step)
     }
 
+    /// What this run recorded about `action` when it started: for an action
+    /// one of its steps uses, and for an action one of its steps declares as
+    /// its way back. An action the run recorded nothing about is judged as
+    /// every unknown action is.
+    ///
+    /// A run keeps to these whatever the catalogue says later, so a step is
+    /// put back next month under the class it was started with.
+    pub fn action_facts(&self, action: &ActionName) -> ActionFacts {
+        self.head
+            .as_ref()
+            .and_then(|head| head.actions.get(action))
+            .cloned()
+            .unwrap_or(ActionFacts::UNKNOWN)
+    }
+
+    /// The entry that starts putting `step` back, filled in from the journal
+    /// alone: the undo its last try declared, under the key worked out for
+    /// it, with every input taken from what the step was given and gave back
+    /// (see [`UndoDeclaration::fill`]).
+    ///
+    /// A driver writes exactly this entry and then calls
+    /// [`ActionCall::for_undo`](super::ActionCall::for_undo). Refused when
+    /// the step never ran, declares no way back, is known not to have
+    /// happened, or cannot be filled in: its result is missing or does not
+    /// hold what the undo needs. The reason is in plain words.
+    pub fn undo_for(&self, step: &StepId) -> Result<UndoStarted, WorkflowError> {
+        let head = self.head.as_ref().ok_or(WorkflowError::NotStarted)?;
+        let attempts = self.attempts(step);
+        let last = attempts.last().ok_or(WorkflowError::UnknownStep)?;
+        let declared = last
+            .planned
+            .undo
+            .as_ref()
+            .ok_or(WorkflowError::NothingToPutBack)?;
+        if !attempts.iter().any(Attempt::may_have_happened) {
+            return Err(WorkflowError::NothingToPutBack);
+        }
+        Ok(UndoStarted {
+            step: step.clone(),
+            occurrence: last.planned.occurrence.clone(),
+            key: undo_key(
+                &head.workflow,
+                &head.trigger,
+                &last.planned.path,
+                &last.planned.occurrence,
+            ),
+            action: declared.action.clone(),
+            inputs: self.undo_inputs(last, declared)?,
+        })
+    }
+
+    /// What the undo `declared` by the try `last` is called with.
+    fn undo_inputs(
+        &self,
+        last: &Attempt,
+        declared: &UndoDeclaration,
+    ) -> Result<BTreeMap<String, Value>, WorkflowError> {
+        let facts = self.action_facts(&declared.action);
+        declared.fill(
+            &last.planned.inputs,
+            self.results.get(&last.planned.step),
+            &facts.inputs,
+        )
+    }
+
     /// Steps that were put back.
     pub fn put_back(&self) -> Vec<&StepId> {
         self.undos
@@ -1654,6 +1777,8 @@ impl RunState {
             if *run != entry.run {
                 return Err(WorkflowError::WrongRun);
             }
+            // What a run is started with comes from whatever started it.
+            Value::check_named(input).map_err(|_| WorkflowError::RunInputTooLarge)?;
             self.head = Some(RunHead {
                 run: run.clone(),
                 workflow: workflow.clone(),
@@ -1845,6 +1970,9 @@ impl RunState {
         if planned.path.0.last() != Some(&planned.step) {
             return Err(WorkflowError::UnknownStep);
         }
+        // What a step is given may have come from outside, through an
+        // earlier result, and every later fold reads it again.
+        Value::check_named(&planned.inputs)?;
         let attempts = self.attempts(&planned.step);
         if let Some(last) = attempts.last() {
             match &last.outcome {
@@ -2073,6 +2201,7 @@ impl RunState {
                 }
                 if let Some(covers) = &opened.covers {
                     covers.occurrence.must_be_top()?;
+                    Value::check_named(&covers.inputs)?;
                 }
                 self.activity = self.activity.saturating_add(1);
             }
@@ -2216,6 +2345,18 @@ impl RunState {
         );
         if undo.key != key {
             return Err(WorkflowError::WrongKey);
+        }
+        // An undo acts on what its own step made and on nothing else, so it
+        // is given exactly what the journal holds for that step. An entry
+        // filled in any other way is refused, and so is one for a step whose
+        // undo cannot be filled in at all.
+        let declared = last
+            .planned
+            .undo
+            .as_ref()
+            .ok_or(WorkflowError::NothingToPutBack)?;
+        if undo.inputs != self.undo_inputs(last, declared)? {
+            return Err(WorkflowError::UndoNotAsRecorded);
         }
         self.undos.insert(
             undo.step.clone(),
@@ -2445,7 +2586,10 @@ pub fn start(
     if let Some(finding) = check(definition, catalogue).errors().next() {
         return Err(WorkflowError::NotReady(finding.message.clone()));
     }
-    Ok(RunEvent::Started {
+    // What a run is started with comes from whatever started it, and is
+    // bounded like anything a step is given.
+    Value::check_named(&input).map_err(|_| WorkflowError::RunInputTooLarge)?;
+    let started = RunEvent::Started {
         run,
         workflow: definition.id.clone(),
         definition: definition.hash(),
@@ -2453,12 +2597,44 @@ pub fn start(
         input,
         started_by,
         run_time_ms: definition.limits.run_time_ms,
-        actions: definition
-            .actions()
-            .into_iter()
-            .map(|name| (name.clone(), catalogue.facts(name)))
-            .collect(),
-    })
+        actions: facts_to_record(definition, catalogue),
+    };
+    // The first entry also holds what the run records about its actions,
+    // which is as large as the catalogue made them. A start that could not
+    // be written down is refused here, in plain words, and never by a store.
+    let entry = RunState::default().entry(0, Timestamp(0), started);
+    if entry.saved_size() > MAX_ENTRY_BYTES - OWNER_AND_TIME_BYTES {
+        return Err(WorkflowError::EntryTooLarge);
+    }
+    Ok(entry.event)
+}
+
+/// Room kept in a first entry for the driver's own owner number and the
+/// time, which are written when the entry is: two numbers, which never take
+/// more than this.
+const OWNER_AND_TIME_BYTES: usize = 64;
+
+/// What a run records about actions when it starts: every action a step
+/// uses, and every action one of those declares as its way back.
+///
+/// The second kind is why a step can be put back long after the run started:
+/// the class of the undo, and what it must be given, are the ones the run
+/// started with, whatever the catalogue has become since.
+fn facts_to_record(
+    definition: &Definition,
+    catalogue: &ActionCatalogue,
+) -> BTreeMap<ActionName, ActionFacts> {
+    let mut recorded = BTreeMap::new();
+    for name in definition.actions() {
+        let facts = catalogue.facts(name);
+        if let Some(undo) = &facts.undo {
+            recorded
+                .entry(undo.action.clone())
+                .or_insert_with(|| catalogue.facts(&undo.action));
+        }
+        recorded.insert(name.clone(), facts);
+    }
+    recorded
 }
 
 /// What a driver counts before it starts a run that is due.
@@ -2827,10 +3003,40 @@ impl<'a> Walk<'a> {
         };
         let unknown = ActionFacts::UNKNOWN;
         let facts = self.head.actions.get(&step.action).unwrap_or(&unknown);
+        // A place is written in the workflow. The checker refuses a workflow
+        // that takes one from an earlier step, and a run that was started
+        // some other way is held to the same line here: where a step reaches
+        // is never decided by what an earlier step read.
+        for (name, spec) in &facts.inputs {
+            let worked_out = match step.inputs.get(name) {
+                Some(Input::From(_) | Input::Template(_)) => true,
+                Some(Input::Value(_) | Input::Blank { .. }) | None => false,
+            };
+            if spec.place.is_some() && worked_out {
+                let what = place_noun(spec);
+                return Err(failed(format!(
+                    "{} is given its {what} (\"{}\") by an earlier step, and a {what} must be \
+                     written in the workflow, so Sovra did not start it.",
+                    self.called(&step.id),
+                    name.replace('_', " ")
+                )));
+            }
+        }
         let mut inputs = BTreeMap::new();
         for (name, input) in &step.inputs {
             let value = self.resolve(input).map_err(failed)?;
             inputs.insert(name.clone(), value);
+        }
+        // Everything the step is given is written into the run's history
+        // before the action is called, so it is bounded as a result is. Too
+        // much ends the run here, before the action, with a reason a person
+        // can act on.
+        if Value::check_named(&inputs).is_err() {
+            return Err(failed(format!(
+                "{} is given more than Sovra can keep in a run's history, so Sovra did not \
+                 start it. Give it less, or use a smaller part of what an earlier step gave back.",
+                self.called(&step.id)
+            )));
         }
         // Each value is checked against the input it fills at the moment it is
         // used, so a value that came from outside stops the step before it acts.
@@ -3036,6 +3242,18 @@ impl<'a> Walk<'a> {
             return reach(LimitHit::Steps);
         }
         let text = match self.render(&step.question) {
+            // A person is shown the whole question or none of it: one that
+            // came out too long to read is not cut, it ends the run.
+            Ok(text) if text.len() > MAX_SAID_BYTES => {
+                return finish(Outcome::Failed {
+                    step: step.id.clone(),
+                    reason: format!(
+                        "{} asks a question that came out too long to show. Put less of what \
+                         earlier steps gave back into it.",
+                        self.called(&step.id)
+                    ),
+                });
+            }
             Ok(text) => text,
             Err(reason) => {
                 return finish(Outcome::Failed {
@@ -3166,9 +3384,11 @@ impl<'a> Walk<'a> {
 
     fn stop_step(&self, step: &StopStep) -> Flow {
         match self.render(&step.message) {
+            // The run ends here whatever the message is, so a message that
+            // came out too long is cut and the run still ends as it should.
             Ok(message) => finish(Outcome::StoppedByStep {
                 step: step.id.clone(),
-                message,
+                message: cut_to(message, MAX_SAID_BYTES),
             }),
             Err(reason) => finish(Outcome::Failed {
                 step: step.id.clone(),
@@ -3236,6 +3456,16 @@ impl<'a> Walk<'a> {
                         ));
                     }
                 },
+            }
+            // A template can drop the same large result in many times over.
+            // It is stopped as soon as it is more than Sovra keeps, and
+            // never built to its full length first.
+            if text.len() > MAX_RESULT_BYTES {
+                return Err(
+                    "Sovra could not put that text together, because it came out too long. \
+                     Put less of what earlier steps gave back into it."
+                        .to_owned(),
+                );
             }
         }
         Ok(text)

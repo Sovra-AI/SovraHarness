@@ -8,22 +8,29 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use serde::Serialize;
+
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Branch, CHOICE, Comparison, Definition, DoStep, IfStep,
     Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor, When, Who,
 };
-use super::effects::{ActionCatalogue, ActionName, EffectClass, Phrase};
+use super::effects::{
+    ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, Phrase, PlaceKind, TextRule,
+    folder_name,
+};
 use super::run::Covered;
 use crate::time_zone::LocalZone;
 use crate::{ScheduleCadence, Weekday};
 
 /// One line of a workflow read aloud.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Sentence {
     /// The step this line is about. `None` for the **When** line and for an
     /// "Otherwise:" heading.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<StepId>,
     /// "1", "2.1": the number shown beside the step.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<String>,
     /// How far in the line sits: the number of **If** steps around it.
     pub depth: usize,
@@ -43,7 +50,7 @@ impl fmt::Display for Sentence {
 }
 
 /// What a workflow may read, change and send, and when it asks.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CanDoCard {
     pub reads: Vec<String>,
     pub changes: Vec<String>,
@@ -155,29 +162,56 @@ pub fn can_do_card(
                     );
                     continue;
                 };
-                let touches = capitalised(&spec.touches);
+                // What is touched, and each place the step names for it in
+                // full: `Files in a folder you choose: "/home/sam/Paid"`. An
+                // action that names no place is listed by what it touches.
+                let listed = |what: &str, kind: PlaceKind, ending: &str| -> Vec<String> {
+                    let what = capitalised(what);
+                    let places = places_named(spec, &step.inputs, kind);
+                    if places.is_empty() {
+                        return vec![format!("{what}{ending}")];
+                    }
+                    places
+                        .into_iter()
+                        .map(|place| format!("{what}: {place}{ending}"))
+                        .collect()
+                };
                 // The card says the most this step could do as it is written.
                 let facts = spec.facts();
                 let class = facts.strictest_class(&step.inputs);
-                match class {
-                    EffectClass::Reads => add(&mut card.reads, touches),
+                let put_back = match class {
+                    EffectClass::Reads => None,
                     EffectClass::RepeatSafe | EffectClass::CanBeUndone
                         if facts.undo_of_call(class).is_some() =>
                     {
-                        add(
-                            &mut card.changes,
-                            format!("{touches}. This can be put back"),
-                        );
+                        Some(". This can be put back")
                     }
                     EffectClass::RepeatSafe | EffectClass::CanBeUndone | EffectClass::Final => {
-                        add(
-                            &mut card.changes,
-                            format!("{touches}. This cannot be put back"),
-                        );
+                        Some(". This cannot be put back")
+                    }
+                };
+                match put_back {
+                    None => {
+                        for line in listed(&spec.touches, PlaceKind::ReadsFrom, "") {
+                            add(&mut card.reads, line);
+                        }
+                    }
+                    Some(ending) => {
+                        // A step that changes one place may read from
+                        // another: a copy reads the folder it copies from.
+                        let touches = capitalised(&spec.touches);
+                        for place in places_named(spec, &step.inputs, PlaceKind::ReadsFrom) {
+                            add(&mut card.reads, format!("{touches}: {place}"));
+                        }
+                        for line in listed(&spec.touches, PlaceKind::Changes, ending) {
+                            add(&mut card.changes, line);
+                        }
                     }
                 }
                 if let Some(sends_to) = &spec.sends_to {
-                    add(&mut card.sends, capitalised(sends_to));
+                    for line in listed(sends_to, PlaceKind::SendsTo, "") {
+                        add(&mut card.sends, line);
+                    }
                 }
             }
             Step::AskMeFirst(step) => add(
@@ -256,11 +290,14 @@ fn quoted(items: &[String]) -> Vec<String> {
     items.iter().map(|item| format!("\"{item}\"")).collect()
 }
 
+/// `text` with a capital first letter. Text that starts with anything but a
+/// letter (a bracket, a quote, a number) comes back as it is.
 fn capitalised(text: &str) -> String {
     let mut letters = text.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
+    match letters.next() {
+        Some(first) if first.is_alphabetic() => first.to_uppercase().chain(letters).collect(),
+        Some(_) | None => text.to_owned(),
+    }
 }
 
 fn when_words(when: When) -> String {
@@ -317,10 +354,18 @@ fn expiry_words(step: &AskStep) -> String {
     }
 }
 
-/// The **When** line without its leading "When:", for a box whose header
-/// already says it: "I press Run."
-pub(super) fn when_without_kind(when: When) -> String {
+/// What starts the workflow, as the step list words it after "When:", full
+/// stop included: "weekdays at 9:00." Whoever has to say when a workflow
+/// starts in the middle of a sentence of its own uses this.
+pub(super) fn when_phrase(when: When) -> String {
     without_lead(when_words(when), "When: ")
+}
+
+/// The **When** line without its leading "When:", for a box whose header
+/// already says it: "I press Run.", "Weekdays at 9:00." It stands by itself
+/// under that header, so it starts with a capital.
+pub(super) fn when_without_kind(when: When) -> String {
+    capitalised(&when_phrase(when))
 }
 
 fn without_lead(sentence: String, lead: &str) -> String {
@@ -380,9 +425,13 @@ impl<'a> Writer<'a> {
     }
 
     /// A step's sentence without its leading kind word, for a box whose
-    /// header already says the kind: `move the file "a.pdf" into "Paid".`
+    /// header already says the kind: `Move the file "a.pdf" into "Paid".`
     /// under "3 Do". It is [`Self::step`] with its start taken off, so the
     /// step list and the picture cannot disagree.
+    ///
+    /// Standing by itself under a heading, the line starts with a capital
+    /// when it starts with a letter. One that starts with an earlier result
+    /// in brackets, a quoted question or a number is left as it is.
     pub(super) fn step_without_kind(&self, step: &Step) -> String {
         let lead = match step {
             Step::Do(_) => "Do: ",
@@ -391,7 +440,7 @@ impl<'a> Writer<'a> {
             Step::Wait(_) => "Wait ",
             Step::Stop(_) => "Stop and ",
         };
-        without_lead(self.step(step), lead)
+        capitalised(&without_lead(self.step(step), lead))
     }
 
     /// An action with these inputs as a phrase, with no kind word before it
@@ -403,19 +452,28 @@ impl<'a> Writer<'a> {
         inputs: &BTreeMap<String, Input>,
     ) -> String {
         let Some(spec) = self.catalogue.get(action) else {
-            return format!("use \"{action}\", which this Sovra does not have");
+            return not_known(action);
         };
-        let pieces: Vec<String> = spec
-            .sentence
-            .iter()
-            .map(|phrase| match phrase {
-                Phrase::Words(words) => words.clone(),
-                Phrase::Input(name) => inputs
-                    .get(name)
-                    .map_or_else(|| "…".to_owned(), |input| self.input(input)),
+        action_words(&spec.sentence, |name| {
+            let input = inputs.get(name)?;
+            Some(Said {
+                words: match input {
+                    Input::Value(value) => value_in(value, spec.inputs.get(name)),
+                    Input::From(_) | Input::Template(_) | Input::Blank { .. } => self.input(input),
+                },
+                yes: match input {
+                    Input::Value(Value::YesNo(yes)) => Some(*yes),
+                    // Anything else is not a plain yes or no, or is only
+                    // known once the workflow runs.
+                    Input::Value(
+                        Value::Text(_) | Value::Number(_) | Value::List(_) | Value::Record(_),
+                    )
+                    | Input::From(_)
+                    | Input::Template(_)
+                    | Input::Blank { .. } => None,
+                },
             })
-            .collect();
-        pieces.join(" ")
+        })
     }
 
     fn do_words(&self, step: &DoStep) -> String {
@@ -511,21 +569,147 @@ impl Covered {
     /// as the real thing cannot be worded by anything else.
     pub fn words(&self, catalogue: &ActionCatalogue) -> String {
         let Some(spec) = catalogue.get(&self.action) else {
-            return format!("use \"{}\", which this Sovra does not have", self.action);
+            return not_known(&self.action);
         };
-        let pieces: Vec<String> = spec
-            .sentence
-            .iter()
-            .map(|phrase| match phrase {
-                Phrase::Words(words) => words.clone(),
-                Phrase::Input(name) => self
-                    .inputs
-                    .get(name)
-                    .map_or_else(|| "…".to_owned(), value_words),
+        action_words(&spec.sentence, |name| {
+            let value = self.inputs.get(name)?;
+            Some(Said {
+                words: value_in(value, spec.inputs.get(name)),
+                yes: match value {
+                    Value::YesNo(yes) => Some(*yes),
+                    Value::Text(_) | Value::Number(_) | Value::List(_) | Value::Record(_) => None,
+                },
             })
-            .collect();
-        pieces.join(" ")
+        })
     }
+
+    /// Every place the action a yes covers can reach, in full, one sentence
+    /// each: `It can change things in "/home/sam/Paid".`
+    ///
+    /// [`Self::words`] shows a folder by its last name, as every sentence
+    /// does. A screen that asks for a yes shows these beside it, so two
+    /// folders of one name are never taken for each other.
+    pub fn places(&self, catalogue: &ActionCatalogue) -> Vec<String> {
+        let Some(spec) = catalogue.get(&self.action) else {
+            return Vec::new();
+        };
+        spec.places()
+            .filter_map(|(name, kind)| {
+                let value = self.inputs.get(name)?;
+                Some(format!("It can {} {}.", kind.words(), value_words(value)))
+            })
+            .collect()
+    }
+}
+
+/// How a fixed value reads in a sentence when it fills the input `spec`
+/// describes. A folder is read out by its last name, which is what a person
+/// calls it; where it is in full is on the card and beside a question.
+fn value_in(value: &Value, spec: Option<&InputSpec>) -> String {
+    match (value, spec.and_then(|spec| spec.rule)) {
+        (Value::Text(location), Some(TextRule::FolderLocation)) => {
+            format!("\"{}\"", folder_name(location))
+        }
+        (Value::Text(_), Some(TextRule::FileName | TextRule::EmailAddress) | None)
+        | (
+            Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_),
+            Some(TextRule::FileName | TextRule::EmailAddress | TextRule::FolderLocation) | None,
+        ) => value_words(value),
+    }
+}
+
+/// The places of one kind that a step names, as the card lists them: a fixed
+/// place in full, and one that is not fixed for what it is.
+pub(super) fn places_named(
+    spec: &ActionSpec,
+    inputs: &BTreeMap<String, Input>,
+    kind: PlaceKind,
+) -> Vec<String> {
+    spec.places()
+        .filter(|(_, at)| *at == kind)
+        .filter_map(|(name, _)| inputs.get(name))
+        .map(place_words)
+        .collect()
+}
+
+/// One place as it is given to a step, in words.
+pub(super) fn place_words(input: &Input) -> String {
+    match input {
+        Input::Value(value) => value_words(value),
+        Input::Blank { .. } => "not chosen yet".to_owned(),
+        // The checker refuses this, and it is still said for what it is.
+        Input::From(_) | Input::Template(_) => "taken from an earlier step".to_owned(),
+    }
+}
+
+/// How an action Sovra does not have is named in place of its sentence.
+fn not_known(action: &ActionName) -> String {
+    format!("use \"{action}\", which this Sovra does not have")
+}
+
+/// One input of an action, as a sentence needs it.
+struct Said {
+    /// How its value reads: `"Paid"`, `[the total from step 1]`.
+    words: String,
+    /// Whether it is a plain yes or a plain no. `None` when it is anything
+    /// else, or is only known once the workflow runs.
+    yes: Option<bool>,
+}
+
+/// An action's sentence. `said` gives each input the call is given, and
+/// `None` for one that is left out.
+///
+/// This is the one writer of every sentence about an action: a line of the
+/// step list, the words in a box of the picture, what would put a step back,
+/// and the action a person says yes to. They differ only in what they know of
+/// the inputs, so none of them can leave out what another says.
+fn action_words(sentence: &[Phrase], said: impl Fn(&str) -> Option<Said>) -> String {
+    let mut text = String::new();
+    for phrase in sentence {
+        let piece = match phrase {
+            Phrase::Words(words) => Some(words.clone()),
+            Phrase::Input(name) => {
+                Some(said(name).map_or_else(|| "…".to_owned(), |said| said.words))
+            }
+            Phrase::WhenGiven { input, words } => said(input).map(|said| {
+                let mut piece = words.trim().to_owned();
+                join(&mut piece, &said.words);
+                piece
+            }),
+            Phrase::WhenYes { input, words } => said(input).and_then(|said| match said.yes {
+                Some(true) => Some(words.clone()),
+                Some(false) => None,
+                // It may turn out to be a yes, so what a yes would do is
+                // said, with what decides it.
+                None => Some(format!("{} if {} is yes", words.trim_end(), said.words)),
+            }),
+        };
+        if let Some(piece) = piece {
+            join(&mut text, &piece);
+        }
+    }
+    text
+}
+
+/// Adds `piece` to a sentence: after one space, or directly when it starts
+/// with a mark that belongs to the word before it.
+fn join(text: &mut String, piece: &str) {
+    let piece = piece.trim();
+    if piece.is_empty() {
+        return;
+    }
+    let attaches = piece.starts_with([',', ';', ':', '.', ')']);
+    if !text.is_empty() && !attaches {
+        text.push(' ');
+    }
+    text.push_str(piece);
+}
+
+/// An action as a phrase with "…" where each input it always takes goes:
+/// `send … to …`. What it says only for an input that may be left out is left
+/// out here too.
+pub(super) fn action_outline(sentence: &[Phrase]) -> String {
+    action_words(sentence, |_| None)
 }
 
 fn value_words(value: &Value) -> String {
@@ -601,11 +785,15 @@ When: I press Run.
                     .map(|row| writer.step_without_kind(row.step)),
             )
             .collect();
+        // Each stands by itself under its heading, so it starts with a
+        // capital when it starts with a letter. A line that starts with an
+        // earlier result in brackets, a quoted question or a number is left
+        // as it is.
         assert_eq!(
             short,
             [
                 "I press Run.",
-                "look up today's weather in \"Dubai\".",
+                "Look up today's weather in \"Dubai\".",
                 "[the rain from step 1] is yes:",
                 "\"It will rain. What should the family do?\" The answer is one of: \"Take an \
                  umbrella\" or \"Stay in\". It can be answered by me or Sam. If nobody answers \
@@ -613,19 +801,41 @@ When: I press Run.
                  the workflow stops.",
                 "\"Go ahead?\" The answer is yes or no. If nobody answers within 10 minutes, the \
                  workflow stops.",
-                "send [the choice from step 2.1] to \"Family\".",
+                "Send [the choice from step 2.1] to \"Family\".",
                 "10 minutes.",
-                "say: \"Morning summary finished: [the summary from step 1]\".",
+                "Say: \"Morning summary finished: [the summary from step 1]\".",
             ]
         );
-        // Each is the end of the line the step list shows, and what was taken
-        // off is the kind word and what joins it on.
+        // Each is the end of the line the step list shows, but for that
+        // capital, and what was taken off is the kind word and what joins it
+        // on. The step list itself is unchanged.
         let full = sentences(&definition, &catalogue, &zone);
+        let small_start = |words: &str| {
+            let mut letters = words.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_lowercase().chain(letters).collect()
+            })
+        };
         let leads: Vec<&str> = full
             .iter()
             .zip(&short)
-            .map(|(line, short)| line.text.strip_suffix(short.as_str()).unwrap())
+            .map(|(line, short)| {
+                let (lead, end) = line.text.split_at(line.text.len() - short.len());
+                assert_eq!(small_start(end), small_start(short));
+                lead
+            })
             .collect();
+        assert_eq!(full[1].text, "Do: look up today's weather in \"Dubai\".");
+        // A start by the clock, a wait until a moment and a blank.
+        let weekdays = When::AtATime {
+            cadence: crate::workflows::start_time::StartTime::Weekdays { hour: 9, minute: 0 },
+        };
+        assert_eq!(when_phrase(weekdays), "weekdays at 9:00.");
+        assert_eq!(when_without_kind(weekdays), "Weekdays at 9:00.");
+        assert_eq!(capitalised("until 25 December"), "Until 25 December");
+        assert_eq!(capitalised("(Which folder?)"), "(Which folder?)");
+        assert_eq!(capitalised("\u{00E9}t\u{00E9}"), "\u{00C9}t\u{00E9}");
+        assert_eq!(capitalised(""), "");
         assert_eq!(
             leads,
             [
@@ -700,7 +910,7 @@ It will ask:
         let card = can_do_card(&definition, &catalogue(), &zone);
         assert_eq!(
             card.changes,
-            ["Files on this computer. This can be put back"]
+            ["Files on this computer: \"Archive\". This can be put back"]
         );
         assert_eq!(card.sends, [] as [&str; 0]);
         let Step::Do(step) = &mut definition.steps[0] else {
@@ -711,8 +921,66 @@ It will ask:
         let card = can_do_card(&definition, &catalogue(), &zone);
         assert_eq!(
             card.changes,
-            ["Files on this computer. This cannot be put back"]
+            ["Files on this computer: \"Archive\". This cannot be put back"]
         );
+        // And its sentence says what makes it so.
+        assert_eq!(
+            read_aloud(&definition),
+            "When: I press Run.\n1. Do: move the file \"a.pdf\" into \"Archive\", replacing any \
+             file of that name already there."
+        );
+    }
+
+    #[test]
+    fn words_for_an_input_that_may_be_left_out_are_said_only_when_it_is_given() {
+        let sentence = vec![
+            Phrase::Words("list".to_owned()),
+            Phrase::Input("what".to_owned()),
+            Phrase::WhenGiven {
+                input: "ending".to_owned(),
+                words: "ending in".to_owned(),
+            },
+            Phrase::WhenYes {
+                input: "hidden".to_owned(),
+                words: ", hidden ones too".to_owned(),
+            },
+            Phrase::Words("and stop".to_owned()),
+        ];
+        let read = |given: &[(&str, &str, Option<bool>)]| {
+            action_words(&sentence, |name| {
+                given
+                    .iter()
+                    .find(|(input, ..)| *input == name)
+                    .map(|(_, words, yes)| Said {
+                        words: (*words).to_owned(),
+                        yes: *yes,
+                    })
+            })
+        };
+        // An input that must be given and is not reads as "…".
+        assert_eq!(read(&[]), "list … and stop");
+        let what = ("what", "\"files\"", None);
+        assert_eq!(read(&[what]), "list \"files\" and stop");
+        assert_eq!(
+            read(&[what, ("ending", "\".pdf\"", None)]),
+            "list \"files\" ending in \".pdf\" and stop"
+        );
+        // A yes is said, joined on without a space before its comma. A no is
+        // the same as leaving it out.
+        assert_eq!(
+            read(&[what, ("hidden", "yes", Some(true))]),
+            "list \"files\", hidden ones too and stop"
+        );
+        assert_eq!(
+            read(&[what, ("hidden", "no", Some(false))]),
+            "list \"files\" and stop"
+        );
+        // Not known until the workflow runs: what a yes would do is said.
+        assert_eq!(
+            read(&[what, ("hidden", "[the answer from step 1]", None)]),
+            "list \"files\", hidden ones too if [the answer from step 1] is yes and stop"
+        );
+        assert_eq!(action_outline(&sentence), "list … and stop");
     }
 
     #[test]
@@ -727,7 +995,10 @@ It will ask:
         // is listed beside the message.
         assert_eq!(
             card.sends,
-            ["The weather service", "People you message on WhatsApp"]
+            [
+                "The weather service",
+                "People you message on WhatsApp: \"Family\""
+            ]
         );
         assert_eq!(card.asks.len(), 2);
         assert!(card.asks[0].starts_with("At step 2.1, it asks me or Sam: "));
