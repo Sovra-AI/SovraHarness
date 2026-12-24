@@ -83,12 +83,42 @@ pub struct WorkflowTokens {
     pub drop_active: Hsla,
     /// The moving edge of a running step.
     pub running: Hsla,
+    /// How far the steps under an **If** sit in from it in the step list, for
+    /// each **If** they are under.
+    pub list_indent: Rems,
+    /// The room a step's number takes in the step list: "12.3" at body size.
+    pub list_number: Rems,
+    /// The tallest a list to choose from grows in the step editor before it
+    /// scrolls: the actions, and what earlier steps give back.
+    pub picker_max_height: Rems,
+    /// The room a number takes in the step editor: a count, a length of time.
+    pub number_width: Rems,
+    /// Behind the words of a blank that is still to be filled in.
+    pub blank: Hsla,
+    /// The edge of a blank. The icon and the words say what it is; the edge
+    /// only sets it apart from the sentence.
+    pub blank_border: Hsla,
+}
+
+impl WorkflowTokens {
+    /// How far in a step sits in the step list when it is under `depth`
+    /// **If** steps. A narrow pane halves it, so that a step five deep still
+    /// has most of the pane for its words.
+    #[must_use]
+    pub fn list_inset(&self, depth: usize, narrow: bool) -> Rems {
+        let depth = u8::try_from(depth.min(8)).map_or(8., f32::from);
+        Rems(self.list_indent.0 * depth * if narrow { 0.5 } else { 1. })
+    }
 }
 
 /// Authored in the 16px reference pixels of the source design, stored as rems.
 fn rem(reference_px: f32) -> Rems {
     Rems(reference_px / 16.)
 }
+
+/// The amber of a blank: the accent amber every theme already uses for
+/// "needs your attention".
+const AMBER: u32 = 0xf5_9e_0b;
 
 pub(super) fn build(mode: ThemeMode) -> WorkflowTokens {
     let p = palette::palette(mode);
@@ -138,5 +168,11 @@ pub(super) fn build(mode: ThemeMode) -> WorkflowTokens {
         drop: colour(VIOLET).alpha(if dark { 0.14 } else { 0.07 }),
         drop_active: colour(VIOLET).alpha(if dark { 0.38 } else { 0.2 }),
         running: colour(if dark { VIOLET_LIGHT } else { VIOLET_DEEP }),
+        list_indent: rem(20.),
+        list_number: rem(40.),
+        picker_max_height: rem(260.),
+        number_width: rem(96.),
+        blank: colour(AMBER).alpha(if dark { 0.16 } else { 0.14 }),
+        blank_border: colour(AMBER).alpha(if dark { 0.6 } else { 0.75 }),
     }
 }
