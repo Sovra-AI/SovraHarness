@@ -239,6 +239,13 @@ pub fn reading(view: &WorkflowView, ask: &ReadAsk<'_>) -> Json {
         "steps": lines,
         "still_blank": all_blanks.into_iter().take(MAX_BLANKS_SHOWN).collect::<Vec<_>>(),
         "findings": findings,
+        // The checker's sentences name steps and repeat a blank's question,
+        // so they are the workflow's words as much as Sovra's.
+        "cannot_be_turned_on_because": view
+            .turn_on_blockers
+            .iter()
+            .map(|blocker| clipped(blocker))
+            .collect::<Vec<_>>(),
     });
 
     match saved_form(definition) {
@@ -294,11 +301,6 @@ pub fn reading(view: &WorkflowView, ask: &ReadAsk<'_>) -> Json {
         "ever_turned_on": view.in_use.is_some(),
         "standing": standing(view),
         "ready_to_turn_on": view.turn_on_blockers.is_empty(),
-        "cannot_be_turned_on_because": view
-            .turn_on_blockers
-            .iter()
-            .map(|blocker| clipped(blocker))
-            .collect::<Vec<_>>(),
         "blanks": blank_count,
         "changes_waiting_for_person": view.proposals.len(),
         "quoted": quoted,

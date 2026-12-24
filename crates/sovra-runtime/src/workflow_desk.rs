@@ -144,10 +144,6 @@ impl WorkflowDesk {
     }
 
     /// A way for other parts of the runtime to ask the desk and be answered.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the callers arrive with the next pieces")
-    )]
     pub(crate) fn reader(&self) -> DeskReader {
         DeskReader {
             messages: self.messages.clone(),
