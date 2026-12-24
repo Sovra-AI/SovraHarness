@@ -13,6 +13,7 @@ use super::definition::{
     Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor, When, Who,
 };
 use super::effects::{ActionCatalogue, EffectClass, Phrase};
+use super::run::Covered;
 use crate::time_zone::LocalZone;
 use crate::{ScheduleCadence, Weekday};
 
@@ -265,7 +266,11 @@ fn capitalised(text: &str) -> String {
 fn when_words(when: When) -> String {
     match when {
         When::ByHand => "When: I press Run.".to_owned(),
-        When::AtATime { cadence } => format!("When: {}.", cadence_words(cadence)),
+        // A start time the checker refuses has no schedule to read out.
+        When::AtATime { cadence } => cadence.to_cadence().map_or_else(
+            || "When: at a time Sovra cannot use.".to_owned(),
+            |cadence| format!("When: {}.", cadence_words(cadence)),
+        ),
     }
 }
 
@@ -423,6 +428,8 @@ impl<'a> Writer<'a> {
             Input::Value(value) => value_words(value),
             Input::From(reference) => format!("[{}]", self.reference(reference)),
             Input::Template(template) => self.template(template),
+            // A blank reads as the question that fills it in.
+            Input::Blank { ask } => format!("({})", ask.trim()),
         }
     }
 
@@ -460,6 +467,30 @@ impl<'a> Writer<'a> {
     }
 }
 
+impl Covered {
+    /// The action a yes covers, as a sentence with the real values in it:
+    /// `send "Stay in" to "Family"`. It is written from the action by the same
+    /// fixed rules as the workflow's own sentences, so what a question shows
+    /// as the real thing cannot be worded by anything else.
+    pub fn words(&self, catalogue: &ActionCatalogue) -> String {
+        let Some(spec) = catalogue.get(&self.action) else {
+            return format!("use \"{}\", which this Sovra does not have", self.action);
+        };
+        let pieces: Vec<String> = spec
+            .sentence
+            .iter()
+            .map(|phrase| match phrase {
+                Phrase::Words(words) => words.clone(),
+                Phrase::Input(name) => self
+                    .inputs
+                    .get(name)
+                    .map_or_else(|| "…".to_owned(), value_words),
+            })
+            .collect();
+        pieces.join(" ")
+    }
+}
+
 fn value_words(value: &Value) -> String {
     match value {
         Value::Text(text) => format!("\"{text}\""),
@@ -479,7 +510,7 @@ mod tests {
     use super::*;
     use crate::Timestamp;
     use crate::workflows::definition::{Limits, WaitStep};
-    use crate::workflows::testing::{catalogue, invoices, morning, one_step};
+    use crate::workflows::testing::{catalogue, invoices, morning_with_a_yes, one_step};
 
     fn read_aloud(definition: &Definition) -> String {
         let lines: Vec<String> = sentences(definition, &catalogue(), &LocalZone::utc())
@@ -507,13 +538,14 @@ Otherwise:
     #[test]
     fn the_morning_workflow_reads_as_sentences() {
         assert_eq!(
-            read_aloud(&morning()),
+            read_aloud(&morning_with_a_yes()),
             "\
 When: I press Run.
 1. Do: look up today's weather in \"Dubai\".
 2. If [the rain from step 1] is yes:
   2.1. Ask me first: \"It will rain. What should the family do?\" The answer is one of: \"Take an umbrella\" or \"Stay in\". It can be answered by me or Sam. If nobody answers within 2 hours, it asks Sam and waits 1 hour more. If there is still no answer, the workflow stops.
-  2.2. Do: send [the choice from step 2.1] to \"Family\".
+  2.2. Ask me first: \"Go ahead?\" The answer is yes or no. If nobody answers within 10 minutes, the workflow stops.
+  2.3. Do: send [the choice from step 2.1] to \"Family\".
 3. Wait 10 minutes.
 4. Stop and say: \"Morning summary finished: [the summary from step 1]\"."
         );
@@ -583,7 +615,7 @@ It will ask:
 
     #[test]
     fn the_morning_card_says_where_it_sends() {
-        let card = can_do_card(&morning(), &catalogue(), &LocalZone::utc());
+        let card = can_do_card(&morning_with_a_yes(), &catalogue(), &LocalZone::utc());
         assert_eq!(card.reads, ["The weather forecast"]);
         assert_eq!(
             card.changes,
@@ -595,8 +627,13 @@ It will ask:
             card.sends,
             ["The weather service", "People you message on WhatsApp"]
         );
-        assert_eq!(card.asks.len(), 1);
+        assert_eq!(card.asks.len(), 2);
         assert!(card.asks[0].starts_with("At step 2.1, it asks me or Sam: "));
+        assert_eq!(
+            card.asks[1],
+            "At step 2.2, it asks me: \"Go ahead?\" If nobody answers within 10 minutes, the \
+             workflow stops."
+        );
     }
 
     #[test]
@@ -662,38 +699,73 @@ It will ask:
 
     #[test]
     fn every_way_to_start_has_its_words() {
-        use crate::time_zone::LocalTime;
+        use crate::workflows::start_time::{ClockTime, StartDay, StartTime};
         let cases = [
             (
-                ScheduleCadence::Daily { hour: 7, minute: 5 },
+                StartTime::Daily { hour: 7, minute: 5 },
                 "When: every day at 7:05.",
             ),
             (
-                ScheduleCadence::Weekly {
-                    weekday: Weekday::Friday,
+                StartTime::Weekly {
+                    weekday: StartDay::Friday,
                     hour: 16,
                     minute: 0,
                 },
                 "When: Fridays at 16:00.",
             ),
+            (StartTime::EveryHours { hours: 4 }, "When: every 4 hours."),
             (
-                ScheduleCadence::EveryHours { hours: 4 },
-                "When: every 4 hours.",
-            ),
-            (
-                ScheduleCadence::EveryMinutes { minutes: 1 },
+                StartTime::EveryMinutes { minutes: 1 },
                 "When: every minute.",
             ),
             (
-                ScheduleCadence::OnceAt {
-                    at: LocalTime::try_from("2026-12-08T09:00".to_owned()).unwrap(),
+                StartTime::OnceAt {
+                    at: ClockTime::parse("2026-12-08T09:00").unwrap(),
                 },
                 "When: once, on 8 Dec at 9:00.",
+            ),
+            // A date that does not exist is never read out as if it did.
+            (
+                StartTime::OnceAt {
+                    at: ClockTime::parse("2026-02-30T09:00").unwrap(),
+                },
+                "When: at a time Sovra cannot use.",
             ),
         ];
         for (cadence, expected) in cases {
             assert_eq!(when_words(When::AtATime { cadence }), expected);
         }
+    }
+
+    #[test]
+    fn what_a_yes_covers_reads_as_the_real_thing() {
+        use crate::workflows::testing::{Trial, asked_first};
+        let wait = Trial::new(asked_first("message.send")).open_wait();
+        let covers = wait.covers.expect("the question stands before a step");
+        assert_eq!(covers.words(&catalogue()), "send \"Hello\" to \"Family\"");
+        // An action this Sovra does not have is named and not described.
+        assert_eq!(
+            covers.words(&ActionCatalogue::default()),
+            "use \"message.send\", which this Sovra does not have"
+        );
+    }
+
+    #[test]
+    fn a_blank_reads_as_its_question() {
+        let mut definition = one_step("files.move");
+        let Step::Do(step) = &mut definition.steps[0] else {
+            panic!("expected a Do step");
+        };
+        step.inputs.insert(
+            "folder".to_owned(),
+            Input::Blank {
+                ask: "Which folder?".to_owned(),
+            },
+        );
+        assert_eq!(
+            read_aloud(&definition),
+            "When: I press Run.\n1. Do: move the file \"a.pdf\" into (Which folder?)."
+        );
     }
 
     #[test]

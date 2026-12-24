@@ -13,11 +13,14 @@ is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-p
 | File | Holds |
 | --- | --- |
 | `definition.rs` | A workflow as data: one **When**, a tree of steps, limits, the canonical form and its hash |
+| `start_time.rs` | When a workflow starts by the clock, in a stored form of its own |
 | `effects.rs` | What an action declares: its inputs, its result, its class, its undo |
 | `check.rs` | The checker: whether a workflow may be turned on, and why not, in plain words |
 | `run.rs` | A run as a journal, the fold that reads it, and `next`, which says what to do |
 | `summary.rs` | The workflow as sentences, and the "What this can do" card |
+| `view.rs` | A run read back for a person: where each step stands |
 | `store.rs` | The `WorkflowStore` port a driver appends to |
+| `regressions.rs` | One test for each fault a review of this module found |
 
 Nothing in the module reads a clock, touches a disk or runs anything. Every
 function is given the instant it needs.
@@ -38,23 +41,60 @@ flowchart LR
   do. A driver does it and appends the result. Stopping anywhere and reading
   the journal back gives the same state.
 - **A step is written down before it is done.** The `StepPlanned` entry holds
-  the action, its inputs, the class of this call, the undo the action declares
-  and the repeat-safe key. A crash straight after the action cannot leave an
-  effect with no record.
+  the action, its inputs, the class of this call, the undo the action declares,
+  the repeat-safe key and the answered question it relies on. A crash straight
+  after the action cannot leave an effect with no record.
 - **A finished step is never run again.** `next` does not ask for it and the
   fold refuses an entry that tries.
-- **Each entry carries its own number.** A journal with a missing entry is
-  marked as damaged: the fold takes in nothing after the gap and `next` refuses
-  to go on. `load` also compares the journal with the store's own count of it,
-  which is what shows a journal that was cut short at the end.
+- **Each entry carries its own number, its run and the hash of the entry before
+  it.** A journal with a missing or repeated entry, an entry from another run,
+  or an entry that does not follow the one before it is marked as damaged: the
+  fold takes in nothing after that point and `next` refuses to go on.
+- **The store keeps the journal's head apart from the entries**: how many
+  there are and the hash of the last. `load` compares the two, which is what
+  shows a journal that was cut short at the end or whose last entry was
+  changed. `RunState::entry` builds the next entry, so a driver never fills in
+  the number, the run or the hash by hand.
 - **An owner counter stops a stale driver.** A driver that starts takes a higher
   number, and an entry carrying a lower one is refused. A driver that takes a
   run over writes `Resumed` first, so a step the old driver left open is known
-  to be interrupted.
-- **A question is one journal entry.** It holds what is asked, a hash of exactly
-  that, who may answer, when it runs out of time and what happens then. An
-  answer names the hash, is used once, and is refused after the time limit.
-  Silence never counts as yes.
+  to be interrupted. The current owner is the highest on any entry in the
+  journal, whether or not the entry fitted, so the fold and a store that looks
+  only at the entries always name the same one.
+- **A question is one journal entry.** It holds what is asked, the action it
+  covers, a hash of exactly that, who may answer, when it runs out of time and
+  what happens then. An answer names the hash, is used once, and is refused
+  after the time limit. Silence never counts as yes.
+- **A run is woken by its index.** `RunState::pending_timers` lists every
+  moment at which `next` may have something new to say: a running action's
+  deadline, a wait, a question's limit and the run's own time limit. A store
+  indexes exactly that list, and `wake_at` is the earliest of it. Past a
+  running action's deadline `next` returns `GiveUpWaiting`, and the driver
+  writes that no answer came.
+
+## Asking for a yes
+
+- **Only a yes to a yes-or-no question lets a step that cannot be put back
+  run.** The checker refuses a choice or a form in that place, because none of
+  their answers is a yes. `next` holds the same line for a run that was started
+  some other way.
+- **A yes covers one exact action.** A yes-or-no question that stands directly
+  before a step that changes something records that step in `covers`: its
+  action, its connection, every input already looked up, the class of this
+  call, whether it leaves this computer and its declared undo. A screen shows
+  it as the real thing; `Covered::words` writes it as a sentence by fixed
+  rules.
+- **The hash covers all of it**, with the run and the version of the workflow.
+  The same question in another run, or before a step that sends to someone
+  else, has another hash.
+- **The step is compared again when it starts.** A `StepPlanned` names the
+  question it relies on. The fold recomputes what it covers from the step and
+  refuses the step if the question was not answered yes, or if anything
+  differs from what was shown.
+- **So a covered step may not use the answer to its own question.** What a yes
+  covers cannot depend on the yes. The checker says so.
+- A choice or a form before a step covers nothing: it collects something the
+  step may use.
 
 ## What happens after a crash
 
@@ -70,11 +110,35 @@ the action: an action names the cases where one call is stricter.
 
 An action nobody has described is treated as Final and as leaving this
 computer. A look-up on another computer counts as leaving it too, because it
-hands over what it asks for.
+hands over what it asks for. "Can be undone" with no undo declared is Final,
+for a stricter case as much as for the action's usual class. A stricter class a
+driver writes for one try is kept by every later try of that step.
 
-The repeat-safe key is made from the event that started the run, the workflow
-and the step. The same event delivered twice carries the same keys. The store
-port also lets one event start at most one run.
+The repeat-safe key is made from the event that started the run, the workflow,
+the step and its place in any repeat. The same event delivered twice carries
+the same keys. The store port also lets one event start at most one run.
+
+**The key freezes once a try may have happened.** A try that is known not to
+have happened is followed by a new action with a new key. From the first try
+that may have gone through, every later try carries that try's key, however
+the tries in between ended. A step that is not safe to repeat keeps asking
+"Sovra cannot tell whether this happened" for as long as an earlier try may
+have gone through, and the button to try again says what that risks.
+
+**A step nobody can vouch for is asked about before the clock ends the run.**
+`next` works out what the journal shows before it looks at the run's time
+limit: a lost step is asked about however late Sovra comes back, and a run
+whose steps have all run ends as done.
+
+**A driver that learns the truth may write it.** After "no answer came back",
+and before a person has answered, a driver may record that the step did
+happen or did not. The open question is closed as settled, with how. Once a
+person has answered, their answer stands and a late word is refused.
+
+A run started by hand takes its event from a press id. The caller mints that id
+once, where the button is pressed, and carries it unchanged through every hop.
+An id minted where the press is received is new on every delivery, and one
+press would start a run each time.
 
 ## Stopping
 
@@ -83,35 +147,99 @@ Both write one entry (`LimitReached` or `Stopped`), after which nothing more is
 started and nothing is put back by itself. The run then ends as stopped and
 says which limit it reached or who stopped it.
 
+A run that falls due while others are already waiting goes behind them, even
+when nothing is running at that moment.
+
 ## What the checker refuses
 
 The checker returns sentences a person can act on, each naming the step by its
 number. Among other things it refuses:
 
-- a step that cannot be put back with no **Ask me first** directly before it,
-  or with one that carries on when nobody answers;
-- a step that can fail for good placed after a step that cannot be put back;
-- a result used before its step has certainly run;
-- a value of the wrong kind, a file name that names a folder, and text that
-  looks like a password or a key.
+- a step that cannot be put back with no yes-or-no **Ask me first** directly
+  before it, or with one that carries on when nobody answers;
+- after a step that cannot be put back, anything that can end the run early: a
+  step that can fail for good, a question, a wait that can run out, and a
+  **Stop** with steps still after it;
+- a step that uses the answer to the question that asks whether it may go
+  ahead;
+- a blank nobody has filled in, with the question to put to the person;
+- a result used before its step has certainly run, or from the other branch of
+  an **If**;
+- a value of the wrong kind, and text that does not fit its meaning: a file
+  name with any path part, a drive, a name the computer keeps for itself or a
+  dot or space at its end; an address that is not one address; characters that
+  do not show. A rule on a list is applied to every item;
+- text that looks like a password or a key anywhere in the file: notes and
+  labels, people's names, the words beside a box, the names of fields. It is
+  seen after "key=", in brackets or quotes, in any mix of capitals, and inside
+  a web address;
+- a workflow that cannot fit inside its own limits: more steps on its shortest
+  way through than it allows itself, a step that sends with nothing allowed
+  out, waits that are certain to outlast the run;
+- a start time that is not a time on the clock, a date that does not exist, or
+  one too far off to do arithmetic with.
+
+Waits that only *may* add up past the run's time are a warning, not a refusal.
+
+The checker's work grows in step with the file. The largest file Sovra reads is
+checked in a fraction of a second in a debug build.
 
 ## The stored form
 
 A workflow is JSON with a format number. Loading refuses anything it does not
-know. Its identity is the BLAKE3 hash of its canonical form: names sorted, no
-spacing, defaults left out. Layout and the editor's own labels and notes are
-saved in the same file under `editor` and are outside the canonical form, so
-moving a box never changes the hash.
+know, and a name written twice in any group of named things. Its identity is
+the BLAKE3 hash of its canonical form: names sorted, no spacing, defaults left
+out. Layout and the editor's own labels and notes are saved in the same file
+under `editor` and are outside the canonical form, so moving a box never
+changes the hash.
 
 Today's kinds of step are Do, Ask me first, If, Wait and Stop. Each kind is
 saved under its own name, so a kind added later does not change how a workflow
 saved today reads or hashes. A field added later must be optional and left out
 when it holds its default, for the same reason.
 
+- **A start by the clock is kept in the workflow's own form** (`StartTime`),
+  and turned into a schedule's timing only when it is scheduled. Nothing added
+  to Schedules can change a workflow's hash. A test pins the stored form.
+  Every number in it is bounded before any arithmetic, so an absurd date is
+  refused in plain words and never overflows. A one-off time is written one
+  way, `2026-12-08T09:00`.
+- **A blank** (`Input::Blank`) is a value whoever built the workflow could not
+  know, with the question to put to the person. It is part of the stored form
+  and of the hash. A workflow that holds one is never ready and never starts.
+- **An entry says which pass of a repeat it belongs to** (`Occurrence`), so
+  the history written today reads the same once **For each** exists. It is
+  empty today, left out of the saved form when empty, and the fold refuses
+  one that is not.
+- **A step's result is bounded** in size and in depth. A driver calls
+  `Value::check_size` before it writes one, and the fold refuses a larger one.
+- **Text is compared as it is written.** Titles, choices and the text an
+  **If** compares are not brought to one Unicode form first, so two spellings
+  of "é" that look alike count as different. The core carries no Unicode
+  tables; doing this needs one added to what the core may depend on.
+
+## Reading a run back
+
+`run_view` sets a run's journal against its workflow and gives, for every step
+in reading order, where it stands: not reached, waiting, running, done, did not
+work, needs you, put back, cannot tell, refused, or skipped because its branch
+was not taken. Each step also has its number of tries and its times, and the
+run has its status in a sentence.
+
+## What the journal cannot show
+
+The chain and the head show an entry that was lost, repeated, changed or put in
+from another run. They do not show a database that was put back whole to an
+earlier moment: the head goes back with the entries and the two still agree.
+That is not detectable from inside the database. A witness kept outside it is
+a later piece.
+
 ## Not built yet
 
 - Running an undo. The journal already takes in `UndoStarted`, `UndoFinished`
   and `UndoFailed`, and nothing asks for them.
+- A trial run that shows what each step would do without doing it.
+- Standing permission, and what a stopped run may do next.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
   same time, Run another workflow.
