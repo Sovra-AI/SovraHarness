@@ -1430,15 +1430,18 @@ working copy.
 ## Asking the desk from inside Sovra
 
 Other parts of the runtime reach the desk through `DeskReader`
-(`WorkflowDesk::reader`). Every ask goes through the desk's one queue, behind
-whatever is being saved, and waits for its answer. The service that runs
-workflows calls `standing` and `version`. `ask` and `on_workflows` are called
-by nothing but tests yet: the chat tools and starting workflows at their time
-are their callers.
+(`WorkflowDesk::reader`). Every ask but `catalogue` goes through the desk's
+one queue, behind whatever is being saved, and waits for its answer. The
+service that runs workflows calls `standing` and `version`. `ask`, `read`,
+`list`, `catalogue` and `on_workflows` are called by nothing but tests yet:
+the chat tools and starting workflows at their time are their callers.
 
 | Method | Gives back |
 | --- | --- |
 | `ask(HelperRequest)` | `HelperAnswer`: the list, the workflow as it now is, the change that was made with what it widens, "waiting for the person" with the suggestion's name, the refusal with its reasons and fix, or a failure in plain words. The screens are sent the same event as for any command |
+| `read(id)` | `HelperAnswer`: `Opened` with the workflow as it is now, or a refusal or failure. **The screens are sent nothing** |
+| `list()` | `HelperAnswer`: `Listed` with every workflow as a row, or a failure. **The screens are sent nothing** |
+| `catalogue()` | The list of actions the desk decides with, as an `Arc`. Read at once, with no wait |
 | `standing(id)` | `WorkflowStanding`: the working copy's title, whether the workflow is on, and the version in use |
 | `version(id, hash)` | The kept version with that hash, the newest first |
 | `on_workflows()` | Every workflow that is on: its id, the title and hash of the version in use, and its **When** |
@@ -1446,6 +1449,24 @@ are their callers.
 - **`ask` takes a `HelperRequest` and nothing else**, so code that acts for
   the helper still has no way to turn a workflow on, accept a suggestion,
   restore or delete.
+- **The helper reads quietly.** `Opened` tells a screen "this is the
+  workflow that is open", so `ask(Open)` from the helper would change what
+  the person is looking at. Code that acts for the helper reads with `read`
+  and `list`. `ask(Open)` and `ask(List)` stay for an asker that wants the
+  screens told. Only a read can be quiet: a change always tells the screens.
+- **One list of actions.** `catalogue()` hands out the list the desk decides
+  with, kept beside the desk and replaced when the desk takes up a new one.
+  Whatever describes the actions to a model, or checks a change before
+  sending it, reads it there and does not call `builtin_actions()` itself.
+- **The helper's requests are numbered apart.** A screen numbers its
+  `CreateDraft` requests from zero and knows its answer by the number. The
+  helper's carry `HELPER_REQUEST_MARK`, the top bit:
+  `HelperRequest::into_command` sets it whatever number it was given
+  (`helper_request_id`), and `is_helper_request` reads it. `DeskState` takes
+  `Created` as the answer to the person's request, and opens the new
+  workflow, only when it is by the person under an unmarked number. A draft
+  the helper made joins the list and leaves what is open alone. A refusal or
+  failure under a marked number is not shown as the person's.
 - **The version in use is checked, never guessed.** `version_in_use` reads
   the kept version the record names and compares its hash with the one that
   was turned on. A version that is missing, cannot be read or is another

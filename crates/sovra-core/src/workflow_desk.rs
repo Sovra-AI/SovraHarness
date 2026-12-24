@@ -203,6 +203,26 @@ impl DeskCommand {
     }
 }
 
+/// The mark on the number of every request the helper makes.
+///
+/// A screen numbers its own requests, counting up from zero, and knows the
+/// answer to one by its number. The helper's requests go through the same
+/// desk and are answered with the same events, so their numbers carry this
+/// bit, which a count from zero never reaches. [`HelperRequest::into_command`]
+/// sets it whatever number it was given, and [`DeskState`] never takes an
+/// answer that carries it for the answer to a person's request.
+pub const HELPER_REQUEST_MARK: u64 = 1 << 63;
+
+/// The number the helper's request `number` is sent under.
+pub const fn helper_request_id(number: u64) -> u64 {
+    number | HELPER_REQUEST_MARK
+}
+
+/// Whether `request_id` is the number of a request the helper made.
+pub const fn is_helper_request(request_id: u64) -> bool {
+    request_id & HELPER_REQUEST_MARK != 0
+}
+
 /// Everything Sovra's helper may ask of the desk, and nothing else.
 ///
 /// Code that acts for the helper holds one of these and turns it into a
@@ -216,6 +236,8 @@ pub enum HelperRequest {
         id: WorkflowId,
     },
     CreateDraft {
+        /// Any number the asker likes. It is sent, and comes back, as
+        /// [`helper_request_id`] of it.
         request_id: u64,
         title: String,
         description: String,
@@ -227,7 +249,8 @@ pub enum HelperRequest {
 }
 
 impl HelperRequest {
-    /// The command for this request, marked as the helper's.
+    /// The command for this request, marked as the helper's: who it is by,
+    /// and the number it carries.
     pub fn into_command(self) -> DeskCommand {
         match self {
             Self::List => DeskCommand::List,
@@ -237,7 +260,7 @@ impl HelperRequest {
                 title,
                 description,
             } => DeskCommand::CreateDraft {
-                request_id,
+                request_id: helper_request_id(request_id),
                 title,
                 description,
                 by: Proposer::Helper,
@@ -1101,11 +1124,18 @@ impl DeskState {
                 self.open = Some(view.clone());
             }
             DeskEvent::Created {
-                request_id, view, ..
+                request_id,
+                by,
+                view,
             } => {
                 self.put(view);
-                self.open = Some(view.clone());
-                self.created = Some((*request_id, view.id.clone()));
+                // A draft the helper made joins the list. It is not the
+                // answer to anything the person asked, and it does not take
+                // the place of what they have open.
+                if *by == Proposer::Person && !is_helper_request(*request_id) {
+                    self.open = Some(view.clone());
+                    self.created = Some((*request_id, view.id.clone()));
+                }
                 self.made(&view.id);
             }
             DeskEvent::Changed { view, .. }
@@ -1122,6 +1152,10 @@ impl DeskState {
                 self.put(view);
                 self.follow(view);
             }
+            // The helper's own request was refused, or could not be carried
+            // out: the helper is told. It is not the person's refusal.
+            DeskEvent::Refused { request_id, .. } | DeskEvent::Failed { request_id, .. }
+                if request_id.is_some_and(is_helper_request) => {}
             DeskEvent::Refused {
                 id,
                 request_id,

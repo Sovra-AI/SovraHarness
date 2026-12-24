@@ -61,9 +61,11 @@ const VERSIONS_AT_HAND: usize = 64;
 enum Message {
     Command(DeskCommand),
     /// A command from inside Sovra. Whoever sent it is handed the event that
-    /// answers it; the screens are told as for any command.
+    /// answers it. The screens are told as for any command, unless it is
+    /// `quiet`: a quiet one only reads, and its answer is the asker's alone.
     Asked {
         command: DeskCommand,
+        quiet: bool,
         reply: oneshot::Sender<DeskEvent>,
     },
     /// Where a workflow stands for whoever wants to run it.
@@ -92,7 +94,31 @@ pub(crate) struct WorkflowDesk {
     messages: Sender<Message>,
     events: Sender<Event>,
     titles: WorkflowTitles,
+    catalogue: DeskCatalogue,
     task: tokio::task::JoinHandle<()>,
+}
+
+/// The list of actions the desk decides with, kept where it can be read
+/// without waiting.
+///
+/// Whatever describes the actions to someone, or checks a change before
+/// sending it, reads the list here, so it can never be working from a
+/// different list than the desk that will decide.
+#[derive(Clone)]
+pub(crate) struct DeskCatalogue(Arc<Mutex<Arc<ActionCatalogue>>>);
+
+impl DeskCatalogue {
+    fn new(catalogue: &ActionCatalogue) -> Self {
+        Self(Arc::new(Mutex::new(Arc::new(catalogue.clone()))))
+    }
+
+    fn now(&self) -> Arc<ActionCatalogue> {
+        Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn put(&self, catalogue: &ActionCatalogue) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(catalogue.clone());
+    }
 }
 
 /// What each workflow is called, kept where it can be read without waiting.
@@ -138,21 +164,26 @@ impl WorkflowDesk {
     ) -> Self {
         let (messages, inbox) = async_channel::bounded(QUEUE);
         let titles = WorkflowTitles::default();
+        let actions = builtin_actions();
+        let catalogue = DeskCatalogue::new(&actions);
         let worker = Worker {
             turned_off,
             titles: titles.clone(),
             artifacts,
             records: store.map_or_else(|| Records::Session(BTreeMap::new()), Records::Store),
             events: events.clone(),
-            catalogue: builtin_actions(),
+            catalogue: actions,
+            shown_catalogue: catalogue.clone(),
             entries: None,
             asked: Mutex::new(None),
+            quiet: false,
         };
         let task = handle.spawn(worker.run(inbox));
         Self {
             messages,
             events,
             titles,
+            catalogue,
             task,
         }
     }
@@ -191,6 +222,7 @@ impl WorkflowDesk {
     pub(crate) fn reader(&self) -> DeskReader {
         DeskReader {
             messages: self.messages.clone(),
+            catalogue: self.catalogue.clone(),
         }
     }
 
@@ -215,6 +247,7 @@ impl WorkflowDesk {
 #[derive(Clone)]
 pub(crate) struct DeskReader {
     messages: Sender<Message>,
+    catalogue: DeskCatalogue,
 }
 
 impl DeskReader {
@@ -238,11 +271,55 @@ impl DeskReader {
         expect(dead_code, reason = "the chat tools are its caller, and arrive next")
     )]
     pub(crate) async fn ask(&self, request: HelperRequest) -> HelperAnswer {
-        let command = request.into_command();
-        match self.asked(|reply| Message::Asked { command, reply }).await {
+        self.answered(request.into_command(), false).await
+    }
+
+    /// One workflow as it is now, read without telling the screens.
+    ///
+    /// [`Self::ask`] with `Open` answers the same and also sends `Opened`,
+    /// which a screen takes as "this is the workflow that is open". Reading
+    /// a workflow for the helper must not change what the person is looking
+    /// at, so the helper reads with this. The answer is `Opened`, `Refused`
+    /// or `Failed`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the chat tools are its caller, and arrive next")
+    )]
+    pub(crate) async fn read(&self, id: &WorkflowId) -> HelperAnswer {
+        self.answered(DeskCommand::Open { id: id.clone() }, true)
+            .await
+    }
+
+    /// Every workflow as a row, read without telling the screens. The answer
+    /// is `Listed` or `Failed`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the chat tools are its caller, and arrive next")
+    )]
+    pub(crate) async fn list(&self) -> HelperAnswer {
+        self.answered(DeskCommand::List, true).await
+    }
+
+    async fn answered(&self, command: DeskCommand, quiet: bool) -> HelperAnswer {
+        let asked = self.asked(|reply| Message::Asked {
+            command,
+            quiet,
+            reply,
+        });
+        match asked.await {
             Ok(event) => HelperAnswer::from_event(event),
             Err(message) => HelperAnswer::Failed { message },
         }
+    }
+
+    /// The list of actions the desk decides with, as it is now. It is read
+    /// without waiting for the desk, and costs one count to hand out.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the chat tools are its caller, and arrive next")
+    )]
+    pub(crate) fn catalogue(&self) -> Arc<ActionCatalogue> {
+        self.catalogue.now()
     }
 
     /// Whether a workflow is on, and the version runs start with.
@@ -462,6 +539,11 @@ struct Worker {
     turned_off: Sender<WorkflowId>,
     /// Each workflow's title, written whenever the desk reads the workflow.
     titles: WorkflowTitles,
+    /// The list of actions in `catalogue`, where others read it.
+    shown_catalogue: DeskCatalogue,
+    /// Whether the command being answered is a quiet read, whose answer the
+    /// screens are not told.
+    quiet: bool,
 }
 
 impl Worker {
@@ -470,9 +552,19 @@ impl Worker {
             self.follow_catalogue();
             match message {
                 Message::Command(command) => self.answer(command).await,
-                Message::Asked { command, reply } => {
+                Message::Asked {
+                    command,
+                    quiet,
+                    reply,
+                } => {
                     *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = Some(reply);
+                    // Only what reads may be quiet: a change the screens
+                    // were not told of would leave them showing what is no
+                    // longer so.
+                    self.quiet =
+                        quiet && matches!(command, DeskCommand::List | DeskCommand::Open { .. });
                     self.answer(command).await;
+                    self.quiet = false;
                     // A command that sent nothing leaves its asker to hear
                     // that the desk had no answer, not to wait for the next
                     // command's.
@@ -608,6 +700,7 @@ impl Worker {
             return;
         }
         self.catalogue = now;
+        self.shown_catalogue.put(&self.catalogue);
         for entry in self.entries.iter_mut().flat_map(BTreeMap::values_mut) {
             entry.history.clear();
         }
@@ -621,6 +714,9 @@ impl Worker {
             .take();
         if let Some(reply) = asked {
             let _ = reply.send(event.clone());
+        }
+        if self.quiet {
+            return;
         }
         let _ = self.events.send(Event::WorkflowDesk(event)).await;
     }
@@ -1652,6 +1748,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_quiet_read_answers_the_asker_and_tells_no_screen() {
+        let fixture = Fixture::new();
+        let desk = fixture.desk.reader();
+        assert_eq!(
+            *desk.catalogue(),
+            builtin_actions(),
+            "the list of actions the desk decides with"
+        );
+
+        let DeskEvent::Created { view: made, .. } = fixture
+            .person(DeskCommand::CreateDraft {
+                request_id: 1,
+                title: "Say hello".into(),
+                description: String::new(),
+                by: Proposer::Person,
+            })
+            .await
+        else {
+            panic!("a draft is made");
+        };
+
+        // Read quietly: the same view a screen would be sent.
+        let HelperAnswer::Opened { view } = desk.read(&made.id).await else {
+            panic!("the workflow is read");
+        };
+        assert_eq!(view, made);
+        let HelperAnswer::Listed { workflows } = desk.list().await else {
+            panic!("the workflows are listed");
+        };
+        assert_eq!(workflows.len(), 1);
+        assert_eq!(workflows[0].id, made.id);
+        // One that is not there is refused or failed to the asker alone.
+        assert!(matches!(
+            desk.read(&WorkflowId::from("not-there")).await,
+            HelperAnswer::Refused(_) | HelperAnswer::Failed { .. }
+        ));
+
+        // The next thing the screens hear is the answer to the next thing
+        // that is not quiet: none of the three reads reached them.
+        let HelperAnswer::Opened { .. } = desk
+            .ask(HelperRequest::Open {
+                id: made.id.clone(),
+            })
+            .await
+        else {
+            panic!("the workflow is opened");
+        };
+        assert!(matches!(fixture.told().await, DeskEvent::Opened { .. }));
+        assert!(
+            fixture.events.is_empty(),
+            "nothing else was sent to the screens"
+        );
+    }
+
+    #[tokio::test]
     async fn the_helper_asks_the_desk_and_is_told_what_the_screens_are_told() {
         let fixture = Fixture::new();
         let desk = fixture.desk.reader();
@@ -1668,14 +1819,17 @@ mod tests {
         };
         let id = made.id.clone();
         assert!(!made.on, "what the helper makes is off");
-        assert!(matches!(
-            fixture.told().await,
-            DeskEvent::Created {
-                request_id: 4,
-                by: Proposer::Helper,
-                ..
-            }
-        ));
+        // The screens are told under the helper's number, never under a 4
+        // one of them might be waiting for.
+        let DeskEvent::Created {
+            request_id,
+            by: Proposer::Helper,
+            ..
+        } = fixture.told().await
+        else {
+            panic!("the screens are told of the helper's draft");
+        };
+        assert_eq!(request_id, sovra_core::workflow_desk::helper_request_id(4));
 
         // A change that widens nothing is made, and the view is the new one.
         let HelperAnswer::Changed { view, widened } = desk
@@ -1988,6 +2142,8 @@ mod tests {
             asked: Mutex::new(None),
             turned_off: async_channel::unbounded().0,
             titles: WorkflowTitles::default(),
+            shown_catalogue: DeskCatalogue::new(&ActionCatalogue::default()),
+            quiet: false,
             entries: Some(BTreeMap::from([(
                 id.clone(),
                 Entry {
@@ -2005,9 +2161,16 @@ mod tests {
         };
         assert!(can_undo(&mut worker));
 
+        let shown = worker.shown_catalogue.clone();
+        assert_eq!(*shown.now(), ActionCatalogue::default());
         worker.follow_catalogue();
         assert!(!can_undo(&mut worker), "made under another list of actions");
         assert_eq!(worker.catalogue, builtin_actions());
+        assert_eq!(
+            *shown.now(),
+            builtin_actions(),
+            "whoever reads the list reads the one the desk now decides with"
+        );
 
         // Under the same list, nothing is forgotten.
         let (edits, applied) = one_change(&draft);
