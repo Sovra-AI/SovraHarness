@@ -491,10 +491,7 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
     assert_eq!(waiting.hash, on.hash);
     assert_eq!(waiting.definition, on.definition);
     assert_eq!(waiting.proposals.len(), 1);
-    assert_ne!(
-        waiting.proposals[0].widens,
-        [] as [Widening; 0]
-    );
+    assert_ne!(waiting.proposals[0].widens, [] as [Widening; 0]);
     let saved = fixture.open(&on.id).await;
     assert_eq!(saved.hash, on.hash, "the saved workflow is as it was");
     assert!(

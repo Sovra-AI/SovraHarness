@@ -522,10 +522,7 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
 
     // In every one of those turns the helper was offered the same six tools.
     let offered = chat.offered();
-    assert_ne!(
-        offered,
-        [] as [BTreeSet<String>; 0]
-    );
+    assert_ne!(offered, [] as [BTreeSet<String>; 0]);
     for tools in offered {
         assert_eq!(tools, TOOLS.iter().map(|name| (*name).to_owned()).collect());
     }
