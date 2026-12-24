@@ -117,7 +117,7 @@ Read from the baseline commit. Details and more references are in the
 general journal, and no `saga`, `compensation` or `webhook` code. A search on
 2026-12-24 of this repository's branches, history and stashes, and of the
 other checkouts on this computer by file name, found no earlier workflow
-engine code. The pure core being written on the branch `feat/workflow-core`
+engine code. The pure core being written on the branch `feat/workflows-core`
 is the first, and it is not committed or compiled yet.
 
 Pieces the engine builds on:
@@ -210,7 +210,7 @@ Recommendation for the move, so a beginner does not lose the simple page:
   The skills that open My AIs today, such as `/agents`, open Models at that
   section.
 - This move is its own change with its own tests and version. It is in
-  progress on the branch `feat/my-ais-into-models` and lands on `main` in
+  progress on the branch `feat/chat-ai-in-models` and lands on `main` in
   wave 0, before the Workflows page exists. It touches `NavTab`, the sidebar,
   translations, the guides that link to `models.md#my-ais`, and the layout
   tests.
@@ -735,7 +735,7 @@ What is known:
   crate's own default is weaker. Sovra goes through SurrealDB and sets
   nothing that changes the default, so it gets the stronger one. The outside
   reports disagreed on whether Sovra's database waits for the disk. It does.
-- **Measured.** A test on the branch `test/workflow-journal-durability`
+- **Measured.** A test on the branch `test/journal-crash-durability`
   killed the process in the middle of commits and then checked that every
   acknowledged entry was present. Over 500 kill rounds, 14,445 of 14,445
   acknowledged commits were present. None was lost. The test is not
@@ -1907,9 +1907,9 @@ implementation plan
 | Branch | What | State |
 | --- | --- | --- |
 | `feat/workflows` | This plan, its research and the attack review | Pushed |
-| `feat/my-ais-into-models` | The My AIs move (wave 0) | 22 files changed, uncommitted. It compiles; no interface test has run. The phone fixtures need regenerating |
-| `feat/workflow-core` | The pure core (finished in waves 0 and 1) | 5 of 8 files written, about 5,700 lines, uncommitted and never compiled. The first files were written against the first version of this plan, so they have to be checked against the fifteen rules before anything is built on them |
-| `test/workflow-journal-durability` | The crash test (spike 1) | Done and measured, uncommitted |
+| `feat/chat-ai-in-models` | The My AIs move (wave 0) | 22 files changed, uncommitted. It compiles; no interface test has run. The phone fixtures need regenerating |
+| `feat/workflows-core` | The pure core (finished in waves 0 and 1) | 5 of 8 files written, about 5,700 lines, uncommitted and never compiled. The first files were written against the first version of this plan, so they have to be checked against the fifteen rules before anything is built on them |
+| `test/journal-crash-durability` | The crash test (spike 1) | Done and measured, uncommitted |
 
 ### Phase 0: decisions and spikes
 

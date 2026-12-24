@@ -4,8 +4,8 @@
 > [research](2026-12-23-agentic-workflows-research.md) and the
 > [attack review](2026-12-24-workflow-attack-review.md) are on the branch
 > `feat/workflows`; three pieces are in progress on the branches
-> `feat/my-ais-into-models`, `feat/workflow-core` and
-> `test/workflow-journal-durability`; nothing is on `main`.
+> `feat/chat-ai-in-models`, `feat/workflows-core` and
+> `test/journal-crash-durability`; nothing is on `main`.
 
 Date: 2026-12-24. Written against Sovra source version 0.62.0. Nothing
 described here is built yet except where "exists today" or "in progress" says
@@ -1004,9 +1004,9 @@ version.
 | Piece | Branch | State |
 | --- | --- | --- |
 | Plan, research, attack review | `feat/workflows` | Pushed |
-| My AIs into Models | `feat/my-ais-into-models` | 22 files changed, **uncommitted**. Compiles; no interface test has run. Phone fixtures need regenerating |
-| Workflow core | `feat/workflow-core` | 5 of 8 files written (about 5,700 lines), **uncommitted, never compiled** |
-| Crash test | `test/workflow-journal-durability` | Done and measured, **uncommitted** |
+| My AIs into Models | `feat/chat-ai-in-models` | 22 files changed, **uncommitted**. Compiles; no interface test has run. Phone fixtures need regenerating |
+| Workflow core | `feat/workflows-core` | 5 of 8 files written (about 5,700 lines), **uncommitted, never compiled** |
+| Crash test | `test/journal-crash-durability` | Done and measured, **uncommitted** |
 
 The table records each piece as it stood when this plan was written. The
 three pieces of code are in progress, and none had a commit on its branch

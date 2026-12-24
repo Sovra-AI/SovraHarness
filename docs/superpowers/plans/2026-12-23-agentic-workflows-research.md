@@ -88,7 +88,7 @@ Read from source at the baseline commit.
 | Temporal replays full history and fails on non-deterministic code. Inngest memoises steps by hashed ID. Azure Durable Task and Cloudflare Workflows carry the same determinism rule. | [Temporal](https://docs.temporal.io/workflow-definition); [Inngest](https://www.inngest.com/docs/learn/how-functions-are-executed); [Azure](https://learn.microsoft.com/azure/azure-functions/durable/durable-functions-code-constraints); [Cloudflare](https://developers.cloudflare.com/workflows/build/rules-of-workflows) | High |
 | Rust libraries that journal to SQLite exist: `durare` (single author, first published July 2026) and Microsoft's `duroxide` (0.2.1, "in preview"). Both add a second database and depend on `tokio`. Their guarantees are self-reported. | [durare](https://docs.rs/durare); [duroxide](https://docs.rs/crate/duroxide/latest) | Medium |
 | SQLite in WAL mode with `synchronous=NORMAL` can lose recent commits on power loss without corruption; `FULL` is needed for a journal. | [SQLite WAL](https://www.sqlite.org/wal.html) | High |
-| Embedded SurrealKV, as Sovra uses it through SurrealDB, kept every acknowledged commit when the process was killed 500 times in the middle of commits. A power cut is not tested. See [Checks made on Sovra itself](#checks-made-on-sovra-itself). | The crash test on the branch `test/workflow-journal-durability` | High for a killed process; open for a power cut |
+| Embedded SurrealKV, as Sovra uses it through SurrealDB, kept every acknowledged commit when the process was killed 500 times in the middle of commits. A power cut is not tested. See [Checks made on Sovra itself](#checks-made-on-sovra-itself). | The crash test on the branch `test/journal-crash-durability` | High for a killed process; open for a power cut |
 
 One claim was refuted three votes to none: that the MCP revision of 2025-11-25
 made durable tasks a protocol feature. The plan does not rely on MCP for
@@ -350,7 +350,7 @@ premises come from general knowledge.
 | `sovra-store-surreal` opens the store from a `surrealkv://` path. No sync or durability option is set anywhere under `crates/` or `xtask/`. | Search for sync and durability settings on 2026-12-24 | High |
 | SurrealDB 3.3.5 syncs to the disk on every commit by default. The bare `surrealkv` crate's own default is weaker: it leaves writes in the operating system's cache. | `sync_mode: SyncMode::Every` in `surrealdb-kvs-surrealkv-3.3.5/src/cnf.rs`, line 93; the default `Durability::Eventual` in `surrealkv-0.21.4/src/transaction.rs` | High, from reading the source |
 | `rusqlite` 0.39 with bundled SQLite is already a workspace dependency. | `Cargo.toml` | High |
-| A crash test killed the process in the middle of commits. Over 500 kill rounds, 14,445 of 14,445 acknowledged commits were present afterwards. None was lost. | The branch `test/workflow-journal-durability`, uncommitted; result as recorded in the implementation plan | Measured for a killed process |
+| A crash test killed the process in the middle of commits. Over 500 kill rounds, 14,445 of 14,445 acknowledged commits were present afterwards. None was lost. | The branch `test/journal-crash-durability`, uncommitted; result as recorded in the implementation plan | Measured for a killed process |
 
 A killed process is not a power cut. No test has cut power to a machine, so
 what happens then rests on the reading of the source above.
