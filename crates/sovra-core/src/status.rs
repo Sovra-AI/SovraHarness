@@ -51,6 +51,7 @@ impl RuntimeStatus {
             | Event::Microsoft(_)
             | Event::Storage(_)
             | Event::Schedule(_)
+            | Event::WorkflowDesk(_)
             | Event::Plugins(_)
             | Event::Voice(_)
             | Event::Group(_)

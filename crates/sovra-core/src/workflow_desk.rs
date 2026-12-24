@@ -1,0 +1,1161 @@
+//! The workflow desk: where workflows are kept, changed and turned on.
+//!
+//! [`crate::workflows`] says what a workflow is and how one edit is checked.
+//! This module says what happens around that, and decides it without any IO:
+//!
+//! - the commands a screen or Sovra's helper sends and the events that answer
+//!   them ([`DeskCommand`], [`DeskEvent`]);
+//! - who may change what: a change the person makes is made at once, and a
+//!   change the helper proposes waits for the person when it lets the workflow
+//!   do more ([`decide`]);
+//! - what is kept beside the saved workflow: whether it is on, which version
+//!   is in use, who changed it and what waits for an answer ([`DeskRecord`]);
+//! - when a workflow may be turned on ([`turn_on_blockers`]);
+//! - what a screen reads, folded from events ([`DeskState`], [`WorkflowView`]).
+//!
+//! Two rules hold everywhere here. A workflow changes only through a list of
+//! [`Edit`] given to [`apply_edits`]: no command carries a whole workflow. And
+//! only a person turns a workflow on: [`HelperRequest`] is everything the
+//! helper may ask, and turning on is not in it.
+//!
+//! Pure: every function is given the time and the time zone it needs.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::Timestamp;
+use crate::artifacts::ArtifactVersion;
+use crate::records::RecordRow;
+use crate::time_zone::LocalZone;
+use crate::workflows::{
+    ActionCatalogue, Applied, CanDoCard, Definition, DefinitionHash, Edit, MAX_DEFINITION_BYTES,
+    Refusal, RefusalKind, Report, Sentence, StepId, Widening, WorkflowId, apply_edits, can_do_card,
+    check, sentences, widenings,
+};
+
+/// The kind the desk's own record is saved under, beside company records.
+pub const DESK_RECORD: &str = "workflow_desk";
+/// How many of the helper's suggestions may wait for an answer on one workflow.
+pub const MAX_PROPOSALS: usize = 3;
+/// How many edits one change may hold.
+pub const MAX_EDITS_PER_CHANGE: usize = 200;
+/// How many workflows one person keeps.
+pub const MAX_WORKFLOWS: usize = 500;
+/// How many kept versions a screen is given, newest first.
+pub const VERSIONS_SHOWN: usize = 50;
+/// The name a workflow has until it is given one.
+pub const UNTITLED: &str = "Untitled workflow";
+/// How many of the checker's findings a refusal to turn on spells out.
+const BLOCKERS_SHOWN: usize = 5;
+
+// ---------------------------------------------------------------------------
+// Who
+// ---------------------------------------------------------------------------
+
+/// Who proposes a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Proposer {
+    /// The person, by a click, a drag or a pick.
+    Person,
+    /// Sovra's helper, in chat.
+    Helper,
+}
+
+/// Where the person was when they turned a workflow on. There is no helper
+/// here: a helper cannot be the one who turns a workflow on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonAt {
+    ThisComputer,
+    /// A paired phone, by the name the person gave it.
+    Phone {
+        device: String,
+    },
+}
+
+/// Who has changed a workflow since its last kept version.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Authors {
+    #[serde(default)]
+    pub person: bool,
+    #[serde(default)]
+    pub helper: bool,
+}
+
+impl Authors {
+    fn with(mut self, by: Proposer) -> Self {
+        match by {
+            Proposer::Person => self.person = true,
+            Proposer::Helper => self.helper = true,
+        }
+        self
+    }
+
+    /// Who it was, for a line such as "Changed by you and Sovra's helper".
+    pub const fn words(self) -> &'static str {
+        match (self.person, self.helper) {
+            (true, true) => "you and Sovra's helper",
+            (true, false) => "you",
+            (false, true) => "Sovra's helper",
+            (false, false) => "nobody",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Commands
+// ---------------------------------------------------------------------------
+
+/// The name of one waiting suggestion, unique in its workflow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ProposalId(pub u64);
+
+/// A request about workflows.
+///
+/// There is no command that replaces a whole workflow. Every change is a list
+/// of [`Edit`], whoever makes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeskCommand {
+    /// Ask for every workflow, as rows.
+    List,
+    /// Ask for everything a screen shows about one workflow.
+    Open {
+        id: WorkflowId,
+    },
+    /// Start a new, empty workflow. It is off.
+    CreateDraft {
+        /// Given back with the answer, so the asker knows which one is theirs.
+        request_id: u64,
+        title: String,
+        description: String,
+        by: Proposer,
+    },
+    /// Make these edits as one change: all of them or none.
+    ApplyEdits {
+        id: WorkflowId,
+        edits: Vec<Edit>,
+        by: Proposer,
+    },
+    /// The person says yes to a waiting suggestion.
+    AcceptProposal {
+        id: WorkflowId,
+        proposal: ProposalId,
+    },
+    /// The person says no to a waiting suggestion.
+    DeclineProposal {
+        id: WorkflowId,
+        proposal: ProposalId,
+    },
+    Undo {
+        id: WorkflowId,
+    },
+    Redo {
+        id: WorkflowId,
+    },
+    /// Keep the workflow as it is now as a version.
+    KeepVersion {
+        id: WorkflowId,
+    },
+    /// Make a kept version the working copy again. What is in use stays.
+    RestoreVersion {
+        id: WorkflowId,
+        version: u32,
+    },
+    /// Put the workflow as it is now into use.
+    TurnOn {
+        id: WorkflowId,
+        /// The workflow the person was looking at. Turning on is refused when
+        /// it has changed since, so nobody turns on what they have not seen.
+        seen: DefinitionHash,
+        by: PersonAt,
+    },
+    TurnOff {
+        id: WorkflowId,
+    },
+    /// Move the workflow out of sight. It must be off.
+    Delete {
+        id: WorkflowId,
+    },
+}
+
+impl DeskCommand {
+    /// Whether only a person may send this. Everything that decides, puts into
+    /// use or takes away is a person's: a helper proposes edits and reads.
+    pub const fn person_only(&self) -> bool {
+        match self {
+            Self::List | Self::Open { .. } => false,
+            Self::CreateDraft { by, .. } | Self::ApplyEdits { by, .. } => {
+                matches!(by, Proposer::Person)
+            }
+            Self::AcceptProposal { .. }
+            | Self::DeclineProposal { .. }
+            | Self::Undo { .. }
+            | Self::Redo { .. }
+            | Self::KeepVersion { .. }
+            | Self::RestoreVersion { .. }
+            | Self::TurnOn { .. }
+            | Self::TurnOff { .. }
+            | Self::Delete { .. } => true,
+        }
+    }
+}
+
+/// Everything Sovra's helper may ask of the desk, and nothing else.
+///
+/// Code that acts for the helper holds one of these and turns it into a
+/// command with [`Self::into_command`]. There is no kind here for turning a
+/// workflow on, accepting a suggestion, restoring or deleting, so no helper
+/// can ask for one: the type has no way to say it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelperRequest {
+    List,
+    Open {
+        id: WorkflowId,
+    },
+    CreateDraft {
+        request_id: u64,
+        title: String,
+        description: String,
+    },
+    ApplyEdits {
+        id: WorkflowId,
+        edits: Vec<Edit>,
+    },
+}
+
+impl HelperRequest {
+    /// The command for this request, marked as the helper's.
+    pub fn into_command(self) -> DeskCommand {
+        match self {
+            Self::List => DeskCommand::List,
+            Self::Open { id } => DeskCommand::Open { id },
+            Self::CreateDraft {
+                request_id,
+                title,
+                description,
+            } => DeskCommand::CreateDraft {
+                request_id,
+                title,
+                description,
+                by: Proposer::Helper,
+            },
+            Self::ApplyEdits { id, edits } => DeskCommand::ApplyEdits {
+                id,
+                edits,
+                by: Proposer::Helper,
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Refusals
+// ---------------------------------------------------------------------------
+
+/// What was asked for when something was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Asked {
+    Create,
+    Edit,
+    AcceptProposal,
+    DeclineProposal,
+    Undo,
+    Redo,
+    KeepVersion,
+    RestoreVersion,
+    TurnOn,
+    Delete,
+}
+
+/// Why something was not done. Nothing was changed.
+///
+/// A refusal is an answer, not a fault: a screen shows the reasons beside what
+/// was tried, and the helper reads them and tries something else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeskRefusal {
+    pub asked: Asked,
+    pub by: Proposer,
+    /// Why, in plain words. Never empty.
+    pub reasons: Vec<String>,
+    /// The obvious way to make it work, when there is one.
+    pub fix: Option<String>,
+    /// The steps the reasons are about.
+    pub steps: Vec<StepId>,
+    /// Which edit of the change could not be made, the first being 0.
+    pub edit: Option<usize>,
+    /// The checker's own kind, when the refusal is its.
+    pub kind: Option<RefusalKind>,
+}
+
+impl DeskRefusal {
+    /// A refusal the desk itself gives.
+    pub fn plain(asked: Asked, by: Proposer, reason: impl Into<String>) -> Self {
+        Self {
+            asked,
+            by,
+            reasons: vec![reason.into()],
+            fix: None,
+            steps: Vec::new(),
+            edit: None,
+            kind: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_fix(mut self, fix: impl Into<String>) -> Self {
+        self.fix = Some(fix.into());
+        self
+    }
+
+    /// A refusal from the checked edits, in the same words.
+    pub fn from_core(asked: Asked, by: Proposer, refusal: Refusal) -> Self {
+        Self {
+            asked,
+            by,
+            reasons: vec![refusal.reason],
+            fix: refusal.fix,
+            steps: refusal.steps,
+            edit: refusal.edit,
+            kind: Some(refusal.kind),
+        }
+    }
+
+    /// The reasons and the fix as one line, for a status line or a helper.
+    pub fn words(&self) -> String {
+        let mut words = self.reasons.join(" ");
+        if let Some(fix) = &self.fix {
+            words.push(' ');
+            words.push_str(fix);
+        }
+        words
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Who may change what
+// ---------------------------------------------------------------------------
+
+/// What happens to a proposed change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    /// It is made now.
+    Apply(Box<Applied>),
+    /// It is the helper's and it lets the workflow do more, so it is not made.
+    /// It waits for the person, with what it would give.
+    Wait(Box<Applied>),
+    /// It is not made, and nothing waits.
+    Refuse(DeskRefusal),
+}
+
+/// Decides what happens to `edits` proposed by `by` for `working`.
+///
+/// - The person's change is made when the checked edits accept it, even when
+///   it lets the workflow do more: they did it themselves.
+/// - The helper's change is made when it is accepted and lets the workflow do
+///   nothing new. One that widens anything waits for the person, unless
+///   [`MAX_PROPOSALS`] already wait (`waiting`), when it is refused.
+/// - What the checked edits refuse is refused for both, in the same words.
+pub fn decide(
+    working: &Definition,
+    edits: &[Edit],
+    by: Proposer,
+    waiting: usize,
+    catalogue: &ActionCatalogue,
+) -> Decision {
+    if edits.is_empty() {
+        return Decision::Refuse(DeskRefusal::plain(
+            Asked::Edit,
+            by,
+            "There is nothing to change.",
+        ));
+    }
+    if edits.len() > MAX_EDITS_PER_CHANGE {
+        return Decision::Refuse(
+            DeskRefusal::plain(
+                Asked::Edit,
+                by,
+                format!(
+                    "That is {} changes at once, and Sovra makes at most \
+                     {MAX_EDITS_PER_CHANGE} together.",
+                    edits.len()
+                ),
+            )
+            .with_fix("Make them a few at a time."),
+        );
+    }
+    let applied = match apply_edits(working, edits, catalogue) {
+        Ok(applied) => Box::new(applied),
+        Err(refusal) => {
+            return Decision::Refuse(DeskRefusal::from_core(Asked::Edit, by, refusal));
+        }
+    };
+    match by {
+        Proposer::Person => Decision::Apply(applied),
+        Proposer::Helper if applied.widens.is_empty() => Decision::Apply(applied),
+        Proposer::Helper if waiting >= MAX_PROPOSALS => Decision::Refuse(
+            DeskRefusal::plain(
+                Asked::Edit,
+                by,
+                format!(
+                    "{MAX_PROPOSALS} suggestions from Sovra's helper are already waiting for an \
+                     answer on this workflow, and this one would let it do more."
+                ),
+            )
+            .with_fix("Accept or decline one of the waiting suggestions first."),
+        ),
+        Proposer::Helper => Decision::Wait(applied),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// When a workflow may be turned on
+// ---------------------------------------------------------------------------
+
+/// What turning on is judged by. A later condition is one more field here and
+/// one more line in [`turn_on_blockers`].
+#[derive(Debug, Clone, Copy)]
+pub struct TurnOnFacts<'a> {
+    /// The checker's report on the workflow as it is now.
+    pub report: &'a Report,
+    /// How many of the helper's suggestions wait for an answer.
+    pub proposals_waiting: usize,
+    /// The workflow as it is now.
+    pub working: DefinitionHash,
+    /// The workflow the person was looking at when they pressed **Turn on**.
+    /// `None` when nobody has pressed it and a screen only asks whether it
+    /// could be.
+    pub seen: Option<DefinitionHash>,
+}
+
+/// Everything that stops this workflow being turned on, in plain words. When
+/// it is empty the workflow may be turned on.
+///
+/// This is the one place the conditions live. "One successful try first" is
+/// not built yet: it belongs here, as one more line.
+pub fn turn_on_blockers(facts: &TurnOnFacts<'_>) -> Vec<String> {
+    let mut blockers = Vec::new();
+    if facts.seen.is_some_and(|seen| seen != facts.working) {
+        blockers.push(
+            "This workflow has changed since you last looked at it. Look at it again, then turn \
+             it on."
+                .to_owned(),
+        );
+    }
+    let errors: Vec<&str> = facts
+        .report
+        .errors()
+        .map(|finding| finding.message.as_str())
+        .collect();
+    blockers.extend(
+        errors
+            .iter()
+            .take(BLOCKERS_SHOWN)
+            .map(|message| (*message).to_owned()),
+    );
+    match errors.len().saturating_sub(BLOCKERS_SHOWN) {
+        0 => {}
+        1 => blockers.push("There is 1 more thing to fix.".to_owned()),
+        more => blockers.push(format!("There are {more} more things to fix.")),
+    }
+    match facts.proposals_waiting {
+        0 => {}
+        1 => blockers.push(
+            "A suggestion from Sovra's helper is waiting for your answer. Accept or decline it \
+             first."
+                .to_owned(),
+        ),
+        more => blockers.push(format!(
+            "{more} suggestions from Sovra's helper are waiting for your answer. Accept or \
+             decline them first."
+        )),
+    }
+    blockers
+}
+
+// ---------------------------------------------------------------------------
+// What is kept beside the saved workflow
+// ---------------------------------------------------------------------------
+
+/// The version of a workflow that is in use: the one a run starts with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InUse {
+    pub hash: DefinitionHash,
+    /// Its place among the kept versions, the oldest being 0.
+    pub version: u32,
+    pub by: PersonAt,
+    pub at: Timestamp,
+}
+
+/// Why a version was kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeptWhy {
+    /// The person asked for it.
+    Asked,
+    /// The workflow was turned on as it was then.
+    TurnedOn,
+    /// An earlier version was about to take its place as the working copy.
+    BeforeRestore,
+}
+
+/// What the desk remembers about one kept version. The version's text is kept
+/// with the workflow itself; this says who changed it and what it widened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionNote {
+    /// Its place among the kept versions, the oldest being 0.
+    pub version: u32,
+    /// When it was kept, which is also how a note is matched to its version.
+    pub kept_at: Timestamp,
+    pub hash: DefinitionHash,
+    /// Who changed the workflow between the version before and this one.
+    pub by: Authors,
+    /// What this version can do that the one before it could not, in plain
+    /// words. For the first version, what it can do that an empty one cannot.
+    #[serde(default)]
+    pub widened: Vec<String>,
+    pub why: KeptWhy,
+}
+
+/// A suggestion of the helper's as it is saved: only the edits. What they
+/// would widen is worked out again from the workflow as it is when shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredProposal {
+    pub id: ProposalId,
+    pub edits: Vec<Edit>,
+    pub made_at: Timestamp,
+}
+
+/// Everything the desk keeps about one workflow besides the workflow itself.
+///
+/// Being on is here and not in the workflow: it is no part of what the
+/// workflow does, so it is no part of its hash. Unknown parts are skipped on
+/// reading, so a record a later Sovra wrote still says whether the workflow
+/// is on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeskRecord {
+    /// Counts saves, so a stale copy is never written over a newer one.
+    #[serde(default)]
+    pub revision: u64,
+    /// Whether the workflow is on. It is off until a person turns it on.
+    #[serde(default)]
+    pub on: bool,
+    /// The version last turned on. It stays after turning off, so a screen
+    /// can still say what has changed since.
+    #[serde(default)]
+    pub in_use: Option<InUse>,
+    /// Who has changed the working copy since the last kept version.
+    #[serde(default)]
+    pub since_version: Authors,
+    #[serde(default)]
+    pub notes: Vec<VersionNote>,
+    #[serde(default)]
+    pub proposals: Vec<StoredProposal>,
+    #[serde(default)]
+    next_proposal: u64,
+}
+
+impl DeskRecord {
+    /// Notes that `by` changed the working copy. Returns whether that is news,
+    /// which is when the record has to be saved again.
+    pub fn note_change(&mut self, by: Proposer) -> bool {
+        let before = self.since_version;
+        self.since_version = before.with(by);
+        self.since_version != before
+    }
+
+    /// Notes a version that was just kept as number `version`.
+    pub fn note_version(
+        &mut self,
+        version: u32,
+        kept_at: Timestamp,
+        hash: DefinitionHash,
+        widened: Vec<String>,
+        why: KeptWhy,
+    ) {
+        self.notes.push(VersionNote {
+            version,
+            kept_at,
+            hash,
+            by: self.since_version,
+            widened,
+            why,
+        });
+        self.since_version = Authors::default();
+    }
+
+    /// Puts kept version `version` into use.
+    pub fn turn_on(&mut self, hash: DefinitionHash, version: u32, by: PersonAt, at: Timestamp) {
+        self.on = true;
+        self.in_use = Some(InUse {
+            hash,
+            version,
+            by,
+            at,
+        });
+    }
+
+    pub fn turn_off(&mut self) {
+        self.on = false;
+    }
+
+    /// Keeps a suggestion for the person and gives it its name.
+    pub fn add_proposal(&mut self, edits: Vec<Edit>, made_at: Timestamp) -> ProposalId {
+        let id = ProposalId(self.next_proposal);
+        self.next_proposal = self.next_proposal.saturating_add(1);
+        self.proposals.push(StoredProposal { id, edits, made_at });
+        id
+    }
+
+    /// Takes a waiting suggestion out, whether it was accepted or declined.
+    pub fn take_proposal(&mut self, id: ProposalId) -> Option<StoredProposal> {
+        let at = self.proposals.iter().position(|kept| kept.id == id)?;
+        Some(self.proposals.remove(at))
+    }
+
+    /// The note for kept version `version`, when the desk wrote one for the
+    /// version kept at that moment.
+    pub fn note_for(&self, version: u32, kept_at: Timestamp) -> Option<&VersionNote> {
+        self.notes
+            .iter()
+            .find(|note| note.version == version && note.kept_at == kept_at)
+    }
+
+    /// The row this record is saved as.
+    pub fn row(&self, id: &WorkflowId) -> Result<RecordRow, String> {
+        let record_json = serde_json::to_string(self).map_err(|error| error.to_string())?;
+        Ok(RecordRow {
+            kind: DESK_RECORD.to_owned(),
+            id: id.as_str().to_owned(),
+            revision: self.revision,
+            sort: id.as_str().to_owned(),
+            summary_json: if self.on {
+                "{\"on\":true}"
+            } else {
+                "{\"on\":false}"
+            }
+            .to_owned(),
+            record_json,
+        })
+    }
+
+    /// Reads a saved record.
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        serde_json::from_str(json).map_err(|error| error.to_string())
+    }
+}
+
+/// The text a workflow is saved as: the whole of it, the editor's own places,
+/// labels and notes included, set out in lines so it reads as source.
+///
+/// A workflow near the largest size Sovra reads is saved without the line
+/// breaks, because the spacing alone would take it past that size and it
+/// could not be read back.
+pub fn saved_text(definition: &Definition) -> Result<String, String> {
+    let in_lines = serde_json::to_string_pretty(definition).map_err(|error| error.to_string())?;
+    if in_lines.len() <= MAX_DEFINITION_BYTES {
+        return Ok(in_lines);
+    }
+    serde_json::to_string(definition).map_err(|error| error.to_string())
+}
+
+/// What `after` can do that `before` could not, as the sentences alone. This
+/// is what is saved with a version: the sentences, not the checker's own type.
+pub fn widened_words(
+    before: &Definition,
+    after: &Definition,
+    catalogue: &ActionCatalogue,
+) -> Vec<String> {
+    widenings(before, after, catalogue)
+        .into_iter()
+        .map(|widening| widening.words)
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// What a screen reads
+// ---------------------------------------------------------------------------
+
+/// A waiting suggestion as a screen shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposal {
+    pub id: ProposalId,
+    pub edits: Vec<Edit>,
+    /// What accepting it would let the workflow do that it cannot do now.
+    /// Shown first, and by itself.
+    pub widens: Vec<Widening>,
+    /// The workflow in sentences as it is now.
+    pub before: Vec<Sentence>,
+    /// The workflow in sentences as it would be.
+    pub after: Vec<Sentence>,
+    pub made_at: Timestamp,
+}
+
+/// Works out what a saved suggestion would do to `working` as it is now. A
+/// suggestion that no longer fits the workflow is refused, with the reason.
+pub fn evaluate_proposal(
+    stored: &StoredProposal,
+    working: &Definition,
+    catalogue: &ActionCatalogue,
+    zone: &LocalZone,
+) -> Result<Proposal, Refusal> {
+    let applied = apply_edits(working, &stored.edits, catalogue)?;
+    Ok(Proposal {
+        id: stored.id,
+        edits: stored.edits.clone(),
+        widens: applied.widens,
+        before: sentences(working, catalogue, zone),
+        after: sentences(&applied.definition, catalogue, zone),
+        made_at: stored.made_at,
+    })
+}
+
+/// One kept version in the list a screen shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionRow {
+    /// Its place among the kept versions, the oldest being 0. This is what
+    /// [`DeskCommand::RestoreVersion`] names.
+    pub version: u32,
+    pub kept_at: Timestamp,
+    /// `None` for these three when the desk has no note for this version.
+    pub hash: Option<DefinitionHash>,
+    pub proposed_by: Option<Authors>,
+    pub why: Option<KeptWhy>,
+    pub widened: Vec<String>,
+    /// Whether this is the version runs start with now.
+    pub in_use: bool,
+}
+
+/// Everything a screen shows about one open workflow.
+///
+/// The picture is not here: a screen calls
+/// [`layout`](crate::workflows::layout) on `definition` itself.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts a screen reads; one enum would mix unrelated states"
+)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowView {
+    pub id: WorkflowId,
+    /// The working copy.
+    pub definition: Definition,
+    pub hash: DefinitionHash,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub report: Report,
+    pub sentences: Vec<Sentence>,
+    pub card: CanDoCard,
+    pub on: bool,
+    /// The version last turned on. Still there when the workflow is off.
+    pub in_use: Option<InUse>,
+    /// On, and the working copy is not the version in use.
+    pub changes_not_in_use: bool,
+    /// What the working copy can do that the version last turned on could not.
+    pub widened_since_on: Vec<Widening>,
+    pub proposals: Vec<Proposal>,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    /// Newest first, at most [`VERSIONS_SHOWN`].
+    pub versions: Vec<VersionRow>,
+    /// How many older versions are kept and not listed.
+    pub older_versions: usize,
+    /// Why it cannot be turned on as it is. Empty when it can be.
+    pub turn_on_blockers: Vec<String>,
+}
+
+/// What [`view`] is built from.
+#[derive(Debug, Clone, Copy)]
+pub struct ViewParts<'a> {
+    pub definition: &'a Definition,
+    pub record: &'a DeskRecord,
+    /// The kept versions, oldest first, as they are saved with the workflow.
+    pub versions: &'a [ArtifactVersion],
+    pub proposals: &'a [Proposal],
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// Builds what a screen shows about one workflow.
+pub fn view(parts: &ViewParts<'_>, catalogue: &ActionCatalogue, zone: &LocalZone) -> WorkflowView {
+    let definition = parts.definition;
+    let record = parts.record;
+    let hash = definition.hash();
+    let report = check(definition, catalogue);
+    // A version in use that cannot be read is not compared: the list of what
+    // changed is then empty, and "changes not in use" still says there are some.
+    let widened_since_on = record
+        .in_use
+        .as_ref()
+        .filter(|in_use| in_use.hash != hash)
+        .and_then(|in_use| parts.versions.get(usize::try_from(in_use.version).ok()?))
+        .and_then(|kept| Definition::from_json(&kept.content).ok())
+        .map(|in_use| widenings(&in_use, definition, catalogue))
+        .unwrap_or_default();
+    let versions = parts
+        .versions
+        .iter()
+        .enumerate()
+        .rev()
+        .take(VERSIONS_SHOWN)
+        .filter_map(|(index, kept)| {
+            let version = u32::try_from(index).ok()?;
+            let note = record.note_for(version, kept.saved_at);
+            Some(VersionRow {
+                version,
+                kept_at: kept.saved_at,
+                hash: note.map(|note| note.hash),
+                proposed_by: note.map(|note| note.by),
+                why: note.map(|note| note.why),
+                widened: note.map(|note| note.widened.clone()).unwrap_or_default(),
+                in_use: record.on
+                    && record
+                        .in_use
+                        .as_ref()
+                        .is_some_and(|in_use| in_use.version == version),
+            })
+        })
+        .collect();
+    let turn_on_blockers = turn_on_blockers(&TurnOnFacts {
+        report: &report,
+        proposals_waiting: parts.proposals.len(),
+        working: hash,
+        seen: None,
+    });
+    WorkflowView {
+        id: definition.id.clone(),
+        definition: definition.clone(),
+        hash,
+        created_at: parts.created_at,
+        updated_at: parts.updated_at,
+        sentences: sentences(definition, catalogue, zone),
+        card: can_do_card(definition, catalogue, zone),
+        report,
+        on: record.on,
+        in_use: record.in_use.clone(),
+        changes_not_in_use: record.on
+            && record
+                .in_use
+                .as_ref()
+                .is_some_and(|in_use| in_use.hash != hash),
+        widened_since_on,
+        proposals: parts.proposals.to_vec(),
+        can_undo: parts.can_undo,
+        can_redo: parts.can_redo,
+        versions,
+        older_versions: parts.versions.len().saturating_sub(VERSIONS_SHOWN),
+        turn_on_blockers,
+    }
+}
+
+/// One workflow in the list.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent marks on a list row; one enum would mix unrelated states"
+)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowRow {
+    pub id: WorkflowId,
+    pub title: String,
+    /// The title, with a number after it when another workflow has the same
+    /// one ("Morning summary (2)"), the older workflow coming first.
+    pub shown_as: String,
+    pub on: bool,
+    /// On, and changed since it was turned on.
+    pub changes_not_in_use: bool,
+    /// A suggestion of the helper's waits for an answer.
+    pub proposal_waiting: bool,
+    /// It could be turned on as it is.
+    pub ready: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    /// Why this workflow cannot be opened, when its saved file cannot be read.
+    pub problem: Option<String>,
+}
+
+impl WorkflowRow {
+    /// The row for a workflow as a screen sees it.
+    pub fn of(view: &WorkflowView) -> Self {
+        Self {
+            id: view.id.clone(),
+            title: view.definition.title.clone(),
+            shown_as: view.definition.title.clone(),
+            on: view.on,
+            changes_not_in_use: view.changes_not_in_use,
+            proposal_waiting: !view.proposals.is_empty(),
+            ready: view.turn_on_blockers.is_empty(),
+            created_at: view.created_at,
+            updated_at: view.updated_at,
+            problem: None,
+        }
+    }
+}
+
+/// Puts rows in the order a list shows them and tells workflows with the same
+/// title apart: by title, then the older first, the second and later of a
+/// title getting a number.
+pub fn order_rows(rows: &mut [WorkflowRow]) {
+    rows.sort_by(|a, b| {
+        crate::text_search::cmp_ignore_case(&a.title, &b.title)
+            .then(a.title.cmp(&b.title))
+            .then(a.created_at.cmp(&b.created_at))
+            .then(a.id.cmp(&b.id))
+    });
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for row in rows {
+        let count = seen.entry(row.title.clone()).or_default();
+        *count += 1;
+        row.shown_as = if *count == 1 {
+            row.title.clone()
+        } else {
+            format!("{} ({count})", row.title)
+        };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+/// How a workflow was changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Edited,
+    Undone,
+    Redone,
+    /// The workflow as it is was kept as this version. The working copy is
+    /// the same as before.
+    VersionKept {
+        version: u32,
+    },
+    /// This kept version is the working copy again.
+    Restored {
+        version: u32,
+    },
+}
+
+/// How a waiting suggestion ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Settled {
+    /// The person said yes, and the change is made.
+    Accepted,
+    /// The person said no. Nothing changed.
+    Declined,
+    /// The workflow changed in a way the suggestion no longer fits, so it was
+    /// taken away. Nothing changed.
+    NoLongerFits { reason: String },
+}
+
+/// What happened at the desk.
+///
+/// Every event that follows a change carries the whole of what a screen shows
+/// about that workflow, saved before the event was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeskEvent {
+    /// Every workflow.
+    Listed {
+        workflows: Vec<WorkflowRow>,
+    },
+    /// The answer to [`DeskCommand::Open`].
+    Opened {
+        view: Box<WorkflowView>,
+    },
+    Created {
+        request_id: u64,
+        by: Proposer,
+        view: Box<WorkflowView>,
+    },
+    /// The working copy changed, or a version was kept.
+    Changed {
+        view: Box<WorkflowView>,
+        change: ChangeKind,
+        by: Proposer,
+        /// What this change lets the workflow do that it could not do before.
+        widened: Vec<Widening>,
+    },
+    /// Nothing was changed, and this is why.
+    Refused {
+        id: Option<WorkflowId>,
+        request_id: Option<u64>,
+        refusal: DeskRefusal,
+    },
+    /// The helper proposed something that lets the workflow do more. It is
+    /// not made: it waits for the person.
+    ProposalWaiting {
+        view: Box<WorkflowView>,
+        proposal: ProposalId,
+    },
+    ProposalSettled {
+        view: Box<WorkflowView>,
+        proposal: ProposalId,
+        outcome: Settled,
+    },
+    TurnedOn {
+        view: Box<WorkflowView>,
+    },
+    TurnedOff {
+        view: Box<WorkflowView>,
+    },
+    Deleted {
+        id: WorkflowId,
+    },
+    /// Something could not be read or saved. In plain words; nothing here is
+    /// the checker's.
+    Failed {
+        id: Option<WorkflowId>,
+        request_id: Option<u64>,
+        message: String,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+/// The last thing that was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedNote {
+    pub id: Option<WorkflowId>,
+    pub request_id: Option<u64>,
+    pub refusal: DeskRefusal,
+}
+
+/// What the screens read about workflows, folded from [`DeskEvent`]s.
+///
+/// It holds the list and one open workflow, never file contents.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeskState {
+    /// Whether the list has arrived.
+    pub loaded: bool,
+    pub workflows: Vec<WorkflowRow>,
+    /// The workflow that is open, as it is now.
+    pub open: Option<Box<WorkflowView>>,
+    /// The last refusal, until the next change that is made.
+    pub refusal: Option<RefusedNote>,
+    /// The workflow the last [`DeskCommand::CreateDraft`] made, with the
+    /// number that request carried.
+    pub created: Option<(u64, WorkflowId)>,
+    /// The last thing that could not be read or saved, in plain words.
+    pub notice: Option<String>,
+}
+
+impl DeskState {
+    pub fn apply(&mut self, event: &DeskEvent) {
+        match event {
+            DeskEvent::Listed { workflows } => {
+                self.workflows = workflows.iter().take(MAX_WORKFLOWS).cloned().collect();
+                order_rows(&mut self.workflows);
+                self.loaded = true;
+                if let Some(open) = &self.open
+                    && !self.workflows.iter().any(|row| row.id == open.id)
+                {
+                    self.open = None;
+                }
+            }
+            DeskEvent::Opened { view } => {
+                self.put(view);
+                self.open = Some(view.clone());
+            }
+            DeskEvent::Created {
+                request_id, view, ..
+            } => {
+                self.put(view);
+                self.open = Some(view.clone());
+                self.created = Some((*request_id, view.id.clone()));
+                self.made(&view.id);
+            }
+            DeskEvent::Changed { view, .. }
+            | DeskEvent::ProposalSettled { view, .. }
+            | DeskEvent::TurnedOn { view }
+            | DeskEvent::TurnedOff { view } => {
+                self.put(view);
+                self.follow(view);
+                self.made(&view.id);
+            }
+            // A suggestion that waits is news about the workflow, and the
+            // refusal before it, if there was one, still stands.
+            DeskEvent::ProposalWaiting { view, .. } => {
+                self.put(view);
+                self.follow(view);
+            }
+            DeskEvent::Refused {
+                id,
+                request_id,
+                refusal,
+            } => {
+                self.refusal = Some(RefusedNote {
+                    id: id.clone(),
+                    request_id: *request_id,
+                    refusal: refusal.clone(),
+                });
+            }
+            DeskEvent::Deleted { id } => {
+                self.workflows.retain(|row| row.id != *id);
+                order_rows(&mut self.workflows);
+                if self.open.as_ref().is_some_and(|open| open.id == *id) {
+                    self.open = None;
+                }
+                self.made(id);
+            }
+            DeskEvent::Failed { message, .. } => self.notice = Some(message.clone()),
+        }
+    }
+
+    /// Stops showing the open workflow. Nothing is sent: the desk keeps no
+    /// note of what a screen has open.
+    pub fn close(&mut self) {
+        self.open = None;
+    }
+
+    /// The row for `id`.
+    pub fn row(&self, id: &WorkflowId) -> Option<&WorkflowRow> {
+        self.workflows.iter().find(|row| row.id == *id)
+    }
+
+    /// The last refusal, when it is about the open workflow.
+    pub fn open_refusal(&self) -> Option<&DeskRefusal> {
+        let open = self.open.as_ref()?;
+        self.refusal
+            .as_ref()
+            .filter(|note| note.id.as_ref() == Some(&open.id))
+            .map(|note| &note.refusal)
+    }
+
+    fn put(&mut self, view: &WorkflowView) {
+        let row = WorkflowRow::of(view);
+        match self.workflows.iter().position(|kept| kept.id == row.id) {
+            Some(at) => self.workflows[at] = row,
+            None if self.workflows.len() < MAX_WORKFLOWS => self.workflows.push(row),
+            None => {}
+        }
+        order_rows(&mut self.workflows);
+    }
+
+    /// Keeps the open workflow current, when `view` is of it.
+    fn follow(&mut self, view: &WorkflowView) {
+        if let Some(open) = &mut self.open
+            && open.id == view.id
+        {
+            **open = view.clone();
+        }
+    }
+
+    /// Something was done to `id`, so what was refused before no longer
+    /// describes it, and the last thing that failed is over.
+    fn made(&mut self, id: &WorkflowId) {
+        if self
+            .refusal
+            .as_ref()
+            .is_some_and(|note| note.id.as_ref().is_none_or(|refused| refused == id))
+        {
+            self.refusal = None;
+        }
+        self.notice = None;
+    }
+}
+
+#[cfg(test)]
+mod tests;

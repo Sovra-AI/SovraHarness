@@ -31,6 +31,10 @@ pub enum ArtifactKind {
     Project,
     /// An interface an AI wrote for this person ([`crate::screens`]).
     Screen,
+    /// A repeatable task kept as data ([`crate::workflows`]). Its content is
+    /// the workflow's saved form. It is shown here as source and never run
+    /// from here; it is made and changed through [`crate::workflow_desk`].
+    Workflow,
 }
 
 /// Facts about one kind. `icon` is a semantic key the UI maps to its icon set.
@@ -55,7 +59,7 @@ pub struct KindInfo {
 }
 
 /// One row per kind, in the order the library's filters show them.
-pub const KINDS: [KindInfo; 11] = [
+pub const KINDS: [KindInfo; 12] = [
     KindInfo {
         kind: ArtifactKind::Document,
         label: "Document",
@@ -177,6 +181,17 @@ pub const KINDS: [KindInfo; 11] = [
         opens_in_browser: false,
         trainable: false,
     },
+    KindInfo {
+        kind: ArtifactKind::Workflow,
+        label: "Workflow",
+        plural: "Workflows",
+        explanation: "A task Sovra does the same way every time. You change it and turn it on from Workflows.",
+        icon: "workflow",
+        extension: "json",
+        mime: "application/json",
+        opens_in_browser: false,
+        trainable: false,
+    },
 ];
 
 impl ArtifactKind {
@@ -193,6 +208,7 @@ impl ArtifactKind {
             Self::Note => 8,
             Self::Project => 9,
             Self::Screen => 10,
+            Self::Workflow => 11,
         };
         &KINDS[index]
     }
@@ -210,7 +226,13 @@ impl ArtifactKind {
     pub fn previews_as_source(self) -> bool {
         matches!(
             self,
-            Self::Code | Self::Diagram | Self::Webpage | Self::Picture | Self::Data | Self::Project
+            Self::Code
+                | Self::Diagram
+                | Self::Webpage
+                | Self::Picture
+                | Self::Data
+                | Self::Project
+                | Self::Workflow
         )
     }
 
@@ -1161,7 +1183,8 @@ pub fn browser_page(artifact: &Artifact) -> String {
         | ArtifactKind::Data
         | ArtifactKind::Note
         | ArtifactKind::Project
-        | ArtifactKind::Screen => format!(
+        | ArtifactKind::Screen
+        | ArtifactKind::Workflow => format!(
             "<!doctype html><meta charset=\"utf-8\"><title>{title}</title>\
              <body style=\"font-family:system-ui;margin:2rem;max-width:48rem\"><h1>{title}</h1>\
              <pre style=\"white-space:pre-wrap\">{}</pre></body>",

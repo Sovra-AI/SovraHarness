@@ -3,16 +3,19 @@
 This page is for people working on Sovra's code. It describes the pure core of
 the workflow engine in `crates/sovra-core/src/workflows/`.
 
-**It is library code with tests, and nothing in Sovra runs it.** The
-[Workflows page](workflows.md) has none of it behind it. A person cannot make,
-run or see a workflow in Sovra yet. The design it follows is the
-[agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
+**It is library code with tests, and nothing in Sovra runs a workflow.** One
+part is wired into the app: [the workflow desk](#the-workflow-desk) keeps
+workflows and changes them through `Command::WorkflowDesk`, which no screen
+sends yet. The [Workflows page](workflows.md) has none of it behind it. A
+person cannot make, run or see a workflow in Sovra yet. The design it follows
+is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
 
 | Built | Not built |
 | --- | --- |
 | This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | Anything that carries a built-in action out |
-| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | Any `Command` or `Event`: none reaches the driver, and no screen is wired to the engine |
+| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | A `Command` or `Event` for running a workflow: none reaches the driver |
 | A driver in the runtime that does what `next` says ([The driver](#the-driver)), which nothing starts yet | The driver and the real database run together: the layering rules keep the runtime from depending on the database crate, even in its tests |
+| The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which no screen uses yet | Any screen wired to the engine or to the desk |
 | A Workflows page and a view that draws the picture, both wired to nothing | |
 
 ## The parts
@@ -387,9 +390,11 @@ a later piece.
   same time, Run another workflow.
 - Anything that carries a built-in action out. [The driver](#the-driver) is
   built and is handed a runner; Sovra has no runner to hand it.
-- Any `Command` or `Event`. None reaches the driver, the app does not start
-  it, and no screen is wired to the engine. A Workflows page and a view that
-  draws the picture exist, and neither is wired to it.
+- A `Command` or `Event` for running a workflow. None reaches the driver and
+  the app does not start it. [The workflow desk](#the-workflow-desk) has its
+  own commands and events for saving and changing a workflow.
+- Any screen wired to the engine or to the desk. A Workflows page and a view
+  that draws the picture exist, and neither is wired to them.
 - The driver and the real database run together. The layering rules keep the
   runtime from depending on the database crate, even in its tests, so the
   driver is tested on a store kept in memory and the adapter is tested alone.
@@ -636,8 +641,9 @@ that nothing a file name contains can reach outside its folder:
 
 ## Building a workflow through checked edits
 
-`edit.rs` is how a workflow is built and changed. Nothing calls it yet: there
-is no `Command`, no chat tool and no screen. A person will build a workflow by
+`edit.rs` is how a workflow is built and changed. [The workflow
+desk](#the-workflow-desk) is its one caller. There is no chat tool and no
+screen yet. A person will build a workflow by
 chatting and by dragging boxes in the picture, and both end as the same
 `Edit`. The helper in chat never writes a whole workflow. It proposes edits,
 and this module makes each one, has the checker read the result, and accepts
@@ -1208,3 +1214,194 @@ through its API and read the journal and what the runner saw.
 - **The store in these tests is in memory.** The runtime may not depend on
   the database crate. That the database keeps what it is given is proven in
   that crate; the two have not been run together.
+
+## The workflow desk
+
+The desk is where a workflow becomes a saved thing: made, changed, kept in
+versions, turned on and off, deleted. It is wired end to end through
+`Command::WorkflowDesk` and `Event::WorkflowDesk`, and tested through
+`Client`. No screen and no chat tool sends those commands yet, and nothing
+runs a workflow that is on.
+
+| File | Holds |
+| --- | --- |
+| `crates/sovra-core/src/workflow_desk.rs` | The commands and events, who may change what, when a workflow may be turned on, the record kept beside a workflow, and what a screen reads. Pure. |
+| `crates/sovra-runtime/src/workflow_desk.rs` | One worker that reads and writes: the artifact, the record, and the history for **Undo**. |
+
+```mermaid
+flowchart TD
+    P["A person<br/>click, drag, pick"] -- "DeskCommand" --> D
+    H["Sovra's helper<br/>HelperRequest"] -- "into_command" --> D
+    D["The desk<br/>one command at a time"] --> E["decide<br/>apply_edits, then who and what it widens"]
+    E -- "made" --> S["Save the working copy"]
+    S --> C["Changed"]
+    E -- "the helper's, and it widens" --> W["Kept as a suggestion<br/>ProposalWaiting"]
+    E -- "refused" --> R["Refused<br/>reasons and the fix"]
+```
+
+### Where a workflow is kept
+
+A workflow is an artifact of the kind **Workflow** (`ArtifactKind::Workflow`).
+
+- **Its name** is the artifact's id. The workflow's own `id` is the same
+  text, and it never changes. Its title is in the workflow and can be changed
+  with a `rename` edit; two workflows may share a title, and the list numbers
+  the second ("Morning summary (2)").
+- **Its content is the working copy**: the whole saved form, `editor`
+  included, set out in lines. A workflow close to the largest size Sovra
+  reads is saved without the line breaks, because the spacing would take it
+  past that size.
+- **Its versions are the artifact's versions**, oldest first. A version is
+  added when the workflow is turned on, when the person asks to keep one, and
+  before an earlier version is brought back over a working copy that no
+  version holds. An ordinary edit adds none. A version whose text is already
+  kept is not kept twice.
+- **Deleting** is the artifact's soft delete.
+
+On the Artifacts page a workflow is listed under **Workflows** and opens as
+source. It is not run from there, and **Edit** is not offered: the runtime
+refuses `ArtifactCommand::Edit` on a workflow, so typing over the saved form
+cannot skip the checks. Nothing but the desk can save an artifact of this
+kind: `save_artifact`, **Save** and a kept copy of someone else's are told to
+use the Workflows page. **Delete** on the Artifacts page goes to the desk
+first, which applies its own rule.
+
+Beside the artifact the desk keeps one small record for each workflow
+(`DeskRecord`), in the table company records use, under the kind
+`workflow_desk` and the workflow's id. The artifact machinery has nowhere to
+say who changed a version or what it widened, and being on is no part of a
+workflow, so both live here:
+
+| In the record | Means |
+| --- | --- |
+| `on` | Whether the workflow is on. Off until a person turns it on. |
+| `in_use` | The version last turned on: its hash, its number among the versions, who turned it on (at this computer, or on which phone) and when. It stays after turning off. |
+| `since_version` | Whether the person, the helper or both have changed the working copy since the last version. |
+| `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before, what it can do that the version before could not (as sentences), and why it was kept. |
+| `proposals` | The helper's suggestions that wait: the edits, and when. |
+| `revision` | Counts saves, so an old copy is never written over a newer one. |
+
+Only an artifact that has a record is a workflow to the desk. A new workflow's
+record is written before its artifact, so no workflow exists without its
+"off".
+
+### Saved before it is told
+
+Every accepted change is written to the artifact, and the write acknowledged,
+before the event that announces it. A test copies the store's folder the
+moment each event arrives and starts a second runtime on the copy: the change
+is there, and the workflow reads back through `Definition::from_json` with
+the hash the event carried.
+
+Where two things are written, the order is chosen so that closing Sovra
+between them leaves nothing wrong:
+
+- Who changed the workflow is saved before the change. The worst case is a
+  version that names someone who changed nothing.
+- A version is added to the artifact before the record says it is in use, so
+  the version in use can always be found.
+- An accepted suggestion is applied before it is taken off the list. If
+  Sovra closes in between, the suggestion is found not to fit any more and is
+  taken away.
+
+One worker takes commands from one queue, so two changes to a workflow are
+made one after the other and never mixed.
+
+### Who may change what
+
+Every change is a list of `Edit` given to `apply_edits` with the built-in
+actions. There is no command that carries a whole workflow. Each edit command
+says who proposes it (`Proposer`), and `decide` is the whole rule:
+
+| Who | The change | What happens |
+| --- | --- | --- |
+| The person | Accepted, widens nothing | Made at once |
+| The person | Accepted, widens something | Made at once. `Changed` carries what it widens, and it shows in what changed since the workflow was last turned on |
+| The helper | Accepted, widens nothing | Made at once |
+| The helper | Accepted, widens something | Not made. Kept as a suggestion: `ProposalWaiting` |
+| Either | Refused by the checked edits | `Refused`, with the reason and the fix, in the checker's words |
+
+- **A suggestion** is shown with what it would widen and the workflow in
+  sentences before and after. Only the person accepts or declines it.
+  Accepting makes the change and names the helper as who changed that
+  version. At most three wait on one workflow; a fourth that widens is
+  refused with a plain reason.
+- **A suggestion is always worked out against the workflow as it is.** After
+  each change the desk tries every waiting suggestion again. One that no
+  longer fits is taken away and announced as `ProposalSettled` with
+  `NoLongerFits`. So what the person accepts is what they were shown.
+- **Only the edits and the time are saved** for a suggestion. What it widens
+  is worked out again when it is read.
+- **A refusal is an answer, not a fault.** `DeskRefusal` has the reasons, the
+  fix, the steps and which edit of the batch failed.
+
+### Undo and redo
+
+Each workflow has an `EditHistory` in the worker's memory. **Undo** gives its
+`Reverse` to `apply_reverse`; **Redo** gives the edits to `apply_edits`
+again. Both are the person's: a redo that widens is made and says so. The
+history is for one run of Sovra. It is never saved, and it is forgotten when
+a version is brought back and when the list of actions is no longer the one
+the ways back were made under. A change that cannot be saved leaves the
+history as it was.
+
+### On and off
+
+Only a person turns a workflow on. `HelperRequest` is everything the helper
+may ask (list, open, make a draft, propose edits), and turning on is not in
+it. `DeskCommand::person_only` says the same of every command.
+
+`TurnOn` names the workflow the person was looking at (`seen`, a hash).
+`turn_on_blockers` is the one place the conditions live, and it refuses, with
+every reason, unless:
+
+- the workflow has not changed since the person looked at it;
+- the checker's report on it has no errors;
+- no suggestion of the helper's is waiting.
+
+"One successful try first" is not built. It is one more field in
+`TurnOnFacts` and one more line in that function.
+
+Turning on keeps the working copy as a version and records it as the one in
+use. Later edits change only the working copy: the view says
+`changes_not_in_use`, lists `widened_since_on`, and the same command puts the
+new version into use. Turning off needs only the record, so it works for a
+workflow whose saved file cannot be read. A workflow that is on is not
+deleted, from either page, until it is turned off.
+
+**Nothing reads the version in use yet.** A driver finds it in the artifact's
+versions at `in_use.version`, and checks its hash against `in_use.hash`.
+
+### Bringing a version back
+
+`RestoreVersion` makes a kept version the working copy. The working copy it
+replaces is kept as a version first, unless a version already holds it, so a
+restore is taken back by restoring that one. What is in use does not move.
+
+### What a screen reads
+
+`DeskState` is folded from the events and sits in `WorkspaceState` as
+`workflow_desk`. It holds the list (`WorkflowRow`: id, title, the title as
+shown, on, changes not in use, a suggestion waiting, ready, and why it cannot
+be opened when it cannot), one open workflow (`WorkflowView`), the last
+refusal and the last thing that could not be saved.
+
+`WorkflowView` has the working copy, its hash, the checker's report, the
+sentences, the "What this can do" card, the suggestions, what widened since
+it was turned on, whether undo and redo are possible, the newest 50 versions
+and how many older ones there are, and why it cannot be turned on. The
+picture is not in it: a screen calls `layout` on the working copy.
+
+### What is not done
+
+- No screen and no chat tool. Nothing sends `DeskCommand` but tests.
+- Nothing runs a workflow that is on, and nothing asks for one successful try.
+- A workflow someone shared cannot be kept as your own workflow. Taking one
+  in whole needs the review a widening gets, for everything in it.
+- The checker's secret rule finds text shaped like a key, a token or a login
+  in a web address. It does not know an ordinary password typed into a
+  sentence.
+- Kept versions are never thrown away, and an artifact is saved whole, so a
+  workflow with very many versions is written in full on every edit.
+- A record that cannot be read leaves its workflow out of the list. The
+  artifact stays in Artifacts.

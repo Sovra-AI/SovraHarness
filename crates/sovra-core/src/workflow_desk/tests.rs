@@ -1,0 +1,1156 @@
+use super::*;
+use crate::workflows::{
+    ActionName, DoStep, FindingKind, Input, Limits, Place, SequenceRef, Slot, Step, Value,
+    WideningKind, builtin_actions,
+};
+
+// ---------------------------------------------------------------------------
+// Building workflows and edits
+// ---------------------------------------------------------------------------
+
+fn id() -> WorkflowId {
+    WorkflowId::from("art-1-0")
+}
+
+fn act(name: &str, action: &str, inputs: &[(&str, &str)]) -> Step {
+    Step::Do(DoStep {
+        id: StepId::from(name),
+        action: ActionName::from(action),
+        connection: None,
+        inputs: inputs
+            .iter()
+            .map(|(input, text)| ((*input).to_owned(), Input::Value(Value::text(*text))))
+            .collect(),
+    })
+}
+
+fn say(name: &str, text: &str) -> Step {
+    act(name, "chat.say", &[("text", text)])
+}
+
+fn notify(name: &str) -> Step {
+    act(
+        name,
+        "notify.show",
+        &[("title", "Done"), ("text", "It is done")],
+    )
+}
+
+fn add(index: usize, step: Step) -> Edit {
+    Edit::AddStep {
+        at: Slot::new(SequenceRef::Top, index),
+        step,
+    }
+}
+
+fn rename(title: &str) -> Edit {
+    Edit::Rename {
+        title: Some(title.to_owned()),
+        description: None,
+    }
+}
+
+/// A workflow with one step that says something in its chat. It is ready.
+fn says_hello() -> Definition {
+    let draft = Definition::draft(id(), "Say hello");
+    apply_edits(&draft, &[add(0, say("hello", "Hello"))], &builtin_actions())
+        .expect("a first step is accepted")
+        .definition
+}
+
+fn kept(definition: &Definition, at: i64) -> ArtifactVersion {
+    ArtifactVersion {
+        content: saved_text(definition).expect("a workflow can be written"),
+        saved_at: Timestamp(at),
+    }
+}
+
+fn view_of(
+    definition: &Definition,
+    record: &DeskRecord,
+    versions: &[ArtifactVersion],
+) -> WorkflowView {
+    let catalogue = builtin_actions();
+    let zone = LocalZone::utc();
+    let proposals: Vec<Proposal> = record
+        .proposals
+        .iter()
+        .filter_map(|stored| evaluate_proposal(stored, definition, &catalogue, &zone).ok())
+        .collect();
+    view(
+        &ViewParts {
+            definition,
+            record,
+            versions,
+            proposals: &proposals,
+            can_undo: false,
+            can_redo: false,
+            created_at: Timestamp(1),
+            updated_at: Timestamp(2),
+        },
+        &catalogue,
+        &zone,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Who may change what
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Expect {
+    Applied,
+    Waits,
+    Refused,
+}
+
+/// The whole table: who proposes, whether the change widens, and whether the
+/// checked edits take it.
+#[test]
+fn who_proposes_and_what_it_widens_decide_what_happens() {
+    let catalogue = builtin_actions();
+    let working = says_hello();
+    let widening = [add(1, notify("tell"))];
+    let plain = [rename("Say hello nicely")];
+    let not_there = [Edit::RemoveStep {
+        step: StepId::from("nobody"),
+    }];
+    // A widening change the checked edits refuse: the step is new and so is
+    // its action, and the name is taken.
+    let widening_and_refused = [add(1, act("hello", "notify.show", &[]))];
+    let table: [(Proposer, &[Edit], bool, Expect); 8] = [
+        (Proposer::Person, &plain, false, Expect::Applied),
+        (Proposer::Person, &widening, true, Expect::Applied),
+        (Proposer::Person, &not_there, false, Expect::Refused),
+        (
+            Proposer::Person,
+            &widening_and_refused,
+            false,
+            Expect::Refused,
+        ),
+        (Proposer::Helper, &plain, false, Expect::Applied),
+        (Proposer::Helper, &widening, true, Expect::Waits),
+        (Proposer::Helper, &not_there, false, Expect::Refused),
+        (
+            Proposer::Helper,
+            &widening_and_refused,
+            false,
+            Expect::Refused,
+        ),
+    ];
+    for (by, edits, widens, expect) in table {
+        let decision = decide(&working, edits, by, 0, &catalogue);
+        let got = match &decision {
+            Decision::Apply(applied) => {
+                assert_eq!(!applied.widens.is_empty(), widens, "{by:?} {edits:?}");
+                Expect::Applied
+            }
+            Decision::Wait(applied) => {
+                assert!(!applied.widens.is_empty(), "only a widening change waits");
+                Expect::Waits
+            }
+            Decision::Refuse(refusal) => {
+                assert_eq!(refusal.by, by);
+                assert_eq!(refusal.asked, Asked::Edit);
+                assert_ne!(refusal.reasons, Vec::<String>::new());
+                assert!(refusal.kind.is_some(), "the checker's own refusal");
+                Expect::Refused
+            }
+        };
+        assert_eq!(got, expect, "{by:?} {edits:?}");
+    }
+}
+
+#[test]
+fn the_persons_widening_change_says_what_it_widens() {
+    let decision = decide(
+        &says_hello(),
+        &[add(1, notify("tell"))],
+        Proposer::Person,
+        0,
+        &builtin_actions(),
+    );
+    let Decision::Apply(applied) = decision else {
+        panic!("the person's own change is made: {decision:?}");
+    };
+    assert!(
+        applied
+            .widens
+            .iter()
+            .any(|widening| widening.kind == WideningKind::NewAction)
+    );
+}
+
+#[test]
+fn only_so_many_of_the_helpers_suggestions_wait_at_once() {
+    let catalogue = builtin_actions();
+    let working = says_hello();
+    let widening = [add(1, notify("tell"))];
+    for waiting in 0..MAX_PROPOSALS {
+        assert!(matches!(
+            decide(&working, &widening, Proposer::Helper, waiting, &catalogue),
+            Decision::Wait(_)
+        ));
+    }
+    let Decision::Refuse(refusal) = decide(
+        &working,
+        &widening,
+        Proposer::Helper,
+        MAX_PROPOSALS,
+        &catalogue,
+    ) else {
+        panic!("one more than may wait is refused");
+    };
+    assert_eq!(refusal.kind, None, "the desk's own refusal");
+    assert!(refusal.words().contains("already waiting"));
+    assert!(refusal.fix.is_some());
+    // A change that widens nothing is still made, however many wait.
+    assert!(matches!(
+        decide(
+            &working,
+            &[rename("Hello")],
+            Proposer::Helper,
+            MAX_PROPOSALS,
+            &catalogue
+        ),
+        Decision::Apply(_)
+    ));
+    // The person is never held up by the helper's suggestions.
+    assert!(matches!(
+        decide(
+            &working,
+            &widening,
+            Proposer::Person,
+            MAX_PROPOSALS,
+            &catalogue
+        ),
+        Decision::Apply(_)
+    ));
+}
+
+#[test]
+fn an_empty_change_and_one_that_is_too_long_are_refused() {
+    let catalogue = builtin_actions();
+    let working = says_hello();
+    for by in [Proposer::Person, Proposer::Helper] {
+        let Decision::Refuse(refusal) = decide(&working, &[], by, 0, &catalogue) else {
+            panic!("nothing to change is refused");
+        };
+        assert_eq!(refusal.reasons, ["There is nothing to change."]);
+        let many = vec![Edit::Tidy; MAX_EDITS_PER_CHANGE + 1];
+        let Decision::Refuse(refusal) = decide(&working, &many, by, 0, &catalogue) else {
+            panic!("too many at once is refused");
+        };
+        assert!(refusal.words().contains("at most 200 together"));
+    }
+    let most = vec![Edit::Tidy; MAX_EDITS_PER_CHANGE];
+    assert!(matches!(
+        decide(&working, &most, Proposer::Person, 0, &catalogue),
+        Decision::Apply(_)
+    ));
+}
+
+#[test]
+fn text_that_looks_like_a_key_is_refused_for_both() {
+    let catalogue = builtin_actions();
+    for by in [Proposer::Person, Proposer::Helper] {
+        let Decision::Refuse(refusal) = decide(
+            &says_hello(),
+            &[add(1, say("leak", "sk-live-4f9a8b7c6d5e4f3a2b1c"))],
+            by,
+            0,
+            &catalogue,
+        ) else {
+            panic!("a key is never taken into a workflow");
+        };
+        assert_eq!(refusal.kind, Some(RefusalKind::SecretLooking));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The helper cannot turn anything on
+// ---------------------------------------------------------------------------
+
+/// One of every command, with the person as its proposer where it has one.
+fn every_command() -> Vec<DeskCommand> {
+    let id = id();
+    vec![
+        DeskCommand::List,
+        DeskCommand::Open { id: id.clone() },
+        DeskCommand::CreateDraft {
+            request_id: 1,
+            title: "New".into(),
+            description: String::new(),
+            by: Proposer::Person,
+        },
+        DeskCommand::ApplyEdits {
+            id: id.clone(),
+            edits: vec![Edit::Tidy],
+            by: Proposer::Person,
+        },
+        DeskCommand::AcceptProposal {
+            id: id.clone(),
+            proposal: ProposalId(0),
+        },
+        DeskCommand::DeclineProposal {
+            id: id.clone(),
+            proposal: ProposalId(0),
+        },
+        DeskCommand::Undo { id: id.clone() },
+        DeskCommand::Redo { id: id.clone() },
+        DeskCommand::KeepVersion { id: id.clone() },
+        DeskCommand::RestoreVersion {
+            id: id.clone(),
+            version: 0,
+        },
+        DeskCommand::TurnOn {
+            id: id.clone(),
+            seen: says_hello().hash(),
+            by: PersonAt::ThisComputer,
+        },
+        DeskCommand::TurnOff { id: id.clone() },
+        DeskCommand::Delete { id },
+    ]
+}
+
+fn every_helper_request() -> Vec<HelperRequest> {
+    vec![
+        HelperRequest::List,
+        HelperRequest::Open { id: id() },
+        HelperRequest::CreateDraft {
+            request_id: 7,
+            title: "New".into(),
+            description: "What it is for".into(),
+        },
+        HelperRequest::ApplyEdits {
+            id: id(),
+            edits: vec![Edit::Tidy],
+        },
+    ]
+}
+
+/// A new kind of request has to be listed above, or this does not compile.
+const fn listed(request: &HelperRequest) {
+    match request {
+        HelperRequest::List
+        | HelperRequest::Open { .. }
+        | HelperRequest::CreateDraft { .. }
+        | HelperRequest::ApplyEdits { .. } => {}
+    }
+}
+
+#[test]
+fn nothing_the_helper_may_ask_turns_a_workflow_on_or_decides_for_the_person() {
+    for request in every_helper_request() {
+        listed(&request);
+        let command = request.into_command();
+        assert!(!command.person_only(), "{command:?}");
+        match command {
+            DeskCommand::List | DeskCommand::Open { .. } => {}
+            DeskCommand::CreateDraft { by, .. } | DeskCommand::ApplyEdits { by, .. } => {
+                assert_eq!(
+                    by,
+                    Proposer::Helper,
+                    "a helper's change is marked as its own"
+                );
+            }
+            DeskCommand::AcceptProposal { .. }
+            | DeskCommand::DeclineProposal { .. }
+            | DeskCommand::Undo { .. }
+            | DeskCommand::Redo { .. }
+            | DeskCommand::KeepVersion { .. }
+            | DeskCommand::RestoreVersion { .. }
+            | DeskCommand::TurnOn { .. }
+            | DeskCommand::TurnOff { .. }
+            | DeskCommand::Delete { .. } => panic!("a helper has no way to ask for this"),
+        }
+    }
+}
+
+#[test]
+fn everything_that_decides_or_puts_into_use_is_the_persons_alone() {
+    let persons: Vec<bool> = every_command()
+        .iter()
+        .map(DeskCommand::person_only)
+        .collect();
+    assert_eq!(
+        persons,
+        [
+            false, false, true, true, true, true, true, true, true, true, true, true, true
+        ]
+    );
+}
+
+/// On and off are not in a workflow, so no edit can reach them: the saved
+/// form of a workflow has no part that says it.
+#[test]
+fn being_on_is_no_part_of_a_workflow_so_no_edit_can_set_it() {
+    let working = says_hello();
+    let saved = saved_text(&working).unwrap();
+    let parts: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    let mut names: Vec<&str> = parts
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["id", "limits", "schema_version", "steps", "title", "when"]
+    );
+    // Turning on is written in the desk's record, and the workflow is the
+    // same workflow before and after.
+    let before = working.hash();
+    let mut record = DeskRecord::default();
+    record.turn_on(before, 0, PersonAt::ThisComputer, Timestamp(5));
+    assert_eq!(working.hash(), before);
+    assert_eq!(saved_text(&working).unwrap(), saved);
+}
+
+// ---------------------------------------------------------------------------
+// Turning on
+// ---------------------------------------------------------------------------
+
+fn blockers(definition: &Definition, waiting: usize, seen: Option<DefinitionHash>) -> Vec<String> {
+    let report = check(definition, &builtin_actions());
+    turn_on_blockers(&TurnOnFacts {
+        report: &report,
+        proposals_waiting: waiting,
+        working: definition.hash(),
+        seen,
+    })
+}
+
+#[test]
+fn a_finished_workflow_the_person_is_looking_at_may_be_turned_on() {
+    let working = says_hello();
+    assert_eq!(blockers(&working, 0, None), Vec::<String>::new());
+    assert_eq!(
+        blockers(&working, 0, Some(working.hash())),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn an_unfinished_workflow_may_not_be_turned_on_and_says_why() {
+    let draft = Definition::draft(id(), "Nothing yet");
+    let report = check(&draft, &builtin_actions());
+    assert!(
+        report
+            .errors()
+            .any(|finding| finding.kind == FindingKind::NoSteps)
+    );
+    let found = blockers(&draft, 0, None);
+    assert_eq!(found.len(), report.errors().count());
+    assert_eq!(found[0], report.errors().next().unwrap().message);
+}
+
+#[test]
+fn a_waiting_suggestion_stops_turning_on() {
+    let working = says_hello();
+    assert_eq!(
+        blockers(&working, 1, None),
+        [
+            "A suggestion from Sovra's helper is waiting for your answer. Accept or decline it \
+          first."
+        ]
+    );
+    assert_eq!(
+        blockers(&working, 2, None),
+        [
+            "2 suggestions from Sovra's helper are waiting for your answer. Accept or decline \
+          them first."
+        ]
+    );
+}
+
+#[test]
+fn a_workflow_that_changed_since_it_was_looked_at_is_not_turned_on() {
+    let seen = says_hello();
+    let now = apply_edits(&seen, &[add(1, notify("tell"))], &builtin_actions())
+        .unwrap()
+        .definition;
+    assert_eq!(
+        blockers(&now, 0, Some(seen.hash())),
+        [
+            "This workflow has changed since you last looked at it. Look at it again, then turn \
+          it on."
+        ]
+    );
+}
+
+#[test]
+fn a_long_list_of_things_to_fix_is_cut_short_and_counted() {
+    let mut working = Definition::draft(id(), "Many blanks");
+    for index in 0..8 {
+        working
+            .steps
+            .push(act(&format!("say-{index}"), "chat.say", &[]));
+    }
+    let report = check(&working, &builtin_actions());
+    let errors = report.errors().count();
+    assert!(errors > BLOCKERS_SHOWN, "{errors} errors");
+    let found = blockers(&working, 0, None);
+    assert_eq!(found.len(), BLOCKERS_SHOWN + 1);
+    assert_eq!(
+        found.last().unwrap(),
+        &format!("There are {} more things to fix.", errors - BLOCKERS_SHOWN)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The record
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_new_record_is_off_and_nobody_has_changed_anything() {
+    let record = DeskRecord::default();
+    assert!(!record.on);
+    assert_eq!(record.in_use, None);
+    assert_eq!(record.since_version, Authors::default());
+    assert_eq!(record.since_version.words(), "nobody");
+}
+
+#[test]
+fn who_changed_a_workflow_is_news_once_for_each() {
+    let mut record = DeskRecord::default();
+    assert!(record.note_change(Proposer::Helper));
+    assert!(!record.note_change(Proposer::Helper));
+    assert_eq!(record.since_version.words(), "Sovra's helper");
+    assert!(record.note_change(Proposer::Person));
+    assert!(!record.note_change(Proposer::Person));
+    assert_eq!(record.since_version.words(), "you and Sovra's helper");
+}
+
+#[test]
+fn a_kept_version_records_who_changed_it_and_what_it_widened_and_starts_afresh() {
+    let mut record = DeskRecord::default();
+    record.note_change(Proposer::Helper);
+    let working = says_hello();
+    let widened = widened_words(
+        &Definition::draft(id(), "Say hello"),
+        &working,
+        &builtin_actions(),
+    );
+    assert!(!widened.is_empty(), "a first step is new");
+    record.note_version(
+        0,
+        Timestamp(9),
+        working.hash(),
+        widened.clone(),
+        KeptWhy::Asked,
+    );
+    assert_eq!(record.since_version, Authors::default());
+    let note = record.note_for(0, Timestamp(9)).unwrap();
+    assert_eq!(note.by.words(), "Sovra's helper");
+    assert_eq!(note.widened, widened);
+    assert_eq!(note.hash, working.hash());
+    // A note is only for the version kept at that moment.
+    assert_eq!(record.note_for(0, Timestamp(10)), None);
+    assert_eq!(record.note_for(1, Timestamp(9)), None);
+}
+
+#[test]
+fn turning_off_keeps_which_version_was_last_in_use() {
+    let mut record = DeskRecord::default();
+    let hash = says_hello().hash();
+    record.turn_on(
+        hash,
+        2,
+        PersonAt::Phone {
+            device: "Pixel".into(),
+        },
+        Timestamp(40),
+    );
+    assert!(record.on);
+    record.turn_off();
+    assert!(!record.on);
+    let in_use = record.in_use.unwrap();
+    assert_eq!(
+        (in_use.hash, in_use.version, in_use.at),
+        (hash, 2, Timestamp(40))
+    );
+}
+
+#[test]
+fn suggestions_get_names_that_are_never_used_twice() {
+    let mut record = DeskRecord::default();
+    let first = record.add_proposal(vec![Edit::Tidy], Timestamp(1));
+    let second = record.add_proposal(vec![rename("Other")], Timestamp(2));
+    assert_ne!(first, second);
+    assert_eq!(record.take_proposal(first).unwrap().edits, [Edit::Tidy]);
+    assert_eq!(record.take_proposal(first), None);
+    let third = record.add_proposal(vec![Edit::Tidy], Timestamp(3));
+    assert!(third != first && third != second);
+    assert_eq!(record.proposals.len(), 2);
+}
+
+#[test]
+fn a_record_is_saved_and_read_back_whole() {
+    let mut record = DeskRecord::default();
+    let working = says_hello();
+    record.note_change(Proposer::Person);
+    record.note_version(
+        0,
+        Timestamp(9),
+        working.hash(),
+        vec!["More".into()],
+        KeptWhy::TurnedOn,
+    );
+    record.turn_on(working.hash(), 0, PersonAt::ThisComputer, Timestamp(9));
+    record.note_change(Proposer::Helper);
+    record.add_proposal(vec![add(1, notify("tell"))], Timestamp(12));
+    record.revision = 4;
+    let row = record.row(&id()).unwrap();
+    assert_eq!(row.kind, DESK_RECORD);
+    assert_eq!(row.id, "art-1-0");
+    assert_eq!(row.revision, 4);
+    assert_eq!(row.summary_json, "{\"on\":true}");
+    assert_eq!(DeskRecord::from_json(&row.record_json).unwrap(), record);
+}
+
+#[test]
+fn a_record_from_a_later_sovra_still_says_whether_the_workflow_is_on() {
+    let record =
+        DeskRecord::from_json(r#"{"revision":3,"on":true,"something_new":{"a":1}}"#).unwrap();
+    assert!(record.on);
+    assert_eq!(record.revision, 3);
+    // And one from before a part existed reads as that part being empty.
+    assert_eq!(DeskRecord::from_json("{}").unwrap(), DeskRecord::default());
+}
+
+#[test]
+fn a_saved_workflow_reads_back_the_same_with_the_same_hash() {
+    let mut working = says_hello();
+    working
+        .editor
+        .places
+        .insert(StepId::from("hello"), Place { x: 2, y: -1 });
+    working
+        .editor
+        .labels
+        .insert(StepId::from("hello"), "Greet".into());
+    let text = saved_text(&working).unwrap();
+    assert!(text.contains('\n'), "set out in lines, to read as source");
+    let back = Definition::from_json(&text).unwrap();
+    assert_eq!(back, working);
+    assert_eq!(back.hash(), working.hash());
+}
+
+#[test]
+fn a_workflow_near_the_largest_size_is_saved_in_a_form_that_still_reads_back() {
+    use crate::workflows::MAX_DEFINITION_BYTES;
+    let mut working = says_hello();
+    let room = MAX_DEFINITION_BYTES - serde_json::to_string(&working).unwrap().len();
+    // A note that fills the workflow to just under the largest size. The
+    // name and quotes around it take a few bytes of that room.
+    working
+        .editor
+        .notes
+        .insert(StepId::from("hello"), "n".repeat(room - 64));
+    assert!(serde_json::to_string(&working).unwrap().len() <= MAX_DEFINITION_BYTES);
+    assert!(serde_json::to_string_pretty(&working).unwrap().len() > MAX_DEFINITION_BYTES);
+    let text = saved_text(&working).unwrap();
+    assert!(text.len() <= MAX_DEFINITION_BYTES);
+    assert_eq!(Definition::from_json(&text).unwrap(), working);
+}
+
+// ---------------------------------------------------------------------------
+// What a screen reads
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_workflow_that_was_never_on_has_nothing_in_use_and_nothing_to_compare() {
+    let working = says_hello();
+    let seen = view_of(&working, &DeskRecord::default(), &[]);
+    assert!(!seen.on);
+    assert!(!seen.changes_not_in_use);
+    assert_eq!(seen.widened_since_on, []);
+    assert_eq!(seen.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(seen.hash, working.hash());
+    assert_eq!(seen.sentences.len(), 2, "when it starts, and its one step");
+    assert_eq!(
+        seen.card.text(),
+        can_do_card(&working, &builtin_actions(), &LocalZone::utc()).text()
+    );
+    let row = WorkflowRow::of(&seen);
+    assert!(row.ready && !row.on && !row.changes_not_in_use && !row.proposal_waiting);
+}
+
+#[test]
+fn changes_made_after_turning_on_are_not_in_use_and_say_what_they_widen() {
+    let catalogue = builtin_actions();
+    let turned_on = says_hello();
+    let versions = [kept(&turned_on, 20)];
+    let mut record = DeskRecord::default();
+    record.note_version(
+        0,
+        Timestamp(20),
+        turned_on.hash(),
+        Vec::new(),
+        KeptWhy::TurnedOn,
+    );
+    record.turn_on(turned_on.hash(), 0, PersonAt::ThisComputer, Timestamp(20));
+
+    let same = view_of(&turned_on, &record, &versions);
+    assert!(same.on && !same.changes_not_in_use);
+    assert_eq!(same.widened_since_on, []);
+    assert!(same.versions[0].in_use);
+
+    // Moving a box is not a change to what is in use.
+    let mut moved = turned_on.clone();
+    moved
+        .editor
+        .places
+        .insert(StepId::from("hello"), Place { x: 1, y: 1 });
+    assert!(!view_of(&moved, &record, &versions).changes_not_in_use);
+
+    let wider = apply_edits(&turned_on, &[add(1, notify("tell"))], &catalogue)
+        .unwrap()
+        .definition;
+    let changed = view_of(&wider, &record, &versions);
+    assert!(changed.on && changed.changes_not_in_use);
+    assert!(
+        changed
+            .widened_since_on
+            .iter()
+            .any(|widening| widening.kind == WideningKind::NewAction)
+    );
+    assert!(WorkflowRow::of(&changed).changes_not_in_use);
+
+    // A change that widens nothing is still a change not in use.
+    let renamed = apply_edits(&turned_on, &[rename("Greet")], &catalogue)
+        .unwrap()
+        .definition;
+    let changed = view_of(&renamed, &record, &versions);
+    assert!(changed.changes_not_in_use);
+    assert_eq!(changed.widened_since_on, []);
+
+    // Off: nothing is in use, and what changed since is still said.
+    record.turn_off();
+    let off = view_of(&wider, &record, &versions);
+    assert!(!off.on && !off.changes_not_in_use);
+    assert_ne!(off.widened_since_on, Vec::new());
+    assert!(!off.versions[0].in_use);
+}
+
+#[test]
+fn the_versions_are_listed_newest_first_with_what_the_desk_noted() {
+    let first = says_hello();
+    let second = apply_edits(&first, &[add(1, notify("tell"))], &builtin_actions())
+        .unwrap()
+        .definition;
+    let versions = [kept(&first, 10), kept(&second, 30), kept(&first, 50)];
+    let mut record = DeskRecord::default();
+    record.note_change(Proposer::Person);
+    record.note_version(
+        0,
+        Timestamp(10),
+        first.hash(),
+        vec!["A".into()],
+        KeptWhy::Asked,
+    );
+    record.note_change(Proposer::Helper);
+    record.note_version(
+        1,
+        Timestamp(30),
+        second.hash(),
+        vec!["B".into()],
+        KeptWhy::TurnedOn,
+    );
+    record.turn_on(second.hash(), 1, PersonAt::ThisComputer, Timestamp(30));
+    // The third was kept, and its note never written.
+    let seen = view_of(&second, &record, &versions);
+    let rows: Vec<_> = seen
+        .versions
+        .iter()
+        .map(|row| {
+            (
+                row.version,
+                row.kept_at.0,
+                row.proposed_by.map(Authors::words),
+                row.why,
+                row.widened.join(","),
+                row.in_use,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (2, 50, None, None, String::new(), false),
+            (
+                1,
+                30,
+                Some("Sovra's helper"),
+                Some(KeptWhy::TurnedOn),
+                "B".to_owned(),
+                true
+            ),
+            (
+                0,
+                10,
+                Some("you"),
+                Some(KeptWhy::Asked),
+                "A".to_owned(),
+                false
+            ),
+        ]
+    );
+    assert_eq!(seen.older_versions, 0);
+}
+
+#[test]
+fn only_the_newest_versions_are_listed_and_the_rest_are_counted() {
+    let working = says_hello();
+    let versions: Vec<ArtifactVersion> = (0..VERSIONS_SHOWN + 7)
+        .map(|index| kept(&working, i64::try_from(index).unwrap()))
+        .collect();
+    let seen = view_of(&working, &DeskRecord::default(), &versions);
+    assert_eq!(seen.versions.len(), VERSIONS_SHOWN);
+    assert_eq!(seen.older_versions, 7);
+    assert_eq!(
+        usize::try_from(seen.versions[0].version).unwrap(),
+        VERSIONS_SHOWN + 6
+    );
+}
+
+#[test]
+fn a_waiting_suggestion_is_shown_with_what_it_widens_and_both_readings() {
+    let working = says_hello();
+    let mut record = DeskRecord::default();
+    let proposal = record.add_proposal(vec![add(1, notify("tell"))], Timestamp(15));
+    let seen = view_of(&working, &record, &[]);
+    assert_eq!(seen.proposals.len(), 1);
+    let shown = &seen.proposals[0];
+    assert_eq!(shown.id, proposal);
+    assert_eq!(shown.made_at, Timestamp(15));
+    assert_ne!(shown.widens, Vec::new());
+    assert_eq!(shown.before, seen.sentences, "nothing is changed yet");
+    assert_eq!(shown.after.len(), shown.before.len() + 1);
+    assert_eq!(seen.definition, working, "a suggestion changes nothing");
+    assert!(
+        !seen.turn_on_blockers.is_empty(),
+        "it waits, so the workflow is not ready"
+    );
+    let row = WorkflowRow::of(&seen);
+    assert!(row.proposal_waiting && !row.ready);
+}
+
+#[test]
+fn a_suggestion_that_no_longer_fits_the_workflow_says_why() {
+    let stored = StoredProposal {
+        id: ProposalId(0),
+        edits: vec![add(1, notify("hello"))],
+        made_at: Timestamp(1),
+    };
+    let refusal = evaluate_proposal(
+        &stored,
+        &says_hello(),
+        &builtin_actions(),
+        &LocalZone::utc(),
+    )
+    .unwrap_err();
+    assert_eq!(refusal.kind, RefusalKind::NameTaken);
+}
+
+// ---------------------------------------------------------------------------
+// The list
+// ---------------------------------------------------------------------------
+
+fn row(id: &str, title: &str, created: i64) -> WorkflowRow {
+    WorkflowRow {
+        id: WorkflowId::from(id),
+        title: title.to_owned(),
+        shown_as: String::new(),
+        on: false,
+        changes_not_in_use: false,
+        proposal_waiting: false,
+        ready: false,
+        created_at: Timestamp(created),
+        updated_at: Timestamp(created),
+        problem: None,
+    }
+}
+
+#[test]
+fn workflows_with_one_title_are_told_apart_the_older_first() {
+    let mut rows = vec![
+        row("c", "Morning summary", 30),
+        row("a", "File my invoices", 5),
+        row("b", "Morning summary", 10),
+        row("d", "morning summary", 1),
+        row("e", "Morning summary", 20),
+    ];
+    order_rows(&mut rows);
+    let shown: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.shown_as.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("a", "File my invoices"),
+            ("b", "Morning summary"),
+            ("e", "Morning summary (2)"),
+            ("c", "Morning summary (3)"),
+            ("d", "morning summary"),
+        ]
+    );
+    // Ordering again gives the same names.
+    order_rows(&mut rows);
+    assert_eq!(rows[3].shown_as, "Morning summary (3)");
+}
+
+// ---------------------------------------------------------------------------
+// The state a screen folds
+// ---------------------------------------------------------------------------
+
+fn seen_as(id: &str, title: &str) -> Box<WorkflowView> {
+    let draft = Definition::draft(WorkflowId::from(id), title);
+    let working = apply_edits(&draft, &[add(0, say("hello", "Hello"))], &builtin_actions())
+        .unwrap()
+        .definition;
+    Box::new(view_of(&working, &DeskRecord::default(), &[]))
+}
+
+fn refused(id: Option<&str>) -> DeskEvent {
+    DeskEvent::Refused {
+        id: id.map(WorkflowId::from),
+        request_id: None,
+        refusal: DeskRefusal::plain(Asked::Edit, Proposer::Person, "No.").with_fix("Try this."),
+    }
+}
+
+fn changed(view: &WorkflowView) -> DeskEvent {
+    DeskEvent::Changed {
+        view: Box::new(view.clone()),
+        change: ChangeKind::Edited,
+        by: Proposer::Person,
+        widened: Vec::new(),
+    }
+}
+
+#[test]
+fn the_list_arrives_and_is_ordered() {
+    let mut state = DeskState::default();
+    assert!(!state.loaded);
+    state.apply(&DeskEvent::Listed {
+        workflows: vec![row("b", "Tidy", 2), row("a", "Tidy", 1), row("c", "Ask", 3)],
+    });
+    assert!(state.loaded);
+    let shown: Vec<&str> = state
+        .workflows
+        .iter()
+        .map(|row| row.shown_as.as_str())
+        .collect();
+    assert_eq!(shown, ["Ask", "Tidy", "Tidy (2)"]);
+    assert_eq!(
+        state.row(&WorkflowId::from("b")).unwrap().shown_as,
+        "Tidy (2)"
+    );
+}
+
+#[test]
+fn a_new_workflow_is_listed_opened_and_matched_to_its_request() {
+    let mut state = DeskState::default();
+    state.apply(&refused(None));
+    state.apply(&DeskEvent::Failed {
+        id: None,
+        request_id: Some(3),
+        message: "Sovra could not save this workflow.".into(),
+    });
+    assert_eq!(
+        state.notice.as_deref(),
+        Some("Sovra could not save this workflow.")
+    );
+    let view = seen_as("a", "Morning summary");
+    state.apply(&DeskEvent::Created {
+        request_id: 4,
+        by: Proposer::Person,
+        view: view.clone(),
+    });
+    assert_eq!(state.created, Some((4, WorkflowId::from("a"))));
+    assert_eq!(state.open, Some(view));
+    assert_eq!(state.workflows.len(), 1);
+    assert_eq!(state.refusal, None, "the refusal was about making one");
+    assert_eq!(state.notice, None);
+}
+
+#[test]
+fn a_change_updates_the_row_and_the_open_workflow_only_when_it_is_that_one() {
+    let mut state = DeskState::default();
+    let first = seen_as("a", "First");
+    let second = seen_as("b", "Second");
+    state.apply(&DeskEvent::Opened {
+        view: first.clone(),
+    });
+    state.apply(&DeskEvent::Opened {
+        view: second.clone(),
+    });
+    assert_eq!(state.open.as_ref().unwrap().id.as_str(), "b");
+    assert_eq!(state.workflows.len(), 2);
+
+    // The helper changes the other workflow while this one is open.
+    let mut first_renamed = (*first).clone();
+    first_renamed.definition.title = "First, renamed".into();
+    state.apply(&changed(&first_renamed));
+    assert_eq!(state.open.as_ref().unwrap().id.as_str(), "b");
+    assert_eq!(
+        state.row(&WorkflowId::from("a")).unwrap().title,
+        "First, renamed"
+    );
+
+    let mut second_on = (*second).clone();
+    second_on.on = true;
+    state.apply(&DeskEvent::TurnedOn {
+        view: Box::new(second_on),
+    });
+    assert!(state.open.as_ref().unwrap().on);
+    assert!(state.row(&WorkflowId::from("b")).unwrap().on);
+
+    state.close();
+    assert_eq!(state.open, None);
+    assert_eq!(state.workflows.len(), 2, "closing forgets nothing else");
+}
+
+#[test]
+fn the_last_refusal_stays_until_that_workflow_is_changed() {
+    let mut state = DeskState::default();
+    let open = seen_as("a", "Open");
+    let other = seen_as("b", "Other");
+    state.apply(&DeskEvent::Opened { view: open.clone() });
+    assert_eq!(state.open_refusal(), None);
+    state.apply(&refused(Some("a")));
+    assert_eq!(state.open_refusal().unwrap().words(), "No. Try this.");
+
+    // A suggestion that waits and a change to another workflow leave it.
+    state.apply(&DeskEvent::ProposalWaiting {
+        view: open.clone(),
+        proposal: ProposalId(0),
+    });
+    state.apply(&changed(&other));
+    assert!(state.open_refusal().is_some());
+
+    state.apply(&changed(&open));
+    assert_eq!(state.open_refusal(), None);
+
+    // A refusal about another workflow is not shown on this one.
+    state.apply(&refused(Some("b")));
+    assert_eq!(state.open_refusal(), None);
+    assert!(state.refusal.is_some());
+}
+
+#[test]
+fn a_deleted_workflow_leaves_the_list_and_closes() {
+    let mut state = DeskState::default();
+    let view = seen_as("a", "Gone soon");
+    state.apply(&DeskEvent::Opened { view });
+    state.apply(&DeskEvent::Opened {
+        view: seen_as("b", "Stays"),
+    });
+    state.apply(&DeskEvent::Deleted {
+        id: WorkflowId::from("b"),
+    });
+    assert_eq!(state.open, None);
+    assert_eq!(state.workflows.len(), 1);
+    assert_eq!(state.workflows[0].id.as_str(), "a");
+}
+
+#[test]
+fn a_list_without_the_open_workflow_closes_it() {
+    let mut state = DeskState::default();
+    state.apply(&DeskEvent::Opened {
+        view: seen_as("a", "Open"),
+    });
+    state.apply(&DeskEvent::Listed {
+        workflows: vec![row("b", "Another", 1)],
+    });
+    assert_eq!(state.open, None);
+}
+
+#[test]
+fn the_list_never_grows_past_what_one_person_keeps() {
+    let mut state = DeskState::default();
+    let rows: Vec<WorkflowRow> = (0..MAX_WORKFLOWS + 5)
+        .map(|index| row(&format!("w{index}"), "Same", i64::try_from(index).unwrap()))
+        .collect();
+    state.apply(&DeskEvent::Listed { workflows: rows });
+    assert_eq!(state.workflows.len(), MAX_WORKFLOWS);
+    state.apply(&DeskEvent::Opened {
+        view: seen_as("one-more", "One more"),
+    });
+    assert_eq!(state.workflows.len(), MAX_WORKFLOWS);
+    assert!(state.open.is_some(), "it is still shown when opened");
+}
+
+#[test]
+fn the_workspace_folds_desk_events() {
+    let mut workspace = crate::WorkspaceState::new(1);
+    assert!(!workspace.workflow_desk.loaded);
+    workspace.apply_event(&crate::Event::WorkflowDesk(DeskEvent::Opened {
+        view: seen_as("a", "Open"),
+    }));
+    assert_eq!(workspace.workflow_desk.workflows.len(), 1);
+    assert_eq!(
+        workspace
+            .workflow_desk
+            .open
+            .as_ref()
+            .unwrap()
+            .definition
+            .title,
+        "Open"
+    );
+}
+
+#[test]
+fn the_helper_is_never_called_by_a_technical_name() {
+    let mut words = vec![
+        Authors {
+            person: true,
+            helper: true,
+        }
+        .words()
+        .to_owned(),
+        DeskRefusal::plain(Asked::TurnOn, Proposer::Person, "No.").words(),
+    ];
+    words.extend(blockers(
+        &says_hello(),
+        3,
+        Some(Definition::draft(id(), "x").hash()),
+    ));
+    if let Decision::Refuse(refusal) = decide(
+        &says_hello(),
+        &[add(1, notify("tell"))],
+        Proposer::Helper,
+        MAX_PROPOSALS,
+        &builtin_actions(),
+    ) {
+        words.push(refusal.words());
+    }
+    for line in words {
+        let lower = line.to_lowercase();
+        for banned in [
+            "agent", "persona", "node", "payload", "saga", "dag ", "proposal",
+        ] {
+            assert!(!lower.contains(banned), "{line:?} says {banned:?}");
+        }
+    }
+}
+
+#[test]
+fn a_limit_that_goes_up_is_a_widening_the_helper_cannot_make_alone() {
+    let working = says_hello();
+    let mut limits = Limits::starter();
+    limits.runs_per_day += 1;
+    let decision = decide(
+        &working,
+        &[Edit::SetLimits { limits }],
+        Proposer::Helper,
+        0,
+        &builtin_actions(),
+    );
+    assert!(matches!(decision, Decision::Wait(_)), "{decision:?}");
+}
