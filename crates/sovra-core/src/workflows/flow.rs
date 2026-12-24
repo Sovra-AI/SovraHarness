@@ -3,7 +3,8 @@
 //!
 //! [`layout`] writes the picture from the definition and the action catalogue
 //! by fixed rules, the way `summary` writes the sentences. The words in each
-//! box are those sentences, so the picture and the step list cannot disagree.
+//! box are those sentences without their leading kind word, which the box
+//! shows as its own heading, so the picture and the step list cannot disagree.
 //! Nothing is drawn here: a [`FlowScene`] is positions and sizes for a canvas
 //! to draw and let a person drag.
 //!
@@ -17,10 +18,13 @@
 //! - It reads from the top down. The **When** is the first box and a list of
 //!   steps is a column under it.
 //! - An **If** is a box with its two lists side by side under it, each a
-//!   [`FlowColumn`] with a heading. The columns meet again at a [`FlowJoin`]
-//!   before the next step. An empty list still has its column.
-//! - Every gap a step can go into is a [`DropTarget`] carrying the [`Slot`] it
-//!   stands for, so a drag ends as the same edit a sentence typed in chat makes.
+//!   [`FlowColumn`] with a heading in room of its own at the top. The columns
+//!   meet again at a [`FlowJoin`] before the next step. An empty list still
+//!   has its column.
+//! - Every box says where its step is ([`FlowBox::slot`]), and every gap a
+//!   step can go into is a [`DropTarget`] carrying the [`Slot`] it stands for
+//!   and its name in plain words. A drag ends as the same edit a sentence
+//!   typed in chat makes.
 //! - A step whose action declares a way back has an [`UndoItem`] in a lane on
 //!   the right.
 //!
@@ -33,7 +37,7 @@
 //! lists is one more [`FlowColumn`], whose rectangle is the frame drawn round
 //! it, under a new [`SequenceRef`] and a new [`BoxKind`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -43,7 +47,7 @@ use super::definition::{
     StepId,
 };
 use super::effects::{ActionCatalogue, EffectClass, UndoDeclaration, UndoSource};
-use super::summary::sentences;
+use super::summary::{Writer, when_without_kind};
 use crate::time_zone::LocalZone;
 
 /// How wide every box is, in grid units.
@@ -64,6 +68,8 @@ const HEAD_HEIGHT: i32 = 4;
 /// How far under an **If** box its line splits in two.
 const FORK_DROP: i32 = 2;
 const LABEL_WIDTH: i32 = 20;
+/// The room at the top of a column that is its heading's alone. The steps of
+/// the column, and the gap above the first of them, start under it.
 const LABEL_HEIGHT: i32 = 2;
 /// The space between the steps and the undo lane.
 const LANE_GAP: i32 = 8;
@@ -205,7 +211,12 @@ pub struct FlowBox {
     pub kind: BoxKind,
     /// "1", "2.1": the number the step list shows. `None` for the **When**.
     pub number: Option<String>,
-    /// The same sentence the step list shows.
+    /// Where the step is: the list it is in and its place in that list.
+    /// `None` for the **When**, which is in no list.
+    pub slot: Option<Slot>,
+    /// The sentence the step list shows, without its leading kind word: the
+    /// box says its kind once, in [`Self::kind`]. `move the file "a.pdf" into
+    /// "Paid".` for the step the list reads as `Do: move the file …`.
     pub sentence: String,
     pub marks: Vec<Mark>,
     /// Where the box is drawn: where a person put it, or its tidy place.
@@ -229,9 +240,12 @@ pub struct FlowColumn {
     pub sequence: SequenceRef,
     /// The words that head the column: "Then", "Otherwise".
     pub label: String,
-    /// Where the heading goes. It sits on the line that enters the column.
+    /// Where the heading goes: at the top of the column, in room of its own,
+    /// on the line that enters the column. No box and no drop target shares
+    /// that room.
     pub heading: FlowRect,
-    /// The room the column takes in the tidy layout.
+    /// The room the column takes in the tidy layout: its heading, then its
+    /// steps.
     pub rect: FlowRect,
 }
 
@@ -289,6 +303,9 @@ pub struct UndoLane {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DropTarget {
     pub slot: Slot,
+    /// The gap in plain words, the same on screen and read aloud: "Before
+    /// step 2", "After step 3", "In Otherwise of step 2", "The first step".
+    pub name: String,
     pub rect: FlowRect,
     /// The list has no steps yet, and this is the room kept for its first.
     pub empty_list: bool,
@@ -428,6 +445,8 @@ struct Node<'a> {
     parent: Option<(usize, Side)>,
     /// The step before this one in the same list.
     before: Option<usize>,
+    /// How many steps come before this one in the same list.
+    place: usize,
     then: Vec<usize>,
     otherwise: Vec<usize>,
     /// An **If** whose lists are drawn. Any other step, and an **If** too deep
@@ -479,12 +498,14 @@ impl<'a> Tree<'a> {
                 None => &mut top,
             };
             let before = list.last().copied();
+            let place = list.len();
             list.push(index);
             nodes.push(Node {
                 step: row.step,
                 number: &row.number,
                 parent,
                 before,
+                place,
                 then: Vec::new(),
                 otherwise: Vec::new(),
                 open: false,
@@ -512,7 +533,10 @@ impl<'a> Tree<'a> {
                 let (other_width, other_height) = list_size(&blocks, &node.otherwise);
                 Block {
                     width: then_width + COLUMN_GAP + other_width,
-                    height: FLOW_BOX_HEIGHT + HEAD_HEIGHT + then_height.max(other_height),
+                    height: FLOW_BOX_HEIGHT
+                        + HEAD_HEIGHT
+                        + LABEL_HEIGHT
+                        + then_height.max(other_height),
                     then_width,
                     ..Block::default()
                 }
@@ -533,7 +557,8 @@ impl<'a> Tree<'a> {
                 continue;
             }
             let block = blocks[index];
-            let columns_top = block.y + FLOW_BOX_HEIGHT + HEAD_HEIGHT;
+            // The steps of a column start under its heading.
+            let columns_top = block.y + FLOW_BOX_HEIGHT + HEAD_HEIGHT + LABEL_HEIGHT;
             place_list(
                 &mut blocks,
                 &node.then,
@@ -586,7 +611,8 @@ impl<'a> Tree<'a> {
         }
     }
 
-    /// The room one column of an open **If** takes.
+    /// The room one column of an open **If** takes: its heading at the top,
+    /// then its steps.
     fn column(&self, node: usize, side: Side) -> FlowRect {
         let block = self.blocks[node];
         let (x, width) = match side {
@@ -778,8 +804,10 @@ fn asks_first(before: Option<&Step>) -> bool {
 
 /// The words in the picture, all written by `summary`.
 struct Words {
+    /// The **When** line without its "When:".
     when: String,
-    /// One sentence per step, in the order of the step list.
+    /// One sentence per step, in the order of the step list, each without its
+    /// leading kind word.
     steps: Vec<String>,
     /// What putting each step back would do, for the steps that have a way back.
     undos: Vec<Option<String>>,
@@ -793,60 +821,40 @@ impl Words {
         tree: &Tree<'_>,
         cares: &[Care],
     ) -> Self {
-        // An undo is an action with inputs, so it is read out as the step it
-        // would be. Those steps go after every real one, where they change no
-        // number and no other sentence.
-        let undo_steps: Vec<Step> = tree
+        let writer = Writer::new(definition, catalogue, zone);
+        let steps = tree
+            .nodes
+            .iter()
+            .map(|node| writer.step_without_kind(node.step))
+            .collect();
+        // An undo is an action with inputs, so it is read out as one.
+        let undos = tree
             .nodes
             .iter()
             .zip(cares)
-            .filter_map(|(node, care)| match (node.step, &care.undo) {
-                (Step::Do(step), Some(undo)) => Some(undo_as_step(step, undo)),
+            .map(|(node, care)| match (node.step, &care.undo) {
+                (Step::Do(step), Some(undo)) => Some(format!(
+                    "Put it back: {}.",
+                    writer.action_phrase(&undo.action, &undo_inputs(step, undo))
+                )),
                 (
                     Step::Do(_) | Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_),
                     _,
                 ) => None,
             })
             .collect();
-        let lines = if undo_steps.is_empty() {
-            sentences(definition, catalogue, zone)
-        } else {
-            let mut with_undos = definition.clone();
-            with_undos.steps.extend(undo_steps);
-            sentences(&with_undos, catalogue, zone)
-        };
-        let mut lines = lines.into_iter();
-        let when = lines.next().map(|line| line.text).unwrap_or_default();
-        // The headings between steps ("Otherwise:") belong to no step.
-        let mut texts = lines
-            .filter(|line| line.step.is_some())
-            .map(|line| line.text);
-        let steps = tree
-            .nodes
-            .iter()
-            .map(|_| texts.next().unwrap_or_default())
-            .collect();
-        let undos = cares
-            .iter()
-            .map(|care| {
-                care.undo.as_ref().map(|_| {
-                    let text = texts.next().unwrap_or_default();
-                    format!(
-                        "Put it back: {}",
-                        text.strip_prefix("Do: ").unwrap_or(&text)
-                    )
-                })
-            })
-            .collect();
-        Self { when, steps, undos }
+        Self {
+            when: when_without_kind(definition.when),
+            steps,
+            undos,
+        }
     }
 }
 
-/// The undo of `step` written as a **Do** step, so it can be read out. Each of
-/// its inputs is what the step was given, or a part of what the step gave back.
-fn undo_as_step(step: &DoStep, undo: &UndoDeclaration) -> Step {
-    let inputs = undo
-        .inputs
+/// What the undo of `step` would be called with. Each input is what the step
+/// was given, or a part of what the step gave back.
+fn undo_inputs(step: &DoStep, undo: &UndoDeclaration) -> BTreeMap<String, Input> {
+    undo.inputs
         .iter()
         .filter_map(|(name, source)| {
             let input = match source {
@@ -858,14 +866,7 @@ fn undo_as_step(step: &DoStep, undo: &UndoDeclaration) -> Step {
             };
             Some((name.clone(), input))
         })
-        .collect();
-    Step::Do(DoStep {
-        // The real step comes first and so keeps this name and its number.
-        id: step.id.clone(),
-        action: undo.action.clone(),
-        connection: None,
-        inputs,
-    })
+        .collect()
 }
 
 /// A line before it is known whether a person moved either of its ends.
@@ -963,6 +964,7 @@ impl<'a> Picture<'a> {
             step: None,
             kind: BoxKind::When,
             number: None,
+            slot: None,
             sentence: std::mem::take(&mut self.words.when),
             marks: Vec::new(),
             rect: when,
@@ -999,6 +1001,12 @@ impl<'a> Picture<'a> {
                 // The outline's own number for this row. It is what
                 // `Definition::numbers` holds whenever names are unique.
                 number: Some(node.number.to_owned()),
+                slot: Some(Slot::new(
+                    node.parent.map_or(SequenceRef::Top, |(parent, side)| {
+                        side.sequence(tree.nodes[parent].step.id())
+                    }),
+                    node.place,
+                )),
                 sentence: std::mem::take(&mut self.words.steps[index]),
                 marks: self.cares[index].marks.clone(),
                 rect,
@@ -1317,6 +1325,7 @@ impl<'a> Picture<'a> {
             &tree.top,
             tree.top_width / 2,
             FLOW_BOX_HEIGHT,
+            "The first step",
             &mut targets,
         );
         for (index, node) in tree.nodes.iter().enumerate() {
@@ -1329,7 +1338,9 @@ impl<'a> Picture<'a> {
                     &side.sequence(node.step.id()),
                     tree.list(index, side),
                     column.x + column.width / 2,
-                    column.y,
+                    // Under the heading, which has the top of the column.
+                    column.y + LABEL_HEIGHT,
+                    &format!("In {} of step {}", side.label(), node.number),
                     &mut targets,
                 );
             }
@@ -1339,13 +1350,15 @@ impl<'a> Picture<'a> {
 
     /// The drop targets of one list: above each of its boxes and under the
     /// last. They follow a box a person moved, so "before this step" stays
-    /// directly above that step wherever it is.
+    /// directly above that step wherever it is. `when_empty` is what the one
+    /// target of a list with no steps is called.
     fn targets_in(
         &self,
         sequence: &SequenceRef,
         list: &[usize],
         middle: i32,
         top: i32,
+        when_empty: &str,
         targets: &mut Vec<DropTarget>,
     ) {
         let gap_at = |x: i32, y: i32| FlowRect {
@@ -1354,9 +1367,11 @@ impl<'a> Picture<'a> {
             width: FLOW_BOX_WIDTH,
             height: ROW_GAP,
         };
+        let number = |node: usize| self.tree.nodes[node].number;
         let Some(&last) = list.last() else {
             targets.push(DropTarget {
                 slot: Slot::new(sequence.clone(), 0),
+                name: when_empty.to_owned(),
                 rect: FlowRect {
                     x: middle - FLOW_BOX_WIDTH / 2,
                     y: top + ROW_GAP,
@@ -1371,6 +1386,7 @@ impl<'a> Picture<'a> {
             let above = self.rect(node).top_middle();
             targets.push(DropTarget {
                 slot: Slot::new(sequence.clone(), index),
+                name: format!("Before step {}", number(node)),
                 rect: gap_at(above.x, above.y - ROW_GAP),
                 empty_list: false,
             });
@@ -1378,6 +1394,7 @@ impl<'a> Picture<'a> {
         let (_, under) = self.way_out(last);
         targets.push(DropTarget {
             slot: Slot::new(sequence.clone(), list.len()),
+            name: format!("After step {}", number(last)),
             rect: gap_at(under.x, under.y),
             empty_list: false,
         });

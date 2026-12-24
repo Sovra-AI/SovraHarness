@@ -10,6 +10,7 @@ pub(crate) mod scan_code;
 mod spinner;
 mod styles;
 mod tokens;
+mod workflow;
 mod workspace;
 #[cfg(target_os = "linux")]
 pub(crate) use workspace::browser_lists;
@@ -38,6 +39,7 @@ pub use tokens::{
     AccentTokens, ChatTokens, GraphTokens, LayoutTokens, MotionTokens, RadiusTokens, SovraTokens,
     SpaceTokens, TileTokens, TileTone, tokens,
 };
+pub use workflow::WorkflowTokens;
 
 /// Letters typed after the skills pill. The `/` itself is never drawn as text.
 pub(crate) fn help_hint_command(progress: f32) -> &'static str {

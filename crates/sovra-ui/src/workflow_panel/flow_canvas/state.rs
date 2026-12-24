@@ -1,0 +1,207 @@
+//! What a step is doing, as the picture shows it: an icon and a word, never a
+//! colour alone.
+
+use gpui_kit::assets::IconName;
+// The state of a step in a run, as `sovra-core` reads it from the journal.
+// Named apart from this module's own `StepState`, which has one state more.
+use sovra_core::workflows::StepState as RunStepState;
+use sovra_core::workflows::{BoxKind, Mark};
+
+/// How one step stands in a run, or in a **Try it**. The page that owns the
+/// picture works this out from the run; the picture only shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StepState {
+    /// The run has not got this far.
+    NotReached,
+    /// Its turn has come and it is waiting, for a time or for something else.
+    Waiting,
+    Running,
+    Done,
+    Failed,
+    /// It is waiting for the person to answer.
+    NeedsYou,
+    /// **Try it** only: what the step would do, without doing it.
+    WouldDo,
+    /// It was done and then undone.
+    PutBack,
+    /// Sovra cannot tell whether this happened.
+    CannotTell,
+    /// The person said no, or nobody answered in time.
+    Refused,
+    /// The run went another way and passed this step by.
+    Skipped,
+}
+
+impl StepState {
+    /// Every state, in the order a run usually meets them.
+    pub const ALL: [Self; 11] = [
+        Self::NotReached,
+        Self::Waiting,
+        Self::Running,
+        Self::Done,
+        Self::Failed,
+        Self::NeedsYou,
+        Self::WouldDo,
+        Self::PutBack,
+        Self::CannotTell,
+        Self::Refused,
+        Self::Skipped,
+    ];
+
+    /// The word on screen beside the state's icon. A state a run can be in
+    /// has the words the run's own view gives it, so the picture and the list
+    /// of runs cannot name one state two ways.
+    #[must_use]
+    pub fn words(self) -> &'static str {
+        match self.in_a_run() {
+            Some(state) => state.words(),
+            None => "Would do",
+        }
+    }
+
+    /// This state as the run view in `sovra-core` names it. `None` for "would
+    /// do", which only a **Try it** has.
+    const fn in_a_run(self) -> Option<RunStepState> {
+        Some(match self {
+            Self::NotReached => RunStepState::NotReached,
+            Self::Waiting => RunStepState::Waiting,
+            Self::Running => RunStepState::Running,
+            Self::Done => RunStepState::Done,
+            Self::Failed => RunStepState::Failed,
+            Self::NeedsYou => RunStepState::NeedsYou,
+            Self::WouldDo => return None,
+            Self::PutBack => RunStepState::PutBack,
+            Self::CannotTell => RunStepState::CannotTell,
+            Self::Refused => RunStepState::Refused,
+            Self::Skipped => RunStepState::Skipped,
+        })
+    }
+
+    pub(super) const fn icon(self) -> IconName {
+        match self {
+            Self::NotReached => IconName::CircleDashed,
+            Self::Waiting => IconName::Clock,
+            // The turning loader means "busy" everywhere in Sovra.
+            Self::Running => IconName::LoaderCircle,
+            Self::Done => IconName::CircleCheck,
+            Self::Failed => IconName::CircleX,
+            Self::NeedsYou => IconName::Hand,
+            Self::WouldDo => IconName::Eye,
+            Self::PutBack => IconName::Undo2,
+            Self::CannotTell => IconName::CircleQuestionMark,
+            Self::Refused => IconName::Ban,
+            Self::Skipped => IconName::SkipForward,
+        }
+    }
+
+    /// Which of the theme's meanings the icon takes its colour from. The word
+    /// beside it always says the same thing in plain text.
+    pub(super) const fn tone(self) -> Tone {
+        match self {
+            Self::NotReached | Self::Skipped | Self::WouldDo | Self::PutBack => Tone::Quiet,
+            Self::Waiting | Self::Running => Tone::Active,
+            Self::Done => Tone::Good,
+            Self::Failed | Self::Refused => Tone::Bad,
+            Self::NeedsYou | Self::CannotTell => Tone::Attention,
+        }
+    }
+}
+
+/// What `sovra_core::workflows::run_view` says of a step, as the picture
+/// shows it. Every state of a run has a state here with the same words.
+impl From<RunStepState> for StepState {
+    fn from(state: RunStepState) -> Self {
+        match state {
+            RunStepState::NotReached => Self::NotReached,
+            RunStepState::Waiting => Self::Waiting,
+            RunStepState::Running => Self::Running,
+            RunStepState::Done => Self::Done,
+            RunStepState::Failed => Self::Failed,
+            RunStepState::NeedsYou => Self::NeedsYou,
+            RunStepState::PutBack => Self::PutBack,
+            RunStepState::CannotTell => Self::CannotTell,
+            RunStepState::Refused => Self::Refused,
+            RunStepState::Skipped => Self::Skipped,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tone {
+    Quiet,
+    Active,
+    Good,
+    Bad,
+    Attention,
+}
+
+pub(super) const fn kind_icon(kind: BoxKind) -> IconName {
+    match kind {
+        BoxKind::When => IconName::Zap,
+        BoxKind::Do => IconName::Play,
+        BoxKind::AskMeFirst => IconName::MessageCircleQuestionMark,
+        BoxKind::If => IconName::Split,
+        BoxKind::Wait => IconName::Hourglass,
+        BoxKind::Stop => IconName::CircleStop,
+    }
+}
+
+pub(super) const fn mark_icon(mark: Mark) -> IconName {
+    match mark {
+        Mark::CannotBeUndone => IconName::TriangleAlert,
+        Mark::LeavesThisComputer => IconName::Globe,
+        Mark::AsksYouFirst => IconName::UserCheck,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn every_state_has_its_own_word_and_its_own_icon() {
+        let words: HashSet<&str> = StepState::ALL.iter().map(|state| state.words()).collect();
+        assert_eq!(words.len(), StepState::ALL.len());
+        let icons: HashSet<String> = StepState::ALL
+            .iter()
+            .map(|state| state.icon().path().to_string())
+            .collect();
+        assert_eq!(icons.len(), StepState::ALL.len());
+        assert!(words.iter().all(|word| !word.is_empty()));
+    }
+
+    #[test]
+    fn every_state_of_a_run_is_shown_as_the_state_with_the_same_words() {
+        let of_a_run = [
+            RunStepState::NotReached,
+            RunStepState::Waiting,
+            RunStepState::Running,
+            RunStepState::Done,
+            RunStepState::Failed,
+            RunStepState::NeedsYou,
+            RunStepState::PutBack,
+            RunStepState::CannotTell,
+            RunStepState::Refused,
+            RunStepState::Skipped,
+        ];
+        let mut shown = HashSet::new();
+        for state in of_a_run {
+            let here = StepState::from(state);
+            assert_eq!(here.words(), state.words(), "{state:?}");
+            assert_eq!(here.in_a_run(), Some(state));
+            shown.insert(here);
+        }
+        // Ten states of a run, each shown as its own. The one state left
+        // over is the one a run cannot be in.
+        assert_eq!(shown.len(), of_a_run.len());
+        let only_here: Vec<StepState> = StepState::ALL
+            .into_iter()
+            .filter(|state| !shown.contains(state))
+            .collect();
+        assert_eq!(only_here, [StepState::WouldDo]);
+        assert_eq!(StepState::WouldDo.words(), "Would do");
+        assert_eq!(StepState::Failed.words(), "Did not work");
+    }
+}
