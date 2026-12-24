@@ -243,6 +243,61 @@ unrelated controls reparse streamed Markdown. Validate native pixels as well as
 headless layout, focus and protocol tests.
 
 
+## Workflow picture
+
+`workflow_panel::FlowCanvas` draws a workflow as boxes joined by lines. It is on
+no page yet. It is given a `FlowScene` from `sovra_core::workflows::layout`,
+shows it, and reports what a person did as `FlowCanvasEvent`s. It never changes
+a workflow, and a drag moves nothing until the page hands it a new scene.
+
+Its sizes and its few colours of its own are `tokens.workflow`
+(`design/workflow.rs`). Text, borders, the focus ring and the state colours come
+from `cx.theme()`.
+
+- **One unit, in rems.** The scene is in grid units. One unit is
+  `workflow.unit` (0.875rem) at zoom 1, so a box is 21rem by 7rem and the whole
+  picture follows **Text size**. Where the picture is looking is kept in grid
+  units, so it stays put when the text size changes.
+- **Words never go below a readable size.** Text in a box is `workflow.text`
+  times the zoom. Below `workflow.min_readable_zoom` it would be smaller than
+  `workflow.min_text` (0.6875rem), so it stays at that size and the box shows
+  what its room holds: fewer lines of its sentence, one icon for its marks, and
+  at the smallest zoom its number and kind only. The full words are always in
+  the tooltip and read out by a screen reader.
+- **First sight is readable.** The picture opens at the start of the workflow,
+  no smaller than the readable zoom and no larger than life. Only a pane too
+  short to hold the first box and what comes under it at that size opens
+  smaller (the minimum window at 200% text), so the first step, or the way to
+  add it, is never out of sight. **Fit** shows the whole picture; a picture
+  too large for the smallest zoom is shown from its first box.
+- **Never colour alone.** A state is an icon and a word. A mark is an icon and
+  its words. The box the keyboard is on and the selected box have a thicker
+  edge as well as the ring colour. The edge that slides along a running step
+  is still, and the whole width, when `cx.reduce_motion()` is on.
+- **One Tab stop.** The picture takes focus as a whole. Arrow keys move
+  between boxes, Enter opens one, **M** moves a step and **A** adds one (arrow
+  keys choose the gap, Enter confirms, Escape cancels), and plus, minus and 0
+  zoom and fit. The line under the picture says what is happening and is read
+  out when it changes. With the keyboard on a box, its whole sentence is shown
+  in a card above or below it, because a box cuts its sentence short. The
+  card is left out where there is no room for it clear of the box.
+- **Zoom with the wheel needs Alt.** The wheel moves the picture. With Alt (or
+  ⌘) held it zooms, as on the knowledge map. Ctrl and the wheel changes the
+  text size everywhere in Sovra before any page sees it.
+- **Only what is in the pane is built.** Boxes, headings and gaps outside the
+  pane are neither built nor painted, and the scene is never laid out again
+  while the picture is moved, so the largest workflow (200 steps) moves freely.
+- **The plus in each gap** is quiet until the pointer is on it and keeps its
+  size (1.5rem) at every zoom. It is left out when a gap is too small to hold
+  it, or when it would touch the heading of a column; **A** still reaches
+  every gap.
+
+`tests/styling/workflow_flow.rs` checks this at the minimum window, a 2560px
+window and 200% text in both themes, the contrast of every ink it uses, the
+keyboard alone, every kind of drag, and the time one frame of the largest
+workflow takes.
+
+
 ## Responsive layout
 
 The rules for agents are in root `AGENTS.md` →
