@@ -15,7 +15,7 @@ The engineering rules are in [AGENTS.md](../AGENTS.md).
 | `sovra-app` | Process startup, installer hooks, configuration, paths, and service wiring |
 | `sovra-adk` | Model harness, helper delegation, tool adapters, and context admission |
 | `sovra-providers` | Model catalogs, connection metadata, credentials, and authentication |
-| `sovra-store-surreal` | Embedded SurrealDB implementation of `MemoryStore` |
+| `sovra-store-surreal` | Embedded SurrealDB implementation of `MemoryStore`, and of `WorkflowStore` for the journal of workflow runs |
 | `sovra-files` | Managed attachments, document readers, and SQLite folder indexing |
 | `sovra-audio` | Native microphone and speaker IO behind the core `AudioDevice` port. Its only workspace dependency is `sovra-core` (`xtask/src/deps.rs`); `sovra-app` wires `NativeAudio`. |
 | `sovra-skills` | Imported skill packages, bounded YAML parsing, and downloaded plugin storage/catalog publishing |
