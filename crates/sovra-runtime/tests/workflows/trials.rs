@@ -648,8 +648,17 @@ async fn a_trial_of_a_copy_that_was_not_kept_is_ended_in_plain_words_after_a_res
     assert!(over.trial);
     assert_eq!(over.view, None);
     assert_eq!(over.set_aside, None);
+    // The sentence a screen shows blames no step: none was at fault.
+    assert!(over.ended_without_its_copy());
     assert_eq!(
         over.status_words(),
+        "Ended before it was finished. Sovra was closed while this was being tried, and the \
+         copy of the workflow it was trying was not kept. Try it again. Nothing was changed."
+    );
+    // The journal has no ending of its own for this, and a list of runs
+    // shows the core's words for the one it holds.
+    assert_eq!(
+        outcome.words(),
         "Ended because a step could not be done. Sovra was closed while this was being tried, \
          and the copy of the workflow it was trying was not kept. Try it again. Nothing was \
          changed."

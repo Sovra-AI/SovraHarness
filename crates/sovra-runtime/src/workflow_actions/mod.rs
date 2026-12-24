@@ -44,6 +44,34 @@ use crate::notifications::NotificationPoster;
 
 const NO_TIME_LEFT: &str = "The time this step was given had run out before it started.";
 const CANNOT_ASK: &str = "This action has no way to ask whether it already happened.";
+/// What a call of a trial run is told when it would do anything but read.
+const ONLY_TRIED: &str = "This was only being tried, so Sovra did not change anything.";
+/// What a trial run is told when it asks whether a call already happened.
+const ONLY_TRIED_NOTHING_TO_FIND: &str =
+    "This was only being tried, so Sovra changed nothing and has nothing to look for.";
+
+/// Whether an action only reads, and stays on this computer: the only kind a
+/// trial run may have carried out.
+///
+/// This is the runner's own knowledge of each action it carries out, written
+/// out one by one. It does not go by what a call says of itself, so a call
+/// that claims to be a read and names an action that changes something is
+/// still refused. A new built-in action does not compile until it is placed
+/// here.
+const fn only_reads_here(action: BuiltinAction) -> bool {
+    match action {
+        BuiltinAction::FilesList | BuiltinAction::FilesReadText => true,
+        BuiltinAction::NotifyShow
+        | BuiltinAction::ChatSay
+        | BuiltinAction::NoteSave
+        | BuiltinAction::NoteRemove
+        | BuiltinAction::FilesCopy
+        | BuiltinAction::FilesRemoveCopy
+        | BuiltinAction::FilesMove
+        | BuiltinAction::FilesMoveBack
+        | BuiltinAction::FilesMakeFolder => false,
+    }
+}
 
 /// Finds what a workflow is called, for the title of its own chat.
 type Titles = Arc<dyn Fn(&WorkflowId) -> Option<String> + Send + Sync>;
@@ -171,6 +199,14 @@ impl BuiltinActionRunner {
         let Some(action) = BuiltinAction::named(&call.action) else {
             return did_not_happen(format!("Sovra has nothing that does \"{}\".", call.action));
         };
+        // A trial run changes nothing. The journal and the driver already
+        // keep a trial to reads; this holds the same line by what the runner
+        // itself knows of the action, before anything else is looked at, so
+        // nothing a trial hands over can reach the inbox, a chat, a note or
+        // a file that is written.
+        if call.trial && !only_reads_here(action) {
+            return did_not_happen(ONLY_TRIED);
+        }
         let spec = action.spec();
         // The journal checked this call before it was written down. It is
         // checked again here as if nobody had.
@@ -454,6 +490,13 @@ impl ActionRunner for BuiltinActionRunner {
     }
 
     async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
+        // A trial run had nothing changed for it, so there is nothing to
+        // find, and nothing is opened to look.
+        if call.trial {
+            let outcome = cannot_tell(ONLY_TRIED_NOTHING_TO_FIND);
+            log(call, true, &outcome);
+            return outcome;
+        }
         let outcome = match BuiltinAction::named(&call.action) {
             Some(BuiltinAction::NoteSave) => {
                 self.note_saved(call, &BuiltinAction::NoteSave.spec()).await

@@ -365,7 +365,14 @@ fn call_by(run: &str, action: BuiltinAction, number: u8, given: &[(&str, Value)]
         key: key(number),
         deadline: Timestamp(crate::now().0 + 30_000),
         leaves_computer: false,
+        trial: false,
     }
+}
+
+/// The same call, as a trial run would make it.
+fn tried(mut call: ActionCall) -> ActionCall {
+    call.trial = true;
+    call
 }
 
 fn call(action: BuiltinAction, number: u8, given: &[(&str, Value)]) -> ActionCall {
@@ -1709,4 +1716,180 @@ async fn the_log_names_the_action_and_how_it_ended_and_nothing_a_person_wrote() 
     assert!(!log.contains("SECRET"), "{log}");
     assert!(!log.contains("/home/sam"), "{log}");
     assert!(!log.contains("a.txt"), "{log}");
+}
+
+// ---- a trial run -----------------------------------------------------------
+
+const ONLY_TRIED_WORDS: &str = "This was only being tried, so Sovra did not change anything.";
+
+/// Everything a call could have changed or reached, as it stands now.
+#[derive(Debug, Clone, PartialEq)]
+struct Everything {
+    inbox: Inbox,
+    chats: BTreeMap<String, ChatThread>,
+    notes: BTreeMap<String, Artifact>,
+    removed: BTreeMap<String, Artifact>,
+    /// The calls that reached the files port, by action.
+    reached_the_files: Vec<String>,
+    /// The times the files port was asked whether a call had happened.
+    asked_of_the_files: usize,
+}
+
+impl Bench {
+    fn everything(&self) -> Everything {
+        Everything {
+            inbox: self.inbox(),
+            chats: self.shelf.chats.lock().unwrap().clone(),
+            notes: self.shelf.artifacts.lock().unwrap().clone(),
+            removed: self.shelf.removed.lock().unwrap().clone(),
+            reached_the_files: self
+                .files
+                .carried_out
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|call| call.action.to_string())
+                .collect(),
+            asked_of_the_files: self.files.asked.lock().unwrap().len(),
+        }
+    }
+}
+
+/// One call of each of the eleven actions. `note` is a note the run "run-1"
+/// saved, for the call that removes one.
+fn one_of_each(note: &str) -> Vec<ActionCall> {
+    let mut calls = vec![
+        notify(1, "Hello", "There"),
+        say(2, "All done"),
+        save_note(3, "Weekly summary", "Nothing new"),
+        remove_note("run-1", 4, note),
+    ];
+    calls.extend(file_calls());
+    assert_eq!(calls.len(), BuiltinAction::ALL.len());
+    calls
+}
+
+fn only_reads(call: &ActionCall) -> bool {
+    ["files.list", "files.read_text"].contains(&call.action.as_str())
+}
+
+#[test]
+fn the_runner_and_the_catalogue_agree_on_which_actions_only_read() {
+    for action in BuiltinAction::ALL {
+        let spec = action.spec();
+        let by_the_catalogue = spec.class() == EffectClass::Reads && !spec.leaves_computer();
+        assert_eq!(only_reads_here(action), by_the_catalogue, "{action:?}");
+    }
+    let reads = BuiltinAction::ALL
+        .into_iter()
+        .filter(|action| only_reads_here(*action))
+        .count();
+    assert_eq!(reads, 2);
+}
+
+#[tokio::test]
+async fn a_trial_run_has_nothing_but_a_read_carried_out() {
+    let bench = Bench::new();
+    // A real run saves a note first, so a trial has one it could remove.
+    let kept = save_note(40, "Kept", "By a real run");
+    let note = note_of(&happened(bench.runner.carry_out(&kept).await));
+    bench.sent_to_window();
+    let before = bench.everything();
+    let calls = one_of_each(&note);
+
+    for call in &calls {
+        let outcome = bench.runner.carry_out(&tried(call.clone())).await;
+        if only_reads(call) {
+            happened(outcome);
+        } else {
+            assert_eq!(
+                did_not_happen_because(outcome),
+                ONLY_TRIED_WORDS,
+                "{}",
+                call.action
+            );
+        }
+    }
+    // What a call says of itself does not matter: one that claims to be a
+    // read, and names an action that changes something, is refused too.
+    for call in calls.iter().filter(|call| !only_reads(call)) {
+        let mut claims_to_read = tried(call.clone());
+        claims_to_read.class = EffectClass::Reads;
+        claims_to_read.leaves_computer = false;
+        assert_eq!(
+            did_not_happen_because(bench.runner.carry_out(&claims_to_read).await),
+            ONLY_TRIED_WORDS,
+            "{}",
+            call.action
+        );
+    }
+    // And an action nobody has described is done for nobody.
+    let mut unknown = tried(notify(9, "Hello", "There"));
+    unknown.action = ActionName::from("message.send");
+    did_not_happen_because(bench.runner.carry_out(&unknown).await);
+
+    // Give the inbox, the chats and the notes time to do anything they had
+    // been asked to. They were asked nothing.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let after = bench.everything();
+    // Only the two reads reached the files port, each marked as a trial's.
+    assert_eq!(after.reached_the_files, ["files.list", "files.read_text"]);
+    assert!(
+        bench
+            .files
+            .carried_out
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|call| call.trial)
+    );
+    // Nothing else is as much as one letter different: not the inbox, not a
+    // chat, not a note, not a removed note.
+    assert_eq!(
+        Everything {
+            reached_the_files: Vec::new(),
+            ..after
+        },
+        before
+    );
+    assert_eq!(bench.sent_to_window(), [] as [Event; 0]);
+
+    // The same calls from a real run are carried out as they always were.
+    for call in &calls {
+        happened(bench.runner.carry_out(call).await);
+    }
+    let real = bench.everything();
+    assert_eq!(real.inbox.items().len(), before.inbox.items().len() + 1);
+    assert_eq!(real.chats.len(), before.chats.len() + 1);
+    assert!(bench.shelf.thread("tidy-invoices").is_some());
+    // One note saved, and the one the earlier run saved removed.
+    assert!(real.notes.contains_key(&note_id(&key(3))));
+    assert!(!real.notes.contains_key(&note));
+    assert!(real.removed.contains_key(&note));
+    assert_eq!(real.reached_the_files.len(), 2 + 7);
+}
+
+#[tokio::test]
+async fn a_trial_run_that_asks_whether_a_call_happened_is_answered_without_a_look() {
+    let bench = Bench::new();
+    // A real run saved this note, so a look for it would find it.
+    let saved = save_note(3, "Weekly summary", "Nothing new");
+    let note = note_of(&happened(bench.runner.carry_out(&saved).await));
+    happened(bench.runner.already_happened(&saved).await);
+    let before = bench.everything();
+
+    for call in one_of_each(&note) {
+        let action = call.action.clone();
+        assert_eq!(
+            cannot_tell_because(bench.runner.already_happened(&tried(call)).await),
+            "This was only being tried, so Sovra changed nothing and has nothing to look for.",
+            "{action}"
+        );
+    }
+    // The files port was never asked, and nothing moved.
+    assert_eq!(bench.everything(), before);
+    assert_eq!(before.asked_of_the_files, 0);
+    // A real run that asks about a file action still reaches the port.
+    bench.runner.already_happened(&file_calls().remove(2)).await;
+    assert_eq!(bench.everything().asked_of_the_files, 1);
 }

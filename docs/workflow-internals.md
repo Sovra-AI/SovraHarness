@@ -19,7 +19,7 @@ is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-p
 | The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which no screen uses yet | |
 | A Workflows page and a view that draws the picture, both wired to nothing | |
 | Trial runs in the core ([Trying a workflow](#trying-a-workflow-trial-runs)), carried by the driver ([Carrying a trial](#carrying-a-trial)), and a state for "would do" in the picture's view | Anything that starts a trial from a screen, or shows one |
-| A list of a workflow's runs in the store port ([The list of a workflow's runs](#the-list-of-a-workflows-runs)) | That list in the storage adapter: it does not build against the core until it has it |
+| A list of a workflow's runs, trial runs included and marked, in the store port and in the storage adapter ([The list of a workflow's runs](#the-list-of-a-workflows-runs)) | Anything that reads that list: no screen shows a workflow's runs |
 
 ## The parts
 
@@ -393,8 +393,8 @@ a later piece.
 - Anything that starts a trial run from a screen, or shows one. The core has
   trial runs ([Trying a workflow](#trying-a-workflow-trial-runs)) and the
   driver starts and carries them ([Carrying a trial](#carrying-a-trial)).
-  No `Command` reaches that, and no screen shows a trial. The storage
-  adapter does not handle the store port's newer parts yet.
+  The runner of the built-in actions holds a trial to reads as well. No
+  `Command` reaches any of it, and no screen shows a trial.
 - Standing permission, and what a stopped run may do next.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
@@ -1113,8 +1113,10 @@ Sovra starts.
 
 **It is a service with a Rust API and nothing else.** No `Command` or `Event`
 reaches it, the app does not start it, and no screen shows a run. It is given
-a runner and has none of its own: the built-in actions are still not carried
-out by anything in Sovra.
+a runner and has none of its own. The runner of the built-in actions exists
+([Carrying the built-in actions out](#carrying-the-built-in-actions-out)),
+and nothing hands it to a driver yet: every test of the driver gives it a
+runner of its own.
 
 | File | Holds |
 | --- | --- |
@@ -1297,10 +1299,17 @@ run. Then:
 | Is a kept version, or anything else the `DefinitionSource` can find by its hash | Goes on from its journal, and still changes nothing |
 | Cannot be found | Is ended as a trial, with "Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again." It is never set aside, and a real run in the same place still is |
 
-That ending is written as a step that could not be done, with no step named,
-because the core has no ending for "the workflow is gone". On screen it
-reads "Ended because a step could not be done. Sovra was closed while this
-was being tried, … Nothing was changed."
+The core has no ending for "the workflow is gone". So the journal holds this
+one as a step that could not be done, with no step named, and two places
+word it differently:
+
+| Where | The sentence |
+| --- | --- |
+| `RunSnapshot::status_words`, which knows this ending (`ended_without_its_copy`) | "Ended before it was finished. Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again. Nothing was changed." |
+| The core's own words for the outcome, which a list of runs keeps | "Ended because a step could not be done. Sovra was closed while this was being tried, … Nothing was changed." |
+
+No step was at fault, so the second is not quite true. It takes an ending
+of its own in the core to put that right.
 
 ### What is refused before a gate exists
 
@@ -1631,8 +1640,9 @@ do before the workflow is turned on. On screen the whole run is headed
 **This is in the core, and the driver carries it.** `run/trial.rs`,
 `trial_report.rs` and parts of `run.rs`, `view.rs`, `actions.rs` and
 `store.rs` hold it. The driver starts a trial and carries it
-([Carrying a trial](#carrying-a-trial)). No runner exists, so none is
-trial-aware, and no screen starts a trial or shows one.
+([Carrying a trial](#carrying-a-trial)). The runner of the built-in actions
+refuses anything but a read for a trial
+([In a trial run](#in-a-trial-run)). No screen starts a trial or shows one.
 
 A trial is a run. It has a journal, it is folded and resumed like any run,
 and `next` says what to do for it. Three things differ:
@@ -1968,10 +1978,12 @@ Left out of every real run's journal, and pinned by a test:
 - A real run's journal is letter for letter what it was: an entry saved
   before trials existed is read, compared with what is written today, and
   hashed the same.
-- **Not proven: that a runner refuses.** No runner exists. The fourth of
-  the four places above is a function a driver must call. The driver in the
-  runtime calls it, and a test there fails when it does not
+- The fourth of the four places above is a function a driver must call. The
+  driver in the runtime calls it, and a test there fails when it does not
   ([Carrying a trial](#carrying-a-trial)).
+- The runner of the built-in actions refuses, for a trial, every action but
+  the two that read, and so do the file actions themselves
+  ([In a trial run](#in-a-trial-run)).
 - **Not proven: anything about a real folder or a real service.** A trial
   does not look at one unless a step reads it.
 
@@ -2060,6 +2072,39 @@ does every other adapter.
 
 A file action that outlasts its deadline is "it did not happen" when the
 worker had not begun to change anything, and "cannot tell" when it had.
+
+### In a trial run
+
+A call says whether it belongs to a trial run (`ActionCall::trial`; see
+[Trying a workflow](#trying-a-workflow-trial-runs)). A trial changes
+nothing, and the runner holds that line by itself, after the journal and
+the driver have each held it:
+
+- **Only the two reads are carried out for a trial**: `files.list` and
+  `files.read_text`. Every other action is "it did not happen", with "This
+  was only being tried, so Sovra did not change anything." It is refused
+  before the call is looked at any further, so nothing reaches the inbox, a
+  chat, the notes or the files port.
+- **The runner goes by what it knows of each action**, written out one by
+  one (`only_reads_here`), and not by what the call says of itself. A call
+  that claims to be a read and names an action that changes something is
+  refused. A test holds that list to the catalogue: it is exactly the
+  actions declared as reads that stay on this computer.
+- **The file actions refuse it a second time.** `LocalWorkflowFiles` is
+  handed the whole call, and for a trial it carries out a list or a read and
+  refuses every change, where the change would be made.
+- **Asked afterwards, a trial is answered without a look.**
+  `already_happened` says "cannot tell" at once, in the runner and again in
+  the file actions. No note is looked for, no record is read and no folder
+  is opened.
+
+Proven for all eleven actions on the real inbox, chats and notes: with
+`trial` set, the inbox, every chat, every note and every removed note are
+the same before and after, only the two reads reach the files port, and
+only they give a result. The same calls from a real run are then carried
+out as before. In `sovra-files`, on a real disk, the seven file actions
+with `trial` set leave every file, every folder and every one of Sovra's
+own records as they were.
 
 ### The notification, the line and the note
 

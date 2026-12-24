@@ -66,6 +66,11 @@ const RECORD_UNREADABLE: &str = "Sovra could not read its own record of this ste
 const NEVER_STARTED: &str = "Sovra has no record of starting this step, so nothing was changed.";
 const READS_CHANGE_NOTHING: &str =
     "Reading changes nothing, so this step can simply be done again.";
+/// What a call of a trial run is told when it would change a file or folder.
+const ONLY_TRIED: &str = "This was only being tried, so Sovra did not change anything.";
+/// What a trial run is told when it asks whether a call already happened.
+const ONLY_TRIED_NOTHING_TO_FIND: &str =
+    "This was only being tried, so Sovra changed nothing and has nothing to look for.";
 
 fn out_of_time() -> Halt {
     Halt::Refused(OUT_OF_TIME.to_owned())
@@ -395,6 +400,20 @@ impl WorkflowFiles for LocalWorkflowFiles {
             Ok(found) => found,
             Err(outcome) => return outcome,
         };
+        // A trial run changes nothing. Whoever hands a call here already
+        // refuses a change for a trial; this refuses it again where the
+        // change would be made, by what this code does for each action and
+        // not by what the call says of itself.
+        if call.trial {
+            match action {
+                FileAction::List | FileAction::ReadText => {}
+                FileAction::Change(_) => {
+                    return ActionOutcome::DidNotHappen {
+                        reason: ONLY_TRIED.to_owned(),
+                    };
+                }
+            }
+        }
         if let Some(reason) = inputs_refused(&spec, &call.inputs) {
             return ActionOutcome::DidNotHappen { reason };
         }
@@ -412,6 +431,13 @@ impl WorkflowFiles for LocalWorkflowFiles {
     }
 
     fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
+        // Nothing was changed for a trial run, so no record of it is looked
+        // for and no folder is opened.
+        if call.trial {
+            return ActionOutcome::CannotTell {
+                reason: ONLY_TRIED_NOTHING_TO_FIND.to_owned(),
+            };
+        }
         let (action, spec) = match file_action(call) {
             Ok(found) => found,
             Err(outcome) => return outcome,
