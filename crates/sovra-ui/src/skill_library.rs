@@ -749,6 +749,7 @@ pub(crate) fn skill_icon(skill: &Skill) -> IconName {
         "new" | "team" => IconName::MessageCircle,
         "projects" => IconName::Folder,
         "schedules" | "scheduler" | "todos" => IconName::Calendar,
+        "workflows" => IconName::Workflow,
         "table" | "spreadsheet" => IconName::Table,
         "coding" | "execution" | "github" => IconName::Code,
         "terminal" => IconName::SquareTerminal,

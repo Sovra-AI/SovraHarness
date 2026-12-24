@@ -716,6 +716,30 @@ While one of these pickers is open, each of its choices is a `ListBoxOption` nam
 the choice, and the picker is `expanded`. Pressing a choice sets it and closes the
 list; Escape closes it unchanged. Its search box (`Search...`) is reported too, for a
 list too long to show at once.
+
+## Workflows on a phone
+
+**Workflows** is a sidebar page, so a phone lists it under **More**, after
+**Schedules**: `nav_tabs` has 15 entries and the entry's `id` and `label` are
+`Workflows`. The page says what a workflow is and offers one way to describe a
+task. Sovra cannot build or run a workflow in this version, and the page says
+so. See [Workflows](workflows.md).
+
+`crates/sovra-ui/tests/styling/more_pages_phone.rs` opens the page through the
+phone's own request path and keeps the observation in
+`crates/sovra-ui/tests/fixtures/phone/more-workflows.json`.
+
+| What | Role | Name |
+| --- | --- | --- |
+| The page, scrolled as one | `ScrollView` | `Workflows` |
+| The page's title | `Heading` | `Workflows`, with `active_tab` and `active_tab_title` `Workflows` |
+| What a workflow is | `Note` | `A workflow is a task Sovra does the same way every time. …` |
+| The everyday example | `Note` | `For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”` |
+| Start describing a task | `Button` | `Describe a task in chat`. It opens Chat with `/workflows ` in the message box; a phone follows to its Chat screen |
+| What this version cannot do | `Note` | `Sovra cannot build or run workflows in this version yet. …`, always on the page |
+| What the person asked for | `Group`, `Heading`, `Note`, `Button` | `You asked for` names the group and its heading, the note is the person's own words, and `Change what you asked for in chat` puts them back in the message box. Present only after `/workflows` was sent with words |
+| The skill is switched off | `Note`, `Button` | `The “Automate a task” skill is switched off, …` and `Open Skills to turn on Automate a task`, in place of `Describe a task in chat` and `Change what you asked for in chat` |
+
 ## Runnable reference phone client
 
 Build with `cargo build -p sovra-app`, then run the resulting `sovra` binary with

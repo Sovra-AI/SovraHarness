@@ -22,7 +22,7 @@ use crate::chat_history_view::render_chat_history_section;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::{Shell, logo};
 
-const PRIMARY_TABS: [NavTab; 9] = [
+const PRIMARY_TABS: [NavTab; 10] = [
     NavTab::Chat,
     NavTab::Projects,
     NavTab::Code,
@@ -31,6 +31,7 @@ const PRIMARY_TABS: [NavTab; 9] = [
     NavTab::Team,
     NavTab::Artifacts,
     NavTab::Schedules,
+    NavTab::Workflows,
     NavTab::Groups,
 ];
 
@@ -426,6 +427,7 @@ fn nav_tab_meta(tab: NavTab) -> (&'static str, IconName) {
         NavTab::Groups => ("nav-groups", IconName::Heart),
         NavTab::Training => ("nav-training", IconName::BookOpen),
         NavTab::Plugins => ("nav-plugins", IconName::Puzzle),
+        NavTab::Workflows => ("nav-workflows", IconName::Workflow),
     }
 }
 

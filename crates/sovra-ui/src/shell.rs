@@ -166,6 +166,7 @@ pub struct Shell {
     pub(crate) skill_library: crate::skill_library::SkillLibrary,
     pub(crate) plugins: crate::plugin_browser::PluginBrowser,
     pub(crate) screen: crate::screen_pane::ScreenPane,
+    pub(crate) workflows: crate::workflows_view::WorkflowsPage,
     pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) notifications_ui: crate::notifications_view::NotificationsUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
@@ -1647,6 +1648,7 @@ impl Shell {
             skill_library,
             plugins,
             screen: crate::screen_pane::ScreenPane::default(),
+            workflows: crate::workflows_view::WorkflowsPage::default(),
             voice: crate::voice_view::VoiceUi::default(),
             notifications_ui: crate::notifications_view::NotificationsUi::default(),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
@@ -1808,7 +1810,8 @@ impl Shell {
             | NavTab::Skills
             | NavTab::Plugins
             | NavTab::Groups
-            | NavTab::Training => {}
+            | NavTab::Training
+            | NavTab::Workflows => {}
         }
         cx.notify();
     }
@@ -2466,6 +2469,8 @@ impl Shell {
             .send(Command::Auth(sovra_core::AuthCommand::SignOut));
         self.state.logout();
         self.close_plugin_workspace();
+        // The next person to sign in does not read what this one asked for.
+        self.workflows.forget();
         self.refresh(cx);
     }
 
@@ -4644,6 +4649,7 @@ impl Shell {
                         .into_any_element(),
                     NavTab::Knowledge => render_knowledge_view(self, cx).into_any_element(),
                     NavTab::Skills => crate::skill_library::render(self, cx).into_any_element(),
+                    NavTab::Workflows => crate::workflows_view::render(self, cx).into_any_element(),
                     NavTab::Plugins => crate::plugin_browser::page(self, cx).into_any_element(),
                     NavTab::Team => div()
                         .flex_1()

@@ -80,6 +80,7 @@ mod widgets;
 mod window_bound;
 mod window_host;
 mod work_log;
+mod workflows_view;
 
 use gpui_kit::{App, Global};
 use sovra_runtime::Client;
