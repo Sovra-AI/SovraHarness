@@ -25,6 +25,7 @@ mod address;
 mod check;
 mod definition;
 mod effects;
+mod flow;
 mod run;
 mod store;
 mod summary;
@@ -44,6 +45,11 @@ pub use definition::{
 pub use effects::{
     ActionCatalogue, ActionFacts, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, Phrase,
     StricterCall, TextRule, UndoDeclaration, UndoSource,
+};
+pub use flow::{
+    BoxKind, DropTarget, FLOW_BOX_HEIGHT, FLOW_BOX_WIDTH, FLOW_DROP_REACH, FlowBox, FlowColumn,
+    FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, LineEnd, Mark, Neighbours, UndoItem,
+    UndoLane, layout, slot_at,
 };
 pub use run::{
     Answer, Asked, Attempt, AttemptOutcome, Choice, Effect, Expiry, JournalEntry, LimitHit,
