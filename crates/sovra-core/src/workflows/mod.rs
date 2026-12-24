@@ -24,7 +24,9 @@
 //! [`Reference`] (which step, which field), and a [`Template`] only substitutes
 //! such references into text.
 
+mod actions;
 mod address;
+mod builtin;
 mod check;
 mod definition;
 mod effects;
@@ -41,7 +43,12 @@ mod view;
 #[cfg(test)]
 mod regressions;
 
+pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gaps};
 pub use address::{SequenceRef, Slot};
+pub use builtin::{
+    BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, PickableAction, builtin_action_names,
+    builtin_actions, pickable_actions,
+};
 pub use check::{Finding, FindingKind, Report, Severity, check};
 pub use definition::{
     AskKind, AskStep, Budgets, Comparison, ConnectionKind, Definition, DefinitionHash, DoStep,
