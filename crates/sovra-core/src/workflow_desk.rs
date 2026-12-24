@@ -350,18 +350,35 @@ pub enum Decision {
     Refuse(DeskRefusal),
 }
 
+/// Whether a workflow has ever been put into use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Used {
+    /// It was never turned on. It cannot run, and nothing is in use to
+    /// protect: the person reads everything it can do when they first turn
+    /// it on.
+    Never,
+    /// It is on, or was on and still has the version that was in use.
+    HasBeen,
+}
+
 /// Decides what happens to `edits` proposed by `by` for `working`.
 ///
 /// - The person's change is made when the checked edits accept it, even when
 ///   it lets the workflow do more: they did it themselves.
-/// - The helper's change is made when it is accepted and lets the workflow do
-///   nothing new. One that widens anything waits for the person, unless
-///   [`MAX_PROPOSALS`] already wait (`waiting`), when it is refused.
+/// - The helper's change to a workflow that was never turned on is made when
+///   it is accepted, whether or not it lets the workflow do more. Every step
+///   of a new workflow is something it could not do before, so a helper that
+///   had to wait each time could build nothing.
+/// - The helper's change to a workflow that has been turned on is made when
+///   it is accepted and lets the workflow do nothing new. One that widens
+///   anything waits for the person, unless [`MAX_PROPOSALS`] already wait
+///   (`waiting`), when it is refused.
 /// - What the checked edits refuse is refused for both, in the same words.
 pub fn decide(
     working: &Definition,
     edits: &[Edit],
     by: Proposer,
+    used: Used,
     waiting: usize,
     catalogue: &ActionCatalogue,
 ) -> Decision {
@@ -394,7 +411,9 @@ pub fn decide(
     };
     match by {
         Proposer::Person => Decision::Apply(applied),
-        Proposer::Helper if applied.widens.is_empty() => Decision::Apply(applied),
+        Proposer::Helper if used == Used::Never || applied.widens.is_empty() => {
+            Decision::Apply(applied)
+        }
         Proposer::Helper if waiting >= MAX_PROPOSALS => Decision::Refuse(
             DeskRefusal::plain(
                 Asked::Edit,
@@ -558,6 +577,22 @@ pub struct DeskRecord {
 }
 
 impl DeskRecord {
+    /// Whether this workflow has ever been put into use.
+    pub const fn used(&self) -> Used {
+        if self.in_use.is_some() {
+            Used::HasBeen
+        } else {
+            Used::Never
+        }
+    }
+
+    /// Whether Sovra's helper changed this workflow before it was ever turned
+    /// on: since its last kept version, or in a version kept before that.
+    pub fn helper_built(&self) -> bool {
+        self.in_use.is_none()
+            && (self.since_version.helper || self.notes.iter().any(|note| note.by.helper))
+    }
+
     /// Notes that `by` changed the working copy. Returns whether that is news,
     /// which is when the record has to be saved again.
     pub fn note_change(&mut self, by: Proposer) -> bool {
@@ -763,6 +798,11 @@ pub struct WorkflowView {
     pub older_versions: usize,
     /// Why it cannot be turned on as it is. Empty when it can be.
     pub turn_on_blockers: Vec<String>,
+    /// It has never been turned on, and Sovra's helper made or changed some
+    /// of it. Nobody was asked about those changes one by one, so a screen
+    /// says so before the first turn-on: "Sovra's helper built parts of this.
+    /// Read what it can do before you turn it on."
+    pub helper_built: bool,
 }
 
 /// What [`view`] is built from.
@@ -848,6 +888,7 @@ pub fn view(parts: &ViewParts<'_>, catalogue: &ActionCatalogue, zone: &LocalZone
         versions,
         older_versions: parts.versions.len().saturating_sub(VERSIONS_SHOWN),
         turn_on_blockers,
+        helper_built: record.helper_built(),
     }
 }
 

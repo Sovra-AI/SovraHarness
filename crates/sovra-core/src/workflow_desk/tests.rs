@@ -104,10 +104,10 @@ enum Expect {
     Refused,
 }
 
-/// The whole table: who proposes, whether the change widens, and whether the
-/// checked edits take it.
+/// The whole table: who proposes, whether the change widens, whether the
+/// workflow has ever been turned on, and whether the checked edits take it.
 #[test]
-fn who_proposes_and_what_it_widens_decide_what_happens() {
+fn who_proposes_what_it_widens_and_whether_it_was_ever_on_decide_what_happens() {
     let catalogue = builtin_actions();
     let working = says_hello();
     let widening = [add(1, notify("tell"))];
@@ -118,35 +118,55 @@ fn who_proposes_and_what_it_widens_decide_what_happens() {
     // A widening change the checked edits refuse: the step is new and so is
     // its action, and the name is taken.
     let widening_and_refused = [add(1, act("hello", "notify.show", &[]))];
-    let table: [(Proposer, &[Edit], bool, Expect); 8] = [
-        (Proposer::Person, &plain, false, Expect::Applied),
-        (Proposer::Person, &widening, true, Expect::Applied),
-        (Proposer::Person, &not_there, false, Expect::Refused),
+    let (person, helper) = (Proposer::Person, Proposer::Helper);
+    let (never, has_been) = (Used::Never, Used::HasBeen);
+    let table: [(Proposer, Used, &[Edit], bool, Expect); 16] = [
+        // The person: made at once, whatever it widens, on or never on.
+        (person, never, &plain, false, Expect::Applied),
+        (person, never, &widening, true, Expect::Applied),
+        (person, has_been, &plain, false, Expect::Applied),
+        (person, has_been, &widening, true, Expect::Applied),
+        // The helper, on a workflow that was never turned on: made at once.
+        (helper, never, &plain, false, Expect::Applied),
+        (helper, never, &widening, true, Expect::Applied),
+        // The helper, on one that has been turned on: a widening waits.
+        (helper, has_been, &plain, false, Expect::Applied),
+        (helper, has_been, &widening, true, Expect::Waits),
+        // What the checked edits refuse is refused for everyone, everywhere.
+        (person, never, &not_there, false, Expect::Refused),
+        (person, has_been, &not_there, false, Expect::Refused),
+        (helper, never, &not_there, false, Expect::Refused),
+        (helper, has_been, &not_there, false, Expect::Refused),
+        (person, never, &widening_and_refused, false, Expect::Refused),
         (
-            Proposer::Person,
+            person,
+            has_been,
             &widening_and_refused,
             false,
             Expect::Refused,
         ),
-        (Proposer::Helper, &plain, false, Expect::Applied),
-        (Proposer::Helper, &widening, true, Expect::Waits),
-        (Proposer::Helper, &not_there, false, Expect::Refused),
+        (helper, never, &widening_and_refused, false, Expect::Refused),
         (
-            Proposer::Helper,
+            helper,
+            has_been,
             &widening_and_refused,
             false,
             Expect::Refused,
         ),
     ];
-    for (by, edits, widens, expect) in table {
-        let decision = decide(&working, edits, by, 0, &catalogue);
+    for (by, used, edits, widens, expect) in table {
+        let decision = decide(&working, edits, by, used, 0, &catalogue);
         let got = match &decision {
             Decision::Apply(applied) => {
-                assert_eq!(!applied.widens.is_empty(), widens, "{by:?} {edits:?}");
+                assert_eq!(
+                    !applied.widens.is_empty(),
+                    widens,
+                    "{by:?} {used:?} {edits:?}"
+                );
                 Expect::Applied
             }
             Decision::Wait(applied) => {
-                assert!(!applied.widens.is_empty(), "only a widening change waits");
+                assert_ne!(applied.widens, Vec::new(), "only a widening change waits");
                 Expect::Waits
             }
             Decision::Refuse(refusal) => {
@@ -157,8 +177,53 @@ fn who_proposes_and_what_it_widens_decide_what_happens() {
                 Expect::Refused
             }
         };
-        assert_eq!(got, expect, "{by:?} {edits:?}");
+        assert_eq!(got, expect, "{by:?} {used:?} {edits:?}");
     }
+}
+
+#[test]
+fn a_workflow_counts_as_used_from_its_first_turn_on_and_stays_so_when_off() {
+    let mut record = DeskRecord::default();
+    assert_eq!(record.used(), Used::Never);
+    record.add_proposal(vec![Edit::Tidy], Timestamp(1));
+    record.note_change(Proposer::Helper);
+    assert_eq!(record.used(), Used::Never, "only turning on makes it used");
+    record.turn_on(says_hello().hash(), 0, PersonAt::ThisComputer, Timestamp(2));
+    assert_eq!(record.used(), Used::HasBeen);
+    record.turn_off();
+    assert_eq!(
+        record.used(),
+        Used::HasBeen,
+        "off, with a version that was in use: the helper still waits"
+    );
+}
+
+#[test]
+fn a_never_on_workflow_says_when_the_helper_built_parts_of_it() {
+    let working = says_hello();
+    let mut record = DeskRecord::default();
+    assert!(!view_of(&working, &record, &[]).helper_built);
+    record.note_change(Proposer::Person);
+    assert!(
+        !view_of(&working, &record, &[]).helper_built,
+        "the person's own"
+    );
+    record.note_change(Proposer::Helper);
+    assert!(view_of(&working, &record, &[]).helper_built);
+
+    // Keeping a version starts "who changed it since" afresh. The helper's
+    // part is still said, from the version's note.
+    let versions = [kept(&working, 5)];
+    record.note_version(0, Timestamp(5), working.hash(), Vec::new(), KeptWhy::Asked);
+    assert_eq!(record.since_version, Authors::default());
+    assert!(view_of(&working, &record, &versions).helper_built);
+
+    // Once the person has turned it on, they have read what it can do, and
+    // from then on a helper's widening change waits for them.
+    record.turn_on(working.hash(), 0, PersonAt::ThisComputer, Timestamp(6));
+    assert!(!view_of(&working, &record, &versions).helper_built);
+    record.note_change(Proposer::Helper);
+    assert!(!view_of(&working, &record, &versions).helper_built);
 }
 
 #[test]
@@ -167,6 +232,7 @@ fn the_persons_widening_change_says_what_it_widens() {
         &says_hello(),
         &[add(1, notify("tell"))],
         Proposer::Person,
+        Used::HasBeen,
         0,
         &builtin_actions(),
     );
@@ -188,7 +254,14 @@ fn only_so_many_of_the_helpers_suggestions_wait_at_once() {
     let widening = [add(1, notify("tell"))];
     for waiting in 0..MAX_PROPOSALS {
         assert!(matches!(
-            decide(&working, &widening, Proposer::Helper, waiting, &catalogue),
+            decide(
+                &working,
+                &widening,
+                Proposer::Helper,
+                Used::HasBeen,
+                waiting,
+                &catalogue
+            ),
             Decision::Wait(_)
         ));
     }
@@ -196,6 +269,7 @@ fn only_so_many_of_the_helpers_suggestions_wait_at_once() {
         &working,
         &widening,
         Proposer::Helper,
+        Used::HasBeen,
         MAX_PROPOSALS,
         &catalogue,
     ) else {
@@ -210,6 +284,7 @@ fn only_so_many_of_the_helpers_suggestions_wait_at_once() {
             &working,
             &[rename("Hello")],
             Proposer::Helper,
+            Used::HasBeen,
             MAX_PROPOSALS,
             &catalogue
         ),
@@ -221,6 +296,19 @@ fn only_so_many_of_the_helpers_suggestions_wait_at_once() {
             &working,
             &widening,
             Proposer::Person,
+            Used::HasBeen,
+            MAX_PROPOSALS,
+            &catalogue
+        ),
+        Decision::Apply(_)
+    ));
+    // Nor is the helper, on a workflow that was never turned on.
+    assert!(matches!(
+        decide(
+            &working,
+            &widening,
+            Proposer::Helper,
+            Used::Never,
             MAX_PROPOSALS,
             &catalogue
         ),
@@ -233,19 +321,28 @@ fn an_empty_change_and_one_that_is_too_long_are_refused() {
     let catalogue = builtin_actions();
     let working = says_hello();
     for by in [Proposer::Person, Proposer::Helper] {
-        let Decision::Refuse(refusal) = decide(&working, &[], by, 0, &catalogue) else {
+        let Decision::Refuse(refusal) = decide(&working, &[], by, Used::Never, 0, &catalogue)
+        else {
             panic!("nothing to change is refused");
         };
         assert_eq!(refusal.reasons, ["There is nothing to change."]);
         let many = vec![Edit::Tidy; MAX_EDITS_PER_CHANGE + 1];
-        let Decision::Refuse(refusal) = decide(&working, &many, by, 0, &catalogue) else {
+        let Decision::Refuse(refusal) = decide(&working, &many, by, Used::Never, 0, &catalogue)
+        else {
             panic!("too many at once is refused");
         };
         assert!(refusal.words().contains("at most 200 together"));
     }
     let most = vec![Edit::Tidy; MAX_EDITS_PER_CHANGE];
     assert!(matches!(
-        decide(&working, &most, Proposer::Person, 0, &catalogue),
+        decide(
+            &working,
+            &most,
+            Proposer::Person,
+            Used::Never,
+            0,
+            &catalogue
+        ),
         Decision::Apply(_)
     ));
 }
@@ -258,6 +355,7 @@ fn text_that_looks_like_a_key_is_refused_for_both() {
             &says_hello(),
             &[add(1, say("leak", "sk-live-4f9a8b7c6d5e4f3a2b1c"))],
             by,
+            Used::Never,
             0,
             &catalogue,
         ) else {
@@ -1125,6 +1223,7 @@ fn the_helper_is_never_called_by_a_technical_name() {
         &says_hello(),
         &[add(1, notify("tell"))],
         Proposer::Helper,
+        Used::HasBeen,
         MAX_PROPOSALS,
         &builtin_actions(),
     ) {
@@ -1141,7 +1240,7 @@ fn the_helper_is_never_called_by_a_technical_name() {
 }
 
 #[test]
-fn a_limit_that_goes_up_is_a_widening_the_helper_cannot_make_alone() {
+fn a_limit_that_goes_up_is_a_widening_the_helper_cannot_make_alone_once_it_was_on() {
     let working = says_hello();
     let mut limits = Limits::starter();
     limits.runs_per_day += 1;
@@ -1149,6 +1248,7 @@ fn a_limit_that_goes_up_is_a_widening_the_helper_cannot_make_alone() {
         &working,
         &[Edit::SetLimits { limits }],
         Proposer::Helper,
+        Used::HasBeen,
         0,
         &builtin_actions(),
     );
@@ -1247,9 +1347,7 @@ fn the_version_in_use_is_the_one_that_was_turned_on_and_never_the_working_copy()
 
     let versions = [kept(&turned_on, 20)];
     record.turn_on(turned_on.hash(), 0, PersonAt::ThisComputer, Timestamp(20));
-    let found = version_in_use(&id(), &record, &versions)
-        .unwrap()
-        .unwrap();
+    let found = version_in_use(&id(), &record, &versions).unwrap().unwrap();
     assert_eq!(found.definition, turned_on);
     assert_eq!(found.in_use.hash, turned_on.hash());
 

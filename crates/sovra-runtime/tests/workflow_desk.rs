@@ -496,6 +496,16 @@ fn hello(client: &Client, events: &Events) -> Box<WorkflowView> {
     )
 }
 
+/// The same workflow, turned on by the person. From here on a change of the
+/// helper's that lets it do more waits for them.
+fn hello_on(client: &Client, events: &Events) -> Box<WorkflowView> {
+    let ready = hello(client, events);
+    match turn_on(client, events, &ready) {
+        DeskEvent::TurnedOn { view } => view,
+        other => panic!("the person turns it on: {other:?}"),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Making, changing, undo and redo
 // ---------------------------------------------------------------------------
@@ -645,7 +655,7 @@ fn a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted() {
     let dir = tempfile::tempdir().unwrap();
     let store = DiskStore::at(dir.path());
     let (client, events) = started_on(&store);
-    let base = hello(&client, &events);
+    let base = hello_on(&client, &events);
     let id = base.id.clone();
 
     // A change that lets the workflow do nothing new is made at once.
@@ -757,7 +767,7 @@ fn a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted() {
 #[test]
 fn a_declined_suggestion_is_gone_and_nothing_changed() {
     let (client, events) = started();
-    let base = hello(&client, &events);
+    let base = hello_on(&client, &events);
     let id = base.id.clone();
     let DeskEvent::ProposalWaiting { proposal, .. } = edit_as(
         &client,
@@ -794,7 +804,7 @@ fn a_declined_suggestion_is_gone_and_nothing_changed() {
 #[test]
 fn only_a_few_suggestions_wait_and_one_the_workflow_outgrows_is_taken_away() {
     let (client, events) = started();
-    let base = hello(&client, &events);
+    let base = hello_on(&client, &events);
     let id = base.id.clone();
     let mut waiting = Vec::new();
     for index in 0..MAX_PROPOSALS {
@@ -856,6 +866,51 @@ fn only_a_few_suggestions_wait_and_one_the_workflow_outgrows_is_taken_away() {
     stop(&client, &events);
 }
 
+/// Everything a helper may ask about `id`. Each round adds a step with an
+/// action the workflow did not use before and raises a limit further, so both
+/// let the workflow do more whichever round it is.
+fn helper_asks(id: &WorkflowId, round: &str) -> Vec<HelperRequest> {
+    let mut limits = Limits::starter();
+    limits.runs_per_day += if round == "first" { 10 } else { 20 };
+    let new_step = if round == "first" {
+        notify("tell-first")
+    } else {
+        act(
+            "save-second",
+            "note.save",
+            &[("title", "Kept"), ("text", "Hello")],
+        )
+    };
+    vec![
+        HelperRequest::List,
+        HelperRequest::Open { id: id.clone() },
+        HelperRequest::ApplyEdits {
+            id: id.clone(),
+            edits: vec![rename("The helper's name for it")],
+        },
+        HelperRequest::ApplyEdits {
+            id: id.clone(),
+            edits: vec![Edit::PlaceBox {
+                step: StepId::from("hello"),
+                place: Place { x: 4, y: 2 },
+            }],
+        },
+        HelperRequest::ApplyEdits {
+            id: id.clone(),
+            edits: vec![add(1, new_step)],
+        },
+        HelperRequest::ApplyEdits {
+            id: id.clone(),
+            edits: vec![Edit::SetLimits { limits }],
+        },
+        HelperRequest::CreateDraft {
+            request_id: 5,
+            title: "The helper's own".into(),
+            description: String::new(),
+        },
+    ]
+}
+
 /// By construction: [`HelperRequest`] has no kind for turning on. By test:
 /// nothing a helper can send turns a workflow on, or changes what is in use.
 #[test]
@@ -865,90 +920,65 @@ fn nothing_the_helper_can_send_turns_a_workflow_on_or_changes_what_is_in_use() {
     let (client, events) = started_on(&store);
     let ready = hello(&client, &events);
     let id = ready.id.clone();
-    let mut limits = Limits::starter();
-    limits.runs_per_day += 10;
-    let asks = |id: &WorkflowId| {
-        vec![
-            HelperRequest::List,
-            HelperRequest::Open { id: id.clone() },
-            HelperRequest::ApplyEdits {
-                id: id.clone(),
-                edits: vec![rename("The helper's name for it")],
-            },
-            HelperRequest::ApplyEdits {
-                id: id.clone(),
-                edits: vec![Edit::PlaceBox {
-                    step: StepId::from("hello"),
-                    place: Place { x: 4, y: 2 },
-                }],
-            },
-            HelperRequest::ApplyEdits {
-                id: id.clone(),
-                edits: vec![add(1, notify("tell"))],
-            },
-            HelperRequest::ApplyEdits {
-                id: id.clone(),
-                edits: vec![Edit::SetLimits { limits }],
-            },
-            HelperRequest::CreateDraft {
-                request_id: 5,
-                title: "The helper's own".into(),
-                description: String::new(),
-            },
-        ]
-    };
 
-    // On a workflow that is off and ready: it stays off.
-    for request in asks(&id) {
+    // On a workflow that was never turned on, the helper's changes are made,
+    // the ones that let it do more included. It stays off all the same.
+    for request in helper_asks(&id, "first") {
         send(&client, request.into_command());
         let event = next_desk(&events);
         assert!(
-            !matches!(event, DeskEvent::TurnedOn { .. }),
-            "a helper turned a workflow on: {event:?}"
+            !matches!(
+                event,
+                DeskEvent::TurnedOn { .. } | DeskEvent::ProposalWaiting { .. }
+            ),
+            "{event:?}"
         );
         if let DeskEvent::Created { view, by, .. } = &event {
             assert_eq!(*by, Proposer::Helper);
             assert!(!view.on, "what the helper makes is off");
+            assert!(view.helper_built);
             assert!(!record_on_disk(dir.path(), &view.id).on);
         }
     }
     let seen = open(&client, &events, &id);
     assert!(!seen.on && seen.in_use.is_none());
     assert!(!record_on_disk(dir.path(), &id).on);
-    assert_eq!(seen.proposals.len(), 2, "both widening changes wait");
+    assert_eq!(step_names(&seen), ["hello", "tell-first"]);
+    assert_eq!(seen.proposals, Vec::new(), "nothing waited");
+    assert!(
+        seen.helper_built,
+        "the screen can say the helper built parts of this"
+    );
 
-    // The person declines them and turns it on.
-    for proposal in seen.proposals.iter().map(|proposal| proposal.id) {
-        send(
-            &client,
-            DeskCommand::DeclineProposal {
-                id: id.clone(),
-                proposal,
-            },
-        );
-        assert!(matches!(
-            next_desk(&events),
-            DeskEvent::ProposalSettled { .. }
-        ));
-    }
-    let seen = open(&client, &events, &id);
+    // The person reads what it can do and turns it on.
     let DeskEvent::TurnedOn { view: on } = turn_on(&client, &events, &seen) else {
         panic!("the person turns it on");
     };
+    assert!(!on.helper_built);
+    assert_eq!(
+        on.versions[0].proposed_by.unwrap().words(),
+        "you and Sovra's helper"
+    );
     let in_use = on.in_use.clone().unwrap();
 
-    // On a workflow that is on: what is in use never moves.
-    for request in asks(&id) {
+    // From now on what is in use never moves for anything the helper sends,
+    // and what would let the workflow do more waits for the person.
+    let mut waiting = 0;
+    for request in helper_asks(&id, "second") {
         send(&client, request.into_command());
         let event = next_desk(&events);
         assert!(!matches!(
             event,
             DeskEvent::TurnedOn { .. } | DeskEvent::TurnedOff { .. }
         ));
+        waiting += usize::from(matches!(event, DeskEvent::ProposalWaiting { .. }));
     }
+    assert_eq!(waiting, 2, "the new step and the raised limit both wait");
     let seen = open(&client, &events, &id);
     assert!(seen.on);
     assert_eq!(seen.in_use.as_ref(), Some(&in_use));
+    assert_eq!(seen.proposals.len(), 2);
+    assert_eq!(step_names(&seen), ["hello", "tell-first"]);
     assert_eq!(record_on_disk(dir.path(), &id).in_use, Some(in_use.clone()));
     // What is in use is still the text that was turned on.
     let kept =
@@ -957,6 +987,105 @@ fn nothing_the_helper_can_send_turns_a_workflow_on_or_changes_what_is_in_use() {
         Definition::from_json(&kept.content).unwrap().hash(),
         in_use.hash
     );
+    stop(&client, &events);
+}
+
+#[test]
+fn the_helper_builds_a_workflow_that_was_never_on_without_waiting_and_waits_once_it_has_been() {
+    let (client, events) = started();
+    send(
+        &client,
+        HelperRequest::CreateDraft {
+            request_id: 8,
+            title: "Morning note".into(),
+            description: "Says good morning.".into(),
+        }
+        .into_command(),
+    );
+    let DeskEvent::Created { view: made, .. } = next_desk(&events) else {
+        panic!("the helper makes a draft");
+    };
+    let id = made.id.clone();
+    assert!(made.helper_built && !made.on);
+
+    // Every step of a new workflow lets it do something it could not do
+    // before. None of them waits.
+    let mut last = made;
+    for (index, step) in [say("hello", "Good morning"), notify("tell")]
+        .into_iter()
+        .enumerate()
+    {
+        let DeskEvent::Changed {
+            view,
+            by: Proposer::Helper,
+            widened,
+            ..
+        } = edit_as(
+            &client,
+            &events,
+            &id,
+            Proposer::Helper,
+            vec![add(index, step)],
+        )
+        else {
+            panic!("the helper's step is added at once");
+        };
+        assert_ne!(widened, Vec::new(), "and what it widens is still said");
+        assert_eq!(view.proposals, Vec::new());
+        last = view;
+    }
+    assert_eq!(step_names(&last), ["hello", "tell"]);
+    assert!(last.helper_built);
+    assert_eq!(last.turn_on_blockers, Vec::<String>::new());
+
+    // What the checked edits refuse is refused for the helper here too.
+    let refused = refusal(edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![add(2, say("hello", "Again"))],
+    ));
+    assert_eq!(refused.kind, Some(RefusalKind::NameTaken));
+
+    // Turned on, then off again: it has been in use, so the helper waits.
+    let DeskEvent::TurnedOn { view: on } = turn_on(&client, &events, &last) else {
+        panic!("turned on");
+    };
+    assert!(!on.helper_built);
+    send(&client, DeskCommand::TurnOff { id: id.clone() });
+    let DeskEvent::TurnedOff { view: off } = next_desk(&events) else {
+        panic!("turned off");
+    };
+    assert!(!off.on && off.in_use.is_some() && !off.helper_built);
+    let DeskEvent::ProposalWaiting { view, .. } = edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![add(
+            2,
+            act(
+                "save",
+                "note.save",
+                &[("title", "Morning"), ("text", "Hello")],
+            ),
+        )],
+    ) else {
+        panic!("off, with a version that was in use: a widening change waits");
+    };
+    assert_eq!(view.definition, off.definition, "nothing was changed");
+    // A change that widens nothing is still made at once.
+    assert!(matches!(
+        edit_as(
+            &client,
+            &events,
+            &id,
+            Proposer::Helper,
+            vec![rename("Morning")]
+        ),
+        DeskEvent::Changed { .. }
+    ));
     stop(&client, &events);
 }
 
@@ -1734,7 +1863,7 @@ fn changes_sent_at_the_same_moment_are_made_one_after_the_other() {
 fn a_proposal_id_is_not_reused_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let (client, events) = started_on(&DiskStore::at(dir.path()));
-    let base = hello(&client, &events);
+    let base = hello_on(&client, &events);
     let id = base.id.clone();
     let DeskEvent::ProposalWaiting {
         proposal: first, ..

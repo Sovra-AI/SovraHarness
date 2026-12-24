@@ -1313,13 +1313,26 @@ Every change is a list of `Edit` given to `apply_edits` with the built-in
 actions. There is no command that carries a whole workflow. Each edit command
 says who proposes it (`Proposer`), and `decide` is the whole rule:
 
-| Who | The change | What happens |
-| --- | --- | --- |
-| The person | Accepted, widens nothing | Made at once |
-| The person | Accepted, widens something | Made at once. `Changed` carries what it widens, and it shows in what changed since the workflow was last turned on |
-| The helper | Accepted, widens nothing | Made at once |
-| The helper | Accepted, widens something | Not made. Kept as a suggestion: `ProposalWaiting` |
-| Either | Refused by the checked edits | `Refused`, with the reason and the fix, in the checker's words |
+| Who | The workflow | The change | What happens |
+| --- | --- | --- | --- |
+| The person | Any | Accepted, widens nothing | Made at once |
+| The person | Any | Accepted, widens something | Made at once. `Changed` carries what it widens, and it shows in what changed since the workflow was last turned on |
+| The helper | Never turned on | Accepted, widens or not | Made at once. `Changed` carries what it widens |
+| The helper | Has been turned on | Accepted, widens nothing | Made at once |
+| The helper | Has been turned on | Accepted, widens something | Not made. Kept as a suggestion: `ProposalWaiting` |
+| Either | Any | Refused by the checked edits | `Refused`, with the reason and the fix, in the checker's words |
+
+- **"Has been turned on" means a version was ever in use**
+  (`DeskRecord::used`, from `in_use`): on now, or turned off since. A workflow
+  that was never turned on cannot run and has nothing in use to protect, and
+  every step of a new workflow is something it could not do before, so a
+  helper that waited each time could build nothing. The person reads all of
+  it when they first turn it on.
+- **That first turn-on says so.** `WorkflowView::helper_built` is true for a
+  workflow that was never turned on and that the helper made or changed,
+  since its last kept version or in a version kept before. A screen then
+  says that the helper built parts of it. The first version's note names the
+  helper as well.
 
 - **A suggestion** is shown with what it would widen and the workflow in
   sentences before and after. Only the person accepts or declines it.
@@ -1389,8 +1402,10 @@ refusal and the last thing that could not be saved.
 `WorkflowView` has the working copy, its hash, the checker's report, the
 sentences, the "What this can do" card, the suggestions, what widened since
 it was turned on, whether undo and redo are possible, the newest 50 versions
-and how many older ones there are, and why it cannot be turned on. The
-picture is not in it: a screen calls `layout` on the working copy.
+and how many older ones there are, why it cannot be turned on, and whether
+the helper built parts of a workflow that was never turned on
+(`helper_built`). The picture is not in it: a screen calls `layout` on the
+working copy.
 
 ### What is not done
 

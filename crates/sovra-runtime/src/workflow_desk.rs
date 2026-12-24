@@ -1041,8 +1041,9 @@ impl Worker {
 
     async fn edit(&mut self, id: &WorkflowId, edits: Vec<Edit>, by: Proposer) -> Result<(), Stop> {
         let (artifact, working) = self.working(id).await?;
-        let waiting = self.entry(id)?.proposals.len();
-        match decide(&working, &edits, by, waiting, &self.catalogue) {
+        let entry = self.entry(id)?;
+        let (used, waiting) = (entry.record.used(), entry.proposals.len());
+        match decide(&working, &edits, by, used, waiting, &self.catalogue) {
             Decision::Refuse(refusal) => Err(Stop::Refused(refusal)),
             Decision::Apply(applied) => {
                 let done = self
@@ -1573,6 +1574,24 @@ mod tests {
         }
     }
 
+    /// A step with an action the workflows here do not use otherwise, so
+    /// adding it lets a workflow do something it could not do before.
+    fn notify(name: &str) -> Edit {
+        Edit::AddStep {
+            at: Slot::new(SequenceRef::Top, 0),
+            step: Step::Do(DoStep {
+                id: StepId::from(name),
+                action: ActionName::from("notify.show"),
+                connection: None,
+                inputs: [
+                    ("title".to_owned(), Input::Value(Value::text("Done"))),
+                    ("text".to_owned(), Input::Value(Value::text("It is done"))),
+                ]
+                .into(),
+            }),
+        }
+    }
+
     fn rename(title: &str) -> Edit {
         Edit::Rename {
             title: Some(title.to_owned()),
@@ -1620,14 +1639,30 @@ mod tests {
         assert_eq!(widened, Vec::new());
         assert!(matches!(fixture.told().await, DeskEvent::Changed { .. }));
 
-        // One that lets the workflow do more waits for the person.
+        // On a workflow that was never turned on, a change that lets it do
+        // more is made too, and says what it widens.
+        let HelperAnswer::Changed { view, widened } = desk
+            .ask(HelperRequest::ApplyEdits {
+                id: id.clone(),
+                edits: vec![say("hello")],
+            })
+            .await
+        else {
+            panic!("a first step is added at once");
+        };
+        assert_ne!(widened, Vec::new());
+        assert!(view.helper_built);
+        assert!(matches!(fixture.told().await, DeskEvent::Changed { .. }));
+
+        // Once the person has turned it on, such a change waits for them.
+        let view = fixture.turn_on(&view).await;
         let HelperAnswer::WaitingForPerson {
             view: waiting,
             proposal,
         } = desk
             .ask(HelperRequest::ApplyEdits {
                 id: id.clone(),
-                edits: vec![say("hello")],
+                edits: vec![notify("tell")],
             })
             .await
         else {
@@ -1670,7 +1705,7 @@ mod tests {
             panic!("listed");
         };
         assert_eq!(workflows.len(), 1);
-        assert!(workflows[0].proposal_waiting && !workflows[0].on);
+        assert!(workflows[0].proposal_waiting && workflows[0].on);
 
         // A workflow that is not there is said plainly, not left unanswered.
         assert_eq!(
