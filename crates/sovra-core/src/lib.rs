@@ -78,7 +78,9 @@ pub mod voice;
 mod web_search;
 pub mod work;
 pub mod workflow_builder;
+pub mod workflow_chat;
 pub mod workflow_desk;
+pub mod workflow_files;
 pub mod workflows;
 mod workspace;
 

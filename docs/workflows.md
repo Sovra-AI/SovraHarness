@@ -4,34 +4,16 @@ A workflow is a task Sovra does the same way every time. You say what you want
 in ordinary words, for example "When an invoice arrives, read it, ask me if it
 is over 500, then file it".
 
-**Sovra can build a workflow with you in chat, and cannot run one in this
-version.** What you build is saved as a draft that is off. There is nowhere
-to turn it on yet, so nothing you describe is carried out and nothing runs by
-itself. To have Sovra do one thing at a set time today, use
-[Schedules](schedules.md). What is planned is on the [roadmap](roadmap.md).
+**Sovra cannot run a workflow in this version.** What is here is the
+place where workflows will live: a page, a way to describe a task, and a
+shortcut. Nothing you describe is carried out, and nothing runs by itself. To
+have Sovra do one thing at a set time today, use [Schedules](schedules.md).
+What is planned is on the [roadmap](roadmap.md).
 
-## Build one in chat
-
-1. In an ordinary chat, say what you want done the same way every time: "Every
-   weekday morning, tell me how many invoices are in my invoices folder."
-2. Sovra shows a short plan of three to seven lines, and under it what it
-   assumed. It asks whether to build it.
-3. Answer in your own words. Correct anything it assumed wrongly, and give
-   the full location of any folder it should use, such as
-   `/home/sam/Invoices`.
-4. Sovra builds the workflow a few steps at a time and tells you the steps as
-   numbered sentences. Anything it does not know it leaves blank, with a
-   question for you, such as "Which folder holds your invoices?". It never
-   guesses a folder.
-
-What you get is a draft. Sovra does not turn it on and cannot: only you will
-be able to, once this version has a place for it. You find the draft on the
-**Artifacts** page under **Workflows**, where it opens as source.
-
-Sovra builds only in your own chat, on this computer or a paired phone, with
-an AI that can use tools. It does not build in a chat that has files
-attached, in a chat that answers WhatsApp or Telegram, or in a task that
-runs by itself.
+Sovra's helper can build a draft from a description: say what you want done
+in an ordinary chat, and it shows a short plan, waits for your answer, then
+builds the steps. The draft is off and cannot be turned on yet. You find it
+under **Workflows** on the **Artifacts** page.
 
 ## Open Workflows
 
@@ -58,14 +40,11 @@ them. Sending them again replaces what the page shows.
 
 ## What this version does not do
 
-- It does not run a workflow, and it has nowhere to turn one on.
-- The Workflows page and `/workflows` do not build anything: they show what
-  you asked for. Building happens in an ordinary chat, as described above.
-- The Workflows page keeps what you asked for with `/workflows` only until
-  you sign out or close Sovra, and does not send those words to an AI. A
-  draft Sovra built in chat is saved.
-- It does not show the plan as a card with buttons, and it has no place to
-  accept a change Sovra suggests to a workflow.
+- The Workflows page does not build a workflow from your words, and nothing
+  runs one.
+- It keeps what you asked for only until you sign out or close Sovra. Nothing
+  is saved to disk, so write down anything you want to keep.
+- It does not send your words to an AI.
 
 If **Automate a task** is switched off on the Skills page, the Workflows page
 says so and offers **Open Skills** instead of **Describe a task in chat**, and

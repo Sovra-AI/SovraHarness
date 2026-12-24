@@ -133,6 +133,7 @@ fn kind_icon(kind: NotificationKind) -> IconName {
         NotificationKind::Schedule => IconName::CalendarClock,
         NotificationKind::General => IconName::Info,
         NotificationKind::Agent => IconName::Bot,
+        NotificationKind::Workflow => IconName::Workflow,
     }
 }
 
