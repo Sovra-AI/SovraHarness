@@ -117,8 +117,8 @@ Read from the baseline commit. Details and more references are in the
 general journal, and no `saga`, `compensation` or `webhook` code. A search on
 2026-12-24 of this repository's branches, history and stashes, and of the
 other checkouts on this computer by file name, found no earlier workflow
-engine code. The pure core being written on the branch `feat/workflows-core`
-is the first, and it is not committed or compiled yet.
+engine code. The pure core on the branch `feat/workflows` is the first. It is
+library code with tests, wired to nothing, and its review fixes are not merged.
 
 Pieces the engine builds on:
 
@@ -209,8 +209,8 @@ Recommendation for the move, so a beginner does not lose the simple page:
 - **Old places keep working.** A saved "last open page" of My AIs opens Models.
   The skills that open My AIs today, such as `/agents`, open Models at that
   section.
-- This move is its own change with its own tests and version. It is in
-  progress on the branch `feat/chat-ai-in-models` and lands on `main` in
+- This move was its own change with its own tests and version. It is on
+  `main` as source version 0.65.0, landed in
   wave 0, before the Workflows page exists. It touches `NavTab`, the sidebar,
   translations, the guides that link to `models.md#my-ais`, and the layout
   tests.
@@ -1915,8 +1915,8 @@ implementation plan
 | Branch | What | State |
 | --- | --- | --- |
 | `feat/workflows` | This plan, its research and the attack review | Pushed |
-| `feat/chat-ai-in-models` | The My AIs move (wave 0) | 22 files changed, uncommitted. It compiles; no interface test has run. The phone fixtures need regenerating |
-| `feat/workflows-core` | The pure core (finished in waves 0 and 1) | 5 of 8 files written, about 5,700 lines, uncommitted and never compiled. The first files were written against the first version of this plan, so they have to be checked against the fifteen rules before anything is built on them |
+| `main` | The My AIs move (wave 0) | On `main` as source version 0.65.0. The full local gate passed and the page was checked in a running build. Draft pull requests in the two phone repositories follow it; the iPhone one has not been built in Xcode or run on a device |
+| `feat/workflows` | The pure core and the flow layout | Merged as library code. An independent review found 14 defects, each proven by a failing test; the fixes are in progress on `fix/workflows-core-review` and are not merged |
 | `test/journal-crash-durability` | The crash test (spike 1) | Committed and merged into `feat/workflows` |
 
 ### Phase 0: decisions and spikes
