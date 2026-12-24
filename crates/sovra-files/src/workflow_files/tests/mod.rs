@@ -12,6 +12,7 @@ mod escapes;
 mod own;
 mod reads;
 mod sequences;
+mod trial;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -138,7 +139,14 @@ fn call(action: BuiltinAction, number: u8, given: &[(&str, Value)]) -> ActionCal
         key: key(number),
         deadline: Timestamp(i64::MAX),
         leaves_computer: false,
+        trial: false,
     }
+}
+
+/// The same call, as a trial run would make it.
+fn tried(mut call: ActionCall) -> ActionCall {
+    call.trial = true;
+    call
 }
 
 fn happened(outcome: ActionOutcome) -> Value {

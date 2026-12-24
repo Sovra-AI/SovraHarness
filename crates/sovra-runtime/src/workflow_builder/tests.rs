@@ -36,6 +36,7 @@ impl Fixture {
         let desk = WorkflowDesk::start(
             None,
             artifacts,
+            None,
             sender,
             turned_off,
             &tokio::runtime::Handle::current(),

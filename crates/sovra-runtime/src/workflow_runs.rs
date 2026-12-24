@@ -1048,9 +1048,9 @@ fn words_of(error: &DriverError, starting: bool) -> (String, bool) {
         DriverError::Busy if starting => (STARTING_UP.to_owned(), true),
         DriverError::Busy => (TRY_AGAIN.to_owned(), true),
         DriverError::Closed => (SHUT_DOWN.to_owned(), false),
-        DriverError::UnknownWorkflow | DriverError::SetAside { .. } => {
-            (as_sentence(&error.to_string()), true)
-        }
+        DriverError::UnknownWorkflow
+        | DriverError::SetAside { .. }
+        | DriverError::EverythingStopped => (as_sentence(&error.to_string()), true),
         DriverError::Workflow(
             WorkflowError::Unavailable(_)
             | WorkflowError::Backend(_)

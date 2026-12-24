@@ -1374,6 +1374,7 @@ mod tests {
             class: EffectClass::Reads,
             leaves_computer: false,
             undo: None,
+            stand_ins: BTreeMap::new(),
         };
         assert_eq!(
             listing.words(&catalogue),
@@ -1453,6 +1454,7 @@ mod tests {
                     class: EffectClass::Final,
                     leaves_computer: false,
                     undo: None,
+                    stand_ins: BTreeMap::new(),
                 }
                 .words(&catalogue);
                 assert_eq!(line, format!("1. Do: {covered}."), "{}", action.name());
@@ -2209,6 +2211,7 @@ mod tests {
                 .into_iter()
                 .map(|name| (name.clone(), catalogue.facts(name)))
                 .collect(),
+            trial: None,
         };
         let mut run = Run {
             definition,
@@ -2369,6 +2372,7 @@ mod tests {
             class: EffectClass::CanBeUndone,
             leaves_computer: false,
             undo: None,
+            stand_ins: BTreeMap::new(),
         };
         let elsewhere = covered(&place_elsewhere("Paid"));
         assert_eq!(
@@ -2436,6 +2440,7 @@ mod tests {
                 class: EffectClass::Final,
                 leaves_computer: false,
                 undo: None,
+                stand_ins: BTreeMap::new(),
             };
             let base = sample(action);
             for (name, last_name) in named_sample(action) {

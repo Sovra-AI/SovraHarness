@@ -385,15 +385,27 @@ impl InputSpec {
 
     /// Why `value` cannot be given to this input, or `None` when it can.
     pub fn refuses(&self, value: &Value) -> Option<String> {
-        if !value.fits(&self.shape) {
-            return Some(format!(
-                "it must be {} and it is {}",
-                self.shape.words(),
-                value.shape().words()
-            ));
+        if let Some(why) = self.refuses_kind(value) {
+            return Some(why);
         }
         let rule = self.rule?;
         rule_refuses(rule, value).map(str::to_owned)
+    }
+
+    /// Why `value` is the wrong kind of value for this input, or `None` when
+    /// it is the right kind. What its text must be is not looked at.
+    ///
+    /// A trial run asks this of a stand-in: a value that takes the place of
+    /// what a step would have given back is of the right kind, and whether
+    /// the real one will be a usable file name cannot be known yet.
+    pub(super) fn refuses_kind(&self, value: &Value) -> Option<String> {
+        (!value.fits(&self.shape)).then(|| {
+            format!(
+                "it must be {} and it is {}",
+                self.shape.words(),
+                value.shape().words()
+            )
+        })
     }
 }
 
@@ -548,6 +560,16 @@ impl CallTest {
         }
     }
 
+    /// Whether a call with these inputs could be the stricter case, when the
+    /// inputs `unsure` names hold a stand-in whose real value nobody knows
+    /// yet. Such an input could turn out to be anything.
+    fn could_hold(&self, inputs: &BTreeMap<String, Value>, unsure: &impl Fn(&str) -> bool) -> bool {
+        match self {
+            Self::InputIs { input, .. } if inputs.contains_key(input) && unsure(input) => true,
+            Self::InputIs { .. } | Self::InputGiven { .. } => self.holds(inputs),
+        }
+    }
+
     /// Whether a step written with these inputs could be the stricter case.
     /// An input filled in from an earlier step could turn out to be anything.
     fn may_hold(&self, inputs: &BTreeMap<String, Input>) -> bool {
@@ -681,6 +703,26 @@ impl ActionFacts {
             .stricter
             .iter()
             .filter(|case| case.when.holds(inputs))
+            .map(|case| case.class)
+            .fold(self.class, EffectClass::max);
+        self.with_no_undo_assumed(named)
+    }
+
+    /// The class of one call with these inputs when some of them hold a
+    /// stand-in: the strictest the call could be once the real values are
+    /// there. `unsure` says which inputs those are, by name.
+    ///
+    /// A trial run judges a step by this. With no unsure input it is
+    /// [`Self::class_of_call`] exactly.
+    pub(super) fn class_of_unsure_call(
+        &self,
+        inputs: &BTreeMap<String, Value>,
+        unsure: impl Fn(&str) -> bool,
+    ) -> EffectClass {
+        let named = self
+            .stricter
+            .iter()
+            .filter(|case| case.when.could_hold(inputs, &unsure))
             .map(|case| case.class)
             .fold(self.class, EffectClass::max);
         self.with_no_undo_assumed(named)

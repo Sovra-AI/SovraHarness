@@ -12,18 +12,21 @@ use std::sync::Arc;
 use sovra_core::Timestamp;
 use sovra_core::group::ContentHash;
 use sovra_core::workflows::{
-    self, Answer, OpenWait, RunId, RunIndex, RunState, StartClaim, StartDecision, StartLoad,
-    StartedBy, TriggerEventId, WaitId, Who, WorkflowError, WorkflowId, fold, may_start, run_view,
+    self, Answer, DefinitionHash, OpenWait, RunId, RunIndex, RunState, StartClaim, StartDecision,
+    StartLoad, StartedBy, TriggerEventId, WaitId, Who, WorkflowError, WorkflowId, fold, may_start,
+    run_view, trial_notes, trial_result,
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 
+use super::copies::TrialCopies;
 use super::run::{RunEnd, RunExit, RunFacts, Seed, Shared, Turn, carry, sentence};
-use super::signals::{AnswerAsk, Mailbox, Pending};
+use super::signals::{AnswerAsk, Mailbox, Pending, Said};
 use super::timers::{TimerBell, keep_time};
 use super::{
     DriverError, DriverPorts, DriverReport, NotRun, NotRunWhy, Notice, RunChange, RunSnapshot,
-    SetAside, SetAsideWhy, StartOutcome, StartRequest, StartTrigger, control,
+    SetAside, SetAsideWhy, StartOutcome, StartRequest, StartTrigger, TrialRequest, TrialStarted,
+    control,
 };
 
 /// How one stop went, for each run it reached.
@@ -44,6 +47,11 @@ enum Request {
     Start {
         request: StartRequest,
         reply: oneshot::Sender<Result<StartOutcome, DriverError>>,
+    },
+    /// One press of **Try it**.
+    Trial {
+        request: TrialRequest,
+        reply: oneshot::Sender<Result<TrialStarted, DriverError>>,
     },
     /// A stop or an answer for one run. Its caller hears back through it.
     Signal {
@@ -168,6 +176,7 @@ impl WorkflowDriver {
             owner,
             bell: Arc::clone(&bell),
             notices,
+            copies: TrialCopies::default(),
             ports,
         });
         let (requests, inbox) = mpsc::channel(64);
@@ -229,9 +238,11 @@ impl WorkflowDriver {
         let (reply, done) = oneshot::channel();
         let pending = Pending::answer(AnswerAsk {
             wait,
-            by,
-            answer,
-            content,
+            said: Said::Answer {
+                by,
+                answer,
+                content,
+            },
             reply,
         });
         self.signal(run, pending).await?;
@@ -245,6 +256,39 @@ impl WorkflowDriver {
     pub async fn stop_run(&self, run: &RunId, by: Who) -> Result<(), DriverError> {
         let (reply, done) = oneshot::channel();
         self.signal(run, Pending::stop(by, Some(reply))).await?;
+        done.await.map_err(|_| DriverError::Closed)?
+    }
+
+    /// Tries a workflow: starts a trial run of the copy in `request`.
+    ///
+    /// A trial changes nothing and sends nothing. Only a step that reads and
+    /// stays on this computer is carried out; every other step is written
+    /// down as what it would do. It is no run of its workflow: it is not put
+    /// to the workflow's limits, never waits its turn, and is counted by
+    /// nothing that counts runs, so it starts whatever else is going and
+    /// does not wait for unfinished runs to be read back.
+    ///
+    /// Refused while everything is stopped, and when the checker would not
+    /// let the copy be turned on.
+    pub async fn start_trial(&self, request: TrialRequest) -> Result<TrialStarted, DriverError> {
+        self.ask(|reply| Request::Trial { request, reply }).await?
+    }
+
+    /// Treats an open question of a trial run as unanswered now, without
+    /// waiting out its time, so a person sees what silence does. What
+    /// follows is what the workflow says follows a question nobody answered.
+    ///
+    /// Refused for a real run, where every question gets its full time, and
+    /// for a question that is not open or that waits for a person however
+    /// long it takes.
+    pub async fn finish_wait_now(&self, run: &RunId, wait: WaitId) -> Result<(), DriverError> {
+        let (reply, done) = oneshot::channel();
+        let pending = Pending::answer(AnswerAsk {
+            wait,
+            said: Said::FinishNow,
+            reply,
+        });
+        self.signal(run, pending).await?;
         done.await.map_err(|_| DriverError::Closed)?
     }
 
@@ -303,13 +347,22 @@ impl WorkflowDriver {
             Ok(state) => (state, None),
             Err(damage) => (fold(&stored.entries), Some(sentence(&damage.to_string()))),
         };
-        let view = match (state.workflow(), state.definition_hash()) {
-            (Some(workflow), Some(hash)) => ports
-                .definitions
-                .definition(workflow, hash)
-                .await?
-                .map(|definition| run_view(&state, &definition)),
+        // The version the run keeps to: for a trial, the copy it was handed.
+        let definition = match (state.workflow(), state.definition_hash()) {
+            (Some(workflow), Some(hash)) => self.inner.shared.definition_of(workflow, hash).await?,
             (Some(_) | None, Some(_) | None) => None,
+        };
+        let view = definition
+            .as_ref()
+            .map(|definition| run_view(&state, definition));
+        // What a trial worked out, once it has ended, so that whoever shows
+        // it needs nothing more. Both give nothing for a real run.
+        let (trial_result, trial_notes) = match &definition {
+            Some(definition) if state.outcome().is_some() => (
+                trial_result(&state, definition),
+                trial_notes(&state, definition),
+            ),
+            Some(_) | None => (None, Vec::new()),
         };
         // Whether it waits its turn or is set aside is not in the journal.
         let standing = self
@@ -319,11 +372,14 @@ impl WorkflowDriver {
             })
             .await?;
         Ok(RunSnapshot {
+            trial: state.is_trial(),
             state,
             view,
             damage,
             waiting_its_turn: standing.waiting_its_turn,
             set_aside: standing.set_aside,
+            trial_result,
+            trial_notes,
         })
     }
 
@@ -391,6 +447,18 @@ struct Known {
     deadline: Timestamp,
     /// It waits behind another run of its workflow and has started nothing.
     queued: bool,
+    /// For a trial run, the copy of the workflow it is run on. A trial is
+    /// no run of its workflow: nothing that counts runs counts it, and it
+    /// never waits its turn or holds one up.
+    trial: Option<DefinitionHash>,
+}
+
+impl Known {
+    /// Whether this is a real run of `workflow`: what overlap, the queue
+    /// and turns are about.
+    fn is_a_run_of(&self, workflow: &WorkflowId) -> bool {
+        self.trial.is_none() && self.workflow == *workflow
+    }
 }
 
 /// What the journal of a run cannot say and the driver can.
@@ -516,6 +584,10 @@ impl Supervisor {
                     let _ = reply.send(Err(DriverError::Busy));
                 }
             }
+            Request::Trial { request, reply } => {
+                let outcome = self.try_it(request).await;
+                let _ = reply.send(outcome);
+            }
             Request::Signal { run, pending } => self.signal(run, pending),
             Request::StopWorkflow {
                 workflow,
@@ -603,7 +675,8 @@ impl Supervisor {
             let count = self
                 .known
                 .values()
-                .filter(|known| known.workflow == request.workflow && known.queued == queued)
+                // A trial of the workflow is not a run of it, and is left out.
+                .filter(|known| known.is_a_run_of(&request.workflow) && known.queued == queued)
                 .count();
             u32::try_from(count).unwrap_or(u32::MAX)
         };
@@ -662,6 +735,7 @@ impl Supervisor {
                 started_at: now,
                 deadline,
                 queued,
+                trial: None,
             },
         );
         shared.bell.waits_for(deadline);
@@ -686,6 +760,90 @@ impl Supervisor {
             Pending::default(),
         );
         Ok(StartOutcome::Started { run })
+    }
+
+    /// Starts a trial run of the copy in `request`.
+    ///
+    /// A trial is no run of its workflow, so nothing here asks `may_start`
+    /// or counts anything, and it need not wait for unfinished runs to be
+    /// read back. It claims a name of its own (`try:<press>`), which no real
+    /// run can have.
+    async fn try_it(&mut self, request: TrialRequest) -> Result<TrialStarted, DriverError> {
+        // "Stop everything" means Sovra does nothing until told otherwise.
+        // A trial changes nothing, but it still reads and still asks, so it
+        // is refused too, in words, and can be tried again afterwards.
+        if self.stopped.is_some() {
+            return Err(DriverError::EverythingStopped);
+        }
+        let shared = Arc::clone(&self.shared);
+        let ports = &shared.ports;
+        let now = shared.now();
+        let TrialRequest {
+            definition,
+            press,
+            by,
+            input,
+        } = request;
+        let workflow = definition.id.clone();
+        let copy = definition.hash();
+        let run = mint_run_id()?;
+        let started = workflows::start_trial(
+            &definition,
+            &ports.catalogue,
+            run.clone(),
+            &press,
+            input,
+            by,
+        )?;
+        let mut state = RunState::default();
+        let first = state.entry(shared.owner, now, started);
+        state.apply(&first)?;
+        let trigger = TriggerEventId::trying(&press);
+        // The copy is kept before the claim, so the trial's task never looks
+        // for it in vain.
+        shared.copies.keep(&run, &definition);
+        let claim = ports
+            .store
+            .start_run(&workflow, &trigger, &run, first, RunIndex::of(&state))
+            .await;
+        match claim {
+            Ok(StartClaim::Started) => {}
+            Ok(StartClaim::AlreadyUsed { run: earlier }) => {
+                shared.copies.ended(&run, &workflow, copy);
+                return Ok(TrialStarted::AlreadyStarted { run: earlier });
+            }
+            Err(error) => {
+                shared.copies.ended(&run, &workflow, copy);
+                return Err(error.into());
+            }
+        }
+        let deadline = state.deadline().unwrap_or(now);
+        self.known.insert(
+            run.clone(),
+            Known {
+                workflow: workflow.clone(),
+                trigger: Some(trigger),
+                started_at: now,
+                deadline,
+                queued: false,
+                trial: Some(copy),
+            },
+        );
+        shared.bell.waits_for(deadline);
+        tracing::info!(run = %run, workflow = %workflow, "workflow trial started");
+        shared.tell(Notice::Run {
+            run: run.clone(),
+            workflow,
+            entries: 1,
+            what: RunChange::Started,
+        });
+        self.spawn(
+            run.clone(),
+            Seed::Fresh(Box::new(state)),
+            Turn::Go,
+            Pending::default(),
+        );
+        Ok(TrialStarted::Started { run })
     }
 
     /// Puts a start that did not happen on the list a person can read. The
@@ -888,12 +1046,17 @@ impl Supervisor {
             RunEnd::Ended => {
                 waiting.refuse(&DriverError::Workflow(WorkflowError::RunFinished));
                 self.set_aside.remove(&run);
-                let workflow = self
+                let known = self
                     .known
                     .remove(&run)
-                    .map(|known| known.workflow)
-                    .or(facts.map(|facts| facts.workflow));
-                if let Some(workflow) = workflow {
+                    .map(|known| (known.workflow, known.trial))
+                    .or(facts.map(|facts| (facts.workflow, facts.trial)));
+                if let Some((workflow, trial)) = known {
+                    if let Some(copy) = trial {
+                        // Its copy of the workflow is kept a while longer,
+                        // for reading the trial back.
+                        self.shared.copies.ended(&run, &workflow, copy);
+                    }
                     self.give_the_next_its_turn(&workflow);
                 }
             }
@@ -956,7 +1119,8 @@ impl Supervisor {
                 trigger: facts.trigger,
                 started_at: facts.started_at,
                 deadline: facts.deadline,
-                queued: held,
+                queued: held && facts.trial.is_none(),
+                trial: facts.trial,
             },
         );
         false
@@ -998,7 +1162,7 @@ impl Supervisor {
         let of_workflow = || {
             self.known
                 .iter()
-                .filter(|(_, known)| known.workflow == *workflow)
+                .filter(|(_, known)| known.is_a_run_of(workflow))
         };
         if of_workflow().any(|(_, known)| !known.queued) {
             return;

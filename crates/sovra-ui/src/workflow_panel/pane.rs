@@ -493,6 +493,7 @@ impl WorkflowPane {
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
             | DeskEvent::Deleted { .. }
+            | DeskEvent::FolderResolved { .. }
             | DeskEvent::Failed { .. } => return Seen::Nothing,
         }
         cx.notify();
