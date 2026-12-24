@@ -23,8 +23,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Covered, Effect, Flow, Occurrence, Outcome, Prepared, RunEvent, RunState, WaitEnd, WaitId,
-    Walk, WhenExpired, cut_to, later, when_unanswered,
+    AttemptOutcome, Covered, Effect, Flow, Occurrence, Outcome, Prepared, RunEvent, RunState,
+    WaitEnd, WaitId, Walk, WhenExpired, cut_to, later, when_unanswered,
 };
 use crate::Timestamp;
 use crate::workflows::WorkflowError;
@@ -561,6 +561,12 @@ pub(super) fn held_to_a_trial(
         .collect()
 }
 
+/// Whether a call only reads, stays on this computer, and is given nothing
+/// but real values: the one kind of call a trial carries out.
+fn is_a_look_from_here(call: &Prepared) -> bool {
+    call.class == EffectClass::Reads && !call.leaves_computer && call.stand_ins.is_empty()
+}
+
 /// Room kept in an entry for what the journal adds around what a step would
 /// do: the run's name, the entry's number, the hash of the entry before, the
 /// owner and the time. A run's name is at most 1,024 bytes in a store.
@@ -806,13 +812,34 @@ impl Walk<'_> {
             };
         }
         let attempts = self.state.attempts(&step.id);
-        if !attempts.is_empty() {
-            // A read that was really started is carried on as in any run:
-            // tried again when it is lost, asked about when it keeps failing.
+        if let Some(last) = attempts.last() {
             for attempt in attempts {
                 route.count_call(&step.action, attempt.planned.leaves_computer);
             }
-            return self.do_step(step, path, before).into();
+            let finished = matches!(last.outcome, Some(AttemptOutcome::Finished { .. }));
+            let would_start_it = route.certain()
+                && self
+                    .prepare_or_say_why(step)
+                    .is_ok_and(|prepared| is_a_look_from_here(&prepared));
+            if finished || would_start_it {
+                // A read that was really started is carried on as in any
+                // run: tried again when it is lost, asked about when it
+                // keeps failing.
+                return self.do_step(step, path, before).into();
+            }
+            // The journal holds a try of a step this trial only shows. The
+            // walk never asks for one, so some other hand wrote it. It was a
+            // read, and it is not tried again: the trial ends here.
+            return Way::Halt(vec![Effect::Finish {
+                outcome: Outcome::Failed {
+                    step: step.id.clone(),
+                    reason: format!(
+                        "{} was started in this try, and it is a step Sovra only shows. Sovra \
+                         did not go on with it.",
+                        self.called(&step.id)
+                    ),
+                },
+            }]);
         }
         if let Some(way) = self.over_a_limit(&step.id, Some(&step.action), route) {
             return way;
@@ -824,8 +851,7 @@ impl Walk<'_> {
         // The one kind of step a trial really does: it reads, it stays on
         // this computer, a real run certainly comes to it, and everything it
         // is given is real.
-        let reads_here = prepared.class == EffectClass::Reads && !prepared.leaves_computer;
-        if route.certain() && reads_here && prepared.stand_ins.is_empty() {
+        if route.certain() && is_a_look_from_here(&prepared) {
             return self.plan(step, path, attempts, before).into();
         }
         self.would_do(step, before, route, prepared)
@@ -896,6 +922,20 @@ impl Walk<'_> {
                     .unwrap_or_default(),
             ),
         );
+        // A real result this large would not be kept either. The journal
+        // refuses a stand-in it could not keep as a result, so one is never
+        // asked for.
+        if gives_back.check_size().is_err() {
+            return Self::would_fail(
+                &step.id,
+                route,
+                format!(
+                    "{} would give back more than Sovra can keep in a run's history, so Sovra \
+                     could not show what follows from it.",
+                    self.called(&step.id)
+                ),
+            );
+        }
         let put_back = call
             .undo
             .as_ref()

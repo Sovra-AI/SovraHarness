@@ -4167,3 +4167,6 @@ fn the_journal_refuses_an_entry_that_is_too_large_in_plain_words() {
     let over = sim.entry(fitting(MAX_ENTRY_BYTES - rest + 1));
     assert_eq!(sim.state().check(&over), Err(WorkflowError::EntryTooLarge));
 }
+
+// A trial run: the run behind **Try it**.
+mod trial;

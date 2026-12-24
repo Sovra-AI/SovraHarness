@@ -602,16 +602,19 @@ impl<'a> Reader<'a> {
     /// A step a trial showed and did not do, and whether a real run that
     /// came this way would go on past it.
     fn shown(&mut self, step: &'a Step, record: &WouldRecord) -> (Seen, bool) {
-        let goes_on = match (&record.step.would, step) {
-            // Both lists were followed, so both are read.
-            (Would::EitherWay { .. }, Step::If(inner)) => {
-                let then = self.sequence(&inner.then, Reach::Reached);
-                let otherwise = self.sequence(&inner.otherwise, Reach::Reached);
-                then == Reach::Reached || otherwise == Reach::Reached
-            }
-            (Would::Do(_) | Would::Ask(_), _) => true,
-            (Would::Wait(wait), _) => !wait.cut_short,
-            (Would::Stop { .. } | Would::End { .. } | Would::EitherWay { .. }, _) => false,
+        let goes_on = match &record.step.would {
+            Would::EitherWay { .. } => match step {
+                // Both lists were followed, so both are read.
+                Step::If(inner) => {
+                    let then = self.sequence(&inner.then, Reach::Reached);
+                    let otherwise = self.sequence(&inner.otherwise, Reach::Reached);
+                    then == Reach::Reached || otherwise == Reach::Reached
+                }
+                Step::Do(_) | Step::AskMeFirst(_) | Step::Wait(_) | Step::Stop(_) => false,
+            },
+            Would::Do(_) | Would::Ask(_) => true,
+            Would::Wait(wait) => !wait.cut_short,
+            Would::Stop { .. } | Would::End { .. } => false,
         };
         let seen = Seen {
             state: StepState::WouldDo,

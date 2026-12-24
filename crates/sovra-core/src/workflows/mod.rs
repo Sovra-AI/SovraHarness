@@ -22,12 +22,18 @@
 //! - `run.rs`: a run as a journal of entries, the fold that turns a journal
 //!   into a [`RunState`], [`next`], which says what a driver must do now, and
 //!   the bounds on everything an entry holds;
+//! - `run/trial.rs`: what only a trial run has, the run behind **Try it**
+//!   ([`start_trial`]): what a step would do ([`WouldStep`]), stand-ins for
+//!   what was not done, and the walk that follows an **If** both ways;
 //! - `actions.rs`: the port a driver asks through to have one action carried
 //!   out ([`ActionRunner`]);
-//! - `store.rs`: the storage port a driver appends to ([`WorkflowStore`]);
+//! - `store.rs`: the storage port a driver appends to ([`WorkflowStore`]),
+//!   and what a list of a workflow's runs holds ([`RunListing`]);
 //! - `summary.rs`: the one writer of every sentence about a workflow, and
 //!   the "What this can do" card ([`sentences`], [`can_do_card`]);
 //! - `view.rs`: a run read back step by step for a person ([`run_view`]);
+//! - `trial_report.rs`: whether a trial run worked ([`trial_result`]) and
+//!   what it could not show ([`trial_notes`]);
 //! - `flow.rs`: where everything in a picture of a workflow goes
 //!   ([`layout`]);
 //! - `edit.rs`: the small checked edits a workflow is built and changed
@@ -61,9 +67,9 @@ mod run;
 mod start_time;
 mod store;
 mod summary;
-mod trial_report;
 #[cfg(test)]
 mod testing;
+mod trial_report;
 mod view;
 
 // The tests a review of this module left behind, one for each fault it found.

@@ -2474,6 +2474,11 @@ impl RunState {
         {
             return Err(WorkflowError::AlreadyAsked);
         }
+        // In a trial, a question that was shown and not asked is not then
+        // asked as well: a step has one place in a trial's history.
+        if self.would.contains_key(&opened.wait.step) {
+            return Err(WorkflowError::AlreadyTried);
+        }
         // A question is hashed for the kind of run it is asked in, so one
         // made for a trial does not fit a real run, nor the other way round.
         if !opened.is_sound(&head.run, head.definition, head.trial.is_some()) {
@@ -3488,7 +3493,6 @@ impl<'a> Walk<'a> {
     /// a sentence. A real run ends on it; a trial that is following a way
     /// through it only assumed writes it down and goes on elsewhere.
     fn prepare_or_say_why(&self, step: &DoStep) -> Result<Prepared, String> {
-        let failed = |reason: String| reason;
         let unknown = ActionFacts::UNKNOWN;
         let facts = self.head.actions.get(&step.action).unwrap_or(&unknown);
         // A place is written in the workflow. The checker refuses a workflow
@@ -3502,19 +3506,19 @@ impl<'a> Walk<'a> {
             };
             if spec.place.is_some() && worked_out {
                 let what = place_noun(spec);
-                return Err(failed(format!(
+                return Err(format!(
                     "{} is given its {what} (\"{}\") by an earlier step, and a {what} must be \
                      written in the workflow, so Sovra did not start it.",
                     self.called(&step.id),
                     name.replace('_', " ")
-                )));
+                ));
             }
         }
         let mut inputs = BTreeMap::new();
         // Only a trial has stand-ins: in a real run no step's result is one.
         let mut stand_ins = BTreeMap::new();
         for (name, input) in &step.inputs {
-            let value = self.resolve(input).map_err(failed)?;
+            let value = self.resolve(input)?;
             if let Some(stand_in) = self.stand_in_in(input) {
                 stand_ins.insert(name.clone(), stand_in);
             }
@@ -3525,11 +3529,11 @@ impl<'a> Walk<'a> {
         // much ends the run here, before the action, with a reason a person
         // can act on.
         if Value::check_named(&inputs).is_err() {
-            return Err(failed(format!(
+            return Err(format!(
                 "{} is given more than Sovra can keep in a run's history, so Sovra did not \
                  start it. Give it less, or use a smaller part of what an earlier step gave back.",
                 self.called(&step.id)
-            )));
+            ));
         }
         // Each value is checked against the input it fills at the moment it is
         // used, so a value that came from outside stops the step before it acts.
@@ -3544,11 +3548,11 @@ impl<'a> Walk<'a> {
                 None => None,
             };
             if let Some(why) = refusal {
-                return Err(failed(format!(
+                return Err(format!(
                     "{} could not use its \"{}\": {why}.",
                     self.called(&step.id),
                     name.replace('_', " ")
-                )));
+                ));
             }
         }
         // A stand-in could turn out to be anything, so a call that rests on
