@@ -264,7 +264,11 @@ impl BuiltinAction {
                     self,
                     EffectClass::Reads,
                     FILES,
-                    vec![words("list the files in"), input("folder")],
+                    vec![
+                        words("list the files in"),
+                        input("folder"),
+                        when_given("ending", "whose names end in"),
+                    ],
                 )
             },
             // At most [`MAX_TEXT_READ_BYTES`] of the file, and `shortened`
@@ -382,6 +386,8 @@ impl BuiltinAction {
                         input("from"),
                         words("into"),
                         input("into"),
+                        // The call that cannot be put back must read as one.
+                        when_yes("replace", ", replacing any file of that name already there"),
                     ],
                 )
             },
@@ -483,6 +489,22 @@ fn input(name: &str) -> Phrase {
     Phrase::Input(name.to_owned())
 }
 
+/// Words said only when the input called `name` is given, then its value.
+fn when_given(name: &str, text: &str) -> Phrase {
+    Phrase::WhenGiven {
+        input: name.to_owned(),
+        words: text.to_owned(),
+    }
+}
+
+/// Words said only when the yes-or-no input called `name` is yes.
+fn when_yes(name: &str, text: &str) -> Phrase {
+    Phrase::WhenYes {
+        input: name.to_owned(),
+        words: text.to_owned(),
+    }
+}
+
 /// Text that is read as it is: a title, a line to show.
 const fn text() -> InputSpec {
     InputSpec::required(Shape::Text)
@@ -557,8 +579,8 @@ mod tests {
     };
     use crate::workflows::flow::layout;
     use crate::workflows::run::{
-        Answer, Effect, JournalEntry, Outcome, RunEvent, RunId, RunState, StartedBy, StepPlanned,
-        TriggerEventId, fold, next, start,
+        Answer, Covered, Effect, JournalEntry, Occurrence, Outcome, RunEvent, RunId, RunState,
+        StartedBy, StepPlanned, TriggerEventId, fold, next, start,
     };
     use crate::workflows::summary::{can_do_card, sentences};
 
@@ -1019,27 +1041,54 @@ mod tests {
         );
     }
 
+    /// The inputs a sentence always reads out, and those it reads out only
+    /// when they are given.
+    fn read_out(spec: &ActionSpec) -> (BTreeSet<&str>, BTreeSet<&str>) {
+        let mut always = BTreeSet::new();
+        let mut when_given = BTreeSet::new();
+        for phrase in &spec.sentence {
+            match phrase {
+                Phrase::Words(_) => {}
+                Phrase::Input(name) => {
+                    always.insert(name.as_str());
+                }
+                Phrase::WhenGiven { input, .. } | Phrase::WhenYes { input, .. } => {
+                    when_given.insert(input.as_str());
+                }
+            }
+        }
+        (always, when_given)
+    }
+
     #[test]
     fn a_sentence_reads_out_every_input_a_person_must_give() {
         for action in BuiltinAction::ALL {
             let spec = action.spec();
-            let read_out: BTreeSet<&str> = spec
-                .sentence
-                .iter()
-                .filter_map(|phrase| match phrase {
-                    Phrase::Input(name) => Some(name.as_str()),
-                    Phrase::Words(_) => None,
-                })
-                .collect();
+            let (always, when_given) = read_out(&spec);
             // An input that is left out reads as "…", so a sentence only
-            // names inputs that are always there.
-            for name in &read_out {
+            // names in that way inputs that are always there.
+            for name in &always {
                 let named = spec.inputs.get(*name);
                 assert!(
                     named.is_some_and(|input| input.required),
                     "{} reads out \"{name}\"",
                     action.name()
                 );
+            }
+            // And words that are said only when an input is given are for an
+            // input that may be left out.
+            for name in &when_given {
+                let named = spec.inputs.get(*name);
+                assert!(
+                    named.is_some_and(|input| !input.required),
+                    "{} reads out \"{name}\" only when it is given",
+                    action.name()
+                );
+            }
+            for phrase in &spec.sentence {
+                if let Phrase::WhenYes { input, .. } = phrase {
+                    assert_eq!(spec.inputs[input].shape, Shape::YesNo, "{}", action.name());
+                }
             }
             if action.pick().is_some() {
                 let required: BTreeSet<&str> = spec
@@ -1048,31 +1097,242 @@ mod tests {
                     .filter(|(_, input)| input.required)
                     .map(|(name, _)| name.as_str())
                     .collect();
-                assert_eq!(read_out, required, "{}", action.name());
+                assert_eq!(always, required, "{}", action.name());
             }
         }
     }
 
     #[test]
-    fn a_sentence_does_not_yet_say_what_an_input_that_may_be_left_out_holds() {
-        // A sentence is fixed words and inputs that are always there, so it
-        // cannot yet add "and replace the file that is there" only when a
-        // step says so. Until it can, the step is marked as one that cannot
-        // be put back and a yes is asked for; the words are the same.
-        let plain = sentence(BuiltinAction::FilesMove);
-        let mut definition = one_step(BuiltinAction::FilesMove);
-        only(&mut definition)
-            .inputs
-            .insert("replace".to_owned(), Input::Value(Value::YesNo(true)));
-        assert_eq!(lines(&definition).remove(1), plain);
+    fn a_sentence_says_what_an_input_that_may_be_left_out_holds() {
+        let moving = |replace: Option<Input>| {
+            let mut definition = one_step(BuiltinAction::FilesMove);
+            if let Some(replace) = replace {
+                only(&mut definition)
+                    .inputs
+                    .insert("replace".to_owned(), replace);
+            }
+            lines(&definition).remove(1)
+        };
+        let plain = "1. Do: move \"a.pdf\" from \"Inbox\" into \"Paid\".";
+        assert_eq!(moving(None), plain);
+        // A move that replaces never reads like an ordinary one.
+        assert_eq!(
+            moving(Some(Input::Value(Value::YesNo(true)))),
+            "1. Do: move \"a.pdf\" from \"Inbox\" into \"Paid\", replacing any file of that name \
+             already there."
+        );
+        // Told not to replace, it is an ordinary one.
+        assert_eq!(moving(Some(Input::Value(Value::YesNo(false)))), plain);
+        // An answer that is only known once the workflow runs may be a yes,
+        // so what a yes would do is said, with what decides it.
+        assert_eq!(
+            moving(Some(Input::From(Reference::new("earlier", ["replace"])))),
+            "1. Do: move \"a.pdf\" from \"Inbox\" into \"Paid\", replacing any file of that name \
+             already there if [the replace from \"earlier\"] is yes."
+        );
+        assert_eq!(
+            moving(Some(Input::Blank {
+                ask: "Replace a file that is there?".to_owned()
+            })),
+            "1. Do: move \"a.pdf\" from \"Inbox\" into \"Paid\", replacing any file of that name \
+             already there if (Replace a file that is there?) is yes."
+        );
 
-        let all = sentence(BuiltinAction::FilesList);
+        assert_eq!(
+            sentence(BuiltinAction::FilesList),
+            "1. Do: list the files in \"Inbox\"."
+        );
         let mut definition = one_step(BuiltinAction::FilesList);
         only(&mut definition)
             .inputs
             .insert("ending".to_owned(), fixed(".pdf"));
         assert_eq!(messages(&definition), [] as [&str; 0]);
-        assert_eq!(lines(&definition).remove(1), all);
+        assert_eq!(
+            lines(&definition).remove(1),
+            "1. Do: list the files in \"Inbox\" whose names end in \".pdf\"."
+        );
+    }
+
+    #[test]
+    fn the_picture_the_card_and_the_yes_say_what_the_sentence_says() {
+        let catalogue = builtin_actions();
+        let zone = LocalZone::utc();
+        let mut definition = one_step(BuiltinAction::FilesMove);
+        only(&mut definition)
+            .inputs
+            .insert("replace".to_owned(), Input::Value(Value::YesNo(true)));
+        definition.steps.insert(0, approval("ask"));
+        let said = "move \"a.pdf\" from \"Inbox\" into \"Paid\", replacing any file of that name \
+                    already there";
+        // The step list.
+        assert_eq!(lines(&definition).remove(2), format!("2. Do: {said}."));
+        // The box in the picture: the same words without the kind, which the
+        // box shows as its heading.
+        let scene = layout(&definition, &catalogue, &zone);
+        let in_box = &scene.boxes[2].sentence;
+        assert_eq!(in_box.to_lowercase(), format!("{said}.").to_lowercase());
+        // The card: the step cannot be put back.
+        let card = can_do_card(&definition, &catalogue, &zone);
+        assert!(
+            card.changes
+                .iter()
+                .any(|line| line.ends_with("This cannot be put back")),
+            "{:?}",
+            card.changes
+        );
+        // And the action a person says yes to.
+        let mut run = Run::new(definition);
+        let wait = match run.act().as_slice() {
+            [Effect::OpenWait { wait }] => wait.clone(),
+            other => panic!("expected the question, got {other:?}"),
+        };
+        let covers = wait.covers.expect("the question stands before the move");
+        assert_eq!(covers.words(&catalogue), said);
+
+        // The same question before an ordinary move covers an ordinary move.
+        let mut ordinary = one_step(BuiltinAction::FilesMove);
+        ordinary.steps.insert(0, approval("ask"));
+        let mut run = Run::new(ordinary);
+        let wait = match run.act().as_slice() {
+            [Effect::OpenWait { wait }] => wait.clone(),
+            other => panic!("expected the question, got {other:?}"),
+        };
+        assert_eq!(
+            wait.covers
+                .expect("a move changes something")
+                .words(&catalogue),
+            "move \"a.pdf\" from \"Inbox\" into \"Paid\""
+        );
+        // Listing with an ending is read out to whoever is asked, too.
+        let listing = Covered {
+            step: StepId::from("only"),
+            occurrence: Occurrence::default(),
+            action: BuiltinAction::FilesList.action_name(),
+            connection: None,
+            inputs: resolved(&{
+                let mut inputs = sample(BuiltinAction::FilesList);
+                inputs.insert("ending".to_owned(), fixed(".pdf"));
+                inputs
+            }),
+            class: EffectClass::Reads,
+            leaves_computer: false,
+            undo: None,
+        };
+        assert_eq!(
+            listing.words(&catalogue),
+            "list the files in \"Inbox\" whose names end in \".pdf\""
+        );
+    }
+
+    /// Inputs that are all fixed values, as a run has them once they are
+    /// looked up.
+    fn resolved(inputs: &BTreeMap<String, Input>) -> BTreeMap<String, Value> {
+        inputs
+            .iter()
+            .map(|(name, input)| match input {
+                Input::Value(value) => (name.clone(), value.clone()),
+                other => panic!("\"{name}\" is not a fixed value: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// Text `spec` takes that no sample holds.
+    fn another_text(name: &str, spec: &InputSpec) -> Value {
+        match spec.rule {
+            Some(TextRule::FileName) => Value::text(format!("other-{name}.txt")),
+            Some(TextRule::EmailAddress) => Value::text("other@example.com"),
+            None => Value::text(format!("Another {name}")),
+        }
+    }
+
+    /// A value `spec` takes that is not `now`.
+    fn another(name: &str, spec: &InputSpec, now: Option<&Value>) -> Value {
+        match (&spec.shape, now) {
+            (Shape::YesNo, Some(Value::YesNo(yes))) => Value::YesNo(!yes),
+            (Shape::YesNo, _) => Value::YesNo(true),
+            (Shape::Number, _) => Value::number(7),
+            (Shape::Text, _) => another_text(name, spec),
+            (Shape::List(_) | Shape::Record(_), _) => {
+                panic!("no built-in action takes a list or a group for \"{name}\"")
+            }
+        }
+    }
+
+    #[test]
+    fn changing_any_input_changes_what_a_person_reads() {
+        // Inputs a sentence leaves out on purpose, each with the reason. Any
+        // other input that a sentence does not read out fails this test.
+        let not_read_out = [
+            (
+                BuiltinAction::FilesRemoveCopy,
+                "fingerprint",
+                "text only the runner can read, by which it knows the copy it made; the sentence \
+                 names the file and the folder, and the runner refuses any other file",
+            ),
+            (
+                BuiltinAction::FilesMoveBack,
+                "fingerprint",
+                "text only the runner can read, by which it knows the file it moved; the \
+                 sentence names the file and both folders, and the runner refuses any other file",
+            ),
+        ];
+        let catalogue = builtin_actions();
+        let mut left_out = BTreeSet::new();
+        for action in BuiltinAction::ALL {
+            let spec = action.spec();
+            let base = sample(action);
+            let words_of = |inputs: &BTreeMap<String, Input>| {
+                let step = workflow(vec![do_step("only", action, inputs.clone())]);
+                // What the step list says, and what a person asked for a yes
+                // is shown. One writer makes both, and both are checked.
+                let line = lines(&step).remove(1);
+                let covered = Covered {
+                    step: StepId::from("only"),
+                    occurrence: Occurrence::default(),
+                    action: action.action_name(),
+                    connection: None,
+                    inputs: resolved(inputs),
+                    class: EffectClass::Final,
+                    leaves_computer: false,
+                    undo: None,
+                }
+                .words(&catalogue);
+                assert_eq!(line, format!("1. Do: {covered}."), "{}", action.name());
+                line
+            };
+            for (name, input) in &spec.inputs {
+                let now = match base.get(name) {
+                    Some(Input::Value(value)) => Some(value),
+                    Some(other) => panic!("the sample for \"{name}\" is {other:?}"),
+                    None => None,
+                };
+                let mut changed = base.clone();
+                changed.insert(name.clone(), Input::Value(another(name, input, now)));
+                let reads_the_same = words_of(&base) == words_of(&changed);
+                let excused = not_read_out
+                    .iter()
+                    .any(|(excused, input, _)| *excused == action && input == name);
+                assert_eq!(
+                    reads_the_same,
+                    excused,
+                    "{}: changing \"{name}\" {} the sentence",
+                    action.name(),
+                    if reads_the_same {
+                        "does not change"
+                    } else {
+                        "changes"
+                    }
+                );
+                if excused {
+                    left_out.insert((action, name.clone()));
+                }
+            }
+        }
+        // Every excuse is for an input that is there, and has its reason.
+        assert_eq!(left_out.len(), not_read_out.len());
+        for (_, _, reason) in not_read_out {
+            assert!(reason.len() > 20);
+        }
     }
 
     #[test]

@@ -410,19 +410,25 @@ impl<'a> Writer<'a> {
         inputs: &BTreeMap<String, Input>,
     ) -> String {
         let Some(spec) = self.catalogue.get(action) else {
-            return format!("use \"{action}\", which this Sovra does not have");
+            return not_known(action);
         };
-        let pieces: Vec<String> = spec
-            .sentence
-            .iter()
-            .map(|phrase| match phrase {
-                Phrase::Words(words) => words.clone(),
-                Phrase::Input(name) => inputs
-                    .get(name)
-                    .map_or_else(|| "…".to_owned(), |input| self.input(input)),
+        action_words(&spec.sentence, |name| {
+            let input = inputs.get(name)?;
+            Some(Said {
+                words: self.input(input),
+                yes: match input {
+                    Input::Value(Value::YesNo(yes)) => Some(*yes),
+                    // Anything else is not a plain yes or no, or is only
+                    // known once the workflow runs.
+                    Input::Value(
+                        Value::Text(_) | Value::Number(_) | Value::List(_) | Value::Record(_),
+                    )
+                    | Input::From(_)
+                    | Input::Template(_)
+                    | Input::Blank { .. } => None,
+                },
             })
-            .collect();
-        pieces.join(" ")
+        })
     }
 
     fn do_words(&self, step: &DoStep) -> String {
@@ -518,21 +524,89 @@ impl Covered {
     /// as the real thing cannot be worded by anything else.
     pub fn words(&self, catalogue: &ActionCatalogue) -> String {
         let Some(spec) = catalogue.get(&self.action) else {
-            return format!("use \"{}\", which this Sovra does not have", self.action);
+            return not_known(&self.action);
         };
-        let pieces: Vec<String> = spec
-            .sentence
-            .iter()
-            .map(|phrase| match phrase {
-                Phrase::Words(words) => words.clone(),
-                Phrase::Input(name) => self
-                    .inputs
-                    .get(name)
-                    .map_or_else(|| "…".to_owned(), value_words),
+        action_words(&spec.sentence, |name| {
+            let value = self.inputs.get(name)?;
+            Some(Said {
+                words: value_words(value),
+                yes: match value {
+                    Value::YesNo(yes) => Some(*yes),
+                    Value::Text(_) | Value::Number(_) | Value::List(_) | Value::Record(_) => None,
+                },
             })
-            .collect();
-        pieces.join(" ")
+        })
     }
+}
+
+/// How an action Sovra does not have is named in place of its sentence.
+fn not_known(action: &ActionName) -> String {
+    format!("use \"{action}\", which this Sovra does not have")
+}
+
+/// One input of an action, as a sentence needs it.
+struct Said {
+    /// How its value reads: `"Paid"`, `[the total from step 1]`.
+    words: String,
+    /// Whether it is a plain yes or a plain no. `None` when it is anything
+    /// else, or is only known once the workflow runs.
+    yes: Option<bool>,
+}
+
+/// An action's sentence. `said` gives each input the call is given, and
+/// `None` for one that is left out.
+///
+/// This is the one writer of every sentence about an action: a line of the
+/// step list, the words in a box of the picture, what would put a step back,
+/// and the action a person says yes to. They differ only in what they know of
+/// the inputs, so none of them can leave out what another says.
+fn action_words(sentence: &[Phrase], said: impl Fn(&str) -> Option<Said>) -> String {
+    let mut text = String::new();
+    for phrase in sentence {
+        let piece = match phrase {
+            Phrase::Words(words) => Some(words.clone()),
+            Phrase::Input(name) => {
+                Some(said(name).map_or_else(|| "…".to_owned(), |said| said.words))
+            }
+            Phrase::WhenGiven { input, words } => said(input).map(|said| {
+                let mut piece = words.trim().to_owned();
+                join(&mut piece, &said.words);
+                piece
+            }),
+            Phrase::WhenYes { input, words } => said(input).and_then(|said| match said.yes {
+                Some(true) => Some(words.clone()),
+                Some(false) => None,
+                // It may turn out to be a yes, so what a yes would do is
+                // said, with what decides it.
+                None => Some(format!("{} if {} is yes", words.trim_end(), said.words)),
+            }),
+        };
+        if let Some(piece) = piece {
+            join(&mut text, &piece);
+        }
+    }
+    text
+}
+
+/// Adds `piece` to a sentence: after one space, or directly when it starts
+/// with a mark that belongs to the word before it.
+fn join(text: &mut String, piece: &str) {
+    let piece = piece.trim();
+    if piece.is_empty() {
+        return;
+    }
+    let attaches = piece.starts_with([',', ';', ':', '.', ')']);
+    if !text.is_empty() && !attaches {
+        text.push(' ');
+    }
+    text.push_str(piece);
+}
+
+/// An action as a phrase with "…" where each input it always takes goes:
+/// `send … to …`. What it says only for an input that may be left out is left
+/// out here too.
+pub(super) fn action_outline(sentence: &[Phrase]) -> String {
+    action_words(sentence, |_| None)
 }
 
 fn value_words(value: &Value) -> String {
@@ -720,6 +794,64 @@ It will ask:
             card.changes,
             ["Files on this computer. This cannot be put back"]
         );
+        // And its sentence says what makes it so.
+        assert_eq!(
+            read_aloud(&definition),
+            "When: I press Run.\n1. Do: move the file \"a.pdf\" into \"Archive\", replacing any \
+             file of that name already there."
+        );
+    }
+
+    #[test]
+    fn words_for_an_input_that_may_be_left_out_are_said_only_when_it_is_given() {
+        let sentence = vec![
+            Phrase::Words("list".to_owned()),
+            Phrase::Input("what".to_owned()),
+            Phrase::WhenGiven {
+                input: "ending".to_owned(),
+                words: "ending in".to_owned(),
+            },
+            Phrase::WhenYes {
+                input: "hidden".to_owned(),
+                words: ", hidden ones too".to_owned(),
+            },
+            Phrase::Words("and stop".to_owned()),
+        ];
+        let read = |given: &[(&str, &str, Option<bool>)]| {
+            action_words(&sentence, |name| {
+                given
+                    .iter()
+                    .find(|(input, ..)| *input == name)
+                    .map(|(_, words, yes)| Said {
+                        words: (*words).to_owned(),
+                        yes: *yes,
+                    })
+            })
+        };
+        // An input that must be given and is not reads as "…".
+        assert_eq!(read(&[]), "list … and stop");
+        let what = ("what", "\"files\"", None);
+        assert_eq!(read(&[what]), "list \"files\" and stop");
+        assert_eq!(
+            read(&[what, ("ending", "\".pdf\"", None)]),
+            "list \"files\" ending in \".pdf\" and stop"
+        );
+        // A yes is said, joined on without a space before its comma. A no is
+        // the same as leaving it out.
+        assert_eq!(
+            read(&[what, ("hidden", "yes", Some(true))]),
+            "list \"files\", hidden ones too and stop"
+        );
+        assert_eq!(
+            read(&[what, ("hidden", "no", Some(false))]),
+            "list \"files\" and stop"
+        );
+        // Not known until the workflow runs: what a yes would do is said.
+        assert_eq!(
+            read(&[what, ("hidden", "[the answer from step 1]", None)]),
+            "list \"files\", hidden ones too if [the answer from step 1] is yes and stop"
+        );
+        assert_eq!(action_outline(&sentence), "list … and stop");
     }
 
     #[test]

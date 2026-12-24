@@ -40,8 +40,8 @@ use super::definition::{
     MAX_DEFINITION_BYTES, MAX_DEPTH, MAX_READ_DEPTH, MAX_STEP_NAME_CHARS, MAX_STEPS, OnExpiry,
     Overlap, Part, Place, SCHEMA_VERSION, Step, StepId, Template, When, Who, WorkflowId,
 };
-use super::effects::{ActionCatalogue, ActionName, EffectClass, Phrase};
-use super::summary::{span_words, when_phrase};
+use super::effects::{ActionCatalogue, ActionName, EffectClass};
+use super::summary::{action_outline, span_words, when_phrase};
 
 // ---------------------------------------------------------------------------
 // The edits
@@ -1723,22 +1723,12 @@ fn new_actions(
             .get(action)
             .filter(|spec| spec.declared_class.is_some());
         let words = match told {
-            Some(spec) => {
-                let does: Vec<&str> = spec
-                    .sentence
-                    .iter()
-                    .map(|phrase| match phrase {
-                        Phrase::Words(words) => words.as_str(),
-                        Phrase::Input(_) => "…",
-                    })
-                    .collect();
-                format!(
-                    "{} {} something this workflow did not do before: {}.",
-                    now.steps_words(&steps),
-                    verb(&steps, "does", "do"),
-                    does.join(" ")
-                )
-            }
+            Some(spec) => format!(
+                "{} {} something this workflow did not do before: {}.",
+                now.steps_words(&steps),
+                verb(&steps, "does", "do"),
+                action_outline(&spec.sentence)
+            ),
             None => format!(
                 "{} {} \"{action}\", and Sovra has not been told what it does.",
                 now.steps_words(&steps),

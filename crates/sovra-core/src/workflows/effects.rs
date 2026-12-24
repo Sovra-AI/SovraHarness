@@ -224,13 +224,33 @@ fn rule_refuses(rule: TextRule, value: &Value) -> Option<&'static str> {
 }
 
 /// One piece of the sentence that describes an action.
+///
+/// A sentence must say everything a call will do, because it is what a person
+/// reads before they say yes. So an input that changes what a call does is
+/// read out whenever it is given, and never only when the action's author
+/// remembered to: [`Self::WhenGiven`] and [`Self::WhenYes`] are for the
+/// inputs a step may leave out.
+///
+/// Pieces are joined with one space. A piece that starts with a comma or
+/// another mark that belongs to the word before it is joined with none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phrase {
     /// Fixed words: "move the email".
     Words(String),
-    /// Where the value of this input is read out.
+    /// Where the value of this input is read out. An input that is not given
+    /// reads as "…", so this is for an input a step must give.
     Input(String),
+    /// Words that are said only when this input is given, followed by its
+    /// value: `whose names end in` and then `".pdf"`. Nothing is said when
+    /// the input is left out.
+    WhenGiven { input: String, words: String },
+    /// Words that are said only when this yes-or-no input is yes:
+    /// `, replacing any file of that name already there`. Nothing is said
+    /// when it is no or left out. When the answer is only known once the
+    /// workflow runs, the words are said with "if … is yes" after them, so
+    /// what could happen is never left out.
+    WhenYes { input: String, words: String },
 }
 
 /// Where one input of an undo action comes from.

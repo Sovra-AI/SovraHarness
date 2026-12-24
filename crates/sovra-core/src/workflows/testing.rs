@@ -199,6 +199,10 @@ fn every_action() -> ActionCatalogue {
                     input("name"),
                     words("into"),
                     input("folder"),
+                    Phrase::WhenYes {
+                        input: "replace".to_owned(),
+                        words: ", replacing any file of that name already there".to_owned(),
+                    },
                 ],
                 "files on this computer",
             )
