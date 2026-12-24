@@ -140,12 +140,12 @@ pub struct Shell {
     focus_handle: FocusHandle,
     history_compact: bool,
     history_overlay_open: bool,
-    pub(crate) inspector_docked: bool,
+    /// The pane beside the chat: which one shows, docked or over the chat.
+    pub(crate) side: crate::side_pane::SideSlot,
     /// The window is short for its text size: the composer leaves out its tips.
     pub(crate) short_window: bool,
     /// The window's (width, height) in rems, for pop-up panels that must fit inside it.
     pub(crate) window_rems: (f32, f32),
-    code_panel_open: bool,
     pub(crate) composer_input: Entity<TextareaState>,
     /// What was typed but not sent in conversations other than the open one, so
     /// starting or opening another chat never throws words away.
@@ -1631,10 +1631,9 @@ impl Shell {
             focus_handle,
             history_compact: Self::sidebar_rail(window),
             history_overlay_open: false,
-            inspector_docked: design::WidthClass::of_window(window).fits_side_pane(),
+            side: crate::side_pane::SideSlot::new(design::WidthClass::of_window(window), cx),
             short_window: design::is_short_window(window),
             window_rems: design::window_room(window),
-            code_panel_open: true,
             composer_input,
             text_drafts: std::collections::HashMap::new(),
             pending_composer_text: None,
@@ -1892,9 +1891,10 @@ impl Shell {
         &self.people_message_input
     }
 
-    pub(crate) fn show_code_panel(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.code_panel_open = show;
-        cx.notify();
+    /// Puts the keyboard on the window as a whole, so Tab starts from the first
+    /// control of the page in front.
+    pub(crate) fn focus_shell(&self, window: &mut Window, cx: &mut App) {
+        self.focus_handle.focus(window, cx);
     }
 
     /// Opens Code with a fresh project for a board (a `code::DEVICE_MODELS` id) at
@@ -4097,7 +4097,7 @@ impl Render for Shell {
                 || (self.history_compact && self.history_overlay_open));
             workspace.update(cx, |workspace, _| workspace.set_visible(visible));
         }
-        self.inspector_docked = design::WidthClass::of_window(window).fits_side_pane();
+        self.side.fit(design::WidthClass::of_window(window));
         self.short_window = design::is_short_window(window);
         self.window_rems = design::window_room(window);
         if self.history_compact != compact {
@@ -4110,7 +4110,9 @@ impl Render for Shell {
         let t = design::tokens(cx);
         self.sync_window_title(window);
         self.sync_chrome_placeholders(window, cx);
+        self.begin_side_pane();
         let body_view = self.render_body(cx);
+        self.follow_side_pane(window, cx);
         let crash = &self.state.github.bug_reports;
         let actions = crash
             .pending
@@ -4769,41 +4771,8 @@ impl Shell {
                             ))
                         }),
                     );
-                let screen = self.render_screen(cx);
-                let screen_open = screen.is_some();
-                if let Some(screen) = screen {
-                    body = if self.inspector_docked && !self.screen_full() {
-                        body.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .border_l_1()
-                                .border_color(cx.theme().border)
-                                .child(screen),
-                        )
-                    } else {
-                        body.child(div().absolute().inset_0().occlude().child(screen))
-                    };
-                }
-                if self.state.active_tab == NavTab::Chat
-                    && !screen_open
-                    && self.code_panel_open
-                    && let Some(panel) = crate::code_panel::render(&self.state, cx)
-                {
-                    body = if self.inspector_docked {
-                        body.child(
-                            div()
-                                .w(design::tokens(cx).layout.inspector_width)
-                                .max_w(design::tokens(cx).layout.inspector_width)
-                                .h_full()
-                                .flex_shrink_0()
-                                .child(panel),
-                        )
-                    } else {
-                        body.child(div().absolute().inset_0().occlude().child(panel))
-                    };
-                }
+                // One pane at most sits beside the chat; `side_pane.rs` says which and how.
+                body = body.children(self.side_pane(cx));
                 v_flex()
                     .flex_1()
                     .min_h_0()

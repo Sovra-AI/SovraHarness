@@ -64,6 +64,7 @@ mod server_settings;
 mod service_connect_view;
 mod settings_view;
 mod shell;
+mod side_pane;
 mod sidebar;
 mod silent_copy;
 mod skill_help;
