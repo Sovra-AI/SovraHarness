@@ -6,6 +6,12 @@ Date: 2026-12-23, extended on 2026-12-24. Baseline: Sovra `main` at `4442c3f2`
 record. Sources were read on those days; versions, drafts and advisories will
 move. Recheck anything here before repeating it as current.
 
+Later on 2026-12-24 three disputed claims were checked for the
+[workflows implementation plan](2026-12-24-workflows-implementation-plan.md),
+which records the results: whether the database waits for the disk, whether
+a bundle can be sealed into the program file, and whether a passkey can sign
+an action. The rows below that those checks touch say so.
+
 Two kinds of evidence are kept apart in this file. Everything in
 [From the outside reports, not verified by us](#from-the-outside-reports-not-verified-by-us)
 was only read in someone else's report. Everything else was checked by this
@@ -82,7 +88,7 @@ Read from source at the baseline commit.
 | Temporal replays full history and fails on non-deterministic code. Inngest memoises steps by hashed ID. Azure Durable Task and Cloudflare Workflows carry the same determinism rule. | [Temporal](https://docs.temporal.io/workflow-definition); [Inngest](https://www.inngest.com/docs/learn/how-functions-are-executed); [Azure](https://learn.microsoft.com/azure/azure-functions/durable/durable-functions-code-constraints); [Cloudflare](https://developers.cloudflare.com/workflows/build/rules-of-workflows) | High |
 | Rust libraries that journal to SQLite exist: `durare` (single author, first published July 2026) and Microsoft's `duroxide` (0.2.1, "in preview"). Both add a second database and depend on `tokio`. Their guarantees are self-reported. | [durare](https://docs.rs/durare); [duroxide](https://docs.rs/crate/duroxide/latest) | Medium |
 | SQLite in WAL mode with `synchronous=NORMAL` can lose recent commits on power loss without corruption; `FULL` is needed for a journal. | [SQLite WAL](https://www.sqlite.org/wal.html) | High |
-| Crash-consistency of embedded SurrealKV is being tested, with no result yet. Two outside reports make opposite claims about its default. See [Checks made on Sovra itself](#checks-made-on-sovra-itself). | | Open |
+| Embedded SurrealKV, as Sovra uses it through SurrealDB, kept every acknowledged commit when the process was killed 500 times in the middle of commits. A power cut is not tested. See [Checks made on Sovra itself](#checks-made-on-sovra-itself). | The crash test on the branch `test/workflow-journal-durability` | High for a killed process; open for a power cut |
 
 One claim was refuted three votes to none: that the MCP revision of 2025-11-25
 made durable tasks a protocol feature. The plan does not rely on MCP for
@@ -340,12 +346,14 @@ premises come from general knowledge.
 
 | Finding | Where | Confidence |
 | --- | --- | --- |
-| The workspace depends on `surrealdb` 3.3.4 with the `kv-mem` and `kv-surrealkv` features; the lockfile holds `surrealkv` 0.21.4. | `Cargo.toml`, `Cargo.lock` | High |
+| The workspace asks for `surrealdb` 3.3.4 with the `kv-mem` and `kv-surrealkv` features; the lockfile resolves it to 3.3.5 and holds `surrealkv` 0.21.4. | `Cargo.toml`, `Cargo.lock` | High |
 | `sovra-store-surreal` opens the store from a `surrealkv://` path. No sync or durability option is set anywhere under `crates/` or `xtask/`. | Search for sync and durability settings on 2026-12-24 | High |
+| SurrealDB 3.3.5 syncs to the disk on every commit by default. The bare `surrealkv` crate's own default is weaker: it leaves writes in the operating system's cache. | `sync_mode: SyncMode::Every` in `surrealdb-kvs-surrealkv-3.3.5/src/cnf.rs`, line 93; the default `Durability::Eventual` in `surrealkv-0.21.4/src/transaction.rs` | High, from reading the source |
 | `rusqlite` 0.39 with bundled SQLite is already a workspace dependency. | `Cargo.toml` | High |
-| A crash test is being written on the branch `test/workflow-journal-durability`. | Uncommitted | No result |
+| A crash test killed the process in the middle of commits. Over 500 kill rounds, 14,445 of 14,445 acknowledged commits were present afterwards. None was lost. | The branch `test/workflow-journal-durability`, uncommitted; result as recorded in the implementation plan | Measured for a killed process |
 
-What the default therefore does in a power cut is not known to this project.
+A killed process is not a power cut. No test has cut power to a machine, so
+what happens then rests on the reading of the source above.
 
 ### Organisation rules that exist outside `main`
 
@@ -378,10 +386,10 @@ Facts the plan mentions:
 
 | Statement | From | How the plan uses it |
 | --- | --- | --- |
-| The `surrealkv` crate defaults to commits that do not wait for the disk; SurrealDB 3 defaults its SurrealKV backend to syncing every commit in ordinary builds; the 2.x line did not. | `claude.md`; the first part also in the Claude Doc | Stated as a claim; decision 4 stays open until the crash test |
-| SurrealKV gives ACID transactions with immediate durability. | `grokBot.md` | Stated as a contradicting claim |
-| Appending a bundle to a program file invalidates macOS code signatures and Windows Authenticode. | `claude.md`, Claude Doc | Stated as a claim in decision 14 |
-| The `libsui` crate injects a bundle into sections of a program file and keeps native code signing; notarisation still needs platform tools. | `grokBot.md` | Stated as a contradicting claim |
+| The `surrealkv` crate defaults to commits that do not wait for the disk; SurrealDB 3 defaults its SurrealKV backend to syncing every commit in ordinary builds; the 2.x line did not. | `claude.md`; the first part also in the Claude Doc | Checked later for SurrealDB 3.3.5: it syncs on every commit by default, and the bare crate's default is weaker ([What the store does today](#what-the-store-does-today-for-spike-1)). Nothing is recorded about the 2.x line. Decision 4 is made: the journal stays in this store |
+| SurrealKV gives ACID transactions with immediate durability. | `grokBot.md` | Stated as a contradicting claim. Sovra's use of it through SurrealDB does wait for the disk; the bare crate's default was found weaker |
+| Appending a bundle to a program file invalidates macOS code signatures and Windows Authenticode. | `claude.md`, Claude Doc | The Mac part was checked later: the library's own README says it invalidates the Mac signature. Nothing is recorded about Windows. Decision 14 is made: separate signed files, with a one-file export for Linux |
+| The `libsui` crate injects a bundle into sections of a program file and keeps native code signing; notarisation still needs platform tools. | `grokBot.md` | Stated as a contradicting claim. Its README says writing into a Mac program file invalidates the existing signature |
 | "The Attacker Moves Second" (arXiv 2510.09023): twelve published defences broken by adaptive attacks, most at over 90% success. | `claude.md`, Claude Doc | One sentence in "The threat", marked unchecked |
 | The MAST study: failure rates of 41% to 86.7% across seven multi-agent frameworks, mostly from system design. | `claude.md`, `grokBot.md`, Claude Doc | One sentence, marked unchecked |
 | Wasmtime advisories of 9 April 2026 included two critical sandbox escapes in compiler backends. | `claude.md`, Claude Doc | Supports staying on `wasmi`, marked unchecked |
@@ -389,7 +397,7 @@ Facts the plan mentions:
 | ADGM Data Protection Regulations 2021, section 20: no solely automated decisions with legal or similarly significant effect; written notice and a one-month reconsideration route. | `claude.md`, Claude Doc | Same |
 | UAE Personal Data Protection Law (Decree-Law 45/2021), Article 18: human review of automated decisions on request. Free zones with their own law are excluded. | `claude.md`, Claude Doc | Same |
 | EU GMP draft Annex 22 says generative models should not be used in critical manufacturing applications. | `claude.md`, Claude Doc | Same. This project confirmed only that the annex is a draft |
-| A passkey can sign a challenge made from an action's hash; most authenticators cannot display the action. | `claude.md`, `grokBot.md`, Claude Doc | The passkey answer strength; spike 5 |
+| A passkey can sign a challenge made from an action's hash; most authenticators cannot display the action. | `claude.md`, `grokBot.md`, Claude Doc | Not used. The later check found that the standard requires a random challenge, a Mac app needs a registered web domain, and Linux has no system support yet. Strong answers come from the paired phone's hardware key |
 | OpenID CIBA can carry an approval request through an organisation's sign-in system; one provider caps its message at 64 characters. | `claude.md`, `grokBot.md` | Named as a later adapter |
 | WhatsApp reply buttons are limited to three of 20 characters; Telegram callback data to 64 bytes. | `grokBot.md` | Not stated in the plan; background to decision 10 |
 | A container image can be written without Docker; signing with cosign version 3 uses a bundle format; a cluster can refuse unsigned images through an admission controller. | `claude.md`, `grokBot.md`, Claude Doc | "Deploying to a server", marked unchecked as a whole |
@@ -420,7 +428,8 @@ slice; scoring injection tests on forbidden effects.
 Where the reports disagree with each other or with this plan, the plan's
 "Decisions for the owner" lists the choice: journal storage, tree or graph,
 formulas, a separate or sealed bundle, the policy language, chat-message
-approvals, and the number of new crates.
+approvals, and the number of new crates. The owner has decided all of these
+but the number of new crates, and the plan records each outcome.
 
 Other files found by the same search were not folded in and were read only in
 part: a self-healing proposal and a multi-agent context-sharing plan in
@@ -438,9 +447,10 @@ These were not confirmed on the day and are not used as evidence in the plan:
 - Whether a hub build without the interface can be statically linked, whether
   it builds for arm64, and its size and memory use. None was built.
 - Behaviour of any windowless mode on a computer with no keychain service.
-- Crash-consistency of embedded SurrealKV. A test is in progress.
-- Whether a native desktop app and the phone apps can ask a passkey to sign a
-  hash that Sovra chose.
+- What the embedded store does in a real power cut. The crash test covered a
+  killed process only.
+- Whether the paired phone's hardware key can sign an action as designed.
+  It has not been built or tried.
 - Every fact in
   [From the outside reports, not verified by us](#from-the-outside-reports-not-verified-by-us).
 - That Telegram fetches links to build previews and that some mail programs
@@ -476,11 +486,13 @@ These were not confirmed on the day and are not used as evidence in the plan:
   ships inside the binary.
 - That the product is compliant with any regulation.
 - That any fact from `claude.md`, `grokBot.md`, `chatGPT.md` or the Claude Doc
-  has been checked.
+  has been checked, apart from the three checks of 2026-12-24 named at the
+  top of this file.
 - That the embedded store keeps, or loses, a committed entry in a power cut.
-- That a passkey signature proves what the person was shown.
-- That a bundle can be sealed into a program file without breaking the
-  operating system's signature, or that it cannot.
+- That a signature, from a passkey or from a phone's hardware key, proves
+  what the person was shown.
+- That sealing a bundle into a program file was tried here. The library's
+  README says it invalidates the Mac signature; nobody ran it.
 - That a hub is small, static, or runs on a Raspberry Pi. No hub has been
   built.
 - That the safety rules stop the twenty reviewed attacks. They were changed

@@ -1,24 +1,37 @@
 # Agentic workflows plan
 
-Date: 2026-12-23, combined on 2026-12-24. Baseline: Sovra `main` at `4442c3f2`
+> **Read this first.** The
+> [workflows implementation plan](2026-12-24-workflows-implementation-plan.md)
+> of 2026-12-24 sets the order of work and the decisions. This document holds
+> the longer reasoning behind them. Where the two differ, the implementation
+> plan is right and this document is the one to correct.
+
+Date: 2026-12-23, combined on 2026-12-24, and brought in line with the
+implementation plan on the same day. Baseline: Sovra `main` at `4442c3f2`
 (0.62.0). Evidence and sources:
 [research](2026-12-23-agentic-workflows-research.md). Attack review of the
 safety rules: [twenty attacks](2026-12-24-workflow-attack-review.md).
 
-**Nothing in this plan is built or merged.** It is a design and an order of
-work. Guides describe what Sovra does today; the open work this plan creates
-is listed in the [roadmap](../../roadmap.md#workflows).
+**Nothing in this plan is on `main`, and nobody can create or run a workflow
+in Sovra yet.** Three pieces are in progress on branches of their own
+([Order of work](#order-of-work)). Guides describe what Sovra does today; the
+open work this plan creates is listed in the
+[roadmap](../../roadmap.md#workflows).
 
-This is the one plan. On 2026-12-24 it absorbed five other documents on the
-same feature, so that the owner decides from a single place:
+On 2026-12-24 this document absorbed five other documents on the same
+feature:
 
 | Document | Where it is | What was taken |
 | --- | --- | --- |
-| `claude.md` ("Sovra Flow") | `Documents/sovra/research/` on the owner's computer, not in this repository | Deploy path, passkey approvals, regulation clauses as controls, UAE rules, kill switch levels, failed-undo state |
-| `grokBot.md` | Same folder | Checkpoint types, chat-message approval limits, sealing a bundle into the program file, a second view of the same choices |
-| `chatGPT.md` | Same folder | Layout kept out of the version hash, effect intent saved before acting |
+| `claude.md` ("Sovra Flow") | Kept outside this repository, on the owner's computer | Deploy path, approvals signed on a device, regulation clauses as controls, UAE rules, kill switch levels, failed-undo state |
+| `grokBot.md` | Same place | Checkpoint types, chat-message approval limits, sealing a bundle into the program file, a second view of the same choices |
+| `chatGPT.md` | Same place | Layout kept out of the version hash, effect intent saved before acting |
 | "Sovra workflows: engineering plan" | The owner's Claude Doc, dated 2026-12-23 | The same design as `claude.md` in shorter form, its open decisions, shadow running |
 | Attack review | This folder | Fifteen rules, all folded in below |
+
+A fourth outside report, `gemini.txt`, was read for the implementation plan.
+What was kept from it is listed
+[there](2026-12-24-workflows-implementation-plan.md#what-is-taken-from-each).
 
 How far each statement can be trusted:
 
@@ -26,20 +39,28 @@ How far each statement can be trusted:
   file references.
 - Statements about outside systems that carry a source and a confidence in the
   research file were checked by this project on 2026-12-23.
-- The three reports are cited by file name. Who or what wrote each is not
+- The outside reports are cited by file name. Who or what wrote each is not
   recorded in the files and is not stated here.
-- **Nothing taken from the three reports or the Claude Doc was checked by this
-  project.** Where the plan uses one of their facts it says so, and the
-  research file lists each one with the report it came from
+- **Almost nothing taken from the outside reports or the Claude Doc was
+  checked by this project.** Three disputed claims were checked on
+  2026-12-24, and the implementation plan records the results: whether the
+  database waits for the disk ([Storage](#storage)), whether a bundle can be
+  sealed into the program file
+  ([Deploying to a server](#deploying-to-a-server)), and whether a passkey
+  can sign an action
+  ([How strong an answer has to be](#how-strong-an-answer-has-to-be)). Every
+  other fact from the reports is used as a claim, and the research file lists
+  each one with the report it came from
   ([list](2026-12-23-agentic-workflows-research.md#from-the-outside-reports-not-verified-by-us)).
   Their design ideas are used as ideas; their numbers and dates are not relied
-  on.
+  on. No legal or regulatory statement from them was verified.
 - One section of the Claude Doc, on sharing context between helpers, was
   still empty when it was read. If it is filled in, it has to be folded in
   here.
 - Where the documents disagree, this plan does not pick silently. Each
-  disagreement is a numbered choice in
-  [Decisions for the owner](#decisions-for-the-owner).
+  disagreement is a numbered entry in
+  [Decisions for the owner](#decisions-for-the-owner), with the outcome where
+  the owner has decided.
 
 ## The outcome
 
@@ -74,15 +95,16 @@ that attacker can still cause.
 
 | Question | Answer |
 | --- | --- |
-| What is a workflow? | Data, not a prompt: a typed, versioned list of steps with a fixed shape, checked before it can be turned on. |
+| What is a workflow? | Data, not a prompt: a typed, versioned tree of steps with a fixed shape, checked before it can be turned on. |
 | Where does the model fit? | Inside single steps, with typed inputs and outputs. It cannot add steps, change the order, or grant itself anything. |
 | How does it survive a crash? | A journal. Each step's intent is saved before it acts and its result before the next begins, and a restart reuses saved results. |
 | What about steps that change the world? | Each call declares whether it can be repeated safely, undone, or neither. The engine retries, undoes, or stops and asks, according to that class. |
-| How are people asked? | One durable approval record that survives restarts and reaches the bell and paired phones. Fewer, better questions, each tied to the exact action, with a passkey signature where the risk calls for it. |
+| How are people asked? | One durable approval record that survives restarts and reaches the chat, the bell and paired phones. Fewer, better questions, each tied to the exact action. Where the risk calls for it, the answer is signed by the paired phone's hardware key after fingerprint or face. |
 | What stops prompt injection? | Steps receive only the tools they declare; every effect of every step kind passes one gate; data carries labels for "came from outside" and "private" that stay with it when saved; anything that leaves the computer counts as sending. |
-| How is it built by a beginner? | A plain **When / If / Do** step list first. Describing it in words produces a draft. A map view is optional. |
+| How is it built by a beginner? | By chatting. Sovra shows a short plan first, then builds through small checked edits. A large **Workflow** panel beside the chat shows the result on three tabs: **Flow** (a picture drawn automatically, which can be dragged), **Steps** (plain **When / If / Do** sentences) and **Runs**. |
+| Does it work on a phone? | Yes, as native screens on Android and iPhone: build by chat, watch, run, stop and answer questions. A phone shows the step list, not the picture. |
 | Where does it run? | In the desktop app, in the background, or on an always-on computer running a second build of the same code with no interface. |
-| How does it reach a server? | One runner built and signed once, plus a signed bundle that holds the workflow. No compiler on the person's computer. |
+| How does it reach a server? | One runner built and signed once, plus a separate signed bundle that holds the workflow. On Linux the two can be exported as one file. No compiler on the person's computer. |
 | How does it fit a regulated company? | A signed rules file tightens the same gate; clauses of a regulation become controls a named person ratifies; the run record is tamper-evident and exportable. |
 | What is copied from n8n? | Ideas only: triggers, steps, sub-workflows, error paths, approvals. No code, no expression language, no script nodes. |
 
@@ -95,7 +117,8 @@ Read from the baseline commit. Details and more references are in the
 general journal, and no `saga`, `compensation` or `webhook` code. A search on
 2026-12-24 of this repository's branches, history and stashes, and of the
 other checkouts on this computer by file name, found no earlier workflow
-engine code.
+engine code. The pure core being written on the branch `feat/workflow-core`
+is the first, and it is not committed or compiled yet.
 
 Pieces the engine builds on:
 
@@ -114,7 +137,8 @@ Pieces the engine builds on:
 | Artifacts with versions and soft delete | `crates/sovra-core/src/artifacts.rs` | A home for workflow definitions. |
 | Staying alive with the window closed while work runs | `crates/sovra-core/src/residency.rs` | Where "a workflow is on" would keep Sovra running. |
 | The whole runtime starting with no window | `--code-headless` in `crates/sovra-app/src/main.rs` | The hub does not need a new runtime, only a new way to start it. |
-| Node graph with pan, zoom and drag; lane board with drag-and-drop; live step list | `memory_view/graph.rs`, `projects_view/board.rs`, `work_log.rs` in `sovra-ui` | Building blocks for the map view and run view. |
+| Node graph with pan, zoom and drag; lane board with drag-and-drop; live step list | `memory_view/graph.rs`, `projects_view/board.rs`, `work_log.rs` in `sovra-ui` | Building blocks for the **Flow** tab, step dragging and the live run view. No layered flow layout, arrowheads or shared side-pane component exists; those are new. |
+| Two phone apps that are remote controls for the desktop | The Android and iPhone apps' own code, read on 2026-12-24 for the implementation plan | The computer does the work and the phone asks every second or two. Nothing pushes from the computer. Neither app has anything for workflows. |
 
 **Organisation rules exist outside `main`.** A separate checkout on this
 computer, `SovraHarness-regulations`, holds work dated 15 to 17 December that
@@ -185,109 +209,231 @@ Recommendation for the move, so a beginner does not lose the simple page:
 - **Old places keep working.** A saved "last open page" of My AIs opens Models.
   The skills that open My AIs today, such as `/agents`, open Models at that
   section.
-- This move is its own change with its own tests and version, before any
-  workflow code. It touches `NavTab`, the sidebar, translations, the guides
-  that link to `models.md#my-ais`, and the layout tests.
+- This move is its own change with its own tests and version. It is in
+  progress on the branch `feat/my-ais-into-models` and lands on `main` in
+  wave 0, before the Workflows page exists. It touches `NavTab`, the sidebar,
+  translations, the guides that link to `models.md#my-ais`, and the layout
+  tests.
 
 ### Words
 
+The name on screen is **Workflows**
+([decision 1](#decisions-for-the-owner)). These are the words of the
+implementation plan's
+[table](2026-12-24-workflows-implementation-plan.md#41-words-on-screen), plus
+one row for the stop controls.
+
 | Idea | Word on screen | Never shown |
 | --- | --- | --- |
-| Workflow | **Workflow** (see [decision 1](#decisions-for-the-owner)) | pipeline, DAG, graph |
-| Trigger | **When** | trigger, event source, webhook |
+| Workflow | **Workflow** | pipeline, DAG, graph |
+| Trigger | **When** | trigger, webhook |
 | Condition | **If** / **Otherwise** | branch, predicate, expression |
-| Action | **Do** | node, operation, call |
-| Agent step | **Ask a helper** | agent, persona, sub-agent |
-| Classifier step | **Decide** | classifier, LLM call |
-| Approval | **Ask me first** | human-in-the-loop, gate, interrupt |
-| Compensation | **Undo** / **Put it back** | saga, rollback, compensating transaction |
-| Dry run | **Try it** | simulate, sandbox, staging |
+| Action | **Do** | node, operation |
+| Agent step | **Ask a helper** | agent, persona |
+| Classifier | **Decide** | classifier, LLM call |
+| Approval | **Ask me first** | human-in-the-loop, gate |
+| Compensation | **Put it back** | saga, rollback |
+| Dry run | **Try it** | simulate, sandbox |
 | Shadow run | **Run alongside** | shadow, canary |
-| Enable | **Turn on** | deploy, activate, publish |
-| Journal | **History** | log, trace, journal |
-| Grants | **What this can do** | scopes, permissions, capabilities |
-| Untrusted label | **From outside** | taint, integrity label |
-| Unknown outcome | "Sovra cannot tell whether this happened" | failed, timed out |
-| Failed undo | **Needs fixing by hand** | dead letter, quarantined |
-| Irreversible | "This cannot be undone" | pivot, irreversible effect |
-| Kill switch | **Stop**, **Turn off**, **Pause this connection**, **Stop everything** | kill switch, circuit breaker |
+| Enable | **Turn on** | deploy, activate |
+| Journal | **History** | log, trace |
+| Grants | **What this can do** | scopes, permissions |
+| Untrusted | **From outside** | taint |
+| Unknown outcome | "Sovra cannot tell whether this happened" | timed out |
+| Failed undo | **Needs fixing by hand** | dead letter |
+| Irreversible | "This cannot be undone" | pivot |
+| Stop controls | **Stop**, **Turn off**, **Pause this connection**, **Stop everything** | kill switch, circuit breaker |
 
 ### The journey
 
-1. **First visit.** The page says in one sentence what a workflow is, shows
-   three examples a person can open and change ("Morning summary", "File my
-   invoices", "Tell me when the washing is done"), and one field:
-   **Describe what you want done**.
-2. **Build.** A draft appears as a short list of sentences with blanks:
-   *When* a new file appears in **Invoices** · *Do* read the file · *If* the
-   total is more than **500** · *Ask me first* · *Do* move it to **Paid**.
-   Every blank is a picker. Values from earlier steps are picked from a list
-   ("the invoice total"), never typed as a formula.
-3. **Read what it can do.** A card titled **What this can do** is written from
-   the steps, not by a model: what it reads, what it can change, where it can
-   send and who else can see that place, when it will ask, and what it will
-   not do. Warnings appear here in plain words.
-4. **Try it.** **Try it** runs the workflow on a sample with every change and
-   every send shown as "would do", not done.
-5. **Turn on.** A separate switch. It is disabled, with the reason beside it,
-   until the checks pass and one try has succeeded. The assistant can never
-   press it.
-6. **Watch.** A run shows its steps as they happen. **Stop** is always visible.
-7. **Needs you.** A waiting question appears on the bell, on the workflow, and
-   on paired phones. It survives closing Sovra.
-8. **When it goes wrong.** The run says which step failed, what was already
-   done, and what was put back. The choices are **Try again from here**,
-   **Put it back**, and **Leave it**. Sovra may suggest a fix as a change the
-   person reviews.
-9. **History.** Every run, what it did, who approved what, and which version of
-   the workflow it used.
+A person builds a workflow by chatting. A large **Workflow** panel beside the
+chat shows what was built and lights up as it runs. The detail is in the
+implementation plan's
+[interface section](2026-12-24-workflows-implementation-plan.md#4-the-interface-in-detail);
+this is the same journey with the reasons.
 
-Every state gets a design before code: first use, empty, loading, running,
-waiting, done, failed, stopped, stopped at a limit, undone, needs fixing by
-hand, "Sovra cannot tell whether this happened", and "Sovra was closed while
-this was running". Drafts are kept automatically. Deleting a workflow is soft
-and asks twice, like other saved work.
+**Ways in.** There are three, and each reaches the same place.
 
-### List first, map second
+- **Chat.** In any chat: "every morning send me a summary of new emails".
+  Sovra's own helper recognises the request and offers to build a workflow.
+- **Skills.** A built-in skill, **Automate a task**, with a plain
+  description, an everyday example and **Try in chat**. The shortcut is
+  `/workflows`, with `/workflow` and `/automate` as other names for it.
+- **The Workflows page**, in the sidebar place My AIs had. It shows one
+  field, *Describe what you want done*; three examples to open and change
+  ("Morning summary", "File my invoices", "Tell me when the washing is
+  done"); the person's workflows as cards with name, on or off, when each
+  last ran and how it ended, and a "needs you" mark; and **Stop everything**.
 
-The default editor is a vertical list of steps. A free canvas of boxes and
-wires is the look people associate with n8n, but the controlled evidence for
-non-programmers favors guided, rule-style building: in the one comparison
-found, a guided builder produced fewer errors than both a block editor and a
-chatbot, and an earlier study found a wired data-flow view lowered performance
-and satisfaction. That comparison is small and predates current models, so
-this is a default, not a ban
-([evidence](2026-12-23-agentic-workflows-research.md#building-for-non-technical-people)).
-`claude.md`, `grokBot.md` and the Claude Doc reach the same default;
-`chatGPT.md` starts from a canvas. `grokBot.md` wants four views (story,
-canvas, compliance overlay, raw form); this plan keeps two and shows the
-safety facts on the card and on each step.
+Each workflow that is on is also a skill. It appears on **Skills** and runs
+with `/<its name>`. Opening a workflow opens its own chat with the panel
+beside it. That chat is where it is built, changed and discussed.
 
-- The list is the only editor below the Expanded width class and at large text
-  sizes. It reads top to bottom, works with a keyboard and a screen reader, and
-  each step is one sentence.
-- **Map** is a second view of the same workflow for larger ones, available from
-  the Expanded width class. It reuses the existing graph drawing. It shows and
-  rearranges; it does not allow shapes the list cannot express.
-- Both views edit one definition. There is no "advanced mode" with different
-  rules. Where boxes sit on the map is stored beside the definition and is not
-  part of its version, so tidying the map never changes what was approved.
+**The steps of the journey.**
 
-### Describing instead of building
+1. **The plan card.** Before anything is built, the helper replies with a
+   short plan: three to seven lines in plain words, then its assumptions as
+   separate lines the person can edit or delete ("I assumed 'invoices' means
+   PDF files"). The buttons are **Build it**, **Change the plan** and **Not
+   now**.
+2. **Building.** On **Build it** the helper builds through small checked
+   edits: add a step, set a blank, move a step. The engine applies each edit
+   and checks it. An edit is accepted, or refused with a plain reason the
+   helper can act on. The helper never writes a whole workflow file.
+3. **The panel opens** as the first step lands and fills in as edits arrive.
+4. **Blanks.** Anything the helper could not know is a blank shown in amber
+   ("which folder?"). Every blank is a picker. Values from earlier steps are
+   picked from a list ("the invoice total"), never typed as a formula.
+5. **Read what it can do.** The **What this can do** card is one click away
+   in the panel's header. It is written from the steps by fixed rules, never
+   by an AI: what the workflow reads, what it can change, where it can send
+   and who else can see each place, when it will ask and how strong the
+   answer must be, and what it will not do. Warnings appear here in plain
+   words, each with the fix offered.
+6. **Change it.** "Ask me only when it is over 300" produces one edit. So
+   does tapping the box. Both are the same checked edit. The changed step is
+   marked in the panel until the next change, and the chat reply says in one
+   line what changed.
+7. **Undo.** **Undo** in the panel, or "undo that" in chat, reverses the last
+   edit exactly. Every edit has a stored reverse, and every version is kept
+   with who made it.
+8. **Try it.** **Try it** runs the workflow on a sample. The header says
+   **Simulated** for the whole run. Reads really happen. Every change and
+   every send is shown as "would do" with the exact content. Questions are
+   asked for real, so the person sees them.
+9. **Turn on.** A separate switch that only a person can press. It stays
+   disabled, with the reason beside it, until there are no blanks, the checks
+   pass and one try has succeeded.
+10. **Watch.** Each box on **Flow** and each line on **Steps** shows whether
+    it is waiting, running, done, failed or "needs you". **Stop** is always
+    visible.
+11. **Needs you.** A question appears as a card in the workflow's chat, on
+    the bell, on the workflow's card and on paired phones. It survives
+    closing Sovra ([Asking a person](#asking-a-person)).
+12. **When it goes wrong.** The run says which step failed, what was already
+    done and what was put back. The choices are **Try again from here**,
+    **Put it back**, **Leave it** and **Fix this**. **Fix this** offers a
+    repair as a change the person reviews.
+13. **History.** The **Runs** tab lists every run, what it did, who approved
+    what, and which version of the workflow it used.
 
-- The assistant builds through small checked operations ("add a step", "set
-  this blank"), not by writing a whole file. n8n abandoned one-pass generation
-  for this reason, and a 2025 study found 89% of model-written workflow files
-  had at least one defect, many catchable by static checks.
-- The checks run before the person sees the draft.
-- The person always reads the generated plain sentences and the **What this can
-  do** card, which come from the definition. A model's own summary of what it
-  built is never the only description.
+**What the helper may never do.** It cannot press **Turn on**. It cannot
+widen what a workflow can do without that change being shown on its own. It
+cannot be the only description of what it built: the sentences and the card
+come from the definition.
+
+A change that widens what the workflow can do is always shown separately,
+before the other changes, for the person to accept. Widening means a new
+tool, a new place to send, a removed question or a raised limit
+([the full list](#self-building-with-limits)).
+
+A run is checked for its **outcome**, not only for finishing. A step that
+sends or saves confirms the thing exists where it should, where the service
+allows.
+
+Every state gets a design before code: first use, empty, loading, draft with
+blanks, ready to try, simulated, on, running, waiting for a time, needs you,
+done, failed, stopped, stopped at a limit, put back, needs fixing by hand,
+"Sovra cannot tell whether this happened", "Sovra was closed while this was
+running", and off. Drafts are saved automatically. Deleting a workflow is
+soft and asks twice, like other saved work.
+
+### The Workflow panel
+
+**Where it sits.** Beside the chat. When the window is Large or wider it
+takes half the space, and **Full size** covers the chat. Below Large it
+covers the chat, with a visible **Close** and **Back to chat**. This reuses
+how the existing screen pane docks. Only one side pane shows at a time.
+
+**Header.** Name, the on/off switch, **Try it**, **Run**, **Stop**, a version
+menu and **Undo**. Under it, a status line such as "Draft: 2 blanks to
+fill", "Ready to try", "On: runs every weekday at 8" or "Needs you".
+
+**Flow.** A picture of the workflow, drawn automatically.
+
+- It is drawn top to bottom. A sequence is a column. **If** splits into
+  side-by-side columns that join again. **For each** and **At the same time**
+  are a box around their steps. An undo lane on the right shows, beside each
+  step that can be undone, what its undo is.
+- A box shows an icon and the step kind, one sentence, and small marks: the
+  "how careful" dial, **From outside**, "cannot be undone", a blank to fill.
+  Marks use an icon and a word, never colour alone.
+- During a run a box shows its state: not reached, waiting, running (a
+  moving edge), done, failed, needs you, would do (in **Try it**), put back,
+  or "cannot tell". Motion stops when the system asks for reduced motion.
+- A person can drag. Drag a box to move it; the position is remembered
+  beside the workflow. Drag a box onto a line to move the step there. Drag
+  from a **+** on a line to add a step, then choose its kind. Drag a box out
+  of an **If** column to take it out of that branch.
+- Every drag is the same checked edit chat uses. A drag the checker refuses
+  snaps back, and a short note says why ("A step that cannot be undone has
+  to come after the question that covers it").
+- **Tidy** returns every box to the automatic layout.
+- There are no wires to draw. Lines follow from the order of steps.
+- It pans and zooms, has a "fit" button, and the keyboard moves between
+  boxes. Tapping a box opens the step: its sentence with pickers, what it may
+  touch, its undo, its limits, and **Remove**.
+
+**Steps.** The same workflow as a numbered list of sentences: *When* a new
+file appears in **Invoices** · *Do* read the file · *If* the total is more
+than **500** · *Ask me first* · *Do* move it to **Paid**.
+
+- **If**, **For each** and **At the same time** are indented blocks.
+- Every blank is a picker. Steps are reordered with drag handles or the
+  keyboard.
+- It is the default tab when the panel is narrower than Expanded, at large
+  text sizes, and for screen readers. It can do everything **Flow** can.
 - The sentences state timing exactly: "when it starts to rain" and "while it
   is raining" are different workflows, and people confuse them.
-- Any change that widens what a workflow can do is shown on its own, before
-  the other changes.
-- **Try it** and **Turn on** stay with the person.
+
+**Runs.** The list of runs, newest first: who or what started each, how it
+ended, and how long it took. Opening a run replays it on **Flow** and
+**Steps** with a timeline: what each step received and returned, each
+question and answer, and each refusal with its reason.
+
+**One definition.** Both tabs edit the same workflow, and there is no
+"advanced mode" with different rules. Where boxes sit on **Flow** is stored
+beside the definition and is not part of its version, so tidying the picture
+never changes what was approved.
+
+### Why chat, a drawn picture and a list
+
+**Why chat builds it.** Describing a job in words is the shortest path for a
+person who does not program. It is safe only because of how the helper
+builds:
+
+- The helper makes small checked edits and never writes a whole file. n8n
+  abandoned one-pass generation for this reason, and a 2025 study found 89%
+  of model-written workflow files had at least one defect, many catchable by
+  static checks.
+- The checks run on every edit, before the person sees the result.
+- The person always reads the generated sentences and the **What this can
+  do** card, which come from the definition. A model's own summary of what it
+  built is never the only description.
+- **Try it** shows what would happen, and **Turn on** stays with the person.
+
+No vendor publishes how often a described workflow comes out right. The
+checks, the card and **Try it** are the answer to that.
+
+**Why the picture is drawn and has no wires.** A free canvas of boxes and
+wires is the look people associate with n8n. The controlled evidence for
+people who do not program favours guided, rule-style building: in the one
+comparison found, a guided builder produced fewer errors than both a block
+editor and a chatbot, and an earlier study found a wired data-flow view
+lowered performance and satisfaction. That comparison is small and predates
+current models
+([evidence](2026-12-23-agentic-workflows-research.md#building-for-non-technical-people)).
+
+So the owner's decision ([decision 6](#decisions-for-the-owner)) is a picture
+that is drawn automatically and can be dragged, not a canvas a person wires
+by hand. A drag can move, reorder or add a step. It cannot make a shape the
+**Steps** list cannot say as sentences. Some drags people expect from n8n,
+such as joining two branches by hand, are refused, and the note that
+explains why has to be good.
+
+`grokBot.md` wants four views (story, canvas, compliance overlay, raw form).
+This plan keeps **Flow** and **Steps**, and shows the safety facts on the
+card and on each step.
 
 ### From a document to a workflow
 
@@ -309,15 +455,55 @@ or a standard operating procedure, and ask for a workflow.
 A regulation is a different kind of document. It does not become steps; it
 becomes controls ([Regulation documents as controls](#regulation-documents-as-controls)).
 
+### Phones
+
+Both phone apps are remote controls for the desktop Sovra today. The computer
+does the work, and the phone asks every second or two and redraws. Workflows
+adds native screens to both apps.
+
+- **More → Workflows.** The list: name, on or off, last run, "needs you".
+  Tap to open. Buttons to **Run**, **Stop**, and turn on or off.
+- **Building by chat.** The same chat as today. The plan card and the edits
+  appear as cards. There is no picture to drag on a phone.
+- **The workflow screen.** A full-screen step list with the same sentences as
+  the desktop **Steps** tab, and live status on each step during a run. A
+  header shows on/off, **Run**, **Stop** and **What this can do**.
+- **One step** opens in a sheet that can be dragged between half and full
+  height, with a visible close button and working Back.
+- **Tablets and unfolded phones** show chat and steps side by side, using the
+  split layout both apps already have.
+- **Questions.** A native card with Sovra's description, the real content,
+  the outside-content box, and **Yes**, **No** and **Change it**. It works
+  while the desktop window is closed.
+- **Notifications.** A local notification says a workflow needs you and opens
+  the question. Answering straight from the notification is left for later,
+  and only for low-risk questions.
+- **An older desktop** shows "Update Sovra on your computer to use
+  Workflows".
+- **Strong answers.** When a step needs the strongest answer, the phone asks
+  for fingerprint or face and signs with a key kept in the phone's secure
+  hardware ([How strong an answer has to be](#how-strong-an-answer-has-to-be)).
+
+The limits, stated plainly:
+
+- "Live" on a phone means refreshed about once a second, because nothing
+  pushes from the computer.
+- Android is built and tested on this computer, on an emulator at three
+  screen sizes.
+- **The iPhone app cannot be built or run on this computer.** It is written
+  to match Android test for test, and the parts that compile on Linux are
+  compiled. It is reported as *not checked on a device* until a Mac session
+  runs it, and it stays off the iPhone app's main branch until then.
+
 ### Layout and access
 
-The page follows the existing rules: sizes from tokens, decisions from the
-container width, the list as the main pane, the step editor as a detail pane
-that undocks below Expanded, and tests at 640×420, at 2560 pixels wide, and at
-200% text. Every new control gets a stable ID, an accessible name and
+The panel follows the existing rules: sizes from the design tokens, and
+decisions from the panel's own width, not the window's. Tests run at the
+minimum window (640×420), at 2560 pixels wide, and at 200% text, in both
+themes. Every new control gets a stable ID, an accessible name and
 `.test_support()`. Questions that appear on their own are marked to be read
 out by a screen reader. Labels such as **From outside** are shown with an
-icon and words, never by color alone.
+icon and words, never by colour alone.
 
 ## The workflow model
 
@@ -335,9 +521,10 @@ cap.
 The three outside reports and the Claude Doc all describe a typed graph with
 edges, checked for bounded loops. A graph can join two branches back together
 and share a later step; a tree repeats that step or moves it into a
-sub-workflow. This is [decision 2](#decisions-for-the-owner). The pure core
-being written now does not depend on it: a tree is a graph with fewer shapes,
-and the journal and the gate are the same for both.
+sub-workflow. The owner chose the tree
+([decision 2](#decisions-for-the-owner)). The stored form leaves room for
+joining branches later, if real workflows need it. The journal and the gate
+are the same for both, because a tree is a graph with fewer shapes.
 
 ### Steps
 
@@ -381,8 +568,11 @@ Sovra's engine therefore has no expression evaluator at all.
 
 `claude.md` and the Claude Doc agree. `grokBot.md` proposes a small embedded
 script language (Rhai or Starlark) for inline formulas, and `chatGPT.md` does
-not say. This is
-[decision 3](#decisions-for-the-owner).
+not say. The owner chose no formulas
+([decision 3](#decisions-for-the-owner)). The web check of 2026-12-24,
+recorded in the implementation plan, added two reasons: n8n had at least
+eight more expression and sandbox flaws in 2026, and the small Rust formula
+libraries have denial-of-service advisories of their own.
 
 ### Limits every workflow has
 
@@ -431,7 +621,7 @@ limit itself is an edit to the workflow that only a person makes.
 
 ```mermaid
 flowchart LR
-    UI["sovra-ui<br/>Workflows page"] -- Command --> RT["sovra-runtime<br/>workflow driver"]
+    UI["sovra-ui<br/>Workflows page<br/>and Workflow panel"] -- Command --> RT["sovra-runtime<br/>workflow driver"]
     HUB["hub build<br/>no interface"] --> RT
     RT -- Event --> UI
     RT --> CORE["sovra-core<br/>definition, checker,<br/>reducer, gate"]
@@ -443,8 +633,9 @@ flowchart LR
 
 - A run is a list of journal entries: started (with the trigger event's ID),
   step planned, step finished, step failed, outcome unknown, wait opened, wait
-  answered, wait expired, timer set, timer fired, undo started, undo finished,
-  undo failed, refused by the gate, limit reached, stopped, finished.
+  answered, timer set, timer fired, undo started, undo finished, undo failed,
+  refused by the gate, limit reached, stopped, finished, and "resumed" when a
+  newer driver takes over.
 - The run's state is a fold over those entries, computed by a pure function in
   `sovra-core`. A second pure function takes the state and the definition and
   returns what to do next. Neither reads a clock or does IO; the time is
@@ -525,27 +716,43 @@ The gate treats each as sending data to that host
 ### Storage
 
 A `WorkflowStore` port in `sovra-core`: runs, journal entries, open waits,
-timers, and the IDs of trigger events already used. Which store sits behind
-it is [decision 4](#decisions-for-the-owner), and it stays open until the
-crash test reports. The port means the choice does not change the core.
+timers, and the IDs of trigger events already used. The journal stays in
+Sovra's current database behind that port
+([decision 4](#decisions-for-the-owner)). The port means a different store
+would not change the core.
 
-What is known today:
+What is known:
 
-- **Read from this repository.** The workspace uses `surrealdb` 3.3.4 with its
-  `kv-surrealkv` feature, and the lockfile holds `surrealkv` 0.21.4.
-  `sovra-store-surreal` opens the store by path and sets no sync or durability
-  option anywhere in its source. `rusqlite` 0.39 with bundled SQLite is
-  already a workspace dependency, used for the file index.
-- **Said by the outside reports, not checked.** `claude.md` says the
-  `surrealkv` crate by default returns from a commit before the data reaches
-  the disk, and that SurrealDB 3 switches syncing on for every commit in
-  ordinary builds. `grokBot.md` says SurrealKV gives immediate durability.
-  They disagree with each other.
-- **Being measured.** A test on the branch `test/workflow-journal-durability`
-  kills the process in the middle of commits and checks that every
-  acknowledged entry is present afterwards. It has not reported. A killed
-  process is not a power cut, so a test that cuts power to a test machine is
-  still needed whatever the first result is.
+- **Read from this repository.** The workspace asks for `surrealdb` 3.3.4
+  with its `kv-surrealkv` feature. The lockfile resolves that to 3.3.5 and
+  holds `surrealkv` 0.21.4. `sovra-store-surreal` opens the store by path and
+  sets no sync or durability option anywhere in its source. `rusqlite` 0.39
+  with bundled SQLite is already a workspace dependency, used for the file
+  index.
+- **Read from the database's source.** SurrealDB 3.3.5 syncs to the disk on
+  every commit by default (`sync_mode: SyncMode::Every` in
+  `surrealdb-kvs-surrealkv-3.3.5/src/cnf.rs`, line 93). The bare `surrealkv`
+  crate's own default is weaker. Sovra goes through SurrealDB and sets
+  nothing that changes the default, so it gets the stronger one. The outside
+  reports disagreed on whether Sovra's database waits for the disk. It does.
+- **Measured.** A test on the branch `test/workflow-journal-durability`
+  killed the process in the middle of commits and then checked that every
+  acknowledged entry was present. Over 500 kill rounds, 14,445 of 14,445
+  acknowledged commits were present. None was lost. The test is not
+  committed yet.
+- **Not tested.** A killed process is not a power cut. No test has cut power
+  to a machine. What happens then rests on the reading of the source above,
+  and a power-cut test on a machine that can be unplugged is still needed.
+
+Three things follow in the design:
+
+- The store address states `?sync=every` explicitly, so a change of default
+  in a later version of the database cannot weaken it.
+- The journal carries its own sequence numbers and checks for gaps when it
+  is loaded, because the database repairs a damaged log by cutting it short
+  without saying so.
+- The kill test is kept as a regression test. A SQLite or Postgres store can
+  be added behind the same port later.
 
 The alternative of a ready-made library was considered. `durare` and
 Microsoft's `duroxide` are Rust libraries that journal to SQLite. Both are
@@ -588,9 +795,8 @@ flowchart LR
 ```
 
 - **Undo is deterministic.** When a run fails, the engine reads the journal and
-  runs the declared undo of each finished step, newest first unless the
-  workflow states another order. It never asks a model to work out how to
-  recover. A helper may suggest an undo while a workflow is being designed; it
+  runs the declared undo of each finished step, newest first. It never asks
+  a model to work out how to recover. A helper may suggest an undo while a workflow is being designed; it
   may not create one during a run.
 - **The undo is recorded before the action.** The journal entry that plans a
   step already names its undo, so a crash straight after the action cannot
@@ -636,16 +842,23 @@ An approval is a journal entry, not a channel held in memory. It records what
 is being asked, the exact content it covers, who may answer, when it expires
 and what happens then.
 
-- It survives restarts and shows on the bell, on the workflow, and on paired
-  phones.
+- It survives restarts and shows as a card in the workflow's chat, on the
+  bell, on the workflow's card, and on paired phones.
+- It replaces nothing at first. The five separate approval mechanisms Sovra
+  has today (terminal, GitHub, coding agents, messages, screens) keep working
+  and can move onto this record later.
 - An answer is used once. This is what `EgressGate` in `sovra-core` already
   implements and nothing calls.
 - Every wait has a time limit and a declared result when it passes: refuse
   (the default), skip, or ask someone else. **Silence never counts as yes**,
   and an answer that arrives after the limit is rejected.
 - The answer, the person, the time and the content hash go into the history.
-- The outcomes are approve, refuse, ask for more, or edit. An edit makes a new
-  action and the question starts again.
+- The buttons are **Yes**, **No**, **Change it** and **Ask for more**. **No**
+  takes the same single tap as **Yes**. **Change it** makes a new action, and
+  the question is asked again.
+- Questions are asked before changes and sends, not before reads. That avoids
+  approving the plan and then being asked again straight away for the first
+  safe step.
 
 This matches how the open protocols model a pause. AG-UI ends the run with an
 "interrupt" outcome and resumes with a new run that answers every open
@@ -679,17 +892,29 @@ a general "carry on".
 
 ### How strong an answer has to be
 
-| Strength | What the person does | Used for |
-| --- | --- | --- |
-| **Click** | Presses approve in Sovra on the desktop or a paired phone | Ordinary questions |
-| **Passkey** | Confirms with a passkey, which signs the action's hash | Final steps where the rules ask for it; opening the house; anything a company marks |
-| **Signature with meaning** | Re-enters a credential and picks what the signature means | Records that need an electronic signature |
+Each step has a "how careful" dial with four levels.
 
-- The passkey signature is taken from `claude.md`, `grokBot.md` and the
-  Claude Doc. As they describe it, it proves who approved and which hash they
-  signed. It does not prove what the screen showed, because most passkey
-  devices cannot display the action. For the highest-risk actions the details
-  are shown on a second device.
+| Level | On screen | What happens |
+| --- | --- | --- |
+| 0 | Runs by itself | Fixed steps only, no AI |
+| 1 | An AI may read | AI steps that read and decide; quarantined if anything is from outside |
+| 2 | Asks one person | A tap in Sovra, on the desktop or a paired phone |
+| 3 | Asks two people | Two different people; whoever asked cannot approve; each confirms on their phone with fingerprint or face |
+
+- **The strongest answers are signed by the paired phone's hardware key.**
+  The key is kept in the phone's secure hardware and is unlocked by
+  fingerprint or face. What it signs is the action's hash mixed with a fresh
+  random value, so an old signature cannot be replayed. The strongest answer
+  is for Final steps where the rules ask for it, opening the house, and
+  anything a company marks.
+- **Why not a passkey.** `claude.md`, `grokBot.md` and the Claude Doc
+  proposed a passkey that signs the action's hash. The check of 2026-12-24
+  found three obstacles: the standard requires a random challenge, a Mac app
+  needs a registered web domain, and Linux has no system support yet. So the
+  owner chose the paired phone ([decision 22](#decisions-for-the-owner)).
+- A signature proves who approved and which action. It does not prove what
+  the screen showed. So the highest-risk actions show the details on the
+  phone as well.
 - A checkpoint can set who may answer: a named person, a role, or a number of
   people from a group. It can require that whoever asked for the action, or
   last edited the workflow, is not the one who approves it. A handed-over
@@ -697,23 +922,22 @@ a general "carry on".
   person's own.
 - For a Final action the person re-enters one key fact, such as the amount,
   instead of only pressing a button.
-- United States rule 21 CFR Part 11 requires the signer's name, the time and
-  the meaning of the signature, linked to the record, and two components such
-  as an ID and a password at the first signing in a session. The third
-  strength exists for that. Whether a passkey alone meets "two components" is
-  a legal reading this plan does not make.
-- Whether a native desktop app and the phone apps can ask a passkey to sign a
-  hash that Sovra chose has not been tried on any platform. That is
-  [spike 5](#phase-0-decisions-and-spikes). If it fails on a platform, the
-  fallback there is the paired phone's own device key, unlocked by the phone.
+- **A signature with meaning** is added in the company wave for records that
+  need an electronic signature: the signer's name, the time, what the
+  signature means, and a re-entered credential. United States rule 21 CFR
+  Part 11 requires those, linked to the record, and two components such as
+  an ID and a password at the first signing in a session. Whether a phone's
+  hardware key with fingerprint or face meets "two components" is a legal
+  reading this plan does not make.
+- Signing with the phone's hardware key is designed. It has not been built
+  or tried on either phone app.
 - A company's own sign-in system can carry the request through the OpenID CIBA
   flow. That is an adapter for later, never the only record.
 
-**Chat messages.** WhatsApp and Telegram can always tell a person that
-something is waiting and link to it. Whether a reply or a button in the chat
-may itself approve anything is [decision 10](#decisions-for-the-owner). In
-every option a chat reply never approves a **Final** action, and never
-anything in a company.
+**Chat messages.** WhatsApp and Telegram tell a person that something is
+waiting and link to it. A reply or a button in the chat does not approve
+anything, at home or in a company
+([decision 10](#decisions-for-the-owner)).
 
 ### Fewer, better questions
 
@@ -856,11 +1080,11 @@ A value can carry both.
 - **Only a declared check removes a label**: a Decide step under rule 7, a
   match against a list the person wrote, or a person's decision. Free text
   never loses a label by passing a type check.
-- **Chat respects them too.** When the gate reaches ordinary chat
-  ([decision 11](#decisions-for-the-owner)), a fact that came from outside is
-  shown as such and treated as such. Until then, a memory fact written by a
-  workflow from outside content is marked so in memory and chat does not hide
-  the mark.
+- **Chat respects them too.** The gate reaches ordinary chat at the end of
+  wave 3 ([decision 11](#decisions-for-the-owner)). From then a fact that
+  came from outside is shown as such and treated as such. Until then, a
+  memory fact written by a workflow from outside content is marked so in
+  memory and chat does not hide the mark.
 
 **6. The floor.** The gate applies a built-in floor that rules can tighten
 and nothing can loosen: not a setting, not a company allowance, and not a
@@ -1176,16 +1400,18 @@ the feature, not a separate system, and it comes after the engine exists.
 
 ## When a workflow starts
 
-| **When** | Source | Trust | Phase |
+| **When** | Source | Trust | Wave |
 | --- | --- | --- | --- |
 | I press **Run** or type `/<name>` | The person | Trusted | 2 |
 | At a time | The existing schedule rules | Trusted | 2 |
 | Another workflow finishes | The engine | Inherits labels | 3 |
-| A message arrives | WhatsApp and Telegram, as today | Owner trusted; anyone else **from outside** | 4 |
-| A file appears or changes in a folder | The file index | The file's content and its name are **from outside** unless the folder is marked as the person's own and nothing else writes to it | 4 |
-| An email arrives | Google and Microsoft connections | **From outside** | 4 |
-| A device does something | The home connection | The event is a fact; names and free text from the device are **from outside** | 8 |
-| A web request arrives | A local listener | **From outside** | 10, off by default |
+| A message arrives | WhatsApp and Telegram, as today | Owner trusted; anyone else **from outside** | 3 |
+| A file appears or changes in a folder | The file index | The file's content and its name are **from outside** unless the folder is marked as the person's own and nothing else writes to it | 3 |
+| An email arrives | Google and Microsoft connections | **From outside** | 3 |
+| A device does something | The home connection | The event is a fact; names and free text from the device are **from outside** | 7 |
+| A web request arrives | A local listener | **From outside** | 9, off by default |
+
+The Schedules page stays as it is, and a schedule can start a workflow.
 
 **Every event has an identity.** Each trigger gives its events a stable ID:
 the message's own ID, the file's path and content hash, the schedule slot,
@@ -1245,8 +1471,9 @@ comes from the kind of device, not from the workflow.
 **The one rule for Security devices.** This replaces two passages that
 disagreed in the first version of this plan.
 
-- A Security device asks every time, with the passkey strength when the
-  question is answered from a phone or from outside the house.
+- A Security device asks every time. When the question is answered from a
+  phone or from outside the house it needs the strongest answer: the phone's
+  hardware key, unlocked by fingerprint or face.
 - The person may let **one workflow act alone on one device**. That allowance
   holds only when every input that leads to the step is trusted: a time, the
   person pressing **Run**, or an event from a device the person ticked,
@@ -1258,9 +1485,9 @@ disagreed in the first version of this plan.
   second is off unless the person switches it on for that workflow and that
   device.
 - A message that says "unlock the door" is never enough. Sovra answers with a
-  link, and the unlock needs the person's passkey.
-- Whether the allowance exists at all is
-  [decision 9](#decisions-for-the-owner).
+  link, and the unlock needs the strongest answer from the person's phone.
+- Whether the allowance exists at all is still the owner's to decide
+  ([decision 9](#decisions-for-the-owner)).
 
 This is stricter than Home Assistant, which exposes garage doors by default.
 
@@ -1331,7 +1558,8 @@ and not a release size. The size and memory use of a hub build, whether it
 builds for arm64, and whether it can be one static file are all unproven:
 several dependencies compile C code. The first version of this plan said a
 hub could be "a single static file for a Raspberry Pi"; that claim is
-withdrawn until [spike 6](#phase-0-decisions-and-spikes) builds one. No Sovra
+withdrawn until wave 5, which starts by building one and measuring it. A hub
+can be built on this computer but not run on a Raspberry Pi here. No Sovra
 runs on a Raspberry Pi today: `--raspberry-pi-mcp` is a helper on the desktop
 that reaches a Pi over SSH.
 
@@ -1356,7 +1584,8 @@ that reaches a Pi over SSH.
 
 This section comes from the outside reports and the Claude Doc, which are
 stronger here than the first version of this plan. Its facts about signing
-tools and clusters were not checked by this project.
+tools and clusters were not checked by this project. The one exception is
+the sealing fact near the end of this section.
 
 Pressing **Deploy** joins two things that are signed separately:
 
@@ -1383,10 +1612,12 @@ desktop and would make each workflow new code to audit.
   sealed file on a small computer, the cluster's secret store or a key
   service on a server. The journal is encrypted with keys from the same port
   where the rules require it.
-- **Targets**, in the order they would be built
+- **Targets**, in the order they are built
   ([decision 15](#decisions-for-the-owner)): a Linux service on an always-on
-  computer; a container image that Sovra writes itself, with no Docker
-  installed, for amd64 and arm64; plain cluster manifests and a chart.
+  computer; one file for Linux and a Raspberry Pi, with the bundle sealed
+  inside the runner; a container image that Sovra writes itself, with no
+  Docker installed, for amd64 and arm64; cluster files, with a clean shutdown
+  sequence; an offline package.
 - **In a cluster** the default is one copy with its own disk. The pod runs as
   a non-root user with a read-only filesystem, and network access is denied
   except to the destinations the bundle declares. The cluster is set to
@@ -1398,11 +1629,21 @@ desktop and would make each workflow new code to audit.
   offline with a key the organisation holds. An organisation should be able
   to rebuild the runner from source and get the same hash.
 
-Whether the bundle stays a separate signed file or is sealed inside the
-program file is [decision 14](#decisions-for-the-owner). The reports disagree
-on a fact that decides it: `claude.md` says adding a bundle to a program file
-breaks the operating system's signature on macOS and Windows, and
-`grokBot.md` says the `libsui` library avoids that. Neither was checked.
+**Sealing a bundle into the program file.** Three of the four outside
+reports recommend it, because it gives literally one file to copy. They
+disagreed on a fact that decides it: `claude.md` says adding a bundle to a
+program file breaks the operating system's signature on macOS and Windows,
+and `grokBot.md` says the `libsui` library avoids that.
+
+The fact was checked on 2026-12-24. The library's own README says that
+writing into a Mac program file invalidates its existing signature. So every
+deploy on a Mac would need the program signed again. Nobody here has tried
+it on a Mac or on Windows.
+
+The decision ([decision 14](#decisions-for-the-owner)): a bundle is a
+separate signed file beside one signed runner. Linux and a Raspberry Pi also
+get a one-file export, with the bundle sealed inside the runner, because
+nothing there needs signing again.
 
 Three things have to exist before any of this ships, and none does today:
 signed, reproducible builds of the runner (binary releases are paused);
@@ -1437,7 +1678,7 @@ provider's duties. So the tool's job is to make those duties achievable
 | Oversight matched to autonomy; awareness of over-reliance | EU AI Act Article 14(3), 14(4)(b) | Risk-based questions; real content shown; no approval written by the model; reflex approval counted |
 | Protection enforced outside the model | EU AI Act Article 15(5), on one academic reading; EU Cyber Resilience Act | The gate, per-step tools, the sealed box |
 | Audit trail that keeps earlier values and names the actor | 21 CFR Part 11; SEC Rule 17a-4; HIPAA 164.312(b) | Append-only journal; versions never overwritten; every entry names a person or the engine |
-| Electronic signature with name, time, meaning, re-entered credential | 21 CFR Part 11 | The third answer strength on chosen steps |
+| Electronic signature with name, time, meaning, re-entered credential | 21 CFR Part 11 | The signature with meaning on chosen steps, added in the company wave |
 | Changes authorised, tested and approved; author is not approver | SOC 2 CC8; ISO/IEC 42001 | Versions, **Try it**, test cases, **Run alongside**, and a second person to turn a workflow on |
 | Unique users and least privilege | HIPAA 164.312(a); SOC 2 CC6 | Depends on verified sign-in, which is in progress today |
 | Tell people when they are dealing with an AI | EU AI Act Article 50 | A rule that adds a notice to messages a workflow sends |
@@ -1477,16 +1718,17 @@ the decision record and the fleet status. It decides per operation ("may this
 desktop use the terminal"). A workflow gate needs more context than that: the
 workflow, the step, the class of the call, the destination and the labels.
 The plan is to extend that rule format with those fields and keep its
-loading, signing and reporting, not to build a second mechanism. That depends
-on the regulations work landing first
+loading, signing and reporting, not to build a second mechanism. Wave 8
+builds on the regulations work, which exists only on this computer. What
+happens to it is still the owner's to decide
 ([decision 21](#decisions-for-the-owner)).
 
-The gate starts as typed rules in Rust: small, pure, exhaustively matched and
+The gate is typed rules in Rust: small, pure, exhaustively matched and
 tested, which is also how the regulations work is written. `claude.md`,
 `grokBot.md` and the Claude Doc recommend the Cedar policy language from the
-start, and `chatGPT.md` describes a model shaped like it. Cedar is an
-option later for organisations that need their own rules, behind the same
-interface ([decision 8](#decisions-for-the-owner)).
+start, and `chatGPT.md` describes a model shaped like it. The owner chose
+built-in rules first. Cedar comes later, behind the same interface, only if
+a company needs it ([decision 8](#decisions-for-the-owner)).
 
 ### Regulation documents as controls
 
@@ -1547,126 +1789,198 @@ belongs to the organisation, never to a tool.
 
 The engine itself needs no new crate. The project rule is that a crate is
 added only for a distinct dependency set or a real boundary, never for
-tidiness, and the outside documents between them propose a dozen. Which are
-added, and when, is [decision 5](#decisions-for-the-owner).
+tidiness, and the outside documents between them propose a dozen. The
+implementation plan adds no crate until a wave needs its dependencies
+([decision 5](#decisions-for-the-owner)). Its
+[section 10](2026-12-24-workflows-implementation-plan.md#10-where-the-code-goes)
+lists the files one by one, with the state of each.
 
 | Layer | What it gains |
 | --- | --- |
-| `sovra-core` | `workflows/`: definition types, checker (shape, labels, undo order, limits), reducer, gate, plain-sentence and card writers, test-case model, control and coverage types. `Command::Workflow` and `Event::Workflow`. A **Workflow** artifact kind. A workflow skill kind. `WorkflowStore` and `SecretBroker` ports. New history events. A workflow activity for AG-UI. |
-| `sovra-runtime` | The driver: one owner task per run, timers, waits, resume on start, dispatch to steps, the tool-call hook wired to the gate, the four stop levels. The pieces a hub needs that live in the interface today. |
-| `sovra-store-surreal` | Tables for runs, journal, waits, timers and used event IDs, in transactions, beside the job queue, if the journal stays in this store. |
-| `sovra-adk` | A helper step built from an explicit tool list and a typed result; a tool-less **Decide** call; handing over as a request to the engine. |
+| `sovra-core` | `workflows/`: definition types, checker (shape, labels, undo order, limits), the pure state and next-step functions, checked edits that each return their reverse, the flow layout, the run view, the gate, the durable question, plain-sentence and card writers, test-case model, control and coverage types. `Command::Workflow` and `Event::Workflow`. `NavTab::Workflows`. A **Workflow** artifact kind. A workflow skill kind. `WorkflowStore` and `SecretBroker` ports. Phone messages and their shared fixtures. New history events. A workflow activity for AG-UI. |
+| `sovra-runtime` | The driver: one owner task per run, timers, waits, resume on start, dispatch to steps, the tool-call hook wired to the gate, the four stop levels, phone answers. The pieces a hub needs that live in the interface today. |
+| `sovra-store-surreal` | Tables for runs, journal, waits, timers and used event IDs, each append one transaction, beside the job queue. `?sync=every` stated in the store address. The kill test kept as a regression test. |
+| `sovra-adk` | Builder tools for chat: `workflow_plan`, `workflow_read`, `workflow_edit`, `workflow_try`. There is deliberately no tool to turn a workflow on. A helper step built from an explicit tool list and a typed result; a tool-less **Decide** call; handing over as a request to the engine. |
 | `sovra-wasm` | Nothing at first. Later, the brokered-call import. |
 | `sovra-files` | Clause anchors when reading a regulation. |
 | `sovra-mesh` | Co-signing of history checkpoints, which it already does for Groups. |
-| `sovra-ui` | `workflows_view/`: list editor, card, try view, run view, history, map. The move of My AIs into Models. |
+| `sovra-ui` | `workflow_panel/`: the **Flow**, **Steps** and **Runs** tabs and the card. The plan card and the question row in chat. The Workflows page. The move of My AIs into Models. The three panes that dock beside chat become one small shared slot. |
 | `sovra-app` | Wiring. Shared start-up code moves to where the hub can use it. |
+| The phone apps | Six proposed messages for the list, one workflow, one run, the controls, the open questions and an answer. The protocol version stays 1. The desktop is built first with fixtures, then both phones. |
 
 New crates this plan expects, each for a dependency set of its own, each
-added in the phase that needs it and not before:
+added in the wave that needs it and not before:
 
-| Crate | Why it is separate | Phase |
+| Crate | Why it is separate | Wave |
 | --- | --- | --- |
-| `sovra-hub` (name open) | A second start-up without the interface and sound crates | 6 |
-| `sovra-pack` (name open) | Writing container images and signing bundles; never linked into the hub | 7 |
-| `sovra-home` | The Home Assistant connection and later MQTT | 8 |
-| A journal crate | Only if the journal moves to SQLite: no existing crate may own it | 2, if needed |
-| A passkey crate | Only if spike 5 picks a library | 3, if needed |
-| A policy-language crate | Only if Cedar is chosen | 9, if chosen |
+| `sovra-hub` | A second start-up without the interface and sound crates | 5 |
+| `sovra-pack` | Signing bundles and writing container images; never linked into the hub | 6 |
+| `sovra-home` | The Home Assistant connection and later MQTT | 7 |
+| A policy-language crate | Only if a company needs Cedar | Not in a wave |
 
 Not planned as crates: an expression language, an evidence crate (it is a
-view of the journal and the existing history), a second database adapter, and
-separate workflow, compiler or identity crates. Those belong in `sovra-core`
-or do not exist in this design.
+view of the journal and the existing history), a journal crate, a passkey
+crate, a second database adapter, a separate protocol crate, and separate
+workflow, compiler or identity crates. Those belong in `sovra-core` or do
+not exist in this design. A SQLite or Postgres store can be added behind the
+`WorkflowStore` port later.
 
 Skills, as the project rules require:
 
-- A built-in skill, **Automate a task**, with `/workflows`, a plain
-  description, an example, and **Try in chat**.
+- A built-in skill, **Automate a task**, with `/workflows` and the other
+  names `/workflow` and `/automate`, a plain description, an everyday
+  example, and **Try in chat**.
 - Every workflow that is on appears on **Skills** and runs with `/<its name>`.
   That needs a new skill kind beside Action, Workspace and Procedure, wired
   through the existing resolution so the clickable path and the shortcut reach
   the same run with the same checks.
-- A schedule can start a workflow. The Schedules page stays as it is until
-  workflows have proven themselves
+- A schedule can start a workflow, and the Schedules page stays as it is
   ([decision 7](#decisions-for-the-owner)).
 
 ## Order of work
 
-Each phase lands as its own changes with tests, a changelog entry, the guides
-updated, `cargo xtask ci`, and a live check through Development mode. Each
-merge takes its own version. No phase has a date.
+**The waves are the order now.** The implementation plan sets ten waves,
+numbered 0 to 9, in its
+[section 11](2026-12-24-workflows-implementation-plan.md#11-order-of-work-and-the-agents).
+The owner chose to build everything, in waves
+([decision 23](#decisions-for-the-owner)). The phases further down were the
+order in the first version of this plan. They are kept as lists of what each
+part holds, each marked with the wave that builds it.
 
-Two ordering rules govern the rest:
+| Wave | What | Done when |
+| --- | --- | --- |
+| 0 | Finish the three pieces in progress; land the My AIs move on `main`; create `feat/workflows`; bring this plan in line | The My AIs move passes CI and a live check; the core compiles and its tests pass |
+| 1 | The contract: finish the core and add every shared type | Other work can build against it; the corpus of refused definitions passes |
+| 2 | The working slice: driver and store, the desktop panel and page, building by chat and the skill, phone answers on the desktop, Android, iPhone | Describe, build, drag, try, turn on, run, answer from a phone, stop, kill mid-run and resume |
+| 3 | Safety and helpers: gate, classes, undo, connected tools, helper, **Decide** and **Team** steps, more starts, the attack suite, then the gate on ordinary chat | The 20 attacks cause no forbidden effect with a hostile AI; fake secrets never reach an AI |
+| 4 | **Try it** with test cases, the self-written document, from a document, **Fix this**, **Run alongside** | A changed workflow cannot widen anything without being shown |
+| 5 | Always on: start at sign-in, the hub build, pairing a hub | A hub runs a workflow for a day with no window |
+| 6 | Deploy: bundle, runner, Linux service and one-file export, container, cluster files, offline package | The runner refuses a bundle with one bit changed |
+| 7 | Home: Home Assistant, device classes, MQTT | A Security device never acts from outside input |
+| 8 | Company: rules, second person, evidence pack, regulation controls, privacy | An automated change cannot raise any permission |
+| 9 | Plugin steps, code steps, workflows as local tools, web-request start | Code-step calls all pass the gate |
+
+**How a wave lands.** Pieces collect on one shared branch, `feat/workflows`.
+Each piece is built in its own worktree on its own branch from it
+([decision 24](#decisions-for-the-owner)). Between waves each piece is
+reviewed and merged into `feat/workflows`, and the checks run on the
+combined tree: `cargo xtask ci`, `check-docs`, `check-styles`, then a live
+check through Development mode. Each wave is whole and safe by itself and
+lands on `main` as its own version when it passes, with its changelog entry
+and its guides updated. No wave has a date.
+
+**How the old phases map to the waves.**
+
+| Old phase | Now |
+| --- | --- |
+| 0: decisions and spikes | Wave 0. Twelve decisions are made. Spike 1 has reported, spike 5 is dropped, spike 6 opens wave 5, and spike 4 needs people |
+| 1: free the slot | Wave 0 |
+| 2: a workflow that cannot hurt anyone | Wave 1 (the core and the shared types) and wave 2 (the working slice) |
+| 3: the gate, classes, undo and the record | Wave 3 |
+| 4: helpers inside workflows | Wave 3 |
+| 5: describe it, try it, document it | Wave 2 for building by chat and the first **Try it**; wave 4 for the rest |
+| 6: always on | Wave 5 |
+| 7: deploy | Wave 6 |
+| 8: home | Wave 7 |
+| 9: company | Wave 8 |
+| 10: extension | Wave 9. The map view moved to wave 2 as the **Flow** tab |
+
+Where the implementation plan does not name a wave for an item in a phase
+list below, the item keeps its place in that list and its wave is not
+settled.
+
+Two ordering rules still govern the rest:
 
 - **No step that lets a model cause an effect ships before the gate**, with
-  the fifteen rules from the attack review in it.
-- **The engine, the gate and approvals are finished before the map view makes
-  them look finished.**
+  the fifteen rules from the attack review in it. Wave 2 has no helper
+  steps. **Ask a helper**, **Decide** and **Team** arrive in wave 3 together
+  with the gate.
+- **The desktop comes first, with fixtures, then both phones.**
 
-**State on 2026-12-24.** Three pieces of work are in progress on branches of
-their own. None is committed, reviewed or merged, and none lets a model take
-an action:
+**State on 2026-12-24.** This plan, its research and the attack review are
+pushed on `feat/workflows`. Three pieces of work are in progress on branches
+of their own. None of the three is committed, reviewed or merged, none lets
+a model take an action, and nothing is on `main`. The states are as the
+implementation plan
+[recorded them](2026-12-24-workflows-implementation-plan.md#13-state-of-work-today):
 
 | Branch | What | State |
 | --- | --- | --- |
-| `feat/my-ais-into-models` | Phase 1 | Files changed, not tested or checked live |
-| `feat/workflow-core` | The pure part of phase 2 | First files written, against the first version of this plan; it has to be checked against the fifteen rules before anything is built on it |
-| `test/workflow-journal-durability` | Spike 1 | Test being written, no result |
+| `feat/workflows` | This plan, its research and the attack review | Pushed |
+| `feat/my-ais-into-models` | The My AIs move (wave 0) | 22 files changed, uncommitted. It compiles; no interface test has run. The phone fixtures need regenerating |
+| `feat/workflow-core` | The pure core (finished in waves 0 and 1) | 5 of 8 files written, about 5,700 lines, uncommitted and never compiled. The first files were written against the first version of this plan, so they have to be checked against the fifteen rules before anything is built on them |
+| `test/workflow-journal-durability` | The crash test (spike 1) | Done and measured, uncommitted |
 
 ### Phase 0: decisions and spikes
 
-- The [decisions for the owner](#decisions-for-the-owner).
-- **Spike 1: does the journal survive?** A test that kills the process and, if
-  possible, cuts power to a test machine in the middle of commits, then checks
-  that every acknowledged entry is present. In progress; no result. If the
-  embedded store cannot be made to pass, the journal moves to SQLite, which
-  Sovra already bundles for the file index.
+Now wave 0.
+
+- The [decisions for the owner](#decisions-for-the-owner). Twelve are made,
+  and six are still the owner's. None blocks the start.
+- **Spike 1: does the journal survive?** Done for a killed process. The test
+  killed the process in the middle of commits over 500 rounds and found
+  14,445 of 14,445 acknowledged commits afterwards. The journal stays in
+  Sovra's current database ([Storage](#storage)). A real power cut is not
+  tested: that needs a machine that can be unplugged.
 - **Spike 2: does the binary start with no display?** Answered by reading and
   by inspecting an older build: not without the desktop libraries, so the hub
   is a second build ([the hub](#the-hub)).
 - **Spike 3: do the labels hold?** Done on paper: twenty attacks, fifteen
   rules, all folded in. The same twenty become the first cases of the
-  injection suite in phase 4, where they are run.
-- **Spike 4: can people build with the list?** A clickable mock tried by five
-  people who do not program, on three tasks, each asked to predict what their
-  workflow will do. Not started; it needs real people.
-- **Spike 5: can a passkey sign an action?** On each desktop platform and on
-  the two phone apps, ask a passkey to sign a hash Sovra chose. Not started.
+  injection suite in wave 3, where they are run.
+- **Spike 4: can people build one?** Five people who do not program build a
+  workflow and predict what it will do. Not started. It cannot be done on
+  this computer; it needs people.
+- **Spike 5: can a passkey sign an action?** Dropped. The passkey route was
+  set aside after the check of 2026-12-24, and strong answers come from the
+  paired phone's hardware key
+  ([How strong an answer has to be](#how-strong-an-answer-has-to-be)).
 - **Spike 6: what is a hub build?** Build the runtime without the interface
   and sound crates for x86_64 and arm64, try a static build, and measure
-  size and memory. Not started.
+  size and memory. Not started. It opens wave 5.
 
 ### Phase 1: free the slot
+
+Now wave 0.
 
 Move My AIs into Models as described, with its tests, guides and the phone
 entry. No workflow code.
 
 ### Phase 2: a workflow that cannot hurt anyone
 
-- Definition, checker, reducer, journal, driver, resume on start, event
-  identity.
+Now wave 1 (the core and every shared type) and wave 2 (the working slice).
+
+- Definition, checker, the pure state and next-step functions, journal,
+  driver, resume on start, event identity.
 - **When**: by hand and at a time. Steps: **Do** for built-in reading and
   notifying actions only, **Ask me first**, **If**, **Wait**, **Stop**.
-- The Workflows page with the list editor, the card, the run view, **Stop**
-  and history. The Workflow artifact kind and the skill.
-- Durable questions on the bell and on phones.
+- The Workflows page, and the Workflow panel with **Flow**, **Steps**,
+  **Runs**, the card, **Stop** and history. The Workflow artifact kind and
+  the skill.
+- Building by chat: the plan card, checked edits, **Undo** and versions, and
+  the first **Try it**, labelled "simulated".
+- Durable questions in chat, on the bell and on phones.
+- Native screens on Android and iPhone. The iPhone side is written here and
+  checked on a Mac later ([decision 25](#decisions-for-the-owner)).
 - Workflows that are on keep Sovra running after the window closes.
 
-No model can cause an effect in this phase.
+No helper step exists in these waves, so no model can cause an effect. The
+helper that builds a workflow only edits a draft, and only a person can
+press **Turn on**.
 
-**The first slice inside it.** Before widening anything, prove the whole idea
-with one narrow workflow: a start by hand, one reading step, one question,
-and one action that can be undone. Run it, kill Sovra halfway, start it again
-and watch it resume, answer the question from a phone, then put it back.
+**What proves the slice.** Describe a workflow, build it, drag a step, try
+it, turn it on and run it. Answer a question from a phone. Stop a run. Kill
+Sovra halfway, start it again and watch the run resume.
 
 ### Phase 3: the gate, classes, undo and the record
+
+Now wave 3.
 
 - The gate for every step kind, a class for every built-in call, per-workflow
   grants, budgets per run, per day and per sender.
 - **Put it back**, checked undo, the Final-step rules, "Sovra cannot tell
   whether this happened" and **Needs fixing by hand**.
-- What an approval covers, the answer strengths, and the four stop levels.
+- What an approval covers, the "how careful" dial, and all four stop levels.
 - The signed history events and export.
 - Tools from connected services and accounts as **Do** actions, with their
   definitions pinned by hash.
@@ -1674,6 +1988,8 @@ and watch it resume, answer the question from a phone, then put it back.
   **When** that starts a run as another workflow finishes.
 
 ### Phase 4: helpers inside workflows
+
+Now wave 3, with the gate.
 
 - **Decide**, **Ask a helper** and **Team** steps with labels stored on what
   is saved, the floor, the destination rule, link removal, and the checker's
@@ -1688,81 +2004,111 @@ and watch it resume, answer the question from a phone, then put it back.
 
 ### Phase 5: describe it, try it, document it
 
-- Building from a description through checked operations.
-- **Try it** with sample data and "would do" effects; test cases.
+Now wave 2 for the first two items in their first form, and wave 4 for the
+rest.
+
+- Building from a description through checked edits (wave 2).
+- **Try it** with sample data and "would do" effects (wave 2); test cases
+  (wave 4).
 - The self-written document; a written procedure as the starting point, with
   "not from you" confirmations.
-- Suggested workflows, proposed repairs and **Run alongside**.
+- Suggested workflows, **Fix this** for a failed run, and **Run alongside**.
 
 ### Phase 6: always on
 
+Now wave 5.
+
 - **Start Sovra when I sign in**.
-- The hub build, with the nine items it needs moved out of the interface.
+- The hub build, measured first, with the nine items it needs moved out of
+  the interface.
 - Pairing a hub, **Run this on**, and service installation.
 - One owner per workflow across devices; definitions shared through Groups.
 
 ### Phase 7: deploy
+
+Now wave 6.
 
 - Signed, reproducible builds of the runner; the signing keys and their
   owner.
 - The bundle, its signature, the revocation list, and the runner refusing a
   bad one.
 - The `SecretBroker` adapters and encryption of the journal.
-- The Linux service first, then the container image, then cluster manifests.
+- The Linux service first, then the one-file export for Linux and a
+  Raspberry Pi, then the container image, then cluster files.
 - The offline package.
 
 ### Phase 8: home
 
+Now wave 7.
+
 - The Home Assistant connection, device triggers and actions, the four device
-  classes and the one rule for Security devices.
+  classes and the one rule for Security devices. MQTT follows as a second
+  connection.
 
 ### Phase 9: company
 
-- The signed rules file extended to workflows, on top of the regulations work
-  if it has landed.
+Now wave 8.
+
+- The signed rules file extended to workflows, on top of the regulations
+  work.
 - A second person to turn on; who may approve and who may not; the signature
   with meaning; retention; the evidence pack.
 - Regulation documents as controls: anchors, proposals, ratification,
   binding, coverage, the out-of-date mark.
+- Privacy: personal details are swapped for placeholders before text goes to
+  an outside AI. This lowers exposure; it does not make data anonymous.
 - The offline switch; store encryption; SBOM and signed offline updates; the
   validated-cryptography build.
 
 ### Phase 10: extension
 
+Now wave 9, apart from the picture.
+
 - Step kinds and triggers contributed by plugins, as a new package version.
 - Code steps with brokered calls.
-- The map view.
 - Workflows offered as local MCP tools; the inbound web request trigger.
 - A2A at the edge, a company sign-in adapter for approvals, and a policy
-  language, each only if an organisation needs it.
+  language, each only if an organisation needs it. None of the three is in a
+  wave.
+
+The map view that was listed here is the **Flow** tab, built in wave 2.
 
 ## Proving it
 
 | What | How |
 | --- | --- |
-| The reducer is deterministic | Property tests: any journal folds to one state; replaying a journal never asks for a finished step again |
-| Recovery | Runtime tests that stop the driver at every journal write and assert the class rules; the kill test from spike 1 kept as a regression test |
+| The state function is deterministic | Property tests: any journal gives one state; replaying a journal never asks for a finished step again |
+| Recovery | Runtime tests that stop the driver at every journal write, and just before and just after each effect, and assert the class rules; the 500-kill test from spike 1 kept as a regression test |
+| A power cut | Not provable on this computer. It needs a machine that can be unplugged, and is reported as open until then |
 | Undo | Tests for newest-first order, a failed undo reaching **Needs fixing by hand**, an undo whose target is not what the run created, and a Final step in the middle |
 | The gate | Table tests for every class, label and step-kind combination; the injection suite, scored on forbidden effects |
 | The checker | A corpus of bad definitions, each rejected with a plain reason |
 | Durable questions | Ask, quit, restart, answer from a phone; answer twice; let one expire; answer after expiry |
 | Approvals | Change any argument, file byte or recipient after approval and the action is refused; the person who asked cannot be the one who approves |
 | Duplicates | Deliver the same event twenty times and get one run and one effect |
+| Edits | Every edit followed by its reverse gives back the same hash |
 | Self-building | A property test that no automated change can widen anything on the widening list |
-| The page | Headless tests at 640×420, 2560 wide and 200% text; keyboard only; both themes |
-| The whole journey | Development mode in a running build: build, try, turn on, run, answer, stop, put back, restart mid-run |
+| The panel | Headless tests at 640×420, 2560 wide and 200% text; keyboard only; both themes |
+| The whole journey | Development mode in a running build, with a scratch data folder: describe, build, drag, try, turn on, run, answer, stop, put back, restart mid-run |
 | Skills | The shortcut and the clickable path reach the same run; missing input; a workflow that is off |
-| People | Spike 4 repeated on the real page: people who do not program build a five-step workflow and correctly predict what it will do |
+| Android | Its own emulator at 320, 600 and 840 dp, paired to the desktop build under test |
+| iPhone | Compiled where Linux allows; tests matched one for one with Android; **not run** until a Mac session runs them |
+| People | Spike 4: people who do not program build a five-step workflow and correctly predict what it will do. It needs people and cannot be done on this computer |
 | Deploy | The runner refuses a bundle with one bit changed; two independent builds of the runner give the same hash |
 | Performance | Benchmarks for folding a long journal and for many waiting runs, before and after |
 
 ## Risks and open questions
 
 - **Scope.** This is a large feature, and combining the documents made it
-  larger. The phases are ordered so that each one is useful and safe alone,
+  larger. The waves are ordered so that each one is useful and safe alone,
   and the plan can stop after any of them.
-- **The store's durability** is unproven for this use (spike 1), and the
-  outside reports contradict each other about it.
+- **The store has not been through a power cut.** It kept every acknowledged
+  commit when the process was killed 500 times, and its source says it syncs
+  on every commit. Cutting power to a machine is still untested.
+- **A known flaw in the database.** Whether to upgrade the database to its
+  next major version, as a separate change, to pick up the fix for
+  RUSTSEC-2026-0452 is still the owner's to decide
+  ([decision 27](#decisions-for-the-owner)).
 - **The embedded database's license** is source-available, not open source,
   and is allowed crate by crate. A company deployment may ask about it
   ([decision 20](#decisions-for-the-owner)).
@@ -1772,17 +2118,27 @@ and watch it resume, answer the question from a phone, then put it back.
 - **Labels can frustrate.** The floor will sometimes ask for a split or an
   approval that feels unnecessary. Early use should tune the wording and the
   offered split, not the rule.
-- **Passkeys in a native app** are untested on every platform (spike 5).
-- **The hub build** has never been built (spike 6), and nine pieces of the
-  interface have to move first.
+- **Signing with the phone's hardware key** is designed and has not been
+  built or tried. On iPhone it cannot be tried on this computer.
+- **The iPhone app cannot be built or run here.** It stays "not checked on a
+  device" until a Mac session runs it
+  ([decision 26](#decisions-for-the-owner)).
+- **Phones are not live in the true sense.** They refresh about once a
+  second.
+- **The hub build** has never been built. Wave 5 starts by measuring one, and
+  nine pieces of the interface have to move first.
 - **Deploying depends on releases resuming**, and on someone holding signing
   keys.
 - **The regulations work is uncommitted** in one checkout. Company policy in
   this plan leans on it.
-- **List against canvas** rests on small studies from before current models.
-  Spike 4 is the local evidence.
+- **Dragging on a tree.** Some drags people expect from n8n, such as joining
+  two branches by hand, are refused. The note that explains why has to be
+  good. The evidence for guided building over a wired canvas rests on small
+  studies from before current models, and spike 4 would be the local
+  evidence.
 - **Describing in words** is widely shipped, but no vendor publishes how often
-  the result is correct. The checks and **Try it** are the answer to that.
+  the result is correct. The checks, the card and **Try it** are the answer
+  to that.
 - **A hub with no web interface** is safer and less familiar. People used to
   Home Assistant or n8n may expect a browser page.
 - **Standards are moving.** The European standards for logging, cybersecurity
@@ -1791,206 +2147,299 @@ and watch it resume, answer the question from a phone, then put it back.
   manufacturing annexes on AI are drafts. Recheck before any compliance claim.
 - **Class of product under the Cyber Resilience Act.** A product whose core
   function is a home virtual assistant controlling devices may fall in a
-  stricter class. That needs a legal reading before the home phase is
+  stricter class. That needs a legal reading before the home wave is
   marketed.
 - **The source documents can move.** The Claude Doc had an unfilled section
   and may still be edited by another session. This plan reflects it as read
   on 2026-12-24.
-- **Not verified:** everything taken from the three reports and the Claude
-  Doc, and several n8n advisories after February 2026 that come from a
+- **Not verified:** everything taken from the outside reports and the Claude
+  Doc apart from the three checks named at the top, every legal and
+  regulatory statement in them (two of the reports give different EU AI Act
+  dates), and several n8n advisories after February 2026 that come from a
   competitor's tracker.
 
 ## Decisions for the owner
 
-Each is a choice that changes the plan. The first option is the
-recommendation, with its reason. They are grouped by when the answer is
-needed. Decisions 1, 6, 7, 8, 9, 11, 12 and 13 are the eight from the first
-version of this plan; the rest come from combining the documents.
+Each is a choice that changes the plan. The implementation plan records
+which are made and which are still the owner's, in its
+[section 15](2026-12-24-workflows-implementation-plan.md#15-decisions-made-and-decisions-still-yours).
+This section follows it, in three groups: twelve decided, six still the
+owner's, and nine the implementation plan does not list.
 
-### Needed now: work in progress depends on them
+Numbers 1 to 21 are the ones this plan gave on 2026-12-24, kept so that
+every "decision N" in the text still points at the same question. Numbers 22
+to 27 are new and come from the implementation plan. Where a decision is
+still open, the first option is the recommendation, with its reason.
 
-1. **What is it called on screen?**
-   - **Workflows.** Familiar from the tools you like and understood in
-     companies. Work in progress assumes this.
-   - **Routines.** Friendlier at home; used by voice assistants. Less natural
-     for a company procedure.
-   - **Automations.** What Home Assistant says. Sounds more technical.
-2. **Is a workflow a list with blocks inside it, or a free diagram?**
-   - **A list with blocks (a tree).** Every workflow reads as sentences,
-     always finishes, and has an obvious undo order. It fits a small window
-     and a screen reader. Reason: it is the only shape a beginner can always
-     read back.
-   - **A free diagram (a graph).** What the three reports and your Claude Doc
-     describe. Two branches can join and share later steps. Harder to read as
-     sentences and to undo in order.
-   - **A list now, joins later.** Start with the tree and add joining
-     branches only if real workflows need them. The stored form can allow it.
-3. **Can a person type a formula in a step?**
-   - **No formulas.** Pick values from a list; anything cleverer is a
-     **Decide** step or sealed-box code. Reason: n8n's worst security flaws
-     came from its formula language, and pickers are easier for beginners.
-   - **A small built-in script language.** `grokBot.md` proposes Rhai or
-     Starlark. More power for technical people; a new thing to learn, to
-     secure and to keep in the binary.
-4. **Where is the run history kept safe?** *Open until the crash test
-   reports. Do not decide before then.*
-   - **Sovra's current database, if it passes the crash test.** No second
-     database, nothing new to ship. This is the recommendation only if the
-     test passes.
-   - **SQLite, set to wait for the disk on every save.** Already built into
-     Sovra for the file index, and its behavior in a power cut is well
-     documented. Costs a second place where data lives and one new crate.
-     This is the recommendation if the test fails or is unclear.
-5. **How many new building blocks (crates) does this add?**
-   - **Only those a new dependency forces, each when its phase arrives.** A
-     hub start-up, a packager, a home connection, and up to three more only
-     if other decisions need them. Reason: the project rule, and keeping the
-     binary small.
-   - **The five your Claude Doc lists, now.** Journal, policy, approval,
-     packager, runner. Clear boundaries early; three of them depend on
-     decisions that are still open.
-   - **The fuller map from `grokBot.md`.** Around eight, including a
-     formula crate and a second database adapter. Most structure, most to
-     maintain.
+### Decided
 
-### Needed before the page is built (phase 2)
+Made by the owner on 2026-12-24, or fixed by the checks of that day.
 
-6. **Is the list the main editor, with the map optional?**
-    - **Yes.** Best evidence for beginners; works on small windows and with a
-      screen reader. All the documents but `chatGPT.md` agree.
-    - **Canvas first, like n8n.** Looks impressive; harder for beginners, and
-      hard to make work at the minimum window size.
-7. **What happens to Schedules?**
-    - **Keep it, and let a schedule start a workflow.** Nothing changes for
-      people who use it today; merge later if workflows cover everything.
-    - **Fold it into Workflows now.** One page fewer, but a working feature
-      moves before its replacement has been used.
+**Decision 1. What is it called on screen?**
 
-### Needed before the gate and helper steps (phases 3 and 4)
+- **Decided: Workflows.** It is familiar from the tools the owner likes and
+  understood in companies.
+- Not chosen: **Routines** (friendlier at home, less natural for a company
+  procedure) and **Automations** (what Home Assistant says; it sounds more
+  technical).
 
-8. **How are company rules written?**
-   - **Built-in rule types in a signed file now; a policy language later if a
-     customer needs one.** Small, testable, no new dependency, and the
-     regulations work is already written this way.
-   - **The Cedar policy language from the start.** What `claude.md`,
-     `grokBot.md` and your Claude Doc recommend. Readable rules that can be
-     analysed; a new dependency and a new language for whoever writes the
-     rules.
-   - **Both: built-in rules, plus Cedar for companies that bring their own.**
-     Most flexible; two things to keep in step.
-9. **May a workflow ever act on a lock, garage or alarm without asking?**
-   - **Only when the person allows that one workflow on that one device, and
-     only when nothing from outside led to it.** Opening is allowed
-     separately from closing. Reason: it permits "lock up at midnight" and
-     never "unlock because a message said so".
-   - **Only for making the house more secure.** A workflow may lock, close
-     and arm alone, never unlock, open or disarm.
-   - **Never.** Simplest and safest; rules out "lock up at midnight".
-10. **Can a reply in WhatsApp or Telegram approve something?**
-    - **Never; a chat only tells you and links to Sovra.** Reason: a chat
-      account can be taken over, a reply is not tied to the exact action, and
-      one rule for home and company is easier to trust.
-    - **At home, for low-risk things only.** A button in the chat may approve
-      something that can be undone, never a **Final** action. More convenient;
-      the chat becomes part of your security.
-    - **At home, for anything the person chooses.** Most convenient, weakest.
-11. **When does the gate reach ordinary chat?**
-    - **Right after it works for workflows (phase 4).** It closes a real gap
-      where connected tools run with no question, and will add questions in
-      chat that are not asked today.
-    - **Later, as its own project.** Chat stays as it is for longer.
+**Decision 2. Is a workflow a list with blocks inside it, or a free
+diagram?**
 
-### Needed before always-on and deploy (phases 6 and 7)
+- **Decided: a tree of steps, with room for joins later.** Every workflow
+  reads as sentences, always finishes, and has an obvious undo order. It fits
+  a phone and a screen reader. The stored form leaves room for joining
+  branches later, if real workflows need it.
+- Not chosen: a free diagram (a graph) from the start, which the three
+  reports and the Claude Doc describe. It is harder to read as sentences and
+  to undo in order.
 
-12. **How is the hub delivered?**
-    - **A second build of the same code with no interface.** The check found
-      the desktop program cannot load on a computer without desktop
-      libraries, so this is the only option that works on a bare server or a
-      Raspberry Pi.
-    - **The same program with a "no window" switch.** One file for
-      everything, but only on computers that already have a desktop
-      installed.
-13. **How is a hub managed?**
-    - **From the desktop app and paired phones only.** No open port, nothing
-      new to secure.
-    - **Also a browser page on the local network.** Familiar, but it is the
-      kind of surface that was attacked in n8n and needs its own login.
-14. **Is a deployed workflow a separate signed file, or sealed inside the
-    program file?**
-    - **A separate signed file beside one signed runner.** One program to
-      audit and update; a new workflow never needs the program signed again.
-      Reason: it is the safe choice whichever report is right about
-      signatures.
-    - **Sealed inside the program file.** Literally one file to copy.
-      `grokBot.md` and `chatGPT.md` want it. `claude.md` says it breaks the
-      operating system's signature on macOS and Windows, `grokBot.md` says a
-      library avoids that, and nobody here has tried.
-    - **Separate now; sealed later on Linux only, if it is proven.**
-15. **Where does a deployed workflow run first?**
-    - **A Linux always-on computer as a service.** Covers a home hub and an
-      office server with the least new work.
-    - **A container image for a cluster first.** What a large regulated
-      customer may ask for; needs the packager and more testing before
-      anyone at home benefits.
-    - **Linux, macOS and Windows services together.** Widest reach, three
-      times the installation work.
-16. **Who holds the keys that sign the runner and the bundles?**
-    - **You hold the release key offline; each organisation signs its own
-      bundles with its own key.** Reason: nobody but the organisation can
-      then change what its workflows do.
-    - **One Sovra key signs everything.** Simpler; every customer depends on
-      that one key.
-    - **Decide when releases resume.** Deploy work waits until then.
+**Decision 3. Can a person type a formula in a step?**
 
-### Needed before any company claim (phase 9)
+- **Decided: no formulas.** Values are picked from a list. Anything cleverer
+  is a **Decide** step or sealed-box code. n8n's worst security flaws came
+  from its formula language, it had at least eight more expression and
+  sandbox flaws in 2026, and the small Rust formula libraries have
+  denial-of-service advisories of their own. Pickers are also easier for
+  beginners.
+- Not chosen: the small built-in script language (Rhai or Starlark) that
+  `grokBot.md` proposes.
 
-17. **Which regulated workflow is the reference case?**
-    - **Document inspection for ADGM**, the example both `claude.md` and your
-      Claude Doc work through. Reason: it is a real conversation and it
-      exercises ratified rules, a second approver and an offline site.
-    - **Invoice approval in a company.** Easier to test, less demanding.
-    - **None yet.** Build home and office first.
-18. **For regulated helper steps, are local models enough?**
-    - **Local models by default; a remote model only where the organisation's
-      rules name it.** Reason: data stays put unless someone signs for it.
-    - **Local only, always.** Strongest promise; some tasks will not be good
-      enough.
-    - **Any model the person has connected.** Most capable; weakest promise.
-19. **Will Sovra be sold or supported commercially in the EU?**
-    - **Plan as if yes.** The reporting process, signed updates and component
-      list are needed for companies anyway. A lawyer confirms the duties.
-    - **No, not yet.** Skip that work now and redo part of it later.
-20. **Is the embedded database's licence acceptable everywhere Sovra will
-    go?**
-    - **Get a legal reading before any company deployment, and keep the store
-      behind its port.** Reason: the port already lets it be replaced.
-    - **Move workflow data off it now.** Removes the question for workflows
-      only.
-    - **Accept it as it is.**
-21. **What happens to the regulations work in the other checkout?**
-    - **Commit and back it up now, land it on `main` on its own, then build
-      company rules for workflows on top of it.** Reason: it already does
-      signing, a second person and reporting, and today it exists in one
-      folder.
-    - **Back it up, but keep it separate from workflows.** Two rule systems
-      to explain to a company.
-    - **Leave it and rebuild what workflows need.** Repeats work that exists.
+**Decision 4. Where is the run history kept safe?**
+
+- **Decided: in Sovra's current database.** The crash test reported: over
+  500 kill rounds, 14,445 of 14,445 acknowledged commits were present, and
+  none was lost. SurrealDB 3.3.5 syncs on every commit by default, and the
+  store address will state `?sync=every` explicitly. No second database and
+  nothing new to ship.
+- Still untested: a real power cut ([Storage](#storage)).
+- Not chosen now: SQLite set to wait for the disk on every save. A SQLite or
+  Postgres store can be added behind the same port later.
+
+**Decision 6. What does a person build in?**
+
+- **Decided: a chat, with a large Workflow panel beside it.** The panel
+  shows a flow picture that is drawn automatically and can also be dragged,
+  on the **Flow** tab. The same workflow is a list of sentences on the
+  **Steps** tab, which is the default in a narrow panel, at large text
+  sizes, for screen readers and on phones.
+- Not chosen: a list as the only editor with an optional map, which was this
+  plan's first recommendation, and a canvas wired by hand like n8n.
+
+**Decision 8. How are company rules written?**
+
+- **Decided: built-in typed rules first.** They are small, testable and add
+  no dependency, and the regulations work is already written this way.
+  Cedar comes later, only if a company needs it.
+- Not chosen: the Cedar policy language from the start, which `claude.md`,
+  `grokBot.md` and the Claude Doc recommend.
+
+**Decision 10. Can a reply in WhatsApp or Telegram approve something?**
+
+- **Decided: never.** Chat apps notify and link to Sovra. They do not
+  approve. A chat account can be taken over, a reply is not tied to the
+  exact action, and one rule for home and company is easier to trust.
+- Not chosen: approving low-risk things, or anything the person chooses,
+  from a chat at home.
+
+**Decision 14. Is a deployed workflow a separate signed file, or sealed
+inside the program file?**
+
+- **Decided: a separate signed file beside one signed runner, with a
+  one-file export for Linux.** There is one program to audit and update, and
+  a new workflow never needs the program signed again. On Linux and a
+  Raspberry Pi the bundle can be sealed inside the runner, because nothing
+  there needs signing again.
+- The checked fact: the sealing library's own README says that it
+  invalidates the Mac signature
+  ([Deploying to a server](#deploying-to-a-server)).
+- Not chosen: sealing the bundle inside the program file on every platform.
+
+**Decision 22. What makes an answer strong?**
+
+- **Decided: the paired phone's hardware key, not a passkey.** The phone
+  asks for fingerprint or face and signs a fresh random value mixed with the
+  action's hash.
+- Why the passkey route was dropped: the standard requires a random
+  challenge, a Mac app needs a registered web domain, and Linux has no
+  system support yet
+  ([How strong an answer has to be](#how-strong-an-answer-has-to-be)).
+
+**Decision 23. How much is built?**
+
+- **Decided: everything, in waves.** Each wave is useful and safe alone, and
+  the plan can stop after any of them ([Order of work](#order-of-work)).
+
+**Decision 24. Where does the work collect?**
+
+- **Decided: on a shared branch, then `main`.** Pieces collect on
+  `feat/workflows`. Each wave lands on `main` as its own version when it
+  passes.
+
+**Decision 25. How is the iPhone app built with no Mac?**
+
+- **Decided: it is written here and checked on a Mac later.** It is written
+  to match Android test for test, and the parts that compile on Linux are
+  compiled. It is reported as not checked on a device until a Mac session
+  runs it.
+
+### Still the owner's
+
+The implementation plan lists these six. None blocks the start.
+
+**Decision 21. What happens to the regulations work in the other
+checkout?** Wave 8 builds on it, and it exists only on this computer.
+
+- **Commit and back it up now, land it on `main` on its own, then build
+  company rules for workflows on top of it.** Reason: it already does
+  signing, a second person and reporting, and today it exists in one
+  folder.
+- **Back it up, but keep it separate from workflows.** Two rule systems to
+  explain to a company.
+- **Leave it and rebuild what workflows need.** Repeats work that exists.
+
+**Decision 16. Who holds the keys that sign the runner and the bundles?**
+Needed before wave 6.
+
+- **You hold the release key offline; each organisation signs its own
+  bundles with its own key.** Reason: nobody but the organisation can then
+  change what its workflows do.
+- **One Sovra key signs everything.** Simpler; every customer depends on
+  that one key.
+- **Decide when releases resume.** Deploy work waits until then.
+
+**Decision 26. When is there a Mac session to check the iPhone branch?**
+Until there is one, the iPhone work stays off the iPhone app's main branch
+and is reported as not checked on a device.
+
+**Decision 27. Is the database upgraded to its next major version?** That
+would be a separate change, to pick up the fix for a known flaw
+(RUSTSEC-2026-0452).
+
+**Decision 9. May a workflow ever act alone on a lock, garage or alarm?**
+
+- **Only when the person allows that one workflow on that one device, and
+  only when nothing from outside led to it.** Opening is allowed separately
+  from closing. Reason: it permits "lock up at midnight" and never "unlock
+  because a message said so".
+- **Only for making the house more secure.** A workflow may lock, close and
+  arm alone, never unlock, open or disarm.
+- **Never.** Simplest and safest; rules out "lock up at midnight".
+
+**Decision 17. Which company is the regulated work shaped around first?**
+
+- **Document inspection for ADGM**, the example both `claude.md` and your
+  Claude Doc work through. Reason: it is a real conversation and it
+  exercises ratified rules, a second approver and an offline site.
+- **Invoice approval in a company.** Easier to test, less demanding.
+- **None yet.** Build home and office first.
+
+### Not listed in the implementation plan
+
+The implementation plan does not list these nine as made or as still the
+owner's. Where it builds on one of the options, the line under the question
+says so. The first option is this plan's recommendation.
+
+**Decision 5. How many new building blocks (crates) does this add?** The
+implementation plan builds on the first option: no new crate until a wave
+needs its dependencies.
+
+- **Only those a new dependency forces, each when its wave arrives.** A hub
+  start-up, a packager, a home connection, and a policy-language crate only
+  if a company needs Cedar. Reason: the project rule, and keeping the binary
+  small.
+- **The five your Claude Doc lists, now.** Journal, policy, approval,
+  packager, runner. Clear boundaries early.
+- **The fuller map from `grokBot.md`.** Around eight, including a formula
+  crate and a second database adapter. Most structure, most to maintain.
+
+**Decision 7. What happens to Schedules?** The implementation plan builds
+on the first option.
+
+- **Keep it, and let a schedule start a workflow.** Nothing changes for
+  people who use it today; merge later if workflows cover everything.
+- **Fold it into Workflows now.** One page fewer, but a working feature
+  moves before its replacement has been used.
+
+**Decision 11. When does the gate reach ordinary chat?** The implementation
+plan builds on the first option: it is the last piece of wave 3.
+
+- **Right after it works for workflows.** It closes a real gap where
+  connected tools run with no question, and will add questions in chat that
+  are not asked today.
+- **Later, as its own project.** Chat stays as it is for longer.
+
+**Decision 12. How is the hub delivered?** The implementation plan builds
+on the first option.
+
+- **A second build of the same code with no interface.** The check found
+  the desktop program cannot load on a computer without desktop libraries,
+  so this is the only option that works on a bare server or a Raspberry Pi.
+- **The same program with a "no window" switch.** One file for everything,
+  but only on computers that already have a desktop installed.
+
+**Decision 13. How is a hub managed?** The implementation plan builds on
+the first option: no web page and no open port.
+
+- **From the desktop app and paired phones only.** No open port, nothing
+  new to secure.
+- **Also a browser page on the local network.** Familiar, but it is the kind
+  of surface that was attacked in n8n and needs its own login.
+
+**Decision 15. Where does a deployed workflow run first?** The
+implementation plan builds on the first option, then adds the one-file
+export, the container image, cluster files and the offline package.
+
+- **A Linux always-on computer as a service.** Covers a home hub and an
+  office server with the least new work.
+- **A container image for a cluster first.** What a large regulated
+  customer may ask for; needs the packager and more testing before anyone
+  at home benefits.
+- **Linux, macOS and Windows services together.** Widest reach, three times
+  the installation work.
+
+**Decision 18. For regulated helper steps, are local models enough?** The
+implementation plan does not cover this.
+
+- **Local models by default; a remote model only where the organisation's
+  rules name it.** Reason: data stays put unless someone signs for it.
+- **Local only, always.** Strongest promise; some tasks will not be good
+  enough.
+- **Any model the person has connected.** Most capable; weakest promise.
+
+**Decision 19. Will Sovra be sold or supported commercially in the EU?**
+The implementation plan does not cover this.
+
+- **Plan as if yes.** The reporting process, signed updates and component
+  list are needed for companies anyway. A lawyer confirms the duties.
+- **No, not yet.** Skip that work now and redo part of it later.
+
+**Decision 20. Is the embedded database's licence acceptable everywhere
+Sovra will go?** The implementation plan does not cover this.
+
+- **Get a legal reading before any company deployment, and keep the store
+  behind its port.** Reason: the port already lets it be replaced.
+- **Move workflow data off it now.** Removes the question for workflows
+  only.
+- **Accept it as it is.**
 
 ## What this plan will not do
 
 - Embed, fork or copy n8n. Its license forbids it, and its security record
   argues against its execution design.
-- Ship an expression language or a JavaScript or Python step, unless
-  decision 3 says otherwise.
+- Ship a formula or script language, a JavaScript or Python step, or a shell
+  step.
 - Build a new program for each workflow.
-- Let an assistant turn a workflow on, widen its access, or edit its own tests
-  without a person.
-- Let a chat reply approve a **Final** action.
+- Let an assistant turn a workflow on, widen its access, invent an undo, or
+  edit its own tests without a person.
+- Let a chat reply approve anything.
 - Enforce an obligation from a regulation that nobody has ratified.
 - Offer a marketplace of unsigned steps, or write its own cryptography or
   sign-in system.
 - Promise exactly-once effects, or that every action can be undone.
 - Depend on a Sovra server or an account, or on an open port for anything a
   person uses at home or in an office.
+- Ship a web page or an open port on a hub.
 - Call the product "compliant" with any regulation.
 - Rely on a prompt for any control described here.
+- Say something works before it has been run.

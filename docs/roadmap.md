@@ -82,29 +82,33 @@ From [Models](models.md).
 
 ## Workflows
 
-From the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md),
-a design dated 2026-12-23 and combined on 2026-12-24 with three outside
-reports, the owner's Claude Doc and an
-[attack review](superpowers/plans/2026-12-24-workflow-attack-review.md) of its
-safety rules. Its [research](superpowers/plans/2026-12-23-agentic-workflows-research.md)
-marks what was checked and what was not. None of it is built. Sovra has no
-workflow engine: a [schedule](schedules.md) runs one action, nothing resumes
-by itself after a restart, and a question to a person is lost when Sovra
-closes.
+From the [workflows implementation plan](superpowers/plans/2026-12-24-workflows-implementation-plan.md)
+of 2026-12-24, which sets the order of work in ten waves (0 to 9) and
+records the owner's decisions. The longer reasoning is in the
+[agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
+Its [research](superpowers/plans/2026-12-23-agentic-workflows-research.md)
+marks what was checked and what was not, and an
+[attack review](superpowers/plans/2026-12-24-workflow-attack-review.md) tests
+its safety rules on paper. None of it is on `main`. Sovra has no workflow
+engine: a [schedule](schedules.md) runs one action, nothing resumes by itself
+after a restart, and a question to a person is lost when Sovra closes.
 
-- **Owner decisions.** Twenty-one choices in the plan wait for the owner. Five are needed now: the name on screen, a list or a free diagram, formulas or none, where the run history is stored, and how many new crates.
-- **Move My AIs into Models.** The saved chat AI, thinking level and per-difficulty AIs become the top of Models, and the freed sidebar place becomes Workflows. The paired-phone entry and the guides move with it.
-- **Workflows that survive a restart.** A typed, versioned list of steps with a journal, started by hand or at a time, with questions that wait across restarts and reach the bell and paired phones. One event starts at most one run.
-- **One gate for every effect.** A class for each call (reads, repeat-safe, can be undone, final), per-step tools, labels for outside and private data that stay with saved work, a floor that no setting loosens, checked undo, and **Put it back**. No step that lets a model cause an effect ships before this gate with the fifteen rules from the attack review. The same gate then covers chat, where tools from connected services run today with no approval card.
-- **Approvals tied to the exact action.** The approval covers the arguments, file contents and recipients, is checked again at the action, and can require a passkey, a second person, or a signature with a meaning.
-- **A record others can check.** Run, step, approval and refusal events in the signed history that Groups use, with export.
-- **Describe it, try it, document it.** Building from a description through checked operations, a try run that changes nothing, a document written from the workflow, a written procedure as the starting point, proposed repairs a person reviews, and running a changed version alongside the current one.
-- **An always-on computer.** Starting with the computer, a second build with no interface managed from the desktop and paired phones, and one owning device per workflow. Nine pieces that live in the interface today have to move first.
-- **Deploying to a server.** A runner built and signed once, a signed bundle per workflow, a secret store that works without a keychain, and a Linux service before a container image. It depends on signed releases resuming.
-- **Home devices.** A local Home Assistant connection for device events and actions, four device classes, and one rule for locks, doors and alarms.
-- **Company controls.** The signed rules file extended to workflows, a second person to turn a workflow on, retention, an offline switch, store encryption, a component list and signed offline updates. Organisation rules with signing and a second signature exist as uncommitted work in another checkout and are not in `main`.
-- **Regulation documents as controls.** Clauses with anchors, obligations a model proposes and a named person ratifies, a test per control, coverage, and an out-of-date mark when the regulation changes.
-- **Checks before building.** Whether a committed journal entry survives a power cut (in progress), whether people who do not program can build with the step list, whether a passkey can sign an action from a native app, and what a hub build weighs and runs on.
+- **In progress.** Three pieces are on branches of their own, and none is committed or merged: moving My AIs into Models (`feat/my-ais-into-models`), the pure workflow core (`feat/workflow-core`), and the crash test of the journal (`test/workflow-journal-durability`). The plan documents are on `feat/workflows`, the shared branch where pieces collect before each wave lands on `main`.
+- **Owner decisions.** Twelve are made: the name Workflows; a tree of steps with room for joins later; no formulas; the journal in the current database; built-in rules first; workflows as separate signed files with a one-file export for Linux; strong answers from the paired phone, not a passkey; chat apps notify and never approve; a flow picture that is drawn automatically and can be dragged; everything built in waves; a shared branch, then `main`; and the iPhone side written now and checked on a Mac later. Six are still the owner's: the uncommitted regulations work, who holds the signing keys, a Mac session for the iPhone branch, whether to upgrade the database to its next major version, whether a workflow may ever act alone on a lock or alarm, and the first company the regulated work is shaped around.
+- **Wave 0: move My AIs into Models.** The saved chat AI, thinking level and per-difficulty AIs become the top of Models, and the freed sidebar place becomes Workflows. The paired-phone entry and the guides move with it. The wave also finishes the core that is in progress.
+- **Wave 1: the contract.** The pure core and every shared type, so the other pieces can be built against it.
+- **Wave 2: a workflow that survives a restart.** A person builds by chatting: Sovra shows a short plan first, then builds through small checked edits. A large Workflow panel beside the chat shows **Flow** (a picture drawn automatically, which can be dragged), **Steps** and **Runs**. **Try it** is labelled "simulated", and only a person can **Turn on**. A typed, versioned tree of steps with a journal, started by hand or at a time, with questions that wait across restarts and reach the chat, the bell and paired phones. One event starts at most one run. Each workflow that is on is a skill. Android and iPhone get native screens; the iPhone side cannot be built or run on this computer.
+- **Wave 3: one gate for every effect, and helpers.** A class for each call (reads, repeat-safe, can be undone, final), per-step tools, labels for outside and private data that stay with saved work, a floor that no setting loosens, checked undo, and **Put it back**. **Ask a helper**, **Decide** and **Team** steps, tools from connected services, and starts from a message, a file or an email arrive with it. No step that lets a model cause an effect ships before this gate with the fifteen rules from the attack review, and the twenty attacks become a suite that is run. The same gate then covers chat, where tools from connected services run today with no approval card.
+- **Approvals tied to the exact action.** The approval covers the arguments, file contents and recipients and is checked again at the action. A "how careful" dial on each step sets how strong the answer must be. The strongest answers are signed by the paired phone's hardware key after fingerprint or face, and can need a second person. A signature with a meaning comes in wave 8.
+- **A record others can check.** Run, step, approval and refusal events in the signed history that Groups use, with export. The implementation plan does not name its wave.
+- **Wave 4: try it, document it, fix it.** **Try it** with test cases, a document written from the workflow, a written procedure as the starting point, **Fix this** as a repair a person reviews, and **Run alongside** for a changed version.
+- **Wave 5: an always-on computer.** Starting with the computer, a second build with no interface managed from the desktop and paired phones, and one owning device per workflow. Nine pieces that live in the interface today have to move first. The wave starts by measuring a hub build.
+- **Wave 6: deploying to a server.** A runner built and signed once, a separate signed bundle per workflow, a secret store that works without a keychain, then a Linux service, a one-file export for Linux, a container image, cluster files and an offline package. It depends on signed releases resuming and on someone holding the signing keys.
+- **Wave 7: home devices.** A local Home Assistant connection for device events and actions, four device classes, one rule for locks, doors and alarms, then MQTT.
+- **Wave 8: company controls.** The signed rules file extended to workflows, a second person to turn a workflow on, retention, an evidence pack, privacy placeholders, an offline switch, store encryption, a component list and signed offline updates. Organisation rules with signing and a second signature exist as uncommitted work in another checkout and are not in `main`.
+- **Wave 8: regulation documents as controls.** Clauses with anchors, obligations a model proposes and a named person ratifies, a test per control, coverage, and an out-of-date mark when the regulation changes.
+- **Wave 9: extension.** Steps from plugins, code steps in the sealed box, workflows offered as local tools, and a start from a web request, which is off by default.
+- **Checks still open.** A crash test killed the process 500 times in the middle of commits and found all 14,445 acknowledged commits afterwards; whether a committed journal entry survives a real power cut is not tested. Also open: whether people who do not program can build a workflow, the iPhone screens on a Mac, signing with the phone's hardware key, and what a hub build weighs and runs on.
 
 ## Screen readers
 
