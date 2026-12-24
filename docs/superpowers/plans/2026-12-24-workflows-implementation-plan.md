@@ -3,10 +3,10 @@
 > **Status.** The [earlier plan](2026-12-23-agentic-workflows-plan.md), its
 > [research](2026-12-23-agentic-workflows-research.md) and the
 > [attack review](2026-12-24-workflow-attack-review.md) are on the branch
-> `feat/workflows`, with the crash test of the journal, the pure workflow core
-> and the flow layout. The move of My AIs into Models is on `main` as source
-> version 0.65.0. No workflow code is on `main`, and you cannot create or run
-> a workflow in Sovra yet. [State of work today](#13-state-of-work-today)
+> `feat/workflows`, with the engine, the screens for building a workflow and
+> the helper's chat tools. The move of My AIs into Models is on `main` as
+> source version 0.65.0. No workflow code is on `main`, and a workflow
+> cannot be run from a screen yet. [State of work today](#13-state-of-work-today)
 > lists each piece.
 
 Date: 2026-12-24. Written against Sovra source version 0.62.0. Nothing
@@ -1020,12 +1020,21 @@ version.
 | Built-in actions and the port that runs them | `feat/workflows` | Merged as declarations: notify, say in chat, save a note, list, read, copy and move files, make a folder. Nothing carries them out yet |
 | Store adapter | `feat/workflows` | Merged: runs are kept in the database, with the sync setting stated. A 250-kill run on the journal lost nothing; a power cut is not tested |
 | The Workflows place | `feat/workflows` | Merged: a sidebar entry after Schedules, a first page, a tour stop, the **Automate a task** skill with `/workflows`, and one shared slot for the pane beside chat. Checked in a running build. The page says plainly that building and running are not available yet |
-| The driver; drafts and editing; folders and full sentences in the core | `feat/workflows-driver`, `feat/workflows-desk`, `feat/workflows-core-places` | In progress |
+| Folders and full sentences in the core | `feat/workflows` | Merged: a workflow names the exact folders it reaches, a sentence says everything a step will do, an action that only undoes another cannot be used as a step, and everything that goes into a run's history is bounded in size |
+| The driver | `feat/workflows` | Merged: carries runs forward, resumes after a restart, wakes for timers and questions, stops on command, and refuses anything that leaves this computer until the gate exists. Its tests stop it at every point; the whole runtime suite passes |
+| Saved workflows and the editing commands | `feat/workflows` | Merged: a workflow is a saved artifact, every edit is saved at once, undo and redo, versions, on and off. A change from Sovra's helper that lets a workflow that has been on do more waits for the person; nothing lets the helper turn a workflow on |
+| The built-in actions, carried out for real | `feat/workflows` | Merged: notify, say in the workflow's chat, save and remove a note, list, read, copy and move files, make a folder. File names cannot reach outside the chosen folder, and Sovra's own folders are closed to workflows. Tested on Linux only |
+| The helper's chat tools | `feat/workflows` | Merged: Sovra's helper can list, read, plan, create a draft and propose edits from an ordinary chat. A hostile-model test tries fourteen ways to turn on, accept, delete, restore or run, and none works |
+| Running a workflow from the app | `feat/workflows` | Merged: the app starts the driver on the real database with the real actions; commands run a workflow by hand, watch it, answer its question and stop it. Tested in the app crate with a kill and restart. No screen sends these commands yet |
+| The building screens | `feat/workflows` | Merged and checked in a running build: the Workflows page lists and creates workflows; a pane beside the chat shows the picture wired to real edits, undo and redo, what it can do, versions, on and off, and a change the helper suggests |
+| The step list and the step editor | `feat/workflows` | Merged as parts that are on no page yet; mounting them is in progress on `feat/workflows-building-ui-2` |
+| Trial runs | `feat/workflows-trial-driver` | Built and tested across the core, the store adapter, the driver and the real actions: reads happen, every change is recorded as "would do" and never made. Being merged onto the shared branch and connected to **Try it** on `feat/workflows-try` |
 
-The table records each piece as it stands. Everything on `feat/workflows` is
-library code or a page that leads nowhere yet: nothing carries a run forward
-and no screen is wired to the engine. Nothing of the engine is on `main`, and
-you cannot create or run a workflow in Sovra yet.
+The table records each piece as it stands. On `feat/workflows` a person can
+build a workflow by hand in the picture and turn it on, and Sovra's helper
+can draft one in chat. A person cannot yet change what a step says by hand,
+run a workflow from a screen, try one, or see a run. Nothing of the engine
+is on `main`.
 
 ## 14. What cannot be proven on this computer
 
