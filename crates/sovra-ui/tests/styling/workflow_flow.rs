@@ -421,9 +421,10 @@ fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 
 fn name_of(scene: &FlowScene, at: usize) -> String {
     let one = &scene.boxes[at];
+    let kind = one.kind.words();
     match &one.number {
-        Some(number) => format!("Step {number}. {}", one.sentence),
-        None => one.sentence.clone(),
+        Some(number) => format!("Step {number}, {kind}. {}", one.sentence),
+        None => format!("{kind}. {}", one.sentence),
     }
 }
 
@@ -666,7 +667,7 @@ fn a_box_says_everything_about_its_step_to_a_screen_reader(cx: &mut TestAppConte
         // computer, and has a question directly before it.
         let send = window.find(("workflow-flow-box", 4usize));
         let name = send.label().unwrap();
-        assert!(name.starts_with("Step 2.2. Do: send"), "{name}");
+        assert!(name.starts_with("Step 2.2, Do. send"), "{name}");
         assert!(
             name.contains("Sam"),
             "the whole sentence, not a cut one: {name}"
@@ -1052,7 +1053,18 @@ fn a_plus_never_covers_a_heading_or_a_box_at_any_zoom(cx: &mut TestAppContext) {
     let stage = Stage::open(cx, &scene, 1280., 820.);
     stage.with(cx, |window, cx| {
         focus_picture(window, cx);
-        for _ in 0..3 {
+        // With the whole picture in the pane, every gap has its plus: the
+        // first gap of a column, under its heading, as much as any other.
+        window.press("0", cx);
+        frames(window, cx);
+        for at in 0..scene.drop_targets.len() {
+            assert!(
+                window.try_find(("workflow-flow-add", at)).is_some(),
+                "gap {at} ({}) has no plus",
+                scene.drop_targets[at].name
+            );
+        }
+        for _ in 0..5 {
             window.press("+", cx);
         }
         // From zoomed in down to the smallest zoom, one step at a time.
@@ -1073,7 +1085,11 @@ fn a_plus_never_covers_a_heading_or_a_box_at_any_zoom(cx: &mut TestAppContext) {
                                 !overlap(plus.bounds(), heading.bounds()),
                                 "the plus in gap {at} covers heading {column} at zoom {zoom}"
                             );
-                            if scene.drop_targets[at].rect.y == scene.columns[column].heading.y {
+                            let gap = &scene.drop_targets[at];
+                            let above = &scene.columns[column];
+                            if gap.slot.sequence == above.sequence
+                                && gap.rect.y == above.heading.bottom()
+                            {
                                 with_a_plus_under_a_heading += 1;
                             }
                         }
@@ -1324,7 +1340,7 @@ fn a_workflow_with_only_its_when_offers_the_first_step(cx: &mut TestAppContext) 
         stage.with(cx, |window, cx| {
             let pane = window.find("workflow-flow-canvas").bounds();
             let when = shown(window, 0).unwrap();
-            assert_eq!(when.label(), Some("When: I press Run."));
+            assert_eq!(when.label(), Some("When. I press Run."));
             assert!(inside(pane, when.bounds()));
             let first = window.find(("workflow-flow-add", 0usize));
             assert_eq!(first.label(), Some("Add the first step"));

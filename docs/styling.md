@@ -289,8 +289,16 @@ from `cx.theme()`.
   while the picture is moved, so the largest workflow (200 steps) moves freely.
 - **The plus in each gap** is quiet until the pointer is on it and keeps its
   size (1.5rem) at every zoom. It is left out when a gap is too small to hold
-  it, or when it would touch the heading of a column; **A** still reaches
-  every gap.
+  it; **A** still reaches every gap. The first gap of a column keeps its plus
+  as long as any other gap does: the heading over it has room of its own, and
+  its words, which never shrink below the readable size, grow upwards out of
+  that room and not down into the gap.
+- **A box says its kind once.** Its header is the number and the kind ("3
+  Do"), and the sentence under it has no kind word. Read aloud, a box is
+  "Step 3, Do." and then the sentence.
+- **States have the words a run uses.** `StepState` has the ten states
+  `sovra_core::workflows::run_view` reports, each with the run view's own
+  words (`From` converts them), and "Would do" for a trial.
 
 `tests/styling/workflow_flow.rs` checks this at the minimum window, a 2560px
 window and 200% text in both themes, the contrast of every ink it uses, the

@@ -12,7 +12,7 @@ use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Branch, CHOICE, Comparison, Definition, DoStep, IfStep,
     Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor, When, Who,
 };
-use super::effects::{ActionCatalogue, EffectClass, Phrase};
+use super::effects::{ActionCatalogue, ActionName, EffectClass, Phrase};
 use super::run::Covered;
 use crate::time_zone::LocalZone;
 use crate::{ScheduleCadence, Weekday};
@@ -317,7 +317,22 @@ fn expiry_words(step: &AskStep) -> String {
     }
 }
 
-struct Writer<'a> {
+/// The **When** line without its leading "When:", for a box whose header
+/// already says it: "I press Run."
+pub(super) fn when_without_kind(when: When) -> String {
+    without_lead(when_words(when), "When: ")
+}
+
+fn without_lead(sentence: String, lead: &str) -> String {
+    match sentence.strip_prefix(lead) {
+        Some(rest) => rest.to_owned(),
+        None => sentence,
+    }
+}
+
+/// Writes the sentences of one workflow. The picture uses it too, for the
+/// words in a box and for what an undo would do.
+pub(super) struct Writer<'a> {
     catalogue: &'a ActionCatalogue,
     zone: &'a LocalZone,
     numbers: BTreeMap<StepId, String>,
@@ -325,7 +340,7 @@ struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
-    fn new(
+    pub(super) fn new(
         definition: &'a Definition,
         catalogue: &'a ActionCatalogue,
         zone: &'a LocalZone,
@@ -364,25 +379,47 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn do_words(&self, step: &DoStep) -> String {
-        let Some(spec) = self.catalogue.get(&step.action) else {
-            return format!(
-                "Do: use \"{}\", which this Sovra does not have.",
-                step.action
-            );
+    /// A step's sentence without its leading kind word, for a box whose
+    /// header already says the kind: `move the file "a.pdf" into "Paid".`
+    /// under "3 Do". It is [`Self::step`] with its start taken off, so the
+    /// step list and the picture cannot disagree.
+    pub(super) fn step_without_kind(&self, step: &Step) -> String {
+        let lead = match step {
+            Step::Do(_) => "Do: ",
+            Step::AskMeFirst(_) => "Ask me first: ",
+            Step::If(_) => "If ",
+            Step::Wait(_) => "Wait ",
+            Step::Stop(_) => "Stop and ",
+        };
+        without_lead(self.step(step), lead)
+    }
+
+    /// An action with these inputs as a phrase, with no kind word before it
+    /// and no full stop after: `move the file "a.pdf" into "Paid"`. A **Do**
+    /// step reads this way, and so does what would put one back.
+    pub(super) fn action_phrase(
+        &self,
+        action: &ActionName,
+        inputs: &BTreeMap<String, Input>,
+    ) -> String {
+        let Some(spec) = self.catalogue.get(action) else {
+            return format!("use \"{action}\", which this Sovra does not have");
         };
         let pieces: Vec<String> = spec
             .sentence
             .iter()
             .map(|phrase| match phrase {
                 Phrase::Words(words) => words.clone(),
-                Phrase::Input(name) => step
-                    .inputs
+                Phrase::Input(name) => inputs
                     .get(name)
                     .map_or_else(|| "…".to_owned(), |input| self.input(input)),
             })
             .collect();
-        format!("Do: {}.", pieces.join(" "))
+        pieces.join(" ")
+    }
+
+    fn do_words(&self, step: &DoStep) -> String {
+        format!("Do: {}.", self.action_phrase(&step.action, &step.inputs))
     }
 
     fn ask_words(&self, step: &AskStep) -> String {
@@ -552,6 +589,71 @@ When: I press Run.
     }
 
     #[test]
+    fn a_sentence_without_its_kind_word_is_the_same_sentence_with_its_start_taken_off() {
+        let (catalogue, zone) = (catalogue(), LocalZone::utc());
+        let definition = morning_with_a_yes();
+        let writer = Writer::new(&definition, &catalogue, &zone);
+        let short: Vec<String> = std::iter::once(when_without_kind(definition.when))
+            .chain(
+                definition
+                    .outline()
+                    .iter()
+                    .map(|row| writer.step_without_kind(row.step)),
+            )
+            .collect();
+        assert_eq!(
+            short,
+            [
+                "I press Run.",
+                "look up today's weather in \"Dubai\".",
+                "[the rain from step 1] is yes:",
+                "\"It will rain. What should the family do?\" The answer is one of: \"Take an \
+                 umbrella\" or \"Stay in\". It can be answered by me or Sam. If nobody answers \
+                 within 2 hours, it asks Sam and waits 1 hour more. If there is still no answer, \
+                 the workflow stops.",
+                "\"Go ahead?\" The answer is yes or no. If nobody answers within 10 minutes, the \
+                 workflow stops.",
+                "send [the choice from step 2.1] to \"Family\".",
+                "10 minutes.",
+                "say: \"Morning summary finished: [the summary from step 1]\".",
+            ]
+        );
+        // Each is the end of the line the step list shows, and what was taken
+        // off is the kind word and what joins it on.
+        let full = sentences(&definition, &catalogue, &zone);
+        let leads: Vec<&str> = full
+            .iter()
+            .zip(&short)
+            .map(|(line, short)| line.text.strip_suffix(short.as_str()).unwrap())
+            .collect();
+        assert_eq!(
+            leads,
+            [
+                "When: ",
+                "Do: ",
+                "If ",
+                "Ask me first: ",
+                "Ask me first: ",
+                "Do: ",
+                "Wait ",
+                "Stop and ",
+            ]
+        );
+        // An action as a phrase is a Do sentence without its start and its stop.
+        let Step::Do(look) = &definition.steps[0] else {
+            panic!("expected a Do step");
+        };
+        assert_eq!(
+            writer.action_phrase(&look.action, &look.inputs),
+            "look up today's weather in \"Dubai\""
+        );
+        assert_eq!(
+            writer.action_phrase(&ActionName::from("nobody.knows"), &BTreeMap::new()),
+            "use \"nobody.knows\", which this Sovra does not have"
+        );
+    }
+
+    #[test]
     fn the_sentences_are_the_same_every_time() {
         let definition = invoices();
         let zone = LocalZone::utc();
@@ -643,7 +745,7 @@ It will ask:
             let Step::Do(step) = &mut definition.steps[0] else {
                 panic!("expected a Do step");
             };
-            step.action = super::super::effects::ActionName::from(action);
+            step.action = ActionName::from(action);
             let card = can_do_card(&definition, &catalogue(), &LocalZone::utc());
             assert_eq!(card.reads, [] as [&str; 0]);
             assert_eq!(
@@ -665,7 +767,7 @@ It will ask:
         let Step::Do(step) = &mut definition.steps[0] else {
             panic!("expected a Do step");
         };
-        step.action = super::super::effects::ActionName::from("nobody.knows");
+        step.action = ActionName::from("nobody.knows");
         assert_eq!(
             read_aloud(&definition),
             "When: I press Run.\n1. Do: use \"nobody.knows\", which this Sovra does not have."

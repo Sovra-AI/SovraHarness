@@ -247,9 +247,13 @@ a later piece.
 
 ## The workflow as a picture
 
-`flow.rs` works out where everything in a picture of a workflow goes. It draws
-nothing, and no screen uses it yet. `layout(definition, catalogue, zone)`
-returns a `FlowScene`, and the same workflow always gives the same scene.
+`flow.rs` works out where everything in a picture of a workflow goes, and
+draws nothing itself. `layout(definition, catalogue, zone)` returns a
+`FlowScene`, and the same workflow always gives the same scene. A view in
+`sovra-ui` draws a scene and lets a person move around it and drag steps
+(`workflow_panel::FlowCanvas`; see
+[Sovra native styling](styling.md#workflow-picture)). That view is on no page
+yet, so no screen shows a workflow.
 
 Sizes are grid units, never pixels. A box is 24 wide and 8 tall, and a screen
 multiplies by one size of its own. A saved place (`editor.places`) is the
@@ -271,6 +275,7 @@ The invoice example, with `*` for each place a step can be dropped:
         +-----------+
       +-------+-------+
     Then         Otherwise
+      |               |
       *               *
 +-----------+   +-----------+
 |2.1 Ask me |   |2.2 Do     |
@@ -285,12 +290,20 @@ The invoice example, with `*` for each place a step can be dropped:
 ```
 
 - **Boxes.** The **When**, then one box per step in the order of the step
-  list. Each carries its number, the sentence `summary` writes for it, and its
-  marks: "Cannot be undone", "Leaves this computer", "Asks you first". A mark
-  is judged as the checker judges the step: by the worst it could do as it is
-  written.
+  list. Each carries its number, its kind, where it is (`slot`: the list it is
+  in and its place there; none for the **When**), and its marks: "Cannot be
+  undone", "Leaves this computer", "Asks you first". A mark is judged as the
+  checker judges the step: by the worst it could do as it is written.
+- **Words in a box.** The sentence in a box is the one the step list shows
+  without its leading kind word, because the box shows the kind once as its
+  heading: under "3 Do", `move the email called … to the label "Paid".` The
+  step list keeps the kind word (`Do: move the email …`). Both are written by
+  `summary`, the short one by taking the start off the long one, so they
+  cannot disagree.
 - **Columns and joins.** The two lists of an **If** are columns side by side
-  under its box, each with a heading, and they meet again at a join. An empty
+  under its box, and they meet again at a join. Each column has a heading at
+  its top, in room of its own: no box and no drop target shares it, so the gap
+  above the first step of a column is as tall as every other gap. An empty
   list keeps its column. Columns never overlap, however deep or uneven.
 - **Lines.** Each runs straight down or straight across and never through a
   box. The line into a column is marked with the column it enters.
@@ -298,8 +311,11 @@ The invoice example, with `*` for each place a step can be dropped:
   right ("Put it back: …"), joined to it by a line. A step written as a call
   that cannot be put back has none.
 - **Drop targets.** One for every gap a step can go into, each carrying its
-  `Slot`. `slot_at(scene, x, y)` gives the nearest one within 6 units, so a
-  drag ends as a `Slot`.
+  `Slot` and its name in plain words: "Before step 2", "After step 3", "In
+  Otherwise of step 2", "The first step". The name is written here so that the
+  picture, a step list and a screen reader all say the same words.
+  `slot_at(scene, x, y)` gives the nearest target within 6 units, so a drag
+  ends as a `Slot`.
 - **Moved boxes.** A box with a saved place is drawn there and still reports
   its tidy place. Its lines follow it and may then cross other boxes. A place
   for a step that is gone is ignored, and no place changes which drop targets

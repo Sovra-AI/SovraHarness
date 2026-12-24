@@ -182,10 +182,10 @@ impl FlowCanvas {
                     .text_color(cx.theme().link),
             );
         }
-        if s.reduced
-            && let Some(number) = &one.number
-        {
-            // The number first: it is what stays when the kind is cut short.
+        // "3 Do": the number, then the kind. The sentence under them has no
+        // kind word of its own. The number is first because it is what stays
+        // when a small box cuts the kind short.
+        if let Some(number) = &one.number {
             head = head.child(
                 div()
                     .flex_shrink_0()
@@ -200,16 +200,6 @@ impl FlowCanvas {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(one.kind.words()),
         );
-        if !s.reduced
-            && let Some(number) = &one.number
-        {
-            head = head.child(
-                div()
-                    .flex_shrink_0()
-                    .text_color(secondary)
-                    .child(SharedString::from(number.clone())),
-            );
-        }
         head = head.child(div().flex_1().min_w_0());
         // No room for the words of the marks. One icon says there is something
         // to know: the most serious mark, which sorts first. The words are in

@@ -133,13 +133,15 @@ impl Frame {
 /// centred. `room` is the height the layout kept for the heading.
 ///
 /// The words keep a readable size, so at a small zoom they are taller than
-/// their room. They sit as high as they can without touching the line that
-/// forks one room's height above them, which leaves the gap under them clear
-/// for its plus, and never lower than the middle of their room.
-fn heading_middle(s: Sizes, room: Pixels) -> Pixels {
-    (s.line / 2. + s.hair - room)
-        .max(Pixels::ZERO)
-        .min(room / 2.)
+/// their room. While the gap under them holds a plus they end where that gap
+/// begins and grow upwards, so the plus stays clear. Smaller than that, with
+/// no plus to keep clear of, they are centred on their room.
+fn heading_middle(s: Sizes, room: Pixels, plus_under: bool) -> Pixels {
+    if s.line > room && plus_under {
+        room - s.line / 2.
+    } else {
+        room / 2.
+    }
 }
 
 /// A workflow drawn as a picture. See the module documentation.
@@ -1108,8 +1110,11 @@ impl FlowCanvas {
             }
             let place = frame.local(column.heading);
             let label = SharedString::from(column.label.clone());
-            // The words keep a readable size, so at a small zoom they are
-            // taller than the room the layout kept: centre them on it.
+            // Whether the gap under the heading is large enough for its plus.
+            let plus_under = self.index.gap_under_heading[at]
+                .and_then(|target| self.scene.drop_targets.get(target))
+                .is_some_and(|target| frame.local(target.rect).size.height >= s.plus);
+            let middle = heading_middle(s, place.size.height, plus_under);
             headings.push(
                 div()
                     .id(("workflow-flow-heading", at))
@@ -1118,7 +1123,7 @@ impl FlowCanvas {
                     .aria_label(label.clone())
                     .absolute()
                     .left(place.origin.x)
-                    .top(place.top() + heading_middle(s, place.size.height) - s.line / 2.)
+                    .top(place.top() + middle - s.line / 2.)
                     .w(place.size.width)
                     .h(s.line)
                     .flex()
@@ -1349,18 +1354,6 @@ impl FlowCanvas {
                 );
             } else if place.size.height >= s.plus {
                 let centre = place.center();
-                // The first gap of a column has the column's heading at its
-                // top. A plus that would touch the heading is left out.
-                let heading = self.index.heading_over[at]
-                    .and_then(|column| scene.columns.get(column))
-                    .map(|column| frame.local(column.heading));
-                if heading.is_some_and(|heading| {
-                    let bottom =
-                        heading.top() + heading_middle(s, heading.size.height) + s.line / 2.;
-                    centre.y - s.plus / 2. < bottom + s.hair
-                }) {
-                    continue;
-                }
                 let label = SharedString::from(format!("Add a step: {name}"));
                 // The button owns its own hover look, so the wrapper is what
                 // comes forward under the pointer.
