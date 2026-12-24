@@ -287,6 +287,9 @@ two-computer pairing. This needs nextest and local network permission. Both
 fixtures must be found and pass. Report failed live checks separately.
 Unfiltered `cargo nextest run --workspace --tests` runs both suites together.
 
+Use the canonical path of the temporary home in session history tests.
+The readers reject symlinks, including system aliases such as macOS `/var`.
+
 All tests run locally through the harness built-in MCP server. Launch with
 `cargo xtask dev` so Development mode is on, then connect
 `sovra --development-mcp` as described in [Development MCP](development-mcp.md).
