@@ -4,14 +4,14 @@ A workflow is a task Sovra does the same way every time. You say what you want
 in ordinary words, for example "When an invoice arrives, read it, ask me if it
 is over 500, then file it".
 
-**You can build a workflow in this version, by hand or with Sovra's helper. It
-cannot run yet.** You can start an empty workflow, add steps to it, move
-them, name it, keep versions of it and turn it on. Two things are not here
+**You can build a whole workflow in this version, by hand or with Sovra's
+helper. It cannot be run from the screen yet.** You can start an empty
+workflow, add steps, fill in what each one says, choose when it starts, move
+steps, name it, keep versions of it and turn it on. One thing is not here
 yet:
 
-- Nothing runs a workflow, even one that is on.
-- What a step says cannot be changed by hand after it is added. By hand, a
-  step can be added, moved and removed.
+- Nothing starts a workflow yet, even one that is on. There is no button to
+  run one, and a workflow is not started at the time you set.
 
 To have Sovra do one thing at a set time today, use
 [Schedules](schedules.md). What is planned is on the [roadmap](roadmap.md).
@@ -120,7 +120,7 @@ it can do before you turn it on." Pressing the switch then shows everything
 the workflow can do and asks once: **Turn it on** or **Not now**.
 
 Turning a workflow on keeps it as a version. That version is the one in use.
-Nothing runs a workflow yet, so turning one on does not start anything.
+Nothing starts a workflow yet, so turning one on does not start anything.
 
 ### Changes not in use yet
 
@@ -139,39 +139,153 @@ Ctrl+Shift+Z (⌘Z and ⇧⌘Z on a Mac) do the same while the pane has the
 keyboard; Ctrl+Y also redoes. Undo goes back through the changes made since
 Sovra was opened.
 
+### Flow and Steps
+
+Two tabs show the same workflow. **Flow** is a picture of it, and **Steps** is
+the same workflow as a numbered list. Everything you can do in one you can do
+in the other.
+
+A wide pane opens on **Flow**. A narrow pane, and any pane at a large text
+size, opens on **Steps**, because the picture's words are small there. Press
+the other tab to change. Sovra shows the tab you chose last until you close
+Sovra.
+
 ### The picture
 
 The workflow is drawn from the top down: **When** it starts, then one box for
 each step. The two sides of an **If** are side by side.
 
-- **Add a step.** Press a **+** between two boxes, or **Add the first step**.
-  Choose the kind: **Do**, **Ask me first**, **If**, **Wait** or **Stop**.
-  For **Do**, then choose what it does. The new step is added and picked,
-  and a line under the picture lists what it still needs.
+- **Add a step.** Press a **+** between two boxes, or **Add the first step**,
+  then [choose what the step does](#add-a-step).
 - **Move a step.** Drag its box onto a gap. Dropping it anywhere else keeps
   the box where you put it; **Tidy** puts every box back in line.
-- **Open a step.** Press its box. A sheet shows its sentence, what it works
-  with, what would put it back, and what it still needs. **Remove** takes
-  the step out. Removing an **If** that has steps inside it asks first.
+- **Open a step.** Press its box to [fill it in](#fill-in-a-step). Press the
+  **When** box to choose [when the workflow starts](#when-it-starts).
 - **Move around.** Drag the background to move the picture. The zoom buttons
-  and **Fit** change its size.
+  and **Fit** change its size. The mouse wheel moves the picture while there
+  is more of it to see that way, and then scrolls the pane.
 
 With the keyboard, Tab to the picture, then use the arrow keys to go from box
 to box. Enter opens a step, **M** moves it, and **A** adds a step: choose the
 gap with the arrow keys and press Enter. Escape cancels.
 
-If a change is not allowed, nothing moves, and a line under the picture says
-why and what to do instead. The line stays until your next change.
+### The step list
 
-A new **If** looks at what the step before it found, so it can only be added
-after a **Do** or an **Ask me first**. A new **Wait** waits one minute and a
-new **Stop** says "This workflow stopped here". These cannot be changed yet.
+**Steps** lists the workflow as sentences. The first line is when it starts.
+Each step has its number, and the steps under an **If** sit in under **Then**
+and **Otherwise**. Under a step you see:
 
-### Read it as steps
+- what it still needs, each as a chip that says **Still to fill in**;
+- anything that needs fixing or is worth knowing;
+- marks such as **Cannot be undone** and **Asks you first**.
 
-**Read it as steps**, under the picture, lists the same workflow as numbered
-sentences. What is still blank and what needs fixing is shown under the step
-it belongs to. The list is open to begin with in a narrow pane.
+Press a step to open it. The step you are on then shows **Open**, **Move
+up**, **Move down**, **Move to…** and **Remove**. **Move up** and **Move
+down** say where the step will land before you press. You can also drag a
+step by the handle at its left. Press a **+** between two steps, or **Add a
+step** at the end, to [add one](#add-a-step).
+
+With the keyboard, Tab to the list, then use the arrow keys. Enter opens a
+step, **M** moves it and **A** adds a step: choose the place with the arrow
+keys, then press Enter. Escape cancels.
+
+If a change is not allowed, nothing moves, and a line under the picture or the
+list says why and what to do instead. The line stays until your next change.
+
+### Add a step
+
+Pressing a **+** opens **New step**, which says where the step will go and
+lists what it can do: every action, such as **Save a note** or **Move a
+file**, then **Ask me first**, **If**, **Wait** and **Stop**. Type in the box
+above the list to find one. Press one and the step is added, and opens to be
+filled in.
+
+A kind that cannot go in that place says why under the list. An **If** looks
+at what an earlier step found, so it needs a **Do** or an **Ask me first**
+before it.
+
+### Fill in a step
+
+Opening a step shows everything about it, as a form. In a wide pane the form
+is beside the picture or the list. In a narrow pane it takes their place, and
+**Back to the picture** or **Back to the steps** above it closes it.
+
+At the top is the step's sentence, which changes as you fill the step in.
+Under it, each thing the step needs has its name, **(needed)** or
+**(optional)**, a line of help and **How to give it**:
+
+- **Type it.** Type the value.
+- **Use something from an earlier step.** Press **Choose from earlier steps**
+  and pick what an earlier step found, such as "the text from step 2". Only
+  steps that have certainly run by then are offered.
+- **Write text with earlier results in it.** Type your words, and press **Put
+  in something from an earlier step** where a result should go. A result can
+  be moved earlier or later in the text, or taken out.
+- **Leave it for later.** This leaves a **blank**.
+
+Typing is saved when you press Enter or leave the box. Until then the box says
+"Not saved yet". If what you typed cannot be used, the reason is shown under
+the box and nothing is changed. If Sovra refuses a change, the reason is shown
+under the field you changed, and the field goes back to what it was.
+
+A question, an **If**, a **Wait** and a **Stop** are filled in the same way:
+what to ask and who may answer, what to look at and what to compare it with,
+how long to wait, and what to say when it stops.
+
+**Name and note**, at the bottom, give the step a name of your own and a note
+to yourself. **Remove this step** takes the step out. Removing an **If** that
+has steps inside it asks first.
+
+**Close**, or Escape, closes the form. What you typed in a box is saved first.
+If something you typed cannot be saved, Sovra asks once: "You have not saved
+what you typed in …", with **Keep editing** and **Leave it**. Opening another
+step asks nothing, and what you typed is still there when you come back.
+
+#### A blank
+
+A blank is something a step needs that you have not decided yet. It carries a
+question, such as "Folder to move into?", which you can reword. A workflow
+with a blank cannot be turned on: each blank is listed under **Before it can
+be turned on**, and is shown on its step as **Still to fill in**. Fill a blank
+by opening its step and choosing another way to give it.
+
+#### Choose a folder
+
+A folder is never typed as part of a sentence and never taken from an earlier
+step. It is chosen, so that you can see exactly where the workflow reaches.
+
+1. Open the step and press **Choose a folder…**. Your computer's own folder
+   window opens.
+2. Pick the folder and confirm. The step then says **Chosen:** and the
+   folder's whole location.
+
+If the folder window cannot open, the step says so and shows a box, **Where
+the folder is**. Type the folder's whole location there and press Enter. From
+a paired phone the folder window never opens, because it would open on the
+computer where you could not see it. The same box is shown instead.
+
+A folder that cannot be used is not saved, and the step says why.
+
+Sovra saves the location as you chose it. If the location passes through a
+shortcut to another folder, the workflow will refuse to use it when it runs.
+Choose the folder itself.
+
+### When it starts
+
+Press the **When** box in the picture, or the first line of the step list.
+**When it starts** offers:
+
+- **When I press Run**;
+- **On weekdays at** a time, or **Every week on** a day at a time;
+- **Every few hours** or **Every few minutes**;
+- **Once, at a date and time**.
+
+For a time on the clock, type it like 9:00 or 14:30. The form says in which
+time zone, and when the workflow would next start if you turned it on now.
+
+**Limits**, below, are the most a workflow may do: how many steps in one run,
+how long a step and a run may take, how often a step is tried again, and how
+many runs may happen in a day. Each has a line that says what it is for.
 
 ### What this can do
 

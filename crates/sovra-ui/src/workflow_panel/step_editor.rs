@@ -54,8 +54,17 @@ pub enum StepEditorEvent {
     /// The person is done here.
     Close,
     /// Let the person choose a folder for this input of this step, then call
-    /// [`StepEditor::folder_picked`] with where it is.
+    /// [`StepEditor::folder_picked`] with where it is, or
+    /// [`StepEditor::folder_window_failed`] when no folder window can open.
     PickFolder { step: StepId, input: String },
+    /// The person typed where a folder is, because the folder window could
+    /// not open. Call [`StepEditor::folder_picked`] with the location, as for
+    /// a folder that was chosen.
+    FolderTyped {
+        step: StepId,
+        input: String,
+        location: String,
+    },
 }
 
 /// What the editor shows.
@@ -84,6 +93,8 @@ pub(super) enum FieldId {
     How(String),
     /// The typed value of an input.
     Typed(String),
+    /// Where a folder is, typed because the folder window could not open.
+    Folder(String),
     /// The question of an input left for later.
     Ask(String),
     /// One run of words in text that holds earlier results.
@@ -127,6 +138,7 @@ impl FieldId {
             Self::ActionSearch => "workflow-step-action-search".to_owned(),
             Self::How(input) => format!("workflow-step-how-{input}"),
             Self::Typed(input) => format!("workflow-step-input-{input}"),
+            Self::Folder(input) => format!("workflow-step-folder-input-{input}"),
             Self::Ask(input) => format!("workflow-step-ask-{input}"),
             Self::Words(owner, at) => format!("workflow-step-{}-words-{at}", owner.dom()),
             Self::Pieces(owner) => format!("workflow-step-{}-pieces", owner.dom()),
@@ -194,6 +206,16 @@ pub(super) enum How {
     Later,
 }
 
+/// Where the editor is with a press of Close.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Closing {
+    No,
+    /// There is text that is not saved: the person is asked.
+    Asking,
+    /// A change is being saved: the editor closes once it is.
+    Saving,
+}
+
 /// One text box and what the workflow holds for it.
 struct Field {
     input: Entity<InputState>,
@@ -253,6 +275,17 @@ pub struct StepEditor {
     removing: bool,
     /// The step a person just chose to add, until the workflow holds it.
     adding: Option<(Slot, StepId)>,
+    /// What each gap a step can go into is called, as the picture names it.
+    places: Vec<(Slot, String)>,
+    /// What each text box is called, for saying which one is not saved.
+    names: HashMap<Key, String>,
+    /// The folders whose location is typed, because the folder window could
+    /// not open for them.
+    typed_folders: HashSet<Key>,
+    /// The folder being looked at, between choosing it and knowing where it
+    /// really is.
+    looking: Option<Key>,
+    closing: Closing,
 }
 
 impl std::fmt::Debug for StepEditor {
@@ -306,6 +339,11 @@ impl StepEditor {
             more: false,
             removing: false,
             adding: None,
+            places: Vec::new(),
+            names: HashMap::new(),
+            typed_folders: HashSet::new(),
+            looking: None,
+            closing: Closing::No,
         }
     }
 
@@ -335,7 +373,20 @@ impl StepEditor {
         {
             self.adding = None;
         }
+        // Close was pressed while this change was being saved.
+        if std::mem::replace(&mut self.closing, Closing::No) == Closing::Saving {
+            self.request_close(cx);
+        }
         cx.notify();
+    }
+
+    /// What each gap a step can go into is called, as the picture names it
+    /// (`FlowScene::drop_targets`), so a new step says where it will go.
+    pub fn set_places(&mut self, places: Vec<(Slot, String)>, cx: &mut Context<Self>) {
+        if self.places != places {
+            self.places = places;
+            cx.notify();
+        }
     }
 
     /// The person's time zone and the time now (`WorkspaceState::local_zone`
@@ -377,6 +428,7 @@ impl StepEditor {
         self.choosing_action = false;
         self.removing = false;
         self.notice = None;
+        self.closing = Closing::No;
         self.scroll.set_offset(gpui_kit::Point::default());
         cx.notify();
     }
@@ -399,6 +451,9 @@ impl StepEditor {
     /// field it was made in, and puts that field back to what the workflow
     /// holds.
     pub fn show_refusal(&mut self, refusal: &DeskRefusal, cx: &mut Context<Self>) {
+        // The person has to see why: a Close that was waiting no longer is.
+        self.closing = Closing::No;
+        self.looking = None;
         let from = std::mem::take(&mut self.sent);
         for key in &from {
             self.drafts.remove(key);
@@ -443,9 +498,15 @@ impl StepEditor {
     ) {
         let field = FieldId::How(input.to_owned());
         let key = (format!("step:{step}"), field);
+        self.looking = None;
         match edits::folder(&self.definition, &self.catalogue, step, input, location) {
             Ok(edits) => {
                 self.problems.remove(&key);
+                // A box the location was typed in shows what the workflow
+                // holds from here on, which may be written another way.
+                let typed = (key.0.clone(), FieldId::Folder(input.to_owned()));
+                self.drafts.remove(&typed);
+                self.resync.insert(typed);
                 self.send_from(key, edits, cx);
             }
             Err(why) => {
@@ -453,6 +514,85 @@ impl StepEditor {
                 cx.notify();
             }
         }
+    }
+
+    /// No folder window can open for this input, and `why` says so in plain
+    /// words: the reason is shown beside the input, with a box to type where
+    /// the folder is instead.
+    pub fn folder_window_failed(
+        &mut self,
+        step: &StepId,
+        input: &str,
+        why: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let subject = format!("step:{step}");
+        self.looking = None;
+        self.typed_folders
+            .insert((subject.clone(), FieldId::Folder(input.to_owned())));
+        self.problems.insert(
+            (subject, FieldId::How(input.to_owned())),
+            SharedString::from(why.to_owned()),
+        );
+        cx.notify();
+    }
+
+    /// The folder for this input is being looked at, to find where it really
+    /// is. It ends with [`Self::folder_picked`] or [`Self::folder_refused`].
+    pub fn folder_looking(&mut self, step: &StepId, input: &str, cx: &mut Context<Self>) {
+        let key = (format!("step:{step}"), FieldId::How(input.to_owned()));
+        self.problems.remove(&key);
+        self.looking = Some(key);
+        cx.notify();
+    }
+
+    /// The folder a person chose cannot be used, and `why` says so in plain
+    /// words. Nothing is changed.
+    pub fn folder_refused(
+        &mut self,
+        step: &StepId,
+        input: &str,
+        why: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.looking = None;
+        self.problems.insert(
+            (format!("step:{step}"), FieldId::How(input.to_owned())),
+            SharedString::from(why.to_owned()),
+        );
+        cx.notify();
+    }
+
+    /// Whether the location of this folder is typed, because the folder
+    /// window could not open for it.
+    pub(super) fn types_folder(&self, input: &str) -> bool {
+        self.typed_folders
+            .contains(&self.key(&FieldId::Folder(input.to_owned())))
+    }
+
+    /// Whether this folder is being looked at.
+    pub(super) fn looks_at_folder(&self, input: &str) -> bool {
+        self.looking.as_ref() == Some(&self.key(&FieldId::How(input.to_owned())))
+    }
+
+    /// The change this editor last reported could not be sent at all. Nothing
+    /// is waiting for an answer, what was typed stays as typed, and a step
+    /// that was being added is chosen again.
+    pub fn not_sent(&mut self, cx: &mut Context<Self>) {
+        self.sent.clear();
+        self.closing = Closing::No;
+        self.looking = None;
+        if let Some((slot, _)) = self.adding.take() {
+            self.subject = Some(EditorSubject::NewStep(slot));
+            self.fields.clear();
+        }
+        cx.notify();
+    }
+
+    /// Whether a change this editor reported has not been answered yet.
+    #[must_use]
+    pub fn awaits_answer(&self) -> bool {
+        !self.sent.is_empty()
     }
 
     // -----------------------------------------------------------------------
@@ -587,6 +727,18 @@ impl StepEditor {
         if text == known.accepted || self.sent.contains(&key) {
             return;
         }
+        if let FieldId::Folder(input) = field {
+            // Where a folder is goes the way a chosen folder goes: the page
+            // that owns the editor is told, and answers with the location.
+            if let (Some(step), false) = (self.step_id().cloned(), text.trim().is_empty()) {
+                cx.emit(StepEditorEvent::FolderTyped {
+                    step,
+                    input: input.clone(),
+                    location: text.trim().to_owned(),
+                });
+            }
+            return;
+        }
         match self.edits_for(field, &text) {
             Ok(edits) if edits.is_empty() => {
                 // Written another way, it is what the workflow holds already.
@@ -692,19 +844,161 @@ impl StepEditor {
         cx.notify();
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    /// Puts the editor away without a word: it shows nothing, and what was
+    /// typed and not saved is let go. For the page that owns it, when the
+    /// workflow itself is put away.
+    pub fn shut(&mut self, cx: &mut Context<Self>) {
         self.subject = None;
         self.fields.clear();
         self.drafts.clear();
         self.problems.clear();
         self.how.clear();
         self.units.clear();
+        self.names.clear();
+        self.typed_folders.clear();
+        self.sent.clear();
+        self.looking = None;
         self.refused = None;
         self.notice = None;
         self.picker = None;
         self.adding = None;
-        cx.emit(StepEditorEvent::Close);
+        self.removing = false;
+        self.choosing_action = false;
+        self.closing = Closing::No;
         cx.notify();
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.shut(cx);
+        cx.emit(StepEditorEvent::Close);
+    }
+
+    /// Every box with text that is typed and not saved, and not on its way
+    /// to being saved, in a steady order.
+    fn unsaved(&self) -> Vec<&Key> {
+        let mut keys: Vec<&Key> = self
+            .drafts
+            .keys()
+            .filter(|key| !self.sent.contains(key))
+            .collect();
+        keys.sort_by_key(|(subject, field)| (subject.clone(), field.dom()));
+        keys
+    }
+
+    /// The person asked to close the editor. Leaving a box saves it, so the
+    /// boxes on screen are saved first. Text that cannot be saved is asked
+    /// about once; nothing typed is dropped without the person saying so.
+    pub fn request_close(&mut self, cx: &mut Context<Self>) {
+        if self.subject.is_none() {
+            return;
+        }
+        let shown: Vec<FieldId> = self.fields.keys().cloned().collect();
+        for field in shown {
+            if !matches!(field, FieldId::ActionSearch | FieldId::SourceSearch) {
+                self.commit(&field, cx);
+            }
+        }
+        if !self.unsaved().is_empty() {
+            self.closing = Closing::Asking;
+            self.scroll.set_offset(gpui_kit::Point::default());
+            cx.notify();
+        } else if self.sent.is_empty() {
+            self.close(cx);
+        } else {
+            // What was just sent is answered first: a refusal has to be seen.
+            self.closing = Closing::Saving;
+            cx.notify();
+        }
+    }
+
+    /// Escape: closes the innermost thing that is open, and the editor itself
+    /// when nothing inside it is.
+    pub fn back_out(&mut self, cx: &mut Context<Self>) {
+        if self.closing == Closing::Asking {
+            self.closing = Closing::No;
+        } else if self.picker.take().is_some() {
+        } else if self.choosing_action {
+            self.choosing_action = false;
+        } else if self.removing {
+            self.removing = false;
+        } else {
+            self.request_close(cx);
+            return;
+        }
+        cx.notify();
+    }
+
+    /// The question asked once when Close would drop text that is not saved.
+    fn leaving_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let unsaved = self.unsaved();
+        let first = unsaved
+            .first()
+            .filter(|_| self.closing == Closing::Asking)?;
+        let named = self.names.get(*first).map_or_else(
+            || "a box".to_owned(),
+            |name| format!("\u{201c}{name}\u{201d}"),
+        );
+        let of = match first.0.strip_prefix("step:") {
+            Some(step) => self
+                .words
+                .get(&StepId::from(step))
+                .map(|(number, _)| format!(" (step {number})")),
+            None if first.0 == "when" => Some(" (what starts this workflow)".to_owned()),
+            None => None,
+        }
+        .unwrap_or_default();
+        let others = match unsaved.len() - 1 {
+            0 => String::new(),
+            1 => " and 1 other box".to_owned(),
+            more => format!(" and {more} other boxes"),
+        };
+        let asked = SharedString::from(format!(
+            "You have not saved what you typed in {named}{of}{others}."
+        ));
+        let t = design::tokens(cx);
+        Some(
+            design::announced(
+                v_flex()
+                    .id("workflow-step-leave")
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(asked.clone()),
+            )
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .p(t.space.small)
+            .rounded(t.radius.small)
+            .sovra_surface(Surface::Subtle, cx)
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Body, cx)
+                    .child(asked),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.compact)
+                    .child(
+                        design::primary_button("workflow-step-leave-no", "Keep editing", cx)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.closing = Closing::No;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        design::button("workflow-step-leave-yes", "Leave it", cx)
+                            .accessibility_label("Leave it. What you typed is not saved")
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    ),
+            )
+            .into_any_element(),
+        )
     }
 
     // -----------------------------------------------------------------------
@@ -789,9 +1083,12 @@ impl StepEditor {
                 "What starts this workflow".to_owned(),
                 self.when_words.clone(),
             ),
-            Some(EditorSubject::NewStep(_)) => (
+            Some(EditorSubject::NewStep(slot)) => (
                 IconName::Plus,
-                "New step".to_owned(),
+                match self.places.iter().find(|(gap, _)| gap == slot) {
+                    Some((_, place)) if !place.is_empty() => format!("New step. {place}"),
+                    Some(_) | None => "New step".to_owned(),
+                },
                 "What should this step do?".to_owned(),
             ),
             None => (IconName::CircleDashed, String::new(), String::new()),
@@ -840,7 +1137,8 @@ impl StepEditor {
                 design::button("workflow-step-close", "Close", cx)
                     .ghost()
                     .flex_shrink_0()
-                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    .accessibility_label("Close this step")
+                    .on_click(cx.listener(|this, _, _, cx| this.request_close(cx))),
             )
             .into_any_element()
     }
@@ -1112,6 +1410,22 @@ impl Render for StepEditor {
         let t = design::tokens(cx);
         let header = self.header(cx);
         let body = self.body(window, cx);
+        // After the body, which is where each box says what it holds.
+        let leaving = self.leaving_question(cx);
+        if leaving.is_none() && self.closing == Closing::Asking {
+            // What was asked about has been saved, or typed back.
+            self.closing = Closing::No;
+        }
+        let closing = (self.closing == Closing::Saving).then(|| {
+            Self::line(
+                "workflow-step-closing".to_owned(),
+                IconName::LoaderCircle,
+                None,
+                "Saving what you typed, then closing…".to_owned(),
+                Role::Status,
+                cx,
+            )
+        });
         v_flex()
             .id("workflow-step-editor")
             .test_support()
@@ -1128,6 +1442,10 @@ impl Render for StepEditor {
             .child(
                 div()
                     .id("workflow-step-scroll")
+                    .test_support()
+                    // A phone reaches the fields below the edge by scrolling this.
+                    .role(Role::ScrollView)
+                    .aria_label("This step, top to bottom")
                     .size_full()
                     .min_w_0()
                     .min_h_0()
@@ -1142,6 +1460,8 @@ impl Render for StepEditor {
                             .p(t.space.small)
                             .gap(t.space.medium)
                             .child(header)
+                            .children(leaving)
+                            .children(closing)
                             .children(body),
                     ),
             )

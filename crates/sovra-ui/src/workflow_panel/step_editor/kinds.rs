@@ -27,6 +27,17 @@ use crate::design;
 
 const ONLY_WRITTEN_HERE: &str =
     "A folder has to be chosen here, so you can see exactly where this workflow reaches.";
+/// What a whole folder location looks like on this kind of computer.
+const TYPED_FOLDER_HELP: &str = if cfg!(target_os = "windows") {
+    "Type the whole location of the folder, such as C:\\Users\\Sam\\Documents\\Invoices, then \
+     press Enter."
+} else if cfg!(target_os = "macos") {
+    "Type the whole location of the folder, such as /Users/sam/Documents/Invoices, then press \
+     Enter."
+} else {
+    "Type the whole location of the folder, such as /home/sam/Documents/Invoices, then press \
+     Enter."
+};
 const NOT_CHECKED_YET: &str = "Sovra goes by the name written here. It does not yet check that \
      the person answering is really them.";
 
@@ -413,6 +424,36 @@ impl StepEditor {
                     ONLY_WRITTEN_HERE,
                     cx,
                 ));
+            if self.looks_at_folder(name) {
+                block = block.child(Self::line(
+                    format!("workflow-step-folder-{name}-looking"),
+                    IconName::LoaderCircle,
+                    None,
+                    "Looking at that folder…".to_owned(),
+                    Role::Status,
+                    cx,
+                ));
+            }
+            if self.types_folder(name) {
+                // Only once the folder window could not open: the location
+                // is typed in full, and checked the way a chosen one is.
+                let accepted = match given {
+                    Some(Input::Value(Value::Text(location))) => location.clone(),
+                    Some(
+                        Input::Value(_) | Input::From(_) | Input::Template(_) | Input::Blank { .. },
+                    )
+                    | None => String::new(),
+                };
+                block = block.child(self.text_field(
+                    &FieldId::Folder(name.to_owned()),
+                    "Where the folder is",
+                    TYPED_FOLDER_HELP,
+                    &accepted,
+                    "",
+                    window,
+                    cx,
+                ));
+            }
         } else {
             let options: Vec<Option2> = ways
                 .iter()

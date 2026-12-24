@@ -1237,7 +1237,24 @@ fn fit_shows_the_whole_picture_and_zoom_keeps_words_readable(cx: &mut TestAppCon
         assert!((stage.zoom(cx) - fitted).abs() < 0.001);
         everything_is_in_the_pane(window);
 
-        // The wheel moves the picture. With Ctrl held it zooms instead.
+        // Fitted, all of the picture is in sight: the wheel has nothing more
+        // of it to show, so the picture stays and the wheel is left for
+        // whatever holds the picture.
+        let before = shown(window, 0).unwrap().bounds();
+        window.scroll(
+            "workflow-flow-canvas",
+            ScrollDelta::Pixels(point(px(0.), px(-30.))),
+            cx,
+        );
+        frames(window, cx);
+        assert_eq!(shown(window, 0).unwrap().bounds(), before);
+
+        // Larger than the pane, the wheel moves the picture. With Ctrl held
+        // it zooms instead.
+        for _ in 0..30 {
+            window.press("+", cx);
+        }
+        frames(window, cx);
         let before = shown(window, 0).unwrap().bounds();
         window.scroll(
             "workflow-flow-canvas",
@@ -1248,6 +1265,8 @@ fn fit_shows_the_whole_picture_and_zoom_keeps_words_readable(cx: &mut TestAppCon
         let after = shown(window, 0).unwrap().bounds();
         assert!((after.top() - (before.top() - px(30.))).abs() < px(1.));
         assert!((after.left() - before.left()).abs() < px(1.));
+        window.press("0", cx);
+        frames(window, cx);
         window.change_modifiers(Modifiers::control(), cx);
         window.scroll(
             "workflow-flow-canvas",

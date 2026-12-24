@@ -35,7 +35,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, canvas, div, point, relative, size,
 };
 use sovra_core::workflows::{
-    FLOW_BOX_HEIGHT, FlowRect, FlowScene, SequenceRef, Slot, StepId, slot_at,
+    BoxKind, FLOW_BOX_HEIGHT, FlowRect, FlowScene, Mark, SequenceRef, Slot, StepId, slot_at,
 };
 
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
@@ -45,6 +45,17 @@ use scene_index::SceneIndex;
 use viewport::{FlowView, Pane, even, units, whole};
 
 pub use state::StepState;
+
+/// The icon of each kind of box. There is one table of them, the picture's,
+/// and the step list and the step editor read it through here.
+pub(super) const fn kind_icon(kind: BoxKind) -> IconName {
+    state::kind_icon(kind)
+}
+
+/// The icon of each mark, from the same one table.
+pub(super) const fn mark_icon(mark: Mark) -> IconName {
+    state::mark_icon(mark)
+}
 
 /// What the person did in the picture. The picture has changed nothing: the
 /// page that owns it makes the edit, then gives the picture the new scene.
@@ -1003,6 +1014,13 @@ impl FlowCanvas {
                     } else {
                         delta
                     };
+                    let margin = design::tokens(cx).workflow.fit_margin;
+                    let delta = pane.wheel_shows_more(view, this.scene.bounds, margin, delta);
+                    if delta == point(Pixels::ZERO, Pixels::ZERO) {
+                        // Nothing more of the picture that way: the wheel is
+                        // for the pane the picture is in.
+                        return;
+                    }
                     this.look(pane, pane.panned(view, delta), cx);
                 }
                 cx.stop_propagation();

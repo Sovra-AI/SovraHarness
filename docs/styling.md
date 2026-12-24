@@ -326,14 +326,32 @@ Opening a workflow opens the workflow's own chat first
 in the chat** action writes into), and the pane sits beside that chat. Like a
 screen, it shows only for the chat it was opened beside.
 
-- **One column that scrolls as one.** Header, bands, picture, then the
-  workflow read as steps. The picture takes the height that is left and never
+- **One column that scrolls as one.** Header, bands, the row of tabs, then
+  what the tab shows. That last part takes the height that is left and never
   less than `workflow.pane_picture_min_height` (20rem). A pane too short for
-  that scrolls as a whole, so the picture is never a strip. The wheel over
-  the picture moves the picture; over anything else it scrolls the pane.
+  that scrolls as a whole, so the picture, the list and the editor are never a
+  strip. The wheel over the picture moves the picture while there is more of
+  it to see that way (`Pane::wheel_shows_more`), and then scrolls the pane.
+- **Two tabs, one workflow.** **Flow** is the picture and **Steps** is the
+  step list (`pane/editing.rs`). Until the person chooses, the pane shows
+  **Steps** where it is narrower than Expanded or the text size is 150% or
+  more, and **Flow** everywhere else. The choice is kept while Sovra is open.
+  The tab that is showing has a line under it and says "Showing" in its
+  accessible name. There is no tab for anything that is not built.
+- **The editor keeps the person's bearings.** Opening a step, the **When** or
+  a new step opens the step editor. In a pane that is Expanded or wider it
+  sits beside the picture or the list, `workflow.pane_editor_width` (26rem)
+  wide, and the step stays marked in both. In a narrower pane it takes their
+  place, and the row of tabs becomes one button, **Back to the picture** or
+  **Back to the steps**. **Close** and Escape close it either way and hand
+  the keyboard back to the tab it came from. With the editor beside the
+  list, it follows the keyboard from step to step.
+- **One chooser for a new step.** A **+** in the picture and a **+** in the
+  list both open the editor's own list of what a step can do, which names the
+  place the step will go. The step is added and opens to be filled in.
 - **What just appeared is scrolled into view.** A sheet that opens, the
-  reason a change in the picture was refused, and what a newly added step
-  still needs are each brought into view once, by the least scrolling
+  editor when it opens, and the reason a change in the picture or the list was
+  refused are each brought into view once, by the least scrolling
   (`ScrollHandle::scroll_to_item`). The parts are the pane's own children so
   that it can.
 - **The header wraps.** The name and the slot's own buttons are one row, the
@@ -342,35 +360,42 @@ screen, it shows only for the chat it was opened beside.
   their words, because an icon would not say what they are.
 - **Reasons are sentences, in view.** Why a workflow cannot be turned on is
   listed under the switch, each reason with an icon and the words "To fix".
-  A refusal about a step is a line under the picture; any other refusal is a
-  line in the header. Both are announced and stay until the next change.
+  A change the editor asked for is refused beside the field it was made in,
+  and the field is put back. A change made in the picture or the list is
+  refused in a line under them. Any other refusal is a line in the header.
+  Each is said once, is announced, and stays until the next change.
 - **Never colour alone.** **On** and **Off** are words. A line that is new or
   changed in a suggestion has the word in front of it. A finding has an icon
   and "To fix", "To fill in" or "Worth knowing"; what a change lets the
   workflow do has one and "Lets it do more" (`parts::Sign`).
-- **Sheets open inside the pane.** A sheet about a place in the picture (a
-  step, the **When**, a new step) sits above the picture and leaves it in
-  view. The card, the versions and the questions take the picture's place.
-  Each has a heading and **Close**, takes the keyboard when it opens, and
-  closes with Escape, which hands the keyboard back to where it came from.
+- **Sheets open inside the pane.** The card, the versions and the questions
+  take the place of the tabs and what they show. Each has a heading and
+  **Close**, takes the keyboard when it opens, and closes with Escape, which
+  hands the keyboard back to the pane.
 - **Saying no is as easy as yes.** **Accept** and **Decline** are the same
   size and the same look, side by side.
 - **Lists inside a band scroll in place.** The steps of a suggestion, before
   and after, each scroll inside `workflow.pane_list_max_height` (12rem), so a
   long workflow never pushes the answers out of reach.
-- **Reading widths are capped.** Sheets and the list of steps keep to
+- **Reading widths are capped.** Sheets and the editor's form keep to
   `layout.reading_width` in a pane made full size on a large monitor.
 
 `tests/styling/workflow_building.rs` checks the pane at the minimum window, a
 2560px window and 200% text in both themes: nothing runs past its sides, no
 two header controls overlap, and Tab reaches every control.
+`tests/styling/workflow_editing.rs` checks, at the same sizes, which tab opens
+first, where the editor sits when a step is opened from the picture and from
+the list, the one chooser, each kind of step changed through the editor, a
+refusal beside its field, leaving with text that is not saved, and the folder
+window.
 
 ## Workflow step list and step editor
 
 `workflow_panel::StepsList` shows a workflow as numbered sentences, and
 `workflow_panel::StepEditor` is where one step, what starts the workflow, or
-its limits are filled in. Both are on no page yet. Each is given the workflow,
-reports what a person did as an event carrying checked edits
+its limits are filled in, and where a new step is chosen. The Workflow pane
+mounts both ([The Workflow pane](#the-workflow-pane)). Each is given the
+workflow, reports what a person did as an event carrying checked edits
 (`StepsListEvent`, `StepEditorEvent`), and changes nothing itself.
 
 Their sizes and the two colours of a blank are in `tokens.workflow`
@@ -417,6 +442,16 @@ theme and the shared tokens.
   it; typing alone reports nothing. Text that is typed and not saved is kept
   for each field until the editor is closed, so opening another step and
   coming back loses nothing.
+- **Close drops nothing without asking.** **Close** saves the boxes on screen
+  first, as leaving them would, and closes once the desk has answered. Text
+  that cannot be saved is asked about once, naming the box and its step:
+  **Keep editing** or **Leave it**.
+- **A folder is chosen, not typed.** **Choose a folder…** asks the pane for
+  the computer's own folder window (`StepEditorEvent::PickFolder`). Only when
+  that window cannot open, or the press came from a paired phone, does the
+  editor show a box to type the whole location in
+  (`StepEditor::folder_window_failed`). A typed location is checked the same
+  way as a chosen one.
 
 `tests/styling/workflow_steps.rs` and `tests/styling/workflow_step_editor.rs`
 check both at the minimum window, a 2560px window and 200% text in both themes,

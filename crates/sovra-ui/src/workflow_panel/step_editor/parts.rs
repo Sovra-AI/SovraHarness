@@ -242,6 +242,7 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let input = self.field(field, accepted, placeholder, window, cx);
+        self.names.insert(self.key(field), name.to_owned());
         Input::new(&input)
             .id(SharedString::from(field.dom()))
             .aria_label(SharedString::from(name.to_owned()))

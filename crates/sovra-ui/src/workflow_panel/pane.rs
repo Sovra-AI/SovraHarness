@@ -7,17 +7,19 @@
 //! open, which step is picked, a name being typed.
 //!
 //! Its parts: a header (`header.rs`), bands for a suggestion that waits and
-//! for changes not in use yet (`bands.rs`), the picture ([`FlowCanvas`]), the
-//! workflow read as steps (`steps_read.rs`), and the sheets that open inside
-//! it (`sheets.rs`).
+//! for changes not in use yet (`bands.rs`), a row of tabs with the picture
+//! ([`FlowCanvas`]) under **Flow** and the step list ([`StepsList`]) under
+//! **Steps**, the step editor ([`StepEditor`]) that opens beside them or in
+//! their place (`editing.rs`), and the sheets that open inside the pane
+//! (`sheets.rs`).
 
 mod bands;
+mod editing;
 mod header;
 mod sheets;
-mod steps_read;
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::VecDeque;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::v_flex;
@@ -25,8 +27,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
-    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    WeakEntity, Window, div,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TestSupportExt as _, WeakEntity, Window, div,
 };
 use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_thread};
 use sovra_core::workflow_desk::{
@@ -34,14 +36,16 @@ use sovra_core::workflow_desk::{
     WorkflowView,
 };
 use sovra_core::workflows::{
-    ActionCatalogue, Definition, Edit, FlowScene, Mark, PickableAction, Place, Slot, Step, StepId,
-    WorkflowId, apply_edits, builtin_actions, layout,
+    ActionCatalogue, Definition, Edit, Place, StepId, WorkflowId, apply_edits, builtin_actions,
+    layout, sentences,
 };
 use sovra_core::{Command, LocalZone};
 
-use super::new_step::{StepKind, new_step};
 use super::parts::{self, Tone};
-use super::{FlowCanvas, FlowCanvasEvent};
+use super::{
+    EditorSubject, FlowCanvas, FlowCanvasEvent, StepEditor, StepEditorEvent, StepsList,
+    StepsListEvent,
+};
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use crate::shell::Shell;
@@ -69,21 +73,6 @@ enum Sheet {
     Versions {
         restore: Option<u32>,
     },
-    /// One step, read only. `removing` is set once Remove has been pressed
-    /// on an If that holds other steps, and the person is asked.
-    Step {
-        step: StepId,
-        removing: bool,
-    },
-    /// The When, read only.
-    When,
-    /// Choosing what kind of step goes in a gap. `actions` once Do is picked
-    /// and the person is choosing what it does.
-    AddStep {
-        slot: Slot,
-        place: String,
-        actions: bool,
-    },
     /// Delete, asked twice: `sure` after the first yes.
     Delete {
         sure: bool,
@@ -96,12 +85,22 @@ enum Sheet {
     HelperBuilt,
 }
 
-impl Sheet {
-    /// A sheet that is about one place in the picture sits above the picture
-    /// and leaves it in view. The others take the picture's place.
-    const fn beside_picture(&self) -> bool {
-        matches!(self, Self::Step { .. } | Self::When | Self::AddStep { .. })
-    }
+/// Where the reason a change was refused is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    /// In a line under the picture or the list, where the change was made.
+    UnderTheTab,
+    /// In the step editor, beside the field the change was made in.
+    InTheEditor,
+}
+
+/// The two ways to look at a workflow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    /// The picture.
+    Flow,
+    /// The step list.
+    Steps,
 }
 
 /// Where the keyboard should go once the next frame is drawn. A listener
@@ -111,6 +110,8 @@ enum Keyboard {
     Sheet,
     Pane,
     Picture,
+    Steps,
+    Editor,
     Name,
 }
 
@@ -120,44 +121,10 @@ enum Keyboard {
 enum Reveal {
     /// The sheet that opened.
     Sheet,
-    /// Why a change in the picture was refused.
+    /// Why a change in the picture or the list was refused.
     Refusal,
-    /// What the step that was just added still needs.
-    Picked,
-}
-
-/// What the picture says about each step, kept so a sheet does not lay the
-/// picture out again to ask. It is of the picture last drawn, nothing more.
-#[derive(Debug, Default)]
-struct SceneFacts {
-    marks: BTreeMap<StepId, Vec<Mark>>,
-    /// "Put it back: …" for each step that can be put back.
-    undo: BTreeMap<StepId, String>,
-    /// Every gap a step can go into, with its name in plain words.
-    gaps: Vec<(Slot, String)>,
-}
-
-impl SceneFacts {
-    fn of(scene: &FlowScene) -> Self {
-        Self {
-            marks: scene
-                .boxes
-                .iter()
-                .filter_map(|one| Some((one.step.clone()?, one.marks.clone())))
-                .collect(),
-            undo: scene
-                .undo_lane
-                .iter()
-                .flat_map(|lane| lane.items.iter())
-                .map(|item| (item.step.clone(), item.text.clone()))
-                .collect(),
-            gaps: scene
-                .drop_targets
-                .iter()
-                .map(|target| (target.slot.clone(), target.name.clone()))
-                .collect(),
-        }
-    }
+    /// The step editor, which just opened or just said why not.
+    Editor,
 }
 
 /// What the shell does after the pane has seen an event.
@@ -172,6 +139,8 @@ pub(crate) enum Seen {
 pub(crate) struct WorkflowPane {
     shell: WeakEntity<Shell>,
     canvas: Entity<FlowCanvas>,
+    list: Entity<StepsList>,
+    editor: Entity<StepEditor>,
     catalogue: ActionCatalogue,
     zone: LocalZone,
     /// The workflow this pane is for. `None` while the pane is put away.
@@ -182,16 +151,25 @@ pub(crate) struct WorkflowPane {
     title: String,
     stage: Stage,
     sheet: Sheet,
-    facts: SceneFacts,
+    /// The tab the person chose. `None` until they choose: the pane then
+    /// shows the one that reads best at its width and text size. It is kept
+    /// for as long as Sovra is open, whichever workflow is shown.
+    tab: Option<Tab>,
     selected: Option<StepId>,
     /// The step a new step is being added as, until the answer comes.
     adding: Option<StepId>,
+    /// Each change sent and not answered yet, oldest first: whether it came
+    /// from the step editor. A refusal is shown where its change was made.
+    in_flight: VecDeque<bool>,
+    /// Where the last refusal is shown, so that it is said once.
+    refused: Refused,
+    /// Whether the computer's folder window is open.
+    picking: bool,
+    /// Held so the answer of the folder window is heard.
+    picker: Option<Task<()>>,
     more_open: bool,
     renaming: bool,
     name_input: Entity<InputState>,
-    /// Whether the workflow read as steps is unfolded. `None` until the
-    /// person says: it then follows the pane's width.
-    steps_open: Option<bool>,
     /// What just happened, said quietly: "Saved".
     happened: Option<String>,
     /// Something that could not be done here, until the next thing that is.
@@ -205,6 +183,8 @@ pub(crate) struct WorkflowPane {
     reveal: Cell<Option<Reveal>>,
     /// Held so the picture keeps reporting. Replaced with each new picture.
     picture_events: Subscription,
+    _list_events: Subscription,
+    _editor_events: Subscription,
     _name_events: Subscription,
 }
 
@@ -227,9 +207,19 @@ impl WorkflowPane {
                 pane.commit_name(cx);
             }
         });
+        let list = cx.new(StepsList::new);
+        let list_events = cx.subscribe(&list, |pane, _, event: &StepsListEvent, cx| {
+            pane.list_event(event, cx);
+        });
+        let editor = cx.new(|cx| StepEditor::new(catalogue.clone(), cx));
+        let editor_events = cx.subscribe(&editor, |pane, _, event: &StepEditorEvent, cx| {
+            pane.editor_event(event, cx);
+        });
         Self {
             shell,
             canvas,
+            list,
+            editor,
             catalogue,
             zone,
             wanted: None,
@@ -237,13 +227,16 @@ impl WorkflowPane {
             title: String::new(),
             stage: Stage::Opening,
             sheet: Sheet::None,
-            facts: SceneFacts::default(),
+            tab: None,
             selected: None,
             adding: None,
+            in_flight: VecDeque::new(),
+            refused: Refused::UnderTheTab,
+            picking: false,
+            picker: None,
             more_open: false,
             renaming: false,
             name_input,
-            steps_open: None,
             happened: None,
             problem: None,
             // Smallest first: the probe widens it on the first frame.
@@ -254,6 +247,8 @@ impl WorkflowPane {
             scroll: ScrollHandle::new(),
             reveal: Cell::new(None),
             picture_events,
+            _list_events: list_events,
+            _editor_events: editor_events,
             _name_events: name_events,
         }
     }
@@ -302,16 +297,20 @@ impl WorkflowPane {
             self.sheet = Sheet::None;
             self.selected = None;
             self.adding = None;
+            self.in_flight.clear();
+            self.refused = Refused::UnderTheTab;
             self.more_open = false;
             self.renaming = false;
             self.happened = None;
-            self.steps_open = None;
             self.title.clear();
+            // What was typed about another workflow is not about this one.
+            self.editor.update(cx, StepEditor::shut);
+            self.list.update(cx, |list, cx| list.set_selected(None, cx));
         }
         self.problem = None;
         self.wanted = Some(id);
         self.zone = zone.clone();
-        self.stage = if self.follow(desk, cx) {
+        self.stage = if self.follow(desk, true, cx) {
             Stage::Open
         } else if sent {
             Stage::Opening
@@ -327,6 +326,9 @@ impl WorkflowPane {
         self.sheet = Sheet::None;
         self.selected = None;
         self.adding = None;
+        self.in_flight.clear();
+        self.refused = Refused::UnderTheTab;
+        self.editor.update(cx, StepEditor::shut);
         self.more_open = false;
         self.renaming = false;
         self.happened = None;
@@ -353,7 +355,7 @@ impl WorkflowPane {
             DeskEvent::Opened { view } | DeskEvent::Created { view, .. } if about(&view.id) => {
                 self.stage = Stage::Open;
                 self.problem = None;
-                self.follow(desk, cx);
+                self.follow(desk, true, cx);
             }
             DeskEvent::Changed {
                 view,
@@ -362,7 +364,11 @@ impl WorkflowPane {
                 widened,
             } if about(&view.id) => {
                 self.problem = None;
-                self.follow(desk, cx);
+                if (*change, *by) == (ChangeKind::Edited, Proposer::Person) {
+                    self.in_flight.pop_front();
+                }
+                self.refused = Refused::UnderTheTab;
+                self.follow(desk, true, cx);
                 let mut said = match (change, by) {
                     (ChangeKind::Edited, Proposer::Person) => "Saved.".to_owned(),
                     (ChangeKind::Edited, Proposer::Helper) => {
@@ -386,21 +392,22 @@ impl WorkflowPane {
                 if let Some(step) = self.adding.take()
                     && view.definition.find(&step).is_some()
                 {
-                    // The new step is picked, what it still needs is brought
-                    // into view, and the keyboard goes back to the picture
-                    // the step was added from.
-                    self.sheet = Sheet::None;
+                    // The new step is picked in the picture and the list. The
+                    // editor already shows it, with what it still needs, and
+                    // keeps the keyboard: the list it was chosen from is gone.
                     self.select(Some(step), cx);
-                    self.keyboard = Some(Keyboard::Picture);
-                    self.reveal.set(Some(Reveal::Picked));
+                    if self.editing(cx) {
+                        self.keyboard = Some(Keyboard::Editor);
+                        self.reveal.set(Some(Reveal::Editor));
+                    }
                 }
             }
             DeskEvent::ProposalWaiting { view, .. } if about(&view.id) => {
-                self.follow(desk, cx);
+                self.follow(desk, false, cx);
             }
             DeskEvent::ProposalSettled { view, outcome, .. } if about(&view.id) => {
                 self.problem = None;
-                self.follow(desk, cx);
+                self.follow(desk, true, cx);
                 self.happened = Some(match outcome {
                     Settled::Accepted => "Change accepted. Saved.".to_owned(),
                     Settled::Declined => "Change declined. Nothing was changed.".to_owned(),
@@ -412,12 +419,12 @@ impl WorkflowPane {
             }
             DeskEvent::TurnedOn { view } if about(&view.id) => {
                 self.problem = None;
-                self.follow(desk, cx);
+                self.follow(desk, false, cx);
                 self.happened = Some("On. This version is the one in use.".to_owned());
             }
             DeskEvent::TurnedOff { view } if about(&view.id) => {
                 self.problem = None;
-                self.follow(desk, cx);
+                self.follow(desk, false, cx);
                 self.happened = Some("Off.".to_owned());
             }
             DeskEvent::Refused {
@@ -425,19 +432,32 @@ impl WorkflowPane {
                 refusal,
                 ..
             } if about(id) => {
-                // Whatever was tried is not so: the picture shows the
-                // workflow as it is, and a step being added is not there.
+                // Whatever was tried is not so: the picture and the list
+                // show the workflow as it is, and a step being added is not
+                // there.
                 self.adding = None;
-                if matches!(
-                    self.sheet,
-                    Sheet::AddStep { .. } | Sheet::UseVersion | Sheet::HelperBuilt
-                ) {
+                if matches!(self.sheet, Sheet::UseVersion | Sheet::HelperBuilt) {
                     self.sheet = Sheet::None;
                 }
-                self.follow(desk, cx);
-                // Why a change in the picture was refused is under the
-                // picture, which a short pane has to scroll to.
-                if refusal.asked == Asked::Edit && refusal.by == Proposer::Person {
+                let edit = refusal.asked == Asked::Edit && refusal.by == Proposer::Person;
+                let from_editor = edit && self.in_flight.pop_front().unwrap_or(false);
+                // The editor is not told the workflow again: that would count
+                // what it sent as saved.
+                self.follow(desk, false, cx);
+                self.refused = if from_editor && self.editing(cx) {
+                    Refused::InTheEditor
+                } else {
+                    Refused::UnderTheTab
+                };
+                if self.refused == Refused::InTheEditor {
+                    // Why it was refused is beside the field it was made in,
+                    // and the field is put back.
+                    self.editor
+                        .update(cx, |editor, cx| editor.show_refusal(refusal, cx));
+                    self.reveal.set(Some(Reveal::Editor));
+                } else if edit {
+                    // It is under the picture or the list, which a short pane
+                    // has to scroll to.
                     self.reveal.set(Some(Reveal::Refusal));
                 }
             }
@@ -447,11 +467,13 @@ impl WorkflowPane {
                 ..
             } if about(id) => {
                 self.adding = None;
+                // Nothing that was sent will be answered now.
+                self.in_flight.clear();
                 if self.stage == Stage::Opening {
                     self.stage = Stage::Failed(message.clone());
                 } else {
                     self.problem = Some(message.clone());
-                    self.follow(desk, cx);
+                    self.follow(desk, false, cx);
                 }
             }
             DeskEvent::Deleted { id } if about(id) => return self.gone(cx),
@@ -483,10 +505,12 @@ impl WorkflowPane {
         Seen::Gone(title)
     }
 
-    /// Draws the picture of the open workflow as the desk has it, and drops
-    /// what the pane held about steps that are no longer there. Returns
-    /// whether the desk has this pane's workflow open.
-    fn follow(&mut self, desk: &DeskState, cx: &mut Context<Self>) -> bool {
+    /// Draws the open workflow as the desk has it, in the picture and in the
+    /// list, and drops what the pane held about steps that are no longer
+    /// there. `changed` is whether the workflow itself may have changed: the
+    /// step editor is then given it again, and counts what it sent as saved.
+    /// Returns whether the desk has this pane's workflow open.
+    fn follow(&mut self, desk: &DeskState, changed: bool, cx: &mut Context<Self>) -> bool {
         let Some(view) = desk
             .open
             .as_deref()
@@ -496,16 +520,11 @@ impl WorkflowPane {
         };
         self.title.clone_from(&view.definition.title);
         let scene = layout(&view.definition, &self.catalogue, &self.zone);
-        self.facts = SceneFacts::of(&scene);
         let there = |step: &StepId| view.definition.find(step).is_some();
         if self.selected.as_ref().is_some_and(|step| !there(step)) {
             self.selected = None;
         }
         match &self.sheet {
-            Sheet::Step { step, .. } if !there(step) => self.sheet = Sheet::None,
-            Sheet::AddStep { slot, .. } if !view.definition.has_slot(slot) => {
-                self.sheet = Sheet::None;
-            }
             Sheet::Versions {
                 restore: Some(version),
             } if !view.versions.iter().any(|row| row.version == *version) => {
@@ -514,14 +533,42 @@ impl WorkflowPane {
             Sheet::None
             | Sheet::CanDo
             | Sheet::Versions { .. }
-            | Sheet::Step { .. }
-            | Sheet::When
-            | Sheet::AddStep { .. }
             | Sheet::Delete { .. }
             | Sheet::UseVersion
             | Sheet::HelperBuilt => {}
         }
         let selected = self.selected.clone();
+        let places = scene
+            .drop_targets
+            .iter()
+            .map(|target| (target.slot.clone(), target.name.clone()))
+            .collect();
+        self.list.update(cx, |list, cx| {
+            list.set_workflow(&view.definition, &view.sentences, &view.report, &scene, cx);
+            list.set_selected(selected.clone(), cx);
+        });
+        let (zone, adding) = (self.zone.clone(), self.adding.clone());
+        let gone = self.editor.update(cx, |editor, cx| {
+            editor.set_places(places, cx);
+            editor.set_clock(zone, crate::shell::wall_time(), cx);
+            if changed {
+                editor.set_workflow(&view.definition, &view.report, cx);
+            }
+            // A step that was removed, or a gap that is no longer there, has
+            // nothing left to fill in. A step that is on its way is waited for.
+            let gone = match editor.subject() {
+                Some(EditorSubject::Step(step)) => !there(step) && adding.as_ref() != Some(step),
+                Some(EditorSubject::NewStep(slot)) => !view.definition.has_slot(slot),
+                Some(EditorSubject::When | EditorSubject::Limits) | None => false,
+            };
+            if gone {
+                editor.shut(cx);
+            }
+            gone
+        });
+        if gone {
+            self.keyboard = Some(self.tab_keyboard(cx));
+        }
         self.canvas.update(cx, |canvas, cx| {
             canvas.set_scene(scene, cx);
             canvas.set_selected(selected, cx);
@@ -577,19 +624,25 @@ impl WorkflowPane {
         }
     }
 
-    /// Makes a change the person asked for. The picture shows it at once, so
-    /// a dropped box does not jump back while the change is being saved. The
-    /// desk still decides: its answer draws the picture again, and a refusal
-    /// puts everything back.
-    fn edit(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
+    /// Makes a change the person asked for. The picture and the list show it
+    /// at once, so a dropped box does not jump back while the change is being
+    /// saved. The desk still decides: its answer draws them again, and a
+    /// refusal puts everything back. `from_editor` is whether the step editor
+    /// asked, which is where a refusal is then shown.
+    fn edit(&mut self, edits: Vec<Edit>, from_editor: bool, cx: &mut Context<Self>) {
         let Some(view) = self.open_view(cx) else {
             return;
         };
         let id = view.id.clone();
         let ahead = apply_edits(&view.definition, &edits, &self.catalogue)
             .ok()
-            .map(|applied| layout(&applied.definition, &self.catalogue, &self.zone));
+            .map(|applied| {
+                let scene = layout(&applied.definition, &self.catalogue, &self.zone);
+                let lines = sentences(&applied.definition, &self.catalogue, &self.zone);
+                (applied, lines, scene)
+            });
         self.problem = None;
+        self.refused = Refused::UnderTheTab;
         let sent = self.send(
             DeskCommand::ApplyEdits {
                 id,
@@ -598,7 +651,18 @@ impl WorkflowPane {
             },
             cx,
         );
-        if let (true, Some(scene)) = (sent, ahead) {
+        if !sent {
+            if from_editor {
+                // The editor would wait for an answer that is not coming.
+                self.editor.update(cx, StepEditor::not_sent);
+            }
+            return;
+        }
+        self.in_flight.push_back(from_editor);
+        if let Some((applied, lines, scene)) = ahead {
+            self.list.update(cx, |list, cx| {
+                list.set_workflow(&applied.definition, &lines, &applied.report, &scene, cx);
+            });
             self.canvas
                 .update(cx, |canvas, cx| canvas.set_scene(scene, cx));
         }
@@ -611,6 +675,7 @@ impl WorkflowPane {
                     step: step.clone(),
                     to: to.clone(),
                 }],
+                false,
                 cx,
             ),
             FlowCanvasEvent::PlaceBox { step, x, y } => self.edit(
@@ -618,45 +683,28 @@ impl WorkflowPane {
                     step: step.clone(),
                     place: Place { x: *x, y: *y },
                 }],
+                false,
                 cx,
             ),
-            FlowCanvasEvent::Tidy => self.edit(vec![Edit::Tidy], cx),
+            FlowCanvasEvent::Tidy => self.edit(vec![Edit::Tidy], false, cx),
             FlowCanvasEvent::AddStepAt { slot } => {
-                let place = self
-                    .facts
-                    .gaps
-                    .iter()
-                    .find(|(gap, _)| gap == slot)
-                    .map(|(_, name)| name.clone())
-                    .unwrap_or_default();
-                self.open_sheet(
-                    Sheet::AddStep {
-                        slot: slot.clone(),
-                        place,
-                        actions: false,
-                    },
-                    cx,
-                );
+                self.open_editor(EditorSubject::NewStep(slot.clone()), cx);
             }
             FlowCanvasEvent::OpenStep { step } => {
                 self.select(Some(step.clone()), cx);
-                self.open_sheet(
-                    Sheet::Step {
-                        step: step.clone(),
-                        removing: false,
-                    },
-                    cx,
-                );
+                self.open_editor(EditorSubject::Step(step.clone()), cx);
             }
             FlowCanvasEvent::OpenWhen => {
                 self.select(None, cx);
-                self.open_sheet(Sheet::When, cx);
+                self.open_editor(EditorSubject::When, cx);
             }
         }
     }
 
     fn select(&mut self, step: Option<StepId>, cx: &mut Context<Self>) {
         self.selected.clone_from(&step);
+        self.list
+            .update(cx, |list, cx| list.set_selected(step.clone(), cx));
         self.canvas
             .update(cx, |canvas, cx| canvas.set_selected(step, cx));
         cx.notify();
@@ -672,12 +720,7 @@ impl WorkflowPane {
     }
 
     fn close_sheet(&mut self, cx: &mut Context<Self>) {
-        // A sheet about a place in the picture hands the keyboard back to it.
-        self.keyboard = Some(if self.sheet.beside_picture() {
-            Keyboard::Picture
-        } else {
-            Keyboard::Pane
-        });
+        self.keyboard = Some(Keyboard::Pane);
         self.sheet = Sheet::None;
         cx.notify();
     }
@@ -688,16 +731,14 @@ impl WorkflowPane {
         if self.renaming {
             self.renaming = false;
             self.keyboard = Some(Keyboard::Pane);
-        } else if let Sheet::AddStep { actions, .. } = &mut self.sheet
-            && *actions
-        {
-            // Back from choosing what a Do does to choosing the kind.
-            *actions = false;
-            self.keyboard = Some(Keyboard::Sheet);
         } else if self.sheet != Sheet::None {
             self.close_sheet(cx);
         } else if self.more_open {
             self.more_open = false;
+        } else if self.editing(cx) {
+            // The editor closes what is open inside it first, saves what can
+            // be saved, and asks before it drops anything typed.
+            self.editor.update(cx, StepEditor::back_out);
         } else {
             return false;
         }
@@ -737,6 +778,7 @@ impl WorkflowPane {
                 title: Some(typed),
                 description: None,
             }],
+            false,
             cx,
         );
     }
@@ -774,44 +816,6 @@ impl WorkflowPane {
         );
     }
 
-    fn add_step(&mut self, kind: StepKind, action: Option<PickableAction>, cx: &mut Context<Self>) {
-        let Sheet::AddStep { slot, .. } = &self.sheet else {
-            return;
-        };
-        let slot = slot.clone();
-        let Some(view) = self.open_view(cx) else {
-            return;
-        };
-        let Some(step) = new_step(&view.definition, &self.catalogue, kind, action, &slot) else {
-            return;
-        };
-        self.adding = Some(step.id().clone());
-        self.edit(vec![Edit::AddStep { at: slot, step }], cx);
-    }
-
-    fn remove_step(&mut self, step: &StepId, cx: &mut Context<Self>) {
-        let Some(view) = self.open_view(cx) else {
-            return;
-        };
-        let inside = match view.definition.find(step) {
-            Some(Step::If(branch)) => branch.then.len() + branch.otherwise.len(),
-            Some(Step::Do(_) | Step::AskMeFirst(_) | Step::Wait(_) | Step::Stop(_)) | None => 0,
-        };
-        let asked = matches!(&self.sheet, Sheet::Step { removing: true, .. });
-        if inside > 0 && !asked {
-            self.sheet = Sheet::Step {
-                step: step.clone(),
-                removing: true,
-            };
-            self.keyboard = Some(Keyboard::Sheet);
-            cx.notify();
-            return;
-        }
-        self.close_sheet(cx);
-        self.select(None, cx);
-        self.edit(vec![Edit::RemoveStep { step: step.clone() }], cx);
-    }
-
     // -----------------------------------------------------------------------
     // Drawing
     // -----------------------------------------------------------------------
@@ -826,19 +830,14 @@ impl WorkflowPane {
             Some(Keyboard::Sheet) => self.sheet_focus.focus(window, cx),
             Some(Keyboard::Pane) => self.focus.focus(window, cx),
             Some(Keyboard::Picture) => self.canvas.read(cx).focus_handle(cx).focus(window, cx),
+            Some(Keyboard::Steps) => self.list.read(cx).focus_handle(cx).focus(window, cx),
+            Some(Keyboard::Editor) => self.editor.read(cx).focus_handle(cx).focus(window, cx),
             Some(Keyboard::Name) => self.name_input.read(cx).focus_handle(cx).focus(window, cx),
             // The slot took the keyboard for the pane as a whole. The pane
             // holds it itself, so its own keys (Undo, Escape) work at once.
             None if slot_itself => self.focus.focus(window, cx),
             None => {}
         }
-    }
-
-    /// Whether the workflow read as steps is unfolded. Until the person says,
-    /// it is in a pane too narrow to read the picture comfortably.
-    fn steps_unfolded(&self) -> bool {
-        self.steps_open
-            .unwrap_or(self.width_class < WidthClass::Expanded)
     }
 
     fn opening(&self, cx: &Context<Self>) -> AnyElement {
@@ -891,39 +890,19 @@ impl WorkflowPane {
     ) -> Vec<(Option<Reveal>, AnyElement)> {
         let t = design::tokens(cx);
         let mut parts = Vec::new();
-        if !self.sheet.beside_picture() && self.sheet != Sheet::None {
+        if self.sheet != Sheet::None {
             parts.push((Some(Reveal::Sheet), self.sheet(view, cx)));
             return parts;
         }
         parts.extend(Self::proposal_band(view, cx).map(|band| (None, band)));
         parts.extend(Self::changes_band(view, cx).map(|band| (None, band)));
-        if self.sheet.beside_picture() {
-            parts.push((Some(Reveal::Sheet), self.sheet(view, cx)));
-        }
-        // The Steps tab mounts here, beside the picture, once its list and
-        // its editor exist (`steps_list.rs`, `step_editor.rs`): a row of tabs
-        // as the part before this one, and the tab's content in place of the
-        // picture. The Runs tab mounts the same way. Until then there is one
-        // way to look at a workflow, so no row of tabs is drawn.
-        parts.push((
-            None,
-            div()
-                .id("workflow-picture")
-                .test_support()
-                .w_full()
-                .min_w_0()
-                // Its height is what is left in the pane, and never less than
-                // the least a picture can be read at. Without the zero
-                // minimum it would take the height the picture asks for, and
-                // push what is under it out of the pane.
-                .min_h_0()
-                .flex_grow_1()
-                .flex_shrink_0()
-                .flex_basis(t.workflow.pane_picture_min_height)
-                .child(self.canvas.clone())
-                .into_any_element(),
-        ));
-        if let Some(refusal) = refusal.filter(|refusal| refusal.asked == Asked::Edit) {
+        let editing = self.editing(cx);
+        parts.push((None, self.tab_row(cx)));
+        parts.push((editing.then_some(Reveal::Editor), self.tab_body(cx)));
+        // A refusal the editor shows beside its field is not said twice.
+        if let Some(refusal) = refusal
+            .filter(|refusal| refusal.asked == Asked::Edit && self.refused == Refused::UnderTheTab)
+        {
             parts.push((
                 Some(Reveal::Refusal),
                 parts::said(
@@ -939,11 +918,6 @@ impl WorkflowPane {
                 .into_any_element(),
             ));
         }
-        parts.extend(
-            self.picked_line(view, cx)
-                .map(|line| (Some(Reveal::Picked), line)),
-        );
-        parts.push((None, self.steps_read(view, cx)));
         parts
     }
 }

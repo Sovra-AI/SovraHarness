@@ -7,7 +7,8 @@ the workflow engine in `crates/sovra-core/src/workflows/`.
 wired in. [The workflow desk](#the-workflow-desk) keeps workflows and changes
 them through `Command::WorkflowDesk`. The [Workflows page](workflows.md) and
 the Workflow pane beside the chat send those commands, so a person can make a
-workflow, see it as a picture, change it by hand and turn it on.
+workflow, see it as a picture or a list, fill in every step by hand and turn
+it on.
 [The service that runs them](#running-a-workflow-from-the-app) starts the
 driver and speaks `Command::Workflow`.
 [The runner of the built-in actions](#carrying-the-built-in-actions-out)
@@ -22,7 +23,7 @@ it follows is the
 | --- | --- |
 | This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | Any screen wired to runs: nothing on screen starts a run, shows one or asks its question |
 | A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)). The app hands its one opened database to the runtime as the store for runs | Starting a workflow at its time, and a trial run |
-| A driver in the runtime that does what `next` says ([The driver](#the-driver)), started by the app | Changing what a step says by hand |
+| A driver in the runtime that does what `next` says ([The driver](#the-driver)), started by the app | |
 | The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), built at start-up and handed to the driver | |
 | The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which the helper's chat tools and the screens ask | |
 | The helper's chat tools: Sovra's helper builds a draft with a person in chat, through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)) | |

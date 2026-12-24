@@ -258,6 +258,31 @@ impl Pane {
         }
     }
 
+    /// The part of a wheel's `delta` that still shows more of the picture.
+    /// Along each axis, a turn towards an edge of the picture that is already
+    /// in the pane, with `margin` units clear, is dropped: there is nothing
+    /// more to see that way. When nothing is left, the wheel is for whatever
+    /// holds the picture, so a short pane scrolls on past it.
+    pub(super) fn wheel_shows_more(
+        self,
+        view: FlowView,
+        picture: FlowRect,
+        margin: f32,
+        delta: Point<Pixels>,
+    ) -> Point<Pixels> {
+        let (across, down) = self.span(view.zoom);
+        let more = |turn: Pixels, from: f32, start: i32, end: i32, room: f32| {
+            // A turn the positive way brings what is before the view into it.
+            let before = turn > Pixels::ZERO && from > units(start) - margin;
+            let after = turn < Pixels::ZERO && from + room < units(end) + margin;
+            if before || after { turn } else { Pixels::ZERO }
+        };
+        point(
+            more(delta.x, view.left, picture.x, picture.right(), across),
+            more(delta.y, view.top, picture.y, picture.bottom(), down),
+        )
+    }
+
     /// The view pulled back so at least `keep` units of the picture stay in
     /// the pane. Without this a long drag loses the picture altogether.
     pub(super) fn within_reach(self, view: FlowView, picture: FlowRect, keep: f32) -> FlowView {
@@ -302,6 +327,44 @@ mod tests {
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.01
+    }
+
+    #[test]
+    fn the_wheel_is_the_pictures_only_while_it_shows_more_of_the_picture() {
+        // The pane shows 100 by 50 units. The picture is 60 wide and 120 tall.
+        let picture = rect(0, 0, 60, 120);
+        let top = FlowView {
+            zoom: 1.,
+            left: -2.,
+            top: -2.,
+        };
+        let none = point(px(0.), px(0.));
+        // At the top, a turn up shows nothing more, and a turn down does.
+        assert_eq!(
+            pane().wheel_shows_more(top, picture, 2., point(px(0.), px(30.))),
+            none
+        );
+        let down = point(px(0.), px(-30.));
+        assert_eq!(pane().wheel_shows_more(top, picture, 2., down), down);
+        // All of it fits across, so a turn sideways is never the picture's.
+        assert_eq!(
+            pane().wheel_shows_more(top, picture, 2., point(px(-30.), px(0.))),
+            none
+        );
+        assert_eq!(
+            pane().wheel_shows_more(top, picture, 2., point(px(30.), px(0.))),
+            none
+        );
+        // At the bottom it is the other way round.
+        let bottom = FlowView { top: 72., ..top };
+        assert_eq!(pane().wheel_shows_more(bottom, picture, 2., down), none);
+        let up = point(px(0.), px(30.));
+        assert_eq!(pane().wheel_shows_more(bottom, picture, 2., up), up);
+        // A turn both ways keeps only the way that shows more.
+        assert_eq!(
+            pane().wheel_shows_more(top, picture, 2., point(px(-30.), px(-30.))),
+            down
+        );
     }
 
     #[test]

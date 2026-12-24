@@ -34,8 +34,9 @@ const WHAT: &str = "A workflow is a task Sovra does the same way every time. You
 const EXAMPLE: &str =
     "For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”";
 // Temporary (plan wave 2): remove this line, and `status` which shows it, once
-// Describe a task in chat builds a workflow and a workflow can run.
-const NOT_YET: &str = "You can build and change a workflow by hand here, and Sovra's helper can build a draft when you ask it in an ordinary chat, but workflows cannot run yet. Describe a task in chat does not build one yet: this page shows what you asked for until you sign out or close Sovra.";
+// Describe a task in chat builds a workflow and a workflow can be run from the
+// screen.
+const NOT_YET: &str = "You can build a whole workflow by hand here: its steps, what each one says and when it starts. Sovra's helper can also build a draft when you ask it in an ordinary chat. Workflows cannot be run from the screen yet. Describe a task in chat does not build one yet: this page shows what you asked for until you sign out or close Sovra.";
 const SKILL_OFF: &str = "The “Automate a task” skill is switched off, so there is nothing to start here. Turn it on in Skills to describe a task.";
 const NOT_READY: &str = "Sovra is not ready yet. Try again shortly.";
 const LOADING: &str = "Looking for your workflows…";

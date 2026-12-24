@@ -14,7 +14,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{App, ElementId, ParentElement as _, SharedString, Styled as _, div};
 use sovra_core::workflows::{
     ActionCatalogue, ActionName, ActionSpec, AskKind, BoxKind, BuiltinAction, Comparison,
-    Definition, DoStep, Input, MAX_READ_DEPTH, Mark, OnExpiry, PickableAction, Reference, Severity,
+    Definition, DoStep, Input, MAX_READ_DEPTH, OnExpiry, PickableAction, Reference, Severity,
     Shape, Slot, Step, StepId,
 };
 
@@ -35,26 +35,9 @@ pub(super) const fn kind_of(step: &Step) -> BoxKind {
     }
 }
 
-/// The same icons the picture gives each kind of box.
-pub(super) const fn kind_icon(kind: BoxKind) -> IconName {
-    match kind {
-        BoxKind::When => IconName::Zap,
-        BoxKind::Do => IconName::Play,
-        BoxKind::AskMeFirst => IconName::MessageCircleQuestionMark,
-        BoxKind::If => IconName::Split,
-        BoxKind::Wait => IconName::Hourglass,
-        BoxKind::Stop => IconName::CircleStop,
-    }
-}
-
-/// The same icons the picture gives each mark.
-pub(super) const fn mark_icon(mark: Mark) -> IconName {
-    match mark {
-        Mark::CannotBeUndone => IconName::TriangleAlert,
-        Mark::LeavesThisComputer => IconName::Globe,
-        Mark::AsksYouFirst => IconName::UserCheck,
-    }
-}
+/// The icons of each kind of box and of each mark are the picture's own: one
+/// table, so a step looks the same in the picture, the list and the editor.
+pub(super) use super::flow_canvas::{kind_icon, mark_icon};
 
 /// How a finding is told apart from another without colour: an icon and a word.
 pub(super) const fn finding_look(severity: Severity) -> (IconName, &'static str) {

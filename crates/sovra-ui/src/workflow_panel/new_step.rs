@@ -32,9 +32,6 @@ pub(crate) enum StepKind {
 }
 
 impl StepKind {
-    pub(crate) const ALL: [Self; 5] =
-        [Self::Do, Self::AskMeFirst, Self::If, Self::Wait, Self::Stop];
-
     /// The word on screen, the same one the picture heads a box with.
     pub(crate) const fn title(self) -> &'static str {
         match self {

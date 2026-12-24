@@ -1,28 +1,32 @@
-//! What opens inside the pane: the card of what a workflow can do, its kept
-//! versions, one step read in full, the chooser for a new step, and the
-//! questions asked before something that matters (deleting, restoring, and
-//! using a version that can do more).
+//! What opens inside the pane in place of the picture and the list: the card
+//! of what a workflow can do, its kept versions, and the questions asked
+//! before something that matters (deleting, restoring, and using a version
+//! that can do more). A step is opened in the step editor (`editing.rs`).
 //!
 //! Every sheet has a heading and **Close**, takes the keyboard when it opens,
 //! and closes with Escape.
 
-use gpui_kit::component::{
-    Disableable as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
-};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{Sizable as _, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, VersionRow, WorkflowView};
-use sovra_core::workflows::{Slot, Step, StepId, pickable_actions};
+use sovra_core::workflows::{Finding, FindingKind, Severity};
 
-use super::steps_read::{findings_for, sign_of};
 use super::{Sheet, WorkflowPane};
-use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
-use crate::workflow_panel::new_step::{StepKind, cannot_add};
+use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::workflow_panel::parts::{self, Sign, Tone};
 use crate::workflow_panel::words;
+
+/// The sign a finding is shown with.
+const fn sign_of(finding: &Finding) -> Sign {
+    match (finding.severity, finding.kind) {
+        (Severity::Warning, _) => Sign::WorthKnowing,
+        (Severity::Error, FindingKind::Blank) => Sign::ToFillIn,
+        (Severity::Error, _) => Sign::ToFix,
+    }
+}
 
 fn named(name: String) -> ElementId {
     ElementId::Name(SharedString::from(name))
@@ -43,26 +47,6 @@ impl WorkflowPane {
                 "workflow-versions-sheet",
                 "Versions",
                 self.versions(view, *restore, cx),
-                cx,
-            ),
-            Sheet::Step { step, removing } => self.frame(
-                "workflow-step-sheet",
-                view.definition
-                    .numbers()
-                    .get(step)
-                    .map_or_else(|| "This step".to_owned(), |number| format!("Step {number}")),
-                self.step(view, step, *removing, cx),
-                cx,
-            ),
-            Sheet::When => self.frame("workflow-when-sheet", "When", Self::when(view, cx), cx),
-            Sheet::AddStep {
-                slot,
-                place,
-                actions,
-            } => self.frame(
-                "workflow-add-sheet",
-                "Add a step",
-                self.add(view, slot, place, *actions, cx),
                 cx,
             ),
             Sheet::Delete { sure } => self.frame(
@@ -385,326 +369,6 @@ impl WorkflowPane {
                         })),
                 ),
             )
-            .into_any_element()
-    }
-
-    /// One step, read only: its sentence, its marks in words, what it works
-    /// with, what would put it back, what it still needs, and Remove.
-    fn step(
-        &self,
-        view: &WorkflowView,
-        step: &StepId,
-        removing: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let t = design::tokens(cx);
-        let mut sheet = v_flex().w_full().min_w_0().gap(t.space.small);
-        if let Some(line) = view
-            .sentences
-            .iter()
-            .find(|line| line.step.as_ref() == Some(step))
-        {
-            sheet = sheet.child(parts::words(
-                "workflow-step-sentence",
-                line.text.clone(),
-                Role::Note,
-                TextRole::Reading,
-                Tone::Plain,
-                cx,
-            ));
-        }
-        for (at, mark) in self.facts.marks.get(step).into_iter().flatten().enumerate() {
-            sheet = sheet.child(parts::signed(
-                ("workflow-step-mark", at),
-                Sign::WorthKnowing,
-                format!("{}.", mark.words()),
-                cx,
-            ));
-        }
-        let found = view.definition.find(step);
-        if let Some(Step::Do(does)) = found
-            && let Some(spec) = self.catalogue.get(&does.action)
-        {
-            sheet = sheet.child(parts::words(
-                "workflow-step-touches",
-                match &spec.sends_to {
-                    Some(to) => format!("It works with: {}. It sends to: {to}.", spec.touches),
-                    None => format!("It works with: {}.", spec.touches),
-                },
-                Role::Note,
-                TextRole::Body,
-                Tone::Plain,
-                cx,
-            ));
-        }
-        sheet = sheet.child(parts::words(
-            "workflow-step-undo",
-            self.facts
-                .undo
-                .get(step)
-                .cloned()
-                .unwrap_or_else(|| "There is nothing to put back for this step.".to_owned()),
-            Role::Note,
-            TextRole::Body,
-            Tone::Plain,
-            cx,
-        ));
-        for (at, finding) in findings_for(view, Some(step)).enumerate() {
-            sheet = sheet.child(parts::signed(
-                ("workflow-step-finding", at),
-                sign_of(finding),
-                finding.message.clone(),
-                cx,
-            ));
-        }
-        // Temporary (plan wave 2): remove this line once a step's contents can
-        // be changed in the Steps tab.
-        sheet = sheet.child(parts::words(
-            "workflow-step-later",
-            "You can move this step or remove it. Changing what it says is not here yet.",
-            Role::Note,
-            TextRole::Body,
-            Tone::Quiet,
-            cx,
-        ));
-        let inside = match found {
-            Some(Step::If(branch)) => branch.then.len() + branch.otherwise.len(),
-            Some(Step::Do(_) | Step::AskMeFirst(_) | Step::Wait(_) | Step::Stop(_)) | None => 0,
-        };
-        let remove = {
-            let step = step.clone();
-            cx.listener(move |pane, _, _, cx| pane.remove_step(&step, cx))
-        };
-        if removing {
-            return sheet
-                .child(parts::said(
-                    "workflow-step-remove-ask",
-                    match inside {
-                        1 => "This If has 1 step inside it. Removing it removes that step too."
-                            .to_owned(),
-                        more => format!(
-                            "This If has {more} steps inside it. Removing it removes them too."
-                        ),
-                    },
-                    Role::Note,
-                    Tone::Plain,
-                    cx,
-                ))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .flex_wrap()
-                        .gap(t.space.small)
-                        .child(
-                            design::button("workflow-step-remove-yes", "Remove them all", cx)
-                                .danger()
-                                .on_click(remove),
-                        )
-                        .child(
-                            design::button("workflow-step-remove-no", "Keep it", cx).on_click(
-                                cx.listener(|pane, _, _, cx| {
-                                    if let Sheet::Step { removing, .. } = &mut pane.sheet {
-                                        *removing = false;
-                                    }
-                                    cx.notify();
-                                }),
-                            ),
-                        ),
-                )
-                .into_any_element();
-        }
-        sheet
-            .child(
-                h_flex().w_full().min_w_0().flex_wrap().child(
-                    design::button("workflow-step-remove", "Remove", cx)
-                        .accessibility_label("Remove this step")
-                        .on_click(remove),
-                ),
-            )
-            .into_any_element()
-    }
-
-    fn when(view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
-        // The first line of a workflow is when it starts.
-        let starts = view
-            .sentences
-            .iter()
-            .find(|line| line.step.is_none())
-            .map(|line| line.text.clone())
-            .unwrap_or_default();
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(t.space.small)
-            .child(parts::words(
-                "workflow-when-sentence",
-                starts,
-                Role::Note,
-                TextRole::Reading,
-                Tone::Plain,
-                cx,
-            ))
-            // Temporary (plan wave 2): remove this line once when a workflow
-            // starts can be changed here.
-            .child(parts::words(
-                "workflow-when-later",
-                "Changing when a workflow starts is not here yet.",
-                Role::Note,
-                TextRole::Body,
-                Tone::Quiet,
-                cx,
-            ))
-            .into_any_element()
-    }
-
-    /// Choosing a kind of step for a gap, and for a Do, what it does.
-    fn add(
-        &self,
-        view: &WorkflowView,
-        slot: &Slot,
-        place: &str,
-        actions: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let t = design::tokens(cx);
-        let busy = self.adding.is_some();
-        let choice = |id: ElementId, title: &str, about: &str| {
-            design::button(id, "", cx)
-                .accessibility_label(format!("{title}. {about}"))
-                .prefer_width(t.layout.card_min_width)
-                .h_auto()
-                .items_start()
-                .justify_start()
-                .whitespace_normal()
-                .p(t.space.small)
-                .rounded(t.radius.card)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_start()
-                        .gap(t.space.hair)
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .text_left()
-                                .whitespace_normal()
-                                .sovra_text(TextRole::SectionTitle, cx)
-                                .child(title.to_owned()),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .text_left()
-                                .whitespace_normal()
-                                .sovra_text(TextRole::Body, cx)
-                                .text_color(t.text_secondary)
-                                .child(about.to_owned()),
-                        ),
-                )
-        };
-        let mut sheet = v_flex().w_full().min_w_0().gap(t.space.small);
-        if !place.is_empty() {
-            sheet = sheet.child(parts::words(
-                "workflow-add-place",
-                format!("Where it goes: {place}."),
-                Role::Note,
-                TextRole::Body,
-                Tone::Quiet,
-                cx,
-            ));
-        }
-        let mut choices = h_flex()
-            .w_full()
-            .min_w_0()
-            .flex_wrap()
-            .items_stretch()
-            .gap(t.space.small);
-        if actions {
-            sheet = sheet.child(parts::heading(
-                "workflow-add-actions-title",
-                "What should it do?",
-                cx,
-            ));
-            for (at, action) in pickable_actions().into_iter().enumerate() {
-                choices = choices.child(
-                    choice(
-                        ElementId::from(("workflow-add-action", at)),
-                        action.title,
-                        action.description,
-                    )
-                    .disabled(busy)
-                    .on_click(cx.listener(move |pane, _, _, cx| {
-                        pane.add_step(StepKind::Do, Some(action), cx);
-                    })),
-                );
-            }
-            return sheet
-                .child(choices)
-                .child(
-                    h_flex().w_full().min_w_0().child(
-                        design::button("workflow-add-back", "Back", cx)
-                            .small()
-                            .accessibility_label("Back to the kinds of step")
-                            .on_click(cx.listener(|pane, _, _, cx| {
-                                pane.back_out(cx);
-                            })),
-                    ),
-                )
-                .into_any_element();
-        }
-        let mut reasons = Vec::new();
-        for kind in StepKind::ALL {
-            let why_not = cannot_add(&view.definition, kind, slot);
-            if let Some(why) = why_not {
-                reasons.push((kind, why));
-            }
-            choices = choices.child(
-                choice(
-                    named(format!("workflow-add-{}", kind.key())),
-                    kind.title(),
-                    kind.about(),
-                )
-                .disabled(busy || why_not.is_some())
-                .on_click(cx.listener(move |pane, _, _, cx| {
-                    if kind == StepKind::Do {
-                        if let Sheet::AddStep { actions, .. } = &mut pane.sheet {
-                            *actions = true;
-                        }
-                        pane.keyboard = Some(super::Keyboard::Sheet);
-                        cx.notify();
-                    } else {
-                        pane.add_step(kind, None, cx);
-                    }
-                })),
-            );
-        }
-        sheet
-            .child(choices)
-            // Why a kind is greyed out, as a sentence anyone can read.
-            .children(reasons.into_iter().map(|(kind, why)| {
-                parts::words(
-                    named(format!("workflow-add-{}-why", kind.key())),
-                    why,
-                    Role::Note,
-                    TextRole::Body,
-                    Tone::Quiet,
-                    cx,
-                )
-            }))
-            .when(busy, |sheet| {
-                sheet.child(parts::said(
-                    "workflow-add-busy",
-                    "Adding the step…",
-                    Role::Status,
-                    Tone::Quiet,
-                    cx,
-                ))
-            })
             .into_any_element()
     }
 

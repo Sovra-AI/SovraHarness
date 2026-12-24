@@ -160,7 +160,9 @@ impl Stage {
             .into_iter()
             .filter_map(|event| match event {
                 StepEditorEvent::Edits(edits) => Some(edits),
-                StepEditorEvent::Close | StepEditorEvent::PickFolder { .. } => None,
+                StepEditorEvent::Close
+                | StepEditorEvent::PickFolder { .. }
+                | StepEditorEvent::FolderTyped { .. } => None,
             })
             .collect();
         assert_eq!(changes.len(), 1, "one deliberate change: {changes:?}");
@@ -1087,8 +1089,17 @@ fn unsaved_text_survives_opening_another_step(cx: &mut TestAppContext) {
     });
     assert_eq!(edits, given("say", "text", text("Half a thought")));
 
-    // Closing the editor is leaving it: what was not saved is let go.
+    // Close asks once about what cannot be saved, and names the box. Leave
+    // it closes the editor, and what was not saved is let go.
     stage.with(cx, |window, cx| press(window, cx, "workflow-step-close"));
+    assert_eq!(stage.reported(), vec![]);
+    stage.with(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-step-leave"),
+            "You have not saved what you typed in \u{201c}File\u{201d} (step 2)."
+        );
+        press(window, cx, "workflow-step-leave-yes");
+    });
     assert_eq!(stage.reported(), vec![StepEditorEvent::Close]);
     assert!(
         !stage

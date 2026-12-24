@@ -75,6 +75,9 @@ pub struct WorkflowTokens {
     /// too short for that and its header scrolls as one, so the picture is
     /// never squeezed to a strip.
     pub pane_picture_min_height: Rems,
+    /// How wide the step editor is where it sits beside the picture or the
+    /// list.
+    pub pane_editor_width: Rems,
     /// Tallest a list inside the pane gets before it scrolls there: the steps
     /// of a suggestion, before and after.
     pub pane_list_max_height: Rems,
@@ -164,6 +167,7 @@ pub(super) fn build(mode: ThemeMode) -> WorkflowTokens {
         grid_min_step: rem(20.),
         reading_width: rem(320.),
         pane_picture_min_height: rem(320.),
+        pane_editor_width: rem(416.),
         pane_list_max_height: rem(192.),
         backdrop: if dark {
             canvas.blend(colour(INDIGO).alpha(0.07))

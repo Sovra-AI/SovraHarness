@@ -671,6 +671,7 @@ impl StepEditor {
             FieldId::Action
             | FieldId::ActionSearch
             | FieldId::How(_)
+            | FieldId::Folder(_)
             | FieldId::Pieces(_)
             | FieldId::SourceSearch
             | FieldId::AnswerKind
