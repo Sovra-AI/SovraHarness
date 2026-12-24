@@ -1,10 +1,11 @@
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use super::*;
 use crate::workflows::definition::{FieldKind, FormField, Place, Shape, When};
 use crate::workflows::effects::UndoSource;
 use crate::workflows::testing::{
-    approval, asked_first, catalogue, invoices, morning, one_step, only_step,
+    approval, asked_first, catalogue, invoices, morning_with_a_yes, one_step, only_step,
 };
 
 const HOUR: i64 = 3_600_000;
@@ -17,6 +18,11 @@ struct Sim {
     entries: Vec<JournalEntry>,
     owner: u64,
     now: i64,
+    /// How many entries have been taken in, and the state they add up to.
+    /// The journal here only ever grows, so each entry is folded once, as a
+    /// driver that keeps its state does. Folding from nothing is tested on
+    /// its own below.
+    folded: RefCell<(usize, RunState)>,
 }
 
 impl Sim {
@@ -39,23 +45,26 @@ impl Sim {
             entries: Vec::new(),
             owner: 1,
             now: 1_000,
+            folded: RefCell::default(),
         };
         sim.push(started).unwrap();
         sim
     }
 
     fn state(&self) -> RunState {
-        fold(&self.entries)
+        let mut folded = self.folded.borrow_mut();
+        let (taken_in, state) = &mut *folded;
+        for entry in &self.entries[*taken_in..] {
+            // A refused entry is recorded in the state, as in `fold`.
+            let _refused = state.apply(entry);
+        }
+        *taken_in = self.entries.len();
+        state.clone()
     }
 
     /// `event` as the next line of the journal.
     fn entry(&self, event: RunEvent) -> JournalEntry {
-        JournalEntry {
-            seq: u64::try_from(self.entries.len()).unwrap(),
-            owner: self.owner,
-            at: Timestamp(self.now),
-            event,
-        }
+        self.state().entry(self.owner, Timestamp(self.now), event)
     }
 
     /// Appends `event` whether or not it fits, and says whether it did.
@@ -97,6 +106,7 @@ impl Sim {
     fn finish_step(&mut self, planned: &StepPlanned, result: Value) {
         self.push(RunEvent::StepFinished {
             step: planned.step.clone(),
+            occurrence: Occurrence::default(),
             attempt: planned.attempt,
             result,
         })
@@ -107,6 +117,7 @@ impl Sim {
     fn fail_step(&mut self, planned: &StepPlanned) {
         self.push(RunEvent::StepFailed {
             step: planned.step.clone(),
+            occurrence: Occurrence::default(),
             attempt: planned.attempt,
             reason: "The service said no.".to_owned(),
         })
@@ -117,6 +128,7 @@ impl Sim {
     fn lose_step(&mut self, planned: &StepPlanned) {
         self.push(RunEvent::OutcomeUnknown {
             step: planned.step.clone(),
+            occurrence: Occurrence::default(),
             attempt: planned.attempt,
             reason: "No answer came back.".to_owned(),
         })
@@ -169,6 +181,56 @@ fn at_step(action: &str) -> Sim {
     let wait = sim.open_wait();
     sim.answer(&wait, Who::Me, Answer::Yes).unwrap();
     sim
+}
+
+/// The key of a step that sits in no repeat.
+fn step_key(
+    workflow: &WorkflowId,
+    trigger: &TriggerEventId,
+    path: &StepPath,
+    fresh_starts: u32,
+) -> RepeatKey {
+    repeat_key(
+        workflow,
+        trigger,
+        path,
+        &Occurrence::default(),
+        fresh_starts,
+    )
+}
+
+/// The undo key of a step that sits in no repeat.
+fn back_key(workflow: &WorkflowId, trigger: &TriggerEventId, path: &StepPath) -> RepeatKey {
+    undo_key(workflow, trigger, path, &Occurrence::default())
+}
+
+/// Where a store's own record would say this journal ends.
+fn head(entries: &[JournalEntry]) -> JournalHead {
+    JournalHead {
+        count: u64::try_from(entries.len()).unwrap(),
+        last: entries.last().map(JournalEntry::hash),
+    }
+}
+
+/// A question as the run in `sim` would ask it.
+fn opened(
+    sim: &Sim,
+    wait: WaitId,
+    asked: Asked,
+    who: Vec<Who>,
+    expiry: Option<Expiry>,
+    covers: Option<Covered>,
+) -> WaitOpened {
+    let state = sim.state();
+    WaitOpened::new(
+        state.run_id().unwrap(),
+        state.definition_hash().unwrap(),
+        wait,
+        asked,
+        who,
+        expiry,
+        covers,
+    )
 }
 
 fn invoice(total: i64) -> Value {
@@ -312,6 +374,7 @@ fn a_finished_step_is_never_asked_for_again() {
     assert_eq!(
         sim.push(RunEvent::StepFinished {
             step: read.step.clone(),
+            occurrence: Occurrence::default(),
             attempt: 1,
             result: invoice(1),
         }),
@@ -433,12 +496,14 @@ fn a_step_that_can_be_undone_is_not_repeated_after_a_crash() {
         wait.asked,
         Asked::CannotTell {
             action: ActionName::from("mail.move"),
+            why: Lost::CutOff,
             choices: vec![Choice::TryAgain, Choice::CarryOn, Choice::LeaveIt],
         }
     );
     assert_eq!(
         wait.asked.words(),
-        "Sovra cannot tell whether this happened. It was started, and no answer came back."
+        "Sovra cannot tell whether this happened. It was started, and Sovra stopped before \
+         it heard back."
     );
     assert_eq!(wait.who, [Who::Me]);
     assert_eq!(
@@ -458,13 +523,11 @@ fn a_step_that_can_be_undone_is_not_repeated_after_a_crash() {
         sim.state().check(&sim.entry(RunEvent::StepPlanned(again))),
         Err(WorkflowError::WaitingForPerson)
     );
-    // A late result does not slip in beside the question.
+    // A second "nobody knows" adds nothing, and does not slip in beside the
+    // question. (The truth, when a driver learns it, does: see
+    // `a_driver_that_learns_a_step_did_happen_settles_the_question`.)
     assert_eq!(
-        sim.push(RunEvent::StepFinished {
-            step: planned.step,
-            attempt: 1,
-            result: empty(),
-        }),
+        sim.push(RunEvent::unknown(&planned, "Still no word.")),
         Err(WorkflowError::WaitingForPerson)
     );
 
@@ -543,6 +606,7 @@ fn carrying_on_is_not_offered_when_a_later_step_needs_the_result() {
         wait.asked,
         Asked::CannotTell {
             action: ActionName::from("mail.move"),
+            why: Lost::CutOff,
             choices: vec![Choice::TryAgain, Choice::LeaveIt],
         }
     );
@@ -606,11 +670,23 @@ fn a_final_step_that_did_not_happen_asks_before_trying_again() {
 fn a_step_the_same_driver_is_still_running_is_left_alone() {
     let mut sim = at_step("message.send");
     let planned = sim.run_step();
-    sim.now += 10 * DAY;
+    // Until its time is up there is nothing to do but wait for it.
+    sim.now = planned.deadline.0 - 1;
     assert_eq!(sim.next(), []);
     assert_eq!(
         wake_at(&sim.state(), &sim.definition),
         Some(planned.deadline)
+    );
+    // After that the driver is told to stop waiting, however late it is, and
+    // nothing else is started.
+    sim.now += 10 * DAY;
+    assert_eq!(
+        sim.next(),
+        [Effect::GiveUpWaiting {
+            step: planned.step.clone(),
+            occurrence: Occurrence::default(),
+            attempt: 1,
+        }]
     );
     let again = StepPlanned {
         attempt: 2,
@@ -647,12 +723,15 @@ fn a_question_nobody_answers_counts_as_no_by_default() {
     assert_eq!(wake_at(&sim.state(), &sim.definition), Some(expires));
     assert_eq!(
         sim.state().pending_timers(),
-        [(
-            TimerRef::Wait {
-                wait: wait.wait.clone()
-            },
-            expires
-        )]
+        [
+            (
+                TimerRef::Wait {
+                    wait: wait.wait.clone()
+                },
+                expires
+            ),
+            (TimerRef::RunTime, Timestamp(1_000 + HOUR)),
+        ]
     );
     // Saying the time has passed before it has is refused.
     let early = RunEvent::WaitExpired {
@@ -741,6 +820,7 @@ fn a_question_can_pass_to_someone_else_once() {
         entries: sim.entries.clone(),
         owner: sim.owner,
         now: sim.now,
+        folded: RefCell::default(),
     };
     answered.answer(&second, sam, Answer::Yes).unwrap();
     assert_eq!(answered.run_step().step, StepId::from("only"));
@@ -761,7 +841,8 @@ fn an_answer_is_bound_to_what_was_shown_and_is_used_once() {
     let mut sim = Sim::new(ask(OnExpiry::Refuse));
     let wait = sim.open_wait();
     // The same answer for a question that reads differently.
-    let other = WaitOpened::new(
+    let other = opened(
+        &sim,
         wait.wait.clone(),
         Asked::Question {
             text: "Send everything to everyone?".to_owned(),
@@ -769,6 +850,7 @@ fn an_answer_is_bound_to_what_was_shown_and_is_used_once() {
         },
         wait.who.clone(),
         wait.expiry,
+        wait.covers.clone(),
     );
     assert_ne!(other.content, wait.content);
     assert_eq!(
@@ -890,11 +972,14 @@ fn an_entry_from_a_driver_that_was_replaced_is_refused() {
     let before = sim.state();
     // The old driver's action comes back and it tries to write the result.
     let stale = JournalEntry {
+        run: sim.entries[0].run.clone(),
+        prev: before.journal_head().last,
         seq: before.position(),
         owner: 1,
         at: Timestamp(sim.now),
         event: RunEvent::StepFinished {
             step: planned.step.clone(),
+            occurrence: Occurrence::default(),
             attempt: 1,
             result: empty(),
         },
@@ -1016,6 +1101,8 @@ fn the_journal_must_begin_with_a_start_and_end_with_a_finish() {
     );
 
     let orphan = JournalEntry {
+        run: RunId::from("run-1"),
+        prev: None,
         seq: 0,
         owner: 1,
         at: Timestamp(0),
@@ -1029,7 +1116,7 @@ fn the_journal_must_begin_with_a_start_and_end_with_a_finish() {
 
 #[test]
 fn a_wait_sets_a_timer_and_goes_on_when_it_fires() {
-    let mut sim = Sim::new(morning());
+    let mut sim = Sim::new(morning_with_a_yes());
     let weather = sim.run_step();
     sim.finish_step(
         &weather,
@@ -1047,6 +1134,7 @@ fn a_wait_sets_a_timer_and_goes_on_when_it_fires() {
         [Effect::SetTimer {
             timer: TimerSet {
                 step: StepId::from("pause"),
+                occurrence: Occurrence::default(),
                 due_at: due,
                 cut_short: false
             }
@@ -1059,18 +1147,23 @@ fn a_wait_sets_a_timer_and_goes_on_when_it_fires() {
     assert_eq!(wake_at(&sim.state(), &sim.definition), Some(due));
     assert_eq!(
         sim.state().pending_timers(),
-        [(
-            TimerRef::Step {
-                step: StepId::from("pause")
-            },
-            due
-        )]
+        [
+            (
+                TimerRef::Step {
+                    step: StepId::from("pause"),
+                    occurrence: Occurrence::default(),
+                },
+                due
+            ),
+            (TimerRef::RunTime, Timestamp(1_000 + 6 * HOUR)),
+        ]
     );
     assert_eq!(sim.next(), []);
     // Saying the time has come before it has is refused.
     assert_eq!(
         sim.push(RunEvent::TimerFired {
-            step: StepId::from("pause")
+            step: StepId::from("pause"),
+            occurrence: Occurrence::default(),
         }),
         Err(WorkflowError::TimerNotDue)
     );
@@ -1092,7 +1185,7 @@ fn a_wait_sets_a_timer_and_goes_on_when_it_fires() {
 
 #[test]
 fn a_choice_is_passed_on_to_the_step_that_uses_it() {
-    let mut sim = Sim::new(morning());
+    let mut sim = Sim::new(morning_with_a_yes());
     let weather = sim.run_step();
     assert!(weather.leaves_computer);
     sim.finish_step(
@@ -1122,7 +1215,21 @@ fn a_choice_is_passed_on_to_the_step_that_uses_it() {
         },
     )
     .unwrap();
+    // The choice says what to send. Sending it still takes a yes, and the
+    // question shows the message as it will go.
+    let go = sim.open_wait();
+    let covers = go
+        .covers
+        .clone()
+        .expect("the question stands before a step");
+    assert_eq!(covers.step, StepId::from("send"));
+    assert_eq!(covers.inputs["text"], Value::text("Stay in"));
+    assert_eq!(covers.inputs["to"], Value::text("Family"));
+    assert_eq!(covers.class, EffectClass::Final);
+    sim.answer(&go, Who::Me, Answer::Yes).unwrap();
     let send = sim.run_step();
+    assert_eq!(send.approved_by, Some(go.wait.clone()));
+    assert_eq!(Covered::of(&send), covers);
     assert_eq!(send.inputs["text"], Value::text("Stay in"));
     assert_eq!(send.class, EffectClass::Final);
     assert_eq!(send.undo, None);
@@ -1147,6 +1254,7 @@ fn a_wait_until_a_moment_past_its_limit_stops_the_run() {
         [Effect::SetTimer {
             timer: TimerSet {
                 step: StepId::from("hold"),
+                occurrence: Occurrence::default(),
                 due_at: Timestamp(61_000),
                 cut_short: true
             }
@@ -1196,10 +1304,19 @@ fn a_run_that_reaches_its_time_limit_stops_and_says_so() {
         wake_at(&sim.state(), &sim.definition),
         Some(Timestamp(91_000))
     );
-    sim.now = 91_000;
+    sim.now = 90_999;
     // Its action is still running, so the run waits to hear how it ended.
     assert_eq!(sim.next(), []);
-    sim.lose_step(&second);
+    sim.now = 91_000;
+    // Its time is up: the driver stops waiting and writes that down.
+    assert_eq!(
+        sim.act(),
+        [Effect::GiveUpWaiting {
+            step: second.step,
+            occurrence: Occurrence::default(),
+            attempt: 2,
+        }]
+    );
 
     assert_eq!(
         sim.act(),
@@ -1267,21 +1384,30 @@ fn budgets_stop_a_run_and_name_the_limit() {
     sim.finish_step(&second, empty());
     assert_eq!(sim.outcome(), hit(LimitHit::Steps));
 
-    // Nothing may leave this computer.
+    // One thing may leave this computer, and a look-up on another computer
+    // counts as much as a message does.
+    let mut look = only_step("weather.today");
+    let Step::Do(step) = &mut look else {
+        panic!("expected a Do step");
+    };
+    step.id = StepId::from("look");
     let mut definition = asked_first("message.send");
-    definition.limits.budgets.sends_per_run = 0;
-    let mut sim = Sim::new(definition);
+    definition.steps.insert(0, look);
+    definition.limits.budgets.sends_per_run = 1;
+    let mut sim = Sim::new(definition.clone());
+    let looked = sim.run_step();
+    sim.finish_step(&looked, empty());
     let wait = sim.open_wait();
     sim.answer(&wait, Who::Me, Answer::Yes).unwrap();
     assert_eq!(sim.outcome(), hit(LimitHit::Sends));
     assert_eq!(
         LimitHit::Sends.words(),
-        "It reached its limit on how much it may send."
+        "It reached its limit on how many times it may send something out or look something \
+         up on another computer."
     );
-    // A look-up on another computer counts as much as a message does.
-    let mut definition = one_step("weather.today");
+    // With nothing allowed out, a workflow that sends never starts.
     definition.limits.budgets.sends_per_run = 0;
-    assert_eq!(Sim::new(definition).outcome(), hit(LimitHit::Sends));
+    assert!(!check(&definition, &catalogue()).is_ready());
 }
 
 #[test]
@@ -1364,6 +1490,7 @@ fn a_limit_stops_a_run_exactly_as_a_person_does() {
             },
             RunEvent::TimerSet(TimerSet {
                 step: StepId::from("hold"),
+                occurrence: Occurrence::default(),
                 due_at: Timestamp(5_000),
                 cut_short: false,
             }),
@@ -1408,6 +1535,7 @@ fn a_step_the_gate_refuses_ends_the_run() {
     let planned = sim.run_step();
     sim.push(RunEvent::RefusedByGate {
         step: planned.step.clone(),
+        occurrence: Occurrence::default(),
         attempt: 1,
         reason: "This workflow may not send to new people.".to_owned(),
     })
@@ -1472,7 +1600,17 @@ fn move_as_answered(box_name: &str, kind: FieldKind, input: &str) -> Definition 
         input.to_owned(),
         Input::From(Reference::new("ask", [box_name])),
     );
+    // Filling in a box is not a yes. The move may replace a file, so a yes or
+    // no stands directly before it.
+    definition.steps.insert(1, approval("go"));
     definition
+}
+
+/// The run in `sim`, with the question it is about to ask answered yes.
+fn said_yes(mut sim: Sim) -> Sim {
+    let wait = sim.open_wait();
+    sim.answer(&wait, Who::Me, Answer::Yes).unwrap();
+    sim
 }
 
 fn answered(definition: Definition, box_name: &str, value: Value) -> Sim {
@@ -1493,7 +1631,7 @@ fn answered(definition: Definition, box_name: &str, value: Value) -> Sim {
 fn the_class_is_worked_out_for_each_call() {
     let definition = move_as_answered("replace", FieldKind::YesNo, "replace");
     // An ordinary move can be put back, and says how.
-    let mut sim = answered(definition.clone(), "replace", Value::YesNo(false));
+    let mut sim = said_yes(answered(definition.clone(), "replace", Value::YesNo(false)));
     let planned = sim.run_step();
     assert_eq!(planned.class, EffectClass::CanBeUndone);
     assert_eq!(
@@ -1501,7 +1639,7 @@ fn the_class_is_worked_out_for_each_call() {
         Some("files.move_back")
     );
     // The same step, moving onto a file that is already there, cannot.
-    let mut sim = answered(definition, "replace", Value::YesNo(true));
+    let mut sim = said_yes(answered(definition, "replace", Value::YesNo(true)));
     let planned = sim.run_step();
     assert_eq!(planned.class, EffectClass::Final);
     assert_eq!(planned.undo, None);
@@ -1513,7 +1651,11 @@ fn the_class_is_worked_out_for_each_call() {
 #[test]
 fn a_value_is_checked_against_the_input_it_fills_before_the_step_acts() {
     let definition = move_as_answered("name", FieldKind::Text, "name");
-    let mut sim = answered(definition.clone(), "name", Value::text("report.pdf"));
+    let mut sim = said_yes(answered(
+        definition.clone(),
+        "name",
+        Value::text("report.pdf"),
+    ));
     assert_eq!(sim.run_step().inputs["name"], Value::text("report.pdf"));
 
     // A name that climbs out of its folder stops the step. Nothing is planned.
@@ -1522,7 +1664,7 @@ fn a_value_is_checked_against_the_input_it_fills_before_the_step_acts() {
         sim.outcome(),
         Outcome::Failed {
             step: StepId::from("only"),
-            reason: "Step 2 could not use its \"name\": a file name may not be empty or name a \
+            reason: "Step 3 could not use its \"name\": a file name may not be empty or name a \
                      folder."
                 .to_owned(),
         }
@@ -1606,7 +1748,8 @@ fn undo_of(sim: &Sim, planned: &StepPlanned, action: &str) -> UndoStarted {
     let state = sim.state();
     UndoStarted {
         step: planned.step.clone(),
-        key: undo_key(
+        occurrence: Occurrence::default(),
+        key: back_key(
             state.workflow().unwrap(),
             state.trigger().unwrap(),
             &planned.path,
@@ -1648,7 +1791,10 @@ fn the_journal_takes_in_putting_a_step_back() {
         Err(WorkflowError::WrongKey)
     );
     assert_eq!(
-        sim.push(RunEvent::UndoFinished { step: step.clone() }),
+        sim.push(RunEvent::UndoFinished {
+            step: step.clone(),
+            occurrence: Occurrence::default(),
+        }),
         Err(WorkflowError::NothingToPutBack)
     );
     assert_eq!(sim.outcome(), Outcome::Done);
@@ -1662,13 +1808,17 @@ fn the_journal_takes_in_putting_a_step_back() {
         sim.push(RunEvent::UndoStarted(good)),
         Err(WorkflowError::AlreadyPutBack)
     );
-    sim.push(RunEvent::UndoFinished { step: step.clone() })
-        .unwrap();
+    sim.push(RunEvent::UndoFinished {
+        step: step.clone(),
+        occurrence: Occurrence::default(),
+    })
+    .unwrap();
     assert_eq!(sim.state().put_back(), [&step]);
     assert_eq!(sim.state().needs_fixing_by_hand(), [] as [&StepId; 0]);
     assert_eq!(
         sim.push(RunEvent::UndoFailed {
             step,
+            occurrence: Occurrence::default(),
             reason: "Too late.".to_owned()
         }),
         Err(WorkflowError::AlreadyPutBack)
@@ -1695,6 +1845,7 @@ fn an_undo_that_fails_or_is_cut_off_needs_fixing_by_hand() {
     let (mut sim, step) = finished();
     sim.push(RunEvent::UndoFailed {
         step: step.clone(),
+        occurrence: Occurrence::default(),
         reason: "The email is no longer there.".to_owned(),
     })
     .unwrap();
@@ -1761,6 +1912,7 @@ fn only_what_may_have_happened_and_has_a_way_back_is_put_back() {
     // A step that never ran has none either.
     let ghost = UndoStarted {
         step: StepId::from("ghost"),
+        occurrence: Occurrence::default(),
         ..undo_of(&sim, &planned, "mail.move_back")
     };
     assert_eq!(
@@ -1776,7 +1928,7 @@ fn a_journal_with_a_gap_is_never_acted_on() {
     sim.finish_step(&read, invoice(800));
     sim.open_wait();
     let whole = sim.entries.clone();
-    assert_eq!(load(&whole, 4).unwrap(), sim.state());
+    assert_eq!(load(&whole, &head(&whole)).unwrap(), sim.state());
 
     // The entry that says the read finished has gone missing.
     let mut holed = whole.clone();
@@ -1794,7 +1946,7 @@ fn a_journal_with_a_gap_is_never_acted_on() {
         Err(gap.clone())
     );
     assert_eq!(wake_at(&state, &sim.definition), None);
-    assert_eq!(load(&holed, 3), Err(gap.clone()));
+    assert_eq!(load(&holed, &head(&holed)), Err(gap.clone()));
     // Nothing after the gap is taken in, even an entry with the right number.
     let mut after = state.clone();
     assert_eq!(after.apply(&whole[2]), Err(gap.clone()));
@@ -1805,7 +1957,7 @@ fn a_journal_with_a_gap_is_never_acted_on() {
     doubled.insert(1, whole[1].clone());
     assert_eq!(
         fold(&doubled).damage(),
-        Some(&WorkflowError::JournalGap {
+        Some(&WorkflowError::JournalRepeat {
             expected: 2,
             found: 1
         })
@@ -1815,7 +1967,7 @@ fn a_journal_with_a_gap_is_never_acted_on() {
     // the run is what shows it.
     assert!(fold(&whole[..3]).damage().is_none());
     assert_eq!(
-        load(&whole[..3], 4),
+        load(&whole[..3], &head(&whole)),
         Err(WorkflowError::JournalCutShort {
             recorded: 4,
             found: 3
@@ -1849,6 +2001,7 @@ fn compare(left: Value, test: Comparison) -> Result<bool, String> {
         input: BTreeMap::new(),
         started_by: StartedBy::ByHand { by: Who::Me },
         started_at: Timestamp(0),
+        deadline: Timestamp(1),
         actions: BTreeMap::new(),
     };
     let walk = Walk {
@@ -1857,7 +2010,6 @@ fn compare(left: Value, test: Comparison) -> Result<bool, String> {
         definition: &definition,
         numbers: BTreeMap::new(),
         now: Timestamp(0),
-        deadline: Timestamp(1),
     };
     let Step::If(step) = &definition.steps[0] else {
         panic!("expected an If");
@@ -1975,11 +2127,11 @@ fn a_step_key_comes_from_the_event_the_workflow_and_the_step() {
     let path = |ids: &[&str]| StepPath(ids.iter().map(|id| StepId::from(*id)).collect());
     let workflow = WorkflowId::from("invoices");
     let trigger = TriggerEventId::new("mail:msg-77");
-    let key = repeat_key(&workflow, &trigger, &path(&["a", "b"]), 0);
-    assert_eq!(key, repeat_key(&workflow, &trigger, &path(&["a", "b"]), 0));
+    let key = step_key(&workflow, &trigger, &path(&["a", "b"]), 0);
+    assert_eq!(key, step_key(&workflow, &trigger, &path(&["a", "b"]), 0));
     assert_ne!(
         key,
-        repeat_key(
+        step_key(
             &WorkflowId::from("receipts"),
             &trigger,
             &path(&["a", "b"]),
@@ -1988,29 +2140,29 @@ fn a_step_key_comes_from_the_event_the_workflow_and_the_step() {
     );
     assert_ne!(
         key,
-        repeat_key(
+        step_key(
             &workflow,
             &TriggerEventId::new("mail:msg-78"),
             &path(&["a", "b"]),
             0
         )
     );
-    assert_ne!(key, repeat_key(&workflow, &trigger, &path(&["a", "c"]), 0));
-    assert_ne!(key, repeat_key(&workflow, &trigger, &path(&["ab"]), 0));
-    assert_ne!(key, repeat_key(&workflow, &trigger, &path(&["a", "b"]), 1));
+    assert_ne!(key, step_key(&workflow, &trigger, &path(&["a", "c"]), 0));
+    assert_ne!(key, step_key(&workflow, &trigger, &path(&["ab"]), 0));
+    assert_ne!(key, step_key(&workflow, &trigger, &path(&["a", "b"]), 1));
     // Where one name ends and the next begins is part of the key.
     assert_ne!(
-        repeat_key(&workflow, &trigger, &path(&["ab", "c"]), 0),
-        repeat_key(&workflow, &trigger, &path(&["a", "bc"]), 0)
+        step_key(&workflow, &trigger, &path(&["ab", "c"]), 0),
+        step_key(&workflow, &trigger, &path(&["a", "bc"]), 0)
     );
     assert_ne!(
-        repeat_key(
+        step_key(
             &WorkflowId::from("ab"),
             &TriggerEventId::new("c"),
             &path(&["x"]),
             0
         ),
-        repeat_key(
+        step_key(
             &WorkflowId::from("a"),
             &TriggerEventId::new("bc"),
             &path(&["x"]),
@@ -2018,7 +2170,7 @@ fn a_step_key_comes_from_the_event_the_workflow_and_the_step() {
         )
     );
     // Putting a step back is another action than doing it.
-    assert_ne!(key, undo_key(&workflow, &trigger, &path(&["a", "b"])));
+    assert_ne!(key, back_key(&workflow, &trigger, &path(&["a", "b"])));
     assert_eq!(key.to_string().len(), 64);
     assert_eq!(TriggerEventId::by_hand("p1").as_str(), "hand:p1");
     assert_eq!(
@@ -2251,6 +2403,7 @@ fn random_run(definition: &Definition, seed: u64) -> Vec<JournalEntry> {
                 1 => sim.entry(copy.event),
                 _ => sim.entry(RunEvent::TimerFired {
                     step: StepId::from("nowhere"),
+                    occurrence: Occurrence::default(),
                 }),
             };
             let before = fold(&sim.entries);
@@ -2264,6 +2417,7 @@ fn random_run(definition: &Definition, seed: u64) -> Vec<JournalEntry> {
             );
             after.rejected.pop();
             after.position -= 1;
+            after.last = before.last;
             assert_eq!(after, before, "seed {seed}");
             continue;
         }
@@ -2307,6 +2461,7 @@ fn random_run(definition: &Definition, seed: u64) -> Vec<JournalEntry> {
                 _ => sim
                     .push(RunEvent::RefusedByGate {
                         step: planned.step.clone(),
+                        occurrence: Occurrence::default(),
                         attempt: planned.attempt,
                         reason: "Not allowed.".to_owned(),
                     })
@@ -2392,7 +2547,7 @@ fn mixed() -> Definition {
 #[test]
 fn folding_is_deterministic_and_any_prefix_can_be_carried_on() {
     let mut outcomes = std::collections::HashSet::new();
-    for definition in [invoices(), morning(), mixed()] {
+    for definition in [invoices(), morning_with_a_yes(), mixed()] {
         for seed in 0..120 {
             let entries = random_run(&definition, seed);
             let whole = fold(&entries);
@@ -2400,7 +2555,7 @@ fn folding_is_deterministic_and_any_prefix_can_be_carried_on() {
             assert_eq!(fold(&entries), whole);
             assert_eq!(whole.position(), u64::try_from(entries.len()).unwrap());
             assert!(whole.damage().is_none());
-            assert_eq!(load(&entries, whole.position()).unwrap(), whole);
+            assert_eq!(load(&entries, &whole.journal_head()).unwrap(), whole);
             // Stopping anywhere and carrying on gives that state too.
             for cut in 0..=entries.len() {
                 let mut state = fold(&entries[..cut]);
@@ -2428,7 +2583,7 @@ fn folding_is_deterministic_and_any_prefix_can_be_carried_on() {
 
 #[test]
 fn replaying_a_journal_never_asks_for_a_finished_step_again() {
-    for definition in [invoices(), morning(), mixed()] {
+    for definition in [invoices(), morning_with_a_yes(), mixed()] {
         for seed in 0..40 {
             let entries = random_run(&definition, seed);
             // Read the journal back one entry at a time, as a restart at any
@@ -2454,7 +2609,7 @@ fn replaying_a_journal_never_asks_for_a_finished_step_again() {
 #[test]
 fn a_run_recovers_from_a_crash_at_every_journal_position() {
     let mut recovered = 0;
-    for definition in [invoices(), morning(), mixed()] {
+    for definition in [invoices(), morning_with_a_yes(), mixed()] {
         for seed in 0..40 {
             let entries = random_run(&definition, seed);
             for cut in 1..=entries.len() {
@@ -2476,6 +2631,7 @@ fn a_run_recovers_from_a_crash_at_every_journal_position() {
                     entries: entries[..cut].to_vec(),
                     owner: before.owner(),
                     now: entries[..cut].iter().map(|entry| entry.at.0).max().unwrap(),
+                    folded: RefCell::default(),
                 };
                 sim.crash();
                 let context = format!("seed {seed}, cut {cut}");
@@ -2528,6 +2684,7 @@ fn every_kind_of_entry_has_a_name_in_the_saved_journal() {
         (
             RunEvent::StepFinished {
                 step: step.clone(),
+                occurrence: Occurrence::default(),
                 attempt: 1,
                 result: empty(),
             },
@@ -2536,6 +2693,7 @@ fn every_kind_of_entry_has_a_name_in_the_saved_journal() {
         (
             RunEvent::StepFailed {
                 step: step.clone(),
+                occurrence: Occurrence::default(),
                 attempt: 1,
                 reason: String::new(),
             },
@@ -2544,6 +2702,7 @@ fn every_kind_of_entry_has_a_name_in_the_saved_journal() {
         (
             RunEvent::OutcomeUnknown {
                 step: step.clone(),
+                occurrence: Occurrence::default(),
                 attempt: 1,
                 reason: String::new(),
             },
@@ -2552,13 +2711,15 @@ fn every_kind_of_entry_has_a_name_in_the_saved_journal() {
         (
             RunEvent::RefusedByGate {
                 step: step.clone(),
+                occurrence: Occurrence::default(),
                 attempt: 1,
                 reason: String::new(),
             },
             "refused_by_gate",
         ),
         (
-            RunEvent::WaitOpened(WaitOpened::new(
+            RunEvent::WaitOpened(opened(
+                &sim,
                 wait.clone(),
                 Asked::Question {
                     text: "Go ahead?".to_owned(),
@@ -2569,6 +2730,7 @@ fn every_kind_of_entry_has_a_name_in_the_saved_journal() {
                     at: Timestamp(5),
                     then: WhenExpired::Refuse,
                 }),
+                None,
             )),
             "wait_opened",
         ),
@@ -2585,23 +2747,34 @@ fn every_kind_of_entry_has_a_name_in_the_saved_journal() {
         (
             RunEvent::TimerSet(TimerSet {
                 step: step.clone(),
+                occurrence: Occurrence::default(),
                 due_at: Timestamp(5),
                 cut_short: false,
             }),
             "timer_set",
         ),
-        (RunEvent::TimerFired { step: step.clone() }, "timer_fired"),
+        (
+            RunEvent::TimerFired {
+                step: step.clone(),
+                occurrence: Occurrence::default(),
+            },
+            "timer_fired",
+        ),
         (
             RunEvent::UndoStarted(undo_of(&sim, &planned, "mail.move_back")),
             "undo_started",
         ),
         (
-            RunEvent::UndoFinished { step: step.clone() },
+            RunEvent::UndoFinished {
+                step: step.clone(),
+                occurrence: Occurrence::default(),
+            },
             "undo_finished",
         ),
         (
             RunEvent::UndoFailed {
                 step,
+                occurrence: Occurrence::default(),
                 reason: String::new(),
             },
             "undo_failed",
@@ -2670,7 +2843,8 @@ fn a_question_records_what_happens_when_nobody_answers() {
     let second = sim.open_wait();
     assert_eq!(second.expiry.unwrap().then, WhenExpired::Refuse);
     // What happens then is part of what an answer is bound to.
-    let changed = WaitOpened::new(
+    let changed = opened(
+        &sim,
         second.wait.clone(),
         second.asked.clone(),
         second.who.clone(),
@@ -2678,6 +2852,7 @@ fn a_question_records_what_happens_when_nobody_answers() {
             at: second.expires_at().unwrap(),
             then: WhenExpired::CarryOn,
         }),
+        second.covers.clone(),
     );
     assert_ne!(changed.content, second.content);
 
@@ -2687,7 +2862,8 @@ fn a_question_records_what_happens_when_nobody_answers() {
         panic!("expected a question");
     };
     assert_eq!(wait.expiry, None);
-    let timed = WaitOpened::new(
+    let timed = opened(
+        &sim,
         wait.wait,
         wait.asked,
         wait.who,
@@ -2695,6 +2871,7 @@ fn a_question_records_what_happens_when_nobody_answers() {
             at: Timestamp(sim.now + 5),
             then: WhenExpired::Refuse,
         }),
+        None,
     );
     assert_eq!(
         sim.push(RunEvent::WaitOpened(timed)),
@@ -2705,9 +2882,668 @@ fn a_question_records_what_happens_when_nobody_answers() {
     let Effect::OpenWait { wait } = sim.next().remove(0) else {
         panic!("expected a question");
     };
-    let endless = WaitOpened::new(wait.wait, wait.asked, wait.who, None);
+    let endless = opened(&sim, wait.wait, wait.asked, wait.who, None, wait.covers);
     assert_eq!(
         sim.push(RunEvent::WaitOpened(endless)),
         Err(WorkflowError::OutOfTurn)
     );
+}
+
+/// A run of a workflow the checker would refuse, started without asking it:
+/// what the run itself does is then all that stands in the way.
+fn unchecked(definition: Definition) -> Sim {
+    let started = RunEvent::Started {
+        run: RunId::from("run-1"),
+        workflow: definition.id.clone(),
+        definition: definition.hash(),
+        trigger: TriggerEventId::by_hand("press-1"),
+        input: BTreeMap::new(),
+        started_by: StartedBy::ByHand { by: Who::Me },
+        run_time_ms: definition.limits.run_time_ms,
+        actions: definition
+            .actions()
+            .into_iter()
+            .map(|name| (name.clone(), catalogue().facts(name)))
+            .collect(),
+    };
+    let mut sim = Sim {
+        definition,
+        entries: Vec::new(),
+        owner: 1,
+        now: 1_000,
+        folded: RefCell::default(),
+    };
+    sim.push(started).unwrap();
+    sim
+}
+
+/// A message that got no answer, with the person asked what to do about it.
+fn silent_send() -> (Sim, StepPlanned, WaitOpened) {
+    let mut sim = at_step("message.send");
+    let planned = sim.run_step();
+    sim.lose_step(&planned);
+    let wait = sim.open_wait();
+    assert!(matches!(
+        wait.asked,
+        Asked::CannotTell {
+            why: Lost::NoAnswer,
+            ..
+        }
+    ));
+    (sim, planned, wait)
+}
+
+#[test]
+fn a_driver_that_learns_a_step_did_happen_settles_the_question() {
+    let (mut sim, planned, wait) = silent_send();
+    // The service confirms the message went. Nobody has answered yet.
+    sim.now += 5_000;
+    sim.finish_step(&planned, empty());
+    let state = sim.state();
+    assert_eq!(state.open_waits(), [] as [&WaitOpened; 0]);
+    assert_eq!(state.cannot_tell(), [] as [&StepId; 0]);
+    assert_eq!(state.status(), RunStatus::Running);
+    // How the question ended is kept: it was settled, and the step happened.
+    let settled = state.wait(&wait.wait).unwrap();
+    assert_eq!(settled.end, Some(WaitEnd::Settled { happened: true }));
+    assert_eq!(settled.ended_at, Some(Timestamp(sim.now)));
+    // The question no longer takes an answer, and the step is not run again.
+    assert_eq!(
+        sim.answer(
+            &wait,
+            Who::Me,
+            Answer::Decision {
+                choice: Choice::TryAgain
+            }
+        ),
+        Err(WorkflowError::NoLongerAsked)
+    );
+    assert_eq!(sim.outcome(), Outcome::Done);
+}
+
+#[test]
+fn a_driver_that_learns_a_step_did_not_happen_settles_the_question_and_asks_again() {
+    let (mut sim, planned, wait) = silent_send();
+    // The service says the message never arrived.
+    sim.push(RunEvent::failed(&planned, "The service never got it."))
+        .unwrap();
+    let state = sim.state();
+    assert_eq!(state.open_waits(), [] as [&WaitOpened; 0]);
+    assert_eq!(
+        state.wait(&wait.wait).unwrap().end,
+        Some(WaitEnd::Settled { happened: false })
+    );
+    // Now it is a step that did not work, and the person is asked that: the
+    // same question name, with what is known now.
+    let again = sim.open_wait();
+    assert_eq!(again.wait, wait.wait);
+    assert_ne!(again.content, wait.content);
+    assert_eq!(
+        again.asked,
+        Asked::Failed {
+            action: ActionName::from("message.send"),
+            reason: "The service never got it.".to_owned(),
+            choices: vec![Choice::TryAgain, Choice::LeaveIt],
+        }
+    );
+    // An answer to the old question is not an answer to this one.
+    assert_eq!(
+        sim.answer(
+            &wait,
+            Who::Me,
+            Answer::Decision {
+                choice: Choice::TryAgain
+            }
+        ),
+        Err(WorkflowError::ContentChanged)
+    );
+    sim.decide(&again, Choice::TryAgain);
+    // Nothing may have happened, so the next try is a new action.
+    let second = sim.run_step();
+    assert_eq!(second.attempt, 2);
+    assert_ne!(second.key, planned.key);
+}
+
+#[test]
+fn what_a_person_decided_is_not_overwritten_by_a_late_word() {
+    let (mut sim, planned, wait) = silent_send();
+    sim.decide(&wait, Choice::CarryOn);
+    for late in [
+        RunEvent::finished(&planned, empty()),
+        RunEvent::failed(&planned, "The service never got it."),
+    ] {
+        assert_eq!(sim.push(late), Err(WorkflowError::PersonDecided));
+    }
+    assert_eq!(
+        sim.state().decision_on(&planned.step, 1),
+        Some(Choice::CarryOn)
+    );
+    assert_eq!(sim.outcome(), Outcome::Done);
+
+    // With no question asked yet, the truth is simply written down.
+    let mut sim = at_step("message.send");
+    let planned = sim.run_step();
+    sim.lose_step(&planned);
+    sim.finish_step(&planned, empty());
+    assert_eq!(sim.outcome(), Outcome::Done);
+    // A step gets one definite word. A second is refused, and so is "nobody
+    // knows" after the truth is in.
+    let mut sim = at_step("message.send");
+    let planned = sim.run_step();
+    sim.fail_step(&planned);
+    assert_eq!(
+        sim.push(RunEvent::finished(&planned, empty())),
+        Err(WorkflowError::AlreadyHasResult)
+    );
+    assert_eq!(
+        sim.push(RunEvent::unknown(&planned, "No word.")),
+        Err(WorkflowError::AlreadyHasResult)
+    );
+}
+
+#[test]
+fn a_final_step_that_fails_after_a_lost_try_still_cannot_be_told() {
+    let (mut sim, first, wait) = silent_send();
+    sim.decide(&wait, Choice::TryAgain);
+    let second = sim.run_step();
+    assert_eq!(second.key, first.key);
+    sim.fail_step(&second);
+    // The second try did not happen for certain. The first still may have.
+    let asked = sim.open_wait();
+    assert_eq!(
+        asked.asked,
+        Asked::CannotTell {
+            action: ActionName::from("message.send"),
+            why: Lost::EarlierTry {
+                reason: "The service said no.".to_owned()
+            },
+            choices: vec![Choice::TryAgain, Choice::CarryOn, Choice::LeaveIt],
+        }
+    );
+    assert_eq!(
+        asked.asked.words(),
+        "Sovra cannot tell whether this happened. An earlier try may have gone through. The \
+         last try did not work. The service said no."
+    );
+    assert_eq!(
+        sim.state().status(),
+        RunStatus::NeedsPerson {
+            wait: asked.wait.clone(),
+            cannot_tell: true
+        }
+    );
+    // Trying again says what it risks; the other buttons read as always.
+    assert_eq!(
+        asked.asked.label_of(Choice::TryAgain),
+        "Try again. If it did happen, it may happen twice"
+    );
+    assert_eq!(
+        asked.asked.label_of(Choice::CarryOn),
+        "It did happen: carry on"
+    );
+    assert_eq!(asked.asked.label_of(Choice::LeaveIt), "Leave it");
+    let plain = Asked::Failed {
+        action: ActionName::from("message.send"),
+        reason: String::new(),
+        choices: Vec::new(),
+    };
+    assert_eq!(plain.label_of(Choice::TryAgain), "Try again from here");
+    // The person can say it did happen, and the run goes on.
+    sim.decide(&asked, Choice::CarryOn);
+    assert_eq!(sim.outcome(), Outcome::Done);
+}
+
+#[test]
+fn a_stricter_class_a_driver_wrote_is_kept_by_later_tries() {
+    let mut sim = Sim::new(one_step("mail.move"));
+    let Effect::RunStep { planned } = sim.next().remove(0) else {
+        panic!("expected a step");
+    };
+    assert_eq!(planned.class, EffectClass::CanBeUndone);
+    // The driver learns this call cannot be put back, and writes it so.
+    let stricter = StepPlanned {
+        class: EffectClass::Final,
+        undo: None,
+        ..planned.clone()
+    };
+    sim.push(RunEvent::StepPlanned(stricter.clone())).unwrap();
+    sim.lose_step(&stricter);
+    let wait = sim.open_wait();
+    sim.decide(&wait, Choice::TryAgain);
+    // The next try is not written as milder than the driver found it to be.
+    let milder = StepPlanned {
+        attempt: 2,
+        ..planned
+    };
+    assert_eq!(
+        sim.push(RunEvent::StepPlanned(milder)),
+        Err(WorkflowError::ClassTooMild)
+    );
+    // And `next` does not ask for it as milder.
+    let second = sim.run_step();
+    assert_eq!(second.attempt, 2);
+    assert_eq!(second.class, EffectClass::Final);
+    assert_eq!(second.undo, None);
+    assert_eq!(second.key, stricter.key);
+}
+
+#[test]
+fn a_yes_covers_exactly_the_step_that_is_started() {
+    let mut sim = Sim::new(asked_first("message.send"));
+    let wait = sim.open_wait();
+    // The question records the real thing, for a screen to show.
+    let covers = wait.covers.clone().expect("it stands before a step");
+    assert_eq!(covers.action, ActionName::from("message.send"));
+    assert_eq!(covers.inputs["text"], Value::text("Hello"));
+    assert_eq!(covers.inputs["to"], Value::text("Family"));
+    assert_eq!(covers.class, EffectClass::Final);
+    assert!(covers.leaves_computer);
+    assert_eq!(covers.undo, None);
+
+    // Nothing is started while the question is open.
+    let planned = StepPlanned {
+        step: covers.step.clone(),
+        path: StepPath(vec![covers.step.clone()]),
+        occurrence: Occurrence::default(),
+        attempt: 1,
+        key: step_key(
+            &sim.definition.id,
+            &TriggerEventId::by_hand("press-1"),
+            &StepPath(vec![covers.step.clone()]),
+            0,
+        ),
+        action: covers.action.clone(),
+        connection: covers.connection,
+        inputs: covers.inputs.clone(),
+        class: covers.class,
+        leaves_computer: covers.leaves_computer,
+        undo: None,
+        approved_by: Some(wait.wait.clone()),
+        deadline: Timestamp(61_000),
+    };
+    assert_eq!(
+        sim.push(RunEvent::StepPlanned(planned.clone())),
+        Err(WorkflowError::NotApproved)
+    );
+    sim.answer(&wait, Who::Me, Answer::Yes).unwrap();
+    assert_eq!(
+        sim.next(),
+        [Effect::RunStep {
+            planned: planned.clone()
+        }]
+    );
+
+    // The same step to someone else is not what was said yes to.
+    let mut redirected = planned.clone();
+    redirected
+        .inputs
+        .insert("to".to_owned(), Value::text("Everyone at work"));
+    assert_eq!(
+        sim.push(RunEvent::StepPlanned(redirected)),
+        Err(WorkflowError::NotWhatWasApproved)
+    );
+    // Nor is the same step with nothing said about the yes it relies on, or
+    // pointing at a question that is not there.
+    let unnamed = StepPlanned {
+        approved_by: None,
+        ..planned.clone()
+    };
+    assert_eq!(
+        sim.push(RunEvent::StepPlanned(unnamed)),
+        Err(WorkflowError::NotApproved)
+    );
+    let elsewhere = StepPlanned {
+        approved_by: Some(WaitId::question(&StepId::from("other"), 1)),
+        ..planned.clone()
+    };
+    assert_eq!(
+        sim.push(RunEvent::StepPlanned(elsewhere)),
+        Err(WorkflowError::NotApproved)
+    );
+    // Exactly what was approved is started, and the try says which yes.
+    sim.push(RunEvent::StepPlanned(planned)).unwrap();
+    assert_eq!(
+        WorkflowError::NotWhatWasApproved.to_string(),
+        "that step is not exactly what the person said yes to, so it does not start"
+    );
+}
+
+#[test]
+fn silence_lets_through_only_a_step_that_needed_no_yes() {
+    // A step that is safe to repeat, behind a question that carries on.
+    let mut sim = Sim::new(ask(OnExpiry::Skip));
+    let wait = sim.open_wait();
+    assert!(wait.covers.is_some());
+    sim.now = wait.expires_at().unwrap().0;
+    sim.act();
+    let planned = sim.run_step();
+    assert_eq!(planned.approved_by, None);
+    assert_eq!(planned.class, EffectClass::RepeatSafe);
+
+    // A step that cannot be put back, behind the same kind of question. The
+    // checker refuses this workflow; the run does too.
+    let mut definition = asked_first("message.send");
+    let Step::AskMeFirst(step) = &mut definition.steps[0] else {
+        panic!("expected a question first");
+    };
+    step.on_expiry = OnExpiry::Skip;
+    assert!(!check(&definition, &catalogue()).is_ready());
+    let mut sim = unchecked(definition);
+    let wait = sim.open_wait();
+    sim.now = wait.expires_at().unwrap().0;
+    sim.act();
+    assert_eq!(
+        sim.outcome(),
+        Outcome::Failed {
+            step: StepId::from("only"),
+            reason: "Step 2 cannot be put back once it is done, and nobody said yes to it, so \
+                     Sovra did not start it."
+                .to_owned(),
+        }
+    );
+    assert_eq!(sim.state().attempts(&StepId::from("only")), []);
+}
+
+#[test]
+fn a_question_only_covers_a_step_when_it_asks_yes_or_no() {
+    // A choice before a step that changes something covers nothing: the step
+    // may use what was chosen.
+    let mut definition = asked_first("notify.show");
+    let Step::AskMeFirst(step) = &mut definition.steps[0] else {
+        panic!("expected a question first");
+    };
+    step.answer = AskKind::Choice {
+        options: vec!["Red".to_owned(), "Blue".to_owned()],
+    };
+    let Step::Do(step) = &mut definition.steps[1] else {
+        panic!("expected a Do step");
+    };
+    step.inputs.insert(
+        "message".to_owned(),
+        Input::From(Reference::new("ask", ["choice"])),
+    );
+    let mut sim = Sim::new(definition);
+    let wait = sim.open_wait();
+    assert_eq!(wait.covers, None);
+    sim.answer(
+        &wait,
+        Who::Me,
+        Answer::Choice {
+            option: "Blue".to_owned(),
+        },
+    )
+    .unwrap();
+    let planned = sim.run_step();
+    assert_eq!(planned.inputs["message"], Value::text("Blue"));
+    assert_eq!(planned.approved_by, None);
+
+    // A yes or no before a step that only reads covers nothing either.
+    let mut sim = Sim::new(asked_first("weather.today"));
+    assert_eq!(sim.open_wait().covers, None);
+    // A journal cannot claim that a choice covers a step.
+    let mut sim = Sim::new(asked_first("message.send"));
+    let Effect::OpenWait { wait } = sim.next().remove(0) else {
+        panic!("expected a question");
+    };
+    let as_choice = opened(
+        &sim,
+        wait.wait.clone(),
+        Asked::Question {
+            text: "Go ahead?".to_owned(),
+            answer: AskKind::Choice {
+                options: vec!["Yes".to_owned(), "No".to_owned()],
+            },
+        },
+        wait.who.clone(),
+        wait.expiry,
+        wait.covers,
+    );
+    assert_eq!(
+        sim.push(RunEvent::WaitOpened(as_choice)),
+        Err(WorkflowError::OutOfTurn)
+    );
+}
+
+#[test]
+fn an_entry_names_its_run_and_follows_the_entry_before_it() {
+    let mut sim = Sim::new(asked_first("notify.show"));
+    sim.open_wait();
+    let state = sim.state();
+    let good = sim.entry(RunEvent::Resumed);
+    assert_eq!(good.run, RunId::from("run-1"));
+    assert_eq!(good.seq, 2);
+    assert_eq!(good.prev, Some(sim.entries[1].hash()));
+    assert_eq!(sim.entries[0].prev, None);
+    assert_eq!(state.journal_head(), head(&sim.entries));
+
+    // An entry of another run does not belong in this journal.
+    let foreign = JournalEntry {
+        run: RunId::from("run-2"),
+        ..good.clone()
+    };
+    let wrong_run = WorkflowError::JournalWrongRun { at: 2 };
+    assert_eq!(state.check(&foreign), Err(wrong_run.clone()));
+    // Nor does one that follows some other entry.
+    let unchained = JournalEntry {
+        prev: sim.entries[0].prev,
+        ..good.clone()
+    };
+    let changed = WorkflowError::JournalChanged { at: 2 };
+    assert_eq!(state.check(&unchained), Err(changed.clone()));
+    // Either is damage: nothing after it is taken in, and nothing is done.
+    for (bad, why) in [(foreign, wrong_run), (unchained, changed)] {
+        let mut entries = sim.entries.clone();
+        entries.push(bad);
+        let state = fold(&entries);
+        assert_eq!(state.damage(), Some(&why));
+        assert_eq!(state.status(), RunStatus::Damaged);
+        assert_eq!(next(&state, &sim.definition, Timestamp(sim.now)), Err(why));
+    }
+    // A start that names one run inside an entry that names another starts
+    // nothing.
+    let first = JournalEntry {
+        run: RunId::from("run-2"),
+        ..sim.entries[0].clone()
+    };
+    let state = fold(&[first]);
+    assert_eq!(state.rejected()[0].why, WorkflowError::WrongRun);
+    assert_eq!(state.status(), RunStatus::NotStarted);
+    // The hash of an entry covers all of it.
+    let mut later = good.clone();
+    later.at = Timestamp(good.at.0 + 1);
+    assert_ne!(later.hash(), good.hash());
+    assert_eq!(good.clone().hash(), good.hash());
+    assert_eq!(
+        WorkflowError::JournalChanged { at: 2 }.to_string(),
+        "this run's history does not hold together at entry 2: that entry or the one before \
+         it was changed after it was written. Sovra does nothing more with this run"
+    );
+}
+
+#[test]
+fn a_result_that_is_too_large_or_too_deep_is_refused() {
+    use crate::workflows::definition::{MAX_RESULT_BYTES, MAX_RESULT_DEPTH};
+    let fits = Value::text("x".repeat(MAX_RESULT_BYTES - 8));
+    assert_eq!(fits.check_size(), Ok(()));
+    let too_large = Value::text("x".repeat(MAX_RESULT_BYTES - 7));
+    assert_eq!(too_large.check_size(), Err(WorkflowError::ResultTooLarge));
+    // Many small values add up, names included.
+    let many = Value::List(vec![Value::YesNo(true); MAX_RESULT_BYTES / 8]);
+    assert_eq!(many.check_size(), Err(WorkflowError::ResultTooLarge));
+    let named = Value::Record(
+        (0..3)
+            .map(|index| {
+                (
+                    format!("{index}{}", "n".repeat(MAX_RESULT_BYTES / 3)),
+                    empty(),
+                )
+            })
+            .collect(),
+    );
+    assert_eq!(named.check_size(), Err(WorkflowError::ResultTooLarge));
+    // Depth is counted from the value itself.
+    let nested = |levels: usize| {
+        let mut value = Value::YesNo(true);
+        for _ in 1..levels {
+            value = Value::List(vec![value]);
+        }
+        value
+    };
+    assert_eq!(nested(MAX_RESULT_DEPTH).check_size(), Ok(()));
+    assert_eq!(
+        nested(MAX_RESULT_DEPTH + 1).check_size(),
+        Err(WorkflowError::ResultTooLarge)
+    );
+
+    // The journal refuses what a driver should not have written.
+    let mut sim = Sim::new(one_step("weather.today"));
+    let planned = sim.run_step();
+    assert_eq!(
+        sim.push(RunEvent::finished(&planned, too_large)),
+        Err(WorkflowError::ResultTooLarge)
+    );
+    assert_eq!(sim.state().result_of(&planned.step), None);
+    sim.finish_step(&planned, fits);
+    assert_eq!(
+        WorkflowError::ResultTooLarge.to_string(),
+        "what that step gave back is too large for Sovra to keep"
+    );
+}
+
+#[test]
+fn an_entry_says_which_pass_of_a_repeat_it_is_and_none_repeats_yet() {
+    let mut sim = Sim::new(one_step("weather.today"));
+    let planned = sim.run_step();
+    // An empty place is left out of the saved form, so today's history reads
+    // the same once steps can repeat.
+    let saved = serde_json::to_string(&sim.entries[1]).unwrap();
+    assert!(!saved.contains("occurrence"), "{saved}");
+    let finished = RunEvent::finished(&planned, empty());
+    let saved = serde_json::to_string(&finished).unwrap();
+    assert_eq!(
+        saved,
+        r#"{"step_finished":{"step":"only","attempt":1,"result":{"record":{}}}}"#
+    );
+    assert_eq!(serde_json::from_str::<RunEvent>(&saved).unwrap(), finished);
+    // A place inside a repeat is saved and read back.
+    let second_pass = Occurrence(vec![1, 0]);
+    let inside = RunEvent::StepFinished {
+        step: planned.step.clone(),
+        occurrence: second_pass.clone(),
+        attempt: 1,
+        result: empty(),
+    };
+    let saved = serde_json::to_string(&inside).unwrap();
+    assert_eq!(
+        saved,
+        r#"{"step_finished":{"step":"only","occurrence":[1,0],"attempt":1,"result":{"record":{}}}}"#
+    );
+    assert_eq!(serde_json::from_str::<RunEvent>(&saved).unwrap(), inside);
+    // No step repeats yet, so the journal refuses it today.
+    assert_eq!(sim.push(inside), Err(WorkflowError::NotInARepeat));
+    let mut repeated = planned.clone();
+    repeated.attempt = 2;
+    repeated.occurrence = second_pass.clone();
+    assert_eq!(
+        sim.push(RunEvent::StepPlanned(repeated)),
+        Err(WorkflowError::NotInARepeat)
+    );
+    // Each pass has its own keys, and its own line in a store.
+    let workflow = WorkflowId::from("invoices");
+    let trigger = TriggerEventId::new("mail:msg-77");
+    let top = Occurrence::default();
+    assert!(top.is_top() && !second_pass.is_top());
+    assert_ne!(
+        repeat_key(&workflow, &trigger, &planned.path, &top, 0),
+        repeat_key(&workflow, &trigger, &planned.path, &second_pass, 0)
+    );
+    assert_ne!(
+        repeat_key(&workflow, &trigger, &planned.path, &Occurrence(vec![1]), 0),
+        repeat_key(
+            &workflow,
+            &trigger,
+            &planned.path,
+            &Occurrence(vec![0, 1]),
+            0
+        )
+    );
+    assert_ne!(
+        undo_key(&workflow, &trigger, &planned.path, &top),
+        undo_key(&workflow, &trigger, &planned.path, &second_pass)
+    );
+    let mut wait = WaitId::question(&planned.step, 1);
+    assert_eq!(wait.key(), "only/ask/1");
+    wait.occurrence = second_pass;
+    assert_eq!(wait.key(), "only@1.0/ask/1");
+}
+
+#[test]
+fn a_workflow_with_a_blank_never_starts_and_a_blank_is_never_handed_to_an_action() {
+    let mut definition = one_step("files.move");
+    let Step::Do(step) = &mut definition.steps[0] else {
+        panic!("expected a Do step");
+    };
+    step.inputs.insert(
+        "folder".to_owned(),
+        Input::Blank {
+            ask: "Which folder?".to_owned(),
+        },
+    );
+    let refused = start(
+        &definition,
+        &catalogue(),
+        RunId::from("run-1"),
+        TriggerEventId::by_hand("press-1"),
+        BTreeMap::new(),
+        StartedBy::ByHand { by: Who::Me },
+    );
+    assert_eq!(
+        refused,
+        Err(WorkflowError::NotReady(
+            "Step 1 still has a blank: \"Which folder?\" Fill it in before this workflow is \
+             turned on."
+                .to_owned()
+        ))
+    );
+    // Even a journal that was started some other way plans nothing for it.
+    let mut sim = unchecked(definition.clone());
+    assert_eq!(
+        sim.outcome(),
+        Outcome::Failed {
+            step: StepId::from("only"),
+            reason: "This workflow still has a blank to fill in: \"Which folder?\"".to_owned(),
+        }
+    );
+    // The blank is part of what the workflow is: filling it in is a change.
+    let with_blank = definition.hash();
+    let Step::Do(step) = &mut definition.steps[0] else {
+        panic!("expected a Do step");
+    };
+    step.inputs.insert(
+        "folder".to_owned(),
+        Input::Blank {
+            ask: "Where to?".to_owned(),
+        },
+    );
+    assert_ne!(definition.hash(), with_blank);
+    assert!(
+        definition
+            .canonical_json()
+            .contains(r#""folder":{"blank":{"ask":"Where to?"}}"#)
+    );
+    let back = Definition::from_json(&definition.canonical_json()).unwrap();
+    assert_eq!(back, definition);
+}
+
+#[test]
+fn a_run_records_how_long_it_may_take() {
+    let mut definition = one_step("weather.today");
+    definition.limits.run_time_ms = 120_000;
+    let sim = Sim::new(definition);
+    let RunEvent::Started { run_time_ms, .. } = &sim.entries[0].event else {
+        panic!("expected the start");
+    };
+    assert_eq!(*run_time_ms, 120_000);
+    assert_eq!(sim.state().deadline(), Some(Timestamp(121_000)));
+    assert_eq!(RunState::default().deadline(), None);
 }

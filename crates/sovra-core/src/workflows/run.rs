@@ -11,10 +11,11 @@
 //! for a step that cannot be safely repeated to run again by itself, and the fold
 //! refuses a journal entry that tries to.
 //!
-//! Every entry carries its own place in the journal. The database under the
-//! journal repairs a damaged log by cutting it short without saying so, so a
-//! journal with a missing entry is never acted on: the fold stops at the gap
-//! and [`next`] refuses to go on.
+//! Every entry carries its own place in the journal, the run it belongs to and
+//! the hash of the entry before it. The database under the journal repairs a
+//! damaged log by cutting it short without saying so, so a journal with a
+//! missing, repeated, foreign or altered entry is never acted on: the fold
+//! stops there and [`next`] refuses to go on.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -27,7 +28,7 @@ use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, CHOICE, Comparison, ConnectionKind, Definition,
     DefinitionHash, DoStep, IfStep, Input, Limits, OnExpiry, Overlap, Part, Reference, Step,
     StepId, StepPath, StopStep, Template, Value, WaitFor, WaitStep, Who, WorkflowId,
-    canonical_json, text_id,
+    canonical_json, text_id, unique_map,
 };
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
 use super::summary::field_words;
@@ -48,8 +49,14 @@ text_id!(
 );
 
 impl TriggerEventId {
-    /// One press of **Run**. `press` is made up once where the button is
-    /// pressed, so a press that is delivered twice is still one press.
+    /// One press of **Run**.
+    ///
+    /// `press` is a press id the caller mints **once, where the button is
+    /// pressed** (on the screen or the phone that showed it), and carries
+    /// unchanged through every hop and every retry. A press that is delivered
+    /// twice is then still one press and starts one run. A press id minted
+    /// where the press is *received* is new on every delivery, and the same
+    /// press starts a run each time.
     pub fn by_hand(press: &str) -> Self {
         Self(format!("hand:{press}"))
     }
@@ -57,6 +64,33 @@ impl TriggerEventId {
     /// The slot of a schedule: the moment the run was due.
     pub fn at_a_time(due_at: Timestamp) -> Self {
         Self(format!("slot:{}", due_at.0))
+    }
+}
+
+/// Which pass of the repeats around a step this is: one index for each
+/// **For each** the step sits in, outermost first.
+///
+/// No kind of step repeats yet, so this is always empty today, and the fold
+/// refuses an entry that says otherwise. It is in the stored form now so that
+/// the history written today reads the same once **For each** exists. An
+/// empty one is left out of the saved form.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Occurrence(pub Vec<u32>);
+
+impl Occurrence {
+    /// Not inside any repeat.
+    pub fn is_top(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Refuses a place inside a repeat, which no step has yet.
+    fn must_be_top(&self) -> Result<(), WorkflowError> {
+        if self.is_top() {
+            Ok(())
+        } else {
+            Err(WorkflowError::NotInARepeat)
+        }
     }
 }
 
@@ -80,34 +114,51 @@ impl fmt::Display for RepeatKey {
 
 /// The key for one step of the run that `trigger` started.
 ///
-/// It is made from the event, the workflow and the step, and not from the run:
-/// if the same event ever starts a second run, that run's steps carry the same
-/// keys and a service that honours keys still acts once.
+/// It is made from the event, the workflow, the step and its place in any
+/// repeat, and not from the run: if the same event ever starts a second run,
+/// that run's steps carry the same keys and a service that honours keys still
+/// acts once.
 ///
-/// `fresh_starts` counts the earlier tries that are known not to have happened.
-/// A try that follows a crash or silence keeps the count, and so the key: if the
-/// first one did get through, the service sees the same key and does it once. A
-/// try that follows a definite "this did not happen" is a new action and takes
-/// a new key, because some services answer an old key with its old failure.
+/// `fresh_starts` counts the tries that are known not to have happened **before
+/// the first try that may have happened**. From that try on the key is frozen:
+/// if it did get through, every later try must show the service the key it
+/// already saw, or the action is done twice. Before it, a definite "this did
+/// not happen" is followed by a new action with a new key, because some
+/// services answer an old key with its old failure.
 pub fn repeat_key(
     workflow: &WorkflowId,
     trigger: &TriggerEventId,
     path: &StepPath,
+    occurrence: &Occurrence,
     fresh_starts: u32,
 ) -> RepeatKey {
     derive_key(
-        "sovra workflow step key v2",
+        "sovra workflow step key v3",
         workflow,
         trigger,
         path,
+        occurrence,
         fresh_starts,
     )
 }
 
-/// The key the undo of a step carries. One per step: putting a step back is
-/// tried once, and a second delivery of it must count as the same action.
-pub fn undo_key(workflow: &WorkflowId, trigger: &TriggerEventId, path: &StepPath) -> RepeatKey {
-    derive_key("sovra workflow undo key v1", workflow, trigger, path, 0)
+/// The key the undo of a step carries. One per step and pass: putting a step
+/// back is tried once, and a second delivery of it must count as the same
+/// action.
+pub fn undo_key(
+    workflow: &WorkflowId,
+    trigger: &TriggerEventId,
+    path: &StepPath,
+    occurrence: &Occurrence,
+) -> RepeatKey {
+    derive_key(
+        "sovra workflow undo key v2",
+        workflow,
+        trigger,
+        path,
+        occurrence,
+        0,
+    )
 }
 
 fn derive_key(
@@ -115,6 +166,7 @@ fn derive_key(
     workflow: &WorkflowId,
     trigger: &TriggerEventId,
     path: &StepPath,
+    occurrence: &Occurrence,
     fresh_starts: u32,
 ) -> RepeatKey {
     let mut hasher = blake3::Hasher::new_derive_key(context);
@@ -128,6 +180,10 @@ fn derive_key(
     feed(&length(path.0.len()));
     for id in &path.0 {
         feed(id.as_str().as_bytes());
+    }
+    feed(&length(occurrence.0.len()));
+    for index in &occurrence.0 {
+        feed(&index.to_le_bytes());
     }
     feed(&fresh_starts.to_le_bytes());
     RepeatKey(ContentHash(*hasher.finalize().as_bytes()))
@@ -160,6 +216,9 @@ pub enum WaitAbout {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct WaitId {
     pub step: StepId,
+    /// Which pass of the repeats around the step. Empty today.
+    #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+    pub occurrence: Occurrence,
     pub about: WaitAbout,
 }
 
@@ -167,6 +226,7 @@ impl WaitId {
     pub fn question(step: &StepId, round: u32) -> Self {
         Self {
             step: step.clone(),
+            occurrence: Occurrence::default(),
             about: WaitAbout::Question { round },
         }
     }
@@ -174,15 +234,22 @@ impl WaitId {
     pub fn trouble(step: &StepId, attempt: u32) -> Self {
         Self {
             step: step.clone(),
+            occurrence: Occurrence::default(),
             about: WaitAbout::Trouble { attempt },
         }
     }
 
     /// One line of text for a store to keep this under.
     pub fn key(&self) -> String {
+        let mut place = self.step.to_string();
+        // A step's name never holds "@", so a pass cannot be mistaken for one.
+        for (index, pass) in self.occurrence.0.iter().enumerate() {
+            place.push(if index == 0 { '@' } else { '.' });
+            place.push_str(&pass.to_string());
+        }
         match self.about {
-            WaitAbout::Question { round } => format!("{}/ask/{round}", self.step),
-            WaitAbout::Trouble { attempt } => format!("{}/trouble/{attempt}", self.step),
+            WaitAbout::Question { round } => format!("{place}/ask/{round}"),
+            WaitAbout::Trouble { attempt } => format!("{place}/trouble/{attempt}"),
         }
     }
 }
@@ -204,11 +271,65 @@ pub enum Choice {
 }
 
 impl Choice {
+    /// The words on the button when nothing more needs saying. A question
+    /// shows [`Asked::label_of`], which adds a warning where one is due.
     pub fn label(self) -> &'static str {
         match self {
             Self::TryAgain => "Try again from here",
             Self::CarryOn => "It did happen: carry on",
             Self::LeaveIt => "Leave it",
+        }
+    }
+}
+
+/// Why Sovra cannot tell whether a step happened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lost {
+    /// The action was started and did not answer in the time it was given.
+    NoAnswer,
+    /// Sovra stopped while the action was running.
+    CutOff,
+    /// The latest try is known not to have happened, and an earlier try may
+    /// have. `reason` is why the latest one did not work.
+    EarlierTry { reason: String },
+}
+
+/// The exact action a yes covers: everything about the step the question
+/// stands directly before, with every input already looked up.
+///
+/// It is written into the question, so a screen can show the person the real
+/// thing (this message, to this person) beside the question's own words. It is
+/// part of what the question's hash covers, and the step is compared with it
+/// again at the moment it is started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Covered {
+    pub step: StepId,
+    #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+    pub occurrence: Occurrence,
+    pub action: ActionName,
+    pub connection: Option<ConnectionKind>,
+    #[serde(deserialize_with = "unique_map")]
+    pub inputs: BTreeMap<String, Value>,
+    /// The class of this call.
+    pub class: EffectClass,
+    pub leaves_computer: bool,
+    /// The way back the action declares for this call.
+    pub undo: Option<UndoDeclaration>,
+}
+
+impl Covered {
+    /// What `planned` would have had to be approved as.
+    pub fn of(planned: &StepPlanned) -> Self {
+        Self {
+            step: planned.step.clone(),
+            occurrence: planned.occurrence.clone(),
+            action: planned.action.clone(),
+            connection: planned.connection,
+            inputs: planned.inputs.clone(),
+            class: planned.class,
+            leaves_computer: planned.leaves_computer,
+            undo: planned.undo.clone(),
         }
     }
 }
@@ -219,10 +340,11 @@ impl Choice {
 pub enum Asked {
     /// An **Ask me first** step, with its text already filled in.
     Question { text: String, answer: AskKind },
-    /// Sovra started the action and never heard back, and it is not an action
-    /// that is safe to do twice.
+    /// Sovra does not know whether the action happened, and it is not an
+    /// action that is safe to do twice.
     CannotTell {
         action: ActionName,
+        why: Lost,
         choices: Vec<Choice>,
     },
     /// The step did not work.
@@ -238,11 +360,37 @@ impl Asked {
     pub fn words(&self) -> String {
         match self {
             Self::Question { text, .. } => text.clone(),
-            Self::CannotTell { .. } => {
-                "Sovra cannot tell whether this happened. It was started, and no answer came back."
-                    .to_owned()
+            Self::CannotTell { why, .. } => {
+                let cannot_tell = "Sovra cannot tell whether this happened.";
+                match why {
+                    Lost::NoAnswer => {
+                        format!("{cannot_tell} It was started, and no answer came back.")
+                    }
+                    Lost::CutOff => format!(
+                        "{cannot_tell} It was started, and Sovra stopped before it heard back."
+                    ),
+                    Lost::EarlierTry { reason } => format!(
+                        "{cannot_tell} An earlier try may have gone through. The last try did \
+                         not work. {reason}"
+                    ),
+                }
             }
             Self::Failed { reason, .. } => format!("This step did not work. {reason}"),
+        }
+    }
+
+    /// The words on the button for `choice` under this question. Trying again
+    /// when the step may already have happened says what that risks.
+    pub fn label_of(&self, choice: Choice) -> &'static str {
+        match (self, choice) {
+            (Self::CannotTell { .. }, Choice::TryAgain) => {
+                "Try again. If it did happen, it may happen twice"
+            }
+            (Self::CannotTell { .. }, Choice::CarryOn | Choice::LeaveIt)
+            | (
+                Self::Question { .. } | Self::Failed { .. },
+                Choice::TryAgain | Choice::CarryOn | Choice::LeaveIt,
+            ) => choice.label(),
         }
     }
 
@@ -265,6 +413,7 @@ pub enum Answer {
         option: String,
     },
     Form {
+        #[serde(deserialize_with = "unique_map")]
         values: BTreeMap<String, Value>,
     },
     /// What to do about a step that went wrong.
@@ -292,15 +441,23 @@ pub struct Expiry {
     pub then: WhenExpired,
 }
 
-/// A question, as it is written to the journal: what is asked, the hash of
-/// exactly that, who may answer, when it runs out of time and what happens
-/// then. It is the whole record; nothing about a question is kept in memory.
+/// A question, as it is written to the journal: what is asked, the action it
+/// covers, the hash of exactly that, who may answer, when it runs out of time
+/// and what happens then. It is the whole record; nothing about a question is
+/// kept in memory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitOpened {
     pub wait: WaitId,
     pub asked: Asked,
-    /// The hash of everything else in this entry. An answer names it, so an
-    /// answer given to one question can never be used for another.
+    /// The action a yes to this question lets through, when the question
+    /// stands directly before a step that changes something. Show it to the
+    /// person as it is: it is the real thing, not a description of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covers: Option<Covered>,
+    /// The hash of everything else in this entry, of the run it was asked in
+    /// and of the workflow version that run keeps to. An answer names it, so
+    /// an answer given to one question can never be used for another, in this
+    /// run or in any other.
     pub content: ContentHash,
     pub who: Vec<Who>,
     /// `None` only for a step that went wrong, which waits for a person
@@ -309,15 +466,27 @@ pub struct WaitOpened {
 }
 
 impl WaitOpened {
-    pub fn new(wait: WaitId, asked: Asked, who: Vec<Who>, expiry: Option<Expiry>) -> Self {
-        let content = Self::content_of(&wait, &asked, &who, expiry);
-        Self {
+    /// A question asked in `run`, which keeps to the workflow version
+    /// `definition`.
+    pub fn new(
+        run: &RunId,
+        definition: DefinitionHash,
+        wait: WaitId,
+        asked: Asked,
+        who: Vec<Who>,
+        expiry: Option<Expiry>,
+        covers: Option<Covered>,
+    ) -> Self {
+        let mut opened = Self {
             wait,
             asked,
-            content,
+            covers,
+            content: ContentHash([0; 32]),
             who,
             expiry,
-        }
+        };
+        opened.content = opened.content_in(run, definition);
+        opened
     }
 
     /// When the question runs out of time, if it does.
@@ -325,20 +494,23 @@ impl WaitOpened {
         self.expiry.map(|expiry| expiry.at)
     }
 
-    fn content_of(
-        wait: &WaitId,
-        asked: &Asked,
-        who: &[Who],
-        expiry: Option<Expiry>,
-    ) -> ContentHash {
-        let shown = canonical_json(&(wait, asked, who, expiry));
-        let mut hasher = blake3::Hasher::new_derive_key("sovra workflow question v1");
+    fn content_in(&self, run: &RunId, definition: DefinitionHash) -> ContentHash {
+        let shown = canonical_json(&(
+            run,
+            definition,
+            &self.wait,
+            &self.asked,
+            &self.covers,
+            &self.who,
+            self.expiry,
+        ));
+        let mut hasher = blake3::Hasher::new_derive_key("sovra workflow question v2");
         hasher.update(shown.as_bytes());
         ContentHash(*hasher.finalize().as_bytes())
     }
 
-    fn is_sound(&self) -> bool {
-        self.content == Self::content_of(&self.wait, &self.asked, &self.who, self.expiry)
+    fn is_sound(&self, run: &RunId, definition: DefinitionHash) -> bool {
+        self.content == self.content_in(run, definition)
     }
 }
 
@@ -346,20 +518,36 @@ impl WaitOpened {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimerSet {
     pub step: StepId,
+    #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+    pub occurrence: Occurrence,
     pub due_at: Timestamp,
     /// The wait's own limit comes before the moment it was waiting for. When
     /// this timer fires the run stops and says so.
     pub cut_short: bool,
 }
 
-/// A moment a run is waiting for.
+/// A moment a run is waiting for. A store keeps every one of them, so the run
+/// is looked at again exactly when [`next`] has something new to say.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimerRef {
     /// A **Wait** step.
-    Step { step: StepId },
+    Step {
+        step: StepId,
+        #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+        occurrence: Occurrence,
+    },
     /// A question's time limit.
     Wait { wait: WaitId },
+    /// The moment a running action is given up on.
+    StepDeadline {
+        step: StepId,
+        #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+        occurrence: Occurrence,
+        attempt: u32,
+    },
+    /// The run's own time limit.
+    RunTime,
 }
 
 /// One try of a **Do** step, written before the action is called: what it is
@@ -371,17 +559,26 @@ pub enum TimerRef {
 pub struct StepPlanned {
     pub step: StepId,
     pub path: StepPath,
+    /// Which pass of the repeats around the step. Empty today.
+    #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+    pub occurrence: Occurrence,
     /// 1 for the first try.
     pub attempt: u32,
     pub key: RepeatKey,
     pub action: ActionName,
     pub connection: Option<ConnectionKind>,
     /// The inputs with every reference already looked up.
+    #[serde(deserialize_with = "unique_map")]
     pub inputs: BTreeMap<String, Value>,
-    /// The class of this call, which can be stricter than its action's.
+    /// The class of this call, which can be stricter than its action's. A
+    /// class a driver wrote for one try is kept by every later try.
     pub class: EffectClass,
     pub leaves_computer: bool,
     pub undo: Option<UndoDeclaration>,
+    /// The answered question this try relies on, when a yes was needed. The
+    /// fold checks that it was a yes, and a yes to exactly this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_by: Option<WaitId>,
     /// When the driver stops waiting for the action.
     pub deadline: Timestamp,
 }
@@ -390,9 +587,12 @@ pub struct StepPlanned {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UndoStarted {
     pub step: StepId,
+    #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+    pub occurrence: Occurrence,
     pub key: RepeatKey,
     /// The undo action the step's own entry declared.
     pub action: ActionName,
+    #[serde(deserialize_with = "unique_map")]
     pub inputs: BTreeMap<String, Value>,
 }
 
@@ -416,7 +616,11 @@ impl LimitHit {
             Self::CallsPerAction { .. } => {
                 "It reached its limit on how often one action may be used.".to_owned()
             }
-            Self::Sends => "It reached its limit on how much it may send.".to_owned(),
+            // The limit counts calls that leave this computer, look-ups
+            // included, and not how much any one of them carries.
+            Self::Sends => "It reached its limit on how many times it may send something out or \
+                            look something up on another computer."
+                .to_owned(),
         }
     }
 }
@@ -480,7 +684,35 @@ pub enum Outcome {
     },
 }
 
+impl Outcome {
+    /// How the run ended, in one or two sentences a person can read.
+    pub fn words(&self) -> String {
+        match self {
+            Self::Done => "It finished. Every step that should run has run.".to_owned(),
+            Self::StoppedByStep { message, .. } => format!("It finished and said: {message}"),
+            Self::Stopped { why } => format!("It was stopped. {}", why.words()),
+            Self::Refused { by, .. } => match by {
+                Who::Me => "It ended because you said no.".to_owned(),
+                Who::Person { name } => format!("It ended because {name} said no."),
+            },
+            Self::NobodyAnswered { .. } => {
+                "It ended because nobody answered in time, and no answer counts as a no.".to_owned()
+            }
+            Self::RefusedByGate { reason, .. } => {
+                format!("It ended because a step was not allowed. {reason}")
+            }
+            Self::Failed { reason, .. } => {
+                format!("It ended because a step could not be done. {reason}")
+            }
+        }
+    }
+}
+
 /// One thing that happened in a run.
+///
+/// Every event that names a step also says which pass of the repeats around
+/// that step it belongs to (see [`Occurrence`]). It is empty today and left
+/// out of the saved form when it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunEvent {
@@ -491,10 +723,17 @@ pub enum RunEvent {
         definition: DefinitionHash,
         /// The event that started it. A store lets one event start one run.
         trigger: TriggerEventId,
+        #[serde(deserialize_with = "unique_map")]
         input: BTreeMap<String, Value>,
         started_by: StartedBy,
+        /// How long the run may take, from the workflow's own limits. It is
+        /// written here so that when the run's time is over can be read from
+        /// the journal alone, which is all a store has when it builds the
+        /// index that wakes the run.
+        run_time_ms: u64,
         /// What each action the workflow names declared when the run started.
         /// An action missing here is treated as [`ActionFacts::UNKNOWN`].
+        #[serde(deserialize_with = "unique_map")]
         actions: BTreeMap<ActionName, ActionFacts>,
     },
     /// A newer driver took the run over. Tries left open by the old one are
@@ -503,24 +742,32 @@ pub enum RunEvent {
     StepPlanned(StepPlanned),
     StepFinished {
         step: StepId,
+        #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+        occurrence: Occurrence,
         attempt: u32,
         result: Value,
     },
     /// The action answered: nothing was done.
     StepFailed {
         step: StepId,
+        #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+        occurrence: Occurrence,
         attempt: u32,
         reason: String,
     },
     /// No answer came back in time. It may or may not have happened.
     OutcomeUnknown {
         step: StepId,
+        #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+        occurrence: Occurrence,
         attempt: u32,
         reason: String,
     },
     /// The gate did not allow this try. The action was not called.
     RefusedByGate {
         step: StepId,
+        #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+        occurrence: Occurrence,
         attempt: u32,
         reason: String,
     },
@@ -540,15 +787,21 @@ pub enum RunEvent {
     /// A **Wait** step's time has come.
     TimerFired {
         step: StepId,
+        #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+        occurrence: Occurrence,
     },
     UndoStarted(UndoStarted),
     /// The step was put back.
     UndoFinished {
         step: StepId,
+        #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+        occurrence: Occurrence,
     },
     /// The step could not be put back. It needs fixing by hand.
     UndoFailed {
         step: StepId,
+        #[serde(default, skip_serializing_if = "Occurrence::is_top")]
+        occurrence: Occurrence,
         reason: String,
     },
     /// The run reached one of its limits and starts nothing more.
@@ -565,6 +818,69 @@ pub enum RunEvent {
 }
 
 impl RunEvent {
+    /// The try `planned` started gave `result` back.
+    pub fn finished(planned: &StepPlanned, result: Value) -> Self {
+        Self::StepFinished {
+            step: planned.step.clone(),
+            occurrence: planned.occurrence.clone(),
+            attempt: planned.attempt,
+            result,
+        }
+    }
+
+    /// The try `planned` started is known not to have happened.
+    pub fn failed(planned: &StepPlanned, reason: impl Into<String>) -> Self {
+        Self::StepFailed {
+            step: planned.step.clone(),
+            occurrence: planned.occurrence.clone(),
+            attempt: planned.attempt,
+            reason: reason.into(),
+        }
+    }
+
+    /// Nobody knows how the try `planned` started ended.
+    pub fn unknown(planned: &StepPlanned, reason: impl Into<String>) -> Self {
+        Self::OutcomeUnknown {
+            step: planned.step.clone(),
+            occurrence: planned.occurrence.clone(),
+            attempt: planned.attempt,
+            reason: reason.into(),
+        }
+    }
+
+    /// The gate did not allow the try `planned` started.
+    pub fn refused_by_gate(planned: &StepPlanned, reason: impl Into<String>) -> Self {
+        Self::RefusedByGate {
+            step: planned.step.clone(),
+            occurrence: planned.occurrence.clone(),
+            attempt: planned.attempt,
+            reason: reason.into(),
+        }
+    }
+
+    /// Which pass of a repeat this event names, when it names a step.
+    fn occurrence(&self) -> Option<&Occurrence> {
+        match self {
+            Self::Started { .. }
+            | Self::Resumed
+            | Self::LimitReached { .. }
+            | Self::Stopped { .. }
+            | Self::Finished { .. } => None,
+            Self::StepPlanned(planned) => Some(&planned.occurrence),
+            Self::StepFinished { occurrence, .. }
+            | Self::StepFailed { occurrence, .. }
+            | Self::OutcomeUnknown { occurrence, .. }
+            | Self::RefusedByGate { occurrence, .. }
+            | Self::TimerFired { occurrence, .. }
+            | Self::UndoFinished { occurrence, .. }
+            | Self::UndoFailed { occurrence, .. } => Some(occurrence),
+            Self::WaitOpened(opened) => Some(&opened.wait.occurrence),
+            Self::WaitAnswered { wait, .. } | Self::WaitExpired { wait } => Some(&wait.occurrence),
+            Self::TimerSet(timer) => Some(&timer.occurrence),
+            Self::UndoStarted(undo) => Some(&undo.occurrence),
+        }
+    }
+
     /// Whether this may still be written once the run has ended: a take-over,
     /// and putting things back.
     fn may_follow_the_end(&self) -> bool {
@@ -618,17 +934,54 @@ impl RunEvent {
 }
 
 /// One line of a run's journal.
+///
+/// Build one with [`RunState::entry`], which fills in the run, the number and
+/// the hash of the entry before.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JournalEntry {
+    /// The run this entry belongs to. An entry that finds its way into another
+    /// run's journal is seen for what it is.
+    pub run: RunId,
     /// Where this entry sits in its run's journal, counting from 0. Each entry
     /// carries its own number, so a journal that lost one is seen to be damaged.
     pub seq: u64,
+    /// The hash of the entry before this one, and `None` for the first. An
+    /// entry that was changed, swapped or put in from elsewhere breaks the
+    /// chain at the entry after it, or at the journal's recorded head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev: Option<ContentHash>,
     /// The owner counter of the driver that wrote it. A driver that starts
     /// takes a higher number than any before it, and an entry with a lower
     /// number than the run has already seen is refused.
     pub owner: u64,
     pub at: Timestamp,
     pub event: RunEvent,
+}
+
+impl JournalEntry {
+    /// The hash of this whole entry: what the next entry names as the one
+    /// before it.
+    pub fn hash(&self) -> ContentHash {
+        let mut hasher = blake3::Hasher::new_derive_key("sovra workflow journal entry v1");
+        hasher.update(canonical_json(self).as_bytes());
+        ContentHash(*hasher.finalize().as_bytes())
+    }
+}
+
+/// Where a journal ends: how many entries it holds and the hash of the last.
+///
+/// A store keeps this apart from the entries and writes both in one
+/// transaction. A journal that was cut short, or whose last entry was changed,
+/// then no longer matches its head.
+///
+/// It does not show a database that was put back whole to an earlier moment:
+/// the head goes back with the entries, and the two still agree. Seeing that
+/// needs a witness kept outside the database, which is a later piece.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JournalHead {
+    pub count: u64,
+    /// `None` for a journal with no entries.
+    pub last: Option<ContentHash>,
 }
 
 /// How one try of a step ended.
@@ -661,12 +1014,14 @@ pub struct Attempt {
     /// `None` while the action is running, and for good if the driver died
     /// before it could write what happened.
     pub outcome: Option<AttemptOutcome>,
+    /// When the journal last heard how it ended.
+    pub ended_at: Option<Timestamp>,
 }
 
 impl Attempt {
     /// Whether this try may have changed something: it finished, or nobody
     /// knows how it ended.
-    fn may_have_happened(&self) -> bool {
+    pub fn may_have_happened(&self) -> bool {
         match &self.outcome {
             Some(AttemptOutcome::Finished { .. } | AttemptOutcome::Unknown { .. }) | None => true,
             Some(AttemptOutcome::Failed { .. } | AttemptOutcome::Refused { .. }) => false,
@@ -694,33 +1049,67 @@ pub struct Undo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum WaitEnd {
-    Answered { by: Who, answer: Answer },
+pub(super) enum WaitEnd {
+    Answered {
+        by: Who,
+        answer: Answer,
+    },
     Expired,
+    /// The driver learnt how the try ended before a person answered, so the
+    /// question no longer needs one. `happened` is what it learnt.
+    Settled {
+        happened: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct WaitState {
-    opened: WaitOpened,
-    end: Option<WaitEnd>,
+pub(super) struct WaitState {
+    pub(super) opened: WaitOpened,
+    pub(super) at: Timestamp,
+    pub(super) end: Option<WaitEnd>,
+    pub(super) ended_at: Option<Timestamp>,
 }
 
 impl WaitState {
-    fn decision(&self) -> Option<Choice> {
+    pub(super) fn decision(&self) -> Option<Choice> {
         match &self.end {
             Some(WaitEnd::Answered {
                 answer: Answer::Decision { choice },
                 ..
             }) => Some(*choice),
-            Some(WaitEnd::Answered { .. } | WaitEnd::Expired) | None => None,
+            Some(WaitEnd::Answered { .. } | WaitEnd::Expired | WaitEnd::Settled { .. }) | None => {
+                None
+            }
         }
+    }
+
+    fn is_settled(&self) -> bool {
+        matches!(self.end, Some(WaitEnd::Settled { .. }))
+    }
+
+    /// Whether a person said yes to it.
+    fn is_yes(&self) -> bool {
+        matches!(
+            self.end,
+            Some(WaitEnd::Answered {
+                answer: Answer::Yes,
+                ..
+            })
+        )
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct TimerState {
-    set: TimerSet,
-    fired: bool,
+pub(super) struct TimerState {
+    pub(super) set: TimerSet,
+    pub(super) at: Timestamp,
+    pub(super) fired_at: Option<Timestamp>,
+}
+
+impl TimerState {
+    pub(super) fn fired(&self) -> bool {
+        self.fired_at.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -732,6 +1121,8 @@ struct RunHead {
     input: BTreeMap<String, Value>,
     started_by: StartedBy,
     started_at: Timestamp,
+    /// When the run's own time is over.
+    deadline: Timestamp,
     actions: BTreeMap<ActionName, ActionFacts>,
 }
 
@@ -778,6 +1169,10 @@ pub enum RunStatus {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunState {
     position: u64,
+    /// The hash of the last entry taken in, refused ones included.
+    last: Option<ContentHash>,
+    /// The run the journal's first entry says it belongs to.
+    run: Option<RunId>,
     owner: u64,
     head: Option<RunHead>,
     steps: BTreeMap<StepId, Vec<Attempt>>,
@@ -806,20 +1201,26 @@ pub fn fold(entries: &[JournalEntry]) -> RunState {
     state
 }
 
-/// Reads a journal back from a store. `recorded` is how many entries the
-/// store's own record of the run says were written.
+/// Reads a journal back from a store. `head` is the store's own record of
+/// where the journal ends, kept apart from the entries.
 ///
-/// Refuses a journal with a gap, and one that is shorter or longer than its
-/// record: a run is never carried on from a history that lost an entry.
-pub fn load(entries: &[JournalEntry], recorded: u64) -> Result<RunState, WorkflowError> {
+/// Refuses a journal with a gap, a repeated or foreign entry or a broken
+/// chain, and one that does not end where its record says: a run is never
+/// carried on from a history that lost or changed an entry.
+pub fn load(entries: &[JournalEntry], head: &JournalHead) -> Result<RunState, WorkflowError> {
     let state = fold(entries);
     if let Some(damage) = &state.damage {
         return Err(damage.clone());
     }
-    if state.position != recorded {
+    if state.position != head.count {
         return Err(WorkflowError::JournalCutShort {
-            recorded,
+            recorded: head.count,
             found: state.position,
+        });
+    }
+    if state.last != head.last {
+        return Err(WorkflowError::JournalChanged {
+            at: state.position.saturating_sub(1),
         });
     }
     Ok(state)
@@ -827,18 +1228,15 @@ pub fn load(entries: &[JournalEntry], recorded: u64) -> Result<RunState, Workflo
 
 impl RunState {
     /// Takes in the next journal entry. An entry that does not fit changes
-    /// nothing but [`Self::rejected`] and [`Self::position`]. An entry that is
-    /// not numbered as the next one marks the journal as damaged, and nothing
-    /// after it is taken in.
+    /// nothing but [`Self::rejected`], [`Self::position`] and, when a newer
+    /// driver wrote it, [`Self::owner`]. An entry that is not the next one of
+    /// this run (wrong number, another run, or not chained to the entry before
+    /// it) marks the journal as damaged, and nothing after it is taken in.
     pub fn apply(&mut self, entry: &JournalEntry) -> Result<(), WorkflowError> {
         if let Some(damage) = &self.damage {
             return Err(damage.clone());
         }
-        if entry.seq != self.position {
-            let damage = WorkflowError::JournalGap {
-                expected: self.position,
-                found: entry.seq,
-            };
+        if let Some(damage) = self.damage_in(entry) {
             self.damage = Some(damage.clone());
             return Err(damage);
         }
@@ -849,8 +1247,37 @@ impl RunState {
                 why: why.clone(),
             });
         }
+        // The entry is in the journal whether or not it fitted, so it counts
+        // towards who wrote last: a store that looks only at the entries and
+        // the fold must name the same owner. A stale entry never lowers it.
+        self.owner = self.owner.max(entry.owner);
+        self.run.get_or_insert_with(|| entry.run.clone());
+        self.last = Some(entry.hash());
         self.position += 1;
         outcome
+    }
+
+    /// Why `entry` cannot be the next entry of this journal at all.
+    fn damage_in(&self, entry: &JournalEntry) -> Option<WorkflowError> {
+        if entry.seq > self.position {
+            return Some(WorkflowError::JournalGap {
+                expected: self.position,
+                found: entry.seq,
+            });
+        }
+        if entry.seq < self.position {
+            return Some(WorkflowError::JournalRepeat {
+                expected: self.position,
+                found: entry.seq,
+            });
+        }
+        if self.run.as_ref().is_some_and(|run| *run != entry.run) {
+            return Some(WorkflowError::JournalWrongRun { at: entry.seq });
+        }
+        if entry.prev != self.last {
+            return Some(WorkflowError::JournalChanged { at: entry.seq });
+        }
+        None
     }
 
     /// Whether `entry` would be accepted as the next one. A driver or a store
@@ -859,13 +1286,63 @@ impl RunState {
         self.clone().apply(entry)
     }
 
+    /// `event` as the next entry of this journal: numbered, chained to the
+    /// entry before it and named for this run.
+    ///
+    /// The first entry takes its run from the `Started` event it holds. Any
+    /// other first event has no run to name and is refused by the fold as not
+    /// started.
+    pub fn entry(&self, owner: u64, at: Timestamp, event: RunEvent) -> JournalEntry {
+        let run = match (&self.run, &event) {
+            (Some(run), _) | (None, RunEvent::Started { run, .. }) => run.clone(),
+            (
+                None,
+                RunEvent::Resumed
+                | RunEvent::StepPlanned(_)
+                | RunEvent::StepFinished { .. }
+                | RunEvent::StepFailed { .. }
+                | RunEvent::OutcomeUnknown { .. }
+                | RunEvent::RefusedByGate { .. }
+                | RunEvent::WaitOpened(_)
+                | RunEvent::WaitAnswered { .. }
+                | RunEvent::WaitExpired { .. }
+                | RunEvent::TimerSet(_)
+                | RunEvent::TimerFired { .. }
+                | RunEvent::UndoStarted(_)
+                | RunEvent::UndoFinished { .. }
+                | RunEvent::UndoFailed { .. }
+                | RunEvent::LimitReached { .. }
+                | RunEvent::Stopped { .. }
+                | RunEvent::Finished { .. },
+            ) => RunId::new(""),
+        };
+        JournalEntry {
+            run,
+            seq: self.position,
+            prev: self.last,
+            owner,
+            at,
+            event,
+        }
+    }
+
     /// How many entries the journal holds, refused ones included: the number
     /// the next entry must carry.
     pub fn position(&self) -> u64 {
         self.position
     }
 
-    /// The highest owner counter that has written to this run.
+    /// Where the journal ends: what a store keeps apart from the entries.
+    pub fn journal_head(&self) -> JournalHead {
+        JournalHead {
+            count: self.position,
+            last: self.last,
+        }
+    }
+
+    /// The highest owner counter on any entry in this journal, whether the
+    /// entry fitted or not. A store refuses an entry with a lower one, and so
+    /// does the fold.
     pub fn owner(&self) -> u64 {
         self.owner
     }
@@ -941,33 +1418,83 @@ impl RunState {
             .collect()
     }
 
-    /// Every moment this run is waiting for: **Wait** steps and the time limits
-    /// of open questions. A run that was stopped or has ended waits for none.
+    /// Every moment at which [`next`] may have something new to say with no
+    /// new journal entry: a running action's deadline, **Wait** steps, the
+    /// time limits of open questions, and the run's own time limit.
+    ///
+    /// A store indexes exactly these, and [`wake_at`] is the earliest of them,
+    /// so a run is brought back whenever it must be looked at. A run that has
+    /// ended or is damaged waits for none. A stopped run waits only for an
+    /// action that is still running, and a run parked on a step that went
+    /// wrong does not wait for its own time limit: only a person moves it on.
     pub fn pending_timers(&self) -> Vec<(TimerRef, Timestamp)> {
-        if !self.is_in_progress() || self.halted.is_some() {
+        let Some(head) = &self.head else {
+            return Vec::new();
+        };
+        if self.finished.is_some() || self.damage.is_some() {
             return Vec::new();
         }
-        let steps = self
-            .timers
-            .values()
-            .filter(|timer| !timer.fired)
-            .map(|timer| {
-                (
-                    TimerRef::Step {
-                        step: timer.set.step.clone(),
-                    },
-                    timer.set.due_at,
-                )
-            });
-        let questions = self.open_waits().into_iter().filter_map(|wait| {
+        let mut timers = Vec::new();
+        if let Some(attempt) = self.in_flight() {
+            timers.push((
+                TimerRef::StepDeadline {
+                    step: attempt.planned.step.clone(),
+                    occurrence: attempt.planned.occurrence.clone(),
+                    attempt: attempt.planned.attempt,
+                },
+                attempt.planned.deadline,
+            ));
+        }
+        if self.halted.is_some() {
+            return timers;
+        }
+        timers.extend(
+            self.timers
+                .values()
+                .filter(|timer| !timer.fired())
+                .map(|timer| {
+                    (
+                        TimerRef::Step {
+                            step: timer.set.step.clone(),
+                            occurrence: timer.set.occurrence.clone(),
+                        },
+                        timer.set.due_at,
+                    )
+                }),
+        );
+        timers.extend(self.open_waits().into_iter().filter_map(|wait| {
             Some((
                 TimerRef::Wait {
                     wait: wait.wait.clone(),
                 },
                 wait.expires_at()?,
             ))
-        });
-        steps.chain(questions).collect()
+        }));
+        if self.open_trouble().is_none() {
+            timers.push((TimerRef::RunTime, head.deadline));
+        }
+        timers
+    }
+
+    /// When the run's own time is over.
+    pub fn deadline(&self) -> Option<Timestamp> {
+        self.head.as_ref().map(|head| head.deadline)
+    }
+
+    pub(super) fn wait(&self, wait: &WaitId) -> Option<&WaitState> {
+        self.waits.get(wait)
+    }
+
+    pub(super) fn timer(&self, step: &StepId) -> Option<&TimerState> {
+        self.timers.get(step)
+    }
+
+    /// The question about one try that went wrong, unless the driver has
+    /// since learnt how the try ended and the question was closed.
+    fn trouble(&self, step: &StepId, attempt: u32) -> Option<&WaitState> {
+        self.waits
+            .get(&WaitId::trouble(step, attempt))
+            .filter(|wait| !wait.is_settled())
     }
 
     /// Entries the fold refused, in journal order.
@@ -1048,7 +1575,7 @@ impl RunState {
         }
         self.timers
             .values()
-            .find(|timer| !timer.fired)
+            .find(|timer| !timer.fired())
             .map_or(RunStatus::Running, |timer| RunStatus::WaitingForTime {
                 until: timer.set.due_at,
             })
@@ -1087,10 +1614,8 @@ impl RunState {
         }
     }
 
-    fn decision_on(&self, step: &StepId, attempt: u32) -> Option<Choice> {
-        self.waits
-            .get(&WaitId::trouble(step, attempt))
-            .and_then(WaitState::decision)
+    pub(super) fn decision_on(&self, step: &StepId, attempt: u32) -> Option<Choice> {
+        self.trouble(step, attempt).and_then(WaitState::decision)
     }
 
     fn calls_of(&self, action: &ActionName) -> usize {
@@ -1114,11 +1639,16 @@ impl RunState {
                 trigger,
                 input,
                 started_by,
+                run_time_ms,
                 actions,
             } = event
             else {
                 return Err(WorkflowError::NotStarted);
             };
+            // The entry and the start it holds must name one run.
+            if *run != entry.run {
+                return Err(WorkflowError::WrongRun);
+            }
             self.head = Some(RunHead {
                 run: run.clone(),
                 workflow: workflow.clone(),
@@ -1127,10 +1657,15 @@ impl RunState {
                 input: input.clone(),
                 started_by: started_by.clone(),
                 started_at: entry.at,
+                deadline: later(entry.at, *run_time_ms),
                 actions: actions.clone(),
             });
             self.owner = entry.owner;
             return Ok(());
+        }
+        // No kind of step repeats yet, so no entry names a pass of a repeat.
+        if let Some(occurrence) = event.occurrence() {
+            occurrence.must_be_top()?;
         }
         if self.finished.is_some() && !event.may_follow_the_end() {
             return Err(WorkflowError::RunFinished);
@@ -1152,20 +1687,26 @@ impl RunState {
             RunEvent::StepPlanned(planned) => self.on_planned(planned, entry)?,
             RunEvent::StepFinished {
                 step,
+                occurrence: _,
                 attempt,
                 result,
             } => {
+                // What an action gives back comes from outside, and every
+                // later fold reads it again.
+                result.check_size()?;
                 self.end_attempt(
                     step,
                     *attempt,
                     AttemptOutcome::Finished {
                         result: result.clone(),
                     },
+                    entry.at,
                 )?;
                 self.results.insert(step.clone(), result.clone());
             }
             RunEvent::StepFailed {
                 step,
+                occurrence: _,
                 attempt,
                 reason,
             } => self.end_attempt(
@@ -1174,9 +1715,11 @@ impl RunState {
                 AttemptOutcome::Failed {
                     reason: reason.clone(),
                 },
+                entry.at,
             )?,
             RunEvent::OutcomeUnknown {
                 step,
+                occurrence: _,
                 attempt,
                 reason,
             } => self.end_attempt(
@@ -1185,9 +1728,11 @@ impl RunState {
                 AttemptOutcome::Unknown {
                     reason: reason.clone(),
                 },
+                entry.at,
             )?,
             RunEvent::RefusedByGate {
                 step,
+                occurrence: _,
                 attempt,
                 reason,
             } => self.end_attempt(
@@ -1196,8 +1741,9 @@ impl RunState {
                 AttemptOutcome::Refused {
                     reason: reason.clone(),
                 },
+                entry.at,
             )?,
-            RunEvent::WaitOpened(opened) => self.on_wait_opened(opened)?,
+            RunEvent::WaitOpened(opened) => self.on_wait_opened(opened, entry.at)?,
             RunEvent::WaitAnswered {
                 wait,
                 by,
@@ -1213,25 +1759,36 @@ impl RunState {
                     timer.step.clone(),
                     TimerState {
                         set: timer.clone(),
-                        fired: false,
+                        at: entry.at,
+                        fired_at: None,
                     },
                 );
                 self.activity = self.activity.saturating_add(1);
             }
-            RunEvent::TimerFired { step } => {
+            RunEvent::TimerFired {
+                step,
+                occurrence: _,
+            } => {
                 let timer = self
                     .timers
                     .get_mut(step)
-                    .filter(|timer| !timer.fired)
+                    .filter(|timer| !timer.fired())
                     .ok_or(WorkflowError::UnknownTimer)?;
                 if entry.at < timer.set.due_at {
                     return Err(WorkflowError::TimerNotDue);
                 }
-                timer.fired = true;
+                timer.fired_at = Some(entry.at);
             }
             RunEvent::UndoStarted(undo) => self.on_undo_started(undo, entry)?,
-            RunEvent::UndoFinished { step } => self.end_undo(step, UndoEnd::PutBack)?,
-            RunEvent::UndoFailed { step, reason } => self.end_undo(
+            RunEvent::UndoFinished {
+                step,
+                occurrence: _,
+            } => self.end_undo(step, UndoEnd::PutBack)?,
+            RunEvent::UndoFailed {
+                step,
+                occurrence: _,
+                reason,
+            } => self.end_undo(
                 step,
                 UndoEnd::Failed {
                     reason: reason.clone(),
@@ -1294,9 +1851,7 @@ impl RunState {
                 None if last.owner == entry.owner => return Err(WorkflowError::StepStillRunning),
                 Some(AttemptOutcome::Failed { .. } | AttemptOutcome::Unknown { .. }) | None => {}
             }
-            let trouble = self
-                .waits
-                .get(&WaitId::trouble(&planned.step, last.planned.attempt));
+            let trouble = self.trouble(&planned.step, last.planned.attempt);
             match trouble.map(|wait| (wait.end.is_none(), wait.decision())) {
                 Some((true, _)) => return Err(WorkflowError::WaitingForPerson),
                 Some((false, Some(Choice::TryAgain))) => {}
@@ -1319,23 +1874,25 @@ impl RunState {
             &head.workflow,
             &head.trigger,
             &planned.path,
+            &planned.occurrence,
             fresh_starts(attempts),
         );
         if planned.key != key {
             return Err(WorkflowError::WrongKey);
         }
         // A try may be written as stricter than its action declared, when the
-        // driver has learnt something about this call. Never as milder.
+        // driver has learnt something about this call. Never as milder, and
+        // what a driver learnt for one try holds for every later try.
         let unknown = ActionFacts::UNKNOWN;
         let facts = head.actions.get(&planned.action).unwrap_or(&unknown);
-        if planned.class < facts.class_of_call(&planned.inputs)
-            || (facts.leaves_computer && !planned.leaves_computer)
-        {
+        let least = strictest_so_far(attempts, facts.class_of_call(&planned.inputs));
+        if planned.class < least || (facts.leaves_computer && !planned.leaves_computer) {
             return Err(WorkflowError::ClassTooMild);
         }
         if planned.undo != facts.undo_of_call(planned.class) {
             return Err(WorkflowError::WrongUndo);
         }
+        self.approval_of(planned)?;
         self.steps
             .entry(planned.step.clone())
             .or_default()
@@ -1344,6 +1901,7 @@ impl RunState {
                 owner: entry.owner,
                 at: entry.at,
                 outcome: None,
+                ended_at: None,
             });
         self.activity = self.activity.saturating_add(1);
         if planned.leaves_computer {
@@ -1352,40 +1910,142 @@ impl RunState {
         Ok(())
     }
 
+    /// Whether the yes this try needs was given, and given to exactly this.
+    ///
+    /// The fold has no workflow to look at, so it goes by the journal: a
+    /// question that stands before a step says so in what it covers. A step
+    /// such a question covers starts only on a yes to it, and only as the
+    /// action that was shown.
+    ///
+    /// A step no question covers is not judged here. The checker puts a
+    /// question before every step a workflow declares as final, and [`next`]
+    /// never plans one without its yes. A call a driver has learnt is
+    /// stricter than declared has no question to point at; whether that call
+    /// may go ahead is the gate's decision, made before the action is called.
+    fn approval_of(&self, planned: &StepPlanned) -> Result<(), WorkflowError> {
+        // The latest round of the question that stands before this step.
+        let covering = self.waits.values().rfind(|wait| {
+            wait.opened.covers.as_ref().is_some_and(|covers| {
+                covers.step == planned.step && covers.occurrence == planned.occurrence
+            })
+        });
+        match (&planned.approved_by, covering) {
+            (Some(named), Some(wait)) if *named == wait.opened.wait => {
+                if !wait.is_yes() {
+                    return Err(WorkflowError::NotApproved);
+                }
+                if wait.opened.covers != Some(Covered::of(planned)) {
+                    return Err(WorkflowError::NotWhatWasApproved);
+                }
+                Ok(())
+            }
+            // It names a question that does not stand before it.
+            (Some(_), Some(_) | None) => Err(WorkflowError::NotApproved),
+            (None, Some(wait)) => {
+                // Nobody answered, and the workflow says to carry on then.
+                // Silence is never a yes, so this lets through only a step
+                // that needed none.
+                let carried_on = wait.end == Some(WaitEnd::Expired)
+                    && wait
+                        .opened
+                        .expiry
+                        .is_some_and(|expiry| expiry.then == WhenExpired::CarryOn);
+                if carried_on && planned.class != EffectClass::Final {
+                    Ok(())
+                } else {
+                    Err(WorkflowError::NotApproved)
+                }
+            }
+            (None, None) => Ok(()),
+        }
+    }
+
+    /// Writes down how a try ended.
+    ///
+    /// A try gets one word. The exception is a try nobody could vouch for: a
+    /// driver that later learns the truth (the service confirms the message
+    /// went, or says it never arrived) may write it, as long as no person has
+    /// decided in the meantime. The question about that try is then closed as
+    /// settled, and how it was settled is kept.
     fn end_attempt(
         &mut self,
         step: &StepId,
         attempt: u32,
         outcome: AttemptOutcome,
+        at: Timestamp,
     ) -> Result<(), WorkflowError> {
-        if self.waits.contains_key(&WaitId::trouble(step, attempt)) {
-            return Err(WorkflowError::WaitingForPerson);
+        let last = self
+            .steps
+            .get(step)
+            .and_then(|attempts| attempts.last())
+            .ok_or(WorkflowError::UnknownStep)?;
+        if last.planned.attempt != attempt {
+            return Err(WorkflowError::OutOfTurn);
+        }
+        // A definite word: it happened, or it did not.
+        let happened = match &outcome {
+            AttemptOutcome::Finished { .. } => Some(true),
+            AttemptOutcome::Failed { .. } => Some(false),
+            AttemptOutcome::Unknown { .. } | AttemptOutcome::Refused { .. } => None,
+        };
+        match (&last.outcome, happened) {
+            // The first word about this try, or the truth about one that was
+            // written down as unknown.
+            (None, Some(_) | None) | (Some(AttemptOutcome::Unknown { .. }), Some(_)) => {}
+            (Some(AttemptOutcome::Unknown { .. }), None)
+            | (
+                Some(
+                    AttemptOutcome::Finished { .. }
+                    | AttemptOutcome::Failed { .. }
+                    | AttemptOutcome::Refused { .. },
+                ),
+                Some(_) | None,
+            ) => return Err(WorkflowError::AlreadyHasResult),
+        }
+        let asked = self.trouble(step, attempt).map(|wait| wait.end.is_some());
+        let settles = match (asked, happened) {
+            (None, Some(_) | None) => false,
+            // A person has decided, and what they decided stands.
+            (Some(true), Some(_) | None) => return Err(WorkflowError::PersonDecided),
+            (Some(false), Some(_)) => true,
+            // Still not known: the question stays as it is.
+            (Some(false), None) => return Err(WorkflowError::WaitingForPerson),
+        };
+        if settles && let Some(wait) = self.waits.get_mut(&WaitId::trouble(step, attempt)) {
+            wait.end = Some(WaitEnd::Settled {
+                happened: happened == Some(true),
+            });
+            wait.ended_at = Some(at);
         }
         let last = self
             .steps
             .get_mut(step)
             .and_then(|attempts| attempts.last_mut())
             .ok_or(WorkflowError::UnknownStep)?;
-        if last.planned.attempt != attempt {
-            return Err(WorkflowError::OutOfTurn);
-        }
-        if last.outcome.is_some() {
-            return Err(WorkflowError::AlreadyHasResult);
-        }
         last.outcome = Some(outcome);
+        last.ended_at = Some(at);
         Ok(())
     }
 
-    fn on_wait_opened(&mut self, opened: &WaitOpened) -> Result<(), WorkflowError> {
-        if self.waits.contains_key(&opened.wait) {
+    fn on_wait_opened(&mut self, opened: &WaitOpened, at: Timestamp) -> Result<(), WorkflowError> {
+        let Some(head) = &self.head else {
+            return Err(WorkflowError::NotStarted);
+        };
+        // A question the driver settled may be asked again about the same
+        // try, with what is now known. Any other question is asked once.
+        if self
+            .waits
+            .get(&opened.wait)
+            .is_some_and(|earlier| !earlier.is_settled())
+        {
             return Err(WorkflowError::AlreadyAsked);
         }
-        if !opened.is_sound() {
+        if !opened.is_sound(&head.run, head.definition) {
             return Err(WorkflowError::ContentChanged);
         }
         let step = &opened.wait.step;
         match (opened.wait.about, &opened.asked) {
-            (WaitAbout::Question { round }, Asked::Question { .. }) => {
+            (WaitAbout::Question { round }, Asked::Question { answer, .. }) => {
                 // A round follows the one before it running out of time.
                 let earlier = round.checked_sub(1).ok_or(WorkflowError::OutOfTurn)?;
                 let follows = earlier == 0
@@ -1397,11 +2057,24 @@ impl RunState {
                 if !follows || opened.expiry.is_none() {
                     return Err(WorkflowError::OutOfTurn);
                 }
+                // Only a yes or no covers an action: no other answer is a yes.
+                let covers_a_step = opened.covers.is_some();
+                let is_approval = match answer {
+                    AskKind::Approval => true,
+                    AskKind::Choice { .. } | AskKind::Form { .. } => false,
+                };
+                if covers_a_step && !is_approval {
+                    return Err(WorkflowError::OutOfTurn);
+                }
+                if let Some(covers) = &opened.covers {
+                    covers.occurrence.must_be_top()?;
+                }
                 self.activity = self.activity.saturating_add(1);
             }
             (WaitAbout::Trouble { attempt }, Asked::CannotTell { .. } | Asked::Failed { .. }) => {
-                // Only a person can say what happened: this one never times out.
-                if opened.expiry.is_some() {
+                // Only a person can say what happened: this one never times
+                // out, and it stands before no step.
+                if opened.expiry.is_some() || opened.covers.is_some() {
                     return Err(WorkflowError::OutOfTurn);
                 }
                 let last = self
@@ -1426,7 +2099,9 @@ impl RunState {
             opened.wait.clone(),
             WaitState {
                 opened: opened.clone(),
+                at,
                 end: None,
+                ended_at: None,
             },
         );
         Ok(())
@@ -1444,6 +2119,7 @@ impl RunState {
         match state.end {
             Some(WaitEnd::Answered { .. }) => return Err(WorkflowError::AlreadyAnswered),
             Some(WaitEnd::Expired) => return Err(WorkflowError::QuestionExpired),
+            Some(WaitEnd::Settled { .. }) => return Err(WorkflowError::NoLongerAsked),
             None => {}
         }
         let opened = &state.opened;
@@ -1457,10 +2133,15 @@ impl RunState {
             return Err(WorkflowError::NotAllowedToAnswer);
         }
         let result = answer_result(&opened.asked, answer).ok_or(WorkflowError::AnswerDoesNotFit)?;
+        // What a person types into a form is kept like any step's result.
+        if let Given::Result(result) = &result {
+            result.check_size()?;
+        }
         state.end = Some(WaitEnd::Answered {
             by: by.clone(),
             answer: answer.clone(),
         });
+        state.ended_at = Some(at);
         match result {
             Given::Result(result) => {
                 self.results.insert(wait.step.clone(), result);
@@ -1475,6 +2156,7 @@ impl RunState {
         match state.end {
             Some(WaitEnd::Answered { .. }) => return Err(WorkflowError::AlreadyAnswered),
             Some(WaitEnd::Expired) => return Err(WorkflowError::QuestionExpired),
+            Some(WaitEnd::Settled { .. }) => return Err(WorkflowError::NoLongerAsked),
             None => {}
         }
         // A step that went wrong waits for a person however long that takes.
@@ -1486,6 +2168,7 @@ impl RunState {
             return Err(WorkflowError::TimerNotDue);
         }
         state.end = Some(WaitEnd::Expired);
+        state.ended_at = Some(at);
         if let Asked::Question { answer, .. } = &state.opened.asked {
             self.results
                 .insert(wait.step.clone(), unanswered_result(answer));
@@ -1520,7 +2203,13 @@ impl RunState {
         if !declared || !attempts.iter().any(Attempt::may_have_happened) {
             return Err(WorkflowError::NothingToPutBack);
         }
-        if undo.key != undo_key(&head.workflow, &head.trigger, &last.planned.path) {
+        let key = undo_key(
+            &head.workflow,
+            &head.trigger,
+            &last.planned.path,
+            &undo.occurrence,
+        );
+        if undo.key != key {
             return Err(WorkflowError::WrongKey);
         }
         self.undos.insert(
@@ -1548,14 +2237,28 @@ impl RunState {
     }
 }
 
-/// How many of these tries are known not to have happened: what the next
-/// try's key is made from.
+/// How many of these tries are known not to have happened before the first one
+/// that may have: what the next try's key is made from.
+///
+/// The count stops at the first try that may have gone through. That try
+/// showed the service a key, so every later try must show the same one,
+/// however the tries in between ended.
 fn fresh_starts(attempts: &[Attempt]) -> u32 {
     let count = attempts
         .iter()
+        .take_while(|attempt| !attempt.may_have_happened())
         .filter(|attempt| matches!(attempt.outcome, Some(AttemptOutcome::Failed { .. })))
         .count();
     u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// The class the next try of a step must at least carry: the class of this
+/// call, or a stricter one a driver wrote for an earlier try of it.
+fn strictest_so_far(attempts: &[Attempt], class: EffectClass) -> EffectClass {
+    attempts
+        .iter()
+        .map(|attempt| attempt.planned.class)
+        .fold(class, EffectClass::max)
 }
 
 /// What an answer that fits its question hands to the steps after it.
@@ -1637,7 +2340,7 @@ fn unanswered_result(kind: &AskKind) -> Value {
 }
 
 /// `at` plus `ms`, never wrapping.
-fn after(at: Timestamp, ms: u64) -> Timestamp {
+fn later(at: Timestamp, ms: u64) -> Timestamp {
     Timestamp(at.0.saturating_add(i64::try_from(ms).unwrap_or(i64::MAX)))
 }
 
@@ -1649,6 +2352,14 @@ pub enum Effect {
     /// happened, `OutcomeUnknown` when it is not known, or `RefusedByGate`.
     /// Give up waiting at `planned.deadline`.
     RunStep { planned: StepPlanned },
+    /// The action a step started has not answered by its deadline: stop
+    /// waiting for it and append `OutcomeUnknown`. It may or may not have
+    /// happened.
+    GiveUpWaiting {
+        step: StepId,
+        occurrence: Occurrence,
+        attempt: u32,
+    },
     /// Append the entry, then show the question wherever questions show.
     OpenWait { wait: WaitOpened },
     /// Append the entry and come back when it is due.
@@ -1669,9 +2380,22 @@ impl Effect {
     pub fn event(&self) -> RunEvent {
         match self {
             Self::RunStep { planned } => RunEvent::StepPlanned(planned.clone()),
+            Self::GiveUpWaiting {
+                step,
+                occurrence,
+                attempt,
+            } => RunEvent::OutcomeUnknown {
+                step: step.clone(),
+                occurrence: occurrence.clone(),
+                attempt: *attempt,
+                reason: "No answer came back in the time this step was given.".to_owned(),
+            },
             Self::OpenWait { wait } => RunEvent::WaitOpened(wait.clone()),
             Self::SetTimer { timer } => RunEvent::TimerSet(timer.clone()),
-            Self::FireTimer { step } => RunEvent::TimerFired { step: step.clone() },
+            Self::FireTimer { step } => RunEvent::TimerFired {
+                step: step.clone(),
+                occurrence: Occurrence::default(),
+            },
             Self::ExpireWait { wait } => RunEvent::WaitExpired { wait: wait.clone() },
             Self::ReachLimit { limit } => RunEvent::LimitReached {
                 limit: limit.clone(),
@@ -1681,10 +2405,30 @@ impl Effect {
             },
         }
     }
+
+    /// Whether this is still due once the run's time is over. A run that is
+    /// already over ends as what it is, and a step nobody can vouch for is
+    /// asked about, whatever the clock says.
+    fn outlasts_the_run(&self) -> bool {
+        match self {
+            Self::Finish { .. } => true,
+            Self::OpenWait { wait } => match wait.asked {
+                Asked::CannotTell { .. } => true,
+                Asked::Question { .. } | Asked::Failed { .. } => false,
+            },
+            Self::RunStep { .. }
+            | Self::GiveUpWaiting { .. }
+            | Self::SetTimer { .. }
+            | Self::FireTimer { .. }
+            | Self::ExpireWait { .. }
+            | Self::ReachLimit { .. } => false,
+        }
+    }
 }
 
 /// The entry that starts a run of `definition`, for the event `trigger`.
-/// Refused when the checker finds anything that blocks turning the workflow on.
+/// Refused when the checker finds anything that blocks turning the workflow
+/// on, a blank that is not filled in included.
 pub fn start(
     definition: &Definition,
     catalogue: &ActionCatalogue,
@@ -1703,6 +2447,7 @@ pub fn start(
         trigger,
         input,
         started_by,
+        run_time_ms: definition.limits.run_time_ms,
         actions: definition
             .actions()
             .into_iter()
@@ -1757,19 +2502,26 @@ pub enum StartDecision {
 
 /// A workflow runs one at a time. What a second run does is the workflow's
 /// own setting, inside the limits on runs per day and on how many may wait.
+///
+/// A run that falls due while others are already waiting goes behind them,
+/// even when nothing is running at that moment: the ones that waited go first.
 pub fn may_start(limits: &Limits, load: StartLoad) -> StartDecision {
     if load.started_today >= limits.runs_per_day {
         return StartDecision::NotRun {
             why: NotRunReason::DailyLimit,
         };
     }
-    match (load.in_progress, limits.overlap) {
-        (0, Overlap::Skip | Overlap::Queue) => StartDecision::Start,
-        (_, Overlap::Skip) => StartDecision::Skip,
-        (_, Overlap::Queue) if load.queued >= limits.queue_at_most => StartDecision::NotRun {
-            why: NotRunReason::QueueFull,
-        },
-        (_, Overlap::Queue) => StartDecision::Queue,
+    let busy = load.in_progress > 0;
+    let others_waiting = load.queued > 0;
+    match limits.overlap {
+        Overlap::Skip if busy => StartDecision::Skip,
+        Overlap::Queue if (busy || others_waiting) && load.queued >= limits.queue_at_most => {
+            StartDecision::NotRun {
+                why: NotRunReason::QueueFull,
+            }
+        }
+        Overlap::Queue if busy || others_waiting => StartDecision::Queue,
+        Overlap::Skip | Overlap::Queue => StartDecision::Start,
     }
 }
 
@@ -1803,9 +2555,18 @@ pub fn next(
         });
     }
     // The current driver is in the middle of an action. Whatever else is
-    // true, the next thing to happen is that action's result.
-    if state.in_flight().is_some() {
-        return Ok(Vec::new());
+    // true, the next thing to happen is that action's result, or, once its
+    // time is up, the record that none came.
+    if let Some(attempt) = state.in_flight() {
+        return Ok(if now >= attempt.planned.deadline {
+            vec![Effect::GiveUpWaiting {
+                step: attempt.planned.step.clone(),
+                occurrence: attempt.planned.occurrence.clone(),
+                attempt: attempt.planned.attempt,
+            }]
+        } else {
+            Vec::new()
+        });
     }
     // Stopped, by a person or by a limit: nothing more is started and nothing
     // is put back by itself.
@@ -1819,46 +2580,42 @@ pub fn next(
     if state.open_trouble().is_some() {
         return Ok(Vec::new());
     }
-    let deadline = after(head.started_at, definition.limits.run_time_ms);
-    if now >= deadline {
-        return Ok(vec![Effect::ReachLimit {
-            limit: LimitHit::RunTime,
-        }]);
-    }
     let walk = Walk {
         state,
         head,
         definition,
         numbers: definition.numbers(),
         now,
-        deadline,
     };
-    Ok(match walk.sequence(&definition.steps, &[]) {
+    let effects = match walk.sequence(&definition.steps, &[]) {
         Flow::Continue => vec![Effect::Finish {
             outcome: Outcome::Done,
         }],
         Flow::Halt(effects) => effects,
-    })
+    };
+    // The walk comes first, so the clock never hides what the journal already
+    // shows: a run with nothing left to do is done, and a step that may have
+    // happened is asked about. Anything else stops here once time is up.
+    let must_go_on = !effects.is_empty() && effects.iter().all(Effect::outlasts_the_run);
+    if now >= head.deadline && !must_go_on {
+        return Ok(vec![Effect::ReachLimit {
+            limit: LimitHit::RunTime,
+        }]);
+    }
+    Ok(effects)
 }
 
 /// The next moment at which [`next`] may have something new to say with no new
-/// journal entry: a wait or a question's limit, an action's deadline, or the
-/// run's own time limit. `None` when only a person or a result can move it on.
-pub fn wake_at(state: &RunState, definition: &Definition) -> Option<Timestamp> {
-    let head = state.head.as_ref()?;
-    if state.finished.is_some() || state.damage.is_some() {
-        return None;
-    }
-    let action = state.in_flight().map(|attempt| attempt.planned.deadline);
-    if state.halted.is_some() {
-        return action;
-    }
-    let timers = state.pending_timers().into_iter().map(|(_, due)| due);
-    let run = state
-        .open_trouble()
-        .is_none()
-        .then(|| after(head.started_at, definition.limits.run_time_ms));
-    timers.chain(action).chain(run).min()
+/// journal entry: a wait or a question's limit, a running action's deadline,
+/// or the run's own time limit. `None` when only a person or a result can move
+/// it on.
+///
+/// It is the earliest of [`RunState::pending_timers`], which is also what a
+/// store indexes. The run records its own time limit when it starts, so the
+/// workflow is not looked at here; it is taken so that this is called with
+/// what [`next`] is called with.
+pub fn wake_at(state: &RunState, _definition: &Definition) -> Option<Timestamp> {
+    state.pending_timers().into_iter().map(|(_, due)| due).min()
 }
 
 enum Flow {
@@ -1876,25 +2633,57 @@ fn reach(limit: LimitHit) -> Flow {
     Flow::Halt(vec![Effect::ReachLimit { limit }])
 }
 
+/// How the latest try of a step ended, when it did not give a result.
+enum WentWrong {
+    /// The action answered: nothing was done.
+    Failed(String),
+    /// No answer came back in the step's time.
+    NoAnswer,
+    /// A driver died while it was running.
+    CutOff,
+}
+
+/// One call of an action, worked out and not yet started.
+struct Prepared {
+    inputs: BTreeMap<String, Value>,
+    class: EffectClass,
+    leaves_computer: bool,
+}
+
 /// Walks the tree from the top against what the journal already holds, and
 /// stops at the first thing that is not done.
-struct Walk<'a> {
+pub(super) struct Walk<'a> {
     state: &'a RunState,
     head: &'a RunHead,
     definition: &'a Definition,
     numbers: BTreeMap<StepId, String>,
     now: Timestamp,
-    deadline: Timestamp,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    /// A walk that only looks things up, for reading a run back. `None` for a
+    /// run that has not started.
+    pub(super) fn reading(state: &'a RunState, definition: &'a Definition) -> Option<Self> {
+        Some(Self {
+            state,
+            head: state.head.as_ref()?,
+            definition,
+            numbers: definition.numbers(),
+            now: Timestamp(0),
+        })
+    }
+
     fn sequence(&self, steps: &[Step], around: &[StepId]) -> Flow {
-        for step in steps {
+        for (index, step) in steps.iter().enumerate() {
             let mut path = around.to_vec();
             path.push(step.id().clone());
+            // "Directly before" and "directly after" mean in the same list of
+            // steps, with nothing in between.
+            let before = index.checked_sub(1).and_then(|at| steps.get(at));
+            let after = steps.get(index + 1);
             let flow = match step {
-                Step::Do(step) => self.do_step(step, StepPath(path)),
-                Step::AskMeFirst(step) => self.ask_step(step),
+                Step::Do(step) => self.do_step(step, StepPath(path), before),
+                Step::AskMeFirst(step) => self.ask_step(step, after),
                 Step::If(step) => self.if_step(step, &path),
                 Step::Wait(step) => self.wait_step(step),
                 Step::Stop(step) => self.stop_step(step),
@@ -1907,12 +2696,12 @@ impl Walk<'_> {
         Flow::Continue
     }
 
-    fn do_step(&self, step: &DoStep, path: StepPath) -> Flow {
+    fn do_step(&self, step: &DoStep, path: StepPath, before: Option<&Step>) -> Flow {
         let attempts = self.state.attempts(&step.id);
         let Some(last) = attempts.last() else {
-            return self.plan(step, path, attempts);
+            return self.plan(step, path, attempts, before);
         };
-        let reason = match &last.outcome {
+        let went = match &last.outcome {
             Some(AttemptOutcome::Finished { .. }) => return Flow::Continue,
             Some(AttemptOutcome::Refused { reason }) => {
                 return finish(Outcome::RefusedByGate {
@@ -1920,65 +2709,155 @@ impl Walk<'_> {
                     reason: reason.clone(),
                 });
             }
-            Some(AttemptOutcome::Failed { reason }) => Some(reason.clone()),
-            // No word at all, from this try or from a driver that died.
-            Some(AttemptOutcome::Unknown { .. }) | None => None,
+            Some(AttemptOutcome::Failed { reason }) => WentWrong::Failed(reason.clone()),
+            Some(AttemptOutcome::Unknown { .. }) => WentWrong::NoAnswer,
+            // No word at all: the driver that started it is gone.
+            None => WentWrong::CutOff,
         };
         let class = last.planned.class;
-        let wait = WaitId::trouble(&step.id, last.planned.attempt);
-        if let Some(asked) = self.state.waits.get(&wait) {
+        if let Some(asked) = self.state.trouble(&step.id, last.planned.attempt) {
             return match asked.decision() {
-                Some(Choice::TryAgain) => self.plan(step, path, attempts),
+                Some(Choice::TryAgain) => self.plan(step, path, attempts, before),
                 Some(Choice::CarryOn) => Flow::Continue,
                 Some(Choice::LeaveIt) => finish(Outcome::Failed {
                     step: step.id.clone(),
-                    reason: reason.unwrap_or_else(|| {
-                        "Sovra could not tell whether this step happened, and it was left as it \
-                         is."
-                        .to_owned()
-                    }),
+                    reason: match went {
+                        WentWrong::Failed(reason) => reason,
+                        WentWrong::NoAnswer | WentWrong::CutOff => {
+                            "Sovra could not tell whether this step happened, and it was left as \
+                             it is."
+                                .to_owned()
+                        }
+                    },
                 }),
                 None => Flow::Halt(Vec::new()),
             };
         }
         let tries = usize::try_from(self.definition.limits.tries_per_step).unwrap_or(usize::MAX);
         if class.may_repeat() && attempts.len() < tries {
-            return self.plan(step, path, attempts);
+            return self.plan(step, path, attempts, before);
         }
         let action = step.action.clone();
-        let asked = match reason {
-            Some(reason) => Asked::Failed {
+        let try_or_leave = vec![Choice::TryAgain, Choice::LeaveIt];
+        let asked = if class.may_repeat() {
+            // Trying again is safe here: every try carries the key the
+            // service already saw.
+            let tried = attempts.len();
+            Asked::Failed {
                 action,
-                reason,
-                choices: vec![Choice::TryAgain, Choice::LeaveIt],
-            },
-            None if class.may_repeat() => Asked::Failed {
-                action,
-                reason: format!(
-                    "Sovra tried {} times and no answer came back.",
-                    attempts.len()
-                ),
-                choices: vec![Choice::TryAgain, Choice::LeaveIt],
-            },
-            // Not safe to do twice, and nobody knows whether it was done once:
-            // it is never started again without a person.
-            None => {
-                let mut choices = vec![Choice::TryAgain];
-                // Carrying on leaves this step with no result, so it is only
-                // offered when nothing later needs one.
-                if !self.definition.uses_result_of(&step.id) {
-                    choices.push(Choice::CarryOn);
+                reason: match went {
+                    WentWrong::Failed(reason) => reason,
+                    WentWrong::NoAnswer => {
+                        format!("Sovra tried {tried} times and no answer came back.")
+                    }
+                    WentWrong::CutOff => {
+                        format!("Sovra tried {tried} times and was stopped before it heard back.")
+                    }
+                },
+                choices: try_or_leave,
+            }
+        } else {
+            // Not safe to do twice. While any try may have gone through, the
+            // person is told so, however the latest try ended.
+            let earlier_may_have = attempts.iter().any(Attempt::may_have_happened);
+            let why = match went {
+                WentWrong::Failed(reason) if earlier_may_have => Lost::EarlierTry { reason },
+                WentWrong::Failed(reason) => {
+                    return Flow::Halt(vec![Effect::OpenWait {
+                        wait: self.trouble_question(
+                            step,
+                            last.planned.attempt,
+                            Asked::Failed {
+                                action,
+                                reason,
+                                choices: try_or_leave,
+                            },
+                        ),
+                    }]);
                 }
-                choices.push(Choice::LeaveIt);
-                Asked::CannotTell { action, choices }
+                WentWrong::NoAnswer => Lost::NoAnswer,
+                WentWrong::CutOff => Lost::CutOff,
+            };
+            let mut choices = vec![Choice::TryAgain];
+            // Carrying on leaves this step with no result, so it is only
+            // offered when nothing later needs one.
+            if !self.definition.uses_result_of(&step.id) {
+                choices.push(Choice::CarryOn);
+            }
+            choices.push(Choice::LeaveIt);
+            Asked::CannotTell {
+                action,
+                why,
+                choices,
             }
         };
         Flow::Halt(vec![Effect::OpenWait {
-            wait: WaitOpened::new(wait, asked, vec![Who::Me], None),
+            wait: self.trouble_question(step, last.planned.attempt, asked),
         }])
     }
 
-    fn plan(&self, step: &DoStep, path: StepPath, attempts: &[Attempt]) -> Flow {
+    /// The question about a try that went wrong. Only the person this Sovra
+    /// belongs to answers it, and it waits however long that takes.
+    fn trouble_question(&self, step: &DoStep, attempt: u32, asked: Asked) -> WaitOpened {
+        WaitOpened::new(
+            &self.head.run,
+            self.head.definition,
+            WaitId::trouble(&step.id, attempt),
+            asked,
+            vec![Who::Me],
+            None,
+            None,
+        )
+    }
+
+    /// Works out one call of `step`: its inputs with every reference looked
+    /// up and checked, and what kind of call that makes it. `Err` ends the
+    /// run with the reason.
+    fn prepare(&self, step: &DoStep) -> Result<Prepared, Flow> {
+        let failed = |reason: String| {
+            finish(Outcome::Failed {
+                step: step.id.clone(),
+                reason,
+            })
+        };
+        let unknown = ActionFacts::UNKNOWN;
+        let facts = self.head.actions.get(&step.action).unwrap_or(&unknown);
+        let mut inputs = BTreeMap::new();
+        for (name, input) in &step.inputs {
+            let value = self.resolve(input).map_err(failed)?;
+            inputs.insert(name.clone(), value);
+        }
+        // Each value is checked against the input it fills at the moment it is
+        // used, so a value that came from outside stops the step before it acts.
+        for (name, spec) in &facts.inputs {
+            let refusal = match inputs.get(name) {
+                Some(value) => spec.refuses(value),
+                None if spec.required => Some("it was not given".to_owned()),
+                None => None,
+            };
+            if let Some(why) = refusal {
+                return Err(failed(format!(
+                    "{} could not use its \"{}\": {why}.",
+                    self.called(&step.id),
+                    name.replace('_', " ")
+                )));
+            }
+        }
+        let class = facts.class_of_call(&inputs);
+        Ok(Prepared {
+            inputs,
+            class,
+            leaves_computer: facts.leaves_computer,
+        })
+    }
+
+    fn plan(
+        &self,
+        step: &DoStep,
+        path: StepPath,
+        attempts: &[Attempt],
+        before: Option<&Step>,
+    ) -> Flow {
         let limits = &self.definition.limits;
         if self.state.activity >= limits.max_steps {
             return reach(LimitHit::Steps);
@@ -1994,72 +2873,109 @@ impl Walk<'_> {
         if facts.leaves_computer && self.state.sends >= limits.budgets.sends_per_run {
             return reach(LimitHit::Sends);
         }
-        let mut inputs = BTreeMap::new();
-        for (name, input) in &step.inputs {
-            match self.resolve(input) {
-                Ok(value) => {
-                    inputs.insert(name.clone(), value);
-                }
-                Err(reason) => {
-                    return finish(Outcome::Failed {
-                        step: step.id.clone(),
-                        reason,
-                    });
-                }
-            }
-        }
-        // Each value is checked against the input it fills at the moment it is
-        // used, so a value that came from outside stops the step before it acts.
-        for (name, spec) in &facts.inputs {
-            let refusal = match inputs.get(name) {
-                Some(value) => spec.refuses(value),
-                None if spec.required => Some("it was not given".to_owned()),
-                None => None,
-            };
-            if let Some(why) = refusal {
-                return finish(Outcome::Failed {
-                    step: step.id.clone(),
-                    reason: format!(
-                        "{} could not use its \"{}\": {why}.",
-                        self.called(&step.id),
-                        name.replace('_', " ")
-                    ),
-                });
-            }
-        }
+        let prepared = match self.prepare(step) {
+            Ok(prepared) => prepared,
+            Err(flow) => return flow,
+        };
         let attempt = u32::try_from(attempts.len())
             .unwrap_or(u32::MAX)
             .saturating_add(1);
+        let occurrence = Occurrence::default();
         let key = repeat_key(
             &self.head.workflow,
             &self.head.trigger,
             &path,
+            &occurrence,
             fresh_starts(attempts),
         );
-        let class = facts.class_of_call(&inputs);
-        Flow::Halt(vec![Effect::RunStep {
-            planned: StepPlanned {
-                step: step.id.clone(),
-                path,
-                attempt,
-                key,
-                action: step.action.clone(),
-                connection: step.connection,
-                inputs,
-                class,
-                leaves_computer: facts.leaves_computer,
-                undo: facts.undo_of_call(class),
-                deadline: after(self.now, limits.step_time_ms).min(self.deadline),
-            },
-        }])
+        // What a driver learnt about an earlier try of this step still holds.
+        let class = strictest_so_far(attempts, prepared.class);
+        let mut planned = StepPlanned {
+            step: step.id.clone(),
+            path,
+            occurrence,
+            attempt,
+            key,
+            action: step.action.clone(),
+            connection: step.connection,
+            inputs: prepared.inputs,
+            class,
+            leaves_computer: prepared.leaves_computer,
+            undo: facts.undo_of_call(class),
+            approved_by: None,
+            deadline: later(self.now, limits.step_time_ms).min(self.head.deadline),
+        };
+        match self.approval(step, before, &planned, prepared.class) {
+            Ok(approved_by) => planned.approved_by = approved_by,
+            Err(flow) => return flow,
+        }
+        Flow::Halt(vec![Effect::RunStep { planned }])
     }
 
-    fn ask_step(&self, step: &AskStep) -> Flow {
-        let rounds: Vec<&WaitState> = (1..)
-            .map_while(|round| self.state.waits.get(&WaitId::question(&step.id, round)))
-            .collect();
+    /// The yes this call relies on, when it has one. `Err` ends the run: the
+    /// call needed a yes and has none, or is no longer what was approved.
+    ///
+    /// Only a yes to a yes-or-no question standing directly before the step
+    /// counts. A choice has no "yes" in it, and silence is never one.
+    ///
+    /// `declared` is the class of this call as its action declares it. A call
+    /// that is final by that needs a yes. One a driver wrote as stricter on
+    /// an earlier try was not declared so, and the gate answers for it.
+    fn approval(
+        &self,
+        step: &DoStep,
+        before: Option<&Step>,
+        planned: &StepPlanned,
+        declared: EffectClass,
+    ) -> Result<Option<WaitId>, Flow> {
+        let called = self.called(&step.id);
+        let failed = |reason: String| {
+            finish(Outcome::Failed {
+                step: step.id.clone(),
+                reason,
+            })
+        };
+        let needs_a_yes = declared == EffectClass::Final;
+        let no_yes = || {
+            failed(format!(
+                "{called} cannot be put back once it is done, and nobody said yes to it, so \
+                 Sovra did not start it."
+            ))
+        };
+        let question = match before {
+            Some(Step::AskMeFirst(asked)) => match asked.answer {
+                AskKind::Approval => self.rounds(&asked.id).pop(),
+                AskKind::Choice { .. } | AskKind::Form { .. } => None,
+            },
+            Some(Step::Do(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => None,
+        };
+        let Some(question) = question.filter(|question| question.is_yes()) else {
+            return if needs_a_yes { Err(no_yes()) } else { Ok(None) };
+        };
+        match &question.opened.covers {
+            Some(covers) if *covers == Covered::of(planned) => {
+                Ok(Some(question.opened.wait.clone()))
+            }
+            Some(_) => Err(failed(format!(
+                "{called} is no longer exactly what was said yes to, so Sovra did not start it."
+            ))),
+            // The question was asked when this call changed nothing.
+            None if needs_a_yes => Err(no_yes()),
+            None => Ok(None),
+        }
+    }
+
+    /// Every round of the question `step` asks, oldest first.
+    fn rounds(&self, step: &StepId) -> Vec<&'a WaitState> {
+        (1..)
+            .map_while(|round| self.state.waits.get(&WaitId::question(step, round)))
+            .collect()
+    }
+
+    fn ask_step(&self, step: &AskStep, after: Option<&Step>) -> Flow {
+        let rounds = self.rounds(&step.id);
         let Some(latest) = rounds.last() else {
-            return self.ask(step, 1, &step.who, step.expires_after_ms);
+            return self.ask(step, 1, &step.who, step.expires_after_ms, after);
         };
         match &latest.end {
             None => {
@@ -2082,7 +2998,9 @@ impl Walk<'_> {
                 step: step.id.clone(),
                 by: by.clone(),
             }),
-            Some(WaitEnd::Answered { .. }) => Flow::Continue,
+            // A workflow's own question is never settled by a driver; if a
+            // journal says so, the step is treated as answered.
+            Some(WaitEnd::Answered { .. } | WaitEnd::Settled { .. }) => Flow::Continue,
             Some(WaitEnd::Expired) => match (&step.on_expiry, rounds.len()) {
                 (OnExpiry::Skip, _) => Flow::Continue,
                 (
@@ -2091,7 +3009,7 @@ impl Walk<'_> {
                         expires_after_ms,
                     },
                     1,
-                ) => self.ask(step, 2, who, *expires_after_ms),
+                ) => self.ask(step, 2, who, *expires_after_ms, after),
                 (OnExpiry::Refuse | OnExpiry::AskSomeoneElse { .. }, _) => {
                     finish(Outcome::NobodyAnswered {
                         step: step.id.clone(),
@@ -2101,7 +3019,14 @@ impl Walk<'_> {
         }
     }
 
-    fn ask(&self, step: &AskStep, round: u32, who: &[Who], expires_after_ms: u64) -> Flow {
+    fn ask(
+        &self,
+        step: &AskStep,
+        round: u32,
+        who: &[Who],
+        expires_after_ms: u64,
+        after: Option<&Step>,
+    ) -> Flow {
         if self.state.activity >= self.definition.limits.max_steps {
             return reach(LimitHit::Steps);
         }
@@ -2114,6 +3039,10 @@ impl Walk<'_> {
                 });
             }
         };
+        let covers = match self.covered_by(step, after) {
+            Ok(covers) => covers,
+            Err(flow) => return flow,
+        };
         // The question passed to someone else is the last one: after it,
         // silence is a no.
         let then = match (&step.on_expiry, round) {
@@ -2123,6 +3052,8 @@ impl Walk<'_> {
         };
         Flow::Halt(vec![Effect::OpenWait {
             wait: WaitOpened::new(
+                &self.head.run,
+                self.head.definition,
                 WaitId::question(&step.id, round),
                 Asked::Question {
                     text,
@@ -2130,11 +3061,49 @@ impl Walk<'_> {
                 },
                 who.to_vec(),
                 Some(Expiry {
-                    at: after(self.now, expires_after_ms),
+                    at: later(self.now, expires_after_ms),
                     then,
                 }),
+                covers,
             ),
         }])
+    }
+
+    /// The action a yes to `step` lets through: the step directly after it,
+    /// when that is a **Do** that changes something and `step` asks yes or no.
+    ///
+    /// The call is worked out now, before anyone is asked, so the person is
+    /// shown the real thing and the hash of the question covers all of it. A
+    /// call that cannot be worked out ends the run here, before it troubles
+    /// anyone with a question about a step that cannot run.
+    fn covered_by(&self, step: &AskStep, after: Option<&Step>) -> Result<Option<Covered>, Flow> {
+        let asks_yes_or_no = match step.answer {
+            AskKind::Approval => true,
+            AskKind::Choice { .. } | AskKind::Form { .. } => false,
+        };
+        let covered = match after {
+            Some(Step::Do(covered)) if asks_yes_or_no => covered,
+            Some(
+                Step::Do(_) | Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_),
+            )
+            | None => return Ok(None),
+        };
+        let prepared = self.prepare(covered)?;
+        if !prepared.class.changes() {
+            return Ok(None);
+        }
+        let unknown = ActionFacts::UNKNOWN;
+        let facts = self.head.actions.get(&covered.action).unwrap_or(&unknown);
+        Ok(Some(Covered {
+            step: covered.id.clone(),
+            occurrence: Occurrence::default(),
+            action: covered.action.clone(),
+            connection: covered.connection,
+            inputs: prepared.inputs,
+            class: prepared.class,
+            leaves_computer: prepared.leaves_computer,
+            undo: facts.undo_of_call(prepared.class),
+        }))
     }
 
     fn if_step(&self, step: &IfStep, path: &[StepId]) -> Flow {
@@ -2154,9 +3123,9 @@ impl Walk<'_> {
                 return reach(LimitHit::Steps);
             }
             let (due_at, cut_short) = match step.wait {
-                WaitFor::Duration { ms } => (after(self.now, ms), false),
+                WaitFor::Duration { ms } => (later(self.now, ms), false),
                 WaitFor::Until { at, at_most_ms } => {
-                    let limit = after(self.now, at_most_ms);
+                    let limit = later(self.now, at_most_ms);
                     if at > limit {
                         (limit, true)
                     } else {
@@ -2167,12 +3136,13 @@ impl Walk<'_> {
             return Flow::Halt(vec![Effect::SetTimer {
                 timer: TimerSet {
                     step: step.id.clone(),
+                    occurrence: Occurrence::default(),
                     due_at,
                     cut_short,
                 },
             }]);
         };
-        if !timer.fired {
+        if !timer.fired() {
             return Flow::Halt(if self.now >= timer.set.due_at {
                 vec![Effect::FireTimer {
                     step: step.id.clone(),
@@ -2234,6 +3204,11 @@ impl Walk<'_> {
             Input::Value(value) => Ok(value.clone()),
             Input::From(reference) => self.found(reference).cloned(),
             Input::Template(template) => self.render(template).map(Value::Text),
+            // The checker refuses a workflow that still has one, so a run
+            // never starts with it. A blank is never handed to an action.
+            Input::Blank { ask } => Err(format!(
+                "This workflow still has a blank to fill in: \"{ask}\""
+            )),
         }
     }
 
@@ -2261,7 +3236,8 @@ impl Walk<'_> {
         Ok(text)
     }
 
-    fn holds(&self, step: &IfStep) -> Result<bool, String> {
+    /// Whether the **If** `step` is true for this run.
+    pub(super) fn holds(&self, step: &IfStep) -> Result<bool, String> {
         let left = self.lookup(&step.left);
         let mismatch = || "This \"If\" compares two different kinds of thing.".to_owned();
         match &step.test {

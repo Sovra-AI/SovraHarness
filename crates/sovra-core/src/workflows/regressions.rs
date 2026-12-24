@@ -1,17 +1,24 @@
-//! Failing cases from a review of the workflow core.
+//! Regression tests from a review of the workflow core.
 //!
-//! Each test states what the design promises and fails on the code as it
-//! stands, for the reason its comment gives. This file is evidence for the
-//! review and is not meant to be merged as it is: a fix turns each test green
-//! or replaces it with the rule that was chosen instead.
+//! Each test states what the design promises. Every one of them failed on the
+//! code the review read, for the reason its comment gives, and passes now.
+//! The comments still describe the fault as it was found, so a later change
+//! that brings one back can be recognised.
+//!
+//! The tests are as the reviewer wrote them. Three things changed so that
+//! they still say what they said: a journal entry is built by the run's own
+//! state (it now names its run and the entry before it), an event that names
+//! a step says which pass of a repeat it is, and two tests that relied on the
+//! checker passing what it now refuses reach the same assertion another way.
+//! Each of those two says so where it does it.
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::testing::{approval, asked_first, catalogue, invoice_json, one_step};
 use super::*;
+use crate::Timestamp;
 use crate::time_zone::LocalZone;
-use crate::{ScheduleCadence, Timestamp};
 
 /// A driver with no IO: it keeps the journal in memory and writes only what
 /// the fold accepts.
@@ -37,6 +44,31 @@ impl Journal {
             StartedBy::ByHand { by: Who::Me },
         )
         .expect("the checker lets this workflow start");
+        Self::beginning(definition, first)
+    }
+
+    /// A run of a workflow the checker refuses, started without asking it.
+    /// What the run itself does is then the only thing between the workflow
+    /// and its effect.
+    fn unchecked(definition: Definition) -> Self {
+        let first = RunEvent::Started {
+            run: RunId::from("run-1"),
+            workflow: definition.id.clone(),
+            definition: definition.hash(),
+            trigger: TriggerEventId::by_hand("press-1"),
+            input: BTreeMap::new(),
+            started_by: StartedBy::ByHand { by: Who::Me },
+            run_time_ms: definition.limits.run_time_ms,
+            actions: definition
+                .actions()
+                .into_iter()
+                .map(|name| (name.clone(), catalogue().facts(name)))
+                .collect(),
+        };
+        Self::beginning(definition, first)
+    }
+
+    fn beginning(definition: Definition, first: RunEvent) -> Self {
         let mut journal = Self {
             definition,
             entries: Vec::new(),
@@ -53,13 +85,9 @@ impl Journal {
 
     /// Appends `event`, which the fold must accept.
     fn write(&mut self, event: RunEvent) {
-        let entry = JournalEntry {
-            seq: u64::try_from(self.entries.len()).unwrap(),
-            owner: self.owner,
-            at: Timestamp(self.now),
-            event,
-        };
-        self.state()
+        let state = self.state();
+        let entry = state.entry(self.owner, Timestamp(self.now), event);
+        state
             .check(&entry)
             .unwrap_or_else(|why| panic!("{:?} was refused: {why}", entry.event));
         self.entries.push(entry);
@@ -103,6 +131,7 @@ impl Journal {
     fn finish_step(&mut self, planned: &StepPlanned) {
         self.write(RunEvent::StepFinished {
             step: planned.step.clone(),
+            occurrence: planned.occurrence.clone(),
             attempt: planned.attempt,
             result: Value::Record(BTreeMap::new()),
         });
@@ -112,6 +141,7 @@ impl Journal {
     fn lose_step(&mut self, planned: &StepPlanned) {
         self.write(RunEvent::OutcomeUnknown {
             step: planned.step.clone(),
+            occurrence: planned.occurrence.clone(),
             attempt: planned.attempt,
             reason: "No answer came back.".to_owned(),
         });
@@ -198,6 +228,7 @@ fn a_key_stays_the_same_once_a_try_may_have_happened() {
     assert_eq!(second.key, first.key);
     run.write(RunEvent::StepFailed {
         step: second.step.clone(),
+        occurrence: second.occurrence.clone(),
         attempt: second.attempt,
         reason: "The service could not be reached.".to_owned(),
     });
@@ -222,6 +253,7 @@ fn a_key_stays_the_same_after_a_crash_and_a_later_failure() {
     assert_eq!(second.key, first.key);
     run.write(RunEvent::StepFailed {
         step: second.step.clone(),
+        occurrence: second.occurrence.clone(),
         attempt: second.attempt,
         reason: "The service could not be reached.".to_owned(),
     });
@@ -313,8 +345,29 @@ fn only_a_yes_lets_a_final_step_run() {
     ask.answer = AskKind::Choice {
         options: vec!["Send it".to_owned(), "Do not send it".to_owned()],
     };
-    // `Journal::new` goes through `start`, so the checker has passed this.
-    let mut run = Journal::new(definition);
+    // When this test was written `Journal::new` went through `start` and the
+    // checker passed this workflow. The checker refuses it now, which is half
+    // of the fix. The other half is what this test goes on to assert, so the
+    // run is started without the checker: the run alone must hold the line.
+    let refusal = start(
+        &definition,
+        &catalogue(),
+        RunId::from("run-1"),
+        TriggerEventId::by_hand("press-1"),
+        BTreeMap::new(),
+        StartedBy::ByHand { by: Who::Me },
+    );
+    assert_eq!(
+        refusal,
+        Err(WorkflowError::NotReady(
+            "Step 2 cannot be put back once it is done, so the step right before it must \
+             ask for a yes or a no. The step before it asks for a choice, and no answer to \
+             that is a yes. Add an \"Ask me first\" that asks yes or no directly before \
+             step 2."
+                .to_owned()
+        ))
+    );
+    let mut run = Journal::unchecked(definition);
     let wait = run.open_wait();
     run.answer(
         &wait,
@@ -563,16 +616,21 @@ fn the_checker_refuses_a_start_time_that_is_not_an_instant() {
     let text =
         starting(r#"{"at_a_time": {"cadence": {"once_at": {"at": "1000000000-01-01T00:00"}}}}"#);
     let definition = Definition::from_json(&text).expect("this file is read today");
+    // A workflow keeps its start time in its own form now, so the moment is
+    // reached through the conversion a scheduler will use. It gives nothing
+    // back for a date that cannot be turned into an instant.
     let When::AtATime {
-        cadence: ScheduleCadence::OnceAt { at },
+        cadence: StartTime::OnceAt { at },
     } = definition.when
     else {
         panic!("expected a start time on the clock");
     };
     let ready = check(&definition, &catalogue()).is_ready();
-    let instant = catch_unwind(AssertUnwindSafe(|| LocalZone::utc().instant(at)));
+    let instant = catch_unwind(AssertUnwindSafe(|| {
+        at.local_time().map(|at| LocalZone::utc().instant(at))
+    }));
     assert!(
-        !ready || instant.is_ok(),
+        !ready || matches!(instant, Ok(Some(_))),
         "the checker passed a start time that cannot be turned into an instant"
     );
 }
@@ -725,6 +783,7 @@ fn a_final_step_keeps_its_key_while_an_earlier_try_may_have_happened() {
     assert_eq!(second.key, first.key);
     run.write(RunEvent::StepFailed {
         step: second.step.clone(),
+        occurrence: second.occurrence.clone(),
         attempt: second.attempt,
         reason: "The service could not be reached.".to_owned(),
     });
@@ -756,12 +815,11 @@ fn the_fold_refuses_a_final_step_after_a_no() {
     let wait = run.open_wait();
     run.answer(&wait, Answer::No);
     let state = run.state();
-    let entry = JournalEntry {
-        seq: state.position(),
-        owner: run.owner,
-        at: Timestamp(run.now),
-        event: RunEvent::StepPlanned(planned),
-    };
+    let entry = state.entry(
+        run.owner,
+        Timestamp(run.now),
+        RunEvent::StepPlanned(planned),
+    );
     assert!(
         state.check(&entry).is_err(),
         "the journal takes in the start of the message the person refused"
