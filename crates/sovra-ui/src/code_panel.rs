@@ -11,6 +11,20 @@ use sovra_core::{AgUiWidget, Command, WorkspaceState};
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
+use crate::side_pane::SidePane;
+
+impl Shell {
+    /// **Show code** on a reply opens the panel beside the chat, and the panel's
+    /// **Back to chat** puts it away. Until it is put away it shows by itself as
+    /// soon as a reply writes code.
+    pub(crate) fn show_code_panel(&mut self, show: bool, cx: &mut Context<Self>) {
+        if show {
+            self.ask_side_pane(SidePane::Code, cx);
+        } else {
+            self.close_side_pane(SidePane::Code, cx);
+        }
+    }
+}
 
 /// The request that produced the code the panel shows: the person's last
 /// message before the reply holding that code, not simply their newest message

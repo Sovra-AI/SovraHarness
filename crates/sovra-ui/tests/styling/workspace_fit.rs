@@ -454,6 +454,19 @@ fn workspace_pages_follow_the_pane(cx: &mut TestAppContext) {
                     }),
                 );
 
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Workflows, cx));
+                check_page(
+                    window,
+                    cx,
+                    &fit,
+                    "sovra-workflows-view",
+                    "workflows-describe",
+                    Some(CappedColumn {
+                        id: "workflows-column",
+                        cap: |tokens| tokens.layout.reading_width,
+                    }),
+                );
+
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
                 check_page(
                     window,

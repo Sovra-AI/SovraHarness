@@ -3,7 +3,8 @@
 This page is for people working on Sovra's code. It describes the pure core of
 the workflow engine in `crates/sovra-core/src/workflows/`.
 
-**It is library code with tests and nothing else.** There is no Workflows page,
+**It is library code with tests and nothing else.** The [Workflows page](workflows.md)
+has none of it behind it: there is
 no `Command` or `Event`, no driver in the runtime and no storage adapter. A
 person cannot make, run or see a workflow in Sovra yet. The design it follows
 is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).

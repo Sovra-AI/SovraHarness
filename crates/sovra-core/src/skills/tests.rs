@@ -120,6 +120,109 @@ fn the_chat_ai_shortcut_keeps_every_name_it_had_and_names_no_page_that_is_gone()
 }
 
 #[test]
+fn the_workflows_shortcut_its_other_names_and_its_card_are_one_action() {
+    let catalog = SkillCatalog::default();
+    let skill = catalog.find("workflows").expect("Skills lists it");
+    assert_eq!(skill.kind, SkillKind::Action(SkillAction::Workflows));
+    assert_eq!(skill.title, "Automate a task");
+    assert_eq!(skill.aliases, ["workflow", "automate"]);
+    for name in ["workflows", "workflow", "automate"] {
+        // Alone, the shortcut explains itself, like every shortcut.
+        let shortcut = format!("/{name}");
+        assert_eq!(catalog.help_for(&shortcut), Some(skill), "{shortcut}");
+        let bare = catalog.resolve(&shortcut).unwrap().unwrap();
+        assert_eq!(bare.skill.name, "workflows", "/{name}");
+        assert_eq!(bare.arguments, "", "/{name}");
+        // With words it is the action, and every word is kept for the page.
+        let request = format!("/{name} file my invoices, then tell me");
+        assert_eq!(catalog.help_for(&request), None, "{request}");
+        let found = catalog.resolve(&request).unwrap().unwrap();
+        assert_eq!(
+            found.skill.kind,
+            SkillKind::Action(SkillAction::Workflows),
+            "{request}"
+        );
+        assert_eq!(found.arguments, "file my invoices, then tell me");
+    }
+    // No other skill answers to any of the three names.
+    for other in catalog
+        .skills()
+        .iter()
+        .filter(|other| other.name != skill.name)
+    {
+        for taken in ["workflows", "workflow", "automate"] {
+            assert_ne!(other.name, taken);
+            assert!(
+                !other.aliases.iter().any(|alias| alias == taken),
+                "{}",
+                other.name
+            );
+        }
+    }
+
+    // The card: a plain title, an everyday example, and the same action.
+    let copy = skill.friendly_card_copy();
+    assert_eq!(copy.friendly_title, "Automate a task");
+    assert_eq!(
+        copy.example_display,
+        "When an invoice arrives, read it, ask me if it is over 500, then file it."
+    );
+    let example = catalog.resolve(&copy.sample_draft).unwrap().unwrap();
+    assert_eq!(example.skill.name, "workflows");
+    assert_eq!(example.arguments, copy.example_display);
+    // Try in chat starts the shortcut and leaves the words to the person.
+    assert_eq!(skill.composer_draft(), "/workflows ");
+    assert!(
+        skill
+            .placeholder()
+            .is_some_and(|hint| hint.starts_with("e.g. ") && hint.contains("invoice"))
+    );
+    assert_ne!(skill.argument_hint, "");
+
+    // It says what this version cannot do, in the words the plan keeps on screen.
+    assert!(
+        copy.summary
+            .contains("cannot build or run workflows in this version yet"),
+        "{}",
+        copy.summary
+    );
+    let shown = format!(
+        "{} {} {} {} {}",
+        copy.friendly_title,
+        copy.summary,
+        copy.example_display,
+        skill.argument_hint,
+        skill.highlights().join(" ")
+    )
+    .to_lowercase();
+    let words: Vec<&str> = shown.split(|c: char| !c.is_alphanumeric()).collect();
+    for hidden in [
+        "pipeline", "dag", "graph", "trigger", "webhook", "node", "deploy", "activate", "agent",
+        "persona", "simulate", "sandbox",
+    ] {
+        assert!(
+            !words.contains(&hidden),
+            "the card says {hidden:?}: {shown}"
+        );
+    }
+
+    // Switched off, every name says so and nothing opens.
+    let mut skills = builtin_skills();
+    skills
+        .iter_mut()
+        .find(|skill| skill.name == "workflows")
+        .expect("built in")
+        .enabled = false;
+    let off = SkillCatalog::new(skills).expect("catalogue");
+    for name in ["workflows", "workflow", "automate"] {
+        let error = off
+            .resolve(&format!("/{name} file my invoices"))
+            .expect_err("switched off");
+        assert!(error.0.contains("disabled"), "/{name}: {error}");
+    }
+}
+
+#[test]
 fn session_shortcuts_keep_existing_commands_and_their_arguments() {
     let catalog = SkillCatalog::default();
     for (canonical, legacy, action) in [

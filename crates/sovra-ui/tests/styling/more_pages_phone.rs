@@ -1,13 +1,15 @@
 //! Every non-Chat sidebar tab observed and navigated through a paired phone's request path.
 //!
-//! Covers all 13 options reachable from the mobile **More** menu (`Projects`, `Code`,
-//! `Skills`, `Plugins`, `Team`, `Artifacts`, `Schedules`, `Groups`, `Models`, `Training`,
-//! `Knowledge`, `Connections`, `Settings`), verifying:
+//! Covers all 14 options reachable from the mobile **More** menu (`Projects`, `Code`,
+//! `Skills`, `Plugins`, `Team`, `Artifacts`, `Schedules`, `Workflows`, `Groups`, `Models`,
+//! `Training`, `Knowledge`, `Connections`, `Settings`), verifying:
 //! - Canonical `active_tab`, `active_tab_title`, and complete `nav_tabs` metadata.
 //! - Every page's primary scroller exposes `Role::ScrollView` with an accessible label.
 //! - `Sidebar navigation` exposes `Role::ScrollView` on both docked and short/collapsed windows.
 //! - `Models` holds **Your chat AI** and **Browse all models**; the sidebar, and so
 //!   the **More** menu, has no separate page for the chat AI.
+//! - `Workflows` says what a workflow is, offers **Describe a task in chat**, and says
+//!   that building and running one is not in this version.
 //! - Interactive controls (including `Team` member cards, `Schedules` rows, `Skills` cards,
 //!   and `Artifacts` tabs) stay visible, distinct, and tappable on phones.
 //! - Remote-only OS file pickers (`Training -> Use a text file`, `Knowledge -> Add folders`,
@@ -32,7 +34,7 @@ use sovra_core::{
 };
 use sovra_ui::design;
 
-const EXPECTED_TABS: [&str; 14] = [
+const EXPECTED_TABS: [&str; 15] = [
     "Chat",
     "Projects",
     "Code",
@@ -41,6 +43,7 @@ const EXPECTED_TABS: [&str; 14] = [
     "Team",
     "Artifacts",
     "Schedules",
+    "Workflows",
     "Groups",
     "Models",
     "Training",
@@ -184,13 +187,14 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
         names(&initial)
     );
 
-    let pages: [(&str, &str, Option<&str>); 12] = [
+    let pages: [(&str, &str, Option<&str>); 13] = [
         ("Projects", "Projects", Some("more-projects")),
         ("Skills", "Skills", Some("more-skills")),
         ("Plugins", "Plugins", Some("more-plugins")),
         ("Team", "Team", Some("more-team")),
         ("Artifacts", "Artifacts", Some("more-artifacts")),
         ("Schedules", "Schedules", Some("more-schedules")),
+        ("Workflows", "Workflows", Some("more-workflows")),
         ("Groups", "Groups", Some("more-groups")),
         ("Models", "Models", Some("more-models")),
         ("Training", "Training", Some("more-training")),
@@ -236,6 +240,58 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
                     names(&view)
                 );
             }
+        }
+        if tab == "Workflows" {
+            // What a phone reads and can press on the first-use page. It names
+            // no workflow, because there is none.
+            for (role, label) in [
+                ("Heading", "Workflows"),
+                (
+                    "Note",
+                    "A workflow is a task Sovra does the same way every time. You describe it in your own words, the way you would tell a person.",
+                ),
+                (
+                    "Note",
+                    "For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”",
+                ),
+                ("Button", "Describe a task in chat"),
+            ] {
+                assert!(
+                    anywhere(&view, role, label).is_some(),
+                    "Workflows has no {role} {label:?}: {}",
+                    names(&view)
+                );
+            }
+            assert!(
+                view["elements"]
+                    .as_array()
+                    .is_some_and(|els| els.iter().any(|el| {
+                        el["role"] == "Note"
+                            && el["label"].as_str().is_some_and(|label| {
+                                label.contains("cannot build or run workflows in this version yet")
+                            })
+                    })),
+                "Workflows does not say what this version cannot do: {}",
+                names(&view)
+            );
+            assert!(
+                anywhere(&view, "Heading", "You asked for").is_none(),
+                "nothing was asked for yet: {}",
+                names(&view)
+            );
+            // The action takes the phone to Chat with the shortcut ready. What is
+            // typed is never reported, so the skill's own mark in the box says it.
+            let chat = desk.press(cx, "Button", "Describe a task in chat");
+            assert_eq!(chat["active_tab"], "Chat");
+            assert!(
+                chat["elements"].as_array().is_some_and(|els| els
+                    .iter()
+                    .any(|el| el["label"] == "Skill: Automate a task")),
+                "the message box does not start with the skill: {}",
+                names(&chat)
+            );
+            let back = open_tab(&mut desk, cx, tab);
+            assert_navigation(&back, tab);
         }
         if tab == "Team" {
             assert!(
