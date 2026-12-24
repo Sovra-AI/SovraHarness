@@ -13,6 +13,16 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.64.0] — 2026-12-24
+
+- **Install all six PR and source release skills from one checkout.** Watchers
+  show the time remaining for each PR. Version checks can run together without
+  waiting for a running test app to release its build cache.
+
+- **Make Codex and Gemini session tests portable.** Tests resolve the temporary
+  home directory before creating fixtures so a system symlink cannot hide
+  the sessions from the readers.
+
 ## [0.63.0] — 2026-12-24
 
 - **Phone controls explain when to finish on your computer.** If you tap Sign
@@ -5962,7 +5972,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.63.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.64.0...HEAD
+[0.64.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.63.0...v0.64.0
 [0.63.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.62.0...v0.63.0
 [0.62.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.61.0...v0.62.0
 [0.61.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.60.0...v0.61.0
