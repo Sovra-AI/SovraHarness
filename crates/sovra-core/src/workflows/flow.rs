@@ -39,7 +39,8 @@ use serde::Serialize;
 
 use super::address::{SequenceRef, Slot};
 use super::definition::{
-    Branch, Definition, DoStep, IfStep, Input, OnExpiry, OutlineRow, Reference, Step, StepId,
+    AskKind, Branch, Definition, DoStep, IfStep, Input, OnExpiry, OutlineRow, Reference, Step,
+    StepId,
 };
 use super::effects::{ActionCatalogue, EffectClass, UndoDeclaration, UndoSource};
 use super::summary::sentences;
@@ -755,14 +756,22 @@ impl Care {
 }
 
 /// Whether the step before is a question that covers the step after it, by the
-/// checker's own rule: directly before, and not one that carries on when
-/// nobody answers.
+/// checker's own rule: a yes-or-no question directly before, and not one that
+/// carries on when nobody answers. A choice or a form does not count, because
+/// only a yes lets the step run.
 fn asks_first(before: Option<&Step>) -> bool {
     match before {
-        Some(Step::AskMeFirst(asked)) => match asked.on_expiry {
-            OnExpiry::Refuse | OnExpiry::AskSomeoneElse { .. } => true,
-            OnExpiry::Skip => false,
-        },
+        Some(Step::AskMeFirst(asked)) => {
+            let yes_or_no = match asked.answer {
+                AskKind::Approval => true,
+                AskKind::Choice { .. } | AskKind::Form { .. } => false,
+            };
+            let waits_for_it = match asked.on_expiry {
+                OnExpiry::Refuse | OnExpiry::AskSomeoneElse { .. } => true,
+                OnExpiry::Skip => false,
+            };
+            yes_or_no && waits_for_it
+        }
         Some(Step::Do(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => false,
     }
 }

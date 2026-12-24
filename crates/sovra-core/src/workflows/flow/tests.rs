@@ -816,7 +816,7 @@ box 3: Ask me first 2.1 plan at (0,40) 24x8
     keys: previous 2, next 4
 box 4: Do 2.2 send at (0,52) 24x8
     Do: send [the choice from step 2.1] to "Family".
-    marks: Cannot be undone, Leaves this computer, Asks you first
+    marks: Cannot be undone, Leaves this computer
     keys: previous 3, next 5
 box 5: Wait 3 pause at (16,68) 24x8
     Wait 10 minutes.
@@ -1730,8 +1730,14 @@ fn marks_say_what_a_person_should_know_before_a_step_runs() {
     use Mark::{AsksYouFirst, CannotBeUndone, LeavesThisComputer};
     let morning = morning();
     assert_eq!(marks_of(&morning, "weather"), [LeavesThisComputer]);
+    // The morning workflow asks with a choice, and only a yes covers a step
+    // that cannot be undone, so its send does not earn the mark.
     assert_eq!(
         marks_of(&morning, "send"),
+        [CannotBeUndone, LeavesThisComputer]
+    );
+    assert_eq!(
+        marks_of(&testing::morning_with_a_yes(), "send"),
         [CannotBeUndone, LeavesThisComputer, AsksYouFirst]
     );
     for plain in ["wet", "plan", "pause", "done"] {
@@ -1756,8 +1762,8 @@ fn marks_say_what_a_person_should_know_before_a_step_runs() {
         .insert("replace".to_owned(), Input::Value(Value::YesNo(true)));
     assert_eq!(marks_of(&moving, "only"), [CannotBeUndone]);
 
-    // "Asks you first" is the checker's rule: a question directly before,
-    // and not one that carries on when nobody answers.
+    // "Asks you first" is the checker's rule: a yes-or-no question directly
+    // before, and not one that carries on when nobody answers.
     let mut asked = testing::asked_first("message.send");
     assert!(marks_of(&asked, "only").contains(&AsksYouFirst));
     let Step::AskMeFirst(question) = &mut asked.steps[0] else {
