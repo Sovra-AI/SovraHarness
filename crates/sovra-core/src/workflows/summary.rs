@@ -290,11 +290,14 @@ fn quoted(items: &[String]) -> Vec<String> {
     items.iter().map(|item| format!("\"{item}\"")).collect()
 }
 
+/// `text` with a capital first letter. Text that starts with anything but a
+/// letter (a bracket, a quote, a number) comes back as it is.
 fn capitalised(text: &str) -> String {
     let mut letters = text.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(letters).collect()
-    })
+    match letters.next() {
+        Some(first) if first.is_alphabetic() => first.to_uppercase().chain(letters).collect(),
+        Some(_) | None => text.to_owned(),
+    }
 }
 
 fn when_words(when: When) -> String {
@@ -359,9 +362,10 @@ pub(super) fn when_phrase(when: When) -> String {
 }
 
 /// The **When** line without its leading "When:", for a box whose header
-/// already says it: "I press Run."
+/// already says it: "I press Run.", "Weekdays at 9:00." It stands by itself
+/// under that header, so it starts with a capital.
 pub(super) fn when_without_kind(when: When) -> String {
-    when_phrase(when)
+    capitalised(&when_phrase(when))
 }
 
 fn without_lead(sentence: String, lead: &str) -> String {
@@ -421,9 +425,13 @@ impl<'a> Writer<'a> {
     }
 
     /// A step's sentence without its leading kind word, for a box whose
-    /// header already says the kind: `move the file "a.pdf" into "Paid".`
+    /// header already says the kind: `Move the file "a.pdf" into "Paid".`
     /// under "3 Do". It is [`Self::step`] with its start taken off, so the
     /// step list and the picture cannot disagree.
+    ///
+    /// Standing by itself under a heading, the line starts with a capital
+    /// when it starts with a letter. One that starts with an earlier result
+    /// in brackets, a quoted question or a number is left as it is.
     pub(super) fn step_without_kind(&self, step: &Step) -> String {
         let lead = match step {
             Step::Do(_) => "Do: ",
@@ -432,7 +440,7 @@ impl<'a> Writer<'a> {
             Step::Wait(_) => "Wait ",
             Step::Stop(_) => "Stop and ",
         };
-        without_lead(self.step(step), lead)
+        capitalised(&without_lead(self.step(step), lead))
     }
 
     /// An action with these inputs as a phrase, with no kind word before it
@@ -777,11 +785,15 @@ When: I press Run.
                     .map(|row| writer.step_without_kind(row.step)),
             )
             .collect();
+        // Each stands by itself under its heading, so it starts with a
+        // capital when it starts with a letter. A line that starts with an
+        // earlier result in brackets, a quoted question or a number is left
+        // as it is.
         assert_eq!(
             short,
             [
                 "I press Run.",
-                "look up today's weather in \"Dubai\".",
+                "Look up today's weather in \"Dubai\".",
                 "[the rain from step 1] is yes:",
                 "\"It will rain. What should the family do?\" The answer is one of: \"Take an \
                  umbrella\" or \"Stay in\". It can be answered by me or Sam. If nobody answers \
@@ -789,19 +801,41 @@ When: I press Run.
                  the workflow stops.",
                 "\"Go ahead?\" The answer is yes or no. If nobody answers within 10 minutes, the \
                  workflow stops.",
-                "send [the choice from step 2.1] to \"Family\".",
+                "Send [the choice from step 2.1] to \"Family\".",
                 "10 minutes.",
-                "say: \"Morning summary finished: [the summary from step 1]\".",
+                "Say: \"Morning summary finished: [the summary from step 1]\".",
             ]
         );
-        // Each is the end of the line the step list shows, and what was taken
-        // off is the kind word and what joins it on.
+        // Each is the end of the line the step list shows, but for that
+        // capital, and what was taken off is the kind word and what joins it
+        // on. The step list itself is unchanged.
         let full = sentences(&definition, &catalogue, &zone);
+        let small_start = |words: &str| {
+            let mut letters = words.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_lowercase().chain(letters).collect()
+            })
+        };
         let leads: Vec<&str> = full
             .iter()
             .zip(&short)
-            .map(|(line, short)| line.text.strip_suffix(short.as_str()).unwrap())
+            .map(|(line, short)| {
+                let (lead, end) = line.text.split_at(line.text.len() - short.len());
+                assert_eq!(small_start(end), small_start(short));
+                lead
+            })
             .collect();
+        assert_eq!(full[1].text, "Do: look up today's weather in \"Dubai\".");
+        // A start by the clock, a wait until a moment and a blank.
+        let weekdays = When::AtATime {
+            cadence: crate::workflows::start_time::StartTime::Weekdays { hour: 9, minute: 0 },
+        };
+        assert_eq!(when_phrase(weekdays), "weekdays at 9:00.");
+        assert_eq!(when_without_kind(weekdays), "Weekdays at 9:00.");
+        assert_eq!(capitalised("until 25 December"), "Until 25 December");
+        assert_eq!(capitalised("(Which folder?)"), "(Which folder?)");
+        assert_eq!(capitalised("\u{00E9}t\u{00E9}"), "\u{00C9}t\u{00E9}");
+        assert_eq!(capitalised(""), "");
         assert_eq!(
             leads,
             [

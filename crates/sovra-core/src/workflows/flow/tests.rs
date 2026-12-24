@@ -322,33 +322,123 @@ fn assert_bounds(scene: &FlowScene) {
             .iter()
             .flat_map(|line| line.points.iter().copied()),
     );
-    if let Some(lane) = &scene.undo_lane {
-        rects.push(lane.rect);
-        for item in &lane.items {
-            rects.push(item.rect);
-            points.extend(item.line.iter().copied());
-        }
-    }
-    rects.extend(points.into_iter().map(|point| FlowRect {
-        x: point.x,
-        y: point.y,
-        width: 0,
-        height: 0,
-    }));
-    let left = rects.iter().map(|rect| rect.x).min().unwrap();
-    let top = rects.iter().map(|rect| rect.y).min().unwrap();
-    let right = rects.iter().map(|rect| rect.right()).max().unwrap();
-    let bottom = rects.iter().map(|rect| rect.bottom()).max().unwrap();
-    assert_eq!(
-        scene.bounds,
+    points.extend(scene.tail.points.iter().copied());
+    let around = |rects: &[FlowRect], points: &[FlowPoint]| {
+        let mut all = rects.to_vec();
+        all.extend(points.iter().map(|point| FlowRect {
+            x: point.x,
+            y: point.y,
+            width: 0,
+            height: 0,
+        }));
+        let left = all.iter().map(|rect| rect.x).min().unwrap();
+        let top = all.iter().map(|rect| rect.y).min().unwrap();
+        let right = all.iter().map(|rect| rect.right()).max().unwrap();
+        let bottom = all.iter().map(|rect| rect.bottom()).max().unwrap();
         FlowRect {
             x: left,
             y: top,
             width: right - left,
             height: bottom - top,
-        },
+        }
+    };
+    // The steps alone come first: everything but the undo lane and the
+    // lines to it.
+    assert_eq!(
+        scene.steps_bounds,
+        around(&rects, &points),
+        "the bounds of the steps are the smallest rectangle round the steps"
+    );
+    assert!(inside(scene.steps_bounds, scene.bounds));
+    match &scene.undo_lane {
+        Some(lane) => {
+            rects.push(lane.rect);
+            for item in &lane.items {
+                rects.push(item.rect);
+                points.extend(item.line.iter().copied());
+            }
+        }
+        None => assert_eq!(scene.steps_bounds, scene.bounds),
+    }
+    assert_eq!(
+        scene.bounds,
+        around(&rects, &points),
         "the bounds are the smallest rectangle round everything"
     );
+}
+
+#[test]
+fn the_last_gap_hangs_from_the_last_step_and_the_steps_have_bounds_of_their_own() {
+    for definition in many() {
+        let scene = scene(&definition);
+        assert_bounds(&scene);
+        let count = definition.steps.len();
+        let last_gap = scene
+            .drop_targets
+            .iter()
+            .find(|target| target.slot == Slot::new(SequenceRef::Top, count))
+            .expect("the workflow's own list ends in a gap");
+        // One short line, straight down, from under the last box of the
+        // workflow's own list into that gap.
+        let [start, end] = scene.tail.points.as_slice() else {
+            panic!("the tail is one straight piece: {:?}", scene.tail.points);
+        };
+        assert_eq!(start.x, end.x);
+        assert!(end.y > start.y, "{:?}", scene.tail);
+        assert!(last_gap.rect.contains(end.x, end.y), "{:?}", scene.tail);
+        match definition.steps.last() {
+            // No steps yet: from the When to the top of the room kept for
+            // the first one.
+            None => {
+                assert_eq!(scene.tail.from, LineEnd::Box(0));
+                assert_eq!(*start, scene.boxes[0].rect.bottom_middle());
+                assert!(last_gap.empty_list);
+                assert_eq!(end.y, last_gap.rect.y);
+            }
+            Some(last) => {
+                let (at, one) = box_of(&scene, last.id().as_str());
+                let joined = scene.joins.iter().position(|join| &join.of == last.id());
+                // An If ends where its columns meet again, any other step
+                // under its own box.
+                let (from, under) = joined
+                    .map_or((LineEnd::Box(at), one.rect.bottom_middle()), |join| {
+                        (LineEnd::Join(join), scene.joins[join].at)
+                    });
+                assert_eq!(scene.tail.from, from);
+                assert_eq!(*start, under);
+                // Into the middle of the gap, where its plus is.
+                assert_eq!((end.x, end.y), middle(last_gap.rect));
+            }
+        }
+        // The tail crosses no box.
+        for one in &scene.boxes {
+            assert!(!crosses(*start, *end, one.rect), "{:?}", scene.tail);
+        }
+    }
+    // With an undo lane, the steps' own bounds stop short of it.
+    let with_lane = scene(&invoices());
+    let lane = with_lane
+        .undo_lane
+        .as_ref()
+        .expect("a step can be put back");
+    assert!(with_lane.steps_bounds.right() <= lane.rect.x);
+    assert!(with_lane.bounds.right() >= lane.rect.right());
+    assert_eq!(
+        with_lane.steps_bounds,
+        FlowRect {
+            x: 0,
+            y: 0,
+            width: 56,
+            height: 70
+        }
+    );
+    // The tail follows a box a person moved, as the gap under it does.
+    let moved = scene(&with_place(invoices(), "file", 80, 100));
+    assert_eq!(
+        moved.tail.points,
+        [FlowPoint { x: 92, y: 108 }, FlowPoint { x: 92, y: 110 }]
+    );
+    assert_bounds(&moved);
 }
 
 /// Every gap the workflow has, read from the definition and not the picture.
@@ -525,6 +615,7 @@ fn described(scene: &FlowScene) -> String {
     for line in &scene.lines {
         canvas.path(&line.points, '-', '|', '+');
     }
+    canvas.path(&scene.tail.points, '-', '|', '+');
     for item in scene.undo_lane.iter().flat_map(|lane| &lane.items) {
         canvas.path(&item.line, '.', ':', '.');
     }
@@ -567,6 +658,7 @@ fn described(scene: &FlowScene) -> String {
 
     let mut text = canvas.text();
     let _ = write!(text, "\n\nbounds {}", rect_words(scene.bounds));
+    let _ = write!(text, "\nsteps alone {}", rect_words(scene.steps_bounds));
     for (index, one) in scene.boxes.iter().enumerate() {
         let name = one
             .step
@@ -641,6 +733,12 @@ fn described(scene: &FlowScene) -> String {
             point_words(&line.points)
         );
     }
+    let _ = write!(
+        text,
+        "\ntail from {} into the last gap: {}",
+        end_words(scene.tail.from),
+        point_words(&scene.tail.points)
+    );
     for item in scene.undo_lane.iter().flat_map(|lane| &lane.items) {
         let _ = write!(
             text,
@@ -715,11 +813,12 @@ fn the_invoice_workflow_as_a_picture() {
               *
 
 bounds (0,0) 88x70
+steps alone (0,0) 56x70
 box 0: When at (16,0) 24x8
-    weekdays at 9:00.
+    Weekdays at 9:00.
     keys: next 1
 box 1: Do 1 read at (16,12) 24x8
-    read the newest email labelled "Invoices".
+    Read the newest email labelled "Invoices".
     marks: Leaves this computer
     keys: previous 0, next 2
     in: top 0
@@ -732,11 +831,11 @@ box 3: Ask me first 2.1 approve at (0,42) 24x8
     keys: previous 2, next 4, right 4
     in: then of large 0
 box 4: Do 2.2 tell at (32,42) 24x8
-    show a notification saying "Small invoice from [the sender from step 1]: [the total from step 1]".
+    Show a notification saying "Small invoice from [the sender from step 1]: [the total from step 1]".
     keys: previous 3, next 5, left 3
     in: otherwise of large 0
 box 5: Do 3 file at (16,58) 24x8
-    move the email called [the subject from step 1] to the label "Paid".
+    Move the email called [the subject from step 1] to the label "Paid".
     marks: Leaves this computer
     keys: previous 4
     in: top 2
@@ -750,6 +849,7 @@ line box 2 to box 3 into then of large: (28,32) (28,34) (12,34) (12,42)
 line box 3 to join 0: (12,50) (12,54) (28,54)
 line box 2 to box 4 into otherwise of large: (28,32) (28,34) (44,34) (44,42)
 line box 4 to join 0: (44,50) (44,54) (28,54)
+tail from box 5 into the last gap: (28,66) (28,68)
 undo beside box 5 at (64,60) 24x4: Put it back: move the email called [the subject from step 1] back out of the label "Paid".
     line: (40,62) (64,62)
 drop top 0 "Before step 1" at (16,8) 24x4
@@ -818,11 +918,12 @@ fn the_morning_workflow_as_a_picture() {
               *
 
 bounds (0,0) 56x94
+steps alone (0,0) 56x94
 box 0: When at (16,0) 24x8
     I press Run.
     keys: next 1
 box 1: Do 1 weather at (16,12) 24x8
-    look up today's weather in "Dubai".
+    Look up today's weather in "Dubai".
     marks: Leaves this computer
     keys: previous 0, next 2
     in: top 0
@@ -835,7 +936,7 @@ box 3: Ask me first 2.1 plan at (0,42) 24x8
     keys: previous 2, next 4
     in: then of wet 0
 box 4: Do 2.2 send at (0,54) 24x8
-    send [the choice from step 2.1] to "Family".
+    Send [the choice from step 2.1] to "Family".
     marks: Cannot be undone, Leaves this computer
     keys: previous 3, next 5
     in: then of wet 1
@@ -844,7 +945,7 @@ box 5: Wait 3 pause at (16,70) 24x8
     keys: previous 4, next 6
     in: top 2
 box 6: Stop 4 done at (16,82) 24x8
-    say: "Morning summary finished: [the summary from step 1]".
+    Say: "Morning summary finished: [the summary from step 1]".
     keys: previous 5
     in: top 3
 column then of wet: "Then" at (0,36) 24x30, heading at (2,36) 20x2
@@ -858,6 +959,7 @@ line box 2 to box 3 into then of wet: (28,32) (28,34) (12,34) (12,42)
 line box 3 to box 4: (12,50) (12,54)
 line box 4 to join 0: (12,62) (12,66) (28,66)
 line box 2 to join 0 into otherwise of wet: (28,32) (28,34) (44,34) (44,66) (28,66)
+tail from box 6 into the last gap: (28,90) (28,92)
 drop top 0 "Before step 1" at (16,8) 24x4
 drop top 1 "Before step 2" at (16,20) 24x4
 drop top 2 "Before step 3" at (16,66) 24x4
@@ -1019,6 +1121,12 @@ fn a_workflow_with_only_a_when_is_one_box_and_one_place_to_drop() {
     "width": 24,
     "height": 20
   },
+  "steps_bounds": {
+    "x": 0,
+    "y": 0,
+    "width": 24,
+    "height": 20
+  },
   "boxes": [
     {
       "step": null,
@@ -1048,6 +1156,21 @@ fn a_workflow_with_only_a_when_is_one_box_and_one_place_to_drop() {
   "columns": [],
   "joins": [],
   "lines": [],
+  "tail": {
+    "from": {
+      "box": 0
+    },
+    "points": [
+      {
+        "x": 12,
+        "y": 8
+      },
+      {
+        "x": 12,
+        "y": 12
+      }
+    ]
+  },
   "undo_lane": null,
   "drop_targets": [
     {
@@ -1080,7 +1203,7 @@ fn every_part_of_a_scene_is_saved_under_a_plain_name() {
             "kind": "do",
             "number": "3",
             "slot": {"sequence": "top", "index": 2},
-            "sentence": "move the email called [the subject from step 1] to the label \"Paid\".",
+            "sentence": "Move the email called [the subject from step 1] to the label \"Paid\".",
             "marks": ["leaves_this_computer"],
             "rect": {"x": 16, "y": 58, "width": 24, "height": 8},
             "tidy": {"x": 16, "y": 58},
@@ -1229,10 +1352,33 @@ fn every_step_has_exactly_one_box_with_the_words_of_the_step_list() {
         let lines = sentences(&definition, &catalogue, &zone);
         // A box holds the step list's own line, less the kind word the box
         // shows as its heading and the few letters that join it on.
+        // Standing by itself under that heading, it starts with a capital
+        // when it starts with a letter, and is otherwise the same letters.
+        let small_start = |words: &str| {
+            let mut letters = words.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_lowercase().chain(letters).collect()
+            })
+        };
         let kind_then_words = |one: &FlowBox, line: &str| {
-            let lead = line
-                .strip_suffix(one.sentence.as_str())
+            let cut = line
+                .len()
+                .checked_sub(one.sentence.len())
+                .filter(|cut| line.is_char_boundary(*cut))
                 .unwrap_or_else(|| panic!("{:?} is not the end of {line:?}", one.sentence));
+            let (lead, end) = line.split_at(cut);
+            assert_eq!(
+                small_start(end),
+                small_start(&one.sentence),
+                "{:?} is not the end of {line:?}",
+                one.sentence
+            );
+            let first = one.sentence.chars().next().expect("a box says something");
+            assert!(
+                !first.is_alphabetic() || first.is_uppercase(),
+                "{:?} starts with a small letter",
+                one.sentence
+            );
             assert!(
                 lead.starts_with(one.kind.words()) && lead.len() <= one.kind.words().len() + 5,
                 "{lead:?} is more than the kind word of {:?}",

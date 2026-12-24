@@ -893,7 +893,7 @@ mod tests {
         elsewhere
             .inputs
             .insert("label".to_owned(), Value::text("Somewhere else"));
-        let mut with_more = undo.clone();
+        let mut with_more = undo;
         with_more
             .inputs
             .insert("extra".to_owned(), Value::text("and this"));

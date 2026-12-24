@@ -71,8 +71,8 @@ pub use effects::{
 };
 pub use flow::{
     BoxKind, DropTarget, FLOW_BOX_HEIGHT, FLOW_BOX_WIDTH, FLOW_DROP_REACH, FlowBox, FlowColumn,
-    FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, LineEnd, Mark, Neighbours, UndoItem,
-    UndoLane, layout, slot_at,
+    FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, FlowTail, LineEnd, Mark, Neighbours,
+    UndoItem, UndoLane, layout, slot_at,
 };
 pub use run::{
     Answer, Asked, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry, JournalEntry,

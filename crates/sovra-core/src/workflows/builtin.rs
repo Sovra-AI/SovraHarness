@@ -1821,7 +1821,7 @@ mod tests {
         assert_eq!(
             declared
                 .fill(&given, Some(&result), &rules)
-                .map(|filled| { filled.into_iter().map(|(name, _)| name).collect::<Vec<_>>() }),
+                .map(|filled| filled.into_keys().collect::<Vec<_>>()),
             Ok(vec![
                 "file".to_owned(),
                 "fingerprint".to_owned(),
@@ -1846,7 +1846,7 @@ mod tests {
                 )
         ));
         // An undo action that needs something its declaration never fills.
-        let mut needy = rules.clone();
+        let mut needy = rules;
         needy.insert("reason".to_owned(), InputSpec::required(Shape::Text));
         assert_eq!(
             declared.fill(&given, Some(&result), &needy),

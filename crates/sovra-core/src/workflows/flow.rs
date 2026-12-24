@@ -5,6 +5,8 @@
 //! by fixed rules, the way `summary` writes the sentences. The words in each
 //! box are those sentences without their leading kind word, which the box
 //! shows as its own heading, so the picture and the step list cannot disagree.
+//! A line that then starts with a letter starts with a capital, because it
+//! stands by itself under that heading.
 //! Nothing is drawn here: a [`FlowScene`] is positions and sizes for a canvas
 //! to draw and let a person drag.
 //!
@@ -26,7 +28,11 @@
 //!   and its name in plain words. A drag ends as the same edit a sentence
 //!   typed in chat makes.
 //! - A step whose action declares a way back has an [`UndoItem`] in a lane on
-//!   the right.
+//!   the right. [`FlowScene::steps_bounds`] is the room the steps take
+//!   without that lane, for a view to centre on.
+//! - The gap after the last step hangs from that step by a short line
+//!   ([`FlowScene::tail`]), so the last place to add a step is joined to the
+//!   picture.
 //!
 //! The picture holds exactly the steps `Definition::outline` lists. An **If**
 //! nested deeper than the outline reads is drawn closed, and
@@ -215,8 +221,9 @@ pub struct FlowBox {
     /// `None` for the **When**, which is in no list.
     pub slot: Option<Slot>,
     /// The sentence the step list shows, without its leading kind word: the
-    /// box says its kind once, in [`Self::kind`]. `move the file "a.pdf" into
-    /// "Paid".` for the step the list reads as `Do: move the file …`.
+    /// box says its kind once, in [`Self::kind`]. `Move the file "a.pdf" into
+    /// "Paid".` for the step the list reads as `Do: move the file …`. It
+    /// starts with a capital when it starts with a letter.
     pub sentence: String,
     pub marks: Vec<Mark>,
     /// Where the box is drawn: where a person put it, or its tidy place.
@@ -311,16 +318,39 @@ pub struct DropTarget {
     pub empty_list: bool,
 }
 
+/// The short line from the last box of the workflow's own list down into the
+/// gap after it. Without it the last place to add a step hangs in the air
+/// under the picture, joined to nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FlowTail {
+    /// What the line hangs from: the last step of the workflow's own list
+    /// (the join of its columns, for an **If**), or the **When** while there
+    /// are no steps.
+    pub from: LineEnd,
+    /// Straight down from there to the middle of the last drop target of the
+    /// workflow's own list, where its plus is drawn. While there are no
+    /// steps, to the top of the room kept for the first one.
+    pub points: Vec<FlowPoint>,
+}
+
 /// A whole workflow as a picture.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FlowScene {
     /// The smallest rectangle that holds everything below.
     pub bounds: FlowRect,
+    /// The smallest rectangle that holds the steps alone: every box, column,
+    /// line and drop target, and not the undo lane or the lines to it. A view
+    /// centres on this, so the steps sit in the middle of the page whether or
+    /// not anything can be put back.
+    pub steps_bounds: FlowRect,
     /// The **When** first, then every step in the order of the step list.
     pub boxes: Vec<FlowBox>,
     pub columns: Vec<FlowColumn>,
     pub joins: Vec<FlowJoin>,
     pub lines: Vec<FlowLine>,
+    /// The line into the gap after the last step. It is apart from `lines`
+    /// because it ends at no box and no join.
+    pub tail: FlowTail,
     /// `None` when no step can be put back.
     pub undo_lane: Option<UndoLane>,
     pub drop_targets: Vec<DropTarget>,
@@ -919,7 +949,9 @@ impl<'a> Picture<'a> {
         let lines = self.lines();
         let undo_lane = self.undo_lane();
         let drop_targets = self.drop_targets();
+        let tail = self.tail(&drop_targets);
 
+        // The steps first, then the whole picture with the undo lane.
         let mut bounds = Bounds::around(self.boxes[0].rect);
         for one in &self.boxes {
             bounds.rect(one.rect);
@@ -930,24 +962,59 @@ impl<'a> Picture<'a> {
         for line in &lines {
             bounds.points(&line.points);
         }
+        for target in &drop_targets {
+            bounds.rect(target.rect);
+        }
+        bounds.points(&tail.points);
+        let steps_bounds = bounds.0;
         if let Some(lane) = &undo_lane {
             bounds.rect(lane.rect);
             for item in &lane.items {
                 bounds.points(&item.line);
             }
         }
-        for target in &drop_targets {
-            bounds.rect(target.rect);
-        }
         FlowScene {
             bounds: bounds.0,
+            steps_bounds,
             boxes: self.boxes,
             columns,
             joins: self.joins,
             lines,
+            tail,
             undo_lane,
             drop_targets,
             not_shown: 0,
+        }
+    }
+
+    /// The line from the last box of the workflow's own list into the gap
+    /// after it. It follows a box a person moved, as that gap does.
+    fn tail(&self, targets: &[DropTarget]) -> FlowTail {
+        let top = &self.tree.top;
+        let (from, start) = match top.last() {
+            Some(&last) => self.way_out(last),
+            None => (LineEnd::Box(0), self.boxes[0].rect.bottom_middle()),
+        };
+        let last_gap = Slot::new(SequenceRef::Top, top.len());
+        // The target is always there: the workflow's own list has one for
+        // every gap. Should it ever not be, the line has no length.
+        let end = targets
+            .iter()
+            .find(|target| target.slot == last_gap)
+            .map_or(start, |target| FlowPoint {
+                x: start.x,
+                // Into the middle of a gap, where its plus is. The room kept
+                // for a first step is a whole box, and the line stops at its
+                // top as it would at a box.
+                y: if target.empty_list {
+                    target.rect.y
+                } else {
+                    target.rect.y + target.rect.height / 2
+                },
+            });
+        FlowTail {
+            from,
+            points: vec![start, end],
         }
     }
 
