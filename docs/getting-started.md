@@ -189,7 +189,7 @@ group does not help. See [Teach a real AI model](training.md#teach-a-real-ai-mod
 | Keep a decision, its evidence and acceptance | [Decision records](decisions.md) |
 | Keep a page per supplier, keep each customer's work apart, make a pack or a plan | [Company records](company-records.md) |
 | Run something later | [Schedules](schedules.md) |
-| Describe a task you want done the same way every time | [Workflows](workflows.md). Sovra cannot build or run one in this version |
+| Build a task you want done the same way every time | [Workflows](workflows.md). You can build one by hand; it cannot run in this version |
 | Share a detail with family or colleagues | [Groups](groups.md) |
 | Train your own small AI, alone or with my group | [Training](training.md) |
 | Connect WhatsApp or Telegram | [Messaging](communications.md) |

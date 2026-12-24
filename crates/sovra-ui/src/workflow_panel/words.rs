@@ -197,6 +197,92 @@ mod tests {
         }
     }
 
+    /// A workflow as the desk shows it: `steps` waits one after another, on
+    /// or off, with or without a version that was in use before.
+    fn seen(steps: usize, record: &sovra_core::workflow_desk::DeskRecord) -> WorkflowView {
+        use sovra_core::workflow_desk::{ViewParts, view};
+        use sovra_core::workflows::{
+            Definition, Edit, SequenceRef, Slot, Step, WaitFor, WaitStep, WorkflowId, apply_edits,
+            builtin_actions,
+        };
+        let mut definition = Definition::draft(WorkflowId::from("w"), "Mine");
+        for at in 0..steps {
+            let step = Step::Wait(WaitStep {
+                id: definition.new_step_id("wait"),
+                wait: WaitFor::Duration { ms: 60_000 },
+            });
+            definition = apply_edits(
+                &definition,
+                &[Edit::AddStep {
+                    at: Slot::new(SequenceRef::Top, at),
+                    step,
+                }],
+                &builtin_actions(),
+            )
+            .expect("a wait is always accepted")
+            .definition;
+        }
+        view(
+            &ViewParts {
+                definition: &definition,
+                record,
+                versions: &[],
+                proposals: &[],
+                can_undo: false,
+                can_redo: false,
+                created_at: Timestamp(0),
+                updated_at: Timestamp(0),
+            },
+            &builtin_actions(),
+            &LocalZone::utc(),
+        )
+    }
+
+    #[test]
+    fn the_state_line_and_the_list_row_say_where_a_workflow_stands() {
+        use sovra_core::workflow_desk::{DeskRecord, PersonAt};
+        let never_on = DeskRecord::default();
+        // Nothing in it yet: a draft, with what is missing counted.
+        let empty = seen(0, &never_on);
+        assert_eq!(status_line(&empty), "Draft: 1 thing to fill in");
+        let row = WorkflowRow::of(&empty);
+        assert_eq!(row_marks(&row), ["Not ready yet"]);
+        assert_eq!(row_name(&row), "Mine. Off. Not ready yet.");
+
+        let ready = seen(1, &never_on);
+        assert_eq!(status_line(&ready), "Ready to turn on");
+        assert_eq!(row_marks(&WorkflowRow::of(&ready)), ["Ready"]);
+
+        // On as it is: "On" says it all, and "Ready" would only repeat it.
+        let mut on = DeskRecord::default();
+        on.turn_on(ready.hash, 0, PersonAt::ThisComputer, Timestamp(1));
+        let in_use = seen(1, &on);
+        assert_eq!(status_line(&in_use), "On");
+        assert_eq!(row_marks(&WorkflowRow::of(&in_use)), [""; 0]);
+        assert_eq!(row_name(&WorkflowRow::of(&in_use)), "Mine. On.");
+
+        // On, and changed since.
+        let changed = seen(2, &on);
+        assert_eq!(status_line(&changed), "On. Changes not in use yet");
+        assert_eq!(
+            row_marks(&WorkflowRow::of(&changed)),
+            ["Changes not in use yet"]
+        );
+
+        // Turned off again: it is "Off", not a draft, whatever is missing.
+        on.turn_off();
+        assert_eq!(status_line(&seen(1, &on)), "Off");
+        assert_eq!(status_line(&seen(0, &on)), "Off: 1 thing to fill in");
+
+        // A file that cannot be read says its problem and nothing else.
+        let broken = WorkflowRow {
+            problem: Some("Sovra cannot read it.".to_owned()),
+            ..row
+        };
+        assert_eq!(row_marks(&broken), [""; 0]);
+        assert_eq!(row_name(&broken), "Mine. Off. Sovra cannot read it.");
+    }
+
     #[test]
     fn a_new_step_is_new_and_the_steps_it_pushed_down_are_the_same() {
         let before = [

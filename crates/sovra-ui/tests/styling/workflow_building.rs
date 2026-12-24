@@ -232,11 +232,10 @@ impl Model {
     fn keep(&mut self, why: KeptWhy) -> u32 {
         let at = self.now();
         let version = u32::try_from(self.versions.len()).unwrap();
-        let before = self
-            .versions
-            .last()
-            .map(|kept| Definition::from_json(&kept.content).unwrap())
-            .unwrap_or_else(|| Definition::draft(self.id(), ""));
+        let before = self.versions.last().map_or_else(
+            || Definition::draft(self.id(), ""),
+            |kept| Definition::from_json(&kept.content).unwrap(),
+        );
         let widened = widened_words(&before, &self.definition, &builtin_actions());
         self.versions.push(ArtifactVersion {
             content: saved_text(&self.definition).unwrap(),
@@ -1250,7 +1249,7 @@ fn each_header_control_sends_exactly_its_command(cx: &mut TestAppContext) {
         assert_eq!(switch.label(), Some("This workflow is on. Turn it off"));
         window.click("workflow-on", cx);
     });
-    assert_eq!(desk.sent(), [DeskCommand::TurnOff { id: id.clone() }]);
+    assert_eq!(desk.sent(), [DeskCommand::TurnOff { id }]);
     desk.tell(cx, model.turned_off());
     desk.with(cx, |window, cx| {
         assert_eq!(label(window, "workflow-status"), "Off");
@@ -1959,7 +1958,7 @@ fn a_step_opens_to_be_read_and_removed(cx: &mut TestAppContext) {
         press(window, "workflow-step-remove", cx);
     });
     desk.with(cx, |window, cx| {
-        press(window, "workflow-step-remove-yes", cx)
+        press(window, "workflow-step-remove-yes", cx);
     });
     let removed = vec![Edit::RemoveStep {
         step: step("check"),
@@ -2124,7 +2123,7 @@ fn a_suggestion_is_shown_with_what_it_widens_and_accepted_declined_or_dropped(
     desk.tell(cx, second);
     let view = model.view();
     let first = &view.proposals[0];
-    assert!(!first.widens.is_empty());
+    assert_ne!(first.widens, Vec::new(), "the suggestion lets it do more");
     desk.with(cx, |window, cx| {
         let band = window.find("workflow-proposal");
         assert_eq!(band.role(), Some(Role::Group));
@@ -2335,7 +2334,7 @@ fn versions_are_listed_newest_first_and_one_is_restored_after_asking(cx: &mut Te
                 format!("It can: {words}")
             );
         }
-        assert!(!view.versions[1].widened.is_empty());
+        assert_ne!(view.versions[1].widened, Vec::<String>::new());
         press(window, ("workflow-version-restore", 1usize), cx);
     });
     assert_eq!(desk.sent(), [], "it asks first");

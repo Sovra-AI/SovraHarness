@@ -213,12 +213,15 @@ impl Shell {
                 request_id: None,
                 message,
             } => page.list_problem = Some(message.clone()),
-            // A row's own Turn off or Delete was refused, or failed.
+            // A row's own Turn off or Delete was refused, or failed. What
+            // Sovra's helper was refused is the helper's to read, not the page's.
             DeskEvent::Refused {
                 id: Some(id),
                 refusal,
                 ..
-            } if self.workflow_pane.read(cx).wanted() != Some(id) => {
+            } if refusal.by == Proposer::Person
+                && self.workflow_pane.read(cx).wanted() != Some(id) =>
+            {
                 page.notice = Some(refusal.words());
             }
             DeskEvent::Failed {

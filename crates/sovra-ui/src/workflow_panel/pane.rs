@@ -489,11 +489,17 @@ impl WorkflowPane {
         (Some(&view.id) == self.wanted.as_ref()).then_some(view)
     }
 
-    /// The last refusal about this pane's workflow.
+    /// The last thing the person was refused about this pane's workflow. What
+    /// Sovra's helper was refused is the helper's to read and act on.
     fn refusal<'a>(&self, cx: &'a App) -> Option<&'a DeskRefusal> {
         self.open_view(cx)?;
         let shell = self.shell.upgrade()?;
-        shell.read(cx).workspace().workflow_desk.open_refusal()
+        shell
+            .read(cx)
+            .workspace()
+            .workflow_desk
+            .open_refusal()
+            .filter(|refusal| refusal.by == Proposer::Person)
     }
 
     // -----------------------------------------------------------------------

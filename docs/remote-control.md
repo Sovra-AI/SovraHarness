@@ -721,13 +721,16 @@ list too long to show at once.
 
 **Workflows** is a sidebar page, so a phone lists it under **More**, after
 **Schedules**: `nav_tabs` has 15 entries and the entry's `id` and `label` are
-`Workflows`. The page says what a workflow is and offers one way to describe a
-task. Sovra cannot build or run a workflow in this version, and the page says
-so. See [Workflows](workflows.md).
+`Workflows`. The page says what a workflow is, lists the person's workflows,
+starts an empty one and offers a way to describe a task. A workflow can be
+built by hand and cannot run in this version, and the page says so. See
+[Workflows](workflows.md).
 
 `crates/sovra-ui/tests/styling/more_pages_phone.rs` opens the page through the
 phone's own request path and keeps the observation in
-`crates/sovra-ui/tests/fixtures/phone/more-workflows.json`.
+`crates/sovra-ui/tests/fixtures/phone/more-workflows.json`. The fixture is of
+the page before the list has arrived. The names of everything else are
+checked on the desktop by `crates/sovra-ui/tests/styling/workflow_building.rs`.
 
 | What | Role | Name |
 | --- | --- | --- |
@@ -736,9 +739,41 @@ phone's own request path and keeps the observation in
 | What a workflow is | `Note` | `A workflow is a task Sovra does the same way every time. …` |
 | The everyday example | `Note` | `For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”` |
 | Start describing a task | `Button` | `Describe a task in chat`. It opens Chat with `/workflows ` in the message box; a phone follows to its Chat screen |
-| What this version cannot do | `Note` | `Sovra cannot build or run workflows in this version yet. …`, always on the page |
+| Start an empty workflow | `Button` | `Start an empty workflow`. It opens a `Group` named `A new workflow` in place: a `TextInput` named `Name for the new workflow`, and the buttons `Create the workflow and open it` and `Cancel`. A refusal is an `Alert` under the box |
+| What this version cannot do | `Note` | `You can build and change a workflow by hand here. Sovra's helper cannot build one from a description yet, and workflows cannot run yet. …`, always on the page |
+| The list | `Group`, `Heading` | `Your workflows` names both |
+| The list is on its way, or empty | `Status`, `Note` | `Looking for your workflows…`, then `You have no workflows yet. …` when there are none |
+| The list could not be read | `Alert`, `Button` | The reason, and `Look for your workflows again` |
+| One workflow | `Button` | `<name>. On.` or `<name>. Off.`, then any of `Changes not in use yet.`, `A change is waiting for you.`, `Not ready yet.` and `Ready.`, then `Open this workflow`. Pressing it opens Chat with the workflow beside it |
+| A workflow that cannot be opened | `Group`, `Note`, `Button` | The group is named `<name>. On.` or `<name>. Off.` and the reason. The note is `This workflow cannot be opened. <reason>`. `Turn off <name>` is there while it is on, and `Delete <name>` becomes `Click again to delete <name>` after the first press |
+| Something happened to a workflow | `Status` | `“<name>” was deleted.`, or the reason a row's own button was refused |
 | What the person asked for | `Group`, `Heading`, `Note`, `Button` | `You asked for` names the group and its heading, the note is the person's own words, and `Change what you asked for in chat` puts them back in the message box. Present only after `/workflows` was sent with words |
 | The skill is switched off | `Note`, `Button` | `The “Automate a task” skill is switched off, …` and `Open Skills to turn on Automate a task`, in place of `Describe a task in chat` and `Change what you asked for in chat` |
+
+### An open workflow
+
+A workflow opens on the Chat page, in the pane beside the chat. The phone apps
+have no screen of their own for it yet; this is what the desktop reports.
+
+| What | Role | Name |
+| --- | --- | --- |
+| The pane, scrolled as one | `ScrollView` | `Workflow` |
+| Its name | `Button` | `<name>. Press to rename this workflow`. Pressing it puts a `TextInput` named `Name of this workflow` in its place, with `Save the new name` |
+| Full size and close | `Button` | `Make the workflow fill the window` or `Make the workflow smaller and show the chat beside it`, only where the pane sits beside the chat; `Close this workflow` there, and `Back to chat` where it covers the chat |
+| Its state | `Status` | One of `Draft: <n> things to fill in`, `Ready to turn on`, `On`, `On. Changes not in use yet`, `Off`, `Off: <n> things to fill in`, `A change is waiting for your answer` |
+| What just happened | `Status` | `Saved.`, `Undone. Saved.`, `Kept as version <n>.` and the like |
+| On and off | `Switch` | `This workflow is off. Turn it on`, `This workflow is off. It cannot be turned on yet` (disabled), `This workflow is on. Turn it off`; `checked` while on |
+| Why it cannot be turned on | `Group`, `Note` | `Before it can be turned on` names the group; each reason is a note named `To fix: <reason>` |
+| Undo and Redo | `Button` | `Undo`, `Redo`; `disabled` when there is nothing to undo or redo |
+| The card and the versions | `Button` | `What this can do`, `Versions`; `selected` while their sheet is open |
+| More | `Button`, `Group` | `More things you can do with this workflow`, then a group `More` with `Keep this version` and `Delete this workflow` |
+| A refusal | `Alert` | The reason and the fix, in the desk's words |
+| The picture | `ListBox` | `Workflow picture`. A phone reads the workflow from the list of steps below, not from the picture |
+| The step that is picked | `Group`, `Status`, `Note` | `The step you picked`; the status is `Picked: <number>. <sentence>`, and each thing it still needs is a note |
+| The workflow as steps | `Button`, `List`, `ListItem` | `Read it as steps. Showing. Press to hide` or `… Hidden. Press to show`; the list is `This workflow, step by step`, and each line is `<number>. <sentence>` with `To fill in: …`, `To fix: …` and `Worth knowing: …` notes under it |
+| Changes not in use | `Group`, `Heading`, `Note`, `Button` | `Changes not in use yet`; each thing the version can now do is `It can: <sentence>`; `Use this version` |
+| A suggestion | `Group`, `Heading`, `Note`, `ListItem`, `Button` | `A change Sovra's helper suggests`; `It can: <sentence>` for what it widens; the groups `Now` and `With this change` list the steps, a changed line starting `New: `, `Changed: ` or `Taken out: `; `Accept` and `Decline` |
+| A sheet | `Group`, `Heading`, `Button` | Named for what it is: `What this can do`, `Versions`, `Step <number>`, `When`, `Add a step`, `Delete this workflow?`, `This version can do more than the one in use`. Each has `Close` |
 
 ## Runnable reference phone client
 

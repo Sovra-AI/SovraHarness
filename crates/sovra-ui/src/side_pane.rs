@@ -498,6 +498,92 @@ mod tests {
         }
     }
 
+    /// Opens a workflow beside the chat, as pressing its row does, and has the
+    /// desk answer with it.
+    fn open_workflow(bench: &Bench, cx: &mut TestAppContext) {
+        use sovra_core::workflow_desk::{DeskEvent, DeskRecord, ViewParts, view};
+        use sovra_core::workflows::{Definition, WorkflowId, builtin_actions};
+        let id = WorkflowId::from("morning");
+        let shell = bench.shell.clone();
+        cx.update(|cx| shell.update(cx, |shell, cx| shell.open_workflow(id.clone(), cx)));
+        let opened = view(
+            &ViewParts {
+                definition: &Definition::draft(id, "Morning summary"),
+                record: &DeskRecord::default(),
+                versions: &[],
+                proposals: &[],
+                can_undo: false,
+                can_redo: false,
+                created_at: Timestamp(1),
+                updated_at: Timestamp(1),
+            },
+            &builtin_actions(),
+            &sovra_core::LocalZone::utc(),
+        );
+        bench
+            .events
+            .send_blocking(Event::WorkflowDesk(DeskEvent::Opened {
+                view: Box::new(opened),
+            }))
+            .unwrap();
+        Bench::settle(cx);
+    }
+
+    #[gpui_kit::test]
+    fn the_pane_the_person_opened_last_is_the_one_they_see(cx: &mut TestAppContext) {
+        for size in SIZES {
+            let bench = Bench::open(cx, size, ThemeMode::Dark);
+            bench.save_screen(cx);
+            open_workflow(&bench, cx);
+            assert_eq!(bench.on_show(cx), Some(SidePane::Workflow), "{size:?}");
+            // Code that a reply writes opens its panel by itself. That never
+            // takes the slot from a pane the person opened.
+            bench.write_code(cx);
+            assert_eq!(bench.on_show(cx), Some(SidePane::Workflow), "{size:?}");
+            let shell = bench.shell.clone();
+            cx.update_window(bench.window.into(), |_, window, cx| {
+                assert!(window.find("workflow-pane").visible(), "{size:?}");
+                assert_eq!(window.find_all("side-pane").len(), 1, "{size:?}");
+                assert!(shell.read(cx).side_pane_focused(window, cx), "{size:?}");
+
+                // A screen opened after the workflow comes in front of it, and
+                // the workflow has the slot back when the screen is closed.
+                shell.update(cx, |shell, cx| shell.open_artifact("due", cx));
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Screen));
+                assert!(window.try_find("workflow-pane").is_none(), "{size:?}");
+                window.click("screen-close", cx);
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Workflow));
+
+                // The other way round: the workflow opened after a screen.
+                shell.update(cx, |shell, cx| {
+                    shell.open_artifact("due", cx);
+                    shell.open_workflow(sovra_core::workflows::WorkflowId::from("morning"), cx);
+                });
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Workflow));
+                assert!(window.try_find("screen-pane").is_none(), "{size:?}");
+
+                // Show code is asked for too, so it comes in front in its turn.
+                shell.update(cx, |shell, cx| shell.show_code_panel(true, cx));
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Code));
+                window.click("code-panel-close", cx);
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Workflow));
+
+                // Closing the workflow leaves the screen, which was never closed.
+                window.click("workflow-close", cx);
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Screen));
+                assert!(window.try_find("workflow-pane").is_none(), "{size:?}");
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+
     #[gpui_kit::test]
     fn a_pane_sits_beside_the_chat_from_large_and_covers_it_below(cx: &mut TestAppContext) {
         // 75rem is where Large starts: 1200px at 100% text, 2400px at 200%.

@@ -3,11 +3,12 @@
 This page is for people working on Sovra's code. It describes the pure core of
 the workflow engine in `crates/sovra-core/src/workflows/`.
 
-**It is library code with tests, and nothing in Sovra runs a workflow.** One
-part is wired into the app: [the workflow desk](#the-workflow-desk) keeps
-workflows and changes them through `Command::WorkflowDesk`, which no screen
-sends yet. The [Workflows page](workflows.md) has none of it behind it. A
-person cannot make, run or see a workflow in Sovra yet. The design it follows
+**Nothing in Sovra runs a workflow.** One part is wired into the app:
+[the workflow desk](#the-workflow-desk) keeps workflows and changes them
+through `Command::WorkflowDesk`. The [Workflows page](workflows.md) and the
+Workflow pane beside the chat send those commands, so a person can make a
+workflow, see it as a picture, change it by hand and turn it on. Nothing
+starts a run. The design it follows
 is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
 
 | Built | Not built |
@@ -15,8 +16,8 @@ is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-p
 | This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | Anything that carries a built-in action out |
 | A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | A `Command` or `Event` for running a workflow: none reaches the driver |
 | A driver in the runtime that does what `next` says ([The driver](#the-driver)), which nothing starts yet | The driver and the real database run together: the layering rules keep the runtime from depending on the database crate, even in its tests |
-| The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which no screen uses yet | Any screen wired to the engine or to the desk |
-| A Workflows page and a view that draws the picture, both wired to nothing | |
+| The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)) | Any screen wired to the engine: nothing shows a run |
+| The Workflows page and the Workflow pane, which list, open and change workflows through the desk ([Workflows](workflows.md)) | A chat tool for Sovra's helper, and changing what a step says |
 
 ## The parts
 
@@ -393,8 +394,8 @@ a later piece.
 - A `Command` or `Event` for running a workflow. None reaches the driver and
   the app does not start it. [The workflow desk](#the-workflow-desk) has its
   own commands and events for saving and changing a workflow.
-- Any screen wired to the engine or to the desk. A Workflows page and a view
-  that draws the picture exist, and neither is wired to them.
+- Any screen wired to the engine. The Workflows page and the Workflow pane
+  are wired to the desk; nothing shows a run.
 - The driver and the real database run together. The layering rules keep the
   runtime from depending on the database crate, even in its tests, so the
   driver is tested on a store kept in memory and the adapter is tested alone.
@@ -406,8 +407,9 @@ draws nothing itself. `layout(definition, catalogue, zone)` returns a
 `FlowScene`, and the same workflow always gives the same scene. A view in
 `sovra-ui` draws a scene and lets a person move around it and drag steps
 (`workflow_panel::FlowCanvas`; see
-[Sovra native styling](styling.md#workflow-picture)). That view is on no page
-yet, so no screen shows a workflow.
+[Sovra native styling](styling.md#workflow-picture)). The Workflow pane
+beside the chat owns that view (`workflow_panel/pane.rs`): it lays out the
+open workflow, and turns what a person does in the picture into edits.
 
 Sizes are grid units, never pixels. A box is 24 wide and 8 tall, and a screen
 multiplies by one size of its own. A saved place (`editor.places`) is the
@@ -642,10 +644,9 @@ that nothing a file name contains can reach outside its folder:
 ## Building a workflow through checked edits
 
 `edit.rs` is how a workflow is built and changed. [The workflow
-desk](#the-workflow-desk) is its one caller. There is no chat tool and no
-screen yet. A person will build a workflow by
-chatting and by dragging boxes in the picture, and both end as the same
-`Edit`. The helper in chat never writes a whole workflow. It proposes edits,
+desk](#the-workflow-desk) is its one caller. There is no chat tool yet. A
+person builds a workflow by dragging boxes and pressing **+** in the picture,
+and will build one by chatting, and both end as the same `Edit`. The helper in chat never writes a whole workflow. It proposes edits,
 and this module makes each one, has the checker read the result, and accepts
 or refuses it.
 
@@ -1220,8 +1221,9 @@ through its API and read the journal and what the runner saw.
 The desk is where a workflow becomes a saved thing: made, changed, kept in
 versions, turned on and off, deleted. It is wired end to end through
 `Command::WorkflowDesk` and `Event::WorkflowDesk`, and tested through
-`Client`. No screen and no chat tool sends those commands yet, and nothing
-runs a workflow that is on.
+`Client`. The Workflows page and the Workflow pane send those commands
+(`crates/sovra-ui/src/workflows_view.rs`, `workflow_panel/pane.rs`). No chat
+tool sends them yet, and nothing runs a workflow that is on.
 
 | File | Holds |
 | --- | --- |
@@ -1394,7 +1396,8 @@ picture is not in it: a screen calls `layout` on the working copy.
 
 ### What is not done
 
-- No screen and no chat tool. Nothing sends `DeskCommand` but tests.
+- No chat tool. Only the screens send `DeskCommand`, so nothing makes a
+  suggestion: `Proposer::Helper` is reached by tests alone.
 - Nothing runs a workflow that is on, and nothing asks for one successful try.
 - A workflow someone shared cannot be kept as your own workflow. Taking one
   in whole needs the review a widening gets, for everything in it.
