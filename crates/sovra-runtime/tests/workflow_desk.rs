@@ -1910,3 +1910,195 @@ fn a_proposal_id_is_not_reused_after_a_restart() {
     assert_eq!(first, ProposalId(0));
     stop(&client, &events);
 }
+
+// ---------------------------------------------------------------------------
+// Finding where a picked folder really is
+// ---------------------------------------------------------------------------
+
+const OWN_FOLDER: &str = "Sovra keeps its own files there, so a workflow cannot use that folder.";
+
+/// A file port that knows four folders. It carries out nothing.
+struct FourFolders {
+    /// Looking at "/slow" waits here until the test lets it go.
+    slow: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl sovra_core::workflow_files::WorkflowFiles for FourFolders {
+    fn carry_out(
+        &self,
+        _: &sovra_core::workflows::ActionCall,
+        _: &sovra_core::workflow_files::CallWatch,
+    ) -> sovra_core::workflows::ActionOutcome {
+        sovra_core::workflows::ActionOutcome::DidNotHappen {
+            reason: "This port only looks at folders.".to_owned(),
+        }
+    }
+
+    fn already_happened(
+        &self,
+        _: &sovra_core::workflows::ActionCall,
+    ) -> sovra_core::workflows::ActionOutcome {
+        sovra_core::workflows::ActionOutcome::DidNotHappen {
+            reason: "This port only looks at folders.".to_owned(),
+        }
+    }
+
+    fn real_folder(&self, location: &str) -> Result<String, String> {
+        match location {
+            "/home/sam/Invoices" => Ok(location.to_owned()),
+            // A shortcut: the place itself is somewhere else.
+            "/home/sam/Shortcut" => Ok("/mnt/disk/Invoices".to_owned()),
+            "/sovra" => Err(OWN_FOLDER.to_owned()),
+            "/slow" => {
+                // Ends when the test lets go of the other end.
+                let _ = self
+                    .slow
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .recv();
+                Ok(location.to_owned())
+            }
+            _ => Err(format!("There is no folder at \"{location}\".")),
+        }
+    }
+}
+
+/// A runtime that was handed a file port, as the app hands one over, and the
+/// end that lets a slow look-up go.
+fn started_with_folders() -> (Client, Events, std::sync::mpsc::Sender<()>) {
+    use crate::workflows::support::{Disk, Life, Store};
+    let (let_go, slow) = std::sync::mpsc::channel();
+    let files: Arc<dyn sovra_core::workflow_files::WorkflowFiles> = Arc::new(FourFolders {
+        slow: std::sync::Mutex::new(slow),
+    });
+    let store: Arc<dyn sovra_core::workflows::WorkflowStore> =
+        Arc::new(Store::on(&Arc::new(Disk::default()), &Life::long()));
+    let client = sovra_runtime::start_with_services(
+        "9.9.9",
+        sovra_core::AgentConfig::default(),
+        sovra_runtime::RuntimeServices {
+            workflows: Some(sovra_runtime::WorkflowServices::new(
+                sovra_runtime::WorkflowStoreTaker::ready(store),
+                sovra_runtime::WorkflowActions::BuiltIn { files },
+            )),
+            ..sovra_runtime::RuntimeServices::default()
+        },
+    )
+    .expect("runtime starts");
+    let events = client.events();
+    wait_ready(&events);
+    (client, events, let_go)
+}
+
+/// Asks where a picked folder really is, and gives back the answer.
+fn resolve(
+    client: &Client,
+    events: &Events,
+    request_id: u64,
+    location: &str,
+) -> Result<String, String> {
+    send(
+        client,
+        DeskCommand::ResolveFolder {
+            request_id,
+            location: location.to_owned(),
+        },
+    );
+    match next_desk(events) {
+        DeskEvent::FolderResolved {
+            request_id: answered,
+            folder,
+        } => {
+            assert_eq!(
+                answered, request_id,
+                "the answer carries the request's number"
+            );
+            folder
+        }
+        other => panic!("the folder is answered for: {other:?}"),
+    }
+}
+
+#[test]
+fn a_picked_folder_is_answered_with_where_it_really_is_or_why_it_cannot_be_used() {
+    let (client, events, _let_go) = started_with_folders();
+
+    // An ordinary folder is where it was picked.
+    assert_eq!(
+        resolve(&client, &events, 1, "/home/sam/Invoices"),
+        Ok("/home/sam/Invoices".to_owned())
+    );
+    // One reached through a shortcut comes back as the place itself.
+    assert_eq!(
+        resolve(&client, &events, 2, "/home/sam/Shortcut"),
+        Ok("/mnt/disk/Invoices".to_owned())
+    );
+    // Sovra's own folder and one that is not there are refused in the file
+    // port's own words.
+    assert_eq!(
+        resolve(&client, &events, 3, "/sovra"),
+        Err(OWN_FOLDER.to_owned())
+    );
+    assert_eq!(
+        resolve(&client, &events, 4, "/home/sam/Gone"),
+        Err("There is no folder at \"/home/sam/Gone\".".to_owned())
+    );
+    // A location far too long to be one is not looked at.
+    assert_eq!(
+        resolve(&client, &events, 5, &format!("/{}", "n".repeat(5_000))),
+        Err("That folder's location is too long for Sovra to keep.".to_owned())
+    );
+
+    // Looking a folder up made, changed and listed no workflow.
+    send(&client, DeskCommand::List);
+    let DeskEvent::Listed { workflows } = next_desk(&events) else {
+        panic!("listed");
+    };
+    assert_eq!(workflows, Vec::new());
+    stop(&client, &events);
+}
+
+#[test]
+fn a_folder_that_is_not_found_in_time_is_said_so_and_holds_nothing_up() {
+    let (client, events, let_go) = started_with_folders();
+    send(
+        &client,
+        DeskCommand::ResolveFolder {
+            request_id: 1,
+            location: "/slow".into(),
+        },
+    );
+    // The desk answers everything else while that disk is silent.
+    assert_eq!(
+        resolve(&client, &events, 2, "/home/sam/Invoices"),
+        Ok("/home/sam/Invoices".to_owned())
+    );
+    let made = create(&client, &events, "Made meanwhile");
+    assert_eq!(made.definition.title, "Made meanwhile");
+
+    // The slow one is given up on, in plain words, under its own number.
+    let DeskEvent::FolderResolved { request_id, folder } = next_desk(&events) else {
+        panic!("the slow folder is answered for");
+    };
+    assert_eq!(request_id, 1);
+    assert_eq!(
+        folder,
+        Err(
+            "Sovra could not find that folder in time. It may be on a disk that is slow or \
+             not connected. Try again."
+                .to_owned()
+        )
+    );
+    drop(let_go);
+    stop(&client, &events);
+}
+
+#[test]
+fn a_copy_of_sovra_with_nothing_to_look_at_folders_with_says_so() {
+    let (client, events) = started();
+    assert_eq!(
+        resolve(&client, &events, 9, "/home/sam/Invoices"),
+        Err("This copy of Sovra cannot look at folders.".to_owned())
+    );
+    stop(&client, &events);
+}

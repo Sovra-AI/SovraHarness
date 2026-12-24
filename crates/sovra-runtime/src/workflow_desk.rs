@@ -29,11 +29,12 @@ use sovra_core::artifacts::{
 };
 use sovra_core::workflow_desk::{
     Asked, ChangeKind, DESK_RECORD, Decision, DeskCommand, DeskEvent, DeskRecord, DeskRefusal,
-    HelperAnswer, HelperRequest, KeptWhy, MAX_WORKFLOWS, OnWorkflow, PersonAt, Proposal,
-    ProposalId, Proposer, Settled, TurnOnFacts, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding,
-    WorkflowView, decide, evaluate_proposal, order_rows, saved_text, turn_on_blockers,
-    version_in_use, version_with_hash, view, widened_words,
+    HelperAnswer, HelperRequest, KeptWhy, MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, OnWorkflow,
+    PersonAt, Proposal, ProposalId, Proposer, Settled, TurnOnFacts, UNTITLED, ViewParts,
+    WorkflowRow, WorkflowStanding, WorkflowView, decide, evaluate_proposal, order_rows, saved_text,
+    turn_on_blockers, version_in_use, version_with_hash, view, widened_words,
 };
+use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflows::{
     ActionCatalogue, Applied, Definition, DefinitionHash, Edit, EditHistory, StepId, Widening,
     WorkflowError, WorkflowId, apply_edits, apply_reverse, builtin_actions, check, widenings,
@@ -55,6 +56,19 @@ const GONE: &str = "That workflow is no longer here.";
 const BUSY: &str = "Too many changes are waiting. Wait a moment and try again.";
 const NOT_DELETED: &str = "Sovra could not delete this workflow. It is still saved.";
 const DESK_CLOSED: &str = "The part of Sovra that keeps workflows has shut down.";
+/// How long a folder a person picked may take to be found before they are
+/// told it took too long.
+const FOLDER_WAIT: Duration = Duration::from_secs(5);
+/// How many picked folders are looked at at once. A disk that does not
+/// answer keeps its place until it does, so this also bounds what such a
+/// disk can hold up.
+const FOLDERS_AT_ONCE: usize = 4;
+const NO_FOLDERS: &str = "This copy of Sovra cannot look at folders.";
+const FOLDER_TOO_SLOW: &str = "Sovra could not find that folder in time. It may be on a disk \
+                               that is slow or not connected. Try again.";
+const FOLDER_NOT_LOOKED: &str = "Sovra could not look at that folder. Try again.";
+const FOLDERS_BUSY: &str = "Sovra is still looking at other folders. Try again in a moment.";
+const FOLDER_TOO_LONG: &str = "That folder's location is too long for Sovra to keep.";
 /// How many versions of workflows the definition source keeps at hand.
 const VERSIONS_AT_HAND: usize = 64;
 
@@ -97,7 +111,68 @@ pub(crate) struct WorkflowDesk {
     events: Sender<Event>,
     titles: WorkflowTitles,
     catalogue: DeskCatalogue,
+    folders: Folders,
     task: tokio::task::JoinHandle<()>,
+}
+
+/// Finds where a folder a person picked really is.
+///
+/// It asks the file port, which blocks, so the look-up runs off the async
+/// threads and off the desk's own queue: a slow disk holds up no save and no
+/// other answer. The location is never logged.
+#[derive(Clone)]
+struct Folders {
+    /// What looks at this computer's folders. `None` when Sovra was started
+    /// without one.
+    files: Option<Arc<dyn WorkflowFiles>>,
+    events: Sender<Event>,
+    handle: tokio::runtime::Handle,
+    at_once: Arc<tokio::sync::Semaphore>,
+}
+
+impl Folders {
+    fn answer(request_id: u64, folder: Result<String, String>) -> Event {
+        Event::WorkflowDesk(DeskEvent::FolderResolved { request_id, folder })
+    }
+
+    /// Looks the folder up and tells the screens, under `request_id`.
+    fn resolve(&self, request_id: u64, location: String) {
+        let refused = |why: &str| {
+            let _ = self
+                .events
+                .try_send(Self::answer(request_id, Err(why.to_owned())));
+        };
+        let Some(files) = self.files.clone() else {
+            return refused(NO_FOLDERS);
+        };
+        if location.len() > MAX_PICKED_FOLDER_BYTES {
+            return refused(FOLDER_TOO_LONG);
+        }
+        let Ok(place) = Arc::clone(&self.at_once).try_acquire_owned() else {
+            return refused(FOLDERS_BUSY);
+        };
+        let events = self.events.clone();
+        self.handle.spawn(async move {
+            let looking = tokio::task::spawn_blocking(move || {
+                // Held until the disk has answered, however long ago the
+                // person was told it took too long.
+                let _place = place;
+                files.real_folder(&location)
+            });
+            let folder = match tokio::time::timeout(FOLDER_WAIT, looking).await {
+                Ok(Ok(folder)) => folder,
+                Ok(Err(_)) => {
+                    tracing::warn!(request_id, "looking at a picked folder failed");
+                    Err(FOLDER_NOT_LOOKED.to_owned())
+                }
+                Err(_) => {
+                    tracing::warn!(request_id, "a picked folder was not found in time");
+                    Err(FOLDER_TOO_SLOW.to_owned())
+                }
+            };
+            let _ = events.send(Self::answer(request_id, folder)).await;
+        });
+    }
 }
 
 /// The list of actions the desk decides with, kept where it can be read
@@ -157,14 +232,23 @@ impl WorkflowTitles {
 }
 
 impl WorkflowDesk {
+    /// `files` looks at this computer's folders for a person who picks one.
+    /// It is the same port the runner of the built-in actions is built with.
     pub(crate) fn start(
         store: Option<Arc<dyn MemoryStore>>,
         artifacts: ArtifactRuntime,
+        files: Option<Arc<dyn WorkflowFiles>>,
         events: Sender<Event>,
         turned_off: Sender<WorkflowId>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
         let (messages, inbox) = async_channel::bounded(QUEUE);
+        let folders = Folders {
+            files,
+            events: events.clone(),
+            handle: handle.clone(),
+            at_once: Arc::new(tokio::sync::Semaphore::new(FOLDERS_AT_ONCE)),
+        };
         let titles = WorkflowTitles::default();
         let actions = builtin_actions();
         let catalogue = DeskCatalogue::new(&actions);
@@ -179,6 +263,7 @@ impl WorkflowDesk {
             entries: None,
             asked: Mutex::new(None),
             quiet: false,
+            folders: folders.clone(),
         };
         let task = handle.spawn(worker.run(inbox));
         Self {
@@ -186,6 +271,7 @@ impl WorkflowDesk {
             events,
             titles,
             catalogue,
+            folders,
             task,
         }
     }
@@ -196,6 +282,15 @@ impl WorkflowDesk {
     }
 
     pub(crate) fn send(&self, command: DeskCommand) {
+        // A folder is looked up at once, beside the queue: it touches no
+        // workflow, and a slow disk must not hold up a save.
+        let command = match command {
+            DeskCommand::ResolveFolder {
+                request_id,
+                location,
+            } => return self.folders.resolve(request_id, location),
+            other => other,
+        };
         let (id, request_id) = named_in(&command);
         if self.messages.try_send(Message::Command(command)).is_err() {
             let _ = self.events.try_send(Event::WorkflowDesk(DeskEvent::Failed {
@@ -407,7 +502,8 @@ impl DefinitionSource for DeskDefinitions {
 /// nothing else to say which command it is about.
 fn named_in(command: &DeskCommand) -> (Option<WorkflowId>, Option<u64>) {
     match command {
-        DeskCommand::List => (None, None),
+        // A folder's own event answers for it, under its number.
+        DeskCommand::List | DeskCommand::ResolveFolder { .. } => (None, None),
         DeskCommand::CreateDraft { request_id, .. } => (None, Some(*request_id)),
         DeskCommand::Open { id }
         | DeskCommand::ApplyEdits { id, .. }
@@ -534,6 +630,7 @@ struct Worker {
     /// Whether the command being answered is a quiet read, whose answer the
     /// screens are not told.
     quiet: bool,
+    folders: Folders,
 }
 
 impl Worker {
@@ -747,6 +844,15 @@ impl Worker {
             DeskCommand::TurnOn { id, seen, by } => self.turn_on(&id, seen, by).await,
             DeskCommand::TurnOff { id } => self.turn_off(&id).await,
             DeskCommand::Delete { id } => self.delete(&id).await,
+            // The handle answers this beside the queue. One that came
+            // through the queue all the same is answered the same way.
+            DeskCommand::ResolveFolder {
+                request_id,
+                location,
+            } => {
+                self.folders.resolve(request_id, location);
+                Ok(())
+            }
         }
     }
 
@@ -1660,6 +1766,7 @@ mod tests {
             let desk = WorkflowDesk::start(
                 None,
                 artifacts.clone(),
+                None,
                 sender,
                 turned_off,
                 &tokio::runtime::Handle::current(),
@@ -2125,6 +2232,11 @@ mod tests {
     /// would find itself after one was added.
     #[test]
     fn a_change_of_the_list_of_actions_forgets_every_way_back() {
+        // Nothing here waits: the worker is only built, and it is built with
+        // somewhere to start work it never starts.
+        let idle = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let (events, _kept) = async_channel::unbounded();
         let artifacts = ArtifactRuntime::new(None, events.clone(), dir.path().into(), None);
@@ -2148,13 +2260,19 @@ mod tests {
         let mut worker = Worker {
             artifacts,
             records: Records::Session(BTreeMap::new()),
-            events,
+            events: events.clone(),
             catalogue: ActionCatalogue::default(),
             asked: Mutex::new(None),
             turned_off: async_channel::unbounded().0,
             titles: WorkflowTitles::default(),
             shown_catalogue: DeskCatalogue::new(&ActionCatalogue::default()),
             quiet: false,
+            folders: Folders {
+                files: None,
+                events,
+                handle: idle.handle().clone(),
+                at_once: Arc::new(tokio::sync::Semaphore::new(FOLDERS_AT_ONCE)),
+            },
             entries: Some(BTreeMap::from([(
                 id.clone(),
                 Entry {

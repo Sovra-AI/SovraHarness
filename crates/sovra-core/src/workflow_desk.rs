@@ -179,6 +179,17 @@ pub enum DeskCommand {
     Delete {
         id: WorkflowId,
     },
+    /// Find where a folder the person just picked really is on this
+    /// computer, with every shortcut on the way to it followed, so that a
+    /// step is pointed at the place itself. A step pointed at a shortcut is
+    /// refused when it runs. Nothing is changed and no workflow is named.
+    /// Answered with [`DeskEvent::FolderResolved`].
+    ResolveFolder {
+        /// Given back with the answer.
+        request_id: u64,
+        /// The location the folder picker gave.
+        location: String,
+    },
 }
 
 impl DeskCommand {
@@ -198,7 +209,9 @@ impl DeskCommand {
             | Self::RestoreVersion { .. }
             | Self::TurnOn { .. }
             | Self::TurnOff { .. }
-            | Self::Delete { .. } => true,
+            | Self::Delete { .. }
+            // It looks at the person's disk, where they pointed.
+            | Self::ResolveFolder { .. } => true,
         }
     }
 }
@@ -1066,6 +1079,13 @@ pub enum DeskEvent {
     Deleted {
         id: WorkflowId,
     },
+    /// The answer to [`DeskCommand::ResolveFolder`]: where the folder really
+    /// is, which is what a step is given, or why a workflow cannot use it,
+    /// in plain words.
+    FolderResolved {
+        request_id: u64,
+        folder: Result<String, String>,
+    },
     /// Something could not be read or saved. In plain words; nothing here is
     /// the checker's.
     Failed {
@@ -1104,9 +1124,36 @@ pub struct DeskState {
     pub created: Option<(u64, WorkflowId)>,
     /// The last thing that could not be read or saved, in plain words.
     pub notice: Option<String>,
+    /// The folders that were looked up, the newest last: one answer for each
+    /// request number, at most [`MAX_FOLDER_ANSWERS`].
+    pub folders: Vec<FolderAnswer>,
+}
+
+/// How many answers about picked folders a screen keeps.
+pub const MAX_FOLDER_ANSWERS: usize = 8;
+/// The longest location of a picked folder Sovra looks up.
+pub const MAX_PICKED_FOLDER_BYTES: usize = 4_096;
+
+/// Where a picked folder really is, or why a workflow cannot use it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderAnswer {
+    /// The number the request carried.
+    pub request_id: u64,
+    /// The real location, which is what a step is given, or the reason in
+    /// plain words.
+    pub folder: Result<String, String>,
 }
 
 impl DeskState {
+    /// The answer to the folder request numbered `request_id`, once it has
+    /// come.
+    pub fn folder(&self, request_id: u64) -> Option<&Result<String, String>> {
+        self.folders
+            .iter()
+            .find(|answer| answer.request_id == request_id)
+            .map(|answer| &answer.folder)
+    }
+
     pub fn apply(&mut self, event: &DeskEvent) {
         match event {
             DeskEvent::Listed { workflows } => {
@@ -1178,6 +1225,17 @@ impl DeskState {
                     self.open = None;
                 }
                 self.made(id);
+            }
+            DeskEvent::FolderResolved { request_id, folder } => {
+                // The latest answer for a request number is the one kept.
+                self.folders
+                    .retain(|answer| answer.request_id != *request_id);
+                self.folders.push(FolderAnswer {
+                    request_id: *request_id,
+                    folder: folder.clone(),
+                });
+                let over = self.folders.len().saturating_sub(MAX_FOLDER_ANSWERS);
+                self.folders.drain(..over);
             }
             DeskEvent::Failed { message, .. } => self.notice = Some(message.clone()),
         }
@@ -1289,7 +1347,8 @@ impl HelperAnswer {
             DeskEvent::ProposalSettled { .. }
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
-            | DeskEvent::Deleted { .. } => Self::Failed {
+            | DeskEvent::Deleted { .. }
+            | DeskEvent::FolderResolved { .. } => Self::Failed {
                 message: "Sovra's helper cannot ask for that.".to_owned(),
             },
         }

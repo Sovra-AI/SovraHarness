@@ -859,9 +859,19 @@ async fn serve(
     // The desk names each workflow it turns off; whatever runs workflows
     // listens, and the desk knows nothing more of it.
     let (workflow_turned_off, workflows_turned_off) = async_channel::unbounded();
+    // What looks at this computer's folders is handed over for the built-in
+    // actions. The desk asks the same one where a folder a person picked
+    // really is.
+    let workflow_files = workflow_services
+        .as_ref()
+        .and_then(|services| match &services.actions {
+            WorkflowActions::BuiltIn { files } => Some(Arc::clone(files)),
+            WorkflowActions::Runner(_) => None,
+        });
     let workflow_desk = workflow_desk::WorkflowDesk::start(
         memory.clone(),
         artifact_library.clone(),
+        workflow_files,
         events.clone(),
         workflow_turned_off,
         &handle,

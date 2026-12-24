@@ -1075,3 +1075,84 @@ fn a_workflow_pointed_at_sovras_own_folder_is_refused_and_changes_nothing() {
     assert_eq!(everything_in(&documents), Vec::<String>::new());
     sovra.close();
 }
+
+/// Asks where a picked folder really is, as a screen does after its picker.
+fn resolved(
+    sovra: &mut Sovra,
+    request_id: u64,
+    location: &std::path::Path,
+) -> Result<String, String> {
+    let answer = sovra.desk(DeskCommand::ResolveFolder {
+        request_id,
+        location: location.to_str().unwrap().to_owned(),
+    });
+    match answer {
+        DeskEvent::FolderResolved {
+            request_id: answered,
+            folder,
+        } => {
+            assert_eq!(answered, request_id);
+            folder
+        }
+        other => panic!("the folder is answered for: {other:?}"),
+    }
+}
+
+#[test]
+fn a_picked_folder_is_found_on_the_real_disk_and_sovras_own_is_refused() {
+    let computer = Computer::new("picked-folder");
+    let documents = computer.documents();
+    let invoices = documents.join("Invoices");
+    std::fs::create_dir_all(&invoices).unwrap();
+    let own = computer.sovras_folder();
+    let mut sovra = computer.start_as_the_app_does();
+
+    // An ordinary folder is where it was picked.
+    assert_eq!(
+        resolved(&mut sovra, 1, &invoices),
+        Ok(invoices.to_str().unwrap().to_owned())
+    );
+
+    // One reached through a shortcut comes back as the place itself, which
+    // is what a step is then given.
+    #[cfg(unix)]
+    {
+        let shortcut = documents.join("Shortcut to invoices");
+        std::os::unix::fs::symlink(&invoices, &shortcut).unwrap();
+        assert_eq!(
+            resolved(&mut sovra, 2, &shortcut),
+            Ok(invoices.to_str().unwrap().to_owned())
+        );
+    }
+
+    // Sovra's own folder, and a folder inside it, are refused in plain words.
+    for (request_id, inside) in [(3, own.clone()), (4, own.join("memory"))] {
+        assert_eq!(
+            resolved(&mut sovra, request_id, &inside),
+            Err(
+                "Sovra keeps its own files there, so a workflow cannot use that folder.".to_owned()
+            ),
+            "{}",
+            inside.display()
+        );
+    }
+
+    // A folder that is not there, and something that is not a folder.
+    let gone = documents.join("Not here");
+    assert_eq!(
+        resolved(&mut sovra, 5, &gone),
+        Err(format!("There is no folder at \"{}\".", gone.display()))
+    );
+    let file = documents.join("a.txt");
+    std::fs::write(&file, "words").unwrap();
+    assert_eq!(
+        resolved(&mut sovra, 6, &file),
+        Err(format!("\"{}\" is not a folder.", file.display()))
+    );
+
+    // Nothing was made or changed by looking.
+    let mut left = everything_in(&documents);
+    left.retain(|name| name != "Shortcut to invoices");
+    assert_eq!(left, ["Invoices", "a.txt"]);
+    sovra.close();
+}

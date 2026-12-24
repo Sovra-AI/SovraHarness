@@ -1632,13 +1632,48 @@ See [Asking the desk from inside Sovra](#asking-the-desk-from-inside-sovra).
 replaces is kept as a version first, unless a version already holds it, so a
 restore is taken back by restoring that one. What is in use does not move.
 
+### Finding where a picked folder really is
+
+A step is refused at run time when its folder is reached through a shortcut,
+so a screen must store a folder's real location. It asks the desk when a
+person picks one:
+
+| | |
+| --- | --- |
+| Command | `DeskCommand::ResolveFolder { request_id, location }`: a number of the screen's own, and the location the folder picker gave |
+| Answer | `DeskEvent::FolderResolved { request_id, folder }`: the same number, and `Ok` with the real location or `Err` with why a workflow cannot use it, in plain words |
+| State | `DeskState::folder(request_id)`: the latest answer for that number. At most `MAX_FOLDER_ANSWERS` (8) are kept, the newest |
+
+- **It is a person's command.** `HelperRequest` has no kind for it, so
+  nothing that acts for the helper can have Sovra look at a folder.
+- **The file port answers.** The desk is handed the same
+  `Arc<dyn WorkflowFiles>` the runner of the built-in actions is built with
+  ([What the app hands over](#what-the-app-hands-over)) and calls
+  `real_folder`. A folder that is not there, is not a folder, cannot be
+  looked into or is one of Sovra's own is refused in the port's own words.
+  A runtime started without a file port answers "This copy of Sovra cannot
+  look at folders."
+- **It waits beside the desk's queue, and not for long.** The port blocks,
+  so the look-up runs off the async threads, and it does not go through the
+  queue: a slow disk holds up no save. After five seconds the answer is
+  "Sovra could not find that folder in time. It may be on a disk that is slow
+  or not connected. Try again." Four folders are looked at at once, and a
+  disk that never answers keeps its place until it does; a fifth request
+  meanwhile is told "Sovra is still looking at other folders. Try again in a
+  moment."
+- **A location longer than 4,096 bytes is not looked at**, and a location is
+  never logged.
+- **Nothing is changed**, and no workflow is named: the screen puts the real
+  location into a step with an ordinary edit afterwards.
+
 ### What a screen reads
 
 `DeskState` is folded from the events and sits in `WorkspaceState` as
 `workflow_desk`. It holds the list (`WorkflowRow`: id, title, the title as
 shown, on, changes not in use, a suggestion waiting, ready, and why it cannot
 be opened when it cannot), one open workflow (`WorkflowView`), the last
-refusal and the last thing that could not be saved.
+refusal, the last thing that could not be saved, and the answers about
+picked folders.
 
 `WorkflowView` has the working copy, its hash, the checker's report, the
 sentences, the "What this can do" card, the suggestions, what widened since
@@ -2506,7 +2541,9 @@ own records as they were.
   is, with every link resolved, or a plain reason it cannot be used: it is
   not there, it is not a folder, it cannot be looked into, or it is one of
   Sovra's own. The screen stores what it gets back, so a home folder that is
-  itself a link works and the card shows where the files really are.
+  itself a link works and the card shows where the files really are. A
+  screen reaches it through the desk
+  ([Finding where a picked folder really is](#finding-where-a-picked-folder-really-is)).
 - **Sovra's own folders are off limits.** A folder is refused when it is one
   of the folders the runner was built with, lies inside one, or holds one:
   `Sovra keeps its own files there, so a workflow cannot use that folder.` The
@@ -2589,8 +2626,10 @@ record folder and never in a folder a workflow names:
   unless someone has removed that too.
 - **Stray working files are not cleared away.** A working file is left only
   by a crash, and is cleared by the next call with the same key.
-- **No screen calls `real_folder` yet**, so until one does a folder whose
-  location has a link in it is only refused, with its real place named.
+- **No screen sends `ResolveFolder` yet**
+  ([Finding where a picked folder really is](#finding-where-a-picked-folder-really-is)),
+  so until one does a folder whose location has a link in it is only
+  refused, with its real place named.
 - **Between a last look and the step it guards there is a moment.** A file
   swapped for another in that moment is caught where it can be (the open
   refuses a link, and a moved file is compared with the one that was read),
