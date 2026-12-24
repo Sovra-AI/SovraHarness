@@ -665,3 +665,93 @@ limits, an added question.
 An edit on a workflow of the largest size Sovra allows is made in well under
 a quarter of a second in a debug build. An accepted edit reads the workflow
 with the checker once. One that may be refused for a finding reads it twice.
+
+## Where runs are kept
+
+`crates/sovra-store-surreal/src/workflows.rs` implements the `WorkflowStore`
+port on the embedded database that already holds memory. It is the storage
+adapter, and nothing uses it yet: the app does not hand it to anything, and
+there is still no driver.
+
+`SurrealStore` implements both `MemoryStore` and `WorkflowStore`. The
+database lets one opening hold a folder at a time and turns a second away, so
+both ports are served by one opened store and its clones.
+
+| Table | Holds | Key |
+| --- | --- | --- |
+| `workflow_entry` | The journal: one row for each entry | Run and position |
+| `workflow_run` | One row for each run: the head (how many entries, the hash of the last), the highest owner on any entry, the workflow, when it started, whether it is still going | Run |
+| `workflow_wait` | Questions waiting for an answer | Run and the question's name (`WaitId::key`) |
+| `workflow_timer` | Every moment a run must be looked at again | Run and place in the list |
+| `workflow_trigger` | Which run an event started | Workflow and event |
+| `workflow_counter` | The last owner number handed out | One row |
+
+- **An entry is kept as the text of its JSON.** The database has its own
+  numbers, tells "missing" from "null" in its own way and orders the names in
+  a row itself. An entry is named by the hash of its exact content, so it is
+  stored as text, which comes back byte for byte. Before an entry is written
+  it is read back from that text and its hash compared. Questions and timers
+  in the index are kept the same way.
+- **Every write is one transaction.** The entry, the head and the index go in
+  together or not at all. The index is the one `RunIndex::of` gives, replaced
+  whole: the adapter never folds a journal and decides nothing about a run.
+- **The refusals are checked inside that transaction**, against the run's
+  row, in this order: no such run, an entry that names another run, an entry
+  that is not the next one (its number is not the count, or it does not
+  follow the last hash), an owner lower than one already in the journal. Two
+  writers racing for one position write the same rows, so the database lets
+  one commit; the other is run again and refused.
+- **Starting a run claims its event and writes the first entry together.** An
+  event that was already used answers with the run it started and writes
+  nothing. The first entry is held to the rule every other entry is: it
+  names this run, it is entry 0 and it follows nothing. A run that already
+  has a journal is refused and never written over.
+- **Owner numbers come from one row**, so each is higher than every one
+  before it, across restarts.
+- **What is waiting is found without reading a journal.** Runs in progress,
+  runs started since a time, open questions and due timers are each one
+  query on an index of the tables above.
+- **Sizes are bounded.** An entry larger than 4 MiB as text is refused before
+  anything is written, and so is an index larger than that. The largest
+  result the core accepts is about 1.6 MiB as text. A name longer than 1024
+  bytes is refused. Entry and owner numbers above the largest signed 64-bit
+  number are refused, because the database's whole numbers are signed.
+- **Nothing an entry holds is logged.** The adapter logs the run, the entry
+  number, the owner and the size. Errors carry at most 300 bytes of the
+  database's own words.
+
+### The tables on a folder that already exists
+
+The workflow tables are defined outside the definitions every store has
+carried, with a fingerprint of their own in `meta:workflow_schema`. A folder
+written before workflows existed gains them the first time it is opened, and
+nothing it holds is changed. Memory's indexes are not rebuilt, and the
+memory schema version stays where it was, so an earlier Sovra still opens the
+folder and leaves the workflow tables alone.
+
+### Every commit waits for the disk
+
+`StoreConfig::address` opens the embedded store as
+`surrealkv://<folder>?sync=every`. That is what the pinned database (3.3.5)
+does when nothing is said, so nothing changes for a folder that already
+exists. It is stated so that a later version with another default cannot
+weaken it without a line of Sovra changing.
+
+The database drops a setting it cannot read without an error and falls back
+to its default. A test therefore listens to what the database reports when it
+opens: it must say it syncs every commit, and the same test hears "never"
+when it opens a second folder with `sync=never`.
+
+### What is proven, and what is not
+
+- A child process drives runs through the adapter and is killed at random
+  moments (`crash_durability_tests.rs`). After each kill every acknowledged
+  entry is there, every journal passes `load`, the index is the index of each
+  journal as it stands, and the next child takes the unfinished run over.
+- **A power cut is not tested.** A killed process leaves the operating
+  system's memory of written files intact. For the same reason the kill test
+  cannot tell whether a commit waited for the disk: run once with the address
+  changed to `sync=never`, it passed too.
+- A database put back whole to an earlier moment is not detected, as above:
+  the head, the index, the used events and the owner counter go back with
+  the entries. An owner number could then be handed out a second time.
