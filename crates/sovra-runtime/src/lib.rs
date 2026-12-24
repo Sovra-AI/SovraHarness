@@ -81,6 +81,7 @@ pub use mcp::{
 pub use terminal::TerminalConfig;
 mod teams;
 mod training;
+pub mod workflows;
 pub use ai_tiers::LayaSetup;
 pub use groups::{GroupServices, QrEncoder, TransportFactory, TransportFuture};
 pub use models::ModelsConfig;

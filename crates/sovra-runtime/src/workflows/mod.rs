@@ -1,0 +1,428 @@
+//! The workflow driver: the service that carries workflow runs forward.
+//!
+//! The pure core (`sovra_core::workflows`) says what a run must do next. This
+//! module does it, and writes every outcome into the run's journal through the
+//! [`WorkflowStore`](sovra_core::workflows::WorkflowStore) port. It owns:
+//!
+//! - one task for each run that is doing something right now ([`run`]), and
+//!   none for a run that waits for a person or a time;
+//! - one timer for the whole driver ([`timers`]), which sleeps until the
+//!   earliest moment any run must be looked at again;
+//! - taking over the runs an earlier Sovra left unfinished;
+//! - stopping one run, every run of one workflow, or everything.
+//!
+//! Everything it needs arrives through [`DriverPorts`]. It names no database,
+//! carries out no action itself, and reads no clock but the one it is given.
+//!
+//! It is a service with a Rust API and nothing else: no `Command`, no `Event`
+//! and no screen reach it yet.
+
+mod control;
+mod driver;
+mod gate;
+mod run;
+mod signals;
+mod timers;
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use sovra_core::workflows::{
+    ActionCatalogue, ActionRunner, Definition, DefinitionHash, NotRunReason, RunId, RunState,
+    RunView, TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
+};
+use sovra_core::{LocalZone, Timestamp};
+
+pub use driver::{Notices, Stopped, StoppedEverything, WorkflowDriver};
+
+/// Where a driver finds the exact version of a workflow a run keeps to.
+///
+/// A run names its workflow and the hash it started with, and finishes on that
+/// version whatever is edited later. The real source arrives with the piece
+/// that keeps workflows; [`MemoryDefinitions`] is enough for tests.
+#[async_trait]
+pub trait DefinitionSource: Send + Sync {
+    /// The version `hash` of `workflow`, or `None` when Sovra no longer has it.
+    async fn definition(
+        &self,
+        workflow: &WorkflowId,
+        hash: DefinitionHash,
+    ) -> Result<Option<Arc<Definition>>, WorkflowError>;
+}
+
+/// Workflow versions kept in memory.
+#[derive(Debug, Default)]
+pub struct MemoryDefinitions {
+    kept: Mutex<BTreeMap<(WorkflowId, DefinitionHash), Arc<Definition>>>,
+}
+
+impl MemoryDefinitions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Keeps this version, and gives back the hash a start names it by.
+    pub fn keep(&self, definition: Definition) -> DefinitionHash {
+        let hash = definition.hash();
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((definition.id.clone(), hash), Arc::new(definition));
+        hash
+    }
+}
+
+#[async_trait]
+impl DefinitionSource for MemoryDefinitions {
+    async fn definition(
+        &self,
+        workflow: &WorkflowId,
+        hash: DefinitionHash,
+    ) -> Result<Option<Arc<Definition>>, WorkflowError> {
+        Ok(self
+            .kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(workflow.clone(), hash))
+            .cloned())
+    }
+}
+
+/// The time, read once where it is needed and passed down. The core never
+/// reads a clock, and the driver reads only this one, so a test moves time by
+/// hand.
+#[derive(Clone)]
+pub struct WorkflowClock {
+    now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
+    day_start: Arc<dyn Fn(Timestamp) -> Timestamp + Send + Sync>,
+}
+
+const DAY_MS: i64 = 86_400_000;
+
+impl WorkflowClock {
+    /// `now` says what time it is. `day_start` gives the first instant of the
+    /// person's own day that holds an instant: what "runs per day" counts from.
+    pub fn new(
+        now: impl Fn() -> Timestamp + Send + Sync + 'static,
+        day_start: impl Fn(Timestamp) -> Timestamp + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            now: Arc::new(now),
+            day_start: Arc::new(day_start),
+        }
+    }
+
+    /// This computer's clock, with a day that starts at midnight in the zone
+    /// `zone` finds, or at midnight UTC while it finds none.
+    pub fn system(zone: impl Fn() -> Option<LocalZone> + Send + Sync + 'static) -> Self {
+        Self::new(crate::schedules::now, move |at| {
+            // Minutes east of UTC at that moment. A day on which the clocks
+            // change is an hour out at one end, which a daily count can bear.
+            let east = zone().map_or(0, |zone| i64::from(zone.offset_minutes_at(at))) * 60_000;
+            let local = at.0.saturating_add(east);
+            Timestamp(local.saturating_sub(local.rem_euclid(DAY_MS)) - east)
+        })
+    }
+
+    pub(crate) fn now(&self) -> Timestamp {
+        (self.now)()
+    }
+
+    pub(crate) fn day_start(&self, at: Timestamp) -> Timestamp {
+        (self.day_start)(at)
+    }
+}
+
+impl std::fmt::Debug for WorkflowClock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkflowClock").finish_non_exhaustive()
+    }
+}
+
+/// How long the driver waits for things that are not a step's own deadline.
+/// The defaults suit a running Sovra; a test shortens them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DriverSettings {
+    /// The longest the timer sleeps before it looks at the store again. The
+    /// computer may have slept, or its clock may have been set, in between.
+    pub longest_nap: Duration,
+    /// How soon the timer looks again while something that is due has not
+    /// moved: its store could not be reached, or its run cannot go on.
+    pub retry_nap: Duration,
+    /// How long a runner is given to say whether a lost call already
+    /// happened, before a person is asked instead.
+    pub settle_wait: Duration,
+    /// How many times an entry that could not be saved is tried again.
+    pub save_tries: u32,
+    /// The pause before each of those tries.
+    pub save_pause: Duration,
+    /// How many unfinished runs are read back at once when Sovra starts or
+    /// when many fall due together.
+    pub loads_at_once: usize,
+    /// How long a start waits while unfinished runs from an earlier Sovra
+    /// are still being read back. No start is decided before they are, so
+    /// after this long the caller is told `Busy` and nothing is started.
+    pub start_wait: Duration,
+    /// The most starts that did not happen the driver remembers. The oldest
+    /// is forgotten first.
+    pub not_run_kept: usize,
+    /// The most runs the driver lists as set aside.
+    pub set_aside_kept: usize,
+    /// How many notices a subscriber may fall behind before it is told it
+    /// missed some.
+    pub notices_kept: usize,
+}
+
+impl Default for DriverSettings {
+    fn default() -> Self {
+        Self {
+            longest_nap: Duration::from_secs(60),
+            retry_nap: Duration::from_secs(5),
+            settle_wait: Duration::from_secs(10),
+            save_tries: 3,
+            save_pause: Duration::from_millis(500),
+            loads_at_once: 16,
+            start_wait: Duration::from_secs(5),
+            not_run_kept: 200,
+            set_aside_kept: 500,
+            notices_kept: 256,
+        }
+    }
+}
+
+/// Everything a driver is given when it starts.
+#[derive(Clone)]
+pub struct DriverPorts {
+    pub store: Arc<dyn WorkflowStore>,
+    pub runner: Arc<dyn ActionRunner>,
+    pub catalogue: Arc<ActionCatalogue>,
+    pub definitions: Arc<dyn DefinitionSource>,
+    pub clock: WorkflowClock,
+    pub settings: DriverSettings,
+}
+
+impl std::fmt::Debug for DriverPorts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DriverPorts")
+            .field("settings", &self.settings)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What starts a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartTrigger {
+    /// One press of **Run**. `press` is minted once, where the button is
+    /// pressed, and carried unchanged through every hop: the same press
+    /// delivered twice is then still one run.
+    ByHand { press: String, by: Who },
+    /// The moment a scheduled run was due.
+    AtATime { due_at: Timestamp },
+}
+
+impl StartTrigger {
+    pub(crate) fn event(&self) -> TriggerEventId {
+        match self {
+            Self::ByHand { press, .. } => TriggerEventId::by_hand(press),
+            Self::AtATime { due_at } => TriggerEventId::at_a_time(*due_at),
+        }
+    }
+}
+
+/// A request to start one run of one exact version of a workflow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartRequest {
+    pub workflow: WorkflowId,
+    pub definition: DefinitionHash,
+    pub trigger: StartTrigger,
+    pub input: BTreeMap<String, Value>,
+}
+
+/// What came of asking for a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartOutcome {
+    /// The run has started.
+    Started { run: RunId },
+    /// The run is recorded and waits its turn behind the one that is going.
+    Queued { run: RunId },
+    /// This event already started a run. Nothing new was started.
+    AlreadyStarted { run: RunId },
+    /// The workflow skips a run while one is going. Nothing was started.
+    Skipped,
+    /// It did not start and is on the not-run list.
+    NotRun { why: NotRunWhy },
+}
+
+/// Why a run that was asked for did not start and was not queued.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotRunWhy {
+    /// One of the workflow's own limits.
+    Limit(NotRunReason),
+    /// Everything is stopped until a person lets workflows run again.
+    EverythingStopped,
+}
+
+impl NotRunWhy {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Limit(limit) => limit.words(),
+            Self::EverythingStopped => "Every workflow is stopped until you let them run again.",
+        }
+    }
+}
+
+/// A start that did not happen. Kept so a person can see it and run it by
+/// hand; it claimed nothing, so the same event may still start a run later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotRun {
+    pub workflow: WorkflowId,
+    pub definition: DefinitionHash,
+    pub trigger: TriggerEventId,
+    pub at: Timestamp,
+    pub why: NotRunWhy,
+}
+
+/// Why the driver does nothing more with a run for now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetAsideWhy {
+    /// Its history has a gap, a changed entry or a cut-short end.
+    Damaged,
+    /// Sovra no longer has the version of the workflow the run keeps to.
+    NoDefinition,
+    /// Another copy of Sovra has taken the run over.
+    TakenOver,
+}
+
+/// A run in progress the driver is not carrying forward, and why, in words a
+/// person can read. The run is left exactly as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetAside {
+    pub run: RunId,
+    pub workflow: WorkflowId,
+    pub why: SetAsideWhy,
+    pub reason: String,
+}
+
+/// What changed about a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunChange {
+    Started,
+    /// Recorded, and waiting its turn.
+    Queued,
+    /// The journal has a new entry.
+    Entry,
+    /// A question was opened: the run now waits for a person.
+    NeedsYou,
+    Ended,
+    SetAside,
+}
+
+/// A small note that something changed. It never holds what an entry holds:
+/// whoever wants the details asks for the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    Run {
+        run: RunId,
+        workflow: WorkflowId,
+        /// How many entries the run's journal now holds.
+        entries: u64,
+        what: RunChange,
+    },
+    /// A start that did not happen was put on the not-run list.
+    NotRun { workflow: WorkflowId },
+    /// Everything was stopped, or let run again.
+    EverythingStopped { stopped: bool },
+    /// The subscriber fell behind and this many notices were dropped. It
+    /// should read what it shows again.
+    Missed { count: u64 },
+}
+
+/// One run, read back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunSnapshot {
+    /// What the journal adds up to. For a damaged journal, as far as it can
+    /// be read.
+    pub state: RunState,
+    /// The run step by step. `None` when Sovra no longer has the version of
+    /// the workflow the run keeps to.
+    pub view: Option<RunView>,
+    /// Why the journal cannot be trusted, when it cannot, as a sentence.
+    pub damage: Option<String>,
+    /// The run is recorded and waits behind another run of its workflow. It
+    /// has started nothing. Its journal alone cannot say so: it reads like a
+    /// run that has just started.
+    pub waiting_its_turn: bool,
+    /// The driver is not carrying this run forward, and why.
+    pub set_aside: Option<SetAside>,
+}
+
+impl RunSnapshot {
+    /// Where the run stands, in the sentence a screen should show.
+    ///
+    /// It is the core's own sentence for the run, with the things only the
+    /// driver knows said first: a run that is set aside says why, a journal
+    /// that cannot be trusted says so, and a run that waits behind another
+    /// says "Waiting for its turn."
+    pub fn status_words(&self) -> String {
+        if let Some(aside) = &self.set_aside {
+            return aside.reason.clone();
+        }
+        if let Some(damage) = &self.damage {
+            return damage.clone();
+        }
+        if self.waiting_its_turn {
+            return WAITING_ITS_TURN.to_owned();
+        }
+        self.view
+            .as_ref()
+            .map_or_else(|| run::NO_DEFINITION.to_owned(), |view| view.status.clone())
+    }
+}
+
+/// What a screen shows for a run that waits behind another of its workflow.
+pub const WAITING_ITS_TURN: &str = "Waiting for its turn.";
+
+/// Where the driver stands, from its own accounting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriverReport {
+    /// The owner number this driver writes into every entry.
+    pub owner: u64,
+    /// Who stopped everything, while everything is stopped.
+    pub everything_stopped: Option<Who>,
+    /// Tasks carrying a run right now. A waiting run has none.
+    pub run_tasks: usize,
+    /// Runs in progress the driver knows of, waiting ones included. Each
+    /// costs one small entry and no task.
+    pub runs_known: usize,
+    /// Runs recorded and waiting their turn, the one that has waited longest
+    /// first. Read back, such a run looks like one that has just started:
+    /// only this list says it is waiting.
+    pub queued: Vec<RunId>,
+    /// Unfinished runs from an earlier Sovra that are still being read back.
+    pub recovering: usize,
+    /// Starts that did not happen, oldest first.
+    pub not_run: Vec<NotRun>,
+    /// Runs in progress the driver is not carrying forward.
+    pub set_aside: Vec<SetAside>,
+}
+
+/// What the driver refuses or cannot do. Written for a person to read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DriverError {
+    /// The core or the store said no, in its own words.
+    #[error(transparent)]
+    Workflow(#[from] WorkflowError),
+    #[error("Sovra does not have that version of the workflow")]
+    UnknownWorkflow,
+    #[error("Sovra is doing nothing more with this run. {reason}")]
+    SetAside { why: SetAsideWhy, reason: String },
+    /// Try again in a moment. From a start, it means Sovra is still reading
+    /// back the runs an earlier Sovra left, and has started nothing. From an
+    /// answer or a stop, too much is already waiting for that run.
+    #[error("Sovra cannot take this just now; try again in a moment")]
+    Busy,
+    #[error("the part of Sovra that runs workflows has shut down")]
+    Closed,
+}

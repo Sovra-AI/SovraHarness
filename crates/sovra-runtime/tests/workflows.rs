@@ -1,0 +1,40 @@
+//! The workflow driver, driven through its own API.
+//!
+//! Each test starts a driver on a store and a runner the test owns, and
+//! asserts on the journal the driver wrote and on what the runner saw. A
+//! "restart" is a second driver on the same store; a "crash" stops the first
+//! one dead at an exact point (see `workflows/support.rs`).
+
+#[path = "workflows/support.rs"]
+mod support;
+
+#[path = "workflows/answers.rs"]
+mod answers;
+#[path = "workflows/bounds.rs"]
+mod bounds;
+#[path = "workflows/crashes.rs"]
+mod crashes;
+#[path = "workflows/damage.rs"]
+mod damage;
+#[path = "workflows/faults.rs"]
+mod faults;
+#[path = "workflows/refusals.rs"]
+mod refusals;
+#[path = "workflows/standing.rs"]
+mod standing;
+#[path = "workflows/starting.rs"]
+mod starting;
+#[path = "workflows/starting_up.rs"]
+mod starting_up;
+#[path = "workflows/stopping.rs"]
+mod stopping;
+#[path = "workflows/timers.rs"]
+mod timers;
+#[path = "workflows/two_drivers.rs"]
+mod two_drivers;
+#[path = "workflows/unknown.rs"]
+mod unknown;
+#[path = "workflows/waiting.rs"]
+mod waiting;
+#[path = "workflows/whole.rs"]
+mod whole;

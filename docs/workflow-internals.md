@@ -10,9 +10,10 @@ run or see a workflow in Sovra yet. The design it follows is the
 
 | Built | Not built |
 | --- | --- |
-| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | The driver in the runtime that does what `next` says |
-| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | Anything that carries a built-in action out |
-| A Workflows page and a view that draws the picture, both wired to nothing | Any `Command` or `Event`, and any screen wired to the engine |
+| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | Anything that carries a built-in action out |
+| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | Any `Command` or `Event`: none reaches the driver, and no screen is wired to the engine |
+| A driver in the runtime that does what `next` says ([The driver](#the-driver)), which nothing starts yet | The driver and the real database run together: the layering rules keep the runtime from depending on the database crate, even in its tests |
+| A Workflows page and a view that draws the picture, both wired to nothing | |
 
 ## The parts
 
@@ -384,9 +385,14 @@ a later piece.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
   same time, Run another workflow.
-- The driver in the runtime, and anything that carries a built-in action out.
-- Any `Command` or `Event`, and any screen wired to the engine. A Workflows
-  page and a view that draws the picture exist, and neither is wired to it.
+- Anything that carries a built-in action out. [The driver](#the-driver) is
+  built and is handed a runner; Sovra has no runner to hand it.
+- Any `Command` or `Event`. None reaches the driver, the app does not start
+  it, and no screen is wired to the engine. A Workflows page and a view that
+  draws the picture exist, and neither is wired to it.
+- The driver and the real database run together. The layering rules keep the
+  runtime from depending on the database crate, even in its tests, so the
+  driver is tested on a store kept in memory and the adapter is tested alone.
 
 ## The workflow as a picture
 
@@ -956,3 +962,249 @@ when it opens a second folder with `sync=never`.
 - A database put back whole to an earlier moment is not detected, as above:
   the head, the index, the used events and the owner counter go back with
   the entries. An owner number could then be handed out a second time.
+
+## The driver
+
+`crates/sovra-runtime/src/workflows/` is the service that carries runs
+forward. It does what `next` says, writes every outcome into the journal
+through the `WorkflowStore` port, and picks unfinished runs up again when
+Sovra starts.
+
+**It is a service with a Rust API and nothing else.** No `Command` or `Event`
+reaches it, the app does not start it, and no screen shows a run. It is given
+a runner and has none of its own: the built-in actions are still not carried
+out by anything in Sovra.
+
+| File | Holds |
+| --- | --- |
+| `mod.rs` | What a driver is given (`DriverPorts`), the types its API speaks, `DefinitionSource`, `WorkflowClock` |
+| `driver.rs` | `WorkflowDriver`, the handle, and the one task behind it that decides starts, turns and who gets a stop or an answer |
+| `run.rs` | The task that carries one run: ask `next`, write the entry, act, write how it ended |
+| `timers.rs` | The one timer of the whole driver |
+| `gate.rs` | What the driver refuses by itself until the gate exists |
+| `control.rs` | Where "stop everything" is remembered |
+| `signals.rs` | How a stop, an answer or a nudge reaches a run's task |
+
+```mermaid
+flowchart LR
+    A["Caller<br/>start, answer, stop"] --> S["Supervisor<br/>one task"]
+    T["Timer<br/>one task"] -- "these runs are due" --> S
+    S -- "starts a task for a run<br/>that has something to do" --> R["Run task<br/>one for each active run"]
+    R -- "entry first, then the action" --> J[("Journal<br/>through the store port")]
+    R -- "one call" --> X["Runner<br/>through the runner port"]
+    J -- "what is due" --> T
+```
+
+### What it is given
+
+Everything arrives when it starts, in `DriverPorts`: the store, the runner,
+the action catalogue, a `DefinitionSource`, a clock and a few waiting times.
+
+- **`DefinitionSource`** hands back one exact version of a workflow, by its
+  name and hash. A run keeps to the version it started with, so the driver
+  asks for that one. `MemoryDefinitions` keeps versions in memory for tests;
+  the real source comes with the piece that keeps workflows.
+- **`WorkflowClock`** says what time it is and where the person's day starts.
+  The driver reads no other clock, so a test moves time by hand.
+
+### What a caller can do
+
+Every method is on `WorkflowDriver`, which is cheap to clone.
+
+| Method | Does |
+| --- | --- |
+| `start_run(StartRequest)` | Starts a run of one version of a workflow for one event: a press by hand with its press id, or a time it was due |
+| `answer(run, wait, by, answer, content)` | Answers an open question: who, what, and the hash of the question they were shown |
+| `stop_run(run, by)` | Stops one run |
+| `stop_workflow(workflow, by)` | Stops every run of one workflow that is in progress |
+| `stop_everything(by)` and `resume_everything()` | Stops every run and refuses every start, until told otherwise |
+| `run(run)` | One run read back as a `RunSnapshot`: its state, its steps as `RunView`, why its journal cannot be trusted when it cannot, whether it waits its turn, and whether the driver set it aside |
+| `runs_in_progress()`, `open_questions()` | What the store's index lists |
+| `report()` | The driver's own accounting: its tasks, the runs it knows, the runs waiting their turn, the not-run list, the runs it set aside |
+| `subscribe()` | Notices of what changed |
+| `recovered()`, `look_at_timers()`, `shutdown()` | Wait until unfinished runs are read back; look at the clock now; stop |
+
+A notice is small: which run, which workflow, how many entries its journal
+now holds, and whether it started, asked, ended or was set aside. It never
+holds what an entry holds. A subscriber that falls more than 256 notices
+behind is told how many it missed and reads again.
+
+**One sentence says where a run stands.** `RunSnapshot::status_words` gives
+the sentence a screen shows. It is the core's own sentence for the run, with
+what only the driver knows said first:
+
+| The run | The sentence |
+| --- | --- |
+| Was set aside | The reason it was set aside |
+| Has a journal that cannot be trusted | What is wrong with the journal |
+| Waits behind another run of its workflow | "Waiting for its turn." |
+| Any other | The core's sentence: `RunView::status` |
+
+### Starting
+
+- **The limits decide.** The driver counts the workflow's runs in progress,
+  those waiting their turn and those started today, and asks `may_start`.
+  The answer is one of five: started, waiting its turn, already started by
+  this event, skipped, or not run.
+- **One event, one run.** The store claims the event and writes the first
+  entry together, so the same event never starts two runs, whatever the
+  timing and whichever copy of Sovra asked.
+- **A run that waits its turn is in the journal.** It is claimed like any
+  start and has only its first entry. It keeps its place after a restart,
+  and the same event delivered again is told which run it is. When the run
+  before it ends, the one that has waited longest goes. Its time limit counts
+  from when it was claimed, so a run that waits past its limit ends without
+  starting. By its journal it looks like a run that has just started: the
+  core has no word for "waiting its turn". Its snapshot says so
+  (`waiting_its_turn`), and `report()` lists these runs.
+- **Too much is refused before anything is written.** What a run is started
+  with is bounded by the core ([Everything in an entry is
+  bounded](#everything-in-an-entry-is-bounded)). A start with more is refused
+  in the core's words. It writes nothing and does not use the event up, so
+  the same press with less still starts its run.
+- **A start that did not happen is kept**, on a list of at most 200, with
+  why: a daily limit, a full queue, or everything stopped. It claimed
+  nothing, so the same event can still start a run later. A skip is the
+  workflow's own setting and is not listed.
+
+### Carrying a run
+
+A run has a task only while it has something to do. The task:
+
+1. takes what arrived for the run: a stop first, then answers;
+2. asks `next`;
+3. writes the entry each effect starts with, at the head of the journal,
+   **before** it does anything;
+4. for a step, calls the runner, and writes how the call ended;
+5. ends when `next` has nothing for it. The journal and its index are then
+   all that is left of the run.
+
+- **The state is kept by applying each entry that was written.** The journal
+  is read again only when the store says another writer got there first.
+- **The deadline is kept.** The task waits for the runner until the step's
+  deadline and no longer. Then it stops waiting, and `next` says to write
+  that no answer came. A runner that never answers holds up nothing.
+- **A result is checked before it is written**: small enough to keep and of
+  the shape the action declares. One that fails is "cannot tell", because
+  the action was called.
+- **Before a person is asked whether a step happened, the runner is.** For a
+  try nobody can vouch for, of a step that is not safe to repeat, the driver
+  calls `already_happened` with the same call and waits a short time. A clear
+  answer is written. Without one, the question the core opens stands.
+- **An answer the core refuses is not written.** The caller is told why in
+  the core's words, and no step runs because of it.
+- **No undo is run.** `next` asks for none, so the driver has nothing to do
+  for one. The way back each step declares is still written with the step.
+
+### What is refused before a gate exists
+
+There is no gate yet. Until there is, one function,
+`gate::refused_before_the_gate`, refuses two things:
+
+- a call whose facts say it leaves this computer, a look-up included;
+- an action the runner does not list.
+
+The step is written first and then `RefusedByGate`, with a sentence a person
+can read. No runner is called and none is asked. The run ends as "a step was
+not allowed". The gate replaces that one function.
+
+### Waiting, and the one timer
+
+- **A waiting run holds no task.** A run that waits for a person, a time or
+  its turn costs its rows in the store and one small entry in the driver:
+  its workflow, the event that started it and two times.
+- **One timer serves every run.** It asks the store what falls due within the
+  next minute, sleeps until the earliest of those, and names the runs that
+  are due. It reads no journal. A run that starts to wait for something
+  sooner rings it.
+- **It looks again at least once a minute**, so a computer that slept or a
+  clock that was set is noticed.
+- **The port has no "what is next" query.** `due_timers` takes an instant,
+  so the timer asks for everything due up to a minute ahead. A query for the
+  earliest moment alone would let it sleep longer.
+
+### Starting again after a crash
+
+When a driver starts it takes a new owner number, lists the runs in progress
+and reads each one back, sixteen at a time.
+
+- **A run that reads back whole is taken over.** The driver writes `Resumed`
+  with its number and goes on from what `next` says. What that means for a
+  step that was running is in the table under
+  [What happens after a crash](#what-happens-after-a-crash).
+- **A run that does not read back is set aside.** A gap, a changed entry or a
+  cut-short end means the run is listed with the reason in plain words, and
+  left exactly as it is. Nothing is written to it, an answer or a stop for it
+  is turned away, and it no longer counts as a run of its workflow, so the
+  workflow can run again.
+- **A run whose version of the workflow is gone is set aside too.** It can
+  still be stopped.
+- **No start is decided until every run has been read back**, and no start
+  hangs. A start that arrives before then waits for it, five seconds at
+  most. After that the caller is told `Busy`, which from a start always means
+  "Sovra is still starting up", and nothing was started. A run the store
+  cannot hand over is tried again every five seconds and counts as not read
+  back until it is.
+
+### Two copies of Sovra on one store
+
+The copy that started later has the higher number and owns every run. The
+store refuses an entry from the earlier copy. When that happens, the earlier
+copy stops what it is doing with the run at once and reads it back. If a
+newer owner has written to it, the run is set aside as taken over. Because a
+step is written before it is called, a copy that can no longer write can no
+longer start a step.
+
+### Stopping
+
+| Stop | Writes | Holds after a restart because |
+| --- | --- | --- |
+| One run | `Stopped`, then `Finished` | Both are in the journal |
+| Every run of a workflow | The same, for each run in progress, waiting ones included | The same. It does not keep the workflow from starting again: turning a workflow off is not built |
+| Everything | A marker, then the same for every run | The marker is a run in the store |
+
+- **A stop needs no runner and no AI.** It is one journal entry.
+- **A stop returns once it is in the journal.** From then on the run starts
+  nothing. An action already running is heard out, or given up on at its
+  deadline, and the run then ends as stopped.
+- **"Stop everything" is remembered as a run.** The store port keeps runs and
+  has no place for a setting. So stopping everything starts a marker run of a
+  workflow called `sovra.stop-everything`, a name no person's workflow can
+  have, and letting workflows run again ends it. While a marker run is in
+  progress, every start is refused. A driver that starts and finds one stops
+  each run it takes over, which finishes a stop that a crash cut short.
+- **A marker that cannot be read keeps everything stopped.** Letting
+  workflows run again is then refused with the reason.
+
+### What is logged
+
+Run and step names, entry numbers, kinds and counts. Never an input, a
+result, the words of a question or an answer.
+
+### What is proven, and what is not
+
+The tests in `crates/sovra-runtime/tests/workflows/` drive the service
+through its API and read the journal and what the runner saw.
+
+- **Killed at every point.** A workflow that reads, tells, asks and then does
+  something that cannot be put back is stopped dead after each of its ten
+  entries, and just before and just after each of its three calls. A second
+  driver on the same store ends the run every time. The last step is done
+  once and called once. A step that is safe to repeat is called again under
+  the same key. A last step lost in the middle of its call ends in "Sovra
+  cannot tell whether this happened".
+- The same event delivered twenty times at once, through one driver and
+  through two, starts one run.
+- A thousand runs waiting on a question hold no task, and each wakes when
+  answered.
+- A store that fails on an entry, whether or not the entry was written, and
+  a runner that panics: no step is called that was not written down, and
+  none is called twice.
+- A step that is given more than a run's history keeps ends the run before
+  its action is called. A start with too much is refused and writes nothing.
+- A start while unfinished runs cannot be read back is told to try again
+  after its short wait, and starts nothing. Once they are read back, the
+  same start is decided with them counted.
+- **The store in these tests is in memory.** The runtime may not depend on
+  the database crate. That the database keeps what it is given is proven in
+  that crate; the two have not been run together.
