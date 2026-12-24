@@ -17,10 +17,19 @@
 //! missing, repeated, foreign or altered entry is never acted on: the fold
 //! stops there and [`next`] refuses to go on.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+// What only a trial run has: see `trial.rs`.
+mod trial;
+
+pub(super) use trial::WouldRecord;
+pub use trial::{
+    Assumed, Assumption, NotDone, StandIn, TrialAction, TrialFacts, Would, WouldAsk, WouldDo,
+    WouldEnd, WouldStep, WouldWait,
+};
 
 use super::WorkflowError;
 use super::check::{check, place_noun};
@@ -66,7 +75,28 @@ impl TriggerEventId {
     pub fn at_a_time(due_at: Timestamp) -> Self {
         Self(format!("slot:{}", due_at.0))
     }
+
+    /// One press of **Try it**. `press` is minted once where the button is
+    /// pressed, as for [`Self::by_hand`].
+    ///
+    /// A trial has names of its own, so the claim a store keeps for one is
+    /// apart from every real run's: trying a workflow never uses up the
+    /// event a real run would start on, and a real run never blocks a trial.
+    /// The keys of a trial's steps are made from this name too, so no step
+    /// of a trial carries the key a real run's step would.
+    pub fn trying(press: &str) -> Self {
+        Self(format!("{TRYING}{press}"))
+    }
+
+    /// Whether this is the name of a press of **Try it**. The journal takes
+    /// such a name only from a trial run, and a trial run takes no other.
+    pub fn is_trying(&self) -> bool {
+        self.0.starts_with(TRYING)
+    }
 }
+
+/// How the name of every press of **Try it** starts.
+const TRYING: &str = "try:";
 
 /// Which pass of the repeats around a step this is: one index for each
 /// **For each** the step sits in, outermost first.
@@ -317,6 +347,16 @@ pub struct Covered {
     pub leaves_computer: bool,
     /// The way back the action declares for this call.
     pub undo: Option<UndoDeclaration>,
+    /// Only in a trial run: the inputs that rest on a step that was not
+    /// really done, by name. What `inputs` holds for one of these is a
+    /// stand-in and never real data. Empty in every real run, and left out
+    /// of the saved form then.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "unique_map"
+    )]
+    pub stand_ins: BTreeMap<String, StandIn>,
 }
 
 impl Covered {
@@ -331,6 +371,8 @@ impl Covered {
             class: planned.class,
             leaves_computer: planned.leaves_computer,
             undo: planned.undo.clone(),
+            // A step is only ever started on real values.
+            stand_ins: BTreeMap::new(),
         }
     }
 }
@@ -478,6 +520,42 @@ impl WaitOpened {
         expiry: Option<Expiry>,
         covers: Option<Covered>,
     ) -> Self {
+        Self::hashed(run, definition, wait, asked, who, expiry, covers, false)
+    }
+
+    /// A question asked in the trial run `run`.
+    ///
+    /// It is hashed apart from every question of a real run, whatever the
+    /// two runs are called: an answer names the hash, so a yes given while
+    /// trying a workflow can never be written into a real run, nor the other
+    /// way round. The journal of a trial takes only questions made here, and
+    /// the journal of a real run takes none of them.
+    pub fn in_trial(
+        run: &RunId,
+        definition: DefinitionHash,
+        wait: WaitId,
+        asked: Asked,
+        who: Vec<Who>,
+        expiry: Option<Expiry>,
+        covers: Option<Covered>,
+    ) -> Self {
+        Self::hashed(run, definition, wait, asked, who, expiry, covers, true)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "every part of a question, as its two public makers take them"
+    )]
+    fn hashed(
+        run: &RunId,
+        definition: DefinitionHash,
+        wait: WaitId,
+        asked: Asked,
+        who: Vec<Who>,
+        expiry: Option<Expiry>,
+        covers: Option<Covered>,
+        trial: bool,
+    ) -> Self {
         let mut opened = Self {
             wait,
             asked,
@@ -486,7 +564,7 @@ impl WaitOpened {
             who,
             expiry,
         };
-        opened.content = opened.content_in(run, definition);
+        opened.content = opened.content_in(run, definition, trial);
         opened
     }
 
@@ -495,7 +573,7 @@ impl WaitOpened {
         self.expiry.map(|expiry| expiry.at)
     }
 
-    fn content_in(&self, run: &RunId, definition: DefinitionHash) -> ContentHash {
+    fn content_in(&self, run: &RunId, definition: DefinitionHash, trial: bool) -> ContentHash {
         let shown = canonical_json(&(
             run,
             definition,
@@ -505,13 +583,20 @@ impl WaitOpened {
             &self.who,
             self.expiry,
         ));
-        let mut hasher = blake3::Hasher::new_derive_key("sovra workflow question v2");
+        // Two contexts, so no question of a trial can hash as a question of
+        // a real run does, even when everything written above is the same.
+        let context = if trial {
+            "sovra workflow trial question v1"
+        } else {
+            "sovra workflow question v2"
+        };
+        let mut hasher = blake3::Hasher::new_derive_key(context);
         hasher.update(shown.as_bytes());
         ContentHash(*hasher.finalize().as_bytes())
     }
 
-    fn is_sound(&self, run: &RunId, definition: DefinitionHash) -> bool {
-        self.content == self.content_in(run, definition)
+    fn is_sound(&self, run: &RunId, definition: DefinitionHash, trial: bool) -> bool {
+        self.content == self.content_in(run, definition, trial)
     }
 }
 
@@ -683,12 +768,100 @@ pub enum Outcome {
         step: StepId,
         reason: String,
     },
+    /// How a trial run ended. A trial ends as this and as nothing else, and
+    /// no real run ever does, so whoever reads an outcome cannot take a
+    /// trial for a run that did something.
+    Trial {
+        /// How it ended, as one of the outcomes above.
+        end: Box<Self>,
+        /// At how many steps a real run would have stopped for a fault or a
+        /// limit, on any of the ways through that the trial showed.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        would_stop_at: u32,
+    },
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde hands a field to `skip_serializing_if` by reference"
+)]
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 impl Outcome {
+    /// A trial's outcome with the trial taken off, and any other outcome as
+    /// it is: for whoever needs to know only how the walk ended.
+    pub fn without_trial(&self) -> &Self {
+        match self {
+            Self::Trial { end, .. } => end,
+            Self::Done
+            | Self::StoppedByStep { .. }
+            | Self::Stopped { .. }
+            | Self::Refused { .. }
+            | Self::NobodyAnswered { .. }
+            | Self::RefusedByGate { .. }
+            | Self::Failed { .. } => self,
+        }
+    }
+
+    /// Whether this is how a trial run ended.
+    pub fn is_trial(&self) -> bool {
+        matches!(self, Self::Trial { .. })
+    }
+
+    /// How a trial ended, in sentences that stand under the word
+    /// "Simulated": each says that nothing was changed, and none says that
+    /// a step ran.
+    fn trial_words(end: &Self, would_stop_at: u32) -> String {
+        let nothing = "Nothing was changed.";
+        let mut words = match end {
+            Self::Done => format!("Finished. {nothing}"),
+            Self::StoppedByStep { message, .. } => {
+                format!("Finished. {nothing} It would say: {message}")
+            }
+            Self::Stopped { why } => match why {
+                StopReason::ByPerson { .. } => format!("Stopped. {nothing} {}", why.words()),
+                StopReason::Limit { limit } => format!(
+                    "Stopped. {nothing} {} A real run would stop here too.",
+                    limit.words()
+                ),
+            },
+            Self::Refused { by, .. } => match by {
+                Who::Me => format!("Ended because you said no. {nothing}"),
+                Who::Person { name } => format!("Ended because {name} said no. {nothing}"),
+            },
+            Self::NobodyAnswered { .. } => format!(
+                "Ended because nobody answered in time, and no answer counts as a no. {nothing}"
+            ),
+            Self::RefusedByGate { reason, .. } => {
+                format!("Ended because a step was not allowed. {reason} {nothing}")
+            }
+            Self::Failed { reason, .. } => {
+                format!("Ended because a step could not be done. {reason} {nothing}")
+            }
+            // The journal never takes one trial ending inside another.
+            Self::Trial {
+                end,
+                would_stop_at: inner,
+            } => return Self::trial_words(end, would_stop_at.max(*inner)),
+        };
+        match would_stop_at {
+            0 => {}
+            1 => words.push_str(" A real run would stop at 1 step."),
+            many => {
+                words.push_str(" A real run would stop at ");
+                words.push_str(&many.to_string());
+                words.push_str(" steps.");
+            }
+        }
+        words
+    }
+
     /// How the run ended, in one or two sentences a person can read.
     pub fn words(&self) -> String {
         match self {
+            Self::Trial { end, would_stop_at } => Self::trial_words(end, *would_stop_at),
             Self::Done => "It finished. Every step that should run has run.".to_owned(),
             Self::StoppedByStep { message, .. } => format!("It finished and said: {message}"),
             Self::Stopped { why } => format!("It was stopped. {}", why.words()),
@@ -737,6 +910,13 @@ pub enum RunEvent {
         /// missing here is treated as [`ActionFacts::UNKNOWN`].
         #[serde(deserialize_with = "unique_map")]
         actions: BTreeMap<ActionName, ActionFacts>,
+        /// What makes this run a trial: there for a trial run and left out
+        /// for a real one, so every journal written before trials existed
+        /// reads as the real run it is. It is in the first entry and nowhere
+        /// else, so a run cannot become a trial, or stop being one, later.
+        /// Build a trial's first entry with [`start_trial`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trial: Option<TrialFacts>,
     },
     /// A newer driver took the run over. Tries left open by the old one are
     /// now known to be interrupted.
@@ -817,6 +997,15 @@ pub enum RunEvent {
     Finished {
         outcome: Outcome,
     },
+    /// Only in a trial run: what one step would do, written down in place
+    /// of doing it. Nothing is carried out for it, by anyone.
+    Would(WouldStep),
+    /// Only in a trial run: a question is treated as having run out of time
+    /// now, without waiting for its limit. What follows is what follows a
+    /// question nobody answered.
+    WaitCutShort {
+        wait: WaitId,
+    },
 }
 
 /// `text` cut to at most `most` bytes, on a whole letter, ending in "…" when
@@ -825,7 +1014,7 @@ pub enum RunEvent {
 /// A reason comes from outside: a service's own error can be any length. It
 /// is cut and never refused, because how a try ended must always be able to
 /// be written down.
-fn cut_to(text: impl Into<String>, most: usize) -> String {
+pub(super) fn cut_to(text: impl Into<String>, most: usize) -> String {
     const ELLIPSIS: &str = "…";
     let mut text = text.into();
     if text.len() <= most {
@@ -911,9 +1100,12 @@ impl RunEvent {
             | Self::UndoFinished { occurrence, .. }
             | Self::UndoFailed { occurrence, .. } => Some(occurrence),
             Self::WaitOpened(opened) => Some(&opened.wait.occurrence),
-            Self::WaitAnswered { wait, .. } | Self::WaitExpired { wait } => Some(&wait.occurrence),
+            Self::WaitAnswered { wait, .. }
+            | Self::WaitExpired { wait }
+            | Self::WaitCutShort { wait } => Some(&wait.occurrence),
             Self::TimerSet(timer) => Some(&timer.occurrence),
             Self::UndoStarted(undo) => Some(&undo.occurrence),
+            Self::Would(would) => Some(&would.occurrence),
         }
     }
 
@@ -938,7 +1130,9 @@ impl RunEvent {
             | Self::TimerFired { .. }
             | Self::LimitReached { .. }
             | Self::Stopped { .. }
-            | Self::Finished { .. } => false,
+            | Self::Finished { .. }
+            | Self::Would(_)
+            | Self::WaitCutShort { .. } => false,
         }
     }
 
@@ -954,7 +1148,9 @@ impl RunEvent {
             | Self::WaitAnswered { .. }
             | Self::WaitExpired { .. }
             | Self::TimerSet(_)
-            | Self::TimerFired { .. } => Some(WorkflowError::Stopped),
+            | Self::TimerFired { .. }
+            | Self::Would(_)
+            | Self::WaitCutShort { .. } => Some(WorkflowError::Stopped),
             Self::Started { .. }
             | Self::Resumed
             | Self::StepFinished { .. }
@@ -1118,6 +1314,9 @@ pub(super) struct WaitState {
     pub(super) at: Timestamp,
     pub(super) end: Option<WaitEnd>,
     pub(super) ended_at: Option<Timestamp>,
+    /// Only in a trial run: the question was treated as unanswered before
+    /// its time had come.
+    pub(super) cut_short: bool,
 }
 
 impl WaitState {
@@ -1174,6 +1373,8 @@ struct RunHead {
     /// When the run's own time is over.
     deadline: Timestamp,
     actions: BTreeMap<ActionName, ActionFacts>,
+    /// There for a trial run, and for no other.
+    trial: Option<TrialFacts>,
 }
 
 /// A journal entry the fold did not accept, and why.
@@ -1235,8 +1436,17 @@ pub struct RunState {
     sends: u32,
     halted: Option<StopReason>,
     finished: Option<Outcome>,
+    /// When the journal says the run ended.
+    finished_at: Option<Timestamp>,
     rejected: Vec<Rejected>,
     damage: Option<WorkflowError>,
+    /// Only in a trial run: what each step that was not really done would
+    /// do. A step has at most one.
+    would: BTreeMap<StepId, WouldRecord>,
+    /// Only in a trial run: the steps whose result is a stand-in, because
+    /// they were not really done. Whatever is taken from one of these is
+    /// never real data.
+    stand_ins: BTreeSet<StepId>,
 }
 
 /// The state a journal adds up to. An entry that does not fit is left out and
@@ -1371,7 +1581,9 @@ impl RunState {
                 | RunEvent::UndoFailed { .. }
                 | RunEvent::LimitReached { .. }
                 | RunEvent::Stopped { .. }
-                | RunEvent::Finished { .. },
+                | RunEvent::Finished { .. }
+                | RunEvent::Would(_)
+                | RunEvent::WaitCutShort { .. },
             ) => RunId::new(""),
         };
         JournalEntry {
@@ -1442,6 +1654,32 @@ impl RunState {
 
     pub fn outcome(&self) -> Option<&Outcome> {
         self.finished.as_ref()
+    }
+
+    /// When the run ended, once it has.
+    pub fn ended_at(&self) -> Option<Timestamp> {
+        self.finished_at
+    }
+
+    /// The entry that ends this run as `outcome`: a trial run ends as a
+    /// trial ([`Outcome::Trial`]) and a real run as what it is. [`next`]
+    /// already gives the right one; this is for a driver that has to end a
+    /// run by itself, such as one whose workflow is gone.
+    pub fn ending(&self, outcome: Outcome) -> RunEvent {
+        RunEvent::Finished {
+            outcome: self.as_this_run_ends(outcome),
+        }
+    }
+
+    /// `outcome` as this run may end with it.
+    fn as_this_run_ends(&self, outcome: Outcome) -> Outcome {
+        if !self.is_trial() || outcome.is_trial() {
+            return outcome;
+        }
+        Outcome::Trial {
+            end: Box::new(outcome),
+            would_stop_at: self.would_stop_at(),
+        }
     }
 
     /// Why the run was stopped, once a person or a limit has stopped it.
@@ -1746,12 +1984,16 @@ impl RunState {
         self.trouble(step, attempt).and_then(WaitState::decision)
     }
 
+    /// How often `action` has been used: every try of it, and in a trial
+    /// every time it was shown as what a step would do.
     fn calls_of(&self, action: &ActionName) -> usize {
-        self.steps
+        let tried = self
+            .steps
             .values()
             .flatten()
             .filter(|attempt| &attempt.planned.action == action)
-            .count()
+            .count();
+        tried + self.would_calls_of(action)
     }
 
     fn accept(&mut self, entry: &JournalEntry) -> Result<(), WorkflowError> {
@@ -1769,6 +2011,7 @@ impl RunState {
                 started_by,
                 run_time_ms,
                 actions,
+                trial,
             } = event
             else {
                 return Err(WorkflowError::NotStarted);
@@ -1776,6 +2019,16 @@ impl RunState {
             // The entry and the start it holds must name one run.
             if *run != entry.run {
                 return Err(WorkflowError::WrongRun);
+            }
+            // A trial is started by hand, under a name no real run has. So
+            // the event a store claims for a trial is never the event of a
+            // real run, and no key of a trial is the key of a real step.
+            let by_hand = match started_by {
+                StartedBy::ByHand { .. } => true,
+                StartedBy::AtATime { .. } => false,
+            };
+            if trial.is_some() != trigger.is_trying() || (trial.is_some() && !by_hand) {
+                return Err(WorkflowError::NotATrialStart);
             }
             // What a run is started with comes from whatever started it.
             Value::check_named(input).map_err(|_| WorkflowError::RunInputTooLarge)?;
@@ -1789,6 +2042,7 @@ impl RunState {
                 started_at: entry.at,
                 deadline: later(entry.at, *run_time_ms),
                 actions: actions.clone(),
+                trial: trial.clone(),
             });
             self.owner = entry.owner;
             return Ok(());
@@ -1880,8 +2134,19 @@ impl RunState {
                 answer,
                 content,
             } => self.on_answered(wait, by, answer, content, entry.at)?,
-            RunEvent::WaitExpired { wait } => self.on_wait_expired(wait, entry.at)?,
+            RunEvent::WaitExpired { wait } => self.on_wait_expired(wait, entry.at, false)?,
+            RunEvent::WaitCutShort { wait } => {
+                if !self.is_trial() {
+                    return Err(WorkflowError::OnlyInATrial);
+                }
+                self.on_wait_expired(wait, entry.at, true)?;
+            }
+            RunEvent::Would(would) => self.on_would(would, entry.at)?,
             RunEvent::TimerSet(timer) => {
+                // A trial notes how long a real run would wait and goes on.
+                if self.is_trial() {
+                    return Err(WorkflowError::TrialDoesNotWait);
+                }
                 if self.timers.contains_key(&timer.step) {
                     return Err(WorkflowError::TimerAlreadySet);
                 }
@@ -1899,6 +2164,9 @@ impl RunState {
                 step,
                 occurrence: _,
             } => {
+                if self.is_trial() {
+                    return Err(WorkflowError::TrialDoesNotWait);
+                }
                 let timer = self
                     .timers
                     .get_mut(step)
@@ -1909,7 +2177,14 @@ impl RunState {
                 }
                 timer.fired_at = Some(entry.at);
             }
-            RunEvent::UndoStarted(undo) => self.on_undo_started(undo, entry)?,
+            RunEvent::UndoStarted(undo) => {
+                // Putting a step back is itself a change, and a trial
+                // changed nothing that could be put back.
+                if self.is_trial() {
+                    return Err(WorkflowError::TrialChangesNothing);
+                }
+                self.on_undo_started(undo, entry)?;
+            }
             RunEvent::UndoFinished {
                 step,
                 occurrence: _,
@@ -1938,9 +2213,11 @@ impl RunState {
                 if self.in_flight_under(entry.owner).is_some() {
                     return Err(WorkflowError::StepStillRunning);
                 }
+                // A trial ends as a trial and a real run never does.
+                let end = self.how_it_ends(outcome)?;
                 // A stopped run ends as stopped, for the reason it was stopped,
                 // and no other run does.
-                let said = match outcome {
+                let said = match end {
                     Outcome::Stopped { why } => Some(why),
                     Outcome::Done
                     | Outcome::StoppedByStep { .. }
@@ -1948,11 +2225,13 @@ impl RunState {
                     | Outcome::NobodyAnswered { .. }
                     | Outcome::RefusedByGate { .. }
                     | Outcome::Failed { .. } => None,
+                    Outcome::Trial { .. } => return Err(WorkflowError::NotATrialEnding),
                 };
                 if said != self.halted.as_ref() {
                     return Err(WorkflowError::OutOfTurn);
                 }
                 self.finished = Some(outcome.clone());
+                self.finished_at = Some(entry.at);
             }
         }
         self.owner = entry.owner;
@@ -1969,6 +2248,20 @@ impl RunState {
         };
         if planned.path.0.last() != Some(&planned.step) {
             return Err(WorkflowError::UnknownStep);
+        }
+        // A trial really does a step only when the call reads and stays on
+        // this computer. Whatever a driver writes, a trial's journal never
+        // holds the start of anything else. The class is held to what the
+        // run recorded about the action further down, so a call cannot be
+        // written here as a read when it is not one.
+        if head.trial.is_some() {
+            if planned.class != EffectClass::Reads || planned.leaves_computer {
+                return Err(WorkflowError::TrialChangesNothing);
+            }
+            // What a step would do is shown once and is then not done.
+            if self.would.contains_key(&planned.step) {
+                return Err(WorkflowError::OutOfTurn);
+            }
         }
         // What a step is given may have come from outside, through an
         // earlier result, and every later fold reads it again.
@@ -2025,7 +2318,7 @@ impl RunState {
         if planned.undo != facts.undo_of_call(planned.class) {
             return Err(WorkflowError::WrongUndo);
         }
-        self.approval_of(planned)?;
+        self.approval_of(planned.approved_by.as_ref(), &Covered::of(planned))?;
         self.steps
             .entry(planned.step.clone())
             .or_default()
@@ -2055,19 +2348,27 @@ impl RunState {
     /// never plans one without its yes. A call a driver has learnt is
     /// stricter than declared has no question to point at; whether that call
     /// may go ahead is the gate's decision, made before the action is called.
-    fn approval_of(&self, planned: &StepPlanned) -> Result<(), WorkflowError> {
+    ///
+    /// `call` is the step as it is about to be started, or, in a trial, as
+    /// it would be: the same rule holds for what is shown as for what is
+    /// done.
+    fn approval_of(
+        &self,
+        approved_by: Option<&WaitId>,
+        call: &Covered,
+    ) -> Result<(), WorkflowError> {
         // The latest round of the question that stands before this step.
         let covering = self.waits.values().rfind(|wait| {
             wait.opened.covers.as_ref().is_some_and(|covers| {
-                covers.step == planned.step && covers.occurrence == planned.occurrence
+                covers.step == call.step && covers.occurrence == call.occurrence
             })
         });
-        match (&planned.approved_by, covering) {
+        match (approved_by, covering) {
             (Some(named), Some(wait)) if *named == wait.opened.wait => {
                 if !wait.is_yes() {
                     return Err(WorkflowError::NotApproved);
                 }
-                if wait.opened.covers != Some(Covered::of(planned)) {
+                if wait.opened.covers.as_ref() != Some(call) {
                     return Err(WorkflowError::NotWhatWasApproved);
                 }
                 Ok(())
@@ -2083,7 +2384,7 @@ impl RunState {
                         .opened
                         .expiry
                         .is_some_and(|expiry| expiry.then == WhenExpired::CarryOn);
-                if carried_on && planned.class != EffectClass::Final {
+                if carried_on && call.class != EffectClass::Final {
                     Ok(())
                 } else {
                     Err(WorkflowError::NotApproved)
@@ -2173,7 +2474,9 @@ impl RunState {
         {
             return Err(WorkflowError::AlreadyAsked);
         }
-        if !opened.is_sound(&head.run, head.definition) {
+        // A question is hashed for the kind of run it is asked in, so one
+        // made for a trial does not fit a real run, nor the other way round.
+        if !opened.is_sound(&head.run, head.definition, head.trial.is_some()) {
             return Err(WorkflowError::ContentChanged);
         }
         let step = &opened.wait.step;
@@ -2236,6 +2539,7 @@ impl RunState {
                 at,
                 end: None,
                 ended_at: None,
+                cut_short: false,
             },
         );
         Ok(())
@@ -2285,7 +2589,14 @@ impl RunState {
         Ok(())
     }
 
-    fn on_wait_expired(&mut self, wait: &WaitId, at: Timestamp) -> Result<(), WorkflowError> {
+    /// A question ran out of time. `cut_short` is the case only a trial has:
+    /// the question is treated as unanswered before its time has come.
+    fn on_wait_expired(
+        &mut self,
+        wait: &WaitId,
+        at: Timestamp,
+        cut_short: bool,
+    ) -> Result<(), WorkflowError> {
         let state = self.waits.get_mut(wait).ok_or(WorkflowError::UnknownWait)?;
         match state.end {
             Some(WaitEnd::Answered { .. }) => return Err(WorkflowError::AlreadyAnswered),
@@ -2298,11 +2609,12 @@ impl RunState {
             .opened
             .expires_at()
             .ok_or(WorkflowError::UnknownTimer)?;
-        if at < expires {
+        if at < expires && !cut_short {
             return Err(WorkflowError::TimerNotDue);
         }
         state.end = Some(WaitEnd::Expired);
         state.ended_at = Some(at);
+        state.cut_short = cut_short && at < expires;
         if let Asked::Question { answer, .. } = &state.opened.asked {
             self.results
                 .insert(wait.step.clone(), unanswered_result(answer));
@@ -2490,6 +2802,17 @@ fn later(at: Timestamp, ms: u64) -> Timestamp {
     Timestamp(at.0.saturating_add(i64::try_from(ms).unwrap_or(i64::MAX)))
 }
 
+/// What happens when round `round` of the question `step` asks runs out of
+/// time. The question passed to someone else is the last one: after it,
+/// silence is a no.
+fn when_unanswered(step: &AskStep, round: u32) -> WhenExpired {
+    match (&step.on_expiry, round) {
+        (OnExpiry::Skip, _) => WhenExpired::CarryOn,
+        (OnExpiry::AskSomeoneElse { .. }, 1) => WhenExpired::AskSomeoneElse,
+        (OnExpiry::Refuse | OnExpiry::AskSomeoneElse { .. }, _) => WhenExpired::Refuse,
+    }
+}
+
 /// What a driver must do for a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
@@ -2519,6 +2842,11 @@ pub enum Effect {
     ReachLimit { limit: LimitHit },
     /// Append `Finished`.
     Finish { outcome: Outcome },
+    /// Only for a trial run: append the entry and do nothing else. It says
+    /// what the step would do. **No action is called for it, no gate is
+    /// asked and no runner hears of it**: this is how a trial changes
+    /// nothing.
+    WouldDo { would: WouldStep },
 }
 
 impl Effect {
@@ -2549,6 +2877,7 @@ impl Effect {
             Self::Finish { outcome } => RunEvent::Finished {
                 outcome: outcome.clone(),
             },
+            Self::WouldDo { would } => RunEvent::Would(would.clone()),
         }
     }
 
@@ -2567,7 +2896,8 @@ impl Effect {
             | Self::SetTimer { .. }
             | Self::FireTimer { .. }
             | Self::ExpireWait { .. }
-            | Self::ReachLimit { .. } => false,
+            | Self::ReachLimit { .. }
+            | Self::WouldDo { .. } => false,
         }
     }
 }
@@ -2582,6 +2912,65 @@ pub fn start(
     trigger: TriggerEventId,
     input: BTreeMap<String, Value>,
     started_by: StartedBy,
+) -> Result<RunEvent, WorkflowError> {
+    // A real run never takes the name of a press of **Try it**: the journal
+    // would refuse its first entry, and a store would have claimed it.
+    if trigger.is_trying() {
+        return Err(WorkflowError::NotATrialStart);
+    }
+    first_entry(definition, catalogue, run, trigger, input, started_by, None)
+}
+
+/// The entry that starts a **trial run** of `definition`: the run behind
+/// **Try it**, which shows what the workflow would do before it is turned on.
+///
+/// A trial is a run with a journal like any other, and it is a trial from
+/// its first entry to its last. What makes it one:
+///
+/// - **Nothing is changed or sent.** A step is really carried out only when
+///   the call reads and stays on this computer. Every other step is written
+///   down as what it would do ([`RunEvent::Would`]) and is carried out by
+///   nobody. [`next`] never asks for more, and the journal refuses the start
+///   of anything else, whoever writes it.
+/// - **A step that was not done gives a stand-in** in place of its result,
+///   so the steps after it can still be shown.
+/// - **Questions are asked for real**, and an answer counts only here.
+/// - **It waits for nothing** but a person and a read.
+///
+/// `press` is the id of one press of **Try it**, minted where the button is
+/// pressed, as for [`TriggerEventId::by_hand`]. A trial is always started by
+/// hand, whatever the workflow's own **When** is.
+///
+/// Refused exactly when [`start`] would refuse: a workflow that may not be
+/// turned on cannot be tried either.
+pub fn start_trial(
+    definition: &Definition,
+    catalogue: &ActionCatalogue,
+    run: RunId,
+    press: &str,
+    input: BTreeMap<String, Value>,
+    by: Who,
+) -> Result<RunEvent, WorkflowError> {
+    first_entry(
+        definition,
+        catalogue,
+        run,
+        TriggerEventId::trying(press),
+        input,
+        StartedBy::ByHand { by },
+        Some(TrialFacts::of(definition, catalogue)),
+    )
+}
+
+/// The first entry of a run, real or trial.
+fn first_entry(
+    definition: &Definition,
+    catalogue: &ActionCatalogue,
+    run: RunId,
+    trigger: TriggerEventId,
+    input: BTreeMap<String, Value>,
+    started_by: StartedBy,
+    trial: Option<TrialFacts>,
 ) -> Result<RunEvent, WorkflowError> {
     if let Some(finding) = check(definition, catalogue).errors().next() {
         return Err(WorkflowError::NotReady(finding.message.clone()));
@@ -2598,6 +2987,7 @@ pub fn start(
         started_by,
         run_time_ms: definition.limits.run_time_ms,
         actions: facts_to_record(definition, catalogue),
+        trial,
     };
     // The first entry also holds what the run records about its actions,
     // which is as large as the catalogue made them. A start that could not
@@ -2638,6 +3028,12 @@ fn facts_to_record(
 }
 
 /// What a driver counts before it starts a run that is due.
+///
+/// **Trial runs are never counted**, in any of the three: trying a workflow
+/// uses up none of its runs for the day, holds no real run back and takes no
+/// place among the runs waiting their turn. [`Self::counting`] adds a run up
+/// by this rule. A trial itself is not put to [`may_start`] at all: it is
+/// started when a person presses **Try it**.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StartLoad {
     /// Runs of this workflow that have started and not ended.
@@ -2646,6 +3042,39 @@ pub struct StartLoad {
     pub queued: u32,
     /// Runs of this workflow started today, on the person's own calendar.
     pub started_today: u32,
+}
+
+impl StartLoad {
+    /// This load with the run in `run` counted in.
+    ///
+    /// `waiting_its_turn` is what only a driver knows: the run was claimed
+    /// and has not been given its turn yet. `day_start` is when the person's
+    /// day began. A trial run, and a run that has not started, add nothing.
+    #[must_use]
+    pub fn counting(
+        mut self,
+        run: &RunState,
+        waiting_its_turn: bool,
+        day_start: Timestamp,
+    ) -> Self {
+        let Some(started_at) = run.started_at() else {
+            return self;
+        };
+        if run.is_trial() {
+            return self;
+        }
+        if started_at >= day_start {
+            self.started_today = self.started_today.saturating_add(1);
+        }
+        if run.is_in_progress() {
+            if waiting_its_turn {
+                self.queued = self.queued.saturating_add(1);
+            } else {
+                self.in_progress = self.in_progress.saturating_add(1);
+            }
+        }
+        self
+    }
 }
 
 /// Why a run that was due did not start and was not queued. It goes on a list
@@ -2714,7 +3143,27 @@ pub fn may_start(limits: &Limits, load: StartLoad) -> StartDecision {
 ///
 /// `definition` must be the version the run started with; a run ignores later
 /// edits, and a different version is refused. A damaged journal is refused too.
+///
+/// For a trial run (see [`start_trial`]) the only step this ever asks to have
+/// carried out is a call that reads and stays on this computer. Everything
+/// else a step would do comes back as [`Effect::WouldDo`], which is one
+/// journal entry and nothing more.
 pub fn next(
+    state: &RunState,
+    definition: &Definition,
+    now: Timestamp,
+) -> Result<Vec<Effect>, WorkflowError> {
+    let effects = what_is_next(state, definition, now)?;
+    if state.is_trial() {
+        // The last look at what a trial is about to ask for, whatever the
+        // walk above worked out.
+        trial::held_to_a_trial(state, effects)
+    } else {
+        Ok(effects)
+    }
+}
+
+fn what_is_next(
     state: &RunState,
     definition: &Definition,
     now: Timestamp,
@@ -2768,11 +3217,16 @@ pub fn next(
         numbers: definition.numbers(),
         now,
     };
-    let effects = match walk.sequence(&definition.steps, &[]) {
-        Flow::Continue => vec![Effect::Finish {
-            outcome: Outcome::Done,
-        }],
-        Flow::Halt(effects) => effects,
+    let effects = if head.trial.is_some() {
+        // A trial walks the same tree by rules of its own: see `trial.rs`.
+        walk.trial()
+    } else {
+        match walk.sequence(&definition.steps, &[]) {
+            Flow::Continue => vec![Effect::Finish {
+                outcome: Outcome::Done,
+            }],
+            Flow::Halt(effects) => effects,
+        }
     };
     // The walk comes first, so the clock never hides what the journal already
     // shows: a run with nothing left to do is done, and a step that may have
@@ -2829,6 +3283,9 @@ struct Prepared {
     inputs: BTreeMap<String, Value>,
     class: EffectClass,
     leaves_computer: bool,
+    /// Only in a trial run: the inputs that rest on a step that was not
+    /// really done. Always empty in a real run.
+    stand_ins: BTreeMap<String, StandIn>,
 }
 
 /// Walks the tree from the top against what the journal already holds, and
@@ -2980,9 +3437,7 @@ impl<'a> Walk<'a> {
     /// The question about a try that went wrong. Only the person this Sovra
     /// belongs to answers it, and it waits however long that takes.
     fn trouble_question(&self, step: &DoStep, attempt: u32, asked: Asked) -> WaitOpened {
-        WaitOpened::new(
-            &self.head.run,
-            self.head.definition,
+        self.question(
             WaitId::trouble(&step.id, attempt),
             asked,
             vec![Who::Me],
@@ -2991,16 +3446,49 @@ impl<'a> Walk<'a> {
         )
     }
 
+    /// A question of this run, hashed for the kind of run it is: a trial's
+    /// questions are never those of a real run.
+    fn question(
+        &self,
+        wait: WaitId,
+        asked: Asked,
+        who: Vec<Who>,
+        expiry: Option<Expiry>,
+        covers: Option<Covered>,
+    ) -> WaitOpened {
+        let make = if self.head.trial.is_some() {
+            WaitOpened::in_trial
+        } else {
+            WaitOpened::new
+        };
+        make(
+            &self.head.run,
+            self.head.definition,
+            wait,
+            asked,
+            who,
+            expiry,
+            covers,
+        )
+    }
+
     /// Works out one call of `step`: its inputs with every reference looked
     /// up and checked, and what kind of call that makes it. `Err` ends the
     /// run with the reason.
     fn prepare(&self, step: &DoStep) -> Result<Prepared, Flow> {
-        let failed = |reason: String| {
+        self.prepare_or_say_why(step).map_err(|reason| {
             finish(Outcome::Failed {
                 step: step.id.clone(),
                 reason,
             })
-        };
+        })
+    }
+
+    /// [`Self::prepare`], with the reason the call cannot be worked out as
+    /// a sentence. A real run ends on it; a trial that is following a way
+    /// through it only assumed writes it down and goes on elsewhere.
+    fn prepare_or_say_why(&self, step: &DoStep) -> Result<Prepared, String> {
+        let failed = |reason: String| reason;
         let unknown = ActionFacts::UNKNOWN;
         let facts = self.head.actions.get(&step.action).unwrap_or(&unknown);
         // A place is written in the workflow. The checker refuses a workflow
@@ -3023,8 +3511,13 @@ impl<'a> Walk<'a> {
             }
         }
         let mut inputs = BTreeMap::new();
+        // Only a trial has stand-ins: in a real run no step's result is one.
+        let mut stand_ins = BTreeMap::new();
         for (name, input) in &step.inputs {
             let value = self.resolve(input).map_err(failed)?;
+            if let Some(stand_in) = self.stand_in_in(input) {
+                stand_ins.insert(name.clone(), stand_in);
+            }
             inputs.insert(name.clone(), value);
         }
         // Everything the step is given is written into the run's history
@@ -3042,6 +3535,10 @@ impl<'a> Walk<'a> {
         // used, so a value that came from outside stops the step before it acts.
         for (name, spec) in &facts.inputs {
             let refusal = match inputs.get(name) {
+                // A stand-in is of the right kind and is nothing more: what
+                // the text must be (a file name, an address) cannot be
+                // judged before the real value exists.
+                Some(value) if stand_ins.contains_key(name) => spec.refuses_kind(value),
                 Some(value) => spec.refuses(value),
                 None if spec.required => Some("it was not given".to_owned()),
                 None => None,
@@ -3054,11 +3551,14 @@ impl<'a> Walk<'a> {
                 )));
             }
         }
-        let class = facts.class_of_call(&inputs);
+        // A stand-in could turn out to be anything, so a call that rests on
+        // one is judged by the strictest it could be.
+        let class = facts.class_of_unsure_call(&inputs, |name| stand_ins.contains_key(name));
         Ok(Prepared {
             inputs,
             class,
             leaves_computer: facts.leaves_computer,
+            stand_ins,
         })
     }
 
@@ -3116,7 +3616,7 @@ impl<'a> Walk<'a> {
             approved_by: None,
             deadline: later(self.now, limits.step_time_ms).min(self.head.deadline),
         };
-        match self.approval(step, before, &planned, prepared.class) {
+        match self.approval(step, before, &Covered::of(&planned), prepared.class) {
             Ok(approved_by) => planned.approved_by = approved_by,
             Err(flow) => return flow,
         }
@@ -3132,11 +3632,14 @@ impl<'a> Walk<'a> {
     /// `declared` is the class of this call as its action declares it. A call
     /// that is final by that needs a yes. One a driver wrote as stricter on
     /// an earlier try was not declared so, and the gate answers for it.
+    ///
+    /// `call` is the step as it is about to be started or, in a trial, as it
+    /// would be: what a yes must have covered.
     fn approval(
         &self,
         step: &DoStep,
         before: Option<&Step>,
-        planned: &StepPlanned,
+        call: &Covered,
         declared: EffectClass,
     ) -> Result<Option<WaitId>, Flow> {
         let called = self.called(&step.id);
@@ -3164,9 +3667,7 @@ impl<'a> Walk<'a> {
             return if needs_a_yes { Err(no_yes()) } else { Ok(None) };
         };
         match &question.opened.covers {
-            Some(covers) if *covers == Covered::of(planned) => {
-                Ok(Some(question.opened.wait.clone()))
-            }
+            Some(covers) if covers == call => Ok(Some(question.opened.wait.clone())),
             Some(_) => Err(failed(format!(
                 "{called} is no longer exactly what was said yes to, so Sovra did not start it."
             ))),
@@ -3241,19 +3742,7 @@ impl<'a> Walk<'a> {
         if self.state.activity >= self.definition.limits.max_steps {
             return reach(LimitHit::Steps);
         }
-        let text = match self.render(&step.question) {
-            // A person is shown the whole question or none of it: one that
-            // came out too long to read is not cut, it ends the run.
-            Ok(text) if text.len() > MAX_SAID_BYTES => {
-                return finish(Outcome::Failed {
-                    step: step.id.clone(),
-                    reason: format!(
-                        "{} asks a question that came out too long to show. Put less of what \
-                         earlier steps gave back into it.",
-                        self.called(&step.id)
-                    ),
-                });
-            }
+        let text = match self.question_text(step) {
             Ok(text) => text,
             Err(reason) => {
                 return finish(Outcome::Failed {
@@ -3266,17 +3755,8 @@ impl<'a> Walk<'a> {
             Ok(covers) => covers,
             Err(flow) => return flow,
         };
-        // The question passed to someone else is the last one: after it,
-        // silence is a no.
-        let then = match (&step.on_expiry, round) {
-            (OnExpiry::Skip, _) => WhenExpired::CarryOn,
-            (OnExpiry::AskSomeoneElse { .. }, 1) => WhenExpired::AskSomeoneElse,
-            (OnExpiry::Refuse | OnExpiry::AskSomeoneElse { .. }, _) => WhenExpired::Refuse,
-        };
         Flow::Halt(vec![Effect::OpenWait {
-            wait: WaitOpened::new(
-                &self.head.run,
-                self.head.definition,
+            wait: self.question(
                 WaitId::question(&step.id, round),
                 Asked::Question {
                     text,
@@ -3285,11 +3765,27 @@ impl<'a> Walk<'a> {
                 who.to_vec(),
                 Some(Expiry {
                     at: later(self.now, expires_after_ms),
-                    then,
+                    then: when_unanswered(step, round),
                 }),
                 covers,
             ),
         }])
+    }
+
+    /// The words of the question `step` asks, with every earlier result
+    /// dropped in, or why it cannot be asked.
+    fn question_text(&self, step: &AskStep) -> Result<String, String> {
+        match self.render(&step.question) {
+            // A person is shown the whole question or none of it: one that
+            // came out too long to read is not cut, it ends the run.
+            Ok(text) if text.len() > MAX_SAID_BYTES => Err(format!(
+                "{} asks a question that came out too long to show. Put less of what earlier \
+                 steps gave back into it.",
+                self.called(&step.id)
+            )),
+            Ok(text) => Ok(text),
+            Err(reason) => Err(reason),
+        }
     }
 
     /// The action a yes to `step` lets through: the step directly after it,
@@ -3300,6 +3796,17 @@ impl<'a> Walk<'a> {
     /// call that cannot be worked out ends the run here, before it troubles
     /// anyone with a question about a step that cannot run.
     fn covered_by(&self, step: &AskStep, after: Option<&Step>) -> Result<Option<Covered>, Flow> {
+        self.covered_or_say_why(step, after)
+            .map_err(|(step, reason)| finish(Outcome::Failed { step, reason }))
+    }
+
+    /// [`Self::covered_by`], with the step that cannot be worked out and the
+    /// reason, for a trial that writes it down where a real run ends.
+    fn covered_or_say_why(
+        &self,
+        step: &AskStep,
+        after: Option<&Step>,
+    ) -> Result<Option<Covered>, (StepId, String)> {
         let asks_yes_or_no = match step.answer {
             AskKind::Approval => true,
             AskKind::Choice { .. } | AskKind::Form { .. } => false,
@@ -3311,22 +3818,30 @@ impl<'a> Walk<'a> {
             )
             | None => return Ok(None),
         };
-        let prepared = self.prepare(covered)?;
+        let prepared = self
+            .prepare_or_say_why(covered)
+            .map_err(|reason| (covered.id.clone(), reason))?;
         if !prepared.class.changes() {
             return Ok(None);
         }
+        Ok(Some(self.as_covered(covered, prepared)))
+    }
+
+    /// The call `prepared` of `step`, as a yes would cover it.
+    fn as_covered(&self, step: &DoStep, prepared: Prepared) -> Covered {
         let unknown = ActionFacts::UNKNOWN;
-        let facts = self.head.actions.get(&covered.action).unwrap_or(&unknown);
-        Ok(Some(Covered {
-            step: covered.id.clone(),
+        let facts = self.head.actions.get(&step.action).unwrap_or(&unknown);
+        Covered {
+            step: step.id.clone(),
             occurrence: Occurrence::default(),
-            action: covered.action.clone(),
-            connection: covered.connection,
+            action: step.action.clone(),
+            connection: step.connection,
             inputs: prepared.inputs,
             class: prepared.class,
             leaves_computer: prepared.leaves_computer,
             undo: facts.undo_of_call(prepared.class),
-        }))
+            stand_ins: prepared.stand_ins,
+        }
     }
 
     fn if_step(&self, step: &IfStep, path: &[StepId]) -> Flow {
@@ -3444,18 +3959,28 @@ impl<'a> Walk<'a> {
         for part in &template.0 {
             match part {
                 Part::Text(words) => text.push_str(words),
-                Part::From(reference) => match self.found(reference)? {
-                    Value::Text(words) => text.push_str(words),
-                    Value::Number(number) => text.push_str(&number.words()),
-                    Value::YesNo(yes) => text.push_str(if *yes { "yes" } else { "no" }),
-                    Value::List(_) | Value::Record(_) => {
-                        return Err(format!(
-                            "Sovra could not put {} into a sentence, because it is not one \
-                             piece of text.",
-                            field_words(&reference.field)
-                        ));
+                Part::From(reference) => {
+                    let said = match self.found(reference)? {
+                        Value::Text(words) => words.clone(),
+                        Value::Number(number) => number.words(),
+                        Value::YesNo(yes) => if *yes { "yes" } else { "no" }.to_owned(),
+                        Value::List(_) | Value::Record(_) => {
+                            return Err(format!(
+                                "Sovra could not put {} into a sentence, because it is not one \
+                                 piece of text.",
+                                field_words(&reference.field)
+                            ));
+                        }
+                    };
+                    // Only in a trial: a number or a yes that stands in for
+                    // one a step would have given back must never read as a
+                    // real one, so its place is taken by words that say so.
+                    if self.state.stand_ins.contains(&reference.step) {
+                        text.push_str(&self.stand_in_words(reference));
+                    } else {
+                        text.push_str(&said);
                     }
-                },
+                }
             }
             // A template can drop the same large result in many times over.
             // It is stopped as soon as it is more than Sovra keeps, and

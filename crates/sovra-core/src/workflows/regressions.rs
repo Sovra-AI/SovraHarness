@@ -66,6 +66,7 @@ impl Journal {
                 .into_iter()
                 .map(|name| (name.clone(), catalogue().facts(name)))
                 .collect(),
+            trial: None,
         };
         Self::beginning(definition, first)
     }

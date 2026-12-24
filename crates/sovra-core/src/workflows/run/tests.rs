@@ -2006,6 +2006,7 @@ fn compare(left: Value, test: Comparison) -> Result<bool, String> {
         started_at: Timestamp(0),
         deadline: Timestamp(1),
         actions: BTreeMap::new(),
+        trial: None,
     };
     let walk = Walk {
         state: &state,
@@ -2908,6 +2909,7 @@ fn unchecked(definition: Definition) -> Sim {
             .into_iter()
             .map(|name| (name.clone(), catalogue().facts(name)))
             .collect(),
+        trial: None,
     };
     let mut sim = Sim {
         definition,
@@ -3794,6 +3796,7 @@ fn what_a_run_is_started_with_is_bounded() {
         started_by,
         run_time_ms,
         actions,
+        trial: _,
         input: _,
     } = started.clone()
     else {
@@ -3808,6 +3811,7 @@ fn what_a_run_is_started_with_is_bounded() {
         started_by,
         run_time_ms,
         actions,
+        trial: None,
     };
     let empty = RunState::default();
     let entry = empty.entry(1, Timestamp(1_000), by_hand);
@@ -3913,6 +3917,8 @@ fn kind_of(event: &RunEvent) -> &'static str {
         RunEvent::LimitReached { .. } => "limit_reached",
         RunEvent::Stopped { .. } => "stopped",
         RunEvent::Finished { .. } => "finished",
+        RunEvent::Would(_) => "would",
+        RunEvent::WaitCutShort { .. } => "wait_cut_short",
     }
 }
 
@@ -4014,6 +4020,7 @@ fn the_largest_of_every_kind() -> Vec<RunEvent> {
                 due_at: Timestamp(i64::MAX),
             },
             run_time_ms: u64::MAX,
+            trial: None,
             actions,
         },
         RunEvent::Resumed,
