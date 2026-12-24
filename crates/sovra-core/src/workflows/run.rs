@@ -1502,15 +1502,20 @@ impl RunState {
         &self.rejected
     }
 
-    /// Steps Sovra cannot vouch for: the action was started, no result was ever
-    /// written, it is not safe to repeat, and nobody has decided yet. True of a
-    /// finished run too, so its history can say so.
+    /// Steps Sovra cannot vouch for: a try of the action may have gone through
+    /// with no result ever written, it is not safe to repeat, and nobody has
+    /// decided yet. That stays true when a later try is known to have failed:
+    /// the earlier one still may have happened. True of a finished run too,
+    /// so its history can say so.
     pub fn cannot_tell(&self) -> Vec<&StepId> {
         self.steps
             .iter()
             .filter(|(step, attempts)| {
                 attempts.last().is_some_and(|last| {
-                    self.is_lost(last)
+                    let failed_after_a_lost_try =
+                        matches!(last.outcome, Some(AttemptOutcome::Failed { .. }))
+                            && attempts.iter().any(Attempt::may_have_happened);
+                    (self.is_lost(last) || failed_after_a_lost_try)
                         && !last.planned.class.may_repeat()
                         && self.decision_on(step, last.planned.attempt).is_none()
                 })

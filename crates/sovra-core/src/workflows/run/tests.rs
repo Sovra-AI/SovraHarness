@@ -3049,6 +3049,7 @@ fn a_final_step_that_fails_after_a_lost_try_still_cannot_be_told() {
     assert_eq!(second.key, first.key);
     sim.fail_step(&second);
     // The second try did not happen for certain. The first still may have.
+    assert_eq!(sim.state().cannot_tell(), [&second.step]);
     let asked = sim.open_wait();
     assert_eq!(
         asked.asked,
