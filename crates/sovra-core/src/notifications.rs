@@ -63,7 +63,8 @@ pub enum NotificationKind {
     General,
     /// A coding agent: it needs the person, finished, or could not carry on.
     Agent,
-    /// A workflow: one of its runs waits for the person's answer.
+    /// A workflow: one of its runs waits for the person's answer, or its own
+    /// **Show a notification** step has something to say.
     Workflow,
 }
 

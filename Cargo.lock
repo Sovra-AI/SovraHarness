@@ -16232,6 +16232,7 @@ dependencies = [
  "lzma-rust2",
  "mime_guess",
  "ndarray 0.17.2",
+ "nix 0.32.0",
  "notify",
  "object 0.41.1",
  "plist",

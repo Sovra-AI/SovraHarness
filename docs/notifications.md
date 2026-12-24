@@ -109,7 +109,11 @@ flowchart LR
   is one such case: each open question is one item, taken away when it is
   answered or runs out of time
   ([Workflow internals](workflow-internals.md#the-bell-and-staying-when-the-window-closes)).
-  Nothing in the app runs a workflow yet, so nobody sees this item today.
+  The one exception has a notification and no event to stand for it: a
+  workflow's own **Show a notification** step posts through
+  `NotificationPoster`, which hands the item to the same inbox and hears
+  whether it was taken in. No screen starts a workflow yet, so nobody sees
+  either item today.
 - **Updates** (`sovra-runtime/src/updates.rs`) run on one worker, so checks,
   downloads and installs never overlap. The first check waits 20 seconds after
   start (skipped if one ran in the last hour), then every 6 hours plus a random
