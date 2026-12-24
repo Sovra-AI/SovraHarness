@@ -1,0 +1,1 @@
+- **Workflow groundwork is safer after a review.** The engine underneath workflows now asks for a plain yes before anything that cannot be put back, ties that yes to the exact action it was shown for, and never repeats a step that may already have happened. Nothing on screen changes yet.

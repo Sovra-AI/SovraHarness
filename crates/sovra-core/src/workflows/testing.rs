@@ -15,7 +15,12 @@ use super::effects::{
     ActionCatalogue, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, Phrase,
     StricterCall, TextRule, UndoDeclaration, UndoSource,
 };
-use crate::ScheduleCadence;
+use super::run::{
+    Answer, Effect, JournalEntry, RunEvent, RunId, RunState, StartedBy, StepPlanned,
+    TriggerEventId, WaitOpened, fold, next, start,
+};
+use super::start_time::StartTime;
+use crate::Timestamp;
 use crate::connection_catalogue::CatalogueKind;
 
 const HOUR_MS: u64 = 3_600_000;
@@ -230,7 +235,7 @@ pub(super) fn invoices() -> Definition {
         title: "Check new invoices".to_owned(),
         description: "Reads the newest invoice and asks before a large one is paid.".to_owned(),
         when: When::AtATime {
-            cadence: ScheduleCadence::Weekdays { hour: 9, minute: 0 },
+            cadence: StartTime::Weekdays { hour: 9, minute: 0 },
         },
         steps: vec![
             Step::Do(DoStep {
@@ -365,6 +370,11 @@ pub(super) fn invoice_json() -> &'static str {
 
 /// A workflow started by hand: look up the weather, ask the family what to do
 /// when it rains and send their choice, wait, then stop with a message.
+///
+/// It is kept exactly as it was first drawn, because the tests of the picture
+/// are written against its shape. The checker refuses it: the question before
+/// the message asks for a choice, and only a yes lets a message go. A test that
+/// needs a workflow that may be turned on uses [`morning_with_a_yes`].
 pub(super) fn morning() -> Definition {
     let sam = Who::Person {
         name: "Sam".to_owned(),
@@ -434,6 +444,17 @@ pub(super) fn morning() -> Definition {
     }
 }
 
+/// [`morning`] with a yes-or-no question called "go" directly before the
+/// message: the choice says what to send, and the yes lets it go.
+pub(super) fn morning_with_a_yes() -> Definition {
+    let mut definition = morning();
+    let Some(Step::If(wet)) = definition.steps.get_mut(1) else {
+        panic!("the morning workflow has an If second");
+    };
+    wet.then.insert(1, approval("go"));
+    definition
+}
+
 /// The one **Do** step of [`one_step`], called "only".
 pub(super) fn only_step(action: &str) -> Step {
     let inputs: &[(&str, &str)] = match action {
@@ -490,4 +511,87 @@ pub(super) fn asked_first(action: &str) -> Definition {
     let mut definition = one_step(action);
     definition.steps.insert(0, approval("ask"));
     definition
+}
+
+/// A driver with no IO, for tests: it keeps the journal in memory, does what
+/// [`next`] says and writes only what the fold accepts.
+pub(super) struct Trial {
+    pub(super) definition: Definition,
+    pub(super) entries: Vec<JournalEntry>,
+    pub(super) owner: u64,
+    pub(super) now: i64,
+}
+
+impl Trial {
+    pub(super) fn new(definition: Definition) -> Self {
+        let first = start(
+            &definition,
+            &catalogue(),
+            RunId::from("run-1"),
+            TriggerEventId::by_hand("press-1"),
+            BTreeMap::new(),
+            StartedBy::ByHand { by: Who::Me },
+        )
+        .expect("the checker lets this workflow start");
+        let mut trial = Self {
+            definition,
+            entries: Vec::new(),
+            owner: 1,
+            now: 1_000,
+        };
+        trial.write(first);
+        trial
+    }
+
+    pub(super) fn state(&self) -> RunState {
+        fold(&self.entries)
+    }
+
+    /// Appends `event`, which the fold must accept.
+    pub(super) fn write(&mut self, event: RunEvent) {
+        let state = self.state();
+        let entry = state.entry(self.owner, Timestamp(self.now), event);
+        state
+            .check(&entry)
+            .unwrap_or_else(|why| panic!("{:?} was refused: {why}", entry.event));
+        self.entries.push(entry);
+    }
+
+    /// Asks what to do and writes down the entry each effect starts with.
+    pub(super) fn act(&mut self) -> Vec<Effect> {
+        let effects = next(&self.state(), &self.definition, Timestamp(self.now)).unwrap();
+        for effect in &effects {
+            self.write(effect.event());
+        }
+        effects
+    }
+
+    pub(super) fn run_step(&mut self) -> StepPlanned {
+        match self.act().as_slice() {
+            [Effect::RunStep { planned }] => planned.clone(),
+            other => panic!("expected one step to run, got {other:?}"),
+        }
+    }
+
+    pub(super) fn open_wait(&mut self) -> WaitOpened {
+        match self.act().as_slice() {
+            [Effect::OpenWait { wait }] => wait.clone(),
+            other => panic!("expected one question, got {other:?}"),
+        }
+    }
+
+    pub(super) fn answer(&mut self, wait: &WaitOpened, answer: Answer) {
+        self.write(RunEvent::WaitAnswered {
+            wait: wait.wait.clone(),
+            by: Who::Me,
+            answer,
+            content: wait.content,
+        });
+    }
+
+    /// The driver dies and a new one takes the run over.
+    pub(super) fn crash(&mut self) {
+        self.owner += 1;
+        self.write(RunEvent::Resumed);
+    }
 }
