@@ -328,6 +328,13 @@ impl Skill {
                 "Runs scheduled lookups or prepares timed messages on this computer.",
                 "Lets you pause, resume, run now or delete any task from Schedules.",
             ],
+            // Temporary (plan wave 2): the last line goes once a workflow can be
+            // built and run.
+            "workflows" => &[
+                "Opens the Workflows page, the place for tasks done the same way every time.",
+                "Shows back what you asked for, in your own words, so nothing you typed is lost.",
+                "Cannot build or run a workflow in this version yet.",
+            ],
             "note" => &[
                 "Save a note in the current project or choose one with @.",
                 "Give your note a title or add it to an existing meeting.",
@@ -450,6 +457,7 @@ impl Skill {
                 "new-session" => "e.g. Make my garden club website easier to read on phones",
                 "tell-sessions" => "e.g. The opening times moved to their own page",
                 "projects" => "e.g. Kitchen refit",
+                "workflows" => "e.g. When an invoice arrives, read it and file it",
                 "note" => "e.g. Budget: The limit is 500",
                 "todo" => "e.g. Call Malik tomorrow at 9am",
                 "project-meeting" => "e.g. Weekly planning",

@@ -1,0 +1,730 @@
+//! The one slot beside the chat. A screen an AI made and the code being written
+//! both sit there, and so does whatever comes next. The slot decides which pane
+//! shows, whether it sits beside the chat or covers it, and where the keyboard is,
+//! so no pane carries docking rules of its own.
+
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{
+    AnyElement, App, Context, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Styled as _, TestSupportExt as _, Window, div,
+};
+use sovra_core::{NavTab, ScreenRoute};
+
+use crate::design;
+use crate::shell::Shell;
+
+/// Names every pane once: the list makes the enum and the order the slot tries
+/// them in, so a pane cannot be named without also taking its turn.
+macro_rules! side_panes {
+    ($($(#[$about:meta])* $pane:ident,)+) => {
+        /// A pane that can sit beside the chat. Only one shows at a time: of those
+        /// that are open and have something to show for the chat on screen, the
+        /// one named first.
+        ///
+        /// **Adding a pane takes two things and nothing else.** Name it in the
+        /// list below, where its place is its turn. Then give it a function that
+        /// returns a [`SidePaneView`] and call it from [`SidePane::view`], which
+        /// the compiler asks for. Docking beside the chat in a window that is
+        /// Large or wider, covering the chat in a smaller one, Full size, Close,
+        /// Back to chat, one pane at a time and the keyboard following the pane in
+        /// and out all come from the slot.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum SidePane {
+            $($(#[$about])* $pane,)+
+        }
+
+        impl SidePane {
+            /// Every pane, the one that takes the slot first.
+            const ALL: &[Self] = &[$(Self::$pane,)+];
+        }
+    };
+}
+
+side_panes! {
+    /// A screen an AI made for this chat (`screen_pane.rs`).
+    Screen,
+    /// The code the chat's latest reply is writing (`code_panel.rs`).
+    Code,
+}
+
+impl SidePane {
+    /// What this pane draws for the chat on screen, or `None` when it has nothing
+    /// to show there. Each arm is one pane's own render function.
+    fn view(self, shell: &Shell, cx: &mut Context<Shell>) -> Option<SidePaneView> {
+        match self {
+            Self::Screen => shell.render_screen(cx).map(SidePaneView::half),
+            Self::Code => crate::code_panel::render(&shell.state, cx).map(SidePaneView::narrow),
+        }
+    }
+
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// What a pane hands the slot: its content, and how much room it takes beside
+/// the chat. Below Large every pane covers the chat, whatever it asks for here.
+pub(crate) struct SidePaneView {
+    body: AnyElement,
+    room: Room,
+}
+
+#[derive(Clone, Copy)]
+enum Room {
+    /// Shares the room evenly with the chat.
+    Half,
+    /// A fixed column of `layout.inspector_width`; the chat keeps the rest.
+    Inspector,
+}
+
+impl SidePaneView {
+    /// A pane that shares the room evenly with the chat.
+    pub(crate) fn half(body: AnyElement) -> Self {
+        Self {
+            body,
+            room: Room::Half,
+        }
+    }
+
+    /// A pane that takes a narrow column and leaves the chat the rest.
+    pub(crate) fn narrow(body: AnyElement) -> Self {
+        Self {
+            body,
+            room: Room::Inspector,
+        }
+    }
+}
+
+/// Which pane is beside the chat and how it sits there.
+pub(crate) struct SideSlot {
+    /// Whether the window has room for a pane beside the chat. The shell is the
+    /// only view that reads the window, so it tells the slot before every frame.
+    docked: bool,
+    /// Panes the person put away with Close or Back to chat, one bit each. A
+    /// pane that is not put away shows as soon as it has something to show.
+    closed: u8,
+    /// The pane made full size: it covers the chat it would sit beside.
+    full: Option<SidePane>,
+    /// The pane this frame draws, and whether it covers the chat.
+    showing: Option<(SidePane, bool)>,
+    /// The same for the frame before, so the keyboard follows a pane in and out.
+    shown: Option<(SidePane, bool)>,
+    /// The person asked for a pane since the last frame, so the keyboard goes to
+    /// it even where it sits beside the chat.
+    asked: bool,
+    /// Holds the keyboard for the pane as a whole; Tab goes on to its controls.
+    focus: FocusHandle,
+}
+
+impl SideSlot {
+    /// `window` is the whole window's width class, which only the shell may read.
+    pub(crate) fn new(window: design::WidthClass, cx: &mut App) -> Self {
+        Self {
+            docked: window.fits_side_pane(),
+            closed: 0,
+            full: None,
+            showing: None,
+            shown: None,
+            asked: false,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// Tells the slot how wide the whole window is. Large or wider has room for a
+    /// pane beside the sidebar and a chat that keeps `layout.content_min_width`;
+    /// anything narrower has the pane cover the chat.
+    pub(crate) fn fit(&mut self, window: design::WidthClass) {
+        self.docked = window.fits_side_pane();
+    }
+
+    /// Whether a pane sits beside the chat in this window. A pane offers Full
+    /// size only then: where it covers the chat it already has all the room.
+    pub(crate) fn docked(&self) -> bool {
+        self.docked
+    }
+
+    /// Lets `pane` show again once it has something to show.
+    pub(crate) fn open(&mut self, pane: SidePane) {
+        self.closed &= !pane.bit();
+    }
+
+    /// Opens `pane` because the person asked for it, so the keyboard goes to it.
+    pub(crate) fn ask(&mut self, pane: SidePane) {
+        self.open(pane);
+        self.asked = true;
+    }
+
+    /// Close and Back to chat: puts `pane` away. It takes its full size with it.
+    pub(crate) fn close(&mut self, pane: SidePane) {
+        self.closed |= pane.bit();
+        if self.full == Some(pane) {
+            self.full = None;
+        }
+    }
+
+    fn is_open(&self, pane: SidePane) -> bool {
+        self.closed & pane.bit() == 0
+    }
+
+    /// Whether `pane` was made full size, covering the chat.
+    pub(crate) fn is_full(&self, pane: SidePane) -> bool {
+        self.full == Some(pane)
+    }
+
+    /// Full size and its way back, Show the chat.
+    pub(crate) fn set_full(&mut self, pane: SidePane, full: bool) {
+        if full {
+            self.full = Some(pane);
+        } else if self.full == Some(pane) {
+            self.full = None;
+        }
+    }
+
+    /// The next step is in the chat, so the chat has to be in view. Beside the
+    /// chat the pane only gives up its full size. Where it covers the chat it has
+    /// to go: `true` tells the pane to put itself away.
+    pub(crate) fn uncover_chat(&mut self, pane: SidePane) -> bool {
+        self.set_full(pane, false);
+        !self.docked
+    }
+
+    /// Whether `pane` sits beside the chat, and not over it.
+    fn beside(&self, pane: SidePane) -> bool {
+        self.docked && !self.is_full(pane)
+    }
+
+    /// The pane this frame draws, for tests.
+    #[cfg(test)]
+    pub(crate) fn on_show(&self) -> Option<SidePane> {
+        self.showing.map(|(pane, _)| pane)
+    }
+}
+
+impl Shell {
+    /// Opens `pane` beside the chat because the person pressed something for it.
+    pub(crate) fn ask_side_pane(&mut self, pane: SidePane, cx: &mut Context<Self>) {
+        self.side.ask(pane);
+        cx.notify();
+    }
+
+    /// Close and Back to chat for any pane.
+    pub(crate) fn close_side_pane(&mut self, pane: SidePane, cx: &mut Context<Self>) {
+        self.side.close(pane);
+        cx.notify();
+    }
+
+    /// Full size, and Show the chat when the pane already is.
+    pub(crate) fn toggle_side_pane_full(&mut self, pane: SidePane, cx: &mut Context<Self>) {
+        let full = !self.side.is_full(pane);
+        self.side.set_full(pane, full);
+        cx.notify();
+    }
+
+    /// Forgets which pane the last frame drew. The shell calls this before it
+    /// builds the page, so a page with no slot leaves none on show.
+    pub(crate) fn begin_side_pane(&mut self) {
+        self.side.showing = None;
+    }
+
+    /// The pane in the slot, placed: a column beside the chat, or a layer over
+    /// it. The caller adds it to the row that holds the sidebar and the chat.
+    pub(crate) fn side_pane(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // The slot is beside the chat, so no other page has one.
+        if self.state.active_tab != NavTab::Chat {
+            return None;
+        }
+        let (pane, view) = SidePane::ALL
+            .iter()
+            .copied()
+            .filter(|pane| self.side.is_open(*pane))
+            .find_map(|pane| pane.view(self, cx).map(|view| (pane, view)))?;
+        let beside = self.side.beside(pane);
+        self.side.showing = Some((pane, !beside));
+        let t = design::tokens(cx);
+        let slot = div()
+            .id("side-pane")
+            .test_support()
+            .track_focus(&self.side.focus)
+            // Holds the keyboard for the pane without being a stop of its own.
+            .tab_stop(false)
+            .h_full();
+        let slot = match (beside, view.room) {
+            (true, Room::Half) => slot
+                .flex_1()
+                .min_w_0()
+                .border_l_1()
+                .border_color(cx.theme().border),
+            (true, Room::Inspector) => slot
+                .w(t.layout.inspector_width)
+                .max_w(t.layout.inspector_width)
+                .flex_shrink_0(),
+            (false, Room::Half | Room::Inspector) => slot.absolute().inset_0().occlude(),
+        };
+        Some(slot.child(view.body).into_any_element())
+    }
+
+    /// Moves the keyboard with the pane. The shell calls this once the page for
+    /// this frame is built.
+    ///
+    /// A pane the person asked for, or one that covers the chat, takes the
+    /// keyboard: what is on screen is what the keys reach. A pane that opens by
+    /// itself beside the chat leaves the keyboard where it is, so a sentence
+    /// being typed is not cut off. When a pane that held the keyboard goes, the
+    /// message box gets it back.
+    pub(crate) fn follow_side_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.side.showing;
+        let before = std::mem::replace(&mut self.side.shown, now);
+        let asked = std::mem::take(&mut self.side.asked);
+        if now == before && !asked {
+            return;
+        }
+        // Read from the frame before: the pane and its buttons are still known.
+        let held = self.side.focus.contains_focused(window, cx);
+        match now {
+            Some((pane, covers)) => {
+                // Already inside the pane that stays: the control in use keeps it.
+                let stays = before.is_some_and(|(was, _)| was == pane);
+                if !(held && stays) && (asked || covers || held) {
+                    self.side.focus.focus(window, cx);
+                }
+            }
+            None if held => {
+                if self.state.route == ScreenRoute::MainWorkspace
+                    && self.state.active_tab == NavTab::Chat
+                {
+                    self.composer_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .focus(window, cx);
+                } else {
+                    // Another page is in front: Tab starts from its first control.
+                    self.focus_shell(window, cx);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Whether the keyboard is in the pane beside the chat.
+    #[cfg(test)]
+    pub(crate) fn side_pane_focused(&self, window: &Window, cx: &App) -> bool {
+        self.side.focus.contains_focused(window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SidePane;
+    use crate::Shell;
+    use crate::design;
+    use gpui_kit::component::{Root, Theme, ThemeMode};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AppContext as _, Entity, Focusable as _, TestAppContext, WindowHandle, px, size,
+    };
+    use sovra_core::artifacts::{
+        Artifact, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
+    };
+    use sovra_core::models::InterfaceScale;
+    use sovra_core::screens::ScreenSpec;
+    use sovra_core::{AgUiEvent, Event, LiveActivity, Timestamp, WorkspaceState};
+    use sovra_runtime::Client;
+
+    struct Bench {
+        window: WindowHandle<Root>,
+        shell: Entity<Shell>,
+        events: async_channel::Sender<Event>,
+        // Kept so sending a command from the shell never fails for a closed channel.
+        _commands: async_channel::Receiver<sovra_core::Command>,
+    }
+
+    impl Bench {
+        fn open(
+            cx: &mut TestAppContext,
+            (width, height, percent): (f32, f32, u16),
+            mode: ThemeMode,
+        ) -> Self {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                crate::init(client, cx);
+                Theme::change(mode, None, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(percent), cx);
+            });
+            let mut shell = None;
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let view = cx.new(|cx| Shell::new(0, window, cx));
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            Self {
+                window,
+                shell: shell.unwrap(),
+                events,
+                _commands: commands,
+            }
+        }
+
+        fn settle(cx: &mut TestAppContext) {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+        }
+
+        /// A reply in the open chat writes code, which is what fills the code panel.
+        fn write_code(&self, cx: &mut TestAppContext) {
+            self.events
+                .send_blocking(Event::AgUi {
+                    session_id: WorkspaceState::new(0).session_id,
+                    event: AgUiEvent::ActivitySnapshot {
+                        message_id: "source".into(),
+                        activity: LiveActivity::CodeWriting {
+                            artifact_id: None,
+                            language: "html".into(),
+                            content: "<h1>Garden club</h1>".into(),
+                        },
+                    },
+                })
+                .unwrap();
+            Self::settle(cx);
+        }
+
+        /// A screen is in saved work, ready to be opened from its card.
+        fn save_screen(&self, cx: &mut TestAppContext) {
+            let spec = ScreenSpec::new(
+                "Shows what is due this week.",
+                "<h1>Due</h1>",
+                "",
+                "",
+                Vec::new(),
+            )
+            .expect("a plain heading is a valid screen");
+            let screen = Artifact::from_draft(
+                "due".into(),
+                ArtifactDraft {
+                    title: "Due this week".into(),
+                    kind: ArtifactKind::Screen,
+                    language: String::new(),
+                    content: spec.to_content(),
+                    source: ArtifactSource::default(),
+                },
+                Timestamp(1),
+            );
+            self.events
+                .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![screen])))
+                .unwrap();
+            Self::settle(cx);
+        }
+
+        fn on_show(&self, cx: &mut TestAppContext) -> Option<SidePane> {
+            let shell = self.shell.clone();
+            cx.update_window(self.window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                shell.read(cx).side.on_show()
+            })
+            .unwrap()
+        }
+    }
+
+    const SIZES: [(f32, f32, u16); 3] = [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)];
+
+    #[gpui_kit::test]
+    fn opening_one_pane_takes_the_slot_from_another(cx: &mut TestAppContext) {
+        for size in SIZES {
+            let bench = Bench::open(cx, size, ThemeMode::Dark);
+            assert_eq!(bench.on_show(cx), None, "{size:?}");
+            bench.write_code(cx);
+            assert_eq!(bench.on_show(cx), Some(SidePane::Code), "{size:?}");
+            bench.save_screen(cx);
+            let shell = bench.shell.clone();
+            cx.update_window(bench.window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.open_artifact("due", cx));
+                window.render_frame(cx);
+                assert!(window.find("screen-pane").visible(), "{size:?}");
+                assert!(
+                    window.try_find("code-writing-panel").is_none(),
+                    "the code panel stayed beside the screen at {size:?}"
+                );
+                assert_eq!(window.find_all("side-pane").len(), 1, "{size:?}");
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Screen));
+
+                // The code was never put away, so it has the slot back.
+                window.click("screen-close", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("screen-pane").is_none(), "{size:?}");
+                assert!(window.find("code-writing-panel").visible(), "{size:?}");
+                assert_eq!(window.find_all("side-pane").len(), 1, "{size:?}");
+
+                window.click("code-panel-close", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("side-pane").is_none(), "{size:?}");
+                assert_eq!(shell.read(cx).side.on_show(), None);
+
+                // Show code on the reply brings it back.
+                shell.update(cx, |shell, cx| shell.show_code_panel(true, cx));
+                window.render_frame(cx);
+                assert!(window.find("code-writing-panel").visible(), "{size:?}");
+
+                // Put away while the screen has the slot, it stays away after it.
+                shell.update(cx, |shell, cx| {
+                    shell.open_artifact("due", cx);
+                    shell.show_code_panel(false, cx);
+                });
+                window.render_frame(cx);
+                assert_eq!(shell.read(cx).side.on_show(), Some(SidePane::Screen));
+                window.click("screen-close", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("side-pane").is_none(), "{size:?}");
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_pane_sits_beside_the_chat_from_large_and_covers_it_below(cx: &mut TestAppContext) {
+        // 75rem is where Large starts: 1200px at 100% text, 2400px at 200%.
+        for (width, height, percent, beside) in [
+            (640., 420., 100, false),
+            (1199., 900., 100, false),
+            (1200., 900., 100, true),
+            (2560., 1440., 100, true),
+            (640., 420., 200, false),
+            (2399., 1440., 200, false),
+            (2560., 1440., 200, true),
+        ] {
+            for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                let where_ = format!("{width}×{height} at {percent}% {mode:?}");
+                let bench = Bench::open(cx, (width, height, percent), mode);
+                bench.write_code(cx);
+                bench.save_screen(cx);
+                let shell = bench.shell.clone();
+                cx.update_window(bench.window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    let tokens = design::tokens(cx);
+                    let rem = window.rem_size();
+                    let near = |a: gpui_kit::Pixels, b: gpui_kit::Pixels| (a - b).abs() <= px(1.);
+                    let body = window.find("sovra-main-workspace").bounds();
+                    let sidebar = window.find("sovra-sidebar").bounds();
+
+                    // The code panel: a narrow column beside the chat, or over it.
+                    let slot = window.find("side-pane").bounds();
+                    let chat = window.find("sovra-chat-main").bounds();
+                    assert!(window.find("code-writing-panel").visible(), "{where_}");
+                    if beside {
+                        assert!(
+                            near(slot.size.width, tokens.layout.inspector_width.to_pixels(rem)),
+                            "the code panel is not its own width at {where_}: {slot:?}"
+                        );
+                        assert!(near(slot.right(), body.right()), "{where_}: {slot:?}");
+                        assert!(chat.right() <= slot.left() + px(1.), "{where_}: {chat:?}");
+                        assert!(
+                            chat.size.width >= tokens.layout.content_min_width.to_pixels(rem),
+                            "the chat is squeezed at {where_}: {chat:?}"
+                        );
+                    } else {
+                        assert_eq!(slot, body, "the code panel leaves chat showing at {where_}");
+                    }
+
+                    // A screen: half the room beside the chat, or over it.
+                    shell.update(cx, |shell, cx| shell.open_artifact("due", cx));
+                    window.render_frame(cx);
+                    let slot = window.find("side-pane").bounds();
+                    let chat = window.find("sovra-chat-main").bounds();
+                    assert!(window.find("screen-pane").visible(), "{where_}");
+                    if beside {
+                        let half = (body.size.width - sidebar.size.width) / 2.;
+                        assert!(
+                            near(slot.size.width, half) && near(chat.size.width, half),
+                            "the screen and the chat do not share the room at {where_}: {slot:?} {chat:?}"
+                        );
+                        assert!(near(slot.right(), body.right()), "{where_}: {slot:?}");
+                        assert!(
+                            chat.size.width >= tokens.layout.content_min_width.to_pixels(rem),
+                            "the chat is squeezed at {where_}: {chat:?}"
+                        );
+                        // Full size covers the chat; Show the chat puts it back beside.
+                        window.click("screen-full", cx);
+                        window.render_frame(cx);
+                        assert_eq!(window.find("side-pane").bounds(), body, "{where_}");
+                        window.click("screen-full", cx);
+                        window.render_frame(cx);
+                        assert_eq!(window.find("side-pane").bounds(), slot, "{where_}");
+                    } else {
+                        assert_eq!(slot, body, "the screen leaves chat showing at {where_}");
+                        assert!(
+                            window.try_find("screen-full").is_none(),
+                            "Full size is offered where the screen already covers the chat at {where_}"
+                        );
+                    }
+                    for edge in [slot, window.find("screen-close").bounds()] {
+                        assert!(
+                            edge.left() >= px(0.)
+                                && edge.right() <= px(width) + px(1.)
+                                && edge.top() >= px(0.)
+                                && edge.bottom() <= px(height) + px(1.),
+                            "{where_}: {edge:?}"
+                        );
+                    }
+                    window.remove_window();
+                })
+                .unwrap();
+                cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn resizing_the_window_moves_an_open_pane_between_beside_and_over(cx: &mut TestAppContext) {
+        let bench = Bench::open(cx, (2560., 1440., 100), ThemeMode::Dark);
+        bench.save_screen(cx);
+        let shell = bench.shell.clone();
+        let window = bench.window;
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.open_artifact("due", cx));
+            window.render_frame(cx);
+            assert!(window.find("screen-full").visible());
+        })
+        .unwrap();
+        cx.simulate_window_resize(window.into(), size(px(640.), px(420.)));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let body = window.find("sovra-main-workspace").bounds();
+            assert_eq!(window.find("side-pane").bounds(), body);
+            assert!(window.try_find("screen-full").is_none());
+            // It now hides the message box, so the keyboard is with it.
+            assert!(shell.read(cx).side_pane_focused(window, cx));
+        })
+        .unwrap();
+    }
+
+    fn message_box_focused(
+        shell: &Entity<Shell>,
+        window: &gpui_kit::Window,
+        cx: &gpui_kit::App,
+    ) -> bool {
+        shell
+            .read(cx)
+            .composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+    }
+
+    #[gpui_kit::test]
+    fn the_keyboard_goes_into_an_opened_pane_and_back_to_the_message_box(cx: &mut TestAppContext) {
+        for size in SIZES {
+            for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                let where_ = format!("{size:?} {mode:?}");
+                let bench = Bench::open(cx, size, mode);
+                bench.save_screen(cx);
+                bench.write_code(cx);
+                let shell = bench.shell.clone();
+                cx.update_window(bench.window.into(), |_, window, cx| {
+                    // Put the code panel away first: this part is about one pane.
+                    shell.update(cx, |shell, cx| shell.show_code_panel(false, cx));
+                    window.render_frame(cx);
+                    window.click("chat-composer-input", cx);
+                    window.render_frame(cx);
+                    assert!(message_box_focused(&shell, window, cx), "{where_}");
+
+                    // A screen opened from its card takes the keyboard.
+                    shell.update(cx, |shell, cx| shell.open_artifact("due", cx));
+                    window.render_frame(cx);
+                    assert!(shell.read(cx).side_pane_focused(window, cx), "{where_}");
+                    assert!(!message_box_focused(&shell, window, cx), "{where_}");
+
+                    // Tab reaches the pane's own controls, and Close gives the
+                    // keyboard back to the message box.
+                    let mut reached = false;
+                    for _ in 0..20 {
+                        window.press("tab", cx);
+                        window.render_frame(cx);
+                        if window.find("screen-close").focused() == Some(true) {
+                            reached = true;
+                            break;
+                        }
+                    }
+                    assert!(reached, "Tab never reaches Close at {where_}");
+                    assert!(shell.read(cx).side_pane_focused(window, cx), "{where_}");
+                    window.press("enter", cx);
+                    window.render_frame(cx);
+                    assert!(window.try_find("side-pane").is_none(), "{where_}");
+                    assert!(message_box_focused(&shell, window, cx), "{where_}");
+
+                    // Show code is asked for too, and Back to chat returns the same way.
+                    shell.update(cx, |shell, cx| shell.show_code_panel(true, cx));
+                    window.render_frame(cx);
+                    assert!(shell.read(cx).side_pane_focused(window, cx), "{where_}");
+                    window.click("code-panel-close", cx);
+                    window.render_frame(cx);
+                    assert!(message_box_focused(&shell, window, cx), "{where_}");
+                    window.remove_window();
+                })
+                .unwrap();
+                cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_pane_that_opens_by_itself_beside_the_chat_leaves_typing_alone(cx: &mut TestAppContext) {
+        // Beside the chat the message box stays in view, so a sentence being typed
+        // goes on. Over the chat the box is hidden, so the keyboard goes with the pane.
+        for (size, takes_keyboard) in [((2560., 1440., 100), false), ((640., 420., 100), true)] {
+            let bench = Bench::open(cx, size, ThemeMode::Dark);
+            let shell = bench.shell.clone();
+            cx.update_window(bench.window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("chat-composer-input", cx);
+                window.render_frame(cx);
+                assert!(message_box_focused(&shell, window, cx), "{size:?}");
+            })
+            .unwrap();
+            bench.write_code(cx);
+            cx.update_window(bench.window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.find("code-writing-panel").visible(), "{size:?}");
+                assert_eq!(
+                    shell.read(cx).side_pane_focused(window, cx),
+                    takes_keyboard,
+                    "{size:?}"
+                );
+                assert_eq!(
+                    message_box_focused(&shell, window, cx),
+                    !takes_keyboard,
+                    "{size:?}"
+                );
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn another_page_has_no_pane_and_gets_the_keyboard_when_a_pane_sends_it_there(
+        cx: &mut TestAppContext,
+    ) {
+        let bench = Bench::open(cx, (1600., 900., 100), ThemeMode::Dark);
+        bench.save_screen(cx);
+        let shell = bench.shell.clone();
+        cx.update_window(bench.window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.open_artifact("due", cx));
+            window.render_frame(cx);
+            assert!(shell.read(cx).side_pane_focused(window, cx));
+            shell.update(cx, |shell, cx| {
+                shell.select_tab(sovra_core::NavTab::Schedules, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("side-pane").is_none());
+            assert!(!shell.read(cx).side_pane_focused(window, cx));
+            assert!(!message_box_focused(&shell, window, cx));
+            // The screen is still open for its chat.
+            shell.update(cx, |shell, cx| {
+                shell.select_tab(sovra_core::NavTab::Chat, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.find("screen-pane").visible());
+        })
+        .unwrap();
+    }
+}

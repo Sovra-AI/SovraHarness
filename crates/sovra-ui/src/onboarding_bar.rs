@@ -76,6 +76,7 @@ fn step_icon(step: TourStep) -> IconName {
         TourStep::Team => IconName::Users,
         TourStep::Code => IconName::SquareTerminal,
         TourStep::Schedules => IconName::Calendar,
+        TourStep::Workflows => IconName::Workflow,
         TourStep::SavedWork => IconName::Archive,
         TourStep::Groups => IconName::House,
         TourStep::MakeItYours => IconName::Settings,

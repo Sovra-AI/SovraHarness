@@ -150,6 +150,7 @@ const fn primary_action_label(action: SkillAction) -> &'static str {
         SkillAction::Settings | SkillAction::Closing | SkillAction::ReportBug => "Open Settings",
         SkillAction::Help => "Browse all skills",
         SkillAction::Schedules => "Open Schedules",
+        SkillAction::Workflows => "Open Workflows",
         SkillAction::Agents => "Open your chat AI",
         SkillAction::Artifacts => "Open Artifacts",
         SkillAction::Knowledge | SkillAction::ExploreKnowledge => "Open Knowledge",

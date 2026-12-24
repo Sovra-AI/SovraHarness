@@ -92,6 +92,8 @@ mod voice;
 mod whatsapp_link;
 #[path = "styling/workflow_flow.rs"]
 mod workflow_flow;
+#[path = "styling/workflows_place.rs"]
+mod workflows_place;
 #[path = "styling/workspace_fit.rs"]
 mod workspace_fit;
 
@@ -436,6 +438,7 @@ fn workspace_pages_and_actions_fit_compact_windows(cx: &mut TestAppContext) {
             for (tab, page) in [
                 ("nav-knowledge", "sovra-knowledge-view"),
                 ("nav-schedules", "sovra-schedules-view"),
+                ("nav-workflows", "sovra-workflows-view"),
                 ("nav-skills", "sovra-skills-view"),
                 ("nav-plugins", "sovra-plugins-view"),
                 ("nav-settings", "sovra-settings-view"),
@@ -710,6 +713,7 @@ fn workspace_pages_fit_at_double_interface_size(cx: &mut TestAppContext) {
             ("nav-training", "training-page"),
             ("nav-knowledge", "sovra-knowledge-view"),
             ("nav-schedules", "sovra-schedules-view"),
+            ("nav-workflows", "sovra-workflows-view"),
             ("nav-skills", "sovra-skills-view"),
             ("nav-plugins", "sovra-plugins-view"),
             ("nav-settings", "sovra-settings-view"),

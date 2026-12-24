@@ -37,6 +37,10 @@ mistakes, so check the result and ask for a change when something is off.
 | **Ask Sovra to fix it** | Appears when part of the screen is not working |
 | **Sealed box** | Says what the screen cannot reach, and opens [What a screen can reach](#what-a-screen-can-reach) |
 
+In a wide window the screen sits beside the chat; in a smaller one it covers the chat, and
+**Close** brings the chat back. Opening a screen from its card puts the keyboard in it, so Tab
+reaches its buttons, and **Close** puts the keyboard back in the message box.
+
 On the **Code** page, `/build-ui` opens a new chat and builds the screen there. On a paired phone
 the questions arrive as text you can answer in your own words, and a saved screen is described
 but opens only on the computer.

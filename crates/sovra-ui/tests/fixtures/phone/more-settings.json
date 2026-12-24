@@ -132,16 +132,36 @@
       }
     },
     {
-      "target": "a5443634239d8008",
-      "label": "Chat",
+      "target": "008e798a9ea6721d",
+      "label": "Projects",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 122.0,
+        "y": 106.0,
         "width": 239.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "bdb48df5ba3d18ab",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 111.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "9520b5f0c0228310",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 113.0,
+        "width": 14.0,
+        "height": 14.0
       }
     },
     {
@@ -154,16 +174,6 @@
         "y": 122.0,
         "width": 239.0,
         "height": 430.0
-      }
-    },
-    {
-      "target": "49baa668d82fd341",
-      "visible": true,
-      "bounds": {
-        "x": 38.0,
-        "y": 127.0,
-        "width": 201.0,
-        "height": 17.5
       }
     },
     {
@@ -191,49 +201,6 @@
       }
     },
     {
-      "target": "bebb62055f4cf2d3",
-      "visible": true,
-      "bounds": {
-        "x": 16.0,
-        "y": 129.0,
-        "width": 14.0,
-        "height": 14.0
-      }
-    },
-    {
-      "target": "008e798a9ea6721d",
-      "label": "Projects",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 8.0,
-        "y": 152.0,
-        "width": 239.0,
-        "height": 28.0
-      }
-    },
-    {
-      "target": "bdb48df5ba3d18ab",
-      "visible": true,
-      "bounds": {
-        "x": 38.0,
-        "y": 157.0,
-        "width": 201.0,
-        "height": 17.5
-      }
-    },
-    {
-      "target": "9520b5f0c0228310",
-      "visible": true,
-      "bounds": {
-        "x": 16.0,
-        "y": 159.0,
-        "width": 14.0,
-        "height": 14.0
-      }
-    },
-    {
       "target": "984577e514b74226",
       "label": "Code",
       "role": "Button",
@@ -241,7 +208,7 @@
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 182.0,
+        "y": 136.0,
         "width": 239.0,
         "height": 28.0
       }
@@ -251,9 +218,52 @@
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 187.0,
+        "y": 141.0,
         "width": 201.0,
         "height": 17.5
+      }
+    },
+    {
+      "target": "0b0aad8f6aed6c1f",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 143.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "90e98a163d584167",
+      "label": "Skills",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 166.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "5b0ce1913ed0a66e",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 171.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "8ddcc3232134f8bb",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 173.0,
+        "width": 14.0,
+        "height": 14.0
       }
     },
     {
@@ -267,11 +277,34 @@
       }
     },
     {
-      "target": "0b0aad8f6aed6c1f",
+      "target": "c8c966cffcea70b8",
+      "label": "Plugins",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 196.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "f118d0692bf3855e",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 201.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "cb1564878bd678cb",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 189.0,
+        "y": 203.0,
         "width": 14.0,
         "height": 14.0
       }
@@ -288,34 +321,34 @@
       }
     },
     {
-      "target": "90e98a163d584167",
-      "label": "Skills",
+      "target": "1023d34322b372cb",
+      "label": "Team",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 212.0,
+        "y": 226.0,
         "width": 239.0,
         "height": 28.0
       }
     },
     {
-      "target": "5b0ce1913ed0a66e",
+      "target": "494242aa047ce4b3",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 217.0,
+        "y": 231.0,
         "width": 201.0,
         "height": 17.5
       }
     },
     {
-      "target": "8ddcc3232134f8bb",
+      "target": "283036f5398a10d5",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 219.0,
+        "y": 233.0,
         "width": 14.0,
         "height": 14.0
       }
@@ -333,36 +366,26 @@
       }
     },
     {
-      "target": "c8c966cffcea70b8",
-      "label": "Plugins",
+      "target": "d0d53b608bd16508",
+      "label": "Artifacts",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 242.0,
+        "y": 256.0,
         "width": 239.0,
         "height": 28.0
       }
     },
     {
-      "target": "f118d0692bf3855e",
+      "target": "e772166e5238708c",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 247.0,
+        "y": 261.0,
         "width": 201.0,
         "height": 17.5
-      }
-    },
-    {
-      "target": "cb1564878bd678cb",
-      "visible": true,
-      "bounds": {
-        "x": 16.0,
-        "y": 249.0,
-        "width": 14.0,
-        "height": 14.0
       }
     },
     {
@@ -392,49 +415,57 @@
       }
     },
     {
-      "target": "1023d34322b372cb",
-      "label": "Team",
-      "role": "Button",
-      "visible": true,
-      "checked": false,
-      "bounds": {
-        "x": 8.0,
-        "y": 272.0,
-        "width": 239.0,
-        "height": 28.0
-      }
-    },
-    {
-      "target": "494242aa047ce4b3",
-      "visible": true,
-      "bounds": {
-        "x": 38.0,
-        "y": 277.0,
-        "width": 201.0,
-        "height": 17.5
-      }
-    },
-    {
-      "target": "283036f5398a10d5",
+      "target": "c484af77ab2fd497",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 279.0,
+        "y": 263.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "d0d53b608bd16508",
-      "label": "Artifacts",
+      "target": "b3424ebb740a663b",
+      "label": "Schedules",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 302.0,
+        "y": 286.0,
         "width": 239.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "241ea08a67ce6801",
+      "label": "2",
+      "visible": true,
+      "bounds": {
+        "x": 223.0,
+        "y": 289.0,
+        "width": 16.0,
+        "height": 22.0
+      }
+    },
+    {
+      "target": "2c65a65b6b6cf4c0",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 291.0,
+        "width": 177.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "7d80bd360898c21b",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 293.0,
+        "width": 14.0,
+        "height": 14.0
       }
     },
     {
@@ -474,65 +505,34 @@
       }
     },
     {
-      "target": "e772166e5238708c",
-      "visible": true,
-      "bounds": {
-        "x": 38.0,
-        "y": 307.0,
-        "width": 201.0,
-        "height": 17.5
-      }
-    },
-    {
-      "target": "c484af77ab2fd497",
-      "visible": true,
-      "bounds": {
-        "x": 16.0,
-        "y": 309.0,
-        "width": 14.0,
-        "height": 14.0
-      }
-    },
-    {
-      "target": "b3424ebb740a663b",
-      "label": "Schedules",
+      "target": "6582490471fe6ad8",
+      "label": "Workflows",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 332.0,
+        "y": 316.0,
         "width": 239.0,
         "height": 28.0
       }
     },
     {
-      "target": "241ea08a67ce6801",
-      "label": "2",
-      "visible": true,
-      "bounds": {
-        "x": 223.0,
-        "y": 335.0,
-        "width": 16.0,
-        "height": 22.0
-      }
-    },
-    {
-      "target": "2c65a65b6b6cf4c0",
+      "target": "b7dd0f39181af8ed",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 337.0,
-        "width": 177.0,
+        "y": 321.0,
+        "width": 201.0,
         "height": 17.5
       }
     },
     {
-      "target": "7d80bd360898c21b",
+      "target": "3797ac460de4ed4c",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 339.0,
+        "y": 323.0,
         "width": 14.0,
         "height": 14.0
       }
@@ -545,7 +545,7 @@
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 362.0,
+        "y": 346.0,
         "width": 239.0,
         "height": 28.0
       }
@@ -555,9 +555,19 @@
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 367.0,
+        "y": 351.0,
         "width": 201.0,
         "height": 17.5
+      }
+    },
+    {
+      "target": "2898a92c4b10bd1c",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 353.0,
+        "width": 14.0,
+        "height": 14.0
       }
     },
     {
@@ -573,33 +583,13 @@
       }
     },
     {
-      "target": "2898a92c4b10bd1c",
-      "visible": true,
-      "bounds": {
-        "x": 16.0,
-        "y": 369.0,
-        "width": 14.0,
-        "height": 14.0
-      }
-    },
-    {
       "target": "8bfd651b341a5c87",
       "visible": true,
       "bounds": {
         "x": 8.0,
-        "y": 392.0,
+        "y": 376.0,
         "width": 239.0,
         "height": 26.0
-      }
-    },
-    {
-      "target": "97836ea804fa8810",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 411.0,
-        "width": 768.0,
-        "height": 218.5
       }
     },
     {
@@ -610,7 +600,7 @@
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 420.0,
+        "y": 404.0,
         "width": 239.0,
         "height": 28.0
       }
@@ -620,7 +610,7 @@
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 425.0,
+        "y": 409.0,
         "width": 201.0,
         "height": 17.5
       }
@@ -630,9 +620,19 @@
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 427.0,
+        "y": 411.0,
         "width": 14.0,
         "height": 14.0
+      }
+    },
+    {
+      "target": "97836ea804fa8810",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 411.0,
+        "width": 768.0,
+        "height": 218.5
       }
     },
     {
@@ -654,7 +654,7 @@
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 450.0,
+        "y": 434.0,
         "width": 239.0,
         "height": 28.0
       }
@@ -664,7 +664,7 @@
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 455.0,
+        "y": 439.0,
         "width": 201.0,
         "height": 17.5
       }
@@ -674,7 +674,7 @@
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 457.0,
+        "y": 441.0,
         "width": 14.0,
         "height": 14.0
       }
@@ -699,9 +699,29 @@
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 480.0,
+        "y": 464.0,
         "width": 239.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "9bb360cdbae07c25",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 469.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "c456e295004c5557",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 471.0,
+        "width": 14.0,
+        "height": 14.0
       }
     },
     {
@@ -769,26 +789,6 @@
       }
     },
     {
-      "target": "9bb360cdbae07c25",
-      "visible": true,
-      "bounds": {
-        "x": 38.0,
-        "y": 485.0,
-        "width": 201.0,
-        "height": 17.5
-      }
-    },
-    {
-      "target": "c456e295004c5557",
-      "visible": true,
-      "bounds": {
-        "x": 16.0,
-        "y": 487.0,
-        "width": 14.0,
-        "height": 14.0
-      }
-    },
-    {
       "target": "2835269911d5d8dd",
       "label": "Connections",
       "role": "Button",
@@ -796,7 +796,7 @@
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 510.0,
+        "y": 494.0,
         "width": 239.0,
         "height": 28.0
       }
@@ -806,7 +806,7 @@
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 515.0,
+        "y": 499.0,
         "width": 201.0,
         "height": 17.5
       }
@@ -816,9 +816,22 @@
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 517.0,
+        "y": 501.0,
         "width": 14.0,
         "height": 14.0
+      }
+    },
+    {
+      "target": "40a09e5f2be07efd",
+      "label": "Settings",
+      "role": "Button",
+      "visible": true,
+      "checked": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 524.0,
+        "width": 239.0,
+        "height": 28.0
       }
     },
     {
@@ -874,24 +887,11 @@
       }
     },
     {
-      "target": "40a09e5f2be07efd",
-      "label": "Settings",
-      "role": "Button",
-      "visible": true,
-      "checked": true,
-      "bounds": {
-        "x": 8.0,
-        "y": 540.0,
-        "width": 239.0,
-        "height": 28.0
-      }
-    },
-    {
       "target": "45d6dd203463c2d0",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 545.0,
+        "y": 529.0,
         "width": 201.0,
         "height": 17.5
       }
@@ -901,7 +901,7 @@
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 547.0,
+        "y": 531.0,
         "width": 14.0,
         "height": 14.0
       }
@@ -1217,6 +1217,39 @@
         "y": 16.5,
         "width": 0.0,
         "height": 0.0
+      }
+    },
+    {
+      "target": "a5443634239d8008",
+      "label": "Chat",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 76.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "49baa668d82fd341",
+      "visible": false,
+      "bounds": {
+        "x": 38.0,
+        "y": 81.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "bebb62055f4cf2d3",
+      "visible": false,
+      "bounds": {
+        "x": 16.0,
+        "y": 83.0,
+        "width": 14.0,
+        "height": 14.0
       }
     },
     {
@@ -2814,7 +2847,7 @@
       }
     }
   ],
-  "total": 235,
+  "total": 238,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -2865,6 +2898,11 @@
       "badge": "2"
     },
     {
+      "id": "Workflows",
+      "label": "Workflows",
+      "active": false
+    },
+    {
       "id": "Groups",
       "label": "Groups",
       "active": false
@@ -2896,6 +2934,6 @@
     }
   ],
   "code_session": null,
-  "revision": "e221c9ea4865c35f",
-  "view": "d6ea8fb6ca18bc6b"
+  "revision": "30a765a5078b1c1b",
+  "view": "cadd67f7a95e9cb1"
 }

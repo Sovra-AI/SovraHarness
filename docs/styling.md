@@ -347,6 +347,12 @@ history and the profile together. Above that threshold the page list and
 history can scroll independently. The drawer always uses the short layout.
 This decision is independent of the chat box's 20rem window threshold.
 
+The page list is longer than its room in the default window, so its last
+entries are reached by scrolling. Tab reaches every entry in every form, and
+the list scrolls the least it can to show the entry that holds the keyboard
+(`NavKeyboard` in `sidebar.rs`), in the full list, the short list, the icon
+rail and the drawer.
+
 Use these checks when reviewing a layout change. The web guidance supplies
 test cases for the native app, not a claim of browser conformance.
 
@@ -356,6 +362,29 @@ test cases for the native app, not a claim of browser conformance.
 | Chat, Team, Skills, Groups and Your chat AI on Models | Keep a draft, resize, then reach the action beside it. Check the child bounds against the padded column. | [W3C reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html) and [text resizing](https://www.w3.org/WAI/WCAG22/Understanding/resize-text.html) cover narrow layouts and intermediate sizes. |
 | Connections, Models, Plugins, Training and Schedules | Check loading, errors and retry with long names. Tab to the last action and check it is visible above fixed controls. | [W3C focus visibility around fixed content](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html) and [target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html). |
 | Knowledge, Code and saved work | Keep diagrams, terminal output and source scrolling locally. Check the surrounding text and commands still fit when details undock. | [Windows responsive techniques](https://learn.microsoft.com/en-us/windows/apps/design/layout/responsive-design) describe moving controls and changing pane arrangements. |
+
+### The pane beside the chat
+
+One pane at most sits beside the chat: a screen an AI made, or the code a reply
+is writing. `crates/sovra-ui/src/side_pane.rs` owns that slot, so no pane has
+docking rules of its own.
+
+- **Which pane.** Of the panes that are open and have something to show for the
+  chat on screen, the one named first in `SidePane` shows. A screen comes before
+  the code panel, which has the slot back when the screen is closed.
+- **Where it sits.** The shell tells the slot the window's width class each
+  frame. Large or wider, the pane sits beside the chat: a screen shares the
+  room evenly with it, and the code panel takes `layout.inspector_width`. Below
+  Large the pane covers the chat. **Full size** makes a docked pane cover the
+  chat and **Show the chat** puts it back.
+- **The keyboard.** A pane the person opened, or one that covers the chat,
+  takes the keyboard, and Tab goes on to its controls. A pane that opens by
+  itself beside the chat leaves the keyboard in the message box, so a sentence
+  being typed is not cut off. **Close** and **Back to chat** give the keyboard
+  back to the message box.
+- **A new pane** is one name in the `side_panes!` list and one render function
+  that returns a `SidePaneView`. It measures its own width with
+  `design::width_probe`, as the screen pane does.
 
 ### Patterns
 
@@ -395,6 +424,10 @@ A missing size is a new semantic token in `design/tokens.rs`, never a literal in
   where that layout is checked;
 - zoom collapsing the sidebar to a rail and surviving a light/dark switch;
 - unit tests for the width classes and the window fitting.
+
+The tests in `crates/sovra-ui/src/side_pane.rs` cover the pane beside the chat:
+one pane at a time, beside the chat from 75rem and over it below, and the
+keyboard going into a pane and back to the message box.
 
 Headless tests do not prove GPU pixel fidelity. Also look at a real window at a
 small size, on a large monitor and at a 1.0 or 2.0 scale factor.

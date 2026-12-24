@@ -20,6 +20,7 @@ use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::plugin_workspace::WorkspaceView;
 use crate::shell::Shell;
+use crate::side_pane::SidePane;
 
 /// What a screen can reach, in the words the Plugins page and website use for the sealed box.
 const SCREEN_SEALED_BOX: &str = "This screen runs in a sealed box. It has no internet access, can only ask for what you allowed, and shows you anything that makes a change first.";
@@ -54,8 +55,6 @@ struct OpenScreen {
     problems: Vec<String>,
     showing: Showing,
     confirm_remove: bool,
-    /// Covers the chat to give the screen all the room; the chat is one press away.
-    full: bool,
 }
 
 /// What the pane shows of a live screen. One at a time: pointing at a part needs the page.
@@ -86,6 +85,8 @@ impl Shell {
     /// Opens a saved screen beside the current chat.
     pub(crate) fn open_screen(&mut self, id: &str, cx: &mut Context<Self>) {
         self.select_tab(NavTab::Chat, cx);
+        // The person pressed its card, so the keyboard goes to the screen.
+        self.side.ask(SidePane::Screen);
         self.start_screen(id.to_owned(), false, cx);
     }
 
@@ -94,11 +95,8 @@ impl Shell {
         let request_id = self.screen.next_request;
         let chat = self.state.session_id.clone();
         // A changed screen opens again at the size the person chose for it.
-        let full = self
-            .screen
-            .open
-            .as_ref()
-            .is_some_and(|open| open.id == id && open.full);
+        let full = self.side.is_full(SidePane::Screen)
+            && self.screen.open.as_ref().is_some_and(|open| open.id == id);
         // Dropping the old page closes its session before the new one opens.
         self.screen.open = None;
         let (opening, session_id) = (id.clone(), chat.clone());
@@ -132,9 +130,16 @@ impl Shell {
             problems: Vec::new(),
             showing: Showing::Screen,
             confirm_remove: false,
-            full,
         });
+        self.side.open(SidePane::Screen);
+        self.side.set_full(SidePane::Screen, full);
         cx.notify();
+    }
+
+    /// Lets go of the screen and gives its place beside the chat back.
+    fn drop_screen(&mut self) {
+        self.screen.open = None;
+        self.side.close(SidePane::Screen);
     }
 
     /// Closes the open screen with its window. Says which one it was when its page was
@@ -145,6 +150,7 @@ impl Shell {
             return None;
         }
         let open = self.screen.open.take()?;
+        self.side.close(SidePane::Screen);
         if let Stage::Live(_, page) = &open.stage {
             page.update(cx, |page, _| page.close_page());
         }
@@ -296,11 +302,9 @@ impl Shell {
     /// In a small window the screen covers the chat, so it steps aside when the next
     /// step is there. Its card in the chat, or the next change, opens it again.
     fn uncover_chat(&mut self) {
-        if !self.inspector_docked {
-            self.screen.open = None;
-        } else if let Some(open) = &mut self.screen.open {
-            // Full size hides the chat, where the next step is.
-            open.full = false;
+        // Full size hides the chat too, where the next step is; the slot ends it.
+        if self.side.uncover_chat(SidePane::Screen) {
+            self.drop_screen();
         }
     }
 
@@ -359,7 +363,7 @@ impl Shell {
         let on = open.showing == Showing::Picking;
         // What to do with the part is said in the chat, so it must be in view.
         if on {
-            open.full = false;
+            self.side.set_full(SidePane::Screen, false);
         }
         view.update(cx, |view, _| view.pick(on));
         cx.notify();
@@ -375,7 +379,7 @@ impl Shell {
             return;
         }
         let id = open.id.clone();
-        self.screen.open = None;
+        self.drop_screen();
         let _ = cx
             .global::<RuntimeClient>()
             .0
@@ -392,11 +396,6 @@ impl Shell {
     }
 
     /// The pane, when the chat on show has a screen open.
-    /// Whether the open screen was made full size, covering the chat.
-    pub(crate) fn screen_full(&self) -> bool {
-        self.shown_screen().is_some_and(|open| open.full)
-    }
-
     pub(crate) fn render_screen(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         let open = self.shown_screen()?;
         let t = design::tokens(cx);
@@ -467,6 +466,7 @@ impl Shell {
         let kept = saved.is_none_or(|screen| screen.source.message_id != UNKEPT_SCREEN_MESSAGE);
         let previous = saved.and_then(|screen| screen.versions.len().checked_sub(1));
         let live = matches!(open.stage, Stage::Live(..));
+        let full = self.side.is_full(SidePane::Screen);
         let (keep, undo, again) = (open.id.clone(), open.id.clone(), open.id.clone());
         let name = h_flex()
             .w_full()
@@ -482,33 +482,26 @@ impl Shell {
                     .child(title.to_owned()),
             )
             // A small window shows the screen over the chat already.
-            .children(self.inspector_docked.then(|| {
+            .children(self.side.docked().then(|| {
                 design::button(
                     "screen-full",
-                    if open.full {
-                        "Show the chat"
-                    } else {
-                        "Full size"
-                    },
+                    if full { "Show the chat" } else { "Full size" },
                     cx,
                 )
-                .accessibility_label(if open.full {
+                .accessibility_label(if full {
                     "Make the screen smaller and show the chat beside it"
                 } else {
                     "Make the screen fill the window"
                 })
                 .on_click(cx.listener(|shell, _, _, cx| {
-                    if let Some(open) = &mut shell.screen.open {
-                        open.full = !open.full;
-                    }
-                    cx.notify();
+                    shell.toggle_side_pane_full(SidePane::Screen, cx);
                 }))
             }))
             .child(
                 design::button("screen-close", "Close", cx)
                     .accessibility_label("Close this screen and go back to the chat")
                     .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.screen.open = None;
+                        shell.drop_screen();
                         cx.notify();
                     })),
             );

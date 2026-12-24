@@ -25,7 +25,7 @@ struct Catalog {
 }
 
 // Empty cells use the standard English fallback until wording is translated.
-const WIDTH: usize = 101;
+const WIDTH: usize = 103;
 const _: [(); WIDTH] = [(); super::ChromeKey::ALL.len()];
 
 const PACK_FR: [&str; WIDTH] = [
@@ -130,6 +130,8 @@ const PACK_FR: [&str; WIDTH] = [
     "",
     "",
     "Copier le lien de connexion",
+    "Flux de travail",
+    "Des tâches que Sovra fait de la même façon à chaque fois",
 ];
 
 const PACK_ES: [&str; WIDTH] = [
@@ -234,6 +236,8 @@ const PACK_ES: [&str; WIDTH] = [
     "",
     "",
     "Copiar enlace de inicio de sesión",
+    "Flujos de trabajo",
+    "Tareas que Sovra hace igual cada vez",
 ];
 
 const PACK_ZH: [&str; WIDTH] = [
@@ -338,6 +342,8 @@ const PACK_ZH: [&str; WIDTH] = [
     "",
     "",
     "复制登录链接",
+    "工作流",
+    "Sovra 每次都按同样方式完成的任务",
 ];
 
 const PACK_ZH_HANT: [&str; WIDTH] = [
@@ -442,6 +448,8 @@ const PACK_ZH_HANT: [&str; WIDTH] = [
     "",
     "",
     "複製登入連結",
+    "工作流程",
+    "Sovra 每次都以相同方式完成的工作",
 ];
 
 const PACK_JA: [&str; WIDTH] = [
@@ -546,6 +554,8 @@ const PACK_JA: [&str; WIDTH] = [
     "",
     "",
     "ログインリンクをコピー",
+    "ワークフロー",
+    "Sovra が毎回同じやり方で行うタスク",
 ];
 
 const PACK_HI: [&str; WIDTH] = [
@@ -650,6 +660,8 @@ const PACK_HI: [&str; WIDTH] = [
     "",
     "",
     "साइन इन लिंक कॉपी करें",
+    "कार्यप्रवाह",
+    "वे काम जो Sovra हर बार एक ही तरीके से करता है",
 ];
 
 const PACK_PT: [&str; WIDTH] = [
@@ -754,6 +766,8 @@ const PACK_PT: [&str; WIDTH] = [
     "",
     "",
     "Copiar link de acesso",
+    "Fluxos de trabalho",
+    "Tarefas que o Sovra faz sempre da mesma maneira",
 ];
 
 const PACK_RU: [&str; WIDTH] = [
@@ -858,6 +872,8 @@ const PACK_RU: [&str; WIDTH] = [
     "",
     "",
     "Скопировать ссылку для входа",
+    "Рабочие процессы",
+    "Задачи, которые Sovra каждый раз выполняет одинаково",
 ];
 
 const PACK_DE: [&str; WIDTH] = [
@@ -962,6 +978,8 @@ const PACK_DE: [&str; WIDTH] = [
     "",
     "",
     "Anmeldelink kopieren",
+    "Arbeitsabläufe",
+    "Aufgaben, die Sovra jedes Mal auf dieselbe Weise erledigt",
 ];
 
 const PACK_IT: [&str; WIDTH] = [
@@ -1066,6 +1084,8 @@ const PACK_IT: [&str; WIDTH] = [
     "",
     "",
     "Copia il link di accesso",
+    "Flussi di lavoro",
+    "Attività che Sovra svolge ogni volta allo stesso modo",
 ];
 
 const PACK_KO: [&str; WIDTH] = [
@@ -1170,6 +1190,8 @@ const PACK_KO: [&str; WIDTH] = [
     "",
     "",
     "로그인 링크 복사",
+    "작업 흐름",
+    "Sovra가 매번 같은 방식으로 하는 작업",
 ];
 
 const PACK_TR: [&str; WIDTH] = [
@@ -1274,6 +1296,8 @@ const PACK_TR: [&str; WIDTH] = [
     "",
     "",
     "Oturum açma bağlantısını kopyala",
+    "İş akışları",
+    "Sovra'nın her seferinde aynı şekilde yaptığı işler",
 ];
 
 const PACK_NL: [&str; WIDTH] = [
@@ -1378,6 +1402,8 @@ const PACK_NL: [&str; WIDTH] = [
     "",
     "",
     "Aanmeldlink kopiëren",
+    "Werkstromen",
+    "Taken die Sovra elke keer op dezelfde manier doet",
 ];
 
 const PACK_PL: [&str; WIDTH] = [
@@ -1482,6 +1508,8 @@ const PACK_PL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Przepływy pracy",
+    "Zadania, które Sovra wykonuje za każdym razem tak samo",
 ];
 
 const PACK_VI: [&str; WIDTH] = [
@@ -1586,6 +1614,8 @@ const PACK_VI: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Quy trình",
+    "Những việc Sovra làm theo cùng một cách mỗi lần",
 ];
 
 const PACK_TH: [&str; WIDTH] = [
@@ -1690,6 +1720,8 @@ const PACK_TH: [&str; WIDTH] = [
     "",
     "",
     "",
+    "เวิร์กโฟลว์",
+    "งานที่ Sovra ทำแบบเดิมทุกครั้ง",
 ];
 
 const PACK_ID: [&str; WIDTH] = [
@@ -1794,6 +1826,8 @@ const PACK_ID: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Alur kerja",
+    "Tugas yang dikerjakan Sovra dengan cara yang sama setiap kali",
 ];
 
 const PACK_MS: [&str; WIDTH] = [
@@ -1898,6 +1932,8 @@ const PACK_MS: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Aliran kerja",
+    "Tugas yang Sovra lakukan dengan cara yang sama setiap kali",
 ];
 
 const PACK_UK: [&str; WIDTH] = [
@@ -2002,6 +2038,8 @@ const PACK_UK: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Робочі процеси",
+    "Завдання, які Sovra щоразу виконує однаково",
 ];
 
 const PACK_SV: [&str; WIDTH] = [
@@ -2106,6 +2144,8 @@ const PACK_SV: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Arbetsflöden",
+    "Uppgifter som Sovra gör på samma sätt varje gång",
 ];
 
 const PACK_DA: [&str; WIDTH] = [
@@ -2210,6 +2250,8 @@ const PACK_DA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Arbejdsgange",
+    "Opgaver som Sovra udfører på samme måde hver gang",
 ];
 
 const PACK_FI: [&str; WIDTH] = [
@@ -2314,6 +2356,8 @@ const PACK_FI: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Työnkulut",
+    "Tehtävät, jotka Sovra tekee joka kerta samalla tavalla",
 ];
 
 const PACK_NO: [&str; WIDTH] = [
@@ -2418,6 +2462,8 @@ const PACK_NO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Arbeidsflyter",
+    "Oppgaver som Sovra gjør på samme måte hver gang",
 ];
 
 const PACK_CS: [&str; WIDTH] = [
@@ -2522,6 +2568,8 @@ const PACK_CS: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Pracovní postupy",
+    "Úkoly, které Sovra dělá pokaždé stejně",
 ];
 
 const PACK_EL: [&str; WIDTH] = [
@@ -2626,6 +2674,8 @@ const PACK_EL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Ροές εργασιών",
+    "Εργασίες που το Sovra κάνει κάθε φορά με τον ίδιο τρόπο",
 ];
 
 const PACK_HE: [&str; WIDTH] = [
@@ -2730,6 +2780,8 @@ const PACK_HE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "תהליכי עבודה",
+    "משימות ש-Sovra מבצע באותה דרך בכל פעם",
 ];
 
 const PACK_FA: [&str; WIDTH] = [
@@ -2834,6 +2886,8 @@ const PACK_FA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "روندهای کار",
+    "کارهایی که Sovra هر بار به یک شکل انجام می‌دهد",
 ];
 
 const PACK_UR: [&str; WIDTH] = [
@@ -2938,6 +2992,8 @@ const PACK_UR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "کام کے بہاؤ",
+    "وہ کام جو Sovra ہر بار ایک ہی طریقے سے کرتی ہے",
 ];
 
 const PACK_BN: [&str; WIDTH] = [
@@ -3042,6 +3098,8 @@ const PACK_BN: [&str; WIDTH] = [
     "",
     "",
     "",
+    "কর্মপ্রবাহ",
+    "যেসব কাজ Sovra প্রতিবার একইভাবে করে",
 ];
 
 const PACK_TA: [&str; WIDTH] = [
@@ -3146,6 +3204,8 @@ const PACK_TA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "பணிப்போக்குகள்",
+    "Sovra ஒவ்வொரு முறையும் ஒரே மாதிரி செய்யும் பணிகள்",
 ];
 
 const PACK_TE: [&str; WIDTH] = [
@@ -3250,6 +3310,8 @@ const PACK_TE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "పని ప్రవాహాలు",
+    "Sovra ప్రతిసారీ ఒకే విధంగా చేసే పనులు",
 ];
 
 const PACK_MR: [&str; WIDTH] = [
@@ -3354,6 +3416,8 @@ const PACK_MR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "कार्यप्रवाह",
+    "Sovra प्रत्येक वेळी एकाच पद्धतीने करतो ती कामे",
 ];
 
 const PACK_GU: [&str; WIDTH] = [
@@ -3458,6 +3522,8 @@ const PACK_GU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "કાર્યપ્રવાહ",
+    "Sovra દર વખતે એક જ રીતે કરે તે કાર્યો",
 ];
 
 const PACK_KN: [&str; WIDTH] = [
@@ -3562,6 +3628,8 @@ const PACK_KN: [&str; WIDTH] = [
     "",
     "",
     "",
+    "ಕಾರ್ಯಹರಿವುಗಳು",
+    "Sovra ಪ್ರತಿ ಬಾರಿ ಒಂದೇ ರೀತಿಯಲ್ಲಿ ಮಾಡುವ ಕಾರ್ಯಗಳು",
 ];
 
 const PACK_ML: [&str; WIDTH] = [
@@ -3666,6 +3734,8 @@ const PACK_ML: [&str; WIDTH] = [
     "",
     "",
     "",
+    "വർക്ക്ഫ്ലോകൾ",
+    "Sovra ഓരോ തവണയും ഒരേ രീതിയിൽ ചെയ്യുന്ന ജോലികൾ",
 ];
 
 const PACK_PA: [&str; WIDTH] = [
@@ -3770,6 +3840,8 @@ const PACK_PA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "ਕੰਮ-ਪ੍ਰਵਾਹ",
+    "ਉਹ ਕੰਮ ਜੋ Sovra ਹਰ ਵਾਰ ਇੱਕੋ ਤਰੀਕੇ ਨਾਲ ਕਰਦਾ ਹੈ",
 ];
 
 const PACK_SW: [&str; WIDTH] = [
@@ -3874,6 +3946,8 @@ const PACK_SW: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Mitiririko ya kazi",
+    "Kazi ambazo Sovra hufanya kwa njia ileile kila mara",
 ];
 
 const PACK_AM: [&str; WIDTH] = [
@@ -3978,6 +4052,8 @@ const PACK_AM: [&str; WIDTH] = [
     "",
     "",
     "",
+    "የስራ ሂደቶች",
+    "",
 ];
 
 const PACK_HA: [&str; WIDTH] = [
@@ -4071,6 +4147,8 @@ const PACK_HA: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Rubuta /help don ganin duk ƙwarewar da ake da su.",
+    "",
+    "",
     "",
     "",
     "",
@@ -4186,6 +4264,8 @@ const PACK_YO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Ìṣàn iṣẹ́",
+    "",
 ];
 
 const PACK_IG: [&str; WIDTH] = [
@@ -4290,6 +4370,8 @@ const PACK_IG: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Usoro ọrụ",
+    "",
 ];
 
 const PACK_ZU: [&str; WIDTH] = [
@@ -4383,6 +4465,8 @@ const PACK_ZU: [&str; WIDTH] = [
     "Your name",
     "Your name",
     "Bhala /help ukuze ubone wonke amakhono atholakalayo.",
+    "",
+    "",
     "",
     "",
     "",
@@ -4498,6 +4582,8 @@ const PACK_AF: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Werkvloeie",
+    "Take wat Sovra elke keer op dieselfde manier doen",
 ];
 
 const PACK_RO: [&str; WIDTH] = [
@@ -4602,6 +4688,8 @@ const PACK_RO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Fluxuri de lucru",
+    "Sarcini pe care Sovra le face la fel de fiecare dată",
 ];
 
 const PACK_HU: [&str; WIDTH] = [
@@ -4706,6 +4794,8 @@ const PACK_HU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Munkafolyamatok",
+    "Feladatok, amelyeket a Sovra minden alkalommal ugyanúgy végez el",
 ];
 
 const PACK_BG: [&str; WIDTH] = [
@@ -4810,6 +4900,8 @@ const PACK_BG: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Работни потоци",
+    "Задачи, които Sovra върши по един и същ начин всеки път",
 ];
 
 const PACK_HR: [&str; WIDTH] = [
@@ -4914,6 +5006,8 @@ const PACK_HR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Tijekovi rada",
+    "Zadaci koje Sovra svaki put obavlja na isti način",
 ];
 
 const PACK_SK: [&str; WIDTH] = [
@@ -5018,6 +5112,8 @@ const PACK_SK: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Pracovné postupy",
+    "Úlohy, ktoré Sovra robí zakaždým rovnako",
 ];
 
 const PACK_SL: [&str; WIDTH] = [
@@ -5122,6 +5218,8 @@ const PACK_SL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Delovni tokovi",
+    "Opravila, ki jih Sovra vsakič opravi na enak način",
 ];
 
 const PACK_LT: [&str; WIDTH] = [
@@ -5226,6 +5324,8 @@ const PACK_LT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Darbo eigos",
+    "Užduotys, kurias Sovra kaskart atlieka taip pat",
 ];
 
 const PACK_LV: [&str; WIDTH] = [
@@ -5330,6 +5430,8 @@ const PACK_LV: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Darbplūsmas",
+    "Uzdevumi, kurus Sovra katru reizi veic vienādi",
 ];
 
 const PACK_ET: [&str; WIDTH] = [
@@ -5434,6 +5536,8 @@ const PACK_ET: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Töövood",
+    "Ülesanded, mida Sovra teeb iga kord samamoodi",
 ];
 
 const PACK_SR: [&str; WIDTH] = [
@@ -5538,6 +5642,8 @@ const PACK_SR: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Токови рада",
+    "Задаци које Sovra сваки пут обавља на исти начин",
 ];
 
 const PACK_BS: [&str; WIDTH] = [
@@ -5642,6 +5748,8 @@ const PACK_BS: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Tokovi rada",
+    "Zadaci koje Sovra svaki put obavlja na isti način",
 ];
 
 const PACK_MK: [&str; WIDTH] = [
@@ -5746,6 +5854,8 @@ const PACK_MK: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Работни текови",
+    "Задачи што Sovra секој пат ги извршува на ист начин",
 ];
 
 const PACK_SQ: [&str; WIDTH] = [
@@ -5850,6 +5960,8 @@ const PACK_SQ: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Rrjedha pune",
+    "Detyra që Sovra i kryen njësoj çdo herë",
 ];
 
 const PACK_KA: [&str; WIDTH] = [
@@ -5954,6 +6066,8 @@ const PACK_KA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "სამუშაო ნაკადები",
+    "დავალებები, რომლებსაც Sovra ყოველ ჯერზე ერთნაირად ასრულებს",
 ];
 
 const PACK_HY: [&str; WIDTH] = [
@@ -6058,6 +6172,8 @@ const PACK_HY: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Աշխատանքային հոսքեր",
+    "Առաջադրանքներ, որոնք Sovra-ն ամեն անգամ նույն կերպ է կատարում",
 ];
 
 const PACK_AZ: [&str; WIDTH] = [
@@ -6162,6 +6278,8 @@ const PACK_AZ: [&str; WIDTH] = [
     "",
     "",
     "",
+    "İş axınları",
+    "Sovra-nın hər dəfə eyni qaydada gördüyü işlər",
 ];
 
 const PACK_KK: [&str; WIDTH] = [
@@ -6266,6 +6384,8 @@ const PACK_KK: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Жұмыс ағындары",
+    "Sovra әр жолы бірдей орындайтын тапсырмалар",
 ];
 
 const PACK_UZ: [&str; WIDTH] = [
@@ -6370,6 +6490,8 @@ const PACK_UZ: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Ish oqimlari",
+    "Sovra har safar bir xil bajaradigan vazifalar",
 ];
 
 const PACK_MN: [&str; WIDTH] = [
@@ -6473,6 +6595,8 @@ const PACK_MN: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "Ажлын урсгал",
     "",
 ];
 
@@ -6578,6 +6702,8 @@ const PACK_NE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "कार्यप्रवाह",
+    "Sovra ले हरेक पटक एउटै तरिकाले गर्ने कामहरू",
 ];
 
 const PACK_SI: [&str; WIDTH] = [
@@ -6681,6 +6807,8 @@ const PACK_SI: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "කාර්ය ප්‍රවාහ",
     "",
 ];
 
@@ -6786,6 +6914,8 @@ const PACK_MY: [&str; WIDTH] = [
     "",
     "",
     "",
+    "အလုပ်စဉ်များ",
+    "",
 ];
 
 const PACK_KM: [&str; WIDTH] = [
@@ -6889,6 +7019,8 @@ const PACK_KM: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "លំហូរការងារ",
     "",
 ];
 
@@ -6994,6 +7126,8 @@ const PACK_LO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "ຂັ້ນຕອນງານ",
+    "",
 ];
 
 const PACK_TL: [&str; WIDTH] = [
@@ -7098,6 +7232,8 @@ const PACK_TL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Mga daloy ng gawain",
+    "Mga gawaing ginagawa ng Sovra sa parehong paraan sa bawat pagkakataon",
 ];
 
 const PACK_CA: [&str; WIDTH] = [
@@ -7202,6 +7338,8 @@ const PACK_CA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Fluxos de treball",
+    "Tasques que Sovra fa de la mateixa manera cada vegada",
 ];
 
 const PACK_EU: [&str; WIDTH] = [
@@ -7306,6 +7444,8 @@ const PACK_EU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Lan-fluxuak",
+    "Sovra-k aldi bakoitzean modu berean egiten dituen zereginak",
 ];
 
 const PACK_GL: [&str; WIDTH] = [
@@ -7410,6 +7550,8 @@ const PACK_GL: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Fluxos de traballo",
+    "Tarefas que Sovra fai do mesmo xeito cada vez",
 ];
 
 const PACK_CY: [&str; WIDTH] = [
@@ -7514,6 +7656,8 @@ const PACK_CY: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Llifoedd gwaith",
+    "Tasgau y mae Sovra yn eu gwneud yr un ffordd bob tro",
 ];
 
 const PACK_GA: [&str; WIDTH] = [
@@ -7618,6 +7762,8 @@ const PACK_GA: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Sreafaí oibre",
+    "Tascanna a dhéanann Sovra ar an mbealach céanna gach uair",
 ];
 
 const PACK_IS: [&str; WIDTH] = [
@@ -7722,6 +7868,8 @@ const PACK_IS: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Verkflæði",
+    "Verkefni sem Sovra vinnur eins í hvert skipti",
 ];
 
 const PACK_MT: [&str; WIDTH] = [
@@ -7826,6 +7974,8 @@ const PACK_MT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Flussi tax-xogħol",
+    "Kompiti li Sovra jagħmel bl-istess mod kull darba",
 ];
 
 const PACK_LB: [&str; WIDTH] = [
@@ -7930,6 +8080,8 @@ const PACK_LB: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Aarbechtsleef",
+    "Aufgaben, déi Sovra all Kéier op déiselwecht Manéier mécht",
 ];
 
 const PACK_BE: [&str; WIDTH] = [
@@ -8034,6 +8186,8 @@ const PACK_BE: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Працоўныя плыні",
+    "Задачы, якія Sovra кожны раз выконвае аднолькава",
 ];
 
 const PACK_PS: [&str; WIDTH] = [
@@ -8137,6 +8291,8 @@ const PACK_PS: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "کاري بهیرونه",
     "",
 ];
 
@@ -8242,6 +8398,8 @@ const PACK_SD: [&str; WIDTH] = [
     "",
     "",
     "",
+    "ڪم جا وهڪرا",
+    "",
 ];
 
 const PACK_KU: [&str; WIDTH] = [
@@ -8345,6 +8503,8 @@ const PACK_KU: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "Herikînên kar",
     "",
 ];
 
@@ -8450,6 +8610,8 @@ const PACK_CKB: [&str; WIDTH] = [
     "",
     "",
     "",
+    "ڕێڕەوی کار",
+    "",
 ];
 
 const PACK_YI: [&str; WIDTH] = [
@@ -8553,6 +8715,8 @@ const PACK_YI: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "ארבעטס־פלוסן",
     "",
 ];
 
@@ -8658,6 +8822,8 @@ const PACK_DV: [&str; WIDTH] = [
     "",
     "",
     "",
+    "މަސައްކަތުގެ ދަތުރު",
+    "",
 ];
 
 const PACK_UG: [&str; WIDTH] = [
@@ -8761,6 +8927,8 @@ const PACK_UG: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "خىزمەت ئېقىمى",
     "",
 ];
 
@@ -8866,6 +9034,8 @@ const PACK_SO: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Hababka shaqada",
+    "",
 ];
 
 const PACK_RW: [&str; WIDTH] = [
@@ -8969,6 +9139,8 @@ const PACK_RW: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "Imigendekere y'akazi",
     "",
 ];
 
@@ -9074,6 +9246,8 @@ const PACK_HT: [&str; WIDTH] = [
     "",
     "",
     "",
+    "Pwosesis",
+    "",
 ];
 
 const PACK_JV: [&str; WIDTH] = [
@@ -9177,6 +9351,8 @@ const PACK_JV: [&str; WIDTH] = [
     "",
     "",
     "",
+    "",
+    "Alur gawé",
     "",
 ];
 
