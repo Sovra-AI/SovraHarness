@@ -17,7 +17,8 @@ use sovra_core::models::{
     ProviderKind,
 };
 use sovra_core::workflow_desk::{
-    DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowRow, WorkflowView,
+    DeskCommand, DeskEvent, DeskState, PersonAt, Proposer, WorkflowRow, WorkflowView,
+    is_helper_request,
 };
 use sovra_core::workflows::{
     ActionName, DoStep, Edit, Input, SequenceRef, Slot, Step, StepId, WorkflowId,
@@ -229,6 +230,17 @@ impl Chat {
     /// ends. Gives back what each workflow tool answered in this turn, in
     /// order, with the tool's name.
     async fn person_says(&self, session: &str, prompt: &str, script: Vec<Says>) -> Vec<Value> {
+        self.person_says_seeing(session, prompt, script).await.0
+    }
+
+    /// [`Self::person_says`], and with it every event about workflows the
+    /// screens were sent while the turn lasted, in order.
+    async fn person_says_seeing(
+        &self,
+        session: &str,
+        prompt: &str,
+        script: Vec<Says>,
+    ) -> (Vec<Value>, Vec<DeskEvent>) {
         let before = self.requests().len();
         *self.script.lock().unwrap() = script.into();
         self.client
@@ -238,14 +250,20 @@ impl Chat {
                 prompt: prompt.into(),
             })
             .unwrap();
+        let seen = Mutex::new(Vec::new());
         let ended = self
             .event(|event| match event {
                 Event::AgentCompleted { session_id } | Event::AgentError { session_id, .. } => {
                     session_id == session
                 }
+                Event::WorkflowDesk(event) => {
+                    seen.lock().unwrap().push(event.clone());
+                    false
+                }
                 _ => false,
             })
             .await;
+        let seen = seen.into_inner().unwrap();
         assert!(
             matches!(ended, Event::AgentCompleted { .. }),
             "the turn ends with a reply: {ended:?}"
@@ -263,11 +281,12 @@ impl Chat {
             .iter()
             .rposition(|message| message["role"] == "user")
             .unwrap_or(0);
-        messages[from..]
+        let told = messages[from..]
             .iter()
             .filter(|message| message["role"] == "tool")
             .filter_map(result_of)
-            .collect()
+            .collect();
+        (told, seen)
     }
 
     fn requests(&self) -> Vec<Request> {
@@ -862,5 +881,153 @@ async fn a_chat_that_comes_over_a_phone_service_is_not_given_the_tools() {
     for tools in &chat.offered()[before..] {
         assert_eq!(*tools, BTreeSet::new());
     }
+    chat.stop().await;
+}
+
+/// The person makes an empty workflow on the Workflows page.
+async fn persons_draft(chat: &Chat, request_id: u64, title: &str) -> (DeskEvent, WorkflowId) {
+    let made = chat
+        .desk(DeskCommand::CreateDraft {
+            request_id,
+            title: title.into(),
+            description: String::new(),
+            by: Proposer::Person,
+        })
+        .await;
+    let DeskEvent::Created { view, .. } = &made else {
+        panic!("the person makes a workflow: {made:?}");
+    };
+    let id = view.id.clone();
+    (made, id)
+}
+
+#[tokio::test]
+async fn the_helper_reading_and_listing_in_chat_tells_no_screen_and_opens_nothing() {
+    let chat = Chat::start().await;
+    // What the person's screen shows, folded from what the screens are sent.
+    let mut screen = DeskState::default();
+    let (made, mine) = persons_draft(&chat, 1, "The one I am looking at").await;
+    screen.apply(&made);
+    let (made, other) = persons_draft(&chat, 2, "Another one").await;
+    screen.apply(&made);
+    let opened = chat.desk(DeskCommand::Open { id: mine.clone() }).await;
+    screen.apply(&opened);
+    assert_eq!(screen.open.as_ref().map(|open| &open.id), Some(&mine));
+    let before = screen.clone();
+
+    // In chat, the helper lists the workflows and reads the other one, and
+    // one that is not there.
+    let (told, seen) = chat
+        .person_says_seeing(
+            CHAT,
+            "What do my workflows do?",
+            vec![
+                Says::Call("workflow_list", json!({})),
+                Says::Call("workflow_read", json!({"workflow": other.as_str()})),
+                Says::Call("workflow_read", json!({"workflow": "not-there"})),
+                Says::Words("You have two workflows."),
+            ],
+        )
+        .await;
+    // The helper was answered.
+    assert_eq!(told.len(), 3);
+    assert!(
+        told[0].to_string().contains("Another one")
+            && told[0].to_string().contains("The one I am looking at"),
+        "{}",
+        told[0]
+    );
+    assert!(told[1].to_string().contains("Another one"), "{}", told[1]);
+
+    // The screens were sent nothing about workflows, so the person still
+    // has open what they had open.
+    assert_eq!(seen, Vec::new());
+    for event in &seen {
+        screen.apply(event);
+    }
+    assert_eq!(screen, before);
+    assert_eq!(screen.open.as_ref().map(|open| &open.id), Some(&mine));
+    chat.stop().await;
+}
+
+#[tokio::test]
+async fn what_the_helper_makes_joins_the_list_and_what_it_is_refused_stays_its_own() {
+    let chat = Chat::start().await;
+    let mut screen = DeskState::default();
+    let (made, mine) = persons_draft(&chat, 1, "The one I am looking at").await;
+    screen.apply(&made);
+    assert_eq!(screen.created, Some((1, mine.clone())));
+    assert_eq!(screen.open.as_ref().map(|open| &open.id), Some(&mine));
+
+    // The helper plans, and in the next turn builds: a draft, a step, and
+    // two changes the desk refuses.
+    chat.person_says(
+        CHAT,
+        "Every morning, say good morning to me.",
+        vec![
+            Says::Call(
+                "workflow_plan",
+                json!({"lines": [
+                    "Every morning, start by itself",
+                    "Write good morning in this workflow's chat",
+                    "Stop there"
+                ]}),
+            ),
+            Says::Words("Here is the plan. Shall I build it?"),
+        ],
+    )
+    .await;
+    let say = json!({"add_step": {"at": top(0), "step": {"do": {
+        "id": "hello", "action": "chat.say", "inputs": {"text": {"value": {"text": "Good morning"}}}
+    }}}});
+    let (told, seen) = chat
+        .person_says_seeing(
+            CHAT,
+            "Yes, build it.",
+            vec![
+                Says::Call("workflow_create", json!({"name": "Good morning"})),
+                edits(json!([say])),
+                // A step that is not there, and a name that looks like a key.
+                edits(json!([{"remove_step": {"step": "nobody"}}])),
+                edits(json!([{"rename": {"title": "sk-live-4f9a8b7c6d5e4f3a2b1c"}}])),
+                Says::Words("It is built. Two changes could not be made."),
+            ],
+        )
+        .await;
+    assert_eq!(told.len(), 4);
+    assert_eq!(told[1]["result"], "applied", "{}", told[1]);
+    assert_eq!(told[2]["result"], "refused", "{}", told[2]);
+    assert_eq!(told[3]["result"], "refused", "{}", told[3]);
+
+    // The screens heard of the draft and of the step, under the helper's
+    // number, and of neither refusal.
+    let [
+        DeskEvent::Created {
+            request_id,
+            by: Proposer::Helper,
+            view: helpers,
+        },
+        DeskEvent::Changed {
+            by: Proposer::Helper,
+            ..
+        },
+    ] = seen.as_slice()
+    else {
+        panic!("a draft and one change, and nothing else: {seen:?}");
+    };
+    assert!(is_helper_request(*request_id));
+    let helpers = helpers.id.clone();
+    for event in &seen {
+        screen.apply(event);
+    }
+    // The helper's draft is in the list. It did not take the place of the
+    // workflow the person has open, it is not the answer to their request,
+    // and no refusal is shown as theirs.
+    assert!(screen.row(&helpers).is_some());
+    assert_eq!(screen.workflows.len(), 2);
+    assert_eq!(screen.open.as_ref().map(|open| &open.id), Some(&mine));
+    assert_eq!(screen.created, Some((1, mine)));
+    assert_eq!(screen.refusal, None);
+    assert_eq!(screen.notice, None);
     chat.stop().await;
 }

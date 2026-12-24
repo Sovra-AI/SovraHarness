@@ -991,8 +991,8 @@ Sovra starts.
 **It is a service with a Rust API.** Commands and events reach it through
 [the service that runs workflows](#running-a-workflow-from-the-app), which
 starts it and owns it. No screen shows a run. It is given a runner and has
-none of its own: the built-in actions are still not carried out by anything
-in Sovra.
+none of its own: in the app that is
+[the runner of the built-in actions](#carrying-the-built-in-actions-out).
 
 | File | Holds |
 | --- | --- |
@@ -1445,13 +1445,15 @@ working copy.
 Other parts of the runtime reach the desk through `DeskReader`
 (`WorkflowDesk::reader`). Every ask but `catalogue` goes through the desk's
 one queue, behind whatever is being saved, and waits for its answer. The
-service that runs workflows calls `standing` and `version`. `ask`, `read`,
-`list`, `catalogue` and `on_workflows` are called by nothing but tests yet:
-the chat tools and starting workflows at their time are their callers.
+service that runs workflows calls `standing` and `version`. The helper's chat
+tools call `ask`, `read`, `list` and `catalogue`
+([Building a workflow in chat](#building-a-workflow-in-chat)). `on_workflows`
+is called by nothing but tests yet: starting workflows at their time is its
+caller.
 
 | Method | Gives back |
 | --- | --- |
-| `ask(HelperRequest)` | `HelperAnswer`: the list, the workflow as it now is, the change that was made with what it widens, "waiting for the person" with the suggestion's name, the refusal with its reasons and fix, or a failure in plain words. The screens are sent the same event as for any command |
+| `ask(HelperRequest)` | `HelperAnswer`: the list, the workflow as it now is, the change that was made with what it widens, "waiting for the person" with the suggestion's name, the refusal with its reasons and fix, or a failure in plain words. The screens are sent a change that was made and a suggestion that waits, as for any command. **A refusal or a failure is the asker's alone** |
 | `read(id)` | `HelperAnswer`: `Opened` with the workflow as it is now, or a refusal or failure. **The screens are sent nothing** |
 | `list()` | `HelperAnswer`: `Listed` with every workflow as a row, or a failure. **The screens are sent nothing** |
 | `catalogue()` | The list of actions the desk decides with, as an `Arc`. Read at once, with no wait |
@@ -1462,6 +1464,14 @@ the chat tools and starting workflows at their time are their callers.
 - **`ask` takes a `HelperRequest` and nothing else**, so code that acts for
   the helper still has no way to turn a workflow on, accept a suggestion,
   restore or delete.
+- **A helper's refusal is the helper's.** What was asked through `ask` and
+  refused, or could not be read or saved, is handed to the asker and is not
+  sent to the screens. It changed nothing a screen shows, and a person who
+  did not ask must not be shown a refusal as if it were theirs. This is done
+  where events are sent, so a phone or any other reader of events is kept
+  from it without a rule of its own. `DeskState` also passes over a `Refused`
+  whose `refusal.by` is the helper, for a helper's command that arrives some
+  other way; only tests send one.
 - **The helper reads quietly.** `Opened` tells a screen "this is the
   workflow that is open", so `ask(Open)` from the helper would change what
   the person is looking at. Code that acts for the helper reads with `read`
@@ -1699,8 +1709,18 @@ keeps a workflow safe, because a model can be talked out of advice. These
 hold whatever the model does:
 
 - **The port has no way to say more.** `BuilderRequest` has six kinds: list,
-  read, actions, plan, create and edit. Under it, `DeskReader::ask` takes a
-  `HelperRequest` and nothing else.
+  read, actions, plan, create and edit. Under it, a change goes to
+  `DeskReader::ask`, which takes a `HelperRequest` and nothing else, and a
+  list or a read goes to `DeskReader::list` or `DeskReader::read`, which
+  only read.
+- **What the helper reads or is refused never shows on the person's
+  screen.** Its reads tell no screen, so the workflow a person has open
+  stays open. A draft it makes joins the list under the helper's request
+  number and does not become the open workflow. A change of its that is
+  refused is told to the helper alone
+  ([Asking the desk from inside Sovra](#asking-the-desk-from-inside-sovra)).
+- **One list of actions.** `workflow_actions` and the place check read
+  `DeskReader::catalogue`, the list the desk decides with.
 - **The desk decides every change**: the checked edits refuse what they
   refuse, and a change that lets a workflow that has been turned on do more
   waits for the person ([Who may change what](#who-may-change-what)).
@@ -1720,11 +1740,6 @@ is offered exactly as they were.
   person has nowhere to be accepted, and no page turns a workflow on. The
   advice sends the person to the Workflows page to accept, to decline and to
   turn on. Those controls arrive with the building screens.
-- A read through the desk tells the screens the workflow was opened, as any
-  open does. When the helper reads a workflow, the folded `DeskState` takes
-  it as the open one.
-- The guide describes the built-in actions. The desk does not hand out the
-  catalogue it checks against, so both call `builtin_actions()` today.
 - The tools follow the built-in skill's `enabled` mark. The Skills page
   offers **Turn off** only for a skill a person added, so nothing switches
   that mark off today.

@@ -1153,6 +1153,19 @@ fn what_the_helper_made_or_was_refused_is_never_taken_for_the_persons() {
     });
     assert_eq!(state.refusal, None);
     assert_eq!(state.notice, None);
+    // So is a change of the helper's that was refused, to the workflow the
+    // person has open and with no number on it at all.
+    state.apply(&DeskEvent::Refused {
+        id: Some(WorkflowId::from("mine")),
+        request_id: None,
+        refusal: DeskRefusal::plain(Asked::Edit, Proposer::Helper, "No."),
+    });
+    assert_eq!(state.refusal, None);
+    assert_eq!(state.open_refusal(), None);
+    // The person's own refused change to it is shown.
+    state.apply(&refused(Some("mine")));
+    assert!(state.open_refusal().is_some());
+    state.refusal = None;
 
     // The person's own draft, under their number 4, is theirs.
     let made = seen_as("made", "Mine too");

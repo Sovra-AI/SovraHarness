@@ -12,11 +12,16 @@
 //! - **A plan, then a later turn.** The turn a plan was noted in is kept for
 //!   each chat. A workflow is made only in a later one. The rule is
 //!   [`Planning`]'s; this file only keeps its state.
-//! - **Everything else is the desk's.** A request goes to
+//! - **Everything else is the desk's.** A change goes to
 //!   [`DeskReader::ask`], which takes a `HelperRequest` and nothing else, so
 //!   nothing here can turn a workflow on, accept a change, undo, restore,
 //!   delete or run one. Whether a change is made, refused or kept for the
 //!   person is reported as the desk decided it.
+//! - **Reading is quiet.** A workflow and the list are read with
+//!   [`DeskReader::read`] and [`DeskReader::list`], which tell no screen, so
+//!   what the helper reads never changes what the person has open.
+//! - **One list of actions.** The guide and the place check use
+//!   [`DeskReader::catalogue`], the list the desk itself decides with.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -30,13 +35,9 @@ use sovra_core::workflow_builder::{
     guide, place_faults,
 };
 use sovra_core::workflow_desk::{HelperAnswer, HelperRequest};
-use sovra_core::workflows::{ActionCatalogue, Edit, WorkflowId, builtin_actions, pickable_actions};
+use sovra_core::workflows::{Edit, WorkflowId, pickable_actions};
 
 use crate::workflow_desk::DeskReader;
-
-/// Marks the number a draft the helper asked for is announced under, so a
-/// screen that numbers its own requests from 0 never takes one for its own.
-const HELPER_REQUESTS: u64 = 1 << 63;
 
 /// The built-in skill that switches building workflows in chat on and off.
 const SKILL: &str = "workflows";
@@ -52,8 +53,6 @@ fn offered(session_id: &str, skills: &SkillCatalog, unattended: bool) -> bool {
 /// What every turn's port shares.
 struct Shared {
     desk: DeskReader,
-    /// The actions the desk checks edits against.
-    catalogue: ActionCatalogue,
     /// The last turn handed out. Turns are numbered across every chat, so a
     /// later message always has a later number.
     turns: AtomicU64,
@@ -72,7 +71,6 @@ impl ChatBuilders {
         Self {
             shared: Arc::new(Shared {
                 desk,
-                catalogue: builtin_actions(),
                 turns: AtomicU64::new(0),
                 plans: Mutex::new(BTreeMap::new()),
             }),
@@ -171,15 +169,14 @@ impl TurnBuilder {
     /// A place the helper made up is refused before the desk is asked. The
     /// workflow is read only when an edit names a step that is already in it.
     async fn made_up_place(&self, workflow: &WorkflowId, edits: &[Edit]) -> Option<BuilderAnswer> {
-        let catalogue = &self.shared.catalogue;
-        let check = match place_faults(None, edits, catalogue) {
+        // The list of actions the desk will decide this change with.
+        let catalogue = self.shared.desk.catalogue();
+        let check = match place_faults(None, edits, &catalogue) {
             PlaceCheck::NeedsWorkflow => {
-                let open = HelperRequest::Open {
-                    id: workflow.clone(),
-                };
-                match self.shared.desk.ask(open).await {
+                // Read quietly: checking a change opens nothing on a screen.
+                match self.shared.desk.read(workflow).await {
                     HelperAnswer::Opened { view } => {
-                        place_faults(Some(&view.definition), edits, catalogue)
+                        place_faults(Some(&view.definition), edits, &catalogue)
                     }
                     // The desk says in its own words why it cannot be read.
                     other @ (HelperAnswer::Listed { .. }
@@ -206,12 +203,14 @@ impl WorkflowBuilder for TurnBuilder {
     async fn ask(&self, request: BuilderRequest) -> BuilderAnswer {
         let desk = &self.shared.desk;
         match request {
-            BuilderRequest::List => BuilderAnswer::from_desk(desk.ask(HelperRequest::List).await),
+            // Both read quietly: the screens are told nothing, so what the
+            // person has open stays open.
+            BuilderRequest::List => BuilderAnswer::from_desk(desk.list().await),
             BuilderRequest::Read { workflow } => {
-                BuilderAnswer::from_desk(desk.ask(HelperRequest::Open { id: workflow }).await)
+                BuilderAnswer::from_desk(desk.read(&workflow).await)
             }
             BuilderRequest::Actions { find } => BuilderAnswer::Actions(Box::new(guide(
-                &self.shared.catalogue,
+                &desk.catalogue(),
                 &pickable_actions(),
                 find.as_deref(),
             ))),
@@ -225,7 +224,10 @@ impl WorkflowBuilder for TurnBuilder {
                 }
                 let answer = desk
                     .ask(HelperRequest::CreateDraft {
-                        request_id: HELPER_REQUESTS | self.turn,
+                        // Sent, and announced, under the helper's mark
+                        // (`helper_request_id`), which the desk's request
+                        // puts on whatever number it is given.
+                        request_id: self.turn,
                         title: name,
                         description,
                     })

@@ -1152,8 +1152,12 @@ impl DeskState {
                 self.put(view);
                 self.follow(view);
             }
-            // The helper's own request was refused, or could not be carried
-            // out: the helper is told. It is not the person's refusal.
+            // What the helper asked for was refused, or could not be carried
+            // out: the helper is told. It is not the person's refusal. The
+            // desk does not send these when the helper asks from inside
+            // Sovra, which is the only way it has; this holds for any other
+            // way one might arrive.
+            DeskEvent::Refused { refusal, .. } if refusal.by == Proposer::Helper => {}
             DeskEvent::Refused { request_id, .. } | DeskEvent::Failed { request_id, .. }
                 if request_id.is_some_and(is_helper_request) => {}
             DeskEvent::Refused {

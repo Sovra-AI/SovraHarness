@@ -61,8 +61,10 @@ const VERSIONS_AT_HAND: usize = 64;
 enum Message {
     Command(DeskCommand),
     /// A command from inside Sovra. Whoever sent it is handed the event that
-    /// answers it. The screens are told as for any command, unless it is
-    /// `quiet`: a quiet one only reads, and its answer is the asker's alone.
+    /// answers it. The screens are told of what it changed, as for any
+    /// command, and of nothing else: a `quiet` one only reads, and its answer
+    /// is the asker's alone, and so is a refusal or a failure, which changed
+    /// nothing.
     Asked {
         command: DeskCommand,
         quiet: bool,
@@ -266,6 +268,10 @@ impl DeskReader {
     /// Does one of the things Sovra's helper may ask for, and says how it
     /// went: the workflow as it now is, the refusal with its reasons and fix,
     /// or that the change waits for the person.
+    ///
+    /// The screens are told of a change that was made, and of a suggestion
+    /// that waits. They are not told of a refusal or a failure: the helper
+    /// has it here, and the person did not ask.
     pub(crate) async fn ask(&self, request: HelperRequest) -> HelperAnswer {
         self.answered(request.into_command(), false).await
     }
@@ -277,10 +283,6 @@ impl DeskReader {
     /// a workflow for the helper must not change what the person is looking
     /// at, so the helper reads with this. The answer is `Opened`, `Refused`
     /// or `Failed`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the chat tools are its caller, and arrive next")
-    )]
     pub(crate) async fn read(&self, id: &WorkflowId) -> HelperAnswer {
         self.answered(DeskCommand::Open { id: id.clone() }, true)
             .await
@@ -288,10 +290,6 @@ impl DeskReader {
 
     /// Every workflow as a row, read without telling the screens. The answer
     /// is `Listed` or `Failed`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the chat tools are its caller, and arrive next")
-    )]
     pub(crate) async fn list(&self) -> HelperAnswer {
         self.answered(DeskCommand::List, true).await
     }
@@ -310,10 +308,6 @@ impl DeskReader {
 
     /// The list of actions the desk decides with, as it is now. It is read
     /// without waiting for the desk, and costs one count to hand out.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the chat tools are its caller, and arrive next")
-    )]
     pub(crate) fn catalogue(&self) -> Arc<ActionCatalogue> {
         self.catalogue.now()
     }
@@ -708,10 +702,16 @@ impl Worker {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+        // What was asked from inside Sovra and came to nothing is the
+        // asker's to hear: it changed nothing a screen shows, and a person
+        // who did not ask must not be shown a refusal as if it were theirs.
+        let askers_alone = self.quiet
+            || (asked.is_some()
+                && matches!(event, DeskEvent::Refused { .. } | DeskEvent::Failed { .. }));
         if let Some(reply) = asked {
             let _ = reply.send(event.clone());
         }
-        if self.quiet {
+        if askers_alone {
             return;
         }
         let _ = self.events.send(Event::WorkflowDesk(event)).await;
@@ -1895,13 +1895,28 @@ mod tests {
             refusal.reasons,
             ["There is no step called \"nobody\" in this workflow."]
         );
-        assert!(matches!(fixture.told().await, DeskEvent::Refused { .. }));
+        // And a draft it may not make is refused to it too: a name that
+        // looks like a key is never saved.
+        let HelperAnswer::Refused(refusal) = desk
+            .ask(HelperRequest::CreateDraft {
+                request_id: 5,
+                title: "sk-live-4f9a8b7c6d5e4f3a2b1c".into(),
+                description: String::new(),
+            })
+            .await
+        else {
+            panic!("a draft named like a key is refused");
+        };
+        assert_eq!(refusal.by, Proposer::Helper);
 
+        // Neither refusal was sent to the screens: the next thing they hear
+        // is the answer to the next thing that is.
         let HelperAnswer::Opened { view: opened } =
             desk.ask(HelperRequest::Open { id: id.clone() }).await
         else {
             panic!("opened");
         };
+        assert!(matches!(fixture.told().await, DeskEvent::Opened { .. }));
         assert_eq!(opened.definition, view.definition);
         let HelperAnswer::Listed { workflows } = desk.ask(HelperRequest::List).await else {
             panic!("listed");
