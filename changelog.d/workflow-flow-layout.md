@@ -1,0 +1,1 @@
+- **Groundwork for the workflow picture.** The rules that place a workflow's steps, lines and drop targets on a page are written and tested as library code. Nothing is on screen yet. See [Workflow internals](docs/workflow-internals.md#the-workflow-as-a-picture).

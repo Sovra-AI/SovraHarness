@@ -116,3 +116,70 @@ when it holds its default, for the same reason.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
   same time, Run another workflow.
 - The driver, the storage adapter, the editor and the page.
+
+## The workflow as a picture
+
+`flow.rs` works out where everything in a picture of a workflow goes. It draws
+nothing, and no screen uses it yet. `layout(definition, catalogue, zone)`
+returns a `FlowScene`, and the same workflow always gives the same scene.
+
+Sizes are grid units, never pixels. A box is 24 wide and 8 tall, and a screen
+multiplies by one size of its own. A saved place (`editor.places`) is the
+top-left corner of a box in the same units.
+
+The invoice example, with `*` for each place a step can be dropped:
+
+```text
+        +-----------+
+        |When       |
+        +-----------+
+              *
+        +-----------+
+        |1 Do       |
+        +-----------+
+              *
+        +-----------+
+        |2 If       |
+        +-----------+
+      +-------+-------+
+    Then         Otherwise
+      *               *
++-----------+   +-----------+
+|2.1 Ask me |   |2.2 Do     |
++-----------+   +-----------+
+      *               *
+      +-------o-------+
+              *
+        +-----------+           +-----------+
+        |3 Do       |...........|undo 3     |
+        +-----------+           +-----------+
+              *
+```
+
+- **Boxes.** The **When**, then one box per step in the order of the step
+  list. Each carries its number, the sentence `summary` writes for it, and its
+  marks: "Cannot be undone", "Leaves this computer", "Asks you first". A mark
+  is judged as the checker judges the step: by the worst it could do as it is
+  written.
+- **Columns and joins.** The two lists of an **If** are columns side by side
+  under its box, each with a heading, and they meet again at a join. An empty
+  list keeps its column. Columns never overlap, however deep or uneven.
+- **Lines.** Each runs straight down or straight across and never through a
+  box. The line into a column is marked with the column it enters.
+- **Undo lane.** A step whose action declares a way back has an item on the
+  right ("Put it back: …"), joined to it by a line. A step written as a call
+  that cannot be put back has none.
+- **Drop targets.** One for every gap a step can go into, each carrying its
+  `Slot`. `slot_at(scene, x, y)` gives the nearest one within 6 units, so a
+  drag ends as a `Slot`.
+- **Moved boxes.** A box with a saved place is drawn there and still reports
+  its tidy place. Its lines follow it and may then cross other boxes. A place
+  for a step that is gone is ignored, and no place changes which drop targets
+  there are.
+- **Arrow keys.** Each box names the box before and after it in the step
+  list, and the nearest box in the other column of an **If** around it.
+
+The picture holds exactly the steps `Definition::outline` lists. An **If**
+nested deeper than the outline reads is drawn closed, and `not_shown` counts
+the steps inside it. The walk over the steps never calls itself, so a deep
+workflow cannot run the stack out.
