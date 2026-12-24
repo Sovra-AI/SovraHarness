@@ -118,6 +118,39 @@ fn every_saved_form_in_the_guide_is_read_back_as_what_it_was() {
     }
 }
 
+/// A model copies the examples. Copied in order into a new workflow, they
+/// must be accepted, and leave nothing to fix but the blank they show.
+#[test]
+fn the_steps_the_guide_shows_fit_a_new_workflow_as_they_are() {
+    let guide = guide(&builtin_actions(), &pickable_actions(), None);
+    let edits: Vec<Edit> = guide
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(index, kind)| {
+            add(
+                index,
+                serde_json::from_value(kind.saved_form.clone()).expect("a step"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        place_faults(None, &edits, &builtin_actions()),
+        PlaceCheck::Clear
+    );
+    let report = seen(&built(&edits)).report;
+    let faults: Vec<_> = report
+        .errors()
+        .filter(|finding| finding.kind != crate::workflows::FindingKind::Blank)
+        .collect();
+    assert_eq!(faults, Vec::<&crate::workflows::Finding>::new());
+    assert_eq!(
+        report.errors().count(),
+        1,
+        "the one blank the example leaves"
+    );
+}
+
 #[test]
 fn every_action_a_person_may_pick_is_described_with_every_input() {
     let catalogue = builtin_actions();

@@ -210,7 +210,7 @@ fn ask_step() -> Step {
         ]),
         answer: AskKind::Approval,
         who: vec![Who::Me],
-        expires_after_ms: 86_400_000,
+        expires_after_ms: 1_800_000,
         on_expiry: OnExpiry::Refuse,
     })
 }
@@ -252,7 +252,9 @@ const fn step_means(step: &Step) -> &'static str {
         Step::AskMeFirst(_) => {
             "Ask me first: a question for the person. With the answer \"approval\" it is the \
              yes-or-no question that a step which cannot be undone needs directly before it. \
-             Later steps use its result: \"approved\", \"choice\", or a form field's name."
+             Later steps use its result: \"approved\", \"choice\", or a form field's name. \
+             \"expires_after_ms\" is how long it waits for an answer, and may be no longer \
+             than one run may take: an hour in a new workflow."
         }
         Step::If(_) => {
             "If / Otherwise: looks at one earlier result (\"left\") and carries on with the \
@@ -493,7 +495,7 @@ fn expiry_examples() -> Vec<OnExpiry> {
             who: vec![Who::Person {
                 name: "Sam".to_owned(),
             }],
-            expires_after_ms: 3_600_000,
+            expires_after_ms: 900_000,
         },
     ]
 }
