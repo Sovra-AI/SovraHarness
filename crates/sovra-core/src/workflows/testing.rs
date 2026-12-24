@@ -12,7 +12,7 @@ use super::definition::{
     Template, Value, WaitFor, WaitStep, When, Who, WorkflowId,
 };
 use super::effects::{
-    ActionCatalogue, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, Phrase,
+    ActionCatalogue, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, Phrase, PlaceKind,
     StricterCall, TextRule, UndoDeclaration, UndoSource,
 };
 use super::run::{
@@ -75,6 +75,17 @@ fn bare(name: &str, sentence: Vec<Phrase>, touches: &str) -> ActionSpec {
 }
 
 pub(super) fn catalogue() -> ActionCatalogue {
+    let all = every_action();
+    // The two that exist only to put a step back.
+    let undo_only = ["mail.move_back", "files.move_back"].map(|name| {
+        all.get(&ActionName::from(name))
+            .expect("both are listed below")
+            .clone()
+    });
+    all.with_undo_only(undo_only)
+}
+
+fn every_action() -> ActionCatalogue {
     let google = Some(ConnectionKind(CatalogueKind::Google));
     ActionCatalogue::new([
         ActionSpec {
@@ -138,7 +149,14 @@ pub(super) fn catalogue() -> ActionCatalogue {
         ActionSpec {
             sends_to: Some("people you message on WhatsApp".to_owned()),
             connection: Some(ConnectionKind(CatalogueKind::WhatsApp)),
-            inputs: text_inputs(["text", "to"]),
+            // Who it goes to is a place; what it says is not.
+            inputs: BTreeMap::from([
+                ("text".to_owned(), InputSpec::required(Shape::Text)),
+                (
+                    "to".to_owned(),
+                    InputSpec::required(Shape::Text).with_place(PlaceKind::SendsTo),
+                ),
+            ]),
             declared_class: Some(EffectClass::Final),
             ..bare(
                 "message.send",
@@ -168,7 +186,10 @@ pub(super) fn catalogue() -> ActionCatalogue {
                     "name".to_owned(),
                     InputSpec::required(Shape::Text).with_rule(TextRule::FileName),
                 ),
-                ("folder".to_owned(), InputSpec::required(Shape::Text)),
+                (
+                    "folder".to_owned(),
+                    InputSpec::required(Shape::Text).with_place(PlaceKind::Changes),
+                ),
                 ("replace".to_owned(), InputSpec::optional(Shape::YesNo)),
             ]),
             output: shapes([("moved", Shape::YesNo)]),
@@ -188,12 +209,22 @@ pub(super) fn catalogue() -> ActionCatalogue {
                     input("name"),
                     words("into"),
                     input("folder"),
+                    Phrase::WhenYes {
+                        input: "replace".to_owned(),
+                        words: ", replacing any file of that name already there".to_owned(),
+                    },
                 ],
                 "files on this computer",
             )
         },
         ActionSpec {
-            inputs: text_inputs(["name", "folder"]),
+            inputs: BTreeMap::from([
+                ("name".to_owned(), InputSpec::required(Shape::Text)),
+                (
+                    "folder".to_owned(),
+                    InputSpec::required(Shape::Text).with_place(PlaceKind::Changes),
+                ),
+            ]),
             declared_class: Some(EffectClass::RepeatSafe),
             ..bare(
                 "files.move_back",

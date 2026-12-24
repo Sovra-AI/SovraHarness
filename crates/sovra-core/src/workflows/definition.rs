@@ -43,10 +43,40 @@ pub const MAX_DEFINITION_BYTES: usize = 256 * 1024;
 pub const MAX_RESULT_BYTES: usize = 256 * 1024;
 /// How many lists and groups may sit inside one another in a step's result.
 pub const MAX_RESULT_DEPTH: usize = 16;
+/// The longest reason a run's history keeps for a step that did not work, in
+/// bytes. A longer one is cut here and ends in "…"; it is never refused,
+/// because a failure must always be able to be written down.
+pub const MAX_REASON_BYTES: usize = 2_000;
+/// The longest question a run asks and the longest message a **Stop** ends
+/// with, in bytes, once every earlier result is dropped in. A person reads
+/// these in full.
+pub const MAX_SAID_BYTES: usize = 16 * 1024;
+/// The most one entry of a run's history may take, counted as the bytes of
+/// its saved form ([`JournalEntry::saved_size`](super::JournalEntry::saved_size)).
+///
+/// Everything that goes into an entry is bounded before it gets there: what a
+/// step is given and gives back, what a run is started with, a question, a
+/// reason. The largest of those is 256 KiB of letters, which saved as JSON is
+/// at most about six times as much, so no entry the engine itself writes
+/// comes near this. The journal refuses a larger one in plain words, so a
+/// store never has to. It is well under the 4 MiB a store keeps for one
+/// entry.
+pub const MAX_ENTRY_BYTES: usize = 3 * 1024 * 1024;
 /// The most steps a workflow may hold, and the highest its own limit may be set.
 pub const MAX_STEPS: u32 = 200;
 /// How many **If** steps may sit inside one another.
 pub const MAX_DEPTH: usize = 5;
+/// How far into **If** steps Sovra follows a file before it stops reading.
+///
+/// The checker refuses the first step past [`MAX_DEPTH`]; this only keeps a
+/// hostile file from being walked without end. The outline, the checker, the
+/// picture and every edit read exactly this far, so they all see the same
+/// steps: a step one of them could reach and another could not would be a
+/// step a person is shown and cannot change, or can change and is not shown.
+pub const MAX_READ_DEPTH: usize = MAX_DEPTH * 4;
+/// The most letters a step's short name may have. The checker refuses a
+/// longer one, and [`Definition::new_step_id`] never makes one.
+pub const MAX_STEP_NAME_CHARS: usize = 40;
 /// The longest one step may be given.
 pub const MAX_STEP_TIME_MS: u64 = 3_600_000;
 /// The longest one run may be given.
@@ -297,6 +327,34 @@ impl Value {
             Ok(())
         } else {
             Err(WorkflowError::ResultTooLarge)
+        }
+    }
+
+    /// Whether a group of named values is small and shallow enough to be
+    /// written into a run's history: what a step is given, what a run is
+    /// started with. The rule is the one for a result ([`Self::check_size`]),
+    /// with the names counted too: no more than [`MAX_RESULT_BYTES`] in all,
+    /// and no more than [`MAX_RESULT_DEPTH`] deep.
+    ///
+    /// What a step is given can come from outside, through an earlier
+    /// result. Without this bound an oversize one would only be refused by
+    /// the database under the journal, in words nobody can act on, and the
+    /// run would be stuck.
+    pub fn check_named(values: &BTreeMap<String, Self>) -> Result<(), WorkflowError> {
+        let mut left = MAX_RESULT_BYTES;
+        let fits = values.iter().all(|(name, value)| {
+            let Some(rest) = left.checked_sub(name.len()) else {
+                return false;
+            };
+            left = rest;
+            // A named value sits one deeper than a value alone, as a field
+            // of a group does.
+            value.spend(&mut left, 2)
+        });
+        if fits {
+            Ok(())
+        } else {
+            Err(WorkflowError::InputTooLarge)
         }
     }
 
@@ -1006,7 +1064,7 @@ fn outline_from<'a>(
         // The tree is bounded by the checker, but a file is outlined before it
         // is checked, so stop descending well past any depth Sovra accepts.
         if let Step::If(inner) = step
-            && around.len() < MAX_DEPTH * 4
+            && around.len() < MAX_READ_DEPTH
         {
             outline_from(&inner.then, Some(&number), &path, Branch::Then, 0, rows);
             outline_from(

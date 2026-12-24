@@ -1014,15 +1014,18 @@ version.
 | My AIs into Models | `main` | On `main` as source version 0.65.0. The full local gate passed on the version tree and the page was checked in a running build |
 | The same move on the phones | `chore/chat-ai-in-models` in each phone repository | Tests, fixtures and comments updated; draft pull requests open. Android: unit tests pass, no emulator run. iPhone: protocol tests pass in a Linux container; **not built in Xcode, not run on a simulator or device** |
 | Crash test | `feat/workflows` | Merged |
-| Workflow core | `feat/workflows` | Merged: definitions, checker, journal, the function that says what to do next, the store port, the sentences and the card. Library code, wired to nothing |
-| Review of the core | `review/workflows-core-findings` | An independent review found 14 defects and proved each with a failing test (25 tests). The fixes are in progress on `fix/workflows-core-review` and are **not merged** |
-| Flow layout | `feat/workflows` | Merged: turns a workflow into boxes, lines, an undo lane and drop targets. Library code |
-| The Workflows place, and the flow canvas | `feat/workflows-place`, `feat/workflows-canvas` | In progress |
+| Workflow core | `feat/workflows` | Merged: definitions, checker, journal, the function that says what to do next, the store port, the sentences and the card. An independent review found 14 defects and proved each with a failing test; all 14 are fixed and the 25 tests are kept as a regression suite |
+| Flow layout and its canvas | `feat/workflows` | Merged: a workflow becomes boxes, lines, an undo lane and drop targets, and a native view draws it with pan, zoom, keyboard and drag. The canvas is on no page yet, so it has not been checked in a running app |
+| Checked edits | `feat/workflows` | Merged: every change is a small checked edit with an exact way back, and a function says what a change would newly allow |
+| Built-in actions and the port that runs them | `feat/workflows` | Merged as declarations: notify, say in chat, save a note, list, read, copy and move files, make a folder. Nothing carries them out yet |
+| Store adapter | `feat/workflows` | Merged: runs are kept in the database, with the sync setting stated. A 250-kill run on the journal lost nothing; a power cut is not tested |
+| The Workflows place | `feat/workflows` | Merged: a sidebar entry after Schedules, a first page, a tour stop, the **Automate a task** skill with `/workflows`, and one shared slot for the pane beside chat. Checked in a running build. The page says plainly that building and running are not available yet |
+| The driver; drafts and editing; folders and full sentences in the core | `feat/workflows-driver`, `feat/workflows-desk`, `feat/workflows-core-places` | In progress |
 
-The table records each piece as it stands. Until the review fixes are merged
-the core has known defects: none of it is reachable from the app. Nothing of
-the engine is on `main`, and you cannot create or run a workflow in Sovra
-yet.
+The table records each piece as it stands. Everything on `feat/workflows` is
+library code or a page that leads nowhere yet: nothing carries a run forward
+and no screen is wired to the engine. Nothing of the engine is on `main`, and
+you cannot create or run a workflow in Sovra yet.
 
 ## 14. What cannot be proven on this computer
 

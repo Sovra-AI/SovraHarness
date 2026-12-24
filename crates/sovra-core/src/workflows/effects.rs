@@ -6,11 +6,13 @@
 //! is stricter than usual. An action Sovra knows nothing about is treated as the
 //! strictest case: it cannot be put back, and it leaves this computer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::WorkflowError;
 use super::definition::{ConnectionKind, Input, Shape, Value, text_id, unique_map};
+use super::summary::field_words;
 
 text_id!(
     /// The name of an action, such as `files.read`.
@@ -50,6 +52,10 @@ impl EffectClass {
     }
 }
 
+/// The longest location of a folder Sovra takes, in bytes. Longer than any
+/// folder a person picks, and short enough to be shown and read in full.
+pub const MAX_FOLDER_LOCATION_BYTES: usize = 1024;
+
 /// What a piece of text must be before it is handed to an action. Text that
 /// came from an earlier step is checked at the moment it is used, so a file
 /// name read from an email cannot climb out of its folder.
@@ -60,6 +66,12 @@ pub enum TextRule {
     FileName,
     /// One email address.
     EmailAddress,
+    /// The full location of one folder on this computer, as this operating
+    /// system writes it: `/home/sam/Invoices`, or `C:\Users\Sam\Invoices` on
+    /// Windows. Every part of it is a plain name: no ".", no "..", and no
+    /// empty part, so the text names one folder and cannot be read as a way
+    /// from some other one.
+    FolderLocation,
 }
 
 impl TextRule {
@@ -67,7 +79,10 @@ impl TextRule {
     ///
     /// A workflow made on one computer runs on another, so a file name is
     /// judged by the rules of every operating system at once: what leaves its
-    /// folder on Windows is refused on a Mac too.
+    /// folder on Windows is refused on a Mac too. A folder's location is the
+    /// other way round: it is where a folder is on *this* computer, so only
+    /// this operating system's own form is taken, and a workflow that comes
+    /// from another kind of computer has its folders picked again.
     pub fn check(self, text: &str) -> Result<(), &'static str> {
         if text.chars().any(does_not_show) {
             // What a person is shown in a question must be what the action is
@@ -112,7 +127,100 @@ impl TextRule {
                     Err("it is not one email address")
                 }
             }
+            Self::FolderLocation => {
+                if !plain {
+                    return Err("a folder's location may not hold a line break or a tab");
+                }
+                if text.len() > MAX_FOLDER_LOCATION_BYTES {
+                    return Err("that folder's location is too long for Sovra to keep");
+                }
+                // Each system takes only its own form. On a computer that is
+                // neither, Sovra has no folder it could open.
+                if cfg!(windows) {
+                    windows_location(text)
+                } else if cfg!(unix) {
+                    unix_location(text)
+                } else {
+                    Err("this computer has no folders Sovra can open")
+                }
+            }
         }
+    }
+}
+
+const NOT_PLAIN_PARTS: &str = "a folder's location may not hold \".\", \"..\" or an empty part";
+
+/// Whether `text` is the full location of a folder as a Mac or a Linux
+/// computer writes it: a "/", then names with one "/" between them.
+fn unix_location(text: &str) -> Result<(), &'static str> {
+    let Some(rest) = text.strip_prefix('/') else {
+        return Err("a folder is given by its full location, which starts with \"/\"");
+    };
+    // "/" alone is the top folder, which has no parts.
+    if rest.is_empty() {
+        return Ok(());
+    }
+    if rest
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err(NOT_PLAIN_PARTS);
+    }
+    Ok(())
+}
+
+/// Whether `text` is the full location of a folder as Windows writes it: a
+/// drive, then names with one "\" between them.
+///
+/// A folder on another computer (`\\server\share`) is not taken: an action
+/// that says it stays on this computer must not be handed one.
+fn windows_location(text: &str) -> Result<(), &'static str> {
+    let mut letters = text.chars();
+    let drive = letters
+        .next()
+        .is_some_and(|letter| letter.is_ascii_alphabetic());
+    let colon = letters.next() == Some(':');
+    let slash = letters.next() == Some('\\');
+    if !(drive && colon && slash) {
+        return Err(
+            "a folder is given by its full location, which starts with a drive such as \"C:\\\"",
+        );
+    }
+    let rest = letters.as_str();
+    // "C:\" alone is the top folder of a drive, which has no parts.
+    if rest.is_empty() {
+        return Ok(());
+    }
+    for part in rest.split('\\') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err(NOT_PLAIN_PARTS);
+        }
+        // What Windows would read as something other than this name: another
+        // separator, a drive or a hidden stream, a pattern, a device, or a
+        // name whose last dots and spaces it quietly drops.
+        let odd = part.contains(['/', ':', '*', '?', '"', '<', '>', '|'])
+            || part.ends_with('.')
+            || part.ends_with(char::is_whitespace)
+            || is_device_name(part);
+        if odd {
+            return Err("a folder's location holds a name this computer cannot use");
+        }
+    }
+    Ok(())
+}
+
+/// The last name in a folder's location, which is how a sentence shows a
+/// folder: `Paid` for `/home/sam/Paid`. The whole text for the top folder,
+/// which has no name of its own, and for text that is not a folder's location
+/// at all, so that a wrong value is seen for what it is.
+pub(super) fn folder_name(location: &str) -> &str {
+    if TextRule::FolderLocation.check(location).is_err() {
+        return location;
+    }
+    let separator = if cfg!(windows) { '\\' } else { '/' };
+    match location.rsplit(separator).next() {
+        Some(name) if !name.is_empty() => name,
+        Some(_) | None => location,
     }
 }
 
@@ -166,6 +274,30 @@ fn is_device_name(name: &str) -> bool {
     })
 }
 
+/// What an action does at a place one of its inputs names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceKind {
+    /// It reads from the place and changes nothing there.
+    ReadsFrom,
+    /// It changes things in the place.
+    Changes,
+    /// It sends to the place: a person, an address, another computer.
+    SendsTo,
+}
+
+impl PlaceKind {
+    /// "read from", "change things in", "send to": what an action can do at
+    /// such a place, to go after "can" and before the place.
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::ReadsFrom => "read from",
+            Self::Changes => "change things in",
+            Self::SendsTo => "send to",
+        }
+    }
+}
+
 /// One input an action takes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputSpec {
@@ -174,6 +306,23 @@ pub struct InputSpec {
     /// What the text must be, when the input is text with a meaning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<TextRule>,
+    /// What the action does at the place this input names, when it names
+    /// one: the folder it reads from, the folder it changes, who it sends to.
+    ///
+    /// A place is written in the workflow and never worked out during a run:
+    /// the checker refuses a step that takes one from an earlier step, and a
+    /// run refuses to start one. So where a workflow can reach is fixed
+    /// before it reads anything from outside, and a person is shown all of
+    /// it before they turn it on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<PlaceKind>,
+    /// A few words for a picker: "Folder to move into".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// One line on what to give, for a picker and for telling a model what
+    /// the input is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub help: String,
 }
 
 impl InputSpec {
@@ -182,6 +331,9 @@ impl InputSpec {
             shape,
             required: true,
             rule: None,
+            place: None,
+            label: String::new(),
+            help: String::new(),
         }
     }
 
@@ -190,6 +342,9 @@ impl InputSpec {
             shape,
             required: false,
             rule: None,
+            place: None,
+            label: String::new(),
+            help: String::new(),
         }
     }
 
@@ -197,6 +352,35 @@ impl InputSpec {
     pub fn with_rule(mut self, rule: TextRule) -> Self {
         self.rule = Some(rule);
         self
+    }
+
+    /// Says that this input names a place, and what the action does there.
+    #[must_use]
+    pub fn with_place(mut self, place: PlaceKind) -> Self {
+        self.place = Some(place);
+        self
+    }
+
+    /// Gives the input its label and its one line of help.
+    #[must_use]
+    pub fn described(mut self, label: &str, help: &str) -> Self {
+        label.clone_into(&mut self.label);
+        help.clone_into(&mut self.help);
+        self
+    }
+
+    /// This input as a run records it: what it must be and whether it is a
+    /// place, without the words a picker shows. Those are no part of what a
+    /// run keeps to, so rewording one never changes a journal.
+    fn as_recorded(&self) -> Self {
+        Self {
+            shape: self.shape.clone(),
+            required: self.required,
+            rule: self.rule,
+            place: self.place,
+            label: String::new(),
+            help: String::new(),
+        }
     }
 
     /// Why `value` cannot be given to this input, or `None` when it can.
@@ -224,13 +408,33 @@ fn rule_refuses(rule: TextRule, value: &Value) -> Option<&'static str> {
 }
 
 /// One piece of the sentence that describes an action.
+///
+/// A sentence must say everything a call will do, because it is what a person
+/// reads before they say yes. So an input that changes what a call does is
+/// read out whenever it is given, and never only when the action's author
+/// remembered to: [`Self::WhenGiven`] and [`Self::WhenYes`] are for the
+/// inputs a step may leave out.
+///
+/// Pieces are joined with one space. A piece that starts with a comma or
+/// another mark that belongs to the word before it is joined with none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phrase {
     /// Fixed words: "move the email".
     Words(String),
-    /// Where the value of this input is read out.
+    /// Where the value of this input is read out. An input that is not given
+    /// reads as "…", so this is for an input a step must give.
     Input(String),
+    /// Words that are said only when this input is given, followed by its
+    /// value: `whose names end in` and then `".pdf"`. Nothing is said when
+    /// the input is left out.
+    WhenGiven { input: String, words: String },
+    /// Words that are said only when this yes-or-no input is yes:
+    /// `, replacing any file of that name already there`. Nothing is said
+    /// when it is no or left out. When the answer is only known once the
+    /// workflow runs, the words are said with "if … is yes" after them, so
+    /// what could happen is never left out.
+    WhenYes { input: String, words: String },
 }
 
 /// Where one input of an undo action comes from.
@@ -250,6 +454,79 @@ pub struct UndoDeclaration {
     pub action: ActionName,
     #[serde(deserialize_with = "unique_map")]
     pub inputs: BTreeMap<String, UndoSource>,
+}
+
+impl UndoDeclaration {
+    /// What the undo action is called with: each input taken from where the
+    /// declaration says, and checked against what the undo action takes.
+    ///
+    /// `given` is what the step itself was given, every reference looked up.
+    /// `result` is what the step gave back, and `None` when nobody ever
+    /// learnt that. `rules` is what each input of the undo action must be.
+    ///
+    /// An undo is never filled in by hand and never guessed at. When a part
+    /// it needs is not there, or is not what the undo action takes, the step
+    /// cannot be put back by Sovra, and the reason says so in plain words.
+    pub fn fill(
+        &self,
+        given: &BTreeMap<String, Value>,
+        result: Option<&Value>,
+        rules: &BTreeMap<String, InputSpec>,
+    ) -> Result<BTreeMap<String, Value>, WorkflowError> {
+        let cannot = |why: String| {
+            WorkflowError::CannotPutBack(format!("Sovra cannot put this step back: {why}."))
+        };
+        let mut filled = BTreeMap::new();
+        for (name, source) in &self.inputs {
+            let value = match source {
+                UndoSource::Input(input) => given.get(input).ok_or_else(|| {
+                    cannot(format!(
+                        "the step was not given its \"{input}\", and putting it back needs that"
+                    ))
+                })?,
+                UndoSource::Result(field) => {
+                    let result = result.ok_or_else(|| {
+                        cannot(
+                            "Sovra never learnt what the step gave back, and putting it back \
+                             needs that"
+                                .to_owned(),
+                        )
+                    })?;
+                    result.at(field).ok_or_else(|| {
+                        cannot(format!(
+                            "what the step gave back does not hold {}, and putting it back \
+                             needs that",
+                            field_words(field)
+                        ))
+                    })?
+                }
+            };
+            filled.insert(name.clone(), value.clone());
+        }
+        for (name, rule) in rules {
+            match filled.get(name) {
+                Some(value) => {
+                    if let Some(why) = rule.refuses(value) {
+                        return Err(cannot(format!(
+                            "what it would be given for \"{name}\" cannot be used, because {why}"
+                        )));
+                    }
+                }
+                None if rule.required => {
+                    return Err(cannot(format!(
+                        "nothing says where the \"{name}\" it needs comes from"
+                    )));
+                }
+                None => {}
+            }
+        }
+        // An undo that takes the whole of a large result several times over
+        // would be more than a run keeps for one step.
+        Value::check_named(&filled).map_err(|_| {
+            cannot("it would be given more than Sovra can keep in a run's history".to_owned())
+        })?;
+        Ok(filled)
+    }
 }
 
 /// What makes one call of an action stricter than the action usually is.
@@ -346,8 +623,20 @@ impl ActionSpec {
             leaves_computer: self.leaves_computer(),
             undo: self.undo.clone(),
             stricter: self.stricter.clone(),
-            inputs: self.inputs.clone(),
+            inputs: self
+                .inputs
+                .iter()
+                .map(|(name, input)| (name.clone(), input.as_recorded()))
+                .collect(),
         }
+    }
+
+    /// The inputs of this action that name a place, with what it does there,
+    /// in the order of their names.
+    pub fn places(&self) -> impl Iterator<Item = (&str, PlaceKind)> {
+        self.inputs
+            .iter()
+            .filter_map(|(name, input)| Some((name.as_str(), input.place?)))
     }
 
     pub fn output_shape(&self) -> Shape {
@@ -434,25 +723,67 @@ impl ActionFacts {
     }
 }
 
-/// The actions a workflow may name. The app's real list is built elsewhere;
-/// this is only the shape of it.
+/// The actions Sovra has: those a person may pick for a step, and those that
+/// exist only to put another action back. The app's real list is built
+/// elsewhere; this is only the shape of it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActionCatalogue {
     actions: BTreeMap<ActionName, ActionSpec>,
+    /// The actions that exist only to put another one back.
+    undo_only: BTreeSet<ActionName>,
 }
 
 impl ActionCatalogue {
+    /// A catalogue of actions a person may pick for a step.
     pub fn new(actions: impl IntoIterator<Item = ActionSpec>) -> Self {
         Self {
             actions: actions
                 .into_iter()
                 .map(|action| (action.name.clone(), action))
                 .collect(),
+            undo_only: BTreeSet::new(),
         }
+    }
+
+    /// Adds actions that exist only to put another action back, such as
+    /// "move the file back".
+    ///
+    /// Such an action is given what its own step recorded: the file that
+    /// step moved, the note it saved. Written as a step of its own it would
+    /// be given whatever a workflow says, so the checker refuses a step that
+    /// uses one and no picker offers it. An action added here replaces one of
+    /// the same name that could be picked.
+    #[must_use]
+    pub fn with_undo_only(mut self, actions: impl IntoIterator<Item = ActionSpec>) -> Self {
+        for action in actions {
+            self.undo_only.insert(action.name.clone());
+            self.actions.insert(action.name.clone(), action);
+        }
+        self
     }
 
     pub fn get(&self, name: &ActionName) -> Option<&ActionSpec> {
         self.actions.get(name)
+    }
+
+    /// The name of every action in the catalogue, in the order of the names.
+    /// Whatever carries actions out is compared with exactly this list (see
+    /// [`runner_gaps`](super::runner_gaps)).
+    pub fn names(&self) -> impl Iterator<Item = &ActionName> {
+        self.actions.keys()
+    }
+
+    /// Whether `name` exists only to put another action back, and so may not
+    /// be a step of its own.
+    pub fn is_undo_only(&self, name: &ActionName) -> bool {
+        self.undo_only.contains(name)
+    }
+
+    /// The actions a person may pick for a step, in the order of their names.
+    pub fn pickable(&self) -> impl Iterator<Item = &ActionSpec> {
+        self.actions
+            .values()
+            .filter(|action| !self.undo_only.contains(&action.name))
     }
 
     /// What Sovra acts on for `name`: its own facts, or the strictest ones when
@@ -691,6 +1022,245 @@ mod tests {
         ] {
             assert!(TextRule::EmailAddress.check(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_folder_is_a_full_location_in_the_form_of_one_computer() {
+        let not_plain = Err("a folder's location may not hold \".\", \"..\" or an empty part");
+        // A Mac or a Linux computer.
+        let not_full = Err("a folder is given by its full location, which starts with \"/\"");
+        for good in [
+            "/",
+            "/home/sam/Invoices",
+            "/home/sam/My invoices (2026)",
+            "/Users/sam/r\u{00E9}sum\u{00E9}s",
+            // Dots in a name are not a way up, and neither is a name that
+            // only starts with them.
+            "/home/sam/.config",
+            "/home/sam/a..b",
+            "/home/sam/...",
+            // What Windows would not take is an ordinary name here.
+            "/home/sam/a:b",
+            "/home/sam/back\\slash",
+        ] {
+            assert_eq!(unix_location(good), Ok(()), "{good:?}");
+        }
+        for (bad, why) in [
+            ("", not_full),
+            ("Invoices", not_full),
+            ("home/sam", not_full),
+            ("~/Invoices", not_full),
+            ("./Invoices", not_full),
+            ("../Invoices", not_full),
+            ("C:\\Users\\Sam", not_full),
+            ("\\\\server\\share", not_full),
+            ("/home/sam/..", not_plain),
+            ("/home/../etc", not_plain),
+            ("/home/./sam", not_plain),
+            ("/home//sam", not_plain),
+            ("//home/sam", not_plain),
+            ("/home/sam/", not_plain),
+        ] {
+            assert_eq!(unix_location(bad), why, "{bad:?}");
+        }
+        // Windows.
+        let not_full = Err(
+            "a folder is given by its full location, which starts with a drive such as \"C:\\\"",
+        );
+        let odd = Err("a folder's location holds a name this computer cannot use");
+        for good in [
+            "C:\\",
+            "d:\\Invoices",
+            "C:\\Users\\Sam\\My invoices (2026)",
+            "C:\\Users\\Sam\\.config",
+            "C:\\Users\\Sam\\a..b",
+        ] {
+            assert_eq!(windows_location(good), Ok(()), "{good:?}");
+        }
+        for (bad, why) in [
+            ("", not_full),
+            ("Invoices", not_full),
+            ("C:", not_full),
+            ("C:Invoices", not_full),
+            ("C:/Users/Sam", not_full),
+            ("\\Users\\Sam", not_full),
+            ("/home/sam", not_full),
+            // A folder on another computer is not on this one.
+            ("\\\\server\\share\\Invoices", not_full),
+            ("\\\\?\\C:\\Users", not_full),
+            ("1:\\Users", not_full),
+            ("C:\\Users\\..", not_plain),
+            ("C:\\Users\\..\\Windows", not_plain),
+            ("C:\\Users\\.\\Sam", not_plain),
+            ("C:\\Users\\\\Sam", not_plain),
+            ("C:\\Users\\Sam\\", not_plain),
+            ("C:\\Users/Sam", odd),
+            ("C:\\Users\\Sam:hidden", odd),
+            ("C:\\Users\\*", odd),
+            ("C:\\Users\\Sam.", odd),
+            ("C:\\Users\\Sam ", odd),
+            ("C:\\Users\\NUL", odd),
+            ("C:\\Users\\com1.txt\\x", odd),
+        ] {
+            assert_eq!(windows_location(bad), why, "{bad:?}");
+        }
+        // This computer takes its own form and not the other one.
+        let (ours, theirs) = if cfg!(windows) {
+            ("C:\\Users\\Sam\\Paid", "/home/sam/Paid")
+        } else {
+            ("/home/sam/Paid", "C:\\Users\\Sam\\Paid")
+        };
+        let rule = TextRule::FolderLocation;
+        assert_eq!(rule.check(ours), Ok(()));
+        assert!(rule.check(theirs).is_err());
+        // In either form: nothing that does not show, no line break, and a
+        // bounded length.
+        assert_eq!(
+            rule.check(&format!("{ours}\u{202E}")),
+            Err("it holds characters that do not show")
+        );
+        assert_eq!(
+            rule.check(&format!("{ours}\t")),
+            Err("a folder's location may not hold a line break or a tab")
+        );
+        let long = format!("{ours}{}", "x".repeat(MAX_FOLDER_LOCATION_BYTES));
+        assert_eq!(
+            rule.check(&long),
+            Err("that folder's location is too long for Sovra to keep")
+        );
+        // A sentence shows a folder by its last name. The top folder has
+        // none, and text that is not a location is shown as it is.
+        assert_eq!(folder_name(ours), "Paid");
+        let top = if cfg!(windows) { "C:\\" } else { "/" };
+        assert_eq!(folder_name(top), top);
+        assert_eq!(folder_name("Paid"), "Paid");
+        assert_eq!(folder_name(theirs), theirs);
+        assert_eq!(
+            serde_json::to_string(&rule).unwrap(),
+            r#""folder_location""#
+        );
+    }
+
+    #[test]
+    fn an_input_says_whether_it_is_a_place_and_what_is_done_there() {
+        let folder = InputSpec::required(Shape::Text)
+            .with_rule(TextRule::FolderLocation)
+            .with_place(PlaceKind::Changes)
+            .described("Folder to move into", "The folder the file is moved to.");
+        assert_eq!(folder.place, Some(PlaceKind::Changes));
+        assert_eq!(
+            serde_json::to_string(&folder).unwrap(),
+            r#"{"shape":"text","required":true,"rule":"folder_location","place":"changes","label":"Folder to move into","help":"The folder the file is moved to."}"#
+        );
+        // An input written before places were declared still reads, as one
+        // that is no place and has no words.
+        let older: InputSpec =
+            serde_json::from_str(r#"{"shape":"text","required":true,"rule":"file_name"}"#).unwrap();
+        assert_eq!(
+            older,
+            InputSpec::required(Shape::Text).with_rule(TextRule::FileName)
+        );
+        assert_eq!(
+            serde_json::to_string(&older).unwrap(),
+            r#"{"shape":"text","required":true,"rule":"file_name"}"#
+        );
+        assert_eq!(
+            [PlaceKind::ReadsFrom, PlaceKind::Changes, PlaceKind::SendsTo].map(PlaceKind::words),
+            ["read from", "change things in", "send to"]
+        );
+        assert_eq!(
+            serde_json::to_string(&[PlaceKind::ReadsFrom, PlaceKind::Changes, PlaceKind::SendsTo])
+                .unwrap(),
+            r#"["reads_from","changes","sends_to"]"#
+        );
+        // An action lists the places among its inputs.
+        let catalogue = catalogue();
+        let send = catalogue.get(&ActionName::from("message.send")).unwrap();
+        assert_eq!(
+            send.places().collect::<Vec<_>>(),
+            [("to", PlaceKind::SendsTo)]
+        );
+    }
+
+    #[test]
+    fn the_pieces_of_a_sentence_are_saved_under_plain_names() {
+        let sentence = vec![
+            Phrase::Words("move".to_owned()),
+            Phrase::Input("file".to_owned()),
+            Phrase::WhenGiven {
+                input: "ending".to_owned(),
+                words: "whose names end in".to_owned(),
+            },
+            Phrase::WhenYes {
+                input: "replace".to_owned(),
+                words: ", replacing any file of that name already there".to_owned(),
+            },
+        ];
+        let saved = serde_json::to_string(&sentence).unwrap();
+        assert_eq!(
+            saved,
+            r#"[{"words":"move"},{"input":"file"},{"when_given":{"input":"ending","words":"whose names end in"}},{"when_yes":{"input":"replace","words":", replacing any file of that name already there"}}]"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Vec<Phrase>>(&saved).unwrap(),
+            sentence
+        );
+    }
+
+    #[test]
+    fn the_catalogue_says_which_actions_only_put_another_back() {
+        let catalogue = catalogue();
+        let name = |text: &str| ActionName::from(text);
+        assert!(catalogue.is_undo_only(&name("mail.move_back")));
+        assert!(catalogue.is_undo_only(&name("files.move_back")));
+        assert!(!catalogue.is_undo_only(&name("mail.move")));
+        // An action the catalogue has never heard of is not one of them: it
+        // is refused as unknown.
+        assert!(!catalogue.is_undo_only(&name("nobody.knows")));
+        // It lists every name, the undo-only ones included, in order.
+        let names: Vec<&str> = catalogue.names().map(ActionName::as_str).collect();
+        assert_eq!(
+            names,
+            [
+                "files.move",
+                "files.move_back",
+                "mail.move",
+                "mail.move_back",
+                "mail.newest_invoice",
+                "message.send",
+                "mystery.tool",
+                "notify.show",
+                "weather.today",
+            ]
+        );
+        let pickable: Vec<&str> = catalogue
+            .pickable()
+            .map(|spec| spec.name.as_str())
+            .collect();
+        assert_eq!(
+            pickable,
+            [
+                "files.move",
+                "mail.move",
+                "mail.newest_invoice",
+                "message.send",
+                "mystery.tool",
+                "notify.show",
+                "weather.today",
+            ]
+        );
+        // The facts of an undo-only action are still there for the run that
+        // puts a step back.
+        assert_eq!(
+            catalogue.facts(&name("mail.move_back")).class,
+            EffectClass::RepeatSafe
+        );
+        // Added as undo-only, an action of the same name is no longer one a
+        // person may pick.
+        let moved = catalogue.get(&name("mail.move")).unwrap().clone();
+        let stricter = catalogue.clone().with_undo_only([moved]);
+        assert!(stricter.is_undo_only(&name("mail.move")));
+        assert_eq!(stricter.names().count(), catalogue.names().count());
     }
 
     #[test]
