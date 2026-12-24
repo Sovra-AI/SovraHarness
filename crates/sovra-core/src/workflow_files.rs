@@ -108,6 +108,35 @@ pub trait WorkflowFiles: Send + Sync {
     /// Whether a call with `call.key` has already been carried out. It
     /// changes nothing in any folder.
     fn already_happened(&self, call: &ActionCall) -> ActionOutcome;
+
+    /// Where the folder at `location` really is on this computer, with every
+    /// link on the way to it resolved, or why a workflow cannot be pointed at
+    /// it, in words for a person: it is not there, it is not a folder, it
+    /// cannot be looked into, or it is one of Sovra's own.
+    ///
+    /// A screen calls this when a person picks a folder for a step, and
+    /// stores what it gives back. A step is then carried out against a
+    /// location with no link in it, which is the only kind
+    /// [`Self::carry_out`] opens: a home folder that is itself a link works,
+    /// and what the card shows is where the files really are.
+    ///
+    /// It changes nothing, and it blocks like the other two.
+    fn real_folder(&self, location: &str) -> Result<String, String>;
+}
+
+/// How long the record of a file action that finished is kept: ninety days,
+/// three times the longest a run may last. A run cannot ask about a step of
+/// its own after that.
+pub const FINISHED_RECORD_KEPT_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+
+/// Whether a runner's own record of one call may be cleared away.
+///
+/// Only a record that says the call finished, and only once it is older than
+/// [`FINISHED_RECORD_KEPT_MS`]. A record of a call that started and never
+/// said it finished is kept for ever: it may be the only sign that something
+/// was changed, and no record at all is read as "nothing was ever changed".
+pub const fn record_may_go(finished: bool, age_ms: i64) -> bool {
+    finished && age_ms > FINISHED_RECORD_KEPT_MS
 }
 
 const LOOKING: u8 = 0;
@@ -240,6 +269,27 @@ mod tests {
                 StoppedWhen::BeforeAnyChange => assert!(!began),
                 StoppedWhen::AfterChangesBegan => assert!(began),
             }
+        }
+    }
+
+    #[test]
+    fn only_a_finished_record_older_than_any_run_may_be_cleared_away() {
+        let day = 24 * 60 * 60 * 1000;
+        assert_eq!(FINISHED_RECORD_KEPT_MS, 90 * day);
+        // No run lasts as long as a finished record is kept.
+        let longest_run = i64::try_from(crate::workflows::MAX_RUN_TIME_MS).unwrap();
+        assert!(FINISHED_RECORD_KEPT_MS >= 2 * longest_run);
+        // Finished: kept up to and on the ninetieth day, cleared after it.
+        assert!(!record_may_go(true, 0));
+        assert!(!record_may_go(true, 89 * day));
+        assert!(!record_may_go(true, 90 * day));
+        assert!(record_may_go(true, 90 * day + 1));
+        assert!(record_may_go(true, i64::MAX));
+        // A clock that went backwards makes a record look younger, never older.
+        assert!(!record_may_go(true, -day));
+        // Started and never finished: never, however old.
+        for age in [0, 91 * day, 10_000 * day, i64::MAX] {
+            assert!(!record_may_go(false, age), "{age}");
         }
     }
 

@@ -254,10 +254,16 @@ fn a_folder_reached_through_a_link_is_not_opened() {
     let other = desk.folder("Other");
     let secret_mark = mark(SECRET);
 
-    for linked in [&at_the_end, &on_the_way] {
+    let real_places = [
+        location(&desk.path("Outside")),
+        location(&desk.path("Room").join("Deeper")),
+    ];
+    for (linked, real) in [&at_the_end, &on_the_way].into_iter().zip(&real_places) {
+        // Refused, and told where the folder really is so that it can be
+        // picked instead.
         let words = format!(
-            "\"{linked}\" is reached through a link, and Sovra only opens a folder where it \
-             really is."
+            "\"{linked}\" is reached through a shortcut. Its real place is \"{real}\": pick that \
+             folder for this step."
         );
         let calls = [
             call(BuiltinAction::FilesList, 1, &[("folder", text(linked))]),

@@ -100,7 +100,21 @@ impl MemoryStore for Shelf {
         if self.trouble.chat_reads_fail.load(Ordering::SeqCst) {
             return failed();
         }
-        Ok(self.chats.lock().unwrap().values().cloned().collect())
+        // A deleted chat stays in the store and is never listed.
+        let chats = self.chats.lock().unwrap();
+        Ok(chats
+            .values()
+            .filter(|thread| thread.is_active())
+            .cloned()
+            .collect())
+    }
+    async fn delete_chat_thread(&self, id: &str, at: Timestamp) -> Result<(), MemoryError> {
+        self.write(&self.trouble.chat_writes_fail, || {
+            if let Some(thread) = self.chats.lock().unwrap().get_mut(id) {
+                thread.deleted_at = Some(at);
+            }
+        })
+        .await
     }
     async fn list_artifacts(&self) -> Result<Vec<Artifact>, MemoryError> {
         if self.trouble.artifact_reads_fail.load(Ordering::SeqCst) {
@@ -251,6 +265,10 @@ impl WorkflowFiles for StandInFiles {
     fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
         self.asked.lock().unwrap().push(call.clone());
         self.answer()
+    }
+
+    fn real_folder(&self, location: &str) -> Result<String, String> {
+        Ok(location.to_owned())
     }
 }
 
@@ -902,6 +920,194 @@ async fn a_line_has_nowhere_to_go_when_chats_are_not_kept_or_have_stopped() {
     assert!(bench.shelf.chats.lock().unwrap().is_empty());
 }
 
+/// Loads the saved chats as the window does when it opens, and gives back
+/// what it is sent.
+async fn loaded_chats(bench: &Bench) -> Vec<ChatThread> {
+    // Whatever was sent before is not the answer to this.
+    bench.sent_to_window();
+    bench.chats.load();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(5), bench.window.recv())
+            .await
+            .expect("the saved chats arrive")
+            .expect("the window is still there");
+        if let Event::ChatHistoryLoaded { threads } = event {
+            return threads;
+        }
+    }
+}
+
+fn lines_of(thread: &ChatThread) -> Vec<(&str, bool)> {
+    thread
+        .messages
+        .iter()
+        .map(|line| (line.text.as_str(), is_workflow_line(line)))
+        .collect()
+}
+
+fn tidy_chat(threads: &[ChatThread]) -> Option<&ChatThread> {
+    let id = workflow_chat_id(&WorkflowId::from("tidy-invoices"));
+    threads.iter().find(|thread| thread.id == id)
+}
+
+#[tokio::test]
+async fn a_line_reaches_an_open_window_at_once_through_events_that_already_exist() {
+    let bench = Bench::new();
+    // The window's own state, fed what the window is sent.
+    let mut window = sovra_core::WorkspaceState::new_at(1, Timestamp(100));
+    let on_screen = window.session_id.clone();
+    let show = |window: &mut sovra_core::WorkspaceState| {
+        let sent = bench.sent_to_window();
+        for event in &sent {
+            window.apply_event(event);
+        }
+        sent
+    };
+
+    assert_eq!(
+        happened(bench.runner.carry_out(&say(1, "Found 3 invoices")).await),
+        nothing()
+    );
+    let sent = show(&mut window);
+    // Saved chats as they were, then one short run in the workflow's chat:
+    // no event of the workflow's own.
+    assert!(matches!(
+        sent.first(),
+        Some(Event::ChatHistoryLoaded { .. })
+    ));
+    assert!(
+        sent[1..]
+            .iter()
+            .all(|event| matches!(event, Event::AgUi { .. }))
+    );
+    assert_eq!(sent.len(), 7);
+    // The window had never heard of the chat. It holds it now, with the
+    // line under the id it is stored under and marked as the workflow's.
+    let shown = tidy_chat(&window.threads).expect("the window holds the chat");
+    assert_eq!(shown.title, "Tidy invoices");
+    assert_eq!(lines_of(shown), [("Found 3 invoices", true)]);
+    let stored = bench.shelf.thread("tidy-invoices").unwrap();
+    assert_eq!(shown.messages[0].id, stored.messages[0].id);
+    // The chat that is on screen is untouched, and nothing looks busy.
+    assert_eq!(window.session_id, on_screen);
+    assert!(!window.is_generating);
+
+    // The same key again is one line in the store, and the window, which
+    // already holds the chat, is sent nothing that could write it twice.
+    happened(bench.runner.carry_out(&say(1, "Found 3 invoices")).await);
+    let sent = show(&mut window);
+    assert!(matches!(sent.as_slice(), [Event::ChatHistoryLoaded { .. }]));
+    assert_eq!(
+        lines_of(tidy_chat(&window.threads).unwrap()),
+        [("Found 3 invoices", true)]
+    );
+
+    // A second line, while the chat is the one on screen.
+    assert!(window.select_thread(&stored.id));
+    happened(bench.runner.carry_out(&say(2, "Moved them to Paid")).await);
+    show(&mut window);
+    let on_screen: Vec<(&str, bool)> = window
+        .messages
+        .iter()
+        .map(|line| (line.text.as_str(), is_workflow_line(line)))
+        .collect();
+    assert_eq!(
+        on_screen,
+        [("Found 3 invoices", true), ("Moved them to Paid", true)]
+    );
+    assert!(!window.is_generating);
+
+    // What the window then saves holds both lines, and what is stored still
+    // holds each once, as the workflow wrote it.
+    let saved_by_window = tidy_chat(&window.threads).unwrap().clone();
+    assert_eq!(saved_by_window.messages.len(), 2);
+    let before = bench.shelf.thread("tidy-invoices").unwrap().messages;
+    bench.chats.save(Box::new(saved_by_window));
+    let threads = loaded_chats(&bench).await;
+    assert_eq!(tidy_chat(&threads).unwrap().messages, before);
+}
+
+#[tokio::test]
+async fn a_window_that_saves_an_older_copy_of_the_chat_does_not_lose_the_line() {
+    let bench = Bench::new();
+    let workflow = WorkflowId::from("tidy-invoices");
+    // The window holds the chat from before the workflow said anything, and
+    // a person has typed into it and renamed it.
+    let mut older = workflow_chat_thread(&workflow, "Tidy invoices", Timestamp(1));
+    bench.chats.save(Box::new(older.clone()));
+    happened(bench.runner.carry_out(&say(1, "Three invoices")).await);
+    older
+        .messages
+        .push(ChatMessage::user("user-1", "What did you move?", "Now"));
+    older.title = "Renamed by me".to_owned();
+    bench.chats.save(Box::new(older.clone()));
+
+    // Loaded again, the line is there, once, and so is what the person did.
+    let threads = loaded_chats(&bench).await;
+    let chat = tidy_chat(&threads).expect("the chat is saved");
+    assert_eq!(
+        lines_of(chat),
+        [("Three invoices", true), ("What did you move?", false)]
+    );
+    assert_eq!(chat.title, "Renamed by me");
+    // The same older copy saved again and again changes nothing more.
+    bench.chats.save(Box::new(older.clone()));
+    bench.chats.save(Box::new(older));
+    let again = loaded_chats(&bench).await;
+    assert_eq!(tidy_chat(&again), Some(chat));
+
+    // An ordinary chat is saved exactly as the window has it, as before.
+    let mut ordinary = ChatThread::new("chat-ordinary-1", Timestamp(5));
+    ordinary
+        .messages
+        .push(ChatMessage::user("user-1", "Hello", "Now"));
+    bench.chats.save(Box::new(ordinary.clone()));
+    ordinary.messages.clear();
+    bench.chats.save(Box::new(ordinary.clone()));
+    let threads = loaded_chats(&bench).await;
+    assert_eq!(
+        threads.iter().find(|thread| thread.id == ordinary.id),
+        Some(&ordinary)
+    );
+}
+
+#[tokio::test]
+async fn a_workflow_chat_the_person_deleted_stays_deleted_until_the_workflow_speaks_again() {
+    let bench = Bench::new();
+    let id = workflow_chat_id(&WorkflowId::from("tidy-invoices"));
+    happened(bench.runner.carry_out(&say(1, "First")).await);
+    let held_by_window = bench.shelf.thread("tidy-invoices").unwrap();
+
+    // The person deletes the chat.
+    bench.chats.delete(id.clone());
+    assert_eq!(tidy_chat(&loaded_chats(&bench).await), None);
+    assert!(
+        bench
+            .shelf
+            .thread("tidy-invoices")
+            .unwrap()
+            .deleted_at
+            .is_some()
+    );
+    assert_eq!(tidy_chat(&loaded_chats(&bench).await), None);
+
+    // The workflow says something more: a fresh chat, holding only that.
+    happened(bench.runner.carry_out(&say(2, "Second")).await);
+    let threads = loaded_chats(&bench).await;
+    let fresh = tidy_chat(&threads).expect("the workflow has a chat again");
+    assert_eq!(lines_of(fresh), [("Second", true)]);
+    assert!(fresh.is_active());
+
+    // Deleting it works again, and a window that still held the old copy
+    // and saves it afterwards does not bring the workflow's lines back from
+    // a chat that is gone: it saves what the window has.
+    bench.chats.delete(id);
+    assert_eq!(tidy_chat(&loaded_chats(&bench).await), None);
+    bench.chats.save(Box::new(held_by_window.clone()));
+    let threads = loaded_chats(&bench).await;
+    assert_eq!(lines_of(tidy_chat(&threads).unwrap()), [("First", true)]);
+}
+
 // ---- note.save and note.remove ---------------------------------------------
 
 #[tokio::test]
@@ -1174,6 +1380,68 @@ async fn a_note_that_is_not_the_runs_own_untouched_note_is_left_alone() {
     assert_eq!(
         bench.notes.get(&id).await.unwrap().content,
         "Nothing new, except what I added"
+    );
+}
+
+#[tokio::test]
+async fn a_saved_workflow_is_never_taken_for_a_note() {
+    let bench = Bench::new();
+    // A workflow as the workflow desk saves one, carrying this run's name
+    // as if a step had saved it.
+    let (id, at) = bench.notes.new_id();
+    let workflow = bench
+        .notes
+        .save_workflow(
+            id,
+            at,
+            ArtifactDraft {
+                title: "Tidy invoices".into(),
+                kind: ArtifactKind::Workflow,
+                language: String::new(),
+                content: "{}".into(),
+                source: ArtifactSource {
+                    message_id: "workflow-run:run-1".into(),
+                    ..ArtifactSource::default()
+                },
+            },
+        )
+        .await
+        .expect("the desk may save a workflow");
+    // The undo of a note cannot remove it, whatever it is handed.
+    assert_eq!(
+        did_not_happen_because(
+            bench
+                .runner
+                .carry_out(&remove_note("run-1", 1, &workflow.id))
+                .await
+        ),
+        "Sovra did not remove that, because this run did not save it."
+    );
+    assert_eq!(bench.notes.get(&workflow.id).await, Some(workflow.clone()));
+    // Nothing a step can do saves one: only the desk does.
+    let as_a_note = ArtifactDraft {
+        kind: ArtifactKind::Workflow,
+        ..a_note_of_the_persons_own("Not a note")
+    };
+    assert_eq!(
+        bench.notes.save_once("workflow-note-x", as_a_note).await,
+        Err(NotKept::NotTheirs)
+    );
+    assert_eq!(bench.shelf.notes(), [workflow]);
+    // A note's name is its own kind of name, never a workflow's.
+    let note = happened(
+        bench
+            .runner
+            .carry_out(&save_note(2, "Weekly summary", "Nothing new"))
+            .await,
+    );
+    assert!(note_of(&note).starts_with("workflow-note-"));
+    let saved = bench.notes.get(&note_of(&note)).await.unwrap();
+    assert_eq!(saved.kind, ArtifactKind::Note);
+    assert_eq!(
+        bench.notes.workflows().await.unwrap().len(),
+        1,
+        "the note is not listed among the workflows"
     );
 }
 

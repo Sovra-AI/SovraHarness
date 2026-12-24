@@ -14,10 +14,21 @@
 
 use std::fs;
 use std::io::{self, Read as _, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
+use sovra_core::Timestamp;
+use sovra_core::workflow_files::record_may_go;
 use sovra_core::workflows::{RepeatKey, Value};
+
+/// How long ago the file at `path` was last written, in milliseconds before
+/// `now`. `None` when the disk does not say.
+fn age_ms(path: &Path, now: Timestamp) -> Option<i64> {
+    let written = fs::metadata(path).ok()?.modified().ok()?;
+    let written = i64::try_from(written.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()?;
+    Some(now.0.saturating_sub(written))
+}
 
 /// The form this file writes. A record of any other form is not read.
 const VERSION: u32 = 1;
@@ -87,7 +98,11 @@ impl Records {
     /// as changing anything. A record that is there and cannot be read is an
     /// error: it must never be taken for "nothing".
     pub(super) fn read(&self, key: &RepeatKey) -> io::Result<Option<Record>> {
-        let file = match fs::File::open(self.file(key, "json")) {
+        Self::read_at(&self.file(key, "json"))
+    }
+
+    fn read_at(path: &Path) -> io::Result<Option<Record>> {
+        let file = match fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
@@ -139,6 +154,39 @@ impl Records {
         #[cfg(unix)]
         fs::File::open(&self.folder)?.sync_all()?;
         Ok(())
+    }
+
+    /// Clears away the records of calls that finished long ago, and says how
+    /// many went. The rule is the core's ([`record_may_go`]): only a record
+    /// marked done, and only once it is older than any run can be. A record
+    /// of a call that started and never said it finished is never cleared,
+    /// nor is one that cannot be read: each may be the only sign that
+    /// something was changed.
+    ///
+    /// A record's age is taken from when its file was last written, measured
+    /// against `now`.
+    pub(super) fn clear_old(&self, now: Timestamp) -> usize {
+        let Ok(entries) = fs::read_dir(&self.folder) else {
+            return 0;
+        };
+        let mut cleared = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|ending| ending != "json") {
+                continue;
+            }
+            let Some(age_ms) = age_ms(&path, now) else {
+                continue;
+            };
+            let Ok(Some(record)) = Self::read_at(&path) else {
+                continue;
+            };
+            if record_may_go(record.stage == Stage::Done, age_ms) && fs::remove_file(&path).is_ok()
+            {
+                cleared += 1;
+            }
+        }
+        cleared
     }
 
     /// Removes the record for `key`: the call it was written for is known to
@@ -204,8 +252,7 @@ mod tests {
         records
             .write(&key(3), &Record::started("files.move", None))
             .unwrap();
-        let mode =
-            |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&folder), 0o700);
         assert_eq!(mode(&folder.join(format!("{}.json", key(3)))), 0o600);
     }

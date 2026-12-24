@@ -21,8 +21,8 @@ use sovra_core::workflows::{ActionCall, RepeatKey, TextRule, Value};
 use super::faults::Point;
 use super::fingerprint::{CHUNK, Fingerprint, Marking, ReadStop, of_file};
 use super::folder::{
-    Folder, Opened, Placed, Seen, create_new, look, open_file, open_folder, place_new, place_over,
-    still_names, sync_folder,
+    Folder, Opened, Placed, Seen, create_new, look, open_file, place_new, place_over, still_names,
+    sync_folder,
 };
 use super::record::Record;
 use super::{
@@ -322,8 +322,8 @@ impl LocalWorkflowFiles {
         let name = given.text("name")?;
         refuse_working_name(file)?;
         refuse_working_name(name)?;
-        let from = open_folder(given.text("from")?)?;
-        let into = open_folder(given.text("into")?)?;
+        let from = self.open_folder(given.text("from")?)?;
+        let into = self.open_folder(given.text("into")?)?;
         if let Some(started) = earlier
             && let Some(mark) = self
                 .copy_there(started, &into, name, watch)
@@ -416,7 +416,7 @@ impl LocalWorkflowFiles {
         watch: &CallWatch,
     ) -> Result<Value, Halt> {
         let name = given.text("name")?;
-        let into = open_folder(given.text("into")?)?;
+        let into = self.open_folder(given.text("into")?)?;
         match self.copy_there(started, &into, name, watch)? {
             Some(mark) => Ok(copied(name, &mark)),
             // It may have been made and removed again since.
@@ -439,7 +439,7 @@ impl LocalWorkflowFiles {
     ) -> Result<Value, Halt> {
         let file = given.text("file")?;
         refuse_working_name(file)?;
-        let folder = open_folder(given.text("folder")?)?;
+        let folder = self.open_folder(given.text("folder")?)?;
         let place = folder.name();
         let Some(expected) = Fingerprint::parse(given.text("fingerprint")?) else {
             return Err(Halt::Refused(format!(
@@ -498,9 +498,9 @@ impl LocalWorkflowFiles {
         Ok(nothing())
     }
 
-    pub(super) fn remove_copy_settled(given: &Given<'_>) -> Result<Value, Halt> {
+    pub(super) fn remove_copy_settled(&self, given: &Given<'_>) -> Result<Value, Halt> {
         let file = given.text("file")?;
-        let folder = open_folder(given.text("folder")?)?;
+        let folder = self.open_folder(given.text("folder")?)?;
         match look(&folder.dir, file) {
             Ok(Seen::Nothing) => Ok(nothing()),
             Ok(Seen::File(_) | Seen::Folder | Seen::Link | Seen::Other) => {
@@ -516,13 +516,13 @@ impl LocalWorkflowFiles {
     // ---- files.move and files.move_back ----------------------------------
 
     /// The move `files.move` was asked for.
-    pub(super) fn moving<'a>(given: &Given<'a>) -> Result<Moving<'a>, Halt> {
+    pub(super) fn moving<'a>(&self, given: &Given<'a>) -> Result<Moving<'a>, Halt> {
         let file = given.text("file")?;
         refuse_working_name(file)?;
         Ok(Moving {
             file,
-            from: open_folder(given.text("from")?)?,
-            into: open_folder(given.text("into")?)?,
+            from: self.open_folder(given.text("from")?)?,
+            into: self.open_folder(given.text("into")?)?,
             replace: given.yes("replace"),
             expected: None,
         })
@@ -530,7 +530,7 @@ impl LocalWorkflowFiles {
 
     /// The move `files.move_back` was asked for: out of where the file was
     /// moved to, back into where it came from.
-    pub(super) fn moving_back<'a>(given: &Given<'a>) -> Result<Moving<'a>, Halt> {
+    pub(super) fn moving_back<'a>(&self, given: &Given<'a>) -> Result<Moving<'a>, Halt> {
         let file = given.text("file")?;
         refuse_working_name(file)?;
         let Some(expected) = Fingerprint::parse(given.text("fingerprint")?) else {
@@ -540,8 +540,8 @@ impl LocalWorkflowFiles {
         };
         Ok(Moving {
             file,
-            from: open_folder(given.text("out_of")?)?,
-            into: open_folder(given.text("back_into")?)?,
+            from: self.open_folder(given.text("out_of")?)?,
+            into: self.open_folder(given.text("back_into")?)?,
             replace: false,
             expected: Some(expected),
         })
@@ -556,7 +556,7 @@ impl LocalWorkflowFiles {
         watch: &CallWatch,
         earlier: Option<&Record>,
     ) -> Result<Value, Halt> {
-        let plan = Self::moving(given)?;
+        let plan = self.moving(given)?;
         let mark = self.carry_move(call, &plan, watch, earlier)?;
         let result = copied(plan.file, &mark);
         self.note_done(call, Some(&mark), &result);
@@ -573,7 +573,7 @@ impl LocalWorkflowFiles {
         watch: &CallWatch,
         earlier: Option<&Record>,
     ) -> Result<Value, Halt> {
-        let plan = Self::moving_back(given)?;
+        let plan = self.moving_back(given)?;
         let mark = self.carry_move(call, &plan, watch, earlier)?;
         self.note_done(call, Some(&mark), &nothing());
         self.faults.reach(Point::RecordDone)?;
@@ -863,7 +863,7 @@ impl LocalWorkflowFiles {
     ) -> Result<Value, Halt> {
         let name = given.text("name")?;
         refuse_working_name(name)?;
-        let parent = open_folder(given.text("folder")?)?;
+        let parent = self.open_folder(given.text("folder")?)?;
         let place = parent.name();
         let location = parent.location_of(name);
         // The location is given back for a later step to be pointed at, so it
@@ -939,9 +939,9 @@ impl LocalWorkflowFiles {
         Ok(result)
     }
 
-    pub(super) fn make_folder_settled(given: &Given<'_>) -> Result<Value, Halt> {
+    pub(super) fn make_folder_settled(&self, given: &Given<'_>) -> Result<Value, Halt> {
         let name = given.text("name")?;
-        let parent = open_folder(given.text("folder")?)?;
+        let parent = self.open_folder(given.text("folder")?)?;
         match look(&parent.dir, name) {
             Ok(Seen::Folder) => Ok(made(true, &parent.location_of(name))),
             // It may have been made and removed again since.

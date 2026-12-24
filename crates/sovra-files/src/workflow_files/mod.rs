@@ -14,6 +14,8 @@
 //!   nobody could vouch for is settled afterwards.
 //! - [`fingerprint`] is the mark by which an undo knows the file its own step
 //!   made.
+//! - [`own`] keeps every action out of the folders Sovra keeps its own files
+//!   in, and says where a folder a person picked really is.
 //!
 //! Every answer is one of three: it happened, it did not happen, or nobody
 //! can tell. Nothing here logs a name, a location or what a file holds.
@@ -22,6 +24,7 @@ mod change;
 mod faults;
 mod fingerprint;
 mod folder;
+mod own;
 mod read;
 mod record;
 #[cfg(test)]
@@ -31,6 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
+use sovra_core::Timestamp;
 use sovra_core::workflow_files::{CallWatch, WorkflowFiles, inputs_refused};
 use sovra_core::workflows::{
     ActionCall, ActionOutcome, ActionSpec, BuiltinAction, RepeatKey, Value,
@@ -38,6 +42,7 @@ use sovra_core::workflows::{
 
 use self::faults::Faults;
 use self::fingerprint::Fingerprint;
+use self::own::SovrasOwn;
 use self::record::{Record, Records, Stage};
 
 /// How a part of a call ended early.
@@ -193,6 +198,8 @@ impl Drop for Running<'_> {
 #[derive(Debug)]
 pub struct LocalWorkflowFiles {
     records: Records,
+    /// The folders no workflow may be pointed at.
+    own: SovrasOwn,
     /// The keys being carried out right now, so one key is never worked on
     /// twice at once and a call that is still going is never called finished.
     running: Mutex<BTreeSet<RepeatKey>>,
@@ -200,13 +207,30 @@ pub struct LocalWorkflowFiles {
 }
 
 impl LocalWorkflowFiles {
-    /// `records` is a private folder of Sovra's own, outside every folder a
-    /// workflow may name, where a small note of each changing call is kept.
-    /// It must be the same folder every time Sovra starts: a call is known
-    /// never to have happened only because no note of it is there.
-    pub fn new(records: PathBuf) -> Self {
+    /// `records` is a private folder of Sovra's own where a small note of
+    /// each changing call is kept. It must be the same folder every time
+    /// Sovra starts: a call is known never to have happened only because no
+    /// note of it is there.
+    ///
+    /// `sovra_folders` are the folders Sovra keeps its own files in. No
+    /// workflow may be pointed at one of them, at a folder inside one, or at
+    /// a folder that holds one. `records` is treated the same without being
+    /// listed. The caller says where they are: nothing here looks them up.
+    ///
+    /// The notes of calls that finished long ago are cleared away here, once,
+    /// measured against `now`. This reads `records`, so it belongs where
+    /// Sovra starts and not on a thread that must not wait.
+    pub fn new(records: PathBuf, sovra_folders: Vec<PathBuf>, now: Timestamp) -> Self {
+        let mut own = sovra_folders;
+        own.push(records.clone());
+        let records = Records::new(records);
+        let cleared = records.clear_old(now);
+        if cleared > 0 {
+            tracing::info!(cleared, "old workflow file records cleared away");
+        }
         Self {
-            records: Records::new(records),
+            records,
+            own: SovrasOwn::new(own),
             running: Mutex::new(BTreeSet::new()),
             faults: Faults::default(),
         }
@@ -334,10 +358,10 @@ impl LocalWorkflowFiles {
         let watch = CallWatch::new();
         match kind {
             Changing::Copy => self.copy_settled(given, started, &watch),
-            Changing::RemoveCopy => Self::remove_copy_settled(given),
-            Changing::Move => self.move_settled(&Self::moving(given)?, started, &watch),
-            Changing::MoveBack => self.move_settled(&Self::moving_back(given)?, started, &watch),
-            Changing::MakeFolder => Self::make_folder_settled(given),
+            Changing::RemoveCopy => self.remove_copy_settled(given),
+            Changing::Move => self.move_settled(&self.moving(given)?, started, &watch),
+            Changing::MoveBack => self.move_settled(&self.moving_back(given)?, started, &watch),
+            Changing::MakeFolder => self.make_folder_settled(given),
         }
     }
 }
@@ -376,11 +400,15 @@ impl WorkflowFiles for LocalWorkflowFiles {
         }
         let given = Given(&call.inputs);
         let ended = match action {
-            FileAction::List => Self::list(&given, watch),
+            FileAction::List => self.list(&given, watch),
             FileAction::ReadText => self.read_text(&given, watch),
             FileAction::Change(kind) => self.change(kind, call, &given, watch),
         };
         outcome(&spec, ended)
+    }
+
+    fn real_folder(&self, location: &str) -> Result<String, String> {
+        self.real_place(location)
     }
 
     fn already_happened(&self, call: &ActionCall) -> ActionOutcome {

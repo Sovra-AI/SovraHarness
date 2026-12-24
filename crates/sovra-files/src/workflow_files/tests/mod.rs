@@ -9,6 +9,7 @@ mod asked;
 mod changes;
 mod crashes;
 mod escapes;
+mod own;
 mod reads;
 mod sequences;
 
@@ -40,7 +41,8 @@ impl Desk {
         // The real location: a temporary folder reached through a link (as
         // `/tmp` is on a Mac) would be refused by the very rule under test.
         let root = fs::canonicalize(scratch.path()).expect("the scratch folder is there");
-        let files = LocalWorkflowFiles::new(root.join("sovra-records"));
+        let files =
+            LocalWorkflowFiles::new(root.join("sovra-records"), vec![root.join("Sovra")], now());
         Self {
             _scratch: scratch,
             root,
@@ -51,7 +53,11 @@ impl Desk {
     /// Sovra as it is after being closed and opened again: nothing kept in
     /// memory, the same records on the disk.
     fn restarted(&self) -> LocalWorkflowFiles {
-        LocalWorkflowFiles::new(self.root.join("sovra-records"))
+        LocalWorkflowFiles::new(
+            self.root.join("sovra-records"),
+            vec![self.root.join("Sovra")],
+            now(),
+        )
     }
 
     fn path(&self, folder: &str) -> PathBuf {
@@ -94,6 +100,14 @@ impl Desk {
 
 fn location(path: &Path) -> String {
     path.to_str().expect("a location in text").to_owned()
+}
+
+/// This moment, as Sovra counts time.
+fn now() -> Timestamp {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock after 1970");
+    Timestamp(i64::try_from(since.as_millis()).expect("a time that fits"))
 }
 
 fn run(files: &LocalWorkflowFiles, call: &ActionCall) -> ActionOutcome {

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use async_channel::Sender;
+use sovra_core::workflow_chat::{is_workflow_chat, keep_workflow_lines, workflow_line_events};
 use sovra_core::{ChatThread, Event, MemoryStore, Timestamp};
 
 enum Action {
@@ -75,8 +76,12 @@ impl ChatLines {
     }
 }
 
-/// Adds one line to its conversation, once.
-async fn say(store: Option<&Arc<dyn MemoryStore>>, say: &Say) -> Result<Said, NotSaid> {
+/// Adds one line to its conversation, once, and says what an open window is
+/// to be sent about it.
+async fn say(
+    store: Option<&Arc<dyn MemoryStore>>,
+    say: &Say,
+) -> Result<(Said, Vec<Event>), NotSaid> {
     let Some(store) = store else {
         return Err(NotSaid::NowhereToKeep);
     };
@@ -84,17 +89,44 @@ async fn say(store: Option<&Arc<dyn MemoryStore>>, say: &Say) -> Result<Said, No
         tracing::warn!(%error, "failed to open a conversation to add a line");
         NotSaid::CouldNotOpen
     })?;
-    let mut thread = found.unwrap_or_else(|| say.first.clone());
-    if thread.messages.iter().any(|line| line.id == say.line.id) {
-        return Ok(Said::AlreadyThere);
+    let before = found.unwrap_or_else(|| say.first.clone());
+    if before.messages.iter().any(|line| line.id == say.line.id) {
+        // The line is saved. A window that has never heard of the chat is
+        // told of it whole. One that holds it is sent nothing more: the
+        // line's own events a second time would write its words twice.
+        let known = Event::ChatHistoryLoaded {
+            threads: vec![before],
+        };
+        return Ok((Said::AlreadyThere, vec![known]));
     }
+    let mut thread = before.clone();
     thread.messages.push(say.line.clone());
     thread.refresh_summary(say.at.max(thread.updated_at));
     store.save_chat_thread(&thread).await.map_err(|error| {
         tracing::warn!(%error, "failed to save a conversation after adding a line");
         NotSaid::NotConfirmed
     })?;
-    Ok(Said::Added)
+    // Saved first, told second: a window is never shown a line that is not kept.
+    Ok((Said::Added, workflow_line_events(before, &say.line)))
+}
+
+/// What is written when a window saves its copy of a conversation. A
+/// workflow's own chat is laid over what is stored, so a line the workflow
+/// wrote that the window has not yet seen is not dropped by the save. `Err`
+/// means what is stored could not be read, and nothing may be written yet.
+async fn to_write(
+    store: &Arc<dyn MemoryStore>,
+    snapshot: &ChatThread,
+) -> Result<ChatThread, sovra_core::MemoryError> {
+    if !is_workflow_chat(&snapshot.id) {
+        return Ok(snapshot.clone());
+    }
+    // A chat the person deleted is not found here, and is saved as the
+    // window has it, as every other chat is.
+    Ok(match store.chat_thread(&snapshot.id).await? {
+        Some(stored) => keep_workflow_lines(&stored, snapshot.clone()),
+        None => snapshot.clone(),
+    })
 }
 
 /// How often reading the saved chats is tried before giving up.
@@ -249,9 +281,14 @@ impl ChatHistoryRuntime {
                 Applied::Loaded(false)
             }
             Action::Save(thread) => {
-                if let Some(store) = store
-                    && let Err(error) = store.save_chat_thread(&thread).await
-                {
+                let Some(store) = store else {
+                    return Applied::Done;
+                };
+                let written = match to_write(store, &thread).await {
+                    Ok(merged) => store.save_chat_thread(&merged).await,
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = written {
                     tracing::warn!(%error, "failed to save chat thread");
                     return Applied::NotWritten(Action::Save(thread));
                 }
@@ -269,7 +306,17 @@ impl ChatHistoryRuntime {
             Action::Say(asked) => {
                 // Never kept to be tried again: whoever asked hears how it
                 // ended and asks again with the same key if they want to.
-                let ended = say(store, &asked).await;
+                let ended = match say(store, &asked).await {
+                    Ok((said, to_window)) => {
+                        // The window may be closed or gone. The line is
+                        // saved either way.
+                        for event in to_window {
+                            let _ = events.send(event).await;
+                        }
+                        Ok(said)
+                    }
+                    Err(not_said) => Err(not_said),
+                };
                 let _ = asked.heard.send(ended);
                 Applied::Done
             }

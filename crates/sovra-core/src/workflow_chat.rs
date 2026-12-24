@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 
 use crate::chat_history::{ChatThread, ConversationKind};
 use crate::workflows::WorkflowId;
-use crate::{ChatMessage, MessageRole, Speaker, Timestamp};
+use crate::{AgUiEvent, ChatMessage, Event, MessageRole, Speaker, Timestamp};
 
 /// What every workflow chat's id starts with, and no other chat's does.
 ///
@@ -130,6 +130,119 @@ pub fn is_workflow_line(line: &ChatMessage) -> bool {
             .speaker
             .as_ref()
             .is_some_and(|speaker| speaker.member_id.starts_with(WORKFLOW_WRITER_PREFIX))
+}
+
+/// The events that show a window that is open a line a workflow has just
+/// written, in the order they are sent. No event is made for this: a line
+/// nobody typed for already reaches a window through these, as a helper's
+/// line in a team chat does.
+///
+/// `before` is the chat as it was saved before the line was added, or as
+/// [`workflow_chat_thread`] makes it when the line is its first.
+///
+/// 1. `ChatHistoryLoaded` with `before` makes the chat known to a window that
+///    has never heard of it. A window that already holds the chat ignores it.
+/// 2. The AG-UI events of one short run then add the line under its own id,
+///    written by its own speaker, to the chat whether or not it is the one on
+///    screen, and fold it into the window's copy of the thread. The window's
+///    next save of that thread therefore holds the line.
+///
+/// These are sent once, for a line that was added. Sending them again for a
+/// line the window already holds would write its words a second time into
+/// the same line.
+pub fn workflow_line_events(before: ChatThread, line: &ChatMessage) -> Vec<Event> {
+    let session = before.id.clone();
+    let run = format!("workflow-say:{}", line.id);
+    let in_chat = |event: AgUiEvent| Event::AgUi {
+        session_id: session.clone(),
+        event,
+    };
+    let mut events = vec![
+        Event::ChatHistoryLoaded {
+            threads: vec![before],
+        },
+        // A chat that is not on screen keeps what arrives only while a run
+        // is going in it.
+        in_chat(AgUiEvent::RunStarted {
+            run_id: run.clone(),
+        }),
+    ];
+    if let Some(speaker) = &line.speaker {
+        events.push(in_chat(AgUiEvent::SubagentStarted {
+            subagent_run_id: run.clone(),
+            name: speaker.name.clone(),
+            description: speaker.role.clone(),
+            speaker: speaker.clone(),
+        }));
+    }
+    events.extend([
+        in_chat(AgUiEvent::TextMessageStart {
+            message_id: line.id.clone(),
+            subagent_run_id: line.speaker.as_ref().map(|_| run.clone()),
+        }),
+        in_chat(AgUiEvent::TextMessageContent {
+            message_id: line.id.clone(),
+            delta: line.text.clone(),
+        }),
+        in_chat(AgUiEvent::TextMessageEnd {
+            message_id: line.id.clone(),
+        }),
+        in_chat(AgUiEvent::RunFinished { run_id: run }),
+    ]);
+    events
+}
+
+/// What is saved when a window saves `snapshot` of a workflow's chat that is
+/// already saved as `stored`.
+///
+/// A window saves the whole thread as it sees it. If it has not yet seen a
+/// line the workflow wrote, saving its copy as it is would drop that line.
+/// So every line a workflow wrote that is in `stored` and not in `snapshot`
+/// is kept, at its place among the lines around it. A line a workflow wrote
+/// that is in both is kept as it was stored: a window cannot change one.
+/// Everything else, the person's lines and a helper's, the title, the pin, is
+/// taken from `snapshot` as it is.
+pub fn keep_workflow_lines(stored: &ChatThread, mut snapshot: ChatThread) -> ChatThread {
+    let written: Vec<(usize, &ChatMessage)> = stored
+        .messages
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| is_workflow_line(line))
+        .collect();
+    if written.is_empty() {
+        return snapshot;
+    }
+    let mut merged: Vec<ChatMessage> = snapshot
+        .messages
+        .drain(..)
+        .map(|line| {
+            written
+                .iter()
+                .find(|(_, kept)| kept.id == line.id)
+                .map_or(line, |(_, kept)| (*kept).clone())
+        })
+        .collect();
+    let mut put_back = false;
+    for (index, kept) in written {
+        if merged.iter().any(|line| line.id == kept.id) {
+            continue;
+        }
+        // Directly after the nearest line before it in the stored chat that
+        // the result holds, so the stored order is the order kept.
+        let at = stored.messages[..index]
+            .iter()
+            .rev()
+            .find_map(|earlier| merged.iter().position(|line| line.id == earlier.id))
+            .map_or(0, |position| position + 1);
+        merged.insert(at, kept.clone());
+        put_back = true;
+    }
+    snapshot.messages = merged;
+    if put_back {
+        // The chat is as new as its newest line, and its preview is that line.
+        snapshot.refresh_summary(snapshot.updated_at.max(stored.updated_at));
+    }
+    snapshot
 }
 
 #[cfg(test)]
@@ -279,5 +392,212 @@ mod tests {
         let mut typed = ChatMessage::user("u", "hello", "now");
         typed.speaker.clone_from(&line.speaker);
         assert!(!is_workflow_line(&typed));
+    }
+
+    /// The window's own state, sent the events a line makes.
+    fn show(window: &mut crate::WorkspaceState, before: ChatThread, line: &ChatMessage) {
+        for event in workflow_line_events(before, line) {
+            assert_eq!(window.apply_event(&event), None);
+        }
+    }
+
+    fn texts(thread: &ChatThread) -> Vec<(&str, bool)> {
+        thread
+            .messages
+            .iter()
+            .map(|line| (line.text.as_str(), is_workflow_line(line)))
+            .collect()
+    }
+
+    fn chat_in<'a>(window: &'a crate::WorkspaceState, workflow: &WorkflowId) -> &'a ChatThread {
+        let id = workflow_chat_id(workflow);
+        window
+            .threads
+            .iter()
+            .find(|thread| thread.id == id)
+            .expect("the window holds the workflow's chat")
+    }
+
+    #[test]
+    fn a_line_reaches_an_open_window_that_has_never_heard_of_the_chat() {
+        let tidy = workflow("tidy-invoices");
+        let mut window = crate::WorkspaceState::new_at(1, Timestamp(100));
+        let on_screen = window.session_id.clone();
+        let before = workflow_chat_thread(&tidy, "Tidy invoices", Timestamp(100));
+        let first = workflow_chat_line(&tidy, "line-1", "Found 3 invoices", Timestamp(100));
+        show(&mut window, before.clone(), &first);
+
+        // The chat is there, with the line under its own id and marked as
+        // the workflow's. The chat on screen is untouched and nothing is left
+        // looking as if a helper were still answering.
+        let chat = chat_in(&window, &tidy);
+        assert_eq!(chat.title, "Tidy invoices");
+        assert_eq!(texts(chat), [("Found 3 invoices", true)]);
+        assert_eq!(chat.messages[0].id, "line-1");
+        assert_eq!(chat.messages[0].author, WORKFLOW_WRITER);
+        assert_eq!(chat.last_message_preview, "Found 3 invoices");
+        assert_eq!(window.session_id, on_screen);
+        assert_eq!(window.messages, [] as [ChatMessage; 0]);
+        assert!(!window.is_generating);
+
+        // A second line, to the chat the window now holds: `before` is
+        // ignored, and the line is added after the first.
+        let mut stored = before;
+        stored.messages.push(first);
+        let second = workflow_chat_line(&tidy, "line-2", "Moved them to Paid", Timestamp(200));
+        show(&mut window, stored, &second);
+        assert_eq!(
+            texts(chat_in(&window, &tidy)),
+            [("Found 3 invoices", true), ("Moved them to Paid", true)]
+        );
+        // Opened, the chat shows both and is not waiting for anything.
+        assert!(window.select_thread(&workflow_chat_id(&tidy)));
+        assert_eq!(window.messages.len(), 2);
+        assert!(!window.is_generating);
+    }
+
+    #[test]
+    fn a_line_reaches_the_chat_while_it_is_on_screen_and_beside_what_a_person_wrote() {
+        let tidy = workflow("tidy-invoices");
+        let mut window = crate::WorkspaceState::new_at(1, Timestamp(100));
+        // The window loaded the chat earlier, with something a person asked.
+        let mut saved = workflow_chat_thread(&tidy, "Tidy invoices", Timestamp(50));
+        saved
+            .messages
+            .push(ChatMessage::user("user-1", "What did you move?", "Earlier"));
+        window.apply_event(&Event::ChatHistoryLoaded {
+            threads: vec![saved.clone()],
+        });
+        assert!(window.select_thread(&saved.id));
+
+        let line = workflow_chat_line(&tidy, "line-1", "Three invoices", Timestamp(100));
+        show(&mut window, saved.clone(), &line);
+        // On screen at once, and in the copy of the thread the window saves.
+        let shown: Vec<(&str, bool)> = window
+            .messages
+            .iter()
+            .map(|line| (line.text.as_str(), is_workflow_line(line)))
+            .collect();
+        assert_eq!(
+            shown,
+            [("What did you move?", false), ("Three invoices", true)]
+        );
+        assert_eq!(texts(chat_in(&window, &tidy)), shown);
+        assert!(!window.is_generating);
+
+        // What the window then saves, laid over what is stored, holds the
+        // line once.
+        let mut stored = saved;
+        stored.messages.push(line);
+        let kept = keep_workflow_lines(&stored, chat_in(&window, &tidy).clone());
+        assert_eq!(
+            texts(&kept),
+            [("What did you move?", false), ("Three invoices", true)]
+        );
+        // And as it was stored: the window's copy does not replace it.
+        assert_eq!(kept.messages[1], stored.messages[1]);
+    }
+
+    #[test]
+    fn a_chat_the_person_deleted_in_the_window_is_not_brought_back_by_a_line() {
+        let tidy = workflow("tidy-invoices");
+        let mut window = crate::WorkspaceState::new_at(1, Timestamp(100));
+        let mut saved = workflow_chat_thread(&tidy, "Tidy invoices", Timestamp(50));
+        saved.messages.push(workflow_chat_line(
+            &tidy,
+            "line-1",
+            "Earlier",
+            Timestamp(50),
+        ));
+        window.apply_event(&Event::ChatHistoryLoaded {
+            threads: vec![saved.clone()],
+        });
+        assert!(window.delete_thread(&saved.id));
+        let fresh = workflow_chat_thread(&tidy, "Tidy invoices", Timestamp(100));
+        let line = workflow_chat_line(&tidy, "line-2", "Later", Timestamp(100));
+        show(&mut window, fresh, &line);
+        let chat = chat_in(&window, &tidy);
+        assert!(!chat.is_active());
+        assert_eq!(texts(chat), [("Earlier", true)]);
+    }
+
+    #[test]
+    fn a_window_that_saves_an_older_copy_does_not_drop_what_a_workflow_wrote() {
+        let tidy = workflow("tidy-invoices");
+        let said = |id: &str, text: &str| workflow_chat_line(&tidy, id, text, Timestamp(9));
+        let typed = |id: &str, text: &str| ChatMessage::user(id, text, "now");
+        let answered = |id: &str, text: &str| ChatMessage::assistant(id, text, "now", Vec::new());
+        let chat = |lines: Vec<ChatMessage>, updated: i64| {
+            let mut thread = workflow_chat_thread(&tidy, "Tidy invoices", Timestamp(1));
+            thread.messages = lines;
+            thread.refresh_summary(Timestamp(updated));
+            thread
+        };
+
+        // Stored: a question, the workflow's line, an answer, another line.
+        let stored = chat(
+            vec![
+                typed("u1", "What did you move?"),
+                said("w1", "Three invoices"),
+                answered("a1", "It moved three."),
+                said("w2", "And one more"),
+            ],
+            40,
+        );
+        // The window never saw either line. It has renamed and pinned the
+        // chat, reworded nothing, and the person has typed one thing more.
+        let mut older = chat(
+            vec![
+                typed("u1", "What did you move?"),
+                answered("a1", "It moved three."),
+                typed("u2", "Thanks"),
+            ],
+            30,
+        );
+        older.title = "Renamed by me".to_owned();
+        older.pinned = true;
+        let kept = keep_workflow_lines(&stored, older.clone());
+        assert_eq!(
+            texts(&kept),
+            [
+                ("What did you move?", false),
+                ("Three invoices", true),
+                ("It moved three.", false),
+                ("And one more", true),
+                ("Thanks", false),
+            ]
+        );
+        // What the person made of the chat is the window's to say.
+        assert_eq!(kept.title, "Renamed by me");
+        assert!(kept.pinned);
+        // The chat is as new as the newest thing in it.
+        assert_eq!(kept.updated_at, Timestamp(40));
+        // Laid over again, nothing more changes: a line is never there twice.
+        assert_eq!(keep_workflow_lines(&stored, kept.clone()), kept);
+
+        // An empty copy still keeps both lines, in their order.
+        let empty = chat(Vec::new(), 5);
+        assert_eq!(
+            texts(&keep_workflow_lines(&stored, empty)),
+            [("Three invoices", true), ("And one more", true)]
+        );
+        // A person's or a helper's line that the window no longer has is the
+        // window's to drop: only a workflow's lines are held on to.
+        let without_the_answer = chat(vec![typed("u1", "What did you move?")], 50);
+        let kept = keep_workflow_lines(&stored, without_the_answer);
+        assert_eq!(
+            texts(&kept),
+            [
+                ("What did you move?", false),
+                ("Three invoices", true),
+                ("And one more", true)
+            ]
+        );
+        assert_eq!(kept.updated_at, Timestamp(50));
+        // A copy that already holds everything is saved exactly as it is.
+        assert_eq!(keep_workflow_lines(&stored, stored.clone()), stored);
+        // A chat no workflow has written in is saved exactly as it is too.
+        let untouched = chat(vec![typed("u1", "Hello")], 3);
+        assert_eq!(keep_workflow_lines(&untouched, older.clone()), older);
     }
 }

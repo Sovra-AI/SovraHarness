@@ -8,7 +8,7 @@ use cap_std::fs::Metadata;
 use sovra_core::workflow_files::CallWatch;
 use sovra_core::workflows::{MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, Value};
 
-use super::folder::{Folder, open_file, open_folder};
+use super::folder::{Folder, open_file};
 use super::{Given, Halt, LocalWorkflowFiles, is_working_name, out_of_time, refuse_working_name};
 
 /// The most bytes of a file that are read to find [`MAX_TEXT_READ_BYTES`] of
@@ -30,8 +30,8 @@ fn changed_time(found: &Metadata) -> i64 {
 impl LocalWorkflowFiles {
     /// `files.list`: the ordinary files directly inside a folder, in the
     /// order of their names.
-    pub(super) fn list(given: &Given<'_>, watch: &CallWatch) -> Result<Value, Halt> {
-        let folder = open_folder(given.text("folder")?)?;
+    pub(super) fn list(&self, given: &Given<'_>, watch: &CallWatch) -> Result<Value, Halt> {
+        let folder = self.open_folder(given.text("folder")?)?;
         // Compared as written, capitals and small letters counting as the
         // same. It is never a pattern.
         let ending = given.maybe_text("ending").map(str::to_lowercase);
@@ -108,7 +108,7 @@ impl LocalWorkflowFiles {
     pub(super) fn read_text(&self, given: &Given<'_>, watch: &CallWatch) -> Result<Value, Halt> {
         let name = given.text("file")?;
         refuse_working_name(name)?;
-        let folder = open_folder(given.text("folder")?)?;
+        let folder = self.open_folder(given.text("folder")?)?;
         let mut opened = open_file(&folder, name, &self.faults)?;
         if watch.stopped() {
             return Err(out_of_time());

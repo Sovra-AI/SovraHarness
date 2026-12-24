@@ -19,12 +19,51 @@ use sovra_core::workflows::TextRule;
 use super::Halt;
 use super::faults::{Faults, Point};
 
+/// Which folder on which disk something is, whatever it is called and however
+/// it was reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Identity {
+    disk: u64,
+    number: u64,
+}
+
+impl Identity {
+    fn of(found: &Metadata) -> Self {
+        Self {
+            disk: found.dev(),
+            number: found.ino(),
+        }
+    }
+
+    /// The identity of what is at `path`, which is a real location with no
+    /// link in it.
+    pub(super) fn at(path: &std::path::Path) -> Option<Self> {
+        let found = std::fs::metadata(path).ok()?;
+        Some(Self {
+            disk: found.dev(),
+            number: found.ino(),
+        })
+    }
+}
+
 /// A folder a workflow names, held open.
 #[derive(Debug)]
 pub(super) struct Folder {
     pub(super) dir: Dir,
     /// Its full location, as the workflow wrote it.
     pub(super) location: String,
+    /// Every folder from the top one down to this one, this one last.
+    pub(super) trail: Vec<Identity>,
+}
+
+/// Why a folder was not opened.
+#[derive(Debug)]
+pub(super) enum NotOpened {
+    /// It cannot be opened, for this reason.
+    Refused(String),
+    /// A link is on the way to it or at its end. Its real place is somewhere
+    /// else, and a caller that knows how says where.
+    ThroughLink,
 }
 
 impl Folder {
@@ -62,39 +101,45 @@ fn parts(location: &str) -> (&str, impl Iterator<Item = &str>) {
 
 /// Opens the folder at `location`, following no link on the way and none at
 /// the end.
-pub(super) fn open_folder(location: &str) -> Result<Folder, Halt> {
+pub(super) fn open_folder(location: &str) -> Result<Folder, NotOpened> {
     if let Err(why) = TextRule::FolderLocation.check(location) {
-        return Err(Halt::Refused(format!(
+        return Err(NotOpened::Refused(format!(
             "The folder for this step is not one Sovra can open, because {why}."
         )));
     }
+    let cannot = |error: &io::Error| NotOpened::Refused(could_not_open_folder(location, error));
     let (root, names) = parts(location);
     let mut dir = Dir::open_ambient_dir(root, cap_std::ambient_authority())
-        .map_err(|error| Halt::Refused(could_not_open_folder(location, &error)))?;
+        .map_err(|error| cannot(&error))?;
+    let mut trail = vec![Identity::of(
+        &dir.dir_metadata().map_err(|error| cannot(&error))?,
+    )];
     for name in names {
         dir = match dir.open_dir_nofollow(name) {
             Ok(next) => next,
-            Err(error) => return Err(Halt::Refused(why_no_folder(&dir, name, location, &error))),
+            Err(error) => return Err(why_no_folder(&dir, name, location, &error)),
         };
+        // Asked of the folder that is open, not of its name.
+        trail.push(Identity::of(
+            &dir.dir_metadata().map_err(|error| cannot(&error))?,
+        ));
     }
     Ok(Folder {
         dir,
         location: location.to_owned(),
+        trail,
     })
 }
 
 /// Why the part `name` of `location` could not be opened as a folder. The
 /// look is only for the words: the open that failed is what kept Sovra out.
-fn why_no_folder(parent: &Dir, name: &str, location: &str, error: &io::Error) -> String {
-    match look(parent, name) {
+fn why_no_folder(parent: &Dir, name: &str, location: &str, error: &io::Error) -> NotOpened {
+    NotOpened::Refused(match look(parent, name) {
         Ok(Seen::Nothing) => format!("There is no folder at \"{location}\"."),
-        Ok(Seen::Link) => format!(
-            "\"{location}\" is reached through a link, and Sovra only opens a folder where it \
-             really is."
-        ),
+        Ok(Seen::Link) => return NotOpened::ThroughLink,
         Ok(Seen::File(_) | Seen::Other) => format!("\"{location}\" is not a folder."),
         Ok(Seen::Folder) | Err(_) => could_not_open_folder(location, error),
-    }
+    })
 }
 
 fn could_not_open_folder(location: &str, error: &io::Error) -> String {
