@@ -667,7 +667,7 @@ fn a_box_says_everything_about_its_step_to_a_screen_reader(cx: &mut TestAppConte
         // computer, and has a question directly before it.
         let send = window.find(("workflow-flow-box", 4usize));
         let name = send.label().unwrap();
-        assert!(name.starts_with("Step 2.2, Do. send"), "{name}");
+        assert!(name.starts_with("Step 2.2, Do. Send"), "{name}");
         assert!(
             name.contains("Sam"),
             "the whole sentence, not a cut one: {name}"

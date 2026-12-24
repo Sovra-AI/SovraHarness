@@ -10,17 +10,21 @@
 //! bind every runner of the file actions, so that no file name can talk one
 //! out of its folder:
 //!
-//! - **A folder is one the person chose, named by its name.** A folder input
-//!   holds the name of a folder the person added to Sovra, never a path. The
-//!   runner looks that name up in the person's own list and takes the place
-//!   on disk from the list. No folder of that name, or more than one, is
-//!   "did not happen".
+//! - **A folder is the one picked for this workflow, by its full location.**
+//!   A folder input holds where the folder is on this computer
+//!   ([`TextRule::FolderLocation`]): every part a plain name, no "." and no
+//!   "..". It is a place, so it is written in the workflow and never taken
+//!   from an earlier step, and the card lists it in full before the workflow
+//!   is turned on. The runner checks the location again and opens that
+//!   folder itself, following no link on the way and none at the end. A
+//!   location that is not there, is not a folder, or is reached through a
+//!   link is "did not happen".
 //! - **A file is one name directly inside that folder.** The runner checks
-//!   the name again with [`TextRule::FileName`], opens it from the folder
-//!   itself and never by gluing text into a path, and follows no link: a name
-//!   that is a link, or that turns out to sit anywhere but directly inside
-//!   the chosen folder, is refused. It checks what it opened, not what it
-//!   looked at a moment earlier.
+//!   the name again with [`TextRule::FileName`] and opens it from the folder
+//!   it has open, never by gluing text into a location, and follows no link:
+//!   a name that is a link is refused. Nothing a file name holds can reach
+//!   outside the folder, whatever an earlier step read. The runner checks
+//!   what it opened, not what it looked at a moment earlier.
 //! - **Nothing is ever written over.** A copy, a move and a new folder are
 //!   made so that they fail when the name is taken, in one step and not by
 //!   looking first. Only a move that was told to replace may replace, and
@@ -30,7 +34,7 @@ use std::collections::BTreeMap;
 
 use super::definition::{Shape, Value};
 use super::effects::{
-    ActionCatalogue, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, Phrase,
+    ActionCatalogue, ActionName, ActionSpec, CallTest, EffectClass, InputSpec, Phrase, PlaceKind,
     StricterCall, TextRule, UndoDeclaration, UndoSource,
 };
 
@@ -47,7 +51,7 @@ pub const MAX_TEXT_READ_BYTES: usize = 128 * 1024;
 const NOTIFICATIONS: &str = "notifications on this computer";
 const CHAT: &str = "this workflow's chat";
 const NOTES: &str = "notes in your Artifacts";
-const FILES: &str = "files in folders you chose";
+const FILES: &str = "files in a folder you choose";
 
 /// Every built-in action. A runner matches on this, so the compiler lists
 /// each place to change when one is added.
@@ -181,7 +185,13 @@ impl BuiltinAction {
             // The call's key is the notification's own key, so a second
             // delivery replaces the first and the person sees one.
             Self::NotifyShow => ActionSpec {
-                inputs: inputs([("title", text()), ("text", text())]),
+                inputs: inputs([
+                    (
+                        "title",
+                        text("Title", "The few words at the top of the notification."),
+                    ),
+                    ("text", text("Message", "What the notification says.")),
+                ]),
                 ..local(
                     self,
                     EffectClass::RepeatSafe,
@@ -196,7 +206,10 @@ impl BuiltinAction {
             },
             // The line is kept under the call's key, so it appears once.
             Self::ChatSay => ActionSpec {
-                inputs: inputs([("text", text())]),
+                inputs: inputs([(
+                    "text",
+                    text("What to say", "The line written into this workflow's chat."),
+                )]),
                 ..local(
                     self,
                     EffectClass::RepeatSafe,
@@ -211,7 +224,10 @@ impl BuiltinAction {
             // Gives back `note`, the name Sovra keeps the note under, which
             // is all its undo needs.
             Self::NoteSave => ActionSpec {
-                inputs: inputs([("title", text()), ("text", text())]),
+                inputs: inputs([
+                    ("title", text("Title", "What the note is called.")),
+                    ("text", text("Text", "What the note says.")),
+                ]),
                 output: shapes([("note", Shape::Text)]),
                 undo: Some(undo(Self::NoteRemove, [("note", from_result("note"))])),
                 ..local(
@@ -230,7 +246,13 @@ impl BuiltinAction {
             // The runner removes it only when the note's own record says this
             // run saved it. A note that is already gone counts as removed.
             Self::NoteRemove => ActionSpec {
-                inputs: inputs([("note", text())]),
+                inputs: inputs([(
+                    "note",
+                    text(
+                        "Note",
+                        "The note to remove, as the step that saved it gave it back.",
+                    ),
+                )]),
                 ..local(
                     self,
                     EffectClass::RepeatSafe,
@@ -247,7 +269,22 @@ impl BuiltinAction {
             // that left some out. `size` is in bytes and `changed_time` in
             // milliseconds, as a `Timestamp` counts them.
             Self::FilesList => ActionSpec {
-                inputs: inputs([("folder", one_name()), ("ending", one_name_or_none())]),
+                inputs: inputs([
+                    (
+                        "folder",
+                        folder(PlaceKind::ReadsFrom, "Folder", "The folder to look in."),
+                    ),
+                    (
+                        "ending",
+                        InputSpec::optional(Shape::Text)
+                            .with_rule(TextRule::FileName)
+                            .described(
+                                "Ending",
+                                "Only files whose names end with this, such as .pdf. Leave it \
+                                 out to list every file.",
+                            ),
+                    ),
+                ]),
                 output: shapes([
                     (
                         "files",
@@ -264,14 +301,24 @@ impl BuiltinAction {
                     self,
                     EffectClass::Reads,
                     FILES,
-                    vec![words("list the files in"), input("folder")],
+                    vec![
+                        words("list the files in"),
+                        input("folder"),
+                        when_given("ending", "whose names end in"),
+                    ],
                 )
             },
             // At most [`MAX_TEXT_READ_BYTES`] of the file, and `shortened`
             // says whether there was more. A file that is not text is "did
             // not happen": nothing is guessed from its bytes.
             Self::FilesReadText => ActionSpec {
-                inputs: inputs([("file", one_name()), ("folder", one_name())]),
+                inputs: inputs([
+                    ("file", one_name("File", "The name of the file to read.")),
+                    (
+                        "folder",
+                        folder(PlaceKind::ReadsFrom, "Folder", "The folder the file is in."),
+                    ),
+                ]),
                 output: shapes([("text", Shape::Text), ("shortened", Shape::YesNo)]),
                 ..local(
                     self,
@@ -291,10 +338,27 @@ impl BuiltinAction {
             // again. It changes when the copy's contents do.
             Self::FilesCopy => ActionSpec {
                 inputs: inputs([
-                    ("file", one_name()),
-                    ("from", one_name()),
-                    ("into", one_name()),
-                    ("name", one_name()),
+                    ("file", one_name("File", "The name of the file to copy.")),
+                    (
+                        "from",
+                        folder(
+                            PlaceKind::ReadsFrom,
+                            "Folder to copy from",
+                            "The folder the file is in.",
+                        ),
+                    ),
+                    (
+                        "into",
+                        folder(
+                            PlaceKind::Changes,
+                            "Folder to copy into",
+                            "The folder the copy is put in.",
+                        ),
+                    ),
+                    (
+                        "name",
+                        one_name("Name of the copy", "What the copy is called."),
+                    ),
                 ]),
                 output: copied(),
                 undo: Some(undo(
@@ -328,9 +392,12 @@ impl BuiltinAction {
             // copy that is already gone counts as removed.
             Self::FilesRemoveCopy => ActionSpec {
                 inputs: inputs([
-                    ("file", one_name()),
-                    ("folder", one_name()),
-                    ("fingerprint", text()),
+                    ("file", one_name("Copy", "The name of the copy to remove.")),
+                    (
+                        "folder",
+                        folder(PlaceKind::Changes, "Folder", "The folder the copy is in."),
+                    ),
+                    ("fingerprint", fingerprint("the copy it made")),
                 ]),
                 ..local(
                     self,
@@ -349,10 +416,31 @@ impl BuiltinAction {
             // on, so that call is final: it has no undo and needs a yes.
             Self::FilesMove => ActionSpec {
                 inputs: inputs([
-                    ("file", one_name()),
-                    ("from", one_name()),
-                    ("into", one_name()),
-                    ("replace", InputSpec::optional(Shape::YesNo)),
+                    ("file", one_name("File", "The name of the file to move.")),
+                    (
+                        "from",
+                        folder(
+                            PlaceKind::Changes,
+                            "Folder to move from",
+                            "The folder the file is in.",
+                        ),
+                    ),
+                    (
+                        "into",
+                        folder(
+                            PlaceKind::Changes,
+                            "Folder to move into",
+                            "The folder the file is moved to.",
+                        ),
+                    ),
+                    (
+                        "replace",
+                        InputSpec::optional(Shape::YesNo).described(
+                            "Replace a file of the same name",
+                            "Yes replaces a file of that name that is already there, which \
+                             cannot be undone. Leave it out to never replace one.",
+                        ),
+                    ),
                 ]),
                 output: copied(),
                 stricter: vec![StricterCall {
@@ -382,6 +470,8 @@ impl BuiltinAction {
                         input("from"),
                         words("into"),
                         input("into"),
+                        // The call that cannot be put back must read as one.
+                        when_yes("replace", ", replacing any file of that name already there"),
                     ],
                 )
             },
@@ -390,10 +480,27 @@ impl BuiltinAction {
             // old name. A file that is already back counts as moved back.
             Self::FilesMoveBack => ActionSpec {
                 inputs: inputs([
-                    ("file", one_name()),
-                    ("out_of", one_name()),
-                    ("back_into", one_name()),
-                    ("fingerprint", text()),
+                    (
+                        "file",
+                        one_name("File", "The name of the file to move back."),
+                    ),
+                    (
+                        "out_of",
+                        folder(
+                            PlaceKind::Changes,
+                            "Folder it is in now",
+                            "The folder the file was moved to.",
+                        ),
+                    ),
+                    (
+                        "back_into",
+                        folder(
+                            PlaceKind::Changes,
+                            "Folder it came from",
+                            "The folder the file is moved back to.",
+                        ),
+                    ),
+                    ("fingerprint", fingerprint("the file it moved")),
                 ]),
                 ..local(
                     self,
@@ -410,10 +517,24 @@ impl BuiltinAction {
                 )
             },
             // `made` is no when the folder was already there. A file of that
-            // name in the way is "did not happen".
+            // name in the way is "did not happen". `folder` is the full
+            // location of the folder, new or already there, so a person can
+            // see where it is and pick it for a later step. A later step
+            // still names it as a place written in the workflow: no step
+            // takes a place from what an earlier one gave back.
             Self::FilesMakeFolder => ActionSpec {
-                inputs: inputs([("name", one_name()), ("folder", one_name())]),
-                output: shapes([("made", Shape::YesNo)]),
+                inputs: inputs([
+                    ("name", one_name("Name", "What the new folder is called.")),
+                    (
+                        "folder",
+                        folder(
+                            PlaceKind::Changes,
+                            "Folder to make it in",
+                            "The folder the new folder is made inside.",
+                        ),
+                    ),
+                ]),
+                output: shapes([("made", Shape::YesNo), ("folder", Shape::Text)]),
                 ..local(
                     self,
                     EffectClass::RepeatSafe,
@@ -431,17 +552,17 @@ impl BuiltinAction {
 }
 
 /// The built-in actions, and no others.
+///
+/// An action with no words for a picker ([`BuiltinAction::pick`]) is in the
+/// catalogue as one that only puts another action back, so what a picker
+/// offers and what the checker lets be a step are one list and cannot drift
+/// apart.
 pub fn builtin_actions() -> ActionCatalogue {
-    ActionCatalogue::new(BuiltinAction::ALL.map(BuiltinAction::spec))
-}
-
-/// The name of every built-in action, for comparing the catalogue with what
-/// can carry it out (see [`runner_gaps`](super::runner_gaps)).
-pub fn builtin_action_names() -> Vec<ActionName> {
-    BuiltinAction::ALL
+    let (offered, only_undo): (Vec<BuiltinAction>, Vec<BuiltinAction>) = BuiltinAction::ALL
         .into_iter()
-        .map(BuiltinAction::action_name)
-        .collect()
+        .partition(|action| action.pick().is_some());
+    ActionCatalogue::new(offered.into_iter().map(BuiltinAction::spec))
+        .with_undo_only(only_undo.into_iter().map(BuiltinAction::spec))
 }
 
 /// The actions a person may pick for a step, in the order a picker shows
@@ -483,20 +604,53 @@ fn input(name: &str) -> Phrase {
     Phrase::Input(name.to_owned())
 }
 
+/// Words said only when the input called `name` is given, then its value.
+fn when_given(name: &str, text: &str) -> Phrase {
+    Phrase::WhenGiven {
+        input: name.to_owned(),
+        words: text.to_owned(),
+    }
+}
+
+/// Words said only when the yes-or-no input called `name` is yes.
+fn when_yes(name: &str, text: &str) -> Phrase {
+    Phrase::WhenYes {
+        input: name.to_owned(),
+        words: text.to_owned(),
+    }
+}
+
 /// Text that is read as it is: a title, a line to show.
-const fn text() -> InputSpec {
+fn text(label: &str, help: &str) -> InputSpec {
+    InputSpec::required(Shape::Text).described(label, help)
+}
+
+/// The name of a file, or of a folder to make: one name, with no folder in
+/// it. A name that came from an earlier step is checked at the moment it is
+/// used.
+fn one_name(label: &str, help: &str) -> InputSpec {
     InputSpec::required(Shape::Text)
+        .with_rule(TextRule::FileName)
+        .described(label, &format!("{help} One name, with no folder in it."))
 }
 
-/// The name of a file or of a folder: one name, never a path. A name that
-/// came from an earlier step is checked at the moment it is used.
-fn one_name() -> InputSpec {
-    InputSpec::required(Shape::Text).with_rule(TextRule::FileName)
+/// A folder picked for this workflow, by its full location, and what the
+/// action does there. It is a place, so it is written in the workflow and
+/// never taken from an earlier step.
+fn folder(place: PlaceKind, label: &str, help: &str) -> InputSpec {
+    InputSpec::required(Shape::Text)
+        .with_rule(TextRule::FolderLocation)
+        .with_place(place)
+        .described(label, &format!("{help} Pick it for this workflow."))
 }
 
-/// A name, or part of one, that a step may leave out.
-fn one_name_or_none() -> InputSpec {
-    InputSpec::optional(Shape::Text).with_rule(TextRule::FileName)
+/// The text by which a runner knows again the exact file its step made or
+/// moved. It is filled in from what that step gave back, never by a person.
+fn fingerprint(of: &str) -> InputSpec {
+    InputSpec::required(Shape::Text).described(
+        "Mark of the file",
+        &format!("Text by which Sovra knows {of}, as that step gave it back."),
+    )
 }
 
 fn inputs<const N: usize>(specs: [(&str, InputSpec); N]) -> BTreeMap<String, InputSpec> {
@@ -549,16 +703,19 @@ mod tests {
     use super::*;
     use crate::Timestamp;
     use crate::time_zone::LocalZone;
-    use crate::workflows::actions::ActionOutcome;
-    use crate::workflows::check::{FindingKind, check};
+    use crate::workflows::WorkflowError;
+    use crate::workflows::actions::{ActionCall, ActionOutcome};
+    use crate::workflows::check::{Finding, FindingKind, Severity, check};
     use crate::workflows::definition::{
-        AskKind, AskStep, Definition, DoStep, EditorOnly, Input, Limits, OnExpiry, Reference,
+        AskKind, AskStep, Definition, DoStep, EditorOnly, Input, Limits, OnExpiry, Part, Reference,
         SCHEMA_VERSION, Step, StepId, Template, When, Who, WorkflowId,
     };
+    use crate::workflows::edit::{Edit, RefusalKind, apply_edit};
+    use crate::workflows::effects::MAX_FOLDER_LOCATION_BYTES;
     use crate::workflows::flow::layout;
     use crate::workflows::run::{
-        Answer, Effect, JournalEntry, Outcome, RunEvent, RunId, RunState, StartedBy, StepPlanned,
-        TriggerEventId, fold, next, start,
+        Answer, Covered, Effect, JournalEntry, Occurrence, Outcome, RunEvent, RunId, RunState,
+        StartedBy, StepPlanned, TriggerEventId, UndoStarted, fold, next, start, undo_key,
     };
     use crate::workflows::summary::{can_do_card, sentences};
 
@@ -566,8 +723,51 @@ mod tests {
         Input::Value(Value::text(text))
     }
 
+    /// The full location of a folder called `name`, as this computer writes
+    /// one.
+    fn place(name: &str) -> String {
+        if cfg!(windows) {
+            format!("C:\\Users\\Sam\\{name}")
+        } else {
+            format!("/home/sam/{name}")
+        }
+    }
+
+    /// The full location of the folder called `name` inside [`place`]`(inside)`.
+    fn place_under(inside: &str, name: &str) -> String {
+        let separator = if cfg!(windows) { '\\' } else { '/' };
+        format!("{}{separator}{name}", place(inside))
+    }
+
+    /// A folder of the same name somewhere else on this computer.
+    fn place_elsewhere(name: &str) -> String {
+        if cfg!(windows) {
+            format!("D:\\Kim\\{name}")
+        } else {
+            format!("/home/kim/{name}")
+        }
+    }
+
     /// Inputs a person might give `action`, every required one and no other.
+    /// A folder is given by its last name below and filled out to its full
+    /// location here.
     fn sample(action: BuiltinAction) -> BTreeMap<String, Input> {
+        let spec = action.spec();
+        named_sample(action)
+            .into_iter()
+            .map(|(name, value)| {
+                let is_folder = spec.inputs[name].rule == Some(TextRule::FolderLocation);
+                let value = if is_folder {
+                    fixed(&place(value))
+                } else {
+                    fixed(value)
+                };
+                (name.to_owned(), value)
+            })
+            .collect()
+    }
+
+    fn named_sample(action: BuiltinAction) -> Vec<(&'static str, &'static str)> {
         let given: &[(&str, &str)] = match action {
             BuiltinAction::NotifyShow => &[("title", "Invoices"), ("text", "Three new files")],
             BuiltinAction::ChatSay => &[("text", "All done")],
@@ -598,10 +798,7 @@ mod tests {
             ],
             BuiltinAction::FilesMakeFolder => &[("name", "2026"), ("folder", "Paid")],
         };
-        given
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), fixed(value)))
-            .collect()
+        given.to_vec()
     }
 
     /// What a runner might give back for [`sample`].
@@ -637,7 +834,10 @@ mod tests {
                 ("file", Value::text("a.pdf")),
                 ("fingerprint", Value::text("c0ffee")),
             ]),
-            BuiltinAction::FilesMakeFolder => Value::record([("made", Value::YesNo(true))]),
+            BuiltinAction::FilesMakeFolder => Value::record([
+                ("made", Value::YesNo(true)),
+                ("folder", Value::text(place_under("Paid", "2026"))),
+            ]),
         }
     }
 
@@ -762,26 +962,6 @@ mod tests {
         }
     }
 
-    /// The inputs of an undo, filled in from what its step was given and
-    /// gave back. `None` when one of them cannot be.
-    fn undo_inputs(
-        declared: &UndoDeclaration,
-        given: &BTreeMap<String, Value>,
-        result: &Value,
-    ) -> Option<BTreeMap<String, Value>> {
-        declared
-            .inputs
-            .iter()
-            .map(|(name, source)| {
-                let value = match source {
-                    UndoSource::Input(input) => given.get(input)?,
-                    UndoSource::Result(field) => result.at(field)?,
-                };
-                Some((name.clone(), value.clone()))
-            })
-            .collect()
-    }
-
     #[test]
     fn the_names_are_pinned() {
         // A saved workflow and a run's history name actions by these. A
@@ -803,17 +983,21 @@ mod tests {
             ]
         );
         let catalogue = builtin_actions();
-        let names = builtin_action_names();
+        // The catalogue lists its own names: every built-in action, once.
+        let names: Vec<&ActionName> = catalogue.names().collect();
         assert_eq!(names.len(), BuiltinAction::ALL.len());
-        for (action, name) in BuiltinAction::ALL.into_iter().zip(&names) {
-            assert_eq!(name.as_str(), action.name());
-            assert_eq!(BuiltinAction::named(name), Some(action));
-            let spec = catalogue.get(name).expect("every name is in the catalogue");
+        let listed: BTreeSet<&str> = names.iter().map(|name| name.as_str()).collect();
+        let built_in: BTreeSet<&str> = BuiltinAction::ALL.map(BuiltinAction::name).into();
+        assert_eq!(listed, built_in);
+        for action in BuiltinAction::ALL {
+            let name = action.action_name();
+            assert_eq!(BuiltinAction::named(&name), Some(action));
+            let spec = catalogue
+                .get(&name)
+                .expect("every name is in the catalogue");
             assert_eq!(spec, &action.spec());
-            assert_eq!(&spec.name, name);
+            assert_eq!(spec.name, name);
         }
-        let unique: BTreeSet<&ActionName> = names.iter().collect();
-        assert_eq!(unique.len(), names.len());
         assert_eq!(
             BuiltinAction::named(&ActionName::from("message.send")),
             None
@@ -822,11 +1006,120 @@ mod tests {
     }
 
     #[test]
-    fn every_action_may_be_the_one_step_of_a_workflow() {
-        for action in BuiltinAction::ALL {
-            let definition = one_step(action);
-            assert_eq!(messages(&definition), [] as [&str; 0], "{}", action.name());
+    fn every_action_a_person_may_pick_may_be_the_one_step_of_a_workflow() {
+        for pick in pickable_actions() {
+            let definition = one_step(pick.action);
+            assert_eq!(messages(&definition), [] as [&str; 0], "{}", pick.title);
         }
+    }
+
+    #[test]
+    fn an_action_that_only_puts_another_back_may_not_be_a_step() {
+        let catalogue = builtin_actions();
+        let hidden = [
+            BuiltinAction::NoteRemove,
+            BuiltinAction::FilesRemoveCopy,
+            BuiltinAction::FilesMoveBack,
+        ];
+        for action in BuiltinAction::ALL {
+            let undo_only = hidden.contains(&action);
+            let name = action.name();
+            // One list decides both: no words for a picker means no step.
+            assert_eq!(action.pick().is_none(), undo_only, "{name}");
+            assert_eq!(
+                catalogue.is_undo_only(&action.action_name()),
+                undo_only,
+                "{name}"
+            );
+            let report = check(&one_step(action), &catalogue);
+            let found: Vec<&Finding> = report
+                .findings
+                .iter()
+                .filter(|finding| finding.kind == FindingKind::UndoOnlyAction)
+                .collect();
+            if undo_only {
+                assert_eq!(found.len(), 1, "{name}");
+                assert_eq!(found[0].severity, Severity::Error);
+                assert_eq!(found[0].step, Some(StepId::from("only")));
+                assert_eq!(
+                    found[0].message,
+                    format!(
+                        "Step 1 uses \"{name}\", which exists only to put another step back and \
+                         cannot be a step of its own. Pick another action for step 1, or remove \
+                         it."
+                    )
+                );
+                // So a run of it never starts.
+                assert!(matches!(
+                    start(
+                        &one_step(action),
+                        &catalogue,
+                        RunId::from("run-1"),
+                        TriggerEventId::by_hand("press-1"),
+                        BTreeMap::new(),
+                        StartedBy::ByHand { by: Who::Me },
+                    ),
+                    Err(WorkflowError::NotReady(_))
+                ));
+            } else {
+                assert_eq!(found.len(), 0, "{name}");
+            }
+        }
+        // What a picker offers is exactly what the catalogue lets be a step.
+        let offered: BTreeSet<&str> = pickable_actions()
+            .iter()
+            .map(|pick| pick.action.name())
+            .collect();
+        let pickable: BTreeSet<&str> = catalogue
+            .pickable()
+            .map(|spec| spec.name.as_str())
+            .collect();
+        assert_eq!(offered, pickable);
+        assert_eq!(offered.len() + hidden.len(), BuiltinAction::ALL.len());
+    }
+
+    #[test]
+    fn an_edit_that_makes_an_undo_a_step_is_refused() {
+        use crate::workflows::address::{SequenceRef, Slot};
+        let catalogue = builtin_actions();
+        let definition = one_step(BuiltinAction::FilesMove);
+        let edit = Edit::AddStep {
+            at: Slot::new(SequenceRef::Top, 1),
+            step: do_step(
+                "back",
+                BuiltinAction::FilesMoveBack,
+                sample(BuiltinAction::FilesMoveBack),
+            ),
+        };
+        let refusal = apply_edit(&definition, &edit, &catalogue).unwrap_err();
+        assert_eq!(refusal.kind, RefusalKind::UndoOnlyAction);
+        assert_eq!(
+            refusal.reason,
+            "The new step \"back\" would use \"files.move_back\", which exists only to put \
+             another step back. It is given what that step made, so it cannot be a step of its \
+             own."
+        );
+        assert_eq!(
+            refusal.fix.as_deref(),
+            Some("Pick another action for the new step \"back\".")
+        );
+        assert_eq!(refusal.steps, [StepId::from("back")]);
+        // A workflow from a file that already has one can still be mended.
+        let mut broken = one_step(BuiltinAction::FilesMoveBack);
+        broken.steps.push(do_step(
+            "tell",
+            BuiltinAction::ChatSay,
+            sample(BuiltinAction::ChatSay),
+        ));
+        let mended = apply_edit(
+            &broken,
+            &Edit::RemoveStep {
+                step: StepId::from("only"),
+            },
+            &catalogue,
+        )
+        .unwrap();
+        assert!(mended.report.is_ready());
     }
 
     #[test]
@@ -885,7 +1178,7 @@ mod tests {
             "file".to_owned(),
             Input::From(Reference::new("copy", ["file"])),
         );
-        moving.insert("from".to_owned(), fixed("Archive"));
+        moving.insert("from".to_owned(), fixed(&place("Archive")));
         let definition = workflow(vec![
             do_step(
                 "copy",
@@ -905,27 +1198,54 @@ mod tests {
         );
     }
 
+    /// The inputs a sentence always reads out, and those it reads out only
+    /// when they are given.
+    fn read_out(spec: &ActionSpec) -> (BTreeSet<&str>, BTreeSet<&str>) {
+        let mut always = BTreeSet::new();
+        let mut when_given = BTreeSet::new();
+        for phrase in &spec.sentence {
+            match phrase {
+                Phrase::Words(_) => {}
+                Phrase::Input(name) => {
+                    always.insert(name.as_str());
+                }
+                Phrase::WhenGiven { input, .. } | Phrase::WhenYes { input, .. } => {
+                    when_given.insert(input.as_str());
+                }
+            }
+        }
+        (always, when_given)
+    }
+
     #[test]
     fn a_sentence_reads_out_every_input_a_person_must_give() {
         for action in BuiltinAction::ALL {
             let spec = action.spec();
-            let read_out: BTreeSet<&str> = spec
-                .sentence
-                .iter()
-                .filter_map(|phrase| match phrase {
-                    Phrase::Input(name) => Some(name.as_str()),
-                    Phrase::Words(_) => None,
-                })
-                .collect();
+            let (always, when_given) = read_out(&spec);
             // An input that is left out reads as "…", so a sentence only
-            // names inputs that are always there.
-            for name in &read_out {
+            // names in that way inputs that are always there.
+            for name in &always {
                 let named = spec.inputs.get(*name);
                 assert!(
                     named.is_some_and(|input| input.required),
                     "{} reads out \"{name}\"",
                     action.name()
                 );
+            }
+            // And words that are said only when an input is given are for an
+            // input that may be left out.
+            for name in &when_given {
+                let named = spec.inputs.get(*name);
+                assert!(
+                    named.is_some_and(|input| !input.required),
+                    "{} reads out \"{name}\" only when it is given",
+                    action.name()
+                );
+            }
+            for phrase in &spec.sentence {
+                if let Phrase::WhenYes { input, .. } = phrase {
+                    assert_eq!(spec.inputs[input].shape, Shape::YesNo, "{}", action.name());
+                }
             }
             if action.pick().is_some() {
                 let required: BTreeSet<&str> = spec
@@ -934,31 +1254,243 @@ mod tests {
                     .filter(|(_, input)| input.required)
                     .map(|(name, _)| name.as_str())
                     .collect();
-                assert_eq!(read_out, required, "{}", action.name());
+                assert_eq!(always, required, "{}", action.name());
             }
         }
     }
 
     #[test]
-    fn a_sentence_does_not_yet_say_what_an_input_that_may_be_left_out_holds() {
-        // A sentence is fixed words and inputs that are always there, so it
-        // cannot yet add "and replace the file that is there" only when a
-        // step says so. Until it can, the step is marked as one that cannot
-        // be put back and a yes is asked for; the words are the same.
-        let plain = sentence(BuiltinAction::FilesMove);
-        let mut definition = one_step(BuiltinAction::FilesMove);
-        only(&mut definition)
-            .inputs
-            .insert("replace".to_owned(), Input::Value(Value::YesNo(true)));
-        assert_eq!(lines(&definition).remove(1), plain);
+    fn a_sentence_says_what_an_input_that_may_be_left_out_holds() {
+        let moving = |replace: Option<Input>| {
+            let mut definition = one_step(BuiltinAction::FilesMove);
+            if let Some(replace) = replace {
+                only(&mut definition)
+                    .inputs
+                    .insert("replace".to_owned(), replace);
+            }
+            lines(&definition).remove(1)
+        };
+        let plain = "1. Do: move \"a.pdf\" from \"Inbox\" into \"Paid\".";
+        assert_eq!(moving(None), plain);
+        // A move that replaces never reads like an ordinary one.
+        assert_eq!(
+            moving(Some(Input::Value(Value::YesNo(true)))),
+            "1. Do: move \"a.pdf\" from \"Inbox\" into \"Paid\", replacing any file of that name \
+             already there."
+        );
+        // Told not to replace, it is an ordinary one.
+        assert_eq!(moving(Some(Input::Value(Value::YesNo(false)))), plain);
+        // An answer that is only known once the workflow runs may be a yes,
+        // so what a yes would do is said, with what decides it.
+        assert_eq!(
+            moving(Some(Input::From(Reference::new("earlier", ["replace"])))),
+            "1. Do: move \"a.pdf\" from \"Inbox\" into \"Paid\", replacing any file of that name \
+             already there if [the replace from \"earlier\"] is yes."
+        );
+        assert_eq!(
+            moving(Some(Input::Blank {
+                ask: "Replace a file that is there?".to_owned()
+            })),
+            "1. Do: move \"a.pdf\" from \"Inbox\" into \"Paid\", replacing any file of that name \
+             already there if (Replace a file that is there?) is yes."
+        );
 
-        let all = sentence(BuiltinAction::FilesList);
+        assert_eq!(
+            sentence(BuiltinAction::FilesList),
+            "1. Do: list the files in \"Inbox\"."
+        );
         let mut definition = one_step(BuiltinAction::FilesList);
         only(&mut definition)
             .inputs
             .insert("ending".to_owned(), fixed(".pdf"));
         assert_eq!(messages(&definition), [] as [&str; 0]);
-        assert_eq!(lines(&definition).remove(1), all);
+        assert_eq!(
+            lines(&definition).remove(1),
+            "1. Do: list the files in \"Inbox\" whose names end in \".pdf\"."
+        );
+    }
+
+    #[test]
+    fn the_picture_the_card_and_the_yes_say_what_the_sentence_says() {
+        let catalogue = builtin_actions();
+        let zone = LocalZone::utc();
+        let mut definition = one_step(BuiltinAction::FilesMove);
+        only(&mut definition)
+            .inputs
+            .insert("replace".to_owned(), Input::Value(Value::YesNo(true)));
+        definition.steps.insert(0, approval("ask"));
+        let said = "move \"a.pdf\" from \"Inbox\" into \"Paid\", replacing any file of that name \
+                    already there";
+        // The step list.
+        assert_eq!(lines(&definition).remove(2), format!("2. Do: {said}."));
+        // The box in the picture: the same words without the kind, which the
+        // box shows as its heading.
+        let scene = layout(&definition, &catalogue, &zone);
+        let in_box = &scene.boxes[2].sentence;
+        assert_eq!(in_box.to_lowercase(), format!("{said}.").to_lowercase());
+        // The card: the step cannot be put back.
+        let card = can_do_card(&definition, &catalogue, &zone);
+        assert!(
+            card.changes
+                .iter()
+                .any(|line| line.ends_with("This cannot be put back")),
+            "{:?}",
+            card.changes
+        );
+        // And the action a person says yes to.
+        let mut run = Run::new(definition);
+        let wait = match run.act().as_slice() {
+            [Effect::OpenWait { wait }] => wait.clone(),
+            other => panic!("expected the question, got {other:?}"),
+        };
+        let covers = wait.covers.expect("the question stands before the move");
+        assert_eq!(covers.words(&catalogue), said);
+
+        // The same question before an ordinary move covers an ordinary move.
+        let mut ordinary = one_step(BuiltinAction::FilesMove);
+        ordinary.steps.insert(0, approval("ask"));
+        let mut run = Run::new(ordinary);
+        let wait = match run.act().as_slice() {
+            [Effect::OpenWait { wait }] => wait.clone(),
+            other => panic!("expected the question, got {other:?}"),
+        };
+        assert_eq!(
+            wait.covers
+                .expect("a move changes something")
+                .words(&catalogue),
+            "move \"a.pdf\" from \"Inbox\" into \"Paid\""
+        );
+        // Listing with an ending is read out to whoever is asked, too.
+        let listing = Covered {
+            step: StepId::from("only"),
+            occurrence: Occurrence::default(),
+            action: BuiltinAction::FilesList.action_name(),
+            connection: None,
+            inputs: resolved(&{
+                let mut inputs = sample(BuiltinAction::FilesList);
+                inputs.insert("ending".to_owned(), fixed(".pdf"));
+                inputs
+            }),
+            class: EffectClass::Reads,
+            leaves_computer: false,
+            undo: None,
+        };
+        assert_eq!(
+            listing.words(&catalogue),
+            "list the files in \"Inbox\" whose names end in \".pdf\""
+        );
+    }
+
+    /// Inputs that are all fixed values, as a run has them once they are
+    /// looked up.
+    fn resolved(inputs: &BTreeMap<String, Input>) -> BTreeMap<String, Value> {
+        inputs
+            .iter()
+            .map(|(name, input)| match input {
+                Input::Value(value) => (name.clone(), value.clone()),
+                other => panic!("\"{name}\" is not a fixed value: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// Text `spec` takes that no sample holds.
+    fn another_text(name: &str, spec: &InputSpec) -> Value {
+        match spec.rule {
+            Some(TextRule::FileName) => Value::text(format!("other-{name}.txt")),
+            Some(TextRule::EmailAddress) => Value::text("other@example.com"),
+            Some(TextRule::FolderLocation) => Value::text(place(&format!("Other-{name}"))),
+            None => Value::text(format!("Another {name}")),
+        }
+    }
+
+    /// A value `spec` takes that is not `now`.
+    fn another(name: &str, spec: &InputSpec, now: Option<&Value>) -> Value {
+        match (&spec.shape, now) {
+            (Shape::YesNo, Some(Value::YesNo(yes))) => Value::YesNo(!yes),
+            (Shape::YesNo, _) => Value::YesNo(true),
+            (Shape::Number, _) => Value::number(7),
+            (Shape::Text, _) => another_text(name, spec),
+            (Shape::List(_) | Shape::Record(_), _) => {
+                panic!("no built-in action takes a list or a group for \"{name}\"")
+            }
+        }
+    }
+
+    #[test]
+    fn changing_any_input_changes_what_a_person_reads() {
+        // Inputs a sentence leaves out on purpose, each with the reason. Any
+        // other input that a sentence does not read out fails this test.
+        let not_read_out = [
+            (
+                BuiltinAction::FilesRemoveCopy,
+                "fingerprint",
+                "text only the runner can read, by which it knows the copy it made; the sentence \
+                 names the file and the folder, and the runner refuses any other file",
+            ),
+            (
+                BuiltinAction::FilesMoveBack,
+                "fingerprint",
+                "text only the runner can read, by which it knows the file it moved; the \
+                 sentence names the file and both folders, and the runner refuses any other file",
+            ),
+        ];
+        let catalogue = builtin_actions();
+        let mut left_out = BTreeSet::new();
+        for action in BuiltinAction::ALL {
+            let spec = action.spec();
+            let base = sample(action);
+            let words_of = |inputs: &BTreeMap<String, Input>| {
+                let step = workflow(vec![do_step("only", action, inputs.clone())]);
+                // What the step list says, and what a person asked for a yes
+                // is shown. One writer makes both, and both are checked.
+                let line = lines(&step).remove(1);
+                let covered = Covered {
+                    step: StepId::from("only"),
+                    occurrence: Occurrence::default(),
+                    action: action.action_name(),
+                    connection: None,
+                    inputs: resolved(inputs),
+                    class: EffectClass::Final,
+                    leaves_computer: false,
+                    undo: None,
+                }
+                .words(&catalogue);
+                assert_eq!(line, format!("1. Do: {covered}."), "{}", action.name());
+                line
+            };
+            for (name, input) in &spec.inputs {
+                let now = match base.get(name) {
+                    Some(Input::Value(value)) => Some(value),
+                    Some(other) => panic!("the sample for \"{name}\" is {other:?}"),
+                    None => None,
+                };
+                let mut changed = base.clone();
+                changed.insert(name.clone(), Input::Value(another(name, input, now)));
+                let reads_the_same = words_of(&base) == words_of(&changed);
+                let excused = not_read_out
+                    .iter()
+                    .any(|(excused, input, _)| *excused == action && input == name);
+                assert_eq!(
+                    reads_the_same,
+                    excused,
+                    "{}: changing \"{name}\" {} the sentence",
+                    action.name(),
+                    if reads_the_same {
+                        "does not change"
+                    } else {
+                        "changes"
+                    }
+                );
+                if excused {
+                    left_out.insert((action, name.clone()));
+                }
+            }
+        }
+        // Every excuse is for an input that is there, and has its reason.
+        assert_eq!(left_out.len(), not_read_out.len());
+        for (_, _, reason) in not_read_out {
+            assert!(reason.len() > 20);
+        }
     }
 
     #[test]
@@ -987,15 +1519,20 @@ mod tests {
             .collect();
         let card = can_do_card(&workflow(steps), &builtin_actions(), &LocalZone::utc());
         assert_eq!(card.sends, [] as [&str; 0]);
-        assert_eq!(card.reads, ["Files in folders you chose"]);
+        // Every folder is listed in full, under what is done there. A copy
+        // reads the folder it copies from and changes the one it copies into.
+        let at = |name: &str| format!("Files in a folder you choose: \"{}\"", place(name));
+        assert_eq!(card.reads, [at("Inbox")]);
         assert_eq!(
             card.changes,
             [
-                "Notifications on this computer. This cannot be put back",
-                "This workflow's chat. This cannot be put back",
-                "Notes in your Artifacts. This can be put back",
-                "Files in folders you chose. This can be put back",
-                "Files in folders you chose. This cannot be put back",
+                "Notifications on this computer. This cannot be put back".to_owned(),
+                "This workflow's chat. This cannot be put back".to_owned(),
+                "Notes in your Artifacts. This can be put back".to_owned(),
+                format!("{}. This can be put back", at("Archive")),
+                format!("{}. This can be put back", at("Inbox")),
+                format!("{}. This can be put back", at("Paid")),
+                format!("{}. This cannot be put back", at("Paid")),
             ]
         );
     }
@@ -1093,7 +1630,8 @@ mod tests {
 
     #[test]
     fn each_action_runs_through_the_journal_and_its_undo_is_filled_from_what_it_did() {
-        for action in BuiltinAction::ALL {
+        // Only an action a person may pick is ever a step of a run.
+        for action in pickable_actions().into_iter().map(|pick| pick.action) {
             let name = action.name();
             let spec = action.spec();
             let mut run = Run::new(one_step(action));
@@ -1125,18 +1663,201 @@ mod tests {
             );
 
             let Some(declared) = &planned.undo else {
+                assert_eq!(
+                    run.state().undo_for(&planned.step),
+                    Err(WorkflowError::NothingToPutBack),
+                    "{name}"
+                );
                 continue;
             };
-            let filled = undo_inputs(declared, &planned.inputs, &result)
-                .unwrap_or_else(|| panic!("the undo of {name} could not be filled in"));
+            // The journal fills the undo in, and the fold takes that entry.
+            let undo = run
+                .state()
+                .undo_for(&planned.step)
+                .unwrap_or_else(|why| panic!("the undo of {name} could not be filled in: {why}"));
+            assert_eq!(undo.action, declared.action, "{name}");
             let back = BuiltinAction::named(&declared.action).unwrap().spec();
+            let taken: BTreeSet<&String> = back.inputs.keys().collect();
+            assert_eq!(undo.inputs.keys().collect::<BTreeSet<_>>(), taken, "{name}");
             for (input, wanted) in &back.inputs {
-                let value = filled
-                    .get(input)
-                    .unwrap_or_else(|| panic!("the undo of {name} has no \"{input}\""));
-                assert_eq!(wanted.refuses(value), None, "{name}: {input}");
+                assert_eq!(wanted.refuses(&undo.inputs[input]), None, "{name}: {input}");
             }
+            run.write(RunEvent::UndoStarted(undo.clone()));
+            // The call a runner is handed: the undo action under the class
+            // the run recorded for it when it started.
+            let call = ActionCall::for_undo(&run.state(), &undo, Timestamp(9_000)).unwrap();
+            assert_eq!(call.action, declared.action, "{name}");
+            assert_eq!(call.inputs, undo.inputs, "{name}");
+            assert_eq!(call.class, EffectClass::RepeatSafe, "{name}");
+            assert!(!call.leaves_computer, "{name}");
+            assert_eq!(
+                run.state().action_facts(&declared.action),
+                back.facts(),
+                "{name}"
+            );
         }
+    }
+
+    #[test]
+    fn each_undo_is_given_what_its_step_made() {
+        let step = StepId::from("only");
+        let undo_of = |action: BuiltinAction| {
+            let mut run = Run::new(one_step(action));
+            let planned = run.run_step();
+            run.write(RunEvent::finished(&planned, sample_result(action)));
+            run.state().undo_for(&step).unwrap()
+        };
+        let text = |pairs: &[(&str, String)]| -> BTreeMap<String, Value> {
+            pairs
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), Value::text(value.clone())))
+                .collect()
+        };
+        // The note the step saved.
+        assert_eq!(
+            undo_of(BuiltinAction::NoteSave).inputs,
+            text(&[("note", "note-1".to_owned())])
+        );
+        // The copy, where the step put it, by the mark the step gave back.
+        assert_eq!(
+            undo_of(BuiltinAction::FilesCopy).inputs,
+            text(&[
+                ("file", "a-copy.pdf".to_owned()),
+                ("folder", place("Archive")),
+                ("fingerprint", "c0ffee".to_owned()),
+            ])
+        );
+        // The file, out of where it went and back to where it came from.
+        assert_eq!(
+            undo_of(BuiltinAction::FilesMove).inputs,
+            text(&[
+                ("file", "a.pdf".to_owned()),
+                ("out_of", place("Paid")),
+                ("back_into", place("Inbox")),
+                ("fingerprint", "c0ffee".to_owned()),
+            ])
+        );
+    }
+
+    #[test]
+    fn an_undo_that_cannot_be_filled_in_is_refused_in_plain_words() {
+        fn cannot<T>(why: &str) -> Result<T, WorkflowError> {
+            Err(WorkflowError::CannotPutBack(format!(
+                "Sovra cannot put this step back: {why}."
+            )))
+        }
+        let step = StepId::from("only");
+        // Nobody ever learnt what the copy gave back, and its undo needs the
+        // mark of the copy to know which file it may remove.
+        let mut run = Run::new(one_step(BuiltinAction::FilesCopy));
+        let planned = run.run_step();
+        run.write(RunEvent::unknown(&planned, "No answer came back."));
+        let never_learnt =
+            cannot("Sovra never learnt what the step gave back, and putting it back needs that");
+        assert_eq!(run.state().undo_for(&step), never_learnt);
+        // A driver that fills the entry in by hand is refused by the journal
+        // for the same reason.
+        let state = run.state();
+        let by_hand = UndoStarted {
+            step: step.clone(),
+            occurrence: Occurrence::default(),
+            key: undo_key(
+                state.workflow().unwrap(),
+                state.trigger().unwrap(),
+                &planned.path,
+                &Occurrence::default(),
+            ),
+            action: BuiltinAction::FilesRemoveCopy.action_name(),
+            inputs: BTreeMap::from([
+                ("file".to_owned(), Value::text("a-copy.pdf")),
+                ("folder".to_owned(), Value::text(place("Archive"))),
+                ("fingerprint".to_owned(), Value::text("anything")),
+            ]),
+        };
+        let entry = state.entry(1, Timestamp(1_000), RunEvent::UndoStarted(by_hand.clone()));
+        assert_eq!(state.check(&entry).map(|()| by_hand.clone()), never_learnt);
+        assert_eq!(
+            ActionCall::for_undo(&state, &by_hand, Timestamp(9_000)).map(|_| by_hand),
+            never_learnt
+        );
+
+        // What the step gave back does not hold what the undo needs.
+        let mut run = Run::new(one_step(BuiltinAction::FilesCopy));
+        let planned = run.run_step();
+        run.write(RunEvent::finished(
+            &planned,
+            Value::record([("file", Value::text("a-copy.pdf"))]),
+        ));
+        assert_eq!(
+            run.state().undo_for(&step),
+            cannot(
+                "what the step gave back does not hold the fingerprint, and putting it back \
+                 needs that"
+            )
+        );
+        // It holds it, and it is not what the undo action takes.
+        let mut run = Run::new(one_step(BuiltinAction::FilesCopy));
+        let planned = run.run_step();
+        run.write(RunEvent::finished(
+            &planned,
+            Value::record([
+                ("file", Value::text("a-copy.pdf")),
+                ("fingerprint", Value::number(7)),
+            ]),
+        ));
+        assert_eq!(
+            run.state().undo_for(&step),
+            cannot(
+                "what it would be given for \"fingerprint\" cannot be used, because it must be \
+                 text and it is a number"
+            )
+        );
+
+        // The pure rule, part by part.
+        let declared = BuiltinAction::FilesCopy.spec().undo.unwrap();
+        let rules = BuiltinAction::FilesRemoveCopy.spec().facts().inputs;
+        let given = resolved(&sample(BuiltinAction::FilesCopy));
+        let result = sample_result(BuiltinAction::FilesCopy);
+        assert_eq!(
+            declared
+                .fill(&given, Some(&result), &rules)
+                .map(|filled| filled.into_keys().collect::<Vec<_>>()),
+            Ok(vec![
+                "file".to_owned(),
+                "fingerprint".to_owned(),
+                "folder".to_owned()
+            ])
+        );
+        let mut without = given.clone();
+        without.remove("into");
+        assert_eq!(
+            declared.fill(&without, Some(&result), &rules),
+            cannot("the step was not given its \"into\", and putting it back needs that")
+        );
+        // A step that was given a folder its undo may not use.
+        let mut outside = given.clone();
+        outside.insert("into".to_owned(), Value::text("Archive/../.."));
+        assert!(matches!(
+            declared.fill(&outside, Some(&result), &rules),
+            Err(WorkflowError::CannotPutBack(reason))
+                if reason.starts_with(
+                    "Sovra cannot put this step back: what it would be given for \"folder\" \
+                     cannot be used, because a folder is given by its full location"
+                )
+        ));
+        // An undo action that needs something its declaration never fills.
+        let mut needy = rules;
+        needy.insert("reason".to_owned(), InputSpec::required(Shape::Text));
+        assert_eq!(
+            declared.fill(&given, Some(&result), &needy),
+            cannot("nothing says where the \"reason\" it needs comes from")
+        );
+        // With no rules recorded there is nothing to check against.
+        assert!(
+            declared
+                .fill(&given, Some(&result), &BTreeMap::new())
+                .is_ok()
+        );
     }
 
     #[test]
@@ -1245,29 +1966,59 @@ mod tests {
         assert_eq!(messages(&definition), [] as [&str; 0]);
     }
 
+    /// What the checker says about what the one step of `action` is given,
+    /// when its input `name` is `value`.
+    fn about_input(action: BuiltinAction, name: &str, value: &str) -> Vec<String> {
+        let mut definition = one_step(action);
+        only(&mut definition)
+            .inputs
+            .insert(name.to_owned(), fixed(value));
+        // An action that only puts another back is refused as a step too;
+        // this is about what it is given.
+        check(&definition, &builtin_actions())
+            .findings
+            .into_iter()
+            .filter(|finding| finding.kind == FindingKind::Input)
+            .map(|finding| finding.message)
+            .collect()
+    }
+
     #[test]
-    fn every_input_that_names_a_file_or_a_folder_is_one_name() {
-        // Text that is read as it is. Every other text input names a place.
+    fn a_file_is_one_name_and_a_folder_is_a_full_location() {
+        let folders = ["folder", "from", "into", "out_of", "back_into"];
+        // Text that is read as it is.
         let free_text = ["title", "text", "note", "fingerprint"];
         for action in BuiltinAction::ALL {
             for (name, input) in &action.spec().inputs {
-                let is_text = input.shape == Shape::Text;
-                let expected =
-                    (is_text && !free_text.contains(&name.as_str())).then_some(TextRule::FileName);
+                let name = name.as_str();
+                let expected = if input.shape != Shape::Text || free_text.contains(&name) {
+                    None
+                } else if folders.contains(&name) {
+                    Some(TextRule::FolderLocation)
+                } else {
+                    Some(TextRule::FileName)
+                };
                 assert_eq!(input.rule, expected, "{}: {name}", action.name());
+                // A folder is a place, and nothing else here is one.
+                assert_eq!(
+                    input.place.is_some(),
+                    folders.contains(&name),
+                    "{}: {name}",
+                    action.name()
+                );
             }
         }
-        // So no input takes a path, a drive or a way out of its folder.
+        // No file name takes a folder, a drive or a way out of its folder.
         for action in BuiltinAction::ALL {
             let spec = action.spec();
-            for (name, _) in spec.inputs.iter().filter(|(_, input)| input.rule.is_some()) {
+            let names = spec
+                .inputs
+                .iter()
+                .filter(|(_, input)| input.rule == Some(TextRule::FileName));
+            for (name, _) in names {
                 for path in ["../Paid", "Paid/2026", "C:\\Paid", "/home/sam", "..", ""] {
-                    let mut definition = one_step(action);
-                    only(&mut definition)
-                        .inputs
-                        .insert(name.clone(), fixed(path));
                     assert_eq!(
-                        messages(&definition),
+                        about_input(action, name, path),
                         [format!(
                             "Step 1 cannot use what it is given for \"{name}\": a file name may \
                              not be empty or name a folder."
@@ -1278,6 +2029,525 @@ mod tests {
                 }
             }
         }
+        // No folder takes anything but the full location of one folder.
+        let separator = if cfg!(windows) { '\\' } else { '/' };
+        let inbox = place("Inbox");
+        let not_full = if cfg!(windows) {
+            "a folder is given by its full location, which starts with a drive such as \"C:\\\""
+        } else {
+            "a folder is given by its full location, which starts with \"/\""
+        };
+        let not_plain = "a folder's location may not hold \".\", \"..\" or an empty part";
+        let cases = [
+            // A name alone is not where a folder is.
+            ("Paid".to_owned(), not_full),
+            (String::new(), not_full),
+            (format!("..{separator}Paid"), not_full),
+            (format!("~{separator}Paid"), not_full),
+            // No way up, no way round, and no part left empty.
+            (format!("{inbox}{separator}..{separator}Kim"), not_plain),
+            (format!("{inbox}{separator}."), not_plain),
+            (format!("{inbox}{separator}{separator}Paid"), not_plain),
+            (format!("{inbox}{separator}"), not_plain),
+            (
+                format!("{inbox}{separator}Pa\u{200B}id"),
+                "it holds characters that do not show",
+            ),
+            (
+                format!("{inbox}\nPaid"),
+                "a folder's location may not hold a line break or a tab",
+            ),
+            (
+                format!(
+                    "{inbox}{separator}{}",
+                    "n".repeat(MAX_FOLDER_LOCATION_BYTES)
+                ),
+                "that folder's location is too long for Sovra to keep",
+            ),
+        ];
+        for action in BuiltinAction::ALL {
+            let spec = action.spec();
+            for (name, _) in spec
+                .inputs
+                .iter()
+                .filter(|(_, input)| input.place.is_some())
+            {
+                for (location, why) in &cases {
+                    assert_eq!(
+                        about_input(action, name, location),
+                        [format!(
+                            "Step 1 cannot use what it is given for \"{name}\": {why}."
+                        )],
+                        "{}: {name} = {location:?}",
+                        action.name()
+                    );
+                }
+                // The full location of a folder is taken, the top folder too.
+                let top = if cfg!(windows) { "C:\\" } else { "/" };
+                for good in [inbox.as_str(), top] {
+                    assert_eq!(
+                        about_input(action, name, good),
+                        [] as [&str; 0],
+                        "{}: {name} = {good:?}",
+                        action.name()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_is_written_in_the_workflow_and_never_handed_on_by_a_step() {
+        let catalogue = builtin_actions();
+        for pick in pickable_actions() {
+            let action = pick.action;
+            let spec = action.spec();
+            for (name, _) in spec.places() {
+                let steps = |given: Input| {
+                    let mut inputs = sample(action);
+                    inputs.insert(name.to_owned(), given);
+                    workflow(vec![
+                        do_step(
+                            "made",
+                            BuiltinAction::FilesMakeFolder,
+                            sample(BuiltinAction::FilesMakeFolder),
+                        ),
+                        do_step("only", action, inputs),
+                    ])
+                };
+                let found = |given: Input| -> Vec<(FindingKind, String)> {
+                    check(&steps(given), &catalogue)
+                        .findings
+                        .into_iter()
+                        .map(|finding| (finding.kind, finding.message))
+                        .collect()
+                };
+                let refused = [(
+                    FindingKind::PlaceFromEarlierStep,
+                    format!(
+                        "Step 2 is given its folder (\"{name}\") by an earlier step. Type or \
+                         pick the folder for step 2; a folder cannot come from an earlier step."
+                    ),
+                )];
+                // The folder an earlier step made, and text built round one.
+                let from_earlier = Input::From(Reference::new("made", ["folder"]));
+                assert_eq!(found(from_earlier.clone()), refused, "{}", pick.title);
+                let built = Input::Template(Template(vec![
+                    Part::From(Reference::new("made", ["folder"])),
+                    Part::Text("/more".to_owned()),
+                ]));
+                assert_eq!(found(built), refused, "{}", pick.title);
+                // Even a template of fixed words: a place is a value or a blank.
+                assert_eq!(
+                    found(Input::Template(Template::plain(place("Inbox")))),
+                    refused,
+                    "{}",
+                    pick.title
+                );
+                // A blank is allowed: the person picks the folder later.
+                let blank = found(Input::Blank {
+                    ask: "Which folder?".to_owned(),
+                });
+                assert_eq!(
+                    blank.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(),
+                    [FindingKind::Blank],
+                    "{}",
+                    pick.title
+                );
+                // An edit that would bring it in is refused, with what to do.
+                let refusal = apply_edit(
+                    &steps(fixed(&place("Inbox"))),
+                    &Edit::SetInput {
+                        step: StepId::from("only"),
+                        input: name.to_owned(),
+                        give: from_earlier,
+                    },
+                    &catalogue,
+                )
+                .unwrap_err();
+                assert_eq!(refusal.kind, RefusalKind::PlaceFromEarlierStep);
+                assert_eq!(
+                    refusal.to_string(),
+                    "Step 2 would be given its folder by an earlier step. A folder is written \
+                     in the workflow, so that nothing a step reads can change where the \
+                     workflow reaches. Type or pick the folder for step 2."
+                );
+                assert_eq!(refusal.steps, [StepId::from("only")]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_started_some_other_way_never_takes_a_folder_from_a_step() {
+        // The checker refuses this workflow, so it is started by hand here,
+        // as a driver that skipped the checker would.
+        let catalogue = builtin_actions();
+        let mut moving = sample(BuiltinAction::FilesMove);
+        moving.insert(
+            "into".to_owned(),
+            Input::From(Reference::new("made", ["folder"])),
+        );
+        let definition = workflow(vec![
+            do_step(
+                "made",
+                BuiltinAction::FilesMakeFolder,
+                sample(BuiltinAction::FilesMakeFolder),
+            ),
+            do_step("move", BuiltinAction::FilesMove, moving),
+        ]);
+        assert!(!check(&definition, &catalogue).is_ready());
+        let first = RunEvent::Started {
+            run: RunId::from("run-1"),
+            workflow: definition.id.clone(),
+            definition: definition.hash(),
+            trigger: TriggerEventId::by_hand("press-1"),
+            input: BTreeMap::new(),
+            started_by: StartedBy::ByHand { by: Who::Me },
+            run_time_ms: definition.limits.run_time_ms,
+            actions: definition
+                .actions()
+                .into_iter()
+                .map(|name| (name.clone(), catalogue.facts(name)))
+                .collect(),
+        };
+        let mut run = Run {
+            definition,
+            entries: Vec::new(),
+        };
+        run.write(first);
+        let planned = run.run_step();
+        run.write(RunEvent::finished(
+            &planned,
+            sample_result(BuiltinAction::FilesMakeFolder),
+        ));
+        match run.act().as_slice() {
+            [
+                Effect::Finish {
+                    outcome: Outcome::Failed { step, reason },
+                },
+            ] => {
+                assert_eq!(step, &StepId::from("move"));
+                assert_eq!(
+                    reason,
+                    "Step 2 is given its folder (\"into\") by an earlier step, and a folder \
+                     must be written in the workflow, so Sovra did not start it."
+                );
+            }
+            other => panic!("expected the run to end at the move, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn making_a_folder_gives_back_where_it_is() {
+        let spec = BuiltinAction::FilesMakeFolder.spec();
+        assert_eq!(
+            spec.output,
+            shapes([("made", Shape::YesNo), ("folder", Shape::Text)])
+        );
+        let result = sample_result(BuiltinAction::FilesMakeFolder);
+        assert_eq!(
+            ActionOutcome::happened(&spec, result.clone()),
+            ActionOutcome::Happened {
+                result: result.clone()
+            }
+        );
+        // What it gives back is a location a later step may be given: a
+        // person picks it, and it is written into that step as a value.
+        let made = result
+            .at(&["folder".to_owned()])
+            .cloned()
+            .expect("the result holds the folder");
+        assert_eq!(made, Value::text(place_under("Paid", "2026")));
+        for action in [BuiltinAction::FilesList, BuiltinAction::FilesMove] {
+            for (name, _) in action.spec().places() {
+                let Value::Text(location) = &made else {
+                    panic!("a location is text");
+                };
+                assert_eq!(about_input(action, name, location), [] as [&str; 0]);
+            }
+        }
+    }
+
+    #[test]
+    fn every_input_has_a_label_and_a_line_of_help() {
+        for action in BuiltinAction::ALL {
+            let spec = action.spec();
+            let mut labels = BTreeSet::new();
+            for (name, input) in &spec.inputs {
+                let about = format!("{}: {name}", action.name());
+                assert!(!input.label.trim().is_empty(), "{about} has no label");
+                assert!(input.label.len() <= 40, "{about}: {}", input.label);
+                assert!(
+                    input.label.starts_with(char::is_uppercase) && !input.label.ends_with('.'),
+                    "{about}: {}",
+                    input.label
+                );
+                assert!(
+                    labels.insert(input.label.as_str()),
+                    "{about}: label used twice"
+                );
+                // One line, whole sentences, and none of the code's own words.
+                assert!(input.help.ends_with('.'), "{about}: {}", input.help);
+                assert!(!input.help.contains('\n'), "{about}");
+                assert!(input.help.len() <= 160, "{about}: {}", input.help);
+                let lowered = format!("{} {}", input.label, input.help).to_lowercase();
+                for word in [
+                    "node", "saga", "payload", "dag", "path", "string", "boolean", "input",
+                ] {
+                    assert!(
+                        !lowered
+                            .split(|letter: char| !letter.is_alphanumeric())
+                            .any(|part| part == word),
+                        "{about} says \"{word}\""
+                    );
+                }
+            }
+            // A run keeps what an input must be and not the words for it, so
+            // rewording one never changes a journal.
+            for (name, recorded) in &spec.facts().inputs {
+                let declared = &spec.inputs[name];
+                assert_eq!(recorded.label, "");
+                assert_eq!(recorded.help, "");
+                assert_eq!(recorded.shape, declared.shape);
+                assert_eq!(recorded.required, declared.required);
+                assert_eq!(recorded.rule, declared.rule);
+                assert_eq!(recorded.place, declared.place);
+            }
+        }
+        let saved = serde_json::to_string(&BuiltinAction::FilesMove.spec().facts().inputs).unwrap();
+        assert_eq!(
+            saved,
+            r#"{"file":{"shape":"text","required":true,"rule":"file_name"},"from":{"shape":"text","required":true,"rule":"folder_location","place":"changes"},"into":{"shape":"text","required":true,"rule":"folder_location","place":"changes"},"replace":{"shape":"yes_no","required":false}}"#
+        );
+    }
+
+    #[test]
+    fn the_card_and_the_yes_show_every_folder_in_full() {
+        let catalogue = builtin_actions();
+        let zone = LocalZone::utc();
+        // Two folders of one name read the same in a sentence, which shows a
+        // folder by the name a person calls it.
+        let moving = |into: &str| {
+            let mut inputs = sample(BuiltinAction::FilesMove);
+            inputs.insert("into".to_owned(), fixed(into));
+            inputs
+        };
+        let here = workflow(vec![do_step(
+            "only",
+            BuiltinAction::FilesMove,
+            moving(&place("Paid")),
+        )]);
+        let there = workflow(vec![do_step(
+            "only",
+            BuiltinAction::FilesMove,
+            moving(&place_elsewhere("Paid")),
+        )]);
+        assert_eq!(lines(&here), lines(&there));
+        // The card tells them apart, and so does what is shown beside a yes.
+        let card = can_do_card(&there, &catalogue, &zone);
+        assert_eq!(card.reads, [] as [&str; 0]);
+        assert_eq!(
+            card.changes,
+            [
+                format!(
+                    "Files in a folder you choose: \"{}\". This can be put back",
+                    place("Inbox")
+                ),
+                format!(
+                    "Files in a folder you choose: \"{}\". This can be put back",
+                    place_elsewhere("Paid")
+                ),
+            ]
+        );
+        assert_ne!(card, can_do_card(&here, &catalogue, &zone));
+        let covered = |into: &str| Covered {
+            step: StepId::from("only"),
+            occurrence: Occurrence::default(),
+            action: BuiltinAction::FilesMove.action_name(),
+            connection: None,
+            inputs: resolved(&moving(into)),
+            class: EffectClass::CanBeUndone,
+            leaves_computer: false,
+            undo: None,
+        };
+        let elsewhere = covered(&place_elsewhere("Paid"));
+        assert_eq!(
+            elsewhere.words(&catalogue),
+            covered(&place("Paid")).words(&catalogue)
+        );
+        assert_eq!(
+            elsewhere.places(&catalogue),
+            [
+                format!("It can change things in \"{}\".", place("Inbox")),
+                format!("It can change things in \"{}\".", place_elsewhere("Paid")),
+            ]
+        );
+        // A copy reads one folder and changes another.
+        let copy = Covered {
+            action: BuiltinAction::FilesCopy.action_name(),
+            inputs: resolved(&sample(BuiltinAction::FilesCopy)),
+            ..covered(&place("Paid"))
+        };
+        assert_eq!(
+            copy.places(&catalogue),
+            [
+                format!("It can read from \"{}\".", place("Inbox")),
+                format!("It can change things in \"{}\".", place("Archive")),
+            ]
+        );
+        // A folder still to be picked, and one a step would hand on, are
+        // listed for what they are.
+        let mut unpicked = here.clone();
+        only(&mut unpicked).inputs.insert(
+            "into".to_owned(),
+            Input::Blank {
+                ask: "Which folder?".to_owned(),
+            },
+        );
+        assert_eq!(
+            can_do_card(&unpicked, &catalogue, &zone).changes[1],
+            "Files in a folder you choose: not chosen yet. This can be put back"
+        );
+        // The top folder has no name of its own, so it is shown as it is.
+        let top = if cfg!(windows) { "C:\\" } else { "/" };
+        let mut whole_disk = here;
+        only(&mut whole_disk)
+            .inputs
+            .insert("into".to_owned(), fixed(top));
+        assert_eq!(
+            lines(&whole_disk).remove(1),
+            format!("1. Do: move \"a.pdf\" from \"Inbox\" into \"{top}\".")
+        );
+    }
+
+    #[test]
+    fn another_folder_of_the_same_name_is_told_apart_wherever_it_is_listed_in_full() {
+        let catalogue = builtin_actions();
+        let zone = LocalZone::utc();
+        let mut folders = 0;
+        for action in BuiltinAction::ALL {
+            let spec = action.spec();
+            let covered = |inputs: &BTreeMap<String, Input>| Covered {
+                step: StepId::from("only"),
+                occurrence: Occurrence::default(),
+                action: action.action_name(),
+                connection: None,
+                inputs: resolved(inputs),
+                class: EffectClass::Final,
+                leaves_computer: false,
+                undo: None,
+            };
+            let base = sample(action);
+            for (name, last_name) in named_sample(action) {
+                if spec.inputs[name].place.is_none() {
+                    continue;
+                }
+                folders += 1;
+                let mut elsewhere = base.clone();
+                elsewhere.insert(name.to_owned(), fixed(&place_elsewhere(last_name)));
+                let about = format!("{}: {name}", action.name());
+                // The sentence names a folder as a person does, so it reads
+                // the same.
+                let here = workflow(vec![do_step("only", action, base.clone())]);
+                let there = workflow(vec![do_step("only", action, elsewhere.clone())]);
+                assert_eq!(lines(&here), lines(&there), "{about}");
+                assert_eq!(
+                    covered(&base).words(&catalogue),
+                    covered(&elsewhere).words(&catalogue),
+                    "{about}"
+                );
+                // The card and the lines beside a yes give it in full.
+                assert_ne!(
+                    can_do_card(&here, &catalogue, &zone),
+                    can_do_card(&there, &catalogue, &zone),
+                    "{about}"
+                );
+                let places = covered(&elsewhere).places(&catalogue);
+                assert_ne!(covered(&base).places(&catalogue), places, "{about}");
+                assert!(
+                    places
+                        .iter()
+                        .any(|line| line.contains(&place_elsewhere(last_name))),
+                    "{about}: {places:?}"
+                );
+            }
+        }
+        assert_eq!(folders, 10);
+    }
+
+    #[test]
+    fn a_place_a_step_did_not_name_before_is_said_exactly() {
+        use crate::workflows::edit::{WideningKind, widenings};
+        let catalogue = builtin_actions();
+        let before = one_step(BuiltinAction::FilesMove);
+        let widened = |after: &Definition| -> Vec<(WideningKind, String)> {
+            widenings(&before, after, &catalogue)
+                .into_iter()
+                .map(|widening| (widening.kind, widening.words))
+                .collect()
+        };
+        // Another folder to move into: which kind of place, and where.
+        let mut other = before.clone();
+        only(&mut other)
+            .inputs
+            .insert("into".to_owned(), fixed(&place_elsewhere("Paid")));
+        assert_eq!(
+            widened(&other),
+            [(
+                WideningKind::ChangesSomewhereNew,
+                format!(
+                    "Step 1 can now change things in \"{}\".",
+                    place_elsewhere("Paid")
+                )
+            )]
+        );
+        // Another file from the same folders reaches nowhere new.
+        let mut renamed = before.clone();
+        only(&mut renamed)
+            .inputs
+            .insert("file".to_owned(), fixed("b.pdf"));
+        assert_eq!(widened(&renamed), []);
+        // A new step that reads a folder.
+        let mut longer = before.clone();
+        longer.steps.push(do_step(
+            "look",
+            BuiltinAction::FilesList,
+            sample(BuiltinAction::FilesList),
+        ));
+        assert_eq!(
+            widened(&longer),
+            [
+                (
+                    WideningKind::NewAction,
+                    "Step 2 does something this workflow did not do before: list the files in …."
+                        .to_owned()
+                ),
+                (
+                    WideningKind::ReadsSomewhereNew,
+                    format!("Step 2 can now read from \"{}\".", place("Inbox"))
+                ),
+            ]
+        );
+        // A blank reaches nowhere until it is filled in, and filling it in
+        // is said then.
+        let mut unpicked = before.clone();
+        only(&mut unpicked).inputs.insert(
+            "into".to_owned(),
+            Input::Blank {
+                ask: "Which folder?".to_owned(),
+            },
+        );
+        assert_eq!(widened(&unpicked), []);
+        assert_eq!(
+            widenings(&unpicked, &before, &catalogue)
+                .into_iter()
+                .map(|widening| widening.words)
+                .collect::<Vec<_>>(),
+            [format!(
+                "Step 1 can now change things in \"{}\".",
+                place("Paid")
+            )]
+        );
     }
 
     #[test]
@@ -1287,7 +2557,7 @@ mod tests {
             "file".to_owned(),
             Input::From(Reference::new("copy", ["file"])),
         );
-        moving.insert("from".to_owned(), fixed("Archive"));
+        moving.insert("from".to_owned(), fixed(&place("Archive")));
         let mut run = Run::new(workflow(vec![
             do_step(
                 "copy",

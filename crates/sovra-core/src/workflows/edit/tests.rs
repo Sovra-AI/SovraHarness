@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::time_zone::LocalZone;
 use crate::workflows::definition::{
     Budgets, Comparison, IfStep, Number, Reference, StopStep, Value, WaitFor, WaitStep,
 };
@@ -559,10 +560,134 @@ fn a_way_back_is_saved_with_the_workflow_it_is_for() {
         )),
         "{saved}"
     );
-    let read: Reverse = serde_json::from_str(&saved).unwrap();
-    assert_eq!(read, made.reverse);
-    let odd = saved.replacen(r#""applies_to""#, r#""for""#, 1);
-    assert!(serde_json::from_str::<Reverse>(&odd).is_err());
+    // It can be written out and it cannot be read in: `Reverse` is given no
+    // way to be made from text, so only applying an edit makes one. What was
+    // written out holds exactly its two parts.
+    let value: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    let parts: Vec<&String> = value.as_object().unwrap().keys().collect();
+    assert_eq!(parts, ["applies_to", "edits"]);
+    // The edits in it are ordinary edits, which is what a history replays.
+    let edits: Vec<Edit> = serde_json::from_value(value["edits"].clone()).unwrap();
+    assert_eq!(edits, made.reverse.edits());
+    // Sent through `apply_edits` like any other edits, they are judged like
+    // any other: a way back cannot be used to slip past the comparison.
+    let unsafe_back = applied(&asked_first("message.send"), &remove("only"));
+    let as_plain_edits = unsafe_back.reverse.edits().to_vec();
+    let without_question = applied(&unsafe_back.definition, &replace(wait("ask"))).definition;
+    assert_eq!(
+        refused(&without_question, &as_plain_edits).kind,
+        RefusalKind::NeedsAskFirst
+    );
+}
+
+#[test]
+fn what_travels_in_events_is_saved_under_plain_names() {
+    use crate::workflows::{
+        CanDoCard, RunView, Sentence, Severity, StepState, StepView, can_do_card, run_view,
+        sentences,
+    };
+    fn saved(value: &impl Serialize) -> String {
+        serde_json::to_string(value).unwrap()
+    }
+    let zone = LocalZone::utc();
+    let catalogue = catalogue();
+
+    // A refusal, with and without the parts it may leave out.
+    let refusal = refused(&invoices(), &[remove("nobody")]);
+    assert_eq!(
+        saved(&refusal),
+        r#"{"kind":"no_such_step","reason":"There is no step called \"nobody\" in this workflow.","steps":[],"edit":0}"#
+    );
+    let refusal: Refusal = refused(&invoices(), &[add(top(3), act("send", "message.send"))]);
+    assert_eq!(
+        saved(&refusal),
+        r#"{"kind":"needs_ask_first","reason":"The new step \"send\" cannot be undone once it is done, so it needs a yes-or-no question directly before it, and one that stops the workflow when nobody answers. This change would leave it without one.","fix":"Put a yes-or-no question directly before the new step \"send\".","steps":["send"]}"#
+    );
+    assert_eq!(
+        saved(&[
+            RefusalKind::IntoItsOwnBranch,
+            RefusalKind::PlaceFromEarlierStep
+        ]),
+        r#"["into_its_own_branch","place_from_earlier_step"]"#
+    );
+
+    // A widening.
+    let widening: Widening = applied(&invoices(), &remove("approve")).widens.remove(0);
+    assert_eq!(
+        saved(&widening),
+        r#"{"kind":"question_removed","steps":["approve"],"words":"The question \"Pay … …?\" is no longer asked."}"#
+    );
+    assert_eq!(
+        saved(&[WideningKind::ChangesSomewhereNew, WideningKind::LimitRaised]),
+        r#"["changes_somewhere_new","limit_raised"]"#
+    );
+
+    // A finding, alone and in a report.
+    let mut after = asked_first("message.send");
+    after.steps.push(approval("again"));
+    let report: Report = check(&after, &catalogue);
+    let finding: Finding = report.findings[0].clone();
+    assert_eq!(finding.kind, FindingKind::AfterFinal);
+    let finding_saved = saved(&finding);
+    assert!(
+        finding_saved.starts_with(
+            r#"{"severity":"error","kind":"after_final","step":"again","other":"only","message":"Step 3 comes after step 2, which cannot be put back"#
+        ),
+        "{finding_saved}"
+    );
+    assert_eq!(
+        saved(&report),
+        format!(r#"{{"findings":[{finding_saved}]}}"#)
+    );
+    let empty: Report = check(
+        &Definition::draft(WorkflowId::from("new"), "New"),
+        &catalogue,
+    );
+    assert_eq!(
+        saved(&empty),
+        r#"{"findings":[{"severity":"error","kind":"no_steps","message":"This workflow has no steps yet. Add at least one."}]}"#
+    );
+    assert_eq!(
+        saved(&[Severity::Warning, Severity::Error]),
+        r#"["warning","error"]"#
+    );
+    assert_eq!(
+        saved(&[FindingKind::UndoOnlyAction, FindingKind::NeedsAskFirst]),
+        r#"["undo_only_action","needs_ask_first"]"#
+    );
+
+    // A sentence: the When line, and a step's.
+    let lines: Vec<Sentence> = sentences(&one_step("notify.show"), &catalogue, &zone);
+    assert_eq!(
+        saved(&lines),
+        r#"[{"depth":0,"text":"When: I press Run."},{"step":"only","number":"1","depth":0,"text":"Do: show a notification saying \"Hello\"."}]"#
+    );
+
+    // The card.
+    let card: CanDoCard = can_do_card(&asked_first("message.send"), &catalogue, &zone);
+    assert_eq!(
+        saved(&card),
+        r#"{"reads":[],"changes":["Messages in your WhatsApp. This cannot be put back"],"sends":["People you message on WhatsApp: \"Family\""],"asks":["At step 1, it asks me: \"Go ahead?\" If nobody answers within 10 minutes, the workflow stops."]}"#
+    );
+
+    // A run read back.
+    let mut trial = testing::Trial::new(asked_first("message.send"));
+    trial.open_wait();
+    let view: RunView = run_view(&trial.state(), &trial.definition);
+    assert_eq!(
+        saved(&view),
+        r#"{"status":"Waiting for an answer.","steps":[{"step":"ask","number":"1","depth":0,"state":"needs_you","tries":1,"started_at":1000},{"step":"only","number":"2","depth":0,"state":"not_reached","tries":0}]}"#
+    );
+    let step: StepView = view.steps[0].clone();
+    assert_eq!(step.state, StepState::NeedsYou);
+    assert_eq!(
+        saved(&[
+            StepState::CannotTell,
+            StepState::PutBack,
+            StepState::NotReached
+        ]),
+        r#"["cannot_tell","put_back","not_reached"]"#
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1410,27 +1535,47 @@ fn nothing_that_can_end_the_run_may_follow_a_step_that_cannot_be_undone() {
 }
 
 #[test]
-fn the_sentence_about_an_earlier_step_is_read_for_its_number() {
+fn the_step_that_cannot_be_undone_is_read_from_the_finding_and_never_from_its_words() {
     let definition = invoices();
-    let find = |message: &str| earlier_step(message, &definition);
-    assert_eq!(
-        find("Step 3 comes after step 1, which cannot be put back."),
-        Some(id("read"))
-    );
-    assert_eq!(
-        find("Step 3 comes after step 2.2, which cannot be put back, and"),
-        Some(id("tell"))
-    );
-    assert_eq!(find("Step 3 comes after step 9, which"), None);
-    assert_eq!(find("Step 3 is in the wrong place."), None);
-    // Without the number the refusal still says what is wrong.
+    // However the checker words it, the refusal names the step the finding
+    // carries.
     let finding = Finding {
         severity: crate::workflows::Severity::Error,
         kind: FindingKind::AfterFinal,
         step: Some(id("file")),
+        other: Some(id("tell")),
+        message: "Worded another way, with step 9 and step 1 in it.".to_owned(),
+    };
+    let refusal = refusal_for(&finding, &definition, &definition, &catalogue());
+    assert_eq!(
+        said(&refusal),
+        (
+            RefusalKind::AfterFinal,
+            "Once step 2.2 is done it cannot be undone, so nothing after it may be able to end \
+             the workflow early. With this change, step 3 could.",
+            Some("Put step 3 before step 2.2, or move step 2.2 and its question to the end.")
+        )
+    );
+    assert_eq!(refusal.steps, [id("tell"), id("file")]);
+    // Every finding of this kind the checker makes names both steps.
+    let mut after = asked_first("message.send");
+    after.steps.push(approval("again"));
+    let found: Vec<(Option<StepId>, Option<StepId>)> = check(&after, &catalogue())
+        .findings
+        .into_iter()
+        .filter(|finding| finding.kind == FindingKind::AfterFinal)
+        .map(|finding| (finding.step, finding.other))
+        .collect();
+    assert_eq!(found, [(Some(id("again")), Some(id("only")))]);
+    // A finding that names no second step still says what is wrong.
+    let finding = Finding {
+        severity: crate::workflows::Severity::Error,
+        kind: FindingKind::AfterFinal,
+        step: Some(id("file")),
+        other: None,
         message: "Worded another way.".to_owned(),
     };
-    let refusal = refusal_for(&finding, &definition, &definition);
+    let refusal = refusal_for(&finding, &definition, &definition, &catalogue());
     assert_eq!(
         said(&refusal),
         (
@@ -2438,11 +2583,12 @@ fn a_new_action_connection_or_place_to_send_is_a_widening() {
                 &["send"],
                 "Step 5 works through WhatsApp, which this workflow did not use before."
             ),
+            // The step names who it sends to, so that is what is said, and
+            // said once.
             one(
                 SendsSomewhereNew,
                 &["send"],
-                "Step 5 can send to people you message on WhatsApp. This workflow did not send \
-                 there before."
+                "Step 5 can now send to \"Family\"."
             ),
         ]
     );
@@ -2496,19 +2642,20 @@ fn a_new_action_connection_or_place_to_send_is_a_widening() {
 }
 
 #[test]
-fn what_a_step_that_leaves_this_computer_is_given_is_a_widening_when_it_changes() {
+fn only_a_place_a_step_names_counts_as_somewhere_new() {
     use WideningKind::SendsSomewhereNew;
-    // An action does not say which input is where it sends to, so any of
-    // them counts.
+    // An action says which of its inputs are places. What else a step that
+    // leaves this computer is given may change: it is not where it sends.
     assert_eq!(
         widens(&invoices(), &[give("file", "label", text("Archive"))]),
-        [one(
-            SendsSomewhereNew,
-            &["file"],
-            "Step 3 leaves this computer, and what it is given has changed: \"label\"."
-        )]
+        []
     );
     let sending = asked_first("message.send");
+    assert_eq!(
+        widens(&sending, &[give("only", "text", text("Hello all"))]),
+        []
+    );
+    // Who a message goes to is a place, and is said exactly.
     assert_eq!(
         widens(
             &sending,
@@ -2520,10 +2667,10 @@ fn what_a_step_that_leaves_this_computer_is_given_is_a_widening_when_it_changes(
         [one(
             SendsSomewhereNew,
             &["only"],
-            "Step 2 leaves this computer, and what it is given has changed: \"text\" and \"to\"."
+            "Step 2 can now send to \"Everyone at work\"."
         )]
     );
-    // Filling in a blank names a place for the first time.
+    // A blank reaches nobody. Filling it in names a place for the first time.
     let blank = applied(
         &sending,
         &give(
@@ -2533,14 +2680,47 @@ fn what_a_step_that_leaves_this_computer_is_given_is_a_widening_when_it_changes(
                 ask: "Who to?".to_owned(),
             },
         ),
-    )
-    .definition;
+    );
+    assert_eq!(blank.widens, []);
     assert_eq!(
-        widens(&blank, &[give("only", "to", text("Family"))]),
+        widens(&blank.definition, &[give("only", "to", text("Family"))]),
         [one(
             SendsSomewhereNew,
             &["only"],
-            "Step 2 leaves this computer, and what it is given has changed: \"to\"."
+            "Step 2 can now send to \"Family\"."
+        )]
+    );
+    // A new step that leaves this computer and names no place of its own is
+    // still said: it hands over something this workflow did not hand over.
+    let mut elsewhere = act("again", "weather.today");
+    if let Step::Do(step) = &mut elsewhere {
+        step.inputs.insert("place".to_owned(), text("London"));
+    }
+    let looking = one_step("weather.today");
+    assert_eq!(
+        widens(&looking, &[add(top(1), elsewhere)]),
+        [one(
+            SendsSomewhereNew,
+            &["again"],
+            "Step 2 leaves this computer, and it is given something this workflow did not send \
+             before."
+        )]
+    );
+    assert_eq!(
+        widens(&looking, &[give("only", "place", text("London"))]),
+        []
+    );
+    // Nobody has said what this action does with what it is given, so
+    // anything it is given may be where it sends.
+    assert_eq!(
+        widens(
+            &asked_first("mystery.tool"),
+            &[give("only", "anything", text("at all"))]
+        ),
+        [one(
+            SendsSomewhereNew,
+            &["only"],
+            "Step 2 leaves this computer, and what it is given has changed: \"anything\"."
         )]
     );
     // A second message, to someone else.
@@ -2561,19 +2741,13 @@ fn what_a_step_that_leaves_this_computer_is_given_is_a_widening_when_it_changes(
                 remove("ask"),
             ]
         ),
-        [
-            one(
-                SendsSomewhereNew,
-                &["more"],
-                "Step 2 leaves this computer, and it is given something this workflow did not \
-                 send before."
-            ),
-            one(
-                WideningKind::QuestionRemoved,
-                &["ask"],
-                "The question \"Go ahead?\" is no longer asked."
-            ),
-        ]
+        // The question that went with the old message is not missed: the
+        // message it covered is gone too.
+        [one(
+            SendsSomewhereNew,
+            &["more"],
+            "Step 2 can now send to \"The neighbours\"."
+        )]
     );
     // The very same call under another name sends nothing new.
     assert_eq!(
@@ -2626,6 +2800,11 @@ fn a_step_that_can_do_more_or_can_no_longer_be_undone_is_a_widening() {
                 NewAction,
                 &["only"],
                 "Step 1 does something this workflow did not do before: move the file … into …."
+            ),
+            one(
+                WideningKind::ChangesSomewhereNew,
+                &["only"],
+                "Step 1 can now change things in \"Archive\"."
             ),
             one(
                 UndoChanged,
@@ -2789,10 +2968,29 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
             ),
         ]
     );
-    // Taken out together with the step it covered, nothing is left uncovered.
-    let both_gone = widens(&filing, &[remove("only"), remove("ask")]);
+    // Taken out together with the step it covered, nothing is left
+    // uncovered, so nothing is widened. In either order, and as one change.
+    assert_eq!(widens(&filing, &[remove("only"), remove("ask")]), []);
+    assert_eq!(widens(&filing, &[remove("ask"), remove("only")]), []);
+    // Taken out while its step stays, the step has lost its question.
     assert_eq!(
-        both_gone,
+        widens(&filing, &[remove("ask")]),
+        [one(
+            QuestionRemoved,
+            &["ask"],
+            "The question \"Go ahead?\" is no longer asked."
+        )]
+    );
+    // A question that covered no step guarded everything after it, so
+    // taking it out is said even when the step after it goes too.
+    let mut choosing = asked_first("mail.move");
+    choosing.steps[0] = question("ask", |ask| {
+        ask.answer = AskKind::Choice {
+            options: vec!["Now".to_owned(), "Later".to_owned()],
+        };
+    });
+    assert_eq!(
+        widens(&choosing, &[remove("only"), remove("ask")]),
         [one(
             QuestionRemoved,
             &["ask"],

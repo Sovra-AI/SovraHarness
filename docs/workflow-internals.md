@@ -3,24 +3,38 @@
 This page is for people working on Sovra's code. It describes the pure core of
 the workflow engine in `crates/sovra-core/src/workflows/`.
 
-**It is library code with tests and nothing else.** The [Workflows page](workflows.md)
-has none of it behind it: there is
-no `Command` or `Event`, no driver in the runtime and no storage adapter. A
-person cannot make, run or see a workflow in Sovra yet. The design it follows
-is the [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
+**It is library code with tests, and nothing in Sovra runs it.** The
+[Workflows page](workflows.md) has none of it behind it. A person cannot make,
+run or see a workflow in Sovra yet. The design it follows is the
+[agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
+
+| Built | Not built |
+| --- | --- |
+| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | The driver in the runtime that does what `next` says |
+| A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)), which nothing uses yet | Anything that carries a built-in action out |
+| A Workflows page and a view that draws the picture, both wired to nothing | Any `Command` or `Event`, and any screen wired to the engine |
 
 ## The parts
 
-| File | Holds |
+Every file in the module, and what it owns.
+
+| File | Owns |
 | --- | --- |
-| `definition.rs` | A workflow as data: one **When**, a tree of steps, limits, the canonical form and its hash |
+| `mod.rs` | What the module shows to the rest of Sovra, and `WorkflowError`: everything that can be refused, in words a person can read |
+| `definition.rs` | A workflow as data: one **When**, a tree of steps, limits, the canonical form and its hash. Values and their shapes. The limits every other file shares |
+| `address.rs` | Where a step can go: a list of steps and a gap in it (`Slot`). The picture, the step list and every edit name a place this way |
 | `start_time.rs` | When a workflow starts by the clock, in a stored form of its own |
-| `effects.rs` | What an action declares: its inputs, its result, its class, its undo |
+| `effects.rs` | What an action declares: its sentence, its inputs and which of them are places, its result, its class, its undo. What text with a meaning must be. How an undo is filled in. The catalogue of actions |
+| `builtin.rs` | The first actions a **Do** step can use, declared as data, and which of them a person may pick |
 | `check.rs` | The checker: whether a workflow may be turned on, and why not, in plain words |
-| `run.rs` | A run as a journal, the fold that reads it, and `next`, which says what to do |
-| `summary.rs` | The workflow as sentences, and the "What this can do" card |
-| `view.rs` | A run read back for a person: where each step stands |
+| `run.rs` | A run as a journal, the fold that reads it, `next`, which says what to do, and the bounds on what an entry holds |
+| `actions.rs` | `ActionRunner`, the port a driver asks through to have one action carried out |
 | `store.rs` | The `WorkflowStore` port a driver appends to |
+| `summary.rs` | The one writer of every sentence about a workflow, and the "What this can do" card |
+| `view.rs` | A run read back for a person: where each step stands |
+| `flow.rs` | Where everything in a picture of a workflow goes |
+| `edit.rs` | The small checked edits a workflow is built and changed through, the way back from each, and what a change widens |
+| `testing.rs` | Workflows and made-up actions the tests share. Not part of what Sovra ships |
 | `regressions.rs` | One test for each fault a review of this module found |
 
 Nothing in the module reads a clock, touches a disk or runs anything. Every
@@ -73,6 +87,34 @@ flowchart LR
   running action's deadline `next` returns `GiveUpWaiting`, and the driver
   writes that no answer came.
 
+## Everything in an entry is bounded
+
+Much of what a run writes down comes from outside: what an action gave back,
+a service's own error, what started the run. Each is bounded in the core,
+before it reaches the journal, so a store never has to refuse an entry for
+its size in words nobody can act on.
+
+| What | Bound | When it is more |
+| --- | --- | --- |
+| What a step gives back, and what a person fills into a form | `MAX_RESULT_BYTES` (256 KiB of letters) and `MAX_RESULT_DEPTH` (16 deep): `Value::check_size` | A runner reports "cannot tell". The fold refuses the entry |
+| What a step is given, every reference looked up | The same rule, names counted too: `Value::check_named` | The run ends before the action is called, with a reason that names the step. The fold refuses a `StepPlanned` or a covered action that holds more |
+| What a run is started with | The same rule | `start` refuses, and so does the fold |
+| What an undo is given | The same rule | The step cannot be put back, and the reason says so |
+| Text built from earlier results | Stopped once it passes 256 KiB, before it is built to its full length | The run ends at that step |
+| A question, once every result is dropped in | `MAX_SAID_BYTES` (16 KiB) | The question is not asked and the run ends: a person is shown the whole question or none of it |
+| The message a **Stop** ends with | `MAX_SAID_BYTES` | It is cut and ends in "…". The run ends as it should |
+| The reason a try, a gate or an undo gives | `MAX_REASON_BYTES` (2,000) | It is cut on a whole letter and ends in "…". It is never refused: how a try ended must always be able to be written down. `RunEvent::failed`, `unknown`, `refused_by_gate` and `undo_failed` do the cutting |
+| What a run records about its actions | Whatever is left of an entry | `start` refuses a start that would not fit |
+| A whole entry | `MAX_ENTRY_BYTES` (3 MiB of saved text): `JournalEntry::saved_size` | The fold refuses it: "that is too much for Sovra to keep as one entry of a run's history" |
+
+Saved as JSON, 256 KiB of letters is at most about six times as much, when
+every letter needs escaping. So the largest entry the engine itself writes
+is about 1.6 MiB, the journal takes in nothing over 3 MiB, and a store keeps
+4 MiB. A test builds the largest entry of every kind and measures it.
+
+Not bounded here: the names of a run, a workflow and the event that started
+it. A store keeps those to 1,024 bytes.
+
 ## Asking for a yes
 
 - **Only a yes to a yes-or-no question lets a step that cannot be put back
@@ -85,6 +127,13 @@ flowchart LR
   call, whether it leaves this computer and its declared undo. A screen shows
   it as the real thing; `Covered::words` writes it as a sentence by fixed
   rules.
+- **That sentence says everything the call will do.** It is written by the
+  writer of every other sentence about an action
+  ([The sentences](#the-sentences)), so a move that replaces a file reads as
+  one. A folder is named in it as a person names it, by its last name, and
+  `Covered::places` gives every place the action reaches in full, one
+  sentence each (`It can change things in "/home/sam/Paid".`), to be shown
+  beside it.
 - **The hash covers all of it**, with the run and the version of the workflow.
   The same question in another run, or before a step that sends to someone
   else, has another hash.
@@ -163,13 +212,18 @@ number. Among other things it refuses:
   **Stop** with steps still after it;
 - a step that uses the answer to the question that asks whether it may go
   ahead;
+- a step that uses an action which exists only to put another step back;
+- a place a step reads from, changes or sends to that is taken from an earlier
+  step, or built from one in a piece of text
+  ([Places](#places-a-workflow-reaches));
 - a blank nobody has filled in, with the question to put to the person;
 - a result used before its step has certainly run, or from the other branch of
   an **If**;
 - a value of the wrong kind, and text that does not fit its meaning: a file
   name with any path part, a drive, a name the computer keeps for itself or a
-  dot or space at its end; an address that is not one address; characters that
-  do not show. A rule on a list is applied to every item;
+  dot or space at its end; a folder that is not the full location of one
+  folder on this computer; an address that is not one address; characters
+  that do not show. A rule on a list is applied to every item;
 - text that looks like a password or a key anywhere in the file: notes and
   labels, people's names, the words beside a box, the names of fields. It is
   seen after "key=", in brackets or quotes, in any mix of capitals, and inside
@@ -182,8 +236,82 @@ number. Among other things it refuses:
 
 Waits that only *may* add up past the run's time are a warning, not a refusal.
 
+A finding that lies between two steps names both: the later step and the step
+that cannot be put back, or the step and the question it must not depend on
+(`Finding::other`). Whoever words a finding again reads the steps from the
+finding and never from its sentence.
+
 The checker's work grows in step with the file. The largest file Sovra reads is
 checked in a fraction of a second in a debug build.
+
+Three limits are shared by every file that walks a workflow, each defined
+once in `definition.rs`: `MAX_DEPTH` (how many **If** steps may sit inside
+one another), `MAX_READ_DEPTH` (how far into them a file is followed before
+reading stops), and `MAX_STEP_NAME_CHARS` (the longest name of a step).
+
+## The sentences
+
+`summary.rs` holds the one writer of every sentence about an action. A line of
+the step list, the words in a box of the picture, what would put a step back,
+and the action a person says yes to all come from it. They differ only in
+what they know of the inputs, so none can leave out what another says.
+
+An action declares its sentence as pieces (`Phrase`):
+
+| Piece | Reads as |
+| --- | --- |
+| `Words` | Fixed words: `move` |
+| `Input` | The value of an input the step must give. "…" when it is not given |
+| `WhenGiven` | Words, then the value, only when an input that may be left out is given: `whose names end in ".pdf"` |
+| `WhenYes` | Words only when a yes-or-no input is yes: `, replacing any file of that name already there` |
+
+- **A sentence says everything the call will do.** A move that replaces reads
+  `move "a.pdf" from "Inbox" into "Paid", replacing any file of that name
+  already there`, and never like an ordinary move.
+- **What is only known once the workflow runs is still said.** When a
+  yes-or-no input comes from an earlier step or is a blank, the words are
+  followed by what decides it: `… already there if [the replace from step 1]
+  is yes`.
+- **Pieces are joined with one space.** A piece that starts with a comma or
+  another mark that belongs to the word before it is joined with none.
+- **A test holds every built-in action to it.** For every action and every
+  input, changing the input changes the sentence. The inputs left out on
+  purpose are listed in that test, each with its reason: today the mark by
+  which a runner knows the file its own step made.
+
+## Places a workflow reaches
+
+An action says which of its inputs is a place, and what it does there
+(`InputSpec::place`): it reads from it, changes things in it, or sends to it.
+Every input also has a label and one line of help, for a picker and for
+telling a model what the input is.
+
+- **A place is written in the workflow.** It is a fixed value, or a blank the
+  person fills in later. The checker refuses one that is taken from an earlier
+  step or built from one in text: "Type or pick the folder for step 3; a
+  folder cannot come from an earlier step." A run that was started some other
+  way is held to the same line: `next` ends it at that step. So where a
+  workflow can reach is fixed before it reads anything from outside.
+- **A folder is the one picked for the workflow, by its full location**
+  (`TextRule::FolderLocation`): `/home/sam/Invoices`, or
+  `C:\Users\Sam\Invoices` on Windows. Each system takes only its own form.
+  Every part is a plain name: no ".", no "..", no empty part, nothing that
+  does not show, and at most 1,024 bytes. On Windows a folder on another
+  computer (`\\server\share`) is not taken. A workflow that comes from another
+  kind of computer has its folders picked again.
+- **A file is one name inside a folder input** (`TextRule::FileName`), as
+  before. It may come from an earlier step, and is checked at the moment it is
+  used.
+- **A sentence names a folder as a person does**, by its last name in quotes:
+  `into "Paid"`. The card lists every place in full under what is done there
+  (`Files in a folder you choose: "/home/sam/Paid". This can be put back`), and
+  so does `Covered::places` beside a question.
+- **A run records what each input must be, and not the words for it.** The
+  label and the help are left out of what a run writes down when it starts, so
+  rewording one never changes a journal.
+
+Not judged here: a folder on a disk that another computer shares looks like
+any other location. Only whatever opens the folder can tell.
 
 ## The stored form
 
@@ -214,6 +342,16 @@ when it holds its default, for the same reason.
   one that is not.
 - **A step's result is bounded** in size and in depth. A driver calls
   `Value::check_size` before it writes one, and the fold refuses a larger one.
+  So is everything else an entry holds
+  ([Everything in an entry is bounded](#everything-in-an-entry-is-bounded)).
+- **A run records what its actions were when it started**: for every action a
+  step uses, and for every action one of those declares as its way back. A
+  step is put back next month under the class the run started with, whatever
+  the catalogue has become.
+- **What travels to a screen or a phone is written out under plain names.**
+  A refusal, a widening, a finding, a report, a sentence, the card and a run
+  read back all serialise in `snake_case`, and a test pins one value of each.
+  They are written out only: nothing reads them back in.
 - **Text is compared as it is written.** Titles, choices and the text an
   **If** compares are not brought to one Unicode form first, so two spellings
   of "é" that look alike count as different. The core carries no Unicode
@@ -237,14 +375,18 @@ a later piece.
 
 ## Not built yet
 
-- Running an undo. The journal already takes in `UndoStarted`, `UndoFinished`
-  and `UndoFailed`, and nothing asks for them.
+- Deciding to run an undo. The journal takes in `UndoStarted`, `UndoFinished`
+  and `UndoFailed`, `RunState::undo_for` fills the first of them in, and
+  `ActionCall::for_undo` turns it into a call. `next` never asks for one: what
+  puts a failed run back, and in which order, is still to come.
 - A trial run that shows what each step would do without doing it.
 - Standing permission, and what a stopped run may do next.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
   same time, Run another workflow.
-- The driver, the storage adapter, the editor and the page.
+- The driver in the runtime, and anything that carries a built-in action out.
+- Any `Command` or `Event`, and any screen wired to the engine. A Workflows
+  page and a view that draws the picture exist, and neither is wired to it.
 
 ## The workflow as a picture
 
@@ -297,10 +439,13 @@ The invoice example, with `*` for each place a step can be dropped:
   checker judges the step: by the worst it could do as it is written.
 - **Words in a box.** The sentence in a box is the one the step list shows
   without its leading kind word, because the box shows the kind once as its
-  heading: under "3 Do", `move the email called … to the label "Paid".` The
+  heading: under "3 Do", `Move the email called … to the label "Paid".` The
   step list keeps the kind word (`Do: move the email …`). Both are written by
   `summary`, the short one by taking the start off the long one, so they
-  cannot disagree.
+  cannot disagree. Standing by itself under its heading, the short one starts
+  with a capital when it starts with a letter, and so does the **When**'s line
+  (`Weekdays at 9:00.`). A line that starts with an earlier result in
+  brackets, a quoted question or a number is left as it is.
 - **Columns and joins.** The two lists of an **If** are columns side by side
   under its box, and they meet again at a join. Each column has a heading at
   its top, in room of its own: no box and no drop target shares it, so the gap
@@ -308,9 +453,16 @@ The invoice example, with `*` for each place a step can be dropped:
   list keeps its column. Columns never overlap, however deep or uneven.
 - **Lines.** Each runs straight down or straight across and never through a
   box. The line into a column is marked with the column it enters.
+- **The last gap.** A short line (`tail`) runs from under the last step of the
+  workflow's own list into the middle of the gap after it, so the last place
+  to add a step is joined to the picture. While there are no steps it runs
+  from the **When** to the room kept for the first one. It is apart from
+  `lines` because it ends at no box and no join.
 - **Undo lane.** A step whose action declares a way back has an item on the
   right ("Put it back: …"), joined to it by a line. A step written as a call
   that cannot be put back has none.
+- **Two bounds.** `bounds` holds everything. `steps_bounds` holds the steps
+  alone, without the undo lane and the lines to it, for a view to centre on.
 - **Drop targets.** One for every gap a step can go into, each carrying its
   `Slot` and its name in plain words: "Before step 2", "After step 3", "In
   Otherwise of step 2", "The first step". The name is written here so that the
@@ -346,11 +498,21 @@ action out yet, and no screen lists them.
   up, the repeat-safe key, the deadline, the class of this call and whether it
   leaves this computer. It adds the run and the workflow, for a runner's own
   record. A driver fills in nothing by hand.
-- **An undo is a call too.** `ActionCall::for_undo` reads an `UndoStarted`. That
-  entry holds less, so the connection comes from the try that is being put
-  back and the class from the catalogue's entry for the undo action. An undo
-  action the catalogue does not know is final and leaves this computer, like
-  any unknown action. The driver gives the deadline.
+- **An undo is a call too, and the journal fills it in.**
+  `RunState::undo_for(step)` gives the `UndoStarted` entry for a step: the
+  undo its own entry declared, under the key worked out for it, with every
+  input taken from what the step was given and gave back. One pure rule does
+  the filling (`UndoDeclaration::fill`) and checks each input against what the
+  undo action takes. It refuses in plain words when a part is missing: "Sovra
+  cannot put this step back: Sovra never learnt what the step gave back, and
+  putting it back needs that." The fold takes an `UndoStarted` only when it
+  holds exactly those inputs.
+- **`ActionCall::for_undo` reads that entry.** The entry holds less than a
+  step's, so the connection comes from the try that is being put back, and
+  the class from what the run recorded about the undo action when it started.
+  No catalogue is asked. An undo action the run recorded nothing about is
+  final and leaves this computer, like any unknown action. The driver gives
+  the deadline.
 - **A runner answers in one of three ways**, the three the journal keeps apart.
 
 | Answer | When | What the journal does with it |
@@ -373,11 +535,14 @@ action out yet, and no screen lists them.
 - **For an undo there are two words.** `undo_event` writes `UndoFinished` only
   for "it happened". Anything else is `UndoFailed`, and the step needs fixing by
   hand.
-- **The runner and the catalogue must agree.** `runner_gaps` lists every action
-  a workflow may name that has no runner, and every action a runner offers that
-  the catalogue does not describe. Sovra is to check this when it starts.
+- **The runner and the catalogue must agree.** `runner_gaps(catalogue,
+  runner)` lists every action in the catalogue that has no runner, the ones
+  that only put another back included, and every action a runner offers that
+  the catalogue does not describe. The catalogue lists its own names
+  (`ActionCatalogue::names`). Sovra is to check this when it starts.
 - **Reasons are sentences a person reads** beside the step. No error codes and
-  no names from the code.
+  no names from the code. One of any length is cut to 2,000 bytes when it is
+  written down.
 
 ### The built-in actions
 
@@ -397,12 +562,25 @@ read from outside, wait for the gate.
 | `files.remove_copy` | `file`, `folder`, `fingerprint` | Nothing | Repeat-safe | None |
 | `files.move` | `file`, `from`, `into`, and `replace` if wanted | `file`, `fingerprint` | Can be undone. **Final** when `replace` is yes | `files.move_back`, and none when `replace` is yes |
 | `files.move_back` | `file`, `out_of`, `back_into`, `fingerprint` | Nothing | Repeat-safe | None |
-| `files.make_folder` | `name`, `folder` | `made` | Repeat-safe | None |
+| `files.make_folder` | `name`, `folder` | `made`, `folder` | Repeat-safe | None |
+
+`folder`, `from`, `into`, `out_of` and `back_into` are folders: each holds
+the full location of a folder picked for the workflow, and each is a place.
+`files.list` and `files.read_text` read from theirs, a copy reads from `from`
+and changes `into`, and every other folder is one the action changes. `file`,
+`name` and `ending` are one name each, with no folder in it.
 
 - **Three actions exist only to put another back**: `note.remove`,
   `files.remove_copy` and `files.move_back`. `BuiltinAction::pick` gives them no
   title, and `pickable_actions()` lists the other eight in the order a picker
-  shows them, each with a title and one line of description.
+  shows them, each with a title and one line of description. The catalogue is
+  built from that same list (`ActionCatalogue::with_undo_only`), so what a
+  picker offers and what the checker lets be a step cannot drift apart: the
+  checker refuses a step that uses one of the three, and so does an edit.
+- **Making a folder gives back where it is.** `files.make_folder` gives back
+  `folder`, the full location of the folder, new or already there. A person
+  can pick it for a later step, which then names it as a value written in the
+  workflow. No step takes a folder from what an earlier one gave back.
 - **Each undo is filled from its step.** `files.remove_copy` gets its file and
   folder from what `files.copy` was given, and `fingerprint` from what the copy
   gave back. The fingerprint is text by which the runner knows the exact file
@@ -419,21 +597,22 @@ read from outside, wait for the gate.
 
 ### How a runner must find a file
 
-No action takes a path. Every input that names a file or a folder carries the
-`FileName` rule, so the checker and the journal already refuse a path part, a
-drive, a name the computer keeps for itself and characters that do not show.
-A runner holds three more rules, so that no name can talk it out of a folder:
+A file input never takes a location: it carries the `FileName` rule, so the
+checker and the journal already refuse a path part, a drive, a name the
+computer keeps for itself and characters that do not show. A folder input
+carries the `FolderLocation` rule and is written in the workflow
+([Places](#places-a-workflow-reaches)). A runner holds three more rules, so
+that nothing a file name contains can reach outside its folder:
 
-1. **A folder is one the person chose, found by its name.** The folder input
-   holds the name of a folder the person added to Sovra. The runner looks the
-   name up in the person's own list and takes the place on disk from that
-   list, never from the input. No folder of that name, or more than one, is
-   "it did not happen".
+1. **A folder is the one picked for this workflow, opened by its full
+   location.** The runner checks the location again and opens that folder
+   itself, following no link on the way and none at the end. A location that
+   is not there, is not a folder, or is reached through a link is "it did not
+   happen".
 2. **A file is one name directly inside that folder.** The runner checks the
-   name again, opens it from the folder itself, and follows no link. A name
-   that is a link, or that turns out to sit anywhere but directly inside the
-   chosen folder, is refused. The runner checks what it opened, not what it
-   looked at a moment before.
+   name again and opens it from the folder it has open, never by gluing text
+   into a location, and follows no link. A name that is a link is refused.
+   The runner checks what it opened, not what it looked at a moment before.
 3. **Nothing is written over.** A copy, a move and a new folder are made so
    that they fail when the name is taken, in one step and not by looking
    first. Only a move told to replace may replace.
@@ -441,16 +620,13 @@ A runner holds three more rules, so that no name can talk it out of a folder:
 ### Not done here
 
 - No runner: the runtime does not carry these actions out yet.
-- A sentence cannot yet say what an input that may be left out holds. A move
-  that replaces reads the same as one that does not, and `files.list` does not
-  read out its `ending`. The step is still marked as one that cannot be put
-  back and still needs a yes.
-- The checker does not know which actions exist only as undos, so a workflow
-  written by hand may name one as a step. A runner of one of the three must
-  refuse anything that is not what its own step made: a note this run did not
-  save, or a file whose fingerprint does not match.
-- A folder made by `files.make_folder` is not a folder the person chose, so no
-  later step can name it.
+- A runner of one of the three undo actions must still refuse anything that
+  is not what its own step made: a note this run did not save, or a file
+  whose fingerprint does not match. The journal hands it only what the step
+  recorded; whether the thing is still that thing only the runner can tell.
+- A run does not refuse a step that uses an undo-only action when it was
+  started some other way than through `start`. The checker refuses the
+  workflow, and `start` runs the checker.
 
 ## Building a workflow through checked edits
 
@@ -563,6 +739,8 @@ another edit, or the edit that mends it.
   | `NeedsAskFirst` | A step that cannot be undone has no yes-or-no question directly before it |
   | `AfterFinal` | Something that can end the run comes after a step that cannot be undone |
   | `UsesOwnApproval` | A step uses the answer to its own approval |
+  | `UndoOnlyAction` | A step uses an action that exists only to put another step back |
+  | `PlaceFromEarlierStep` | A place a step reads from, changes or sends to is taken from an earlier step |
   | `SecretLooking` | Text that looks like a password or a key |
 
 - A result that could not be saved and read back, such as one too large to
@@ -595,9 +773,10 @@ Three things to know:
 - **Swapping one secret for another on the same step is not seen as new.** The
   checker reports one finding for a step however many secrets it holds. The
   workflow stays not ready either way.
-- **The earlier step in an `AfterFinal` refusal is read from the checker's
-  sentence.** A `Finding` carries only the later step. When the sentence does
-  not read as expected, the refusal says "a step that cannot be undone".
+- **A refusal about two steps reads both from the finding.** An `AfterFinal`
+  finding carries the later step and, in `other`, the step that cannot be
+  undone. The refusal names both by the numbers the person sees now. Nothing
+  is read out of the checker's sentence.
 
 ### The way back
 
@@ -614,7 +793,13 @@ the same hash.
   person or a helper are a list of `Edit` and always go through `apply_edits`.
 - **It is refused for any other workflow.** The hash covers everything but
   `editor`, so the picture may have been tidied in between.
-- **Saved form:** `{"applies_to":"<the hash as 64 hex digits>","edits":[…]}`.
+- **It can be written out and never read in.** Written out it is
+  `{"applies_to":"<the hash as 64 hex digits>","edits":[…]}`. `Reverse` has no
+  way to be made from text: only applying an edit makes one. So nothing that
+  arrives from a file, a phone or a helper can be a way back, and the one path
+  that skips the comparison of findings cannot be forged. A history of them
+  lives in memory. The edits inside one are ordinary edits, and sent through
+  `apply_edits` they are judged like any others.
 - Removing a step with a place, label or note gives a way back of two edits:
   `add_step`, then `set_editor` with everything the editor kept.
 
@@ -637,11 +822,13 @@ limits, an added question.
 | `NewAction` | A step uses an action the workflow did not use |
 | `NewConnection` | A step works through a kind of connection the workflow did not use |
 | `LeavesThisComputer` | A step leaves this computer and none did before |
-| `SendsSomewhereNew` | A step that leaves this computer goes somewhere new, or is given something no step was given before |
+| `SendsSomewhereNew` | A step names someone or somewhere to send to that it did not name before (`Step 2 can now send to "Everyone at work".`); a step's action sends to a kind of place the workflow did not send to; a new step leaves this computer and names no place of its own |
+| `ReadsSomewhereNew` | A step names a place to read from that it did not name before (`Step 2 can now read from "/home/sam/Inbox".`) |
+| `ChangesSomewhereNew` | A step names a place to change that it did not name before (`Step 3 can now change things in "/home/sam/Paid".`) |
 | `LooserClass` | A step can now do more: change where it only read, or do something that cannot be undone |
 | `UndoChanged` | A step's way back is gone or is another one |
 | `RunsInOtherCases` | A step that changes or sends something moved out of a branch it was in |
-| `QuestionRemoved` | A question is gone |
+| `QuestionRemoved` | A question is gone while the step it covered stays, or a question that covered no step is gone |
 | `QuestionMoved` | A yes-or-no question no longer stands directly before the step it covered |
 | `NotYesOrNo` | A yes-or-no question now asks for a choice or a form |
 | `MorePeopleMayAnswer` | Someone new may answer, a second round included |
@@ -652,10 +839,20 @@ limits, an added question.
 | `LimitRaised` | Any limit or budget went up, or runs now queue where they were skipped |
 | `WhenChanged` | The **When** changed |
 
-- **An action does not say which input is where it sends to.** `ActionSpec`
-  has `sends_to`, a description of the place, and nothing on its inputs. So
-  every changed input of a step that leaves this computer counts as widening,
-  the text of a message as much as who it goes to.
+- **A place is reported exactly.** An action says which of its inputs are
+  places ([Places](#places-a-workflow-reaches)). A place a step names that it
+  did not name before is reported with what the step can do there and the
+  place in full. Places are compared step by step: a step that now moves files
+  into another folder can do something new, even when some other step already
+  used that folder. A blank reaches nowhere, so it is reported when it is
+  filled in.
+- **What else a step is given may change freely.** The words of a message are
+  not where it goes, so a changed input that is no place is not a widening,
+  for a step that leaves this computer as for any other. Only an action
+  nobody has described is judged by everything it is given.
+- **A question that goes with its step is not missed.** A yes-or-no question
+  taken out together with the step it covered leaves nothing uncovered, so it
+  is not reported. Taken out while the step stays, it is.
 - **A step is judged as the checker judges it**: by the worst it could do as
   it is written.
 - A step is numbered in the sentence as it is after the change. A step the
@@ -713,8 +910,11 @@ both ports are served by one opened store and its clones.
   runs started since a time, open questions and due timers are each one
   query on an index of the tables above.
 - **Sizes are bounded.** An entry larger than 4 MiB as text is refused before
-  anything is written, and so is an index larger than that. The largest
-  result the core accepts is about 1.6 MiB as text. A name longer than 1024
+  anything is written, and so is an index larger than that. The core bounds
+  everything an entry holds before it gets here
+  ([Everything in an entry is bounded](#everything-in-an-entry-is-bounded)):
+  the largest entry the engine writes is about 1.6 MiB as text, and the
+  journal itself takes in none over 3 MiB. A name longer than 1024
   bytes is refused. Entry and owner numbers above the largest signed 64-bit
   number are refused, because the database's whole numbers are signed.
 - **Nothing an entry holds is logged.** The adapter logs the run, the entry

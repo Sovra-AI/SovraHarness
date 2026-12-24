@@ -72,23 +72,33 @@ impl ActionCall {
         })
     }
 
-    /// The call that puts a step back, as `undo` wrote it down.
+    /// The call that puts a step back, as `undo` wrote it down. A driver gets
+    /// `undo` from [`RunState::undo_for`] and writes it to the journal first.
     ///
     /// The entry that starts an undo holds less than the entry that starts a
-    /// step, so the rest is taken from where it is recorded: the connection
-    /// from the try that is being put back, and the class of the undo action
-    /// from `catalogue`. An undo action the catalogue has never heard of is
-    /// judged as every unknown action is: final, and leaving this computer.
+    /// step, so the rest is taken from where the run recorded it: the
+    /// connection from the try that is being put back, and the class of the
+    /// undo action from what the run wrote down about it when it started. No
+    /// catalogue is asked, so a step is put back long after the run started
+    /// under the class the run started with. An undo action the run recorded
+    /// nothing about is judged as every unknown action is: final, and leaving
+    /// this computer.
+    ///
+    /// The inputs are filled in again from the step's own entry and its
+    /// result ([`UndoDeclaration::fill`](super::UndoDeclaration::fill)), and
+    /// the entry must hold exactly those: a runner is only ever handed what
+    /// the step itself recorded.
     ///
     /// `deadline` is the driver's own: the journal gives an undo none.
     ///
-    /// Refused when the run has no try of that step, or when the step did not
-    /// declare this action as its way back. The fold refuses the same entry,
-    /// so this only fails for a driver that did not write the entry first.
+    /// Refused when the run has no try of that step, when the step did not
+    /// declare this action as its way back, when the undo cannot be filled
+    /// in, and when the entry was filled in some other way. The fold refuses
+    /// the same entry, so this only fails for a driver that did not write the
+    /// entry first.
     pub fn for_undo(
         state: &RunState,
         undo: &UndoStarted,
-        catalogue: &ActionCatalogue,
         deadline: Timestamp,
     ) -> Result<Self, WorkflowError> {
         let (run, workflow) = ids(state)?;
@@ -100,21 +110,27 @@ impl ActionCall {
             .planned
             .undo
             .as_ref()
-            .is_some_and(|declared| declared.action == undo.action);
-        if !declared {
-            return Err(WorkflowError::NothingToPutBack);
+            .filter(|declared| declared.action == undo.action)
+            .ok_or(WorkflowError::NothingToPutBack)?;
+        let facts = state.action_facts(&undo.action);
+        let inputs = declared.fill(
+            &step.planned.inputs,
+            state.result_of(&undo.step),
+            &facts.inputs,
+        )?;
+        if inputs != undo.inputs {
+            return Err(WorkflowError::UndoNotAsRecorded);
         }
-        let facts = catalogue.facts(&undo.action);
         Ok(Self {
             run,
             workflow,
             action: undo.action.clone(),
             connection: step.planned.connection,
-            inputs: undo.inputs.clone(),
+            class: facts.class_of_call(&inputs),
+            leaves_computer: facts.leaves_computer,
+            inputs,
             key: undo.key,
             deadline,
-            class: facts.class_of_call(&undo.inputs),
-            leaves_computer: facts.leaves_computer,
         })
     }
 }
@@ -196,11 +212,8 @@ impl ActionOutcome {
     /// else leaves the step as needing to be fixed by hand, and an undo nobody
     /// can vouch for says so.
     pub fn undo_event(&self, undo: &UndoStarted) -> RunEvent {
-        let failed = |reason: String| RunEvent::UndoFailed {
-            step: undo.step.clone(),
-            occurrence: undo.occurrence.clone(),
-            reason,
-        };
+        // A reason of any length is cut to what a run's history keeps.
+        let failed = |reason: String| RunEvent::undo_failed(undo, reason);
         match self {
             Self::Happened { .. } => RunEvent::UndoFinished {
                 step: undo.step.clone(),
@@ -226,8 +239,8 @@ pub trait ActionRunner: Send + Sync {
     /// The actions this runner can carry out.
     ///
     /// Sovra compares this with the catalogue when it starts (see
-    /// [`runner_gaps`]): every action a workflow may name has a runner, and a
-    /// runner carries out nothing the catalogue does not describe.
+    /// [`runner_gaps`]): every action the catalogue describes has a runner,
+    /// and a runner carries out nothing the catalogue does not describe.
     fn actions(&self) -> Vec<ActionName>;
 
     /// Carries out one call and says how it ended.
@@ -305,19 +318,13 @@ impl RunnerGap {
 }
 
 /// Where `runner` and the catalogue disagree. Empty means they agree: every
-/// action in `names` has a runner, and the runner carries out nothing the
-/// catalogue does not describe.
-///
-/// `names` is every action a workflow may name, listed by whoever built the
-/// catalogue, because a catalogue only answers for one name at a time.
-pub fn runner_gaps(
-    names: &[ActionName],
-    catalogue: &ActionCatalogue,
-    runner: &dyn ActionRunner,
-) -> Vec<RunnerGap> {
+/// action in the catalogue has a runner, the ones that only put another
+/// action back included, and the runner carries out nothing the catalogue
+/// does not describe.
+pub fn runner_gaps(catalogue: &ActionCatalogue, runner: &dyn ActionRunner) -> Vec<RunnerGap> {
     let offered = runner.actions();
-    let missing = names
-        .iter()
+    let missing = catalogue
+        .names()
         .filter(|name| !offered.contains(name))
         .map(|name| RunnerGap::NoRunner {
             action: name.clone(),
@@ -340,6 +347,7 @@ mod tests {
 
     use super::*;
     use crate::workflows::definition::{MAX_RESULT_BYTES, StepId};
+    use crate::workflows::effects::ActionFacts;
     use crate::workflows::run::{
         Answer, Asked, AttemptOutcome, Effect, Occurrence, Outcome, undo_key,
     };
@@ -751,18 +759,23 @@ mod tests {
             Value::record([("moved", Value::YesNo(true))]),
         ));
         let state = trial.state();
-        let undo = UndoStarted {
-            step: planned.step.clone(),
-            occurrence: Occurrence::default(),
-            key: undo_key(
-                state.workflow().unwrap(),
-                state.trigger().unwrap(),
-                &planned.path,
-                &Occurrence::default(),
-            ),
-            action: ActionName::from("mail.move_back"),
-            inputs: planned.inputs.clone(),
-        };
+        // The journal fills the entry in: nothing is typed in by a driver.
+        let undo = state.undo_for(&planned.step).unwrap();
+        assert_eq!(
+            undo,
+            UndoStarted {
+                step: planned.step.clone(),
+                occurrence: Occurrence::default(),
+                key: undo_key(
+                    state.workflow().unwrap(),
+                    state.trigger().unwrap(),
+                    &planned.path,
+                    &Occurrence::default(),
+                ),
+                action: ActionName::from("mail.move_back"),
+                inputs: planned.inputs.clone(),
+            }
+        );
         (trial, planned, undo)
     }
 
@@ -770,8 +783,7 @@ mod tests {
     fn an_undo_is_a_call_like_any_other() {
         let (mut trial, planned, undo) = moved();
         trial.write(RunEvent::UndoStarted(undo.clone()));
-        let call =
-            ActionCall::for_undo(&trial.state(), &undo, &catalogue(), Timestamp(9_000)).unwrap();
+        let call = ActionCall::for_undo(&trial.state(), &undo, Timestamp(9_000)).unwrap();
         assert_eq!(
             call,
             ActionCall {
@@ -842,14 +854,13 @@ mod tests {
     fn an_undo_the_step_did_not_declare_is_not_a_call() {
         let (trial, _, undo) = moved();
         let state = trial.state();
-        let catalogue = catalogue();
         let deadline = Timestamp(9_000);
         let another = UndoStarted {
             action: ActionName::from("message.send"),
             ..undo.clone()
         };
         assert_eq!(
-            ActionCall::for_undo(&state, &another, &catalogue, deadline),
+            ActionCall::for_undo(&state, &another, deadline),
             Err(WorkflowError::NothingToPutBack)
         );
         let nowhere = UndoStarted {
@@ -857,39 +868,149 @@ mod tests {
             ..undo.clone()
         };
         assert_eq!(
-            ActionCall::for_undo(&state, &nowhere, &catalogue, deadline),
+            ActionCall::for_undo(&state, &nowhere, deadline),
             Err(WorkflowError::UnknownStep)
         );
         assert_eq!(
-            ActionCall::for_undo(&RunState::default(), &undo, &catalogue, deadline),
+            ActionCall::for_undo(&RunState::default(), &undo, deadline),
             Err(WorkflowError::NotStarted)
         );
-        // An undo action nobody has described is judged at its worst.
-        let call =
-            ActionCall::for_undo(&state, &undo, &ActionCatalogue::default(), deadline).unwrap();
+        assert_eq!(
+            RunState::default().undo_for(&only()),
+            Err(WorkflowError::NotStarted)
+        );
+        assert_eq!(
+            state.undo_for(&StepId::from("ghost")),
+            Err(WorkflowError::UnknownStep)
+        );
+        // An entry that was filled in some other way is not a call either:
+        // an undo is handed what its own step recorded and nothing else. The
+        // journal refuses the same entry.
+        let mut elsewhere = undo.clone();
+        elsewhere
+            .inputs
+            .insert("label".to_owned(), Value::text("Somewhere else"));
+        let mut with_more = undo;
+        with_more
+            .inputs
+            .insert("extra".to_owned(), Value::text("and this"));
+        for altered in [elsewhere, with_more] {
+            assert_eq!(
+                ActionCall::for_undo(&state, &altered, deadline),
+                Err(WorkflowError::UndoNotAsRecorded)
+            );
+            let entry = state.entry(1, Timestamp(1_000), RunEvent::UndoStarted(altered));
+            assert_eq!(state.check(&entry), Err(WorkflowError::UndoNotAsRecorded));
+        }
+        assert_eq!(
+            WorkflowError::UndoNotAsRecorded.to_string(),
+            "putting that step back must be given exactly what the step itself recorded, and \
+             nothing else"
+        );
+    }
+
+    #[test]
+    fn an_undo_keeps_the_class_the_run_started_with() {
+        // A run writes down what the undo of each of its steps is when it
+        // starts, and no catalogue is asked when the step is put back: next
+        // month's catalogue cannot change what this run's undo is.
+        let (trial, _, undo) = moved();
+        let state = trial.state();
+        let back = ActionName::from("mail.move_back");
+        assert_eq!(state.action_facts(&back), catalogue().facts(&back));
+        assert_eq!(state.action_facts(&back).class, EffectClass::RepeatSafe);
+        let call = ActionCall::for_undo(&state, &undo, Timestamp(9_000)).unwrap();
+        assert_eq!(call.class, EffectClass::RepeatSafe);
+
+        // A run that recorded nothing about its undo action judges it at its
+        // worst, as every action nobody has described is judged.
+        let definition = one_step("mail.move");
+        let catalogue = catalogue();
+        let first = RunEvent::Started {
+            run: RunId::from("run-1"),
+            workflow: definition.id.clone(),
+            definition: definition.hash(),
+            trigger: crate::workflows::run::TriggerEventId::by_hand("press-1"),
+            input: BTreeMap::new(),
+            started_by: crate::workflows::run::StartedBy::ByHand {
+                by: crate::workflows::definition::Who::Me,
+            },
+            run_time_ms: definition.limits.run_time_ms,
+            // Only the actions its steps use, as a run started before undo
+            // actions were recorded would hold.
+            actions: definition
+                .actions()
+                .into_iter()
+                .map(|name| (name.clone(), catalogue.facts(name)))
+                .collect(),
+        };
+        let mut older = Trial {
+            definition,
+            entries: Vec::new(),
+            owner: 1,
+            now: 1_000,
+        };
+        older.write(first);
+        let planned = older.run_step();
+        older.write(RunEvent::finished(
+            &planned,
+            Value::record([("moved", Value::YesNo(true))]),
+        ));
+        let state = older.state();
+        assert_eq!(state.action_facts(&back), ActionFacts::UNKNOWN);
+        let undo = state.undo_for(&planned.step).unwrap();
+        let call = ActionCall::for_undo(&state, &undo, Timestamp(9_000)).unwrap();
         assert_eq!(call.class, EffectClass::Final);
         assert!(call.leaves_computer);
     }
 
     #[test]
+    fn a_step_that_did_not_happen_or_has_no_way_back_has_no_undo_to_fill() {
+        // Known not to have happened.
+        let mut trial = Trial::new(one_step("mail.move"));
+        let planned = trial.run_step();
+        trial.write(RunEvent::failed(&planned, "The label is not there."));
+        assert_eq!(
+            trial.state().undo_for(&planned.step),
+            Err(WorkflowError::NothingToPutBack)
+        );
+        // Nobody knows: putting it back may be tried, and this undo needs
+        // only what the step was given.
+        let mut trial = Trial::new(one_step("mail.move"));
+        let planned = trial.run_step();
+        trial.write(RunEvent::unknown(&planned, "No answer came back."));
+        let undo = trial.state().undo_for(&planned.step).unwrap();
+        assert_eq!(undo.inputs, planned.inputs);
+        // A step whose action declares no way back.
+        let mut trial = Trial::new(one_step("notify.show"));
+        let planned = trial.run_step();
+        trial.write(RunEvent::finished(&planned, Value::record([])));
+        assert_eq!(
+            trial.state().undo_for(&planned.step),
+            Err(WorkflowError::NothingToPutBack)
+        );
+    }
+
+    #[test]
     fn the_catalogue_and_the_runner_must_agree() {
-        let catalogue = catalogue();
-        let names = |list: &[&str]| -> Vec<ActionName> {
-            list.iter().map(|name| ActionName::from(*name)).collect()
+        let whole = catalogue();
+        // The catalogue lists its own names, so nobody hands a second list
+        // in beside it that could disagree with it.
+        let only = |names: &[&str]| {
+            let picked = names.iter().map(|name| {
+                let name = ActionName::from(*name);
+                whole.get(&name).expect("the test catalogue has it").clone()
+            });
+            ActionCatalogue::new(picked)
         };
         let desk = Desk::default();
-        let known = names(&[
-            "notify.show",
-            "weather.today",
-            "message.send",
-            "mail.move",
-            "mail.move_back",
-        ]);
-        assert_eq!(runner_gaps(&known, &catalogue, &desk), []);
+        let known = only(&["notify.show", "weather.today", "message.send", "mail.move"])
+            .with_undo_only(whole.get(&ActionName::from("mail.move_back")).cloned());
+        assert_eq!(runner_gaps(&known, &desk), []);
 
         // An action a workflow may name, with nothing to carry it out.
-        let more = names(&["notify.show", "files.move"]);
-        let gaps = runner_gaps(&more, &catalogue, &OnlyNotifies);
+        let more = only(&["notify.show", "files.move"]);
+        let gaps = runner_gaps(&more, &OnlyNotifies);
         assert_eq!(
             gaps,
             [RunnerGap::NoRunner {
@@ -901,9 +1022,18 @@ mod tests {
             "Sovra lists \"files.move\" as something a workflow can do, and has nothing that \
              does it."
         );
+        // An action that only puts another back needs a runner as much as
+        // any other: a step that was done must be able to be put back.
+        let gaps = runner_gaps(&whole, &desk);
+        assert!(
+            gaps.contains(&RunnerGap::NoRunner {
+                action: ActionName::from("files.move_back")
+            }),
+            "{gaps:?}"
+        );
 
         // A runner that would carry out something nobody has described.
-        let gaps = runner_gaps(&[], &ActionCatalogue::default(), &OnlyNotifies);
+        let gaps = runner_gaps(&ActionCatalogue::default(), &OnlyNotifies);
         assert_eq!(
             gaps,
             [RunnerGap::NotInCatalogue {

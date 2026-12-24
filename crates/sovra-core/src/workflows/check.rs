@@ -11,28 +11,29 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::Serialize;
+
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Comparison, Definition, DoStep, IfStep, Input,
-    MAX_ACTION_CALLS, MAX_DEPTH, MAX_QUEUE, MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY, MAX_SENDS,
-    MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES, MAX_WAIT_MS, OnExpiry, Part, Reference, SCHEMA_VERSION,
-    Shape, Step, StepId, StopStep, Template, WaitFor, WaitStep, When, Who, references_of,
+    MAX_ACTION_CALLS, MAX_DEPTH, MAX_QUEUE, MAX_READ_DEPTH, MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY,
+    MAX_SENDS, MAX_STEP_NAME_CHARS, MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES, MAX_WAIT_MS, OnExpiry,
+    Part, Reference, SCHEMA_VERSION, Shape, Step, StepId, StopStep, Template, WaitFor, WaitStep,
+    When, Who, references_of,
 };
-use super::effects::{ActionCatalogue, ActionSpec, EffectClass};
+use super::effects::{ActionCatalogue, ActionSpec, EffectClass, InputSpec, TextRule};
 use super::summary::{field_words, span_words};
 
 /// The most choices or boxes one question may hold.
 const MAX_ANSWER_PARTS: usize = 10;
-const MAX_NAME_CHARS: usize = 40;
+/// The most letters the name of one box of a form may have.
+const MAX_FIELD_NAME_CHARS: usize = 40;
 const MAX_ID_CHARS: usize = 64;
 const MAX_TITLE_CHARS: usize = 80;
 const MAX_DESCRIPTION_CHARS: usize = 500;
-/// How far into **If** steps the checker follows a file. `size` reports the
-/// first step past [`MAX_DEPTH`]; this only keeps a hostile file from being
-/// walked without end.
-const WALK_DEPTH: usize = MAX_DEPTH * 4;
 
 /// How much a finding matters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Severity {
     /// The workflow may be turned on, and the person should know this first.
     Warning,
@@ -42,7 +43,8 @@ pub enum Severity {
 
 /// What a finding is about, for grouping and for tests. The message is what a
 /// person reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FindingKind {
     Format,
     Names,
@@ -53,9 +55,14 @@ pub enum FindingKind {
     TooDeep,
     StepName,
     UnknownAction,
+    /// A step uses an action that exists only to put another step back.
+    UndoOnlyAction,
     UndeclaredClass,
     Connection,
     Input,
+    /// A place a step reads from, changes or sends to is taken from an
+    /// earlier step, where it must be written in the workflow.
+    PlaceFromEarlierStep,
     /// A value nobody has filled in yet. The message holds the question to
     /// put to the person.
     Blank,
@@ -78,17 +85,24 @@ pub enum FindingKind {
 }
 
 /// One thing the checker found.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
     pub severity: Severity,
     pub kind: FindingKind,
     /// The step it is about, when it is about one.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<StepId>,
+    /// A second step it is about, when the fault lies between two: the step
+    /// that cannot be put back, for [`FindingKind::AfterFinal`], and the
+    /// question, for [`FindingKind::UsesOwnApproval`]. Whoever words the
+    /// finding again reads the step from here and never from `message`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other: Option<StepId>,
     pub message: String,
 }
 
 /// Everything the checker found, in reading order.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Report {
     pub findings: Vec<Finding>,
 }
@@ -158,7 +172,7 @@ fn branches_into<'a>(
         // The first step keeps a name that is used twice, as everywhere else.
         found.entry(step.id()).or_insert_with(|| around.clone());
         if let Step::If(inner) = step
-            && around.len() < WALK_DEPTH
+            && around.len() < MAX_READ_DEPTH
         {
             for (branch, taken) in [(&inner.then, true), (&inner.otherwise, false)] {
                 around.push((&inner.id, taken));
@@ -193,8 +207,8 @@ struct Scope<'a> {
     sure: BTreeMap<&'a StepId, Gives>,
     /// What was put into `sure`, in order, with what it replaced.
     added: Vec<(&'a StepId, Option<Gives>)>,
-    /// The number of a step before this point that cannot be put back.
-    after_final: Option<String>,
+    /// A step before this point that cannot be put back, with its number.
+    after_final: Option<(&'a StepId, String)>,
 }
 
 impl<'a> Scope<'a> {
@@ -270,12 +284,24 @@ impl<'a> Checker<'a> {
             severity,
             kind,
             step: step.cloned(),
+            other: None,
             message,
         });
     }
 
     fn error(&mut self, kind: FindingKind, step: Option<&StepId>, message: String) {
         self.find(Severity::Error, kind, step, message);
+    }
+
+    /// An error that lies between two steps: `step`, and `other`.
+    fn error_between(&mut self, kind: FindingKind, step: &StepId, other: &StepId, message: String) {
+        self.findings.push(Finding {
+            severity: Severity::Error,
+            kind,
+            step: Some(step.clone()),
+            other: Some(other.clone()),
+            message,
+        });
     }
 
     fn warn(&mut self, kind: FindingKind, step: Option<&StepId>, message: String) {
@@ -689,12 +715,13 @@ impl<'a> Checker<'a> {
         how: &str,
         fix: &str,
     ) {
-        let Some(earlier) = &scope.after_final else {
+        let Some((earlier_id, earlier)) = &scope.after_final else {
             return;
         };
-        self.error(
+        self.error_between(
             FindingKind::AfterFinal,
-            Some(id),
+            id,
+            earlier_id,
             format!(
                 "Step {number} comes after step {earlier}, which cannot be put back, and {how} \
                  step {number} would end the workflow there with step {earlier} already done. \
@@ -704,14 +731,14 @@ impl<'a> Checker<'a> {
     }
 
     fn step_name(&mut self, id: &'a StepId, number: &str) {
-        if !is_short_name(id.as_str(), MAX_NAME_CHARS) {
+        if !is_short_name(id.as_str(), MAX_STEP_NAME_CHARS) {
             self.error(
                 FindingKind::StepName,
                 Some(id),
                 format!(
                     "Step {number} has a name Sovra cannot use (\"{id}\"). A step's name can \
                      only use small letters, digits, \"-\" and \"_\", and at most \
-                     {MAX_NAME_CHARS} of them."
+                     {MAX_STEP_NAME_CHARS} of them."
                 ),
             );
         }
@@ -747,6 +774,20 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
+        if spec.is_some() && self.catalogue.is_undo_only(&step.action) {
+            // It would be handed whatever this workflow says, where the step
+            // it puts back hands it exactly what that step made.
+            self.error(
+                FindingKind::UndoOnlyAction,
+                id,
+                format!(
+                    "Step {number} uses \"{}\", which exists only to put another step back \
+                     and cannot be a step of its own. Pick another action for step {number}, \
+                     or remove it.",
+                    step.action
+                ),
+            );
+        }
         if spec.is_some_and(|spec| spec.declared_class.is_none()) {
             self.warn(
                 FindingKind::UndeclaredClass,
@@ -768,11 +809,12 @@ impl<'a> Checker<'a> {
             spec.facts().strictest_class(&step.inputs)
         });
         if !class.may_repeat()
-            && let Some(earlier) = &scope.after_final
+            && let Some((earlier_id, earlier)) = &scope.after_final
         {
-            self.error(
+            self.error_between(
                 FindingKind::AfterFinal,
-                id,
+                &step.id,
+                earlier_id,
                 format!(
                     "Step {number} comes after step {earlier}, which cannot be put back. Only \
                      steps that read, or that are safe to repeat, may follow it. Move step \
@@ -785,7 +827,9 @@ impl<'a> Checker<'a> {
         }
         if class == EffectClass::Final {
             self.ask_comes_first(step, number, previous);
-            scope.after_final.get_or_insert_with(|| number.to_owned());
+            scope
+                .after_final
+                .get_or_insert_with(|| (&step.id, number.to_owned()));
         }
         if spec.is_some_and(ActionSpec::leaves_computer)
             && self.definition.limits.budgets.sends_per_run == 0
@@ -822,9 +866,10 @@ impl<'a> Checker<'a> {
                 || format!("\"{}\"", asked.id),
                 |theirs| format!("step {theirs}"),
             );
-            self.error(
+            self.error_between(
                 FindingKind::UsesOwnApproval,
-                Some(step.id()),
+                step.id(),
+                &asked.id,
                 format!(
                     "Step {number} uses the answer to {theirs}, the question that asks whether \
                      step {number} may go ahead. A yes covers exactly what step {number} will \
@@ -936,6 +981,25 @@ impl<'a> Checker<'a> {
                 );
                 continue;
             };
+            // A place is written in the workflow. One that an earlier step
+            // hands over could be set by whatever that step read.
+            let worked_out = match input {
+                Input::From(_) | Input::Template(_) => true,
+                Input::Value(_) | Input::Blank { .. } => false,
+            };
+            if wanted.place.is_some() && worked_out {
+                let what = place_noun(wanted);
+                self.error(
+                    FindingKind::PlaceFromEarlierStep,
+                    id,
+                    format!(
+                        "Step {number} is given its {what} (\"{name}\") by an earlier step. Type \
+                         or pick the {what} for step {number}; a {what} cannot come from an \
+                         earlier step."
+                    ),
+                );
+                continue;
+            }
             let refusal = match (input, given) {
                 (Input::Value(value), _) => wanted.refuses(value),
                 (Input::From(_) | Input::Template(_), Some(given)) if given != wanted.shape => {
@@ -1168,7 +1232,7 @@ impl<'a> Checker<'a> {
                     ));
                 }
                 for field in fields {
-                    if !is_short_name(&field.name, MAX_NAME_CHARS) || field.name == ANSWERED {
+                    if !is_short_name(&field.name, MAX_FIELD_NAME_CHARS) || field.name == ANSWERED {
                         wrong.push(format!(
                             "Step {number} has a box with a name Sovra cannot use (\"{}\"). Use \
                              small letters, digits, \"-\" and \"_\".",
@@ -1337,7 +1401,7 @@ impl<'a> Checker<'a> {
             );
         }
         // Past any depth Sovra accepts, which `size` has already reported.
-        if depth >= WALK_DEPTH {
+        if depth >= MAX_READ_DEPTH {
             return false;
         }
         // Each branch starts from what was true before the If and leaves the
@@ -1393,6 +1457,15 @@ impl<'a> Checker<'a> {
 
     fn stop_step(&mut self, step: &StopStep, number: &str, scope: &Scope<'a>) {
         self.template(&step.message, &step.id, number, scope);
+    }
+}
+
+/// What a person calls the place an input names: "folder" for the location
+/// of one, "place" for any other.
+pub(super) fn place_noun(input: &InputSpec) -> &'static str {
+    match input.rule {
+        Some(TextRule::FolderLocation) => "folder",
+        Some(TextRule::FileName | TextRule::EmailAddress) | None => "place",
     }
 }
 
@@ -1472,7 +1545,7 @@ fn ways(steps: &[Step], depth: usize, cost: &impl Fn(&Step) -> (u64, u64)) -> Wa
                 through = None;
             }
             // Past the depth the checker follows, an If is left out.
-            Step::If(_) if depth >= WALK_DEPTH => {}
+            Step::If(_) if depth >= MAX_READ_DEPTH => {}
             Step::If(inner) => {
                 let then = ways(&inner.then, depth + 1, cost);
                 let otherwise = ways(&inner.otherwise, depth + 1, cost);
@@ -1902,6 +1975,42 @@ mod tests {
             definition,
             FindingKind::Reference,
             "Step 3 uses a result of \"ghost\", and there is no step with that name.",
+        );
+
+        // Who a message goes to is a place, and a place is written in the
+        // workflow: here it would be whatever the weather service sent back.
+        let mut definition = asked_first("message.send");
+        definition.steps.insert(0, only_step("weather.today"));
+        definition.steps[0] = renamed(definition.steps[0].clone(), "weather");
+        do_step(&mut definition, 2).inputs.insert(
+            "to".to_owned(),
+            Input::From(Reference::new("weather", ["summary"])),
+        );
+        add(
+            "who a message goes to, taken from an earlier step",
+            definition,
+            FindingKind::PlaceFromEarlierStep,
+            "Step 3 is given its place (\"to\") by an earlier step. Type or pick the place for \
+             step 3; a place cannot come from an earlier step.",
+        );
+
+        // The same in text built round what an earlier step gave back.
+        let mut definition = one_step("files.move");
+        definition.steps.insert(0, only_step("weather.today"));
+        definition.steps[0] = renamed(definition.steps[0].clone(), "weather");
+        do_step(&mut definition, 1).inputs.insert(
+            "folder".to_owned(),
+            Input::Template(Template(vec![
+                Part::Text("Archive/".to_owned()),
+                Part::From(Reference::new("weather", ["summary"])),
+            ])),
+        );
+        add(
+            "a folder built from what an earlier step gave back",
+            definition,
+            FindingKind::PlaceFromEarlierStep,
+            "Step 2 is given its place (\"folder\") by an earlier step. Type or pick the place \
+             for step 2; a place cannot come from an earlier step.",
         );
 
         let mut definition = invoices();
@@ -2986,6 +3095,61 @@ mod tests {
                 .any(|finding| finding.kind == FindingKind::Reference),
             "the last step was not checked"
         );
+    }
+
+    #[test]
+    fn a_finding_between_two_steps_names_both() {
+        let between = |definition: &Definition, kind: FindingKind| -> Vec<(String, String)> {
+            check(definition, &catalogue())
+                .findings
+                .into_iter()
+                .filter(|finding| finding.kind == kind)
+                .map(|finding| {
+                    (
+                        finding.step.expect("it is about a step").to_string(),
+                        finding.other.expect("and about a second").to_string(),
+                    )
+                })
+                .collect()
+        };
+        let pair = |step: &str, other: &str| (step.to_owned(), other.to_owned());
+        // A question after a step that cannot be put back: the later step,
+        // then the step that cannot be put back.
+        let mut definition = asked_first("message.send");
+        definition.steps.push(approval("again"));
+        assert_eq!(
+            between(&definition, FindingKind::AfterFinal),
+            [pair("again", "only")]
+        );
+        // A step that is not safe to repeat after one: the same two.
+        let mut definition = asked_first("message.send");
+        definition
+            .steps
+            .push(renamed(only_step("mail.move"), "file"));
+        assert_eq!(
+            between(&definition, FindingKind::AfterFinal),
+            [pair("file", "only")]
+        );
+        // A step that uses its own approval: the step, then the question.
+        let mut definition = asked_first("message.send");
+        do_step(&mut definition, 1).inputs.insert(
+            "text".to_owned(),
+            Input::From(Reference::new("ask", ["approved"])),
+        );
+        assert_eq!(
+            between(&definition, FindingKind::UsesOwnApproval),
+            [pair("only", "ask")]
+        );
+        // Every other finding is about one step or none.
+        for (what, definition, _, _) in refused() {
+            for finding in check(&definition, &catalogue()).findings {
+                let two = matches!(
+                    finding.kind,
+                    FindingKind::AfterFinal | FindingKind::UsesOwnApproval
+                );
+                assert_eq!(finding.other.is_some(), two, "{what}: {finding:?}");
+            }
+        }
     }
 
     #[test]
