@@ -17,28 +17,32 @@
 //! - **Undo is for this run.** The way back from a change is kept in memory
 //!   and is never saved.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
+use async_trait::async_trait;
 use sovra_core::artifacts::{
     Artifact, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource, ArtifactVersion,
     clean_title,
 };
 use sovra_core::workflow_desk::{
     Asked, ChangeKind, DESK_RECORD, Decision, DeskCommand, DeskEvent, DeskRecord, DeskRefusal,
-    KeptWhy, MAX_WORKFLOWS, PersonAt, Proposal, ProposalId, Proposer, Settled, TurnOnFacts,
-    UNTITLED, ViewParts, WorkflowRow, WorkflowView, decide, evaluate_proposal, order_rows,
-    saved_text, turn_on_blockers, view, widened_words,
+    HelperAnswer, HelperRequest, KeptWhy, MAX_WORKFLOWS, OnWorkflow, PersonAt, Proposal,
+    ProposalId, Proposer, Settled, TurnOnFacts, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding,
+    WorkflowView, decide, evaluate_proposal, order_rows, saved_text, turn_on_blockers,
+    version_in_use, version_with_hash, view, widened_words,
 };
 use sovra_core::workflows::{
     ActionCatalogue, Applied, Definition, DefinitionHash, Edit, EditHistory, StepId, Widening,
-    WorkflowId, apply_edits, apply_reverse, builtin_actions, check, widenings,
+    WorkflowError, WorkflowId, apply_edits, apply_reverse, builtin_actions, check, widenings,
 };
 use sovra_core::{Event, MemoryStore, Timestamp};
+use tokio::sync::oneshot;
 
 use crate::artifacts::ArtifactRuntime;
+use crate::workflows::DefinitionSource;
 
 /// Changes that may wait their turn. A drag sends many small ones.
 const QUEUE: usize = 256;
@@ -50,9 +54,33 @@ const COULD_NOT_OPEN: &str = "Your workflows could not be opened. Try again.";
 const GONE: &str = "That workflow is no longer here.";
 const BUSY: &str = "Too many changes are waiting. Wait a moment and try again.";
 const NOT_DELETED: &str = "Sovra could not delete this workflow. It is still saved.";
+const DESK_CLOSED: &str = "The part of Sovra that keeps workflows has shut down.";
+/// How many versions of workflows the definition source keeps at hand.
+const VERSIONS_AT_HAND: usize = 64;
 
 enum Message {
     Command(DeskCommand),
+    /// A command from inside Sovra. Whoever sent it is handed the event that
+    /// answers it; the screens are told as for any command.
+    Asked {
+        command: DeskCommand,
+        reply: oneshot::Sender<DeskEvent>,
+    },
+    /// Where a workflow stands for whoever wants to run it.
+    Standing {
+        id: WorkflowId,
+        reply: oneshot::Sender<Result<WorkflowStanding, String>>,
+    },
+    /// One kept version of a workflow, by its hash.
+    Version {
+        id: WorkflowId,
+        hash: DefinitionHash,
+        reply: oneshot::Sender<Result<Option<Definition>, String>>,
+    },
+    /// Every workflow that is on.
+    OnList {
+        reply: oneshot::Sender<Result<Vec<OnWorkflow>, String>>,
+    },
     /// **Delete** was pressed on the Artifacts page. A workflow is deleted by
     /// the desk's rules wherever the request comes from.
     DeleteArtifact {
@@ -80,6 +108,7 @@ impl WorkflowDesk {
             events: events.clone(),
             catalogue: builtin_actions(),
             entries: None,
+            asked: Mutex::new(None),
         };
         let task = handle.spawn(worker.run(inbox));
         Self {
@@ -114,6 +143,17 @@ impl WorkflowDesk {
         }
     }
 
+    /// A way for other parts of the runtime to ask the desk and be answered.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the callers arrive with the next pieces")
+    )]
+    pub(crate) fn reader(&self) -> DeskReader {
+        DeskReader {
+            messages: self.messages.clone(),
+        }
+    }
+
     /// Lets the change that is being saved finish, and what is queued behind
     /// it, then ends the worker.
     pub(crate) async fn stop(self) {
@@ -123,6 +163,140 @@ impl WorkflowDesk {
             tracing::warn!("workflow changes were still being saved when Sovra stopped");
             task.abort();
         }
+    }
+}
+
+/// Asks the desk from inside the runtime and waits for its answer. Every ask
+/// goes through the desk's one queue, behind whatever is being saved.
+///
+/// Nothing here turns a workflow on, accepts a suggestion or deletes: the
+/// helper's door is [`Self::ask`], which takes a [`HelperRequest`] and nothing
+/// else, and the rest only read.
+#[derive(Clone)]
+pub(crate) struct DeskReader {
+    messages: Sender<Message>,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the callers arrive with the next pieces: the chat tools ask, and whatever \
+                  runs workflows reads the version in use"
+    )
+)]
+impl DeskReader {
+    async fn asked<T>(
+        &self,
+        message: impl FnOnce(oneshot::Sender<T>) -> Message,
+    ) -> Result<T, String> {
+        let (reply, answer) = oneshot::channel();
+        self.messages
+            .send(message(reply))
+            .await
+            .map_err(|_| DESK_CLOSED.to_owned())?;
+        answer.await.map_err(|_| DESK_CLOSED.to_owned())
+    }
+
+    /// Does one of the things Sovra's helper may ask for, and says how it
+    /// went: the workflow as it now is, the refusal with its reasons and fix,
+    /// or that the change waits for the person.
+    pub(crate) async fn ask(&self, request: HelperRequest) -> HelperAnswer {
+        let command = request.into_command();
+        match self.asked(|reply| Message::Asked { command, reply }).await {
+            Ok(event) => HelperAnswer::from_event(event),
+            Err(message) => HelperAnswer::Failed { message },
+        }
+    }
+
+    /// Whether a workflow is on, and the version runs start with.
+    pub(crate) async fn standing(&self, id: &WorkflowId) -> Result<WorkflowStanding, String> {
+        self.asked(|reply| Message::Standing {
+            id: id.clone(),
+            reply,
+        })
+        .await?
+    }
+
+    /// The kept version of a workflow with this hash, when there is one.
+    pub(crate) async fn version(
+        &self,
+        id: &WorkflowId,
+        hash: DefinitionHash,
+    ) -> Result<Option<Definition>, String> {
+        self.asked(|reply| Message::Version {
+            id: id.clone(),
+            hash,
+            reply,
+        })
+        .await?
+    }
+
+    /// Every workflow that is on, with the version in use and what starts it.
+    pub(crate) async fn on_workflows(&self) -> Result<Vec<OnWorkflow>, String> {
+        self.asked(|reply| Message::OnList { reply }).await?
+    }
+}
+
+/// Where the driver finds the version of a workflow a run keeps to: among the
+/// versions the desk keeps, by hash. A run that started before the latest
+/// turn-on finds its own, older version here.
+///
+/// A version never changes once kept, so the last few asked for stay at hand
+/// and a run that is read often does not queue at the desk each time.
+pub(crate) struct DeskDefinitions {
+    desk: DeskReader,
+    at_hand: Mutex<VecDeque<(WorkflowId, DefinitionHash, Arc<Definition>)>>,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the driver is given this when the app starts it, in the next piece"
+    )
+)]
+impl DeskDefinitions {
+    pub(crate) fn new(desk: DeskReader) -> Self {
+        Self {
+            desk,
+            at_hand: Mutex::new(VecDeque::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl DefinitionSource for DeskDefinitions {
+    async fn definition(
+        &self,
+        workflow: &WorkflowId,
+        hash: DefinitionHash,
+    ) -> Result<Option<Arc<Definition>>, WorkflowError> {
+        let found = self
+            .at_hand
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(id, kept, _)| id == workflow && *kept == hash)
+            .map(|(_, _, definition)| Arc::clone(definition));
+        if found.is_some() {
+            return Ok(found);
+        }
+        let Some(definition) = self
+            .desk
+            .version(workflow, hash)
+            .await
+            .map_err(WorkflowError::Unavailable)?
+        else {
+            return Ok(None);
+        };
+        let definition = Arc::new(definition);
+        let mut at_hand = self.at_hand.lock().unwrap_or_else(PoisonError::into_inner);
+        if at_hand.len() >= VERSIONS_AT_HAND {
+            at_hand.pop_front();
+        }
+        at_hand.push_back((workflow.clone(), hash, Arc::clone(&definition)));
+        Ok(Some(definition))
     }
 }
 
@@ -215,6 +389,14 @@ impl Stop {
     fn refused(asked: Asked, reason: &str) -> Self {
         Self::Refused(DeskRefusal::plain(asked, Proposer::Person, reason))
     }
+
+    /// Why, as one line, for a caller that is not a screen.
+    fn words(self) -> String {
+        match self {
+            Self::Refused(refusal) => refusal.words(),
+            Self::Failed(message) => message,
+        }
+    }
 }
 
 /// A change that has been saved.
@@ -236,6 +418,9 @@ struct Worker {
     catalogue: ActionCatalogue,
     /// `None` until the saved workflows have been read.
     entries: Option<BTreeMap<WorkflowId, Entry>>,
+    /// Who inside Sovra is waiting to hear how the command being handled
+    /// went. They are handed the first event it sends.
+    asked: Mutex<Option<oneshot::Sender<DeskEvent>>>,
 }
 
 impl Worker {
@@ -243,27 +428,135 @@ impl Worker {
         while let Ok(message) = inbox.recv().await {
             self.follow_catalogue();
             match message {
-                Message::Command(command) => {
-                    let (id, request_id) = named_in(&command);
-                    if let Err(stop) = self.act(command).await {
-                        self.emit(match stop {
-                            Stop::Refused(refusal) => DeskEvent::Refused {
-                                id,
-                                request_id,
-                                refusal,
-                            },
-                            Stop::Failed(message) => DeskEvent::Failed {
-                                id,
-                                request_id,
-                                message,
-                            },
-                        })
-                        .await;
-                    }
+                Message::Command(command) => self.answer(command).await,
+                Message::Asked { command, reply } => {
+                    *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = Some(reply);
+                    self.answer(command).await;
+                    // A command that sent nothing leaves its asker to hear
+                    // that the desk had no answer, not to wait for the next
+                    // command's.
+                    self.asked
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take();
                 }
                 Message::DeleteArtifact { id } => self.delete_artifact(id).await,
+                Message::Standing { id, reply } => {
+                    let _ = reply.send(self.standing(&id).await);
+                }
+                Message::Version { id, hash, reply } => {
+                    let _ = reply.send(self.version(&id, hash).await);
+                }
+                Message::OnList { reply } => {
+                    let _ = reply.send(self.on_workflows().await);
+                }
             }
         }
+    }
+
+    /// Handles one command and says how it went.
+    async fn answer(&mut self, command: DeskCommand) {
+        let (id, request_id) = named_in(&command);
+        if let Err(stop) = self.act(command).await {
+            self.emit(match stop {
+                Stop::Refused(refusal) => DeskEvent::Refused {
+                    id,
+                    request_id,
+                    refusal,
+                },
+                Stop::Failed(message) => DeskEvent::Failed {
+                    id,
+                    request_id,
+                    message,
+                },
+            })
+            .await;
+        }
+    }
+
+    /// Whether a workflow is on, and the version runs start with. For a
+    /// workflow that is on, a version in use that cannot be trusted is an
+    /// error, and never answered with the working copy.
+    async fn standing(&mut self, id: &WorkflowId) -> Result<WorkflowStanding, String> {
+        self.load().await.map_err(Stop::words)?;
+        let entry = self.entry(id).map_err(Stop::words)?;
+        let (on, title, record) = (
+            entry.record.on,
+            entry.row.title.clone(),
+            entry.record.clone(),
+        );
+        let artifact = self.saved(id).await.map_err(Stop::words)?;
+        let in_use = match version_in_use(id, &record, &artifact.versions) {
+            Ok(in_use) => in_use,
+            Err(problem) if on => {
+                tracing::warn!(workflow = %id, "the version in use cannot be trusted");
+                return Err(problem);
+            }
+            // Off, so nothing runs it. That its last version is in doubt is
+            // said when someone tries to turn it on or run it.
+            Err(_) => None,
+        };
+        Ok(WorkflowStanding {
+            id: id.clone(),
+            title,
+            on,
+            in_use,
+        })
+    }
+
+    async fn version(
+        &mut self,
+        id: &WorkflowId,
+        hash: DefinitionHash,
+    ) -> Result<Option<Definition>, String> {
+        self.load().await.map_err(Stop::words)?;
+        if self.entry(id).is_err() {
+            return Ok(None);
+        }
+        let Ok(artifact) = self.saved(id).await else {
+            return Ok(None);
+        };
+        Ok(version_with_hash(id, &artifact.versions, hash))
+    }
+
+    async fn on_workflows(&mut self) -> Result<Vec<OnWorkflow>, String> {
+        self.load().await.map_err(Stop::words)?;
+        let on: Vec<(WorkflowId, DeskRecord)> = self
+            .entries
+            .iter()
+            .flat_map(BTreeMap::iter)
+            .filter(|(_, entry)| entry.record.on)
+            .map(|(id, entry)| (id.clone(), entry.record.clone()))
+            .collect();
+        let mut found = Vec::new();
+        for (id, record) in on {
+            let Ok(artifact) = self.saved(&id).await else {
+                continue;
+            };
+            match version_in_use(&id, &record, &artifact.versions) {
+                Ok(Some(version)) => found.push(OnWorkflow {
+                    id,
+                    title: version.definition.title.clone(),
+                    hash: version.in_use.hash,
+                    when: version.definition.when,
+                }),
+                // It is on and has nothing that can be run: left out, and
+                // said to whoever tries to run it.
+                Ok(None) | Err(_) => {
+                    tracing::warn!(workflow = %id, "a workflow is on with no version that can be run");
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// The saved artifact of a workflow, read now.
+    async fn saved(&self, id: &WorkflowId) -> Result<Artifact, Stop> {
+        self.artifacts
+            .get(id.as_str())
+            .await
+            .filter(|found| found.kind == ArtifactKind::Workflow)
+            .ok_or_else(|| Stop::failed(GONE))
     }
 
     /// Takes up the list of actions as it is now. When it is not the list the
@@ -280,6 +573,14 @@ impl Worker {
     }
 
     async fn emit(&self, event: DeskEvent) {
+        let asked = self
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(reply) = asked {
+            let _ = reply.send(event.clone());
+        }
         let _ = self.events.send(Event::WorkflowDesk(event)).await;
     }
 
@@ -403,12 +704,7 @@ impl Worker {
     /// The saved artifact of a workflow and its working copy, read now.
     async fn working(&mut self, id: &WorkflowId) -> Result<(Artifact, Definition), Stop> {
         self.entry(id)?;
-        let artifact = self
-            .artifacts
-            .get(id.as_str())
-            .await
-            .filter(|found| found.kind == ArtifactKind::Workflow)
-            .ok_or_else(|| Stop::failed(GONE))?;
+        let artifact = self.saved(id).await?;
         let working = read_working(id, &artifact).map_err(Stop::Failed)?;
         Ok((artifact, working))
     }
@@ -1197,9 +1493,368 @@ fn unread_row(artifact: &Artifact, record: &DeskRecord, problem: Option<String>)
 
 #[cfg(test)]
 mod tests {
-    use sovra_core::workflows::{SequenceRef, Slot, Step, WaitFor, WaitStep};
+    use sovra_core::workflows::{
+        ActionName, DoStep, Input, SequenceRef, Slot, Step, Value, WaitFor, WaitStep, When,
+    };
 
     use super::*;
+
+    /// A desk with nothing behind it but memory, the events it sends, and the
+    /// artifact library it keeps workflows in.
+    struct Fixture {
+        desk: WorkflowDesk,
+        events: Receiver<Event>,
+        artifacts: ArtifactRuntime,
+        _folder: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let (sender, events) = async_channel::unbounded();
+            let artifacts = ArtifactRuntime::new(None, sender.clone(), folder.path().into(), None);
+            let desk = WorkflowDesk::start(
+                None,
+                artifacts.clone(),
+                sender,
+                &tokio::runtime::Handle::current(),
+            );
+            Self {
+                desk,
+                events,
+                artifacts,
+                _folder: folder,
+            }
+        }
+
+        /// The next event the desk sent to the screens.
+        async fn told(&self) -> DeskEvent {
+            loop {
+                let event = tokio::time::timeout(Duration::from_secs(10), self.events.recv())
+                    .await
+                    .expect("the desk answers")
+                    .expect("the desk is running");
+                if let Event::WorkflowDesk(event) = event {
+                    return event;
+                }
+            }
+        }
+
+        /// The person does something, and the screens are told how it went.
+        async fn person(&self, command: DeskCommand) -> DeskEvent {
+            self.desk.send(command);
+            self.told().await
+        }
+
+        async fn turn_on(&self, view: &WorkflowView) -> Box<WorkflowView> {
+            match self
+                .person(DeskCommand::TurnOn {
+                    id: view.id.clone(),
+                    seen: view.hash,
+                    by: PersonAt::ThisComputer,
+                })
+                .await
+            {
+                DeskEvent::TurnedOn { view } => view,
+                other => panic!("turned on: {other:?}"),
+            }
+        }
+    }
+
+    fn say(name: &str) -> Edit {
+        Edit::AddStep {
+            at: Slot::new(SequenceRef::Top, 0),
+            step: Step::Do(DoStep {
+                id: StepId::from(name),
+                action: ActionName::from("chat.say"),
+                connection: None,
+                inputs: [("text".to_owned(), Input::Value(Value::text("Hello")))].into(),
+            }),
+        }
+    }
+
+    fn rename(title: &str) -> Edit {
+        Edit::Rename {
+            title: Some(title.to_owned()),
+            description: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_helper_asks_the_desk_and_is_told_what_the_screens_are_told() {
+        let fixture = Fixture::new();
+        let desk = fixture.desk.reader();
+
+        let HelperAnswer::Created { view: made } = desk
+            .ask(HelperRequest::CreateDraft {
+                request_id: 4,
+                title: "Say hello".into(),
+                description: String::new(),
+            })
+            .await
+        else {
+            panic!("a draft is made");
+        };
+        let id = made.id.clone();
+        assert!(!made.on, "what the helper makes is off");
+        assert!(matches!(
+            fixture.told().await,
+            DeskEvent::Created {
+                request_id: 4,
+                by: Proposer::Helper,
+                ..
+            }
+        ));
+
+        // A change that widens nothing is made, and the view is the new one.
+        let HelperAnswer::Changed { view, widened } = desk
+            .ask(HelperRequest::ApplyEdits {
+                id: id.clone(),
+                edits: vec![rename("Greet")],
+            })
+            .await
+        else {
+            panic!("a harmless change is made");
+        };
+        assert_eq!(view.definition.title, "Greet");
+        assert_eq!(widened, Vec::new());
+        assert!(matches!(fixture.told().await, DeskEvent::Changed { .. }));
+
+        // One that lets the workflow do more waits for the person.
+        let HelperAnswer::WaitingForPerson {
+            view: waiting,
+            proposal,
+        } = desk
+            .ask(HelperRequest::ApplyEdits {
+                id: id.clone(),
+                edits: vec![say("hello")],
+            })
+            .await
+        else {
+            panic!("a widening change waits");
+        };
+        assert_eq!(waiting.definition, view.definition, "nothing was changed");
+        assert_eq!(waiting.proposals.len(), 1);
+        assert_eq!(waiting.proposals[0].id, proposal);
+        assert!(matches!(
+            fixture.told().await,
+            DeskEvent::ProposalWaiting { .. }
+        ));
+
+        // A refusal comes back with its reason, for the helper to act on.
+        let HelperAnswer::Refused(refusal) = desk
+            .ask(HelperRequest::ApplyEdits {
+                id: id.clone(),
+                edits: vec![Edit::RemoveStep {
+                    step: StepId::from("nobody"),
+                }],
+            })
+            .await
+        else {
+            panic!("refused");
+        };
+        assert_eq!(refusal.by, Proposer::Helper);
+        assert_eq!(
+            refusal.reasons,
+            ["There is no step called \"nobody\" in this workflow."]
+        );
+        assert!(matches!(fixture.told().await, DeskEvent::Refused { .. }));
+
+        let HelperAnswer::Opened { view: opened } =
+            desk.ask(HelperRequest::Open { id: id.clone() }).await
+        else {
+            panic!("opened");
+        };
+        assert_eq!(opened.definition, view.definition);
+        let HelperAnswer::Listed { workflows } = desk.ask(HelperRequest::List).await else {
+            panic!("listed");
+        };
+        assert_eq!(workflows.len(), 1);
+        assert!(workflows[0].proposal_waiting && !workflows[0].on);
+
+        // A workflow that is not there is said plainly, not left unanswered.
+        assert_eq!(
+            desk.ask(HelperRequest::Open {
+                id: WorkflowId::from("art-0-0")
+            })
+            .await,
+            HelperAnswer::Failed {
+                message: GONE.into()
+            }
+        );
+        fixture.desk.stop().await;
+        assert_eq!(
+            desk.ask(HelperRequest::List).await,
+            HelperAnswer::Failed {
+                message: DESK_CLOSED.into()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn what_runs_is_the_version_that_was_turned_on() {
+        let fixture = Fixture::new();
+        let desk = fixture.desk.reader();
+        let definitions = DeskDefinitions::new(desk.clone());
+        let DeskEvent::Created { view: made, .. } = fixture
+            .person(DeskCommand::CreateDraft {
+                request_id: 1,
+                title: "Say hello".into(),
+                description: String::new(),
+                by: Proposer::Person,
+            })
+            .await
+        else {
+            panic!("made");
+        };
+        let id = made.id.clone();
+        let DeskEvent::Changed { view: first, .. } = fixture
+            .person(DeskCommand::ApplyEdits {
+                id: id.clone(),
+                edits: vec![say("hello")],
+                by: Proposer::Person,
+            })
+            .await
+        else {
+            panic!("a step is added");
+        };
+
+        // Never turned on: it is off, and there is nothing to run.
+        let standing = desk.standing(&id).await.unwrap();
+        assert!(!standing.on);
+        assert_eq!(standing.in_use, None);
+        assert_eq!(standing.title, "Say hello");
+        assert_eq!(desk.on_workflows().await.unwrap(), Vec::new());
+        assert_eq!(definitions.definition(&id, first.hash).await, Ok(None));
+
+        fixture.turn_on(&first).await;
+        let standing = desk.standing(&id).await.unwrap();
+        assert!(standing.on);
+        let in_use = standing.in_use.unwrap();
+        assert_eq!(in_use.definition, first.definition);
+        assert_eq!(in_use.in_use.hash, first.hash);
+        assert_eq!(
+            desk.on_workflows().await.unwrap(),
+            [OnWorkflow {
+                id: id.clone(),
+                title: "Say hello".into(),
+                hash: first.hash,
+                when: When::ByHand,
+            }]
+        );
+
+        // The working copy moves on. What runs does not.
+        let DeskEvent::Changed { view: second, .. } = fixture
+            .person(DeskCommand::ApplyEdits {
+                id: id.clone(),
+                edits: vec![rename("Greet")],
+                by: Proposer::Person,
+            })
+            .await
+        else {
+            panic!("renamed");
+        };
+        let standing = desk.standing(&id).await.unwrap();
+        assert_eq!(standing.title, "Greet", "the working copy's title");
+        assert_eq!(standing.in_use.unwrap().definition, first.definition);
+        assert_eq!(definitions.definition(&id, second.hash).await, Ok(None));
+
+        // A new version is turned on. A run that started with the first one
+        // still finds it.
+        fixture.turn_on(&second).await;
+        assert_eq!(
+            desk.standing(&id).await.unwrap().in_use.unwrap().definition,
+            second.definition
+        );
+        for seen in [&first, &second] {
+            let found = definitions.definition(&id, seen.hash).await.unwrap();
+            assert_eq!(found.as_deref(), Some(&seen.definition));
+        }
+        assert_eq!(
+            definitions
+                .definition(&WorkflowId::from("art-0-0"), first.hash)
+                .await,
+            Ok(None)
+        );
+        assert_eq!(desk.on_workflows().await.unwrap()[0].title, "Greet");
+
+        // Off: nothing is on, and the version last in use is still known.
+        assert!(matches!(
+            fixture
+                .person(DeskCommand::TurnOff { id: id.clone() })
+                .await,
+            DeskEvent::TurnedOff { .. }
+        ));
+        let standing = desk.standing(&id).await.unwrap();
+        assert!(!standing.on && standing.in_use.is_some());
+        assert_eq!(desk.on_workflows().await.unwrap(), Vec::new());
+
+        assert!(desk.standing(&WorkflowId::from("art-0-0")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_version_in_use_that_was_changed_behind_the_desk_is_not_run() {
+        let fixture = Fixture::new();
+        let desk = fixture.desk.reader();
+        let DeskEvent::Created { view: made, .. } = fixture
+            .person(DeskCommand::CreateDraft {
+                request_id: 1,
+                title: "Say hello".into(),
+                description: String::new(),
+                by: Proposer::Person,
+            })
+            .await
+        else {
+            panic!("made");
+        };
+        let id = made.id.clone();
+        let DeskEvent::Changed { view, .. } = fixture
+            .person(DeskCommand::ApplyEdits {
+                id: id.clone(),
+                edits: vec![say("hello")],
+                by: Proposer::Person,
+            })
+            .await
+        else {
+            panic!("a step is added");
+        };
+        fixture.turn_on(&view).await;
+        let DeskEvent::Changed { view: other, .. } = fixture
+            .person(DeskCommand::ApplyEdits {
+                id: id.clone(),
+                edits: vec![rename("Something else")],
+                by: Proposer::Person,
+            })
+            .await
+        else {
+            panic!("renamed");
+        };
+
+        // Another text is put where the version in use is kept.
+        let other_text = saved_text(&other.definition).unwrap();
+        fixture
+            .artifacts
+            .update(id.as_str(), |artifact| {
+                artifact.versions[0].content = other_text;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let said = desk.standing(&id).await.unwrap_err();
+        assert_eq!(
+            said,
+            "The version of this workflow that is kept is not the one that was turned on, so \
+             Sovra will not run it. Turn it on again."
+        );
+        assert_eq!(
+            desk.on_workflows().await.unwrap(),
+            Vec::new(),
+            "it is not offered to whatever starts runs"
+        );
+        // The working copy was not handed out in its place.
+        let definitions = DeskDefinitions::new(desk.clone());
+        assert_eq!(definitions.definition(&id, view.hash).await, Ok(None));
+    }
 
     fn one_change(draft: &Definition) -> (Vec<Edit>, Applied) {
         let edits = vec![Edit::AddStep {
@@ -1243,6 +1898,7 @@ mod tests {
             records: Records::Session(BTreeMap::new()),
             events,
             catalogue: ActionCatalogue::default(),
+            asked: Mutex::new(None),
             entries: Some(BTreeMap::from([(
                 id.clone(),
                 Entry {

@@ -1369,8 +1369,8 @@ new version into use. Turning off needs only the record, so it works for a
 workflow whose saved file cannot be read. A workflow that is on is not
 deleted, from either page, until it is turned off.
 
-**Nothing reads the version in use yet.** A driver finds it in the artifact's
-versions at `in_use.version`, and checks its hash against `in_use.hash`.
+**The version in use is read through the desk**, never from the working copy.
+See [Asking the desk from inside Sovra](#asking-the-desk-from-inside-sovra).
 
 ### Bringing a version back
 
@@ -1405,3 +1405,30 @@ picture is not in it: a screen calls `layout` on the working copy.
   workflow with very many versions is written in full on every edit.
 - A record that cannot be read leaves its workflow out of the list. The
   artifact stays in Artifacts.
+
+## Asking the desk from inside Sovra
+
+Other parts of the runtime reach the desk through `DeskReader`
+(`WorkflowDesk::reader`). Every ask goes through the desk's one queue, behind
+whatever is being saved, and waits for its answer. Nothing calls it yet but
+tests: the chat tools and the piece that runs workflows are its callers.
+
+| Method | Gives back |
+| --- | --- |
+| `ask(HelperRequest)` | `HelperAnswer`: the list, the workflow as it now is, the change that was made with what it widens, "waiting for the person" with the suggestion's name, the refusal with its reasons and fix, or a failure in plain words. The screens are sent the same event as for any command |
+| `standing(id)` | `WorkflowStanding`: the working copy's title, whether the workflow is on, and the version in use |
+| `version(id, hash)` | The kept version with that hash, the newest first |
+| `on_workflows()` | Every workflow that is on: its id, the title and hash of the version in use, and its **When** |
+
+- **`ask` takes a `HelperRequest` and nothing else**, so code that acts for
+  the helper still has no way to turn a workflow on, accept a suggestion,
+  restore or delete.
+- **The version in use is checked, never guessed.** `version_in_use` reads
+  the kept version the record names and compares its hash with the one that
+  was turned on. A version that is missing, cannot be read or is another
+  text is an error in plain words ("…so Sovra will not run it. Turn it on
+  again."). The working copy is never handed out in its place.
+- **`DeskDefinitions` is the driver's `DefinitionSource`.** It finds a version
+  by hash among the kept versions, so a run that started before the latest
+  turn-on still finds its own. A version never changes once kept, so the
+  last 64 asked for stay at hand.

@@ -1154,3 +1154,166 @@ fn a_limit_that_goes_up_is_a_widening_the_helper_cannot_make_alone() {
     );
     assert!(matches!(decision, Decision::Wait(_)), "{decision:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Asking from inside Sovra, and the version in use
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_helper_is_told_what_the_event_says() {
+    let view = seen_as("a", "Asked about");
+    let refusal = DeskRefusal::plain(Asked::Edit, Proposer::Helper, "No.").with_fix("Try this.");
+    assert_eq!(
+        HelperAnswer::from_event(DeskEvent::Listed {
+            workflows: vec![row("a", "One", 1)]
+        }),
+        HelperAnswer::Listed {
+            workflows: vec![row("a", "One", 1)]
+        }
+    );
+    assert_eq!(
+        HelperAnswer::from_event(DeskEvent::Opened { view: view.clone() }),
+        HelperAnswer::Opened { view: view.clone() }
+    );
+    assert_eq!(
+        HelperAnswer::from_event(DeskEvent::Created {
+            request_id: 3,
+            by: Proposer::Helper,
+            view: view.clone()
+        }),
+        HelperAnswer::Created { view: view.clone() }
+    );
+    assert_eq!(
+        HelperAnswer::from_event(changed(&view)),
+        HelperAnswer::Changed {
+            view: view.clone(),
+            widened: Vec::new()
+        }
+    );
+    assert_eq!(
+        HelperAnswer::from_event(DeskEvent::ProposalWaiting {
+            view: view.clone(),
+            proposal: ProposalId(4)
+        }),
+        HelperAnswer::WaitingForPerson {
+            view: view.clone(),
+            proposal: ProposalId(4)
+        }
+    );
+    assert_eq!(
+        HelperAnswer::from_event(DeskEvent::Refused {
+            id: None,
+            request_id: None,
+            refusal: refusal.clone()
+        }),
+        HelperAnswer::Refused(refusal)
+    );
+    assert_eq!(
+        HelperAnswer::from_event(DeskEvent::Failed {
+            id: None,
+            request_id: None,
+            message: "Sovra could not save this change.".into()
+        }),
+        HelperAnswer::Failed {
+            message: "Sovra could not save this change.".into()
+        }
+    );
+    // Nothing a helper may ask ends in one of these, and if one arrived it
+    // would not be passed off as the helper's doing.
+    for event in [
+        DeskEvent::TurnedOn { view: view.clone() },
+        DeskEvent::TurnedOff { view: view.clone() },
+        DeskEvent::Deleted {
+            id: WorkflowId::from("a"),
+        },
+        DeskEvent::ProposalSettled {
+            view,
+            proposal: ProposalId(1),
+            outcome: Settled::Accepted,
+        },
+    ] {
+        assert!(matches!(
+            HelperAnswer::from_event(event),
+            HelperAnswer::Failed { .. }
+        ));
+    }
+}
+
+#[test]
+fn the_version_in_use_is_the_one_that_was_turned_on_and_never_the_working_copy() {
+    let turned_on = says_hello();
+    let mut record = DeskRecord::default();
+    assert_eq!(version_in_use(&id(), &record, &[]), Ok(None), "never on");
+
+    let versions = [kept(&turned_on, 20)];
+    record.turn_on(turned_on.hash(), 0, PersonAt::ThisComputer, Timestamp(20));
+    let found = version_in_use(&id(), &record, &versions)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.definition, turned_on);
+    assert_eq!(found.in_use.hash, turned_on.hash());
+
+    // Turned off, it is still the version that was last in use.
+    record.turn_off();
+    assert!(version_in_use(&id(), &record, &versions).unwrap().is_some());
+}
+
+#[test]
+fn a_kept_version_that_is_not_what_was_turned_on_is_refused_in_plain_words() {
+    let turned_on = says_hello();
+    let other = apply_edits(&turned_on, &[add(1, notify("tell"))], &builtin_actions())
+        .unwrap()
+        .definition;
+    let mut record = DeskRecord::default();
+    record.turn_on(turned_on.hash(), 0, PersonAt::ThisComputer, Timestamp(20));
+
+    // Another text sits where the version in use should be.
+    let said = version_in_use(&id(), &record, &[kept(&other, 20)]).unwrap_err();
+    assert_eq!(
+        said,
+        "The version of this workflow that is kept is not the one that was turned on, so Sovra \
+         will not run it. Turn it on again."
+    );
+    // The version is not there at all.
+    let said = version_in_use(&id(), &record, &[]).unwrap_err();
+    assert!(said.contains("can no longer be found"), "{said}");
+    // It cannot be read.
+    let broken = ArtifactVersion {
+        content: "{ not a workflow".into(),
+        saved_at: Timestamp(20),
+    };
+    let said = version_in_use(&id(), &record, &[broken]).unwrap_err();
+    assert!(said.contains("cannot be read"), "{said}");
+    // The same text under another workflow's name is not this workflow's.
+    let mut elsewhere = turned_on;
+    elsewhere.id = WorkflowId::from("art-9-9");
+    let mut record = DeskRecord::default();
+    record.turn_on(elsewhere.hash(), 0, PersonAt::ThisComputer, Timestamp(20));
+    assert!(version_in_use(&id(), &record, &[kept(&elsewhere, 20)]).is_err());
+}
+
+#[test]
+fn an_older_version_is_found_by_its_hash_for_a_run_that_started_with_it() {
+    let first = says_hello();
+    let second = apply_edits(&first, &[add(1, notify("tell"))], &builtin_actions())
+        .unwrap()
+        .definition;
+    let versions = [kept(&first, 10), kept(&second, 30)];
+    assert_eq!(
+        version_with_hash(&id(), &versions, first.hash()),
+        Some(first.clone())
+    );
+    assert_eq!(
+        version_with_hash(&id(), &versions, second.hash()),
+        Some(second.clone())
+    );
+    let never_kept = apply_edits(&second, &[rename("Third")], &builtin_actions())
+        .unwrap()
+        .definition;
+    assert_eq!(version_with_hash(&id(), &versions, never_kept.hash()), None);
+    // Another workflow's versions are not searched for it.
+    assert_eq!(
+        version_with_hash(&WorkflowId::from("art-9-9"), &versions, first.hash()),
+        None
+    );
+}
