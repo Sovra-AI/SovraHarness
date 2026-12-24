@@ -508,6 +508,22 @@ impl Service {
         let driver = match &self.driver {
             Driver::Ready(driver) => driver.clone(),
             Driver::Starting => {
+                // What a screen asked to be shown is remembered, and shown
+                // once the driver is up without being asked for again. A
+                // change is not remembered: a person presses again.
+                match &command {
+                    WorkflowCommand::OpenRun { run } => self.watched = Some(run.clone()),
+                    WorkflowCommand::ListRuns { workflow } => {
+                        self.listed = Some(workflow.clone());
+                    }
+                    WorkflowCommand::RunNow { .. }
+                    | WorkflowCommand::StopRun { .. }
+                    | WorkflowCommand::StopWorkflow { .. }
+                    | WorkflowCommand::StopEverything { .. }
+                    | WorkflowCommand::ResumeEverything
+                    | WorkflowCommand::Answer { .. }
+                    | WorkflowCommand::ListQuestions => {}
+                }
                 self.parts
                     .tell(WorkflowEvent::Refused(command.refused(STARTING_UP)))
                     .await;
@@ -594,6 +610,9 @@ impl Service {
                     let command = WorkflowCommand::OpenRun { run };
                     self.parts.tell(not_done(&command, &error, false)).await;
                 }
+                // Nobody is waiting to hear, and a run that is not there
+                // will not be there next time either.
+                Err(DriverError::Workflow(WorkflowError::NotFound(_))) => self.watched = None,
                 Err(error) => tracing::warn!(%error, "the watched run could not be read"),
             }
         }

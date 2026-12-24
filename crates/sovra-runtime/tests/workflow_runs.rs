@@ -150,8 +150,20 @@ impl Computer {
         Arc::new(Store::on(&self.disk, &Life::long()))
     }
 
+    /// Starts Sovra and waits until it can run workflows. The driver comes
+    /// up behind the runtime, and until it has, every command is answered
+    /// "still starting up": a test that is not about that waits here, however
+    /// busy the computer is.
     fn start(&self) -> Screen {
-        self.start_with(WorkflowStoreTaker::ready(self.store()))
+        let mut screen = self.start_with(WorkflowStoreTaker::ready(self.store()));
+        screen.until("the driver to come up", |screen| {
+            screen
+                .told
+                .iter()
+                .any(|event| matches!(event, WorkflowEvent::Standing(_)))
+                .then_some(())
+        });
+        screen
     }
 
     /// Starts Sovra with the store for runs still to be handed over.
@@ -1218,6 +1230,37 @@ fn a_command_that_arrives_before_the_driver_is_up_is_told_to_try_again() {
     });
     let run = screen.started(&on, "press-1");
     screen.question(&run);
+    screen.close();
+}
+
+#[test]
+fn a_run_opened_while_sovra_starts_up_is_shown_once_it_is_up() {
+    let computer = Computer::that_keeps_workflows();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("Left waiting");
+    let left = screen.started(&on, "press-1");
+    screen.question(&left);
+    screen.close();
+
+    // Sovra starts again, and a screen opens the run before the driver is up.
+    let (mut screen, giver) = computer.start_before_the_store();
+    screen.send(WorkflowCommand::OpenRun { run: left.clone() });
+    assert_eq!(
+        screen.refusal().reason,
+        "Sovra is still starting up. Try again in a moment."
+    );
+    assert!(screen.runs.watched.is_none());
+
+    // The driver comes up, and the run is shown without being asked for again.
+    giver.give(computer.store());
+    screen.until("the run that was opened early to be shown", |screen| {
+        screen
+            .runs
+            .watched
+            .as_ref()
+            .filter(|watched| watched.run == left && watched.in_progress)
+            .map(|_| ())
+    });
     screen.close();
 }
 

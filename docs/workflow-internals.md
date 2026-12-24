@@ -1797,7 +1797,10 @@ runs an earlier Sovra left. A store that cannot be reached is tried again.
 | The database could not be opened | "Sovra could not open where it keeps workflow runs, so workflows cannot run. Restart Sovra to try again." |
 
 When the driver is up, the open questions and how things stand are told
-without anyone asking, so a bell and a card are right after a restart.
+without anyone asking, so a bell and a card are right after a restart. A run
+or a workflow's runs that a screen asked to be shown while Sovra was starting
+up are remembered and shown then too. A change is not remembered: the person
+presses again.
 
 ### The commands
 

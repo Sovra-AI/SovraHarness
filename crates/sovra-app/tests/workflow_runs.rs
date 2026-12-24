@@ -771,6 +771,7 @@ fn a_run_finishes_after_sovra_stops_dead_at_any_entry_and_nothing_is_saved_twice
         // This Sovra lives until the entry is on the disk. Whatever it asks
         // before then is answered.
         let mut answered = false;
+        let mut refusals = 0;
         let give_up = std::time::Instant::now() + EVENT_WAIT;
         while !life.is_over() {
             assert!(
@@ -778,6 +779,12 @@ fn a_run_finishes_after_sovra_stops_dead_at_any_entry_and_nothing_is_saved_twice
                 "entry {entry}: the run never wrote that many entries"
             );
             sovra.take(Duration::from_millis(50));
+            // A press that came before Sovra could run workflows was told to
+            // try again, and is made again. It is the same press.
+            if sovra.refused.len() > refusals {
+                refusals = sovra.refused.len();
+                sovra.press(&on, "press-1");
+            }
             let run = sovra.starts.first().and_then(StartAnswer::run).cloned();
             if let Some(question) = run.and_then(|run| sovra.question(&run))
                 && !answered
