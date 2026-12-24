@@ -3,12 +3,130 @@
 use std::sync::Arc;
 
 use async_channel::Sender;
+use sovra_core::workflow_chat::{is_workflow_chat, keep_workflow_lines, workflow_line_events};
 use sovra_core::{ChatThread, Event, MemoryStore, Timestamp};
 
 enum Action {
     Load,
     Save(Box<ChatThread>),
     Delete { session: String, at: Timestamp },
+    Say(Box<Say>),
+}
+
+/// One line to add to a conversation that Sovra itself writes into, such as a
+/// workflow's own chat.
+struct Say {
+    /// The conversation as it is made when this line is its first. Its id
+    /// says which conversation the line goes into.
+    first: ChatThread,
+    /// The line. Its id is its key: a line whose id is already in the
+    /// conversation is not added a second time.
+    line: sovra_core::ChatMessage,
+    at: Timestamp,
+    heard: tokio::sync::oneshot::Sender<Result<Said, NotSaid>>,
+}
+
+/// What became of a line that was to be added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Said {
+    Added,
+    /// A line with this key was already there. Nothing was changed.
+    AlreadyThere,
+}
+
+/// Why a line was not added, or may not have been.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotSaid {
+    /// Chats are kept nowhere on this computer right now. Nothing was changed.
+    NowhereToKeep,
+    /// The conversation could not be read. Nothing was changed.
+    CouldNotOpen,
+    /// The conversation was written and the store did not confirm it.
+    NotConfirmed,
+}
+
+/// Adds lines to conversations through the one ordered owner of saved chats,
+/// so a line never races a snapshot of the same conversation.
+#[derive(Clone)]
+pub(crate) struct ChatLines {
+    commands: Sender<Action>,
+}
+
+impl ChatLines {
+    /// Asks for `line` to be added to the conversation `first` names. When
+    /// that conversation is not saved yet it starts as `first`; when it is,
+    /// the saved one is kept as it is and only the line is added. `None`
+    /// means chats have stopped and nothing was taken in.
+    pub(crate) fn say(
+        &self,
+        first: ChatThread,
+        line: sovra_core::ChatMessage,
+        at: Timestamp,
+    ) -> Option<tokio::sync::oneshot::Receiver<Result<Said, NotSaid>>> {
+        let (heard, hears) = tokio::sync::oneshot::channel();
+        self.commands
+            .try_send(Action::Say(Box::new(Say {
+                first,
+                line,
+                at,
+                heard,
+            })))
+            .ok()
+            .map(|()| hears)
+    }
+}
+
+/// Adds one line to its conversation, once, and says what an open window is
+/// to be sent about it.
+async fn say(
+    store: Option<&Arc<dyn MemoryStore>>,
+    say: &Say,
+) -> Result<(Said, Vec<Event>), NotSaid> {
+    let Some(store) = store else {
+        return Err(NotSaid::NowhereToKeep);
+    };
+    let found = store.chat_thread(&say.first.id).await.map_err(|error| {
+        tracing::warn!(%error, "failed to open a conversation to add a line");
+        NotSaid::CouldNotOpen
+    })?;
+    let before = found.unwrap_or_else(|| say.first.clone());
+    if before.messages.iter().any(|line| line.id == say.line.id) {
+        // The line is saved. A window that has never heard of the chat is
+        // told of it whole. One that holds it is sent nothing more: the
+        // line's own events a second time would write its words twice.
+        let known = Event::ChatHistoryLoaded {
+            threads: vec![before],
+        };
+        return Ok((Said::AlreadyThere, vec![known]));
+    }
+    let mut thread = before.clone();
+    thread.messages.push(say.line.clone());
+    thread.refresh_summary(say.at.max(thread.updated_at));
+    store.save_chat_thread(&thread).await.map_err(|error| {
+        tracing::warn!(%error, "failed to save a conversation after adding a line");
+        NotSaid::NotConfirmed
+    })?;
+    // Saved first, told second: a window is never shown a line that is not kept.
+    Ok((Said::Added, workflow_line_events(before, &say.line)))
+}
+
+/// What is written when a window saves its copy of a conversation. A
+/// workflow's own chat is laid over what is stored, so a line the workflow
+/// wrote that the window has not yet seen is not dropped by the save. `Err`
+/// means what is stored could not be read, and nothing may be written yet.
+async fn to_write(
+    store: &Arc<dyn MemoryStore>,
+    snapshot: &ChatThread,
+) -> Result<ChatThread, sovra_core::MemoryError> {
+    if !is_workflow_chat(&snapshot.id) {
+        return Ok(snapshot.clone());
+    }
+    // A chat the person deleted is not found here, and is saved as the
+    // window has it, as every other chat is.
+    Ok(match store.chat_thread(&snapshot.id).await? {
+        Some(stored) => keep_workflow_lines(&stored, snapshot.clone()),
+        None => snapshot.clone(),
+    })
 }
 
 /// How often reading the saved chats is tried before giving up.
@@ -163,9 +281,14 @@ impl ChatHistoryRuntime {
                 Applied::Loaded(false)
             }
             Action::Save(thread) => {
-                if let Some(store) = store
-                    && let Err(error) = store.save_chat_thread(&thread).await
-                {
+                let Some(store) = store else {
+                    return Applied::Done;
+                };
+                let written = match to_write(store, &thread).await {
+                    Ok(merged) => store.save_chat_thread(&merged).await,
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = written {
                     tracing::warn!(%error, "failed to save chat thread");
                     return Applied::NotWritten(Action::Save(thread));
                 }
@@ -180,6 +303,37 @@ impl ChatHistoryRuntime {
                 }
                 Applied::Done
             }
+            Action::Say(asked) => {
+                // Never kept to be tried again: whoever asked hears how it
+                // ended and asks again with the same key if they want to.
+                let ended = match say(store, &asked).await {
+                    Ok((said, to_window)) => {
+                        // The window may be closed or gone. The line is
+                        // saved either way.
+                        for event in to_window {
+                            let _ = events.send(event).await;
+                        }
+                        Ok(said)
+                    }
+                    Err(not_said) => Err(not_said),
+                };
+                let _ = asked.heard.send(ended);
+                Applied::Done
+            }
+        }
+    }
+
+    /// The way to add single lines to conversations Sovra itself writes into.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "used once the workflow action runner is given to the driver at start-up"
+        )
+    )]
+    pub(crate) fn lines(&self) -> ChatLines {
+        ChatLines {
+            commands: self.commands.clone(),
         }
     }
 
@@ -232,6 +386,7 @@ mod tests {
                 Action::Load => "load".to_owned(),
                 Action::Save(thread) => format!("save {} {}", thread.id, thread.title),
                 Action::Delete { session, .. } => format!("delete {session}"),
+                Action::Say(asked) => format!("say {} {}", asked.first.id, asked.line.id),
             })
             .collect()
     }

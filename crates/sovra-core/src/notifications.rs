@@ -62,6 +62,8 @@ pub enum NotificationKind {
     General,
     /// A coding agent: it needs the person, finished, or could not carry on.
     Agent,
+    /// A workflow's own **Show a notification** step.
+    Workflow,
 }
 
 /// The one button an item offers.

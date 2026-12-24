@@ -13,6 +13,7 @@ mod project;
 mod property_list;
 mod text;
 mod vector;
+mod workflow_files;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Cursor, Read as _, Seek as _, Write as _};
@@ -31,6 +32,7 @@ const MAX_MEDIA_PARTS: usize = 12;
 pub use clustering::RaptorClusterer;
 pub use index::LocalFileIndex;
 pub use project::LocalProjectFiles;
+pub use workflow_files::LocalWorkflowFiles;
 const MAX_DECODED_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
