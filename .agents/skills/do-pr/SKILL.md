@@ -10,6 +10,12 @@ only. For a multi-repository request process each PR independently under its
 own repository's rules. Locate the checkout from the working directory and
 verified Git remote, without assuming a user name or a fixed checkout path.
 
+Target 30 minutes from pickup through verified landing. Include time already
+spent on a paused claim. Record queue, build, MCP, review and merge times.
+Review the diff and check for blockers while waiting for a build. At the
+deadline report the specific blocker and remaining checks. Never approve
+by timeout or start a second worker on this PR.
+
 For a mobile PR, use Desktop dependency in AGENTS.md. Independent changes
 need no desktop slot. Reuse a verified main session for a live connection.
 Build only a linked desktop revision needed by the mobile change.
@@ -20,8 +26,12 @@ Build only a linked desktop revision needed by the mobile change.
 2. Follow the Desktop PR handoff in AGENTS.md. Compare the proposed tree using
    scripts/pr_merge_check.py before requesting any build slot. For the same
    owner-tested tree, proceed to landing without CI, MCP or mobile checks.
-   If integration changes code, verify the combined candidate once. Credit
-   pre-PR testing to the owner. Target a decision within 30 minutes.
+   If integration changes code, verify the combined candidate once with
+   `scripts/pr-ci` and live MCP. Credit pre-PR testing to the owner.
+   Apply the source version and site rules in AGENTS.md. For a generated
+   version-only follow-up, `scripts/pr-ci version-checks` runs both required
+   checks in one queue slot with a separate tools cache. Never use it in
+   place of CI or MCP for changed code.
 3. Recheck the reviewed revisions before landing. Reassess changed code.
    Respect branch protections and required approvals. Merge only when
    authorized, using the reviewed head as the expected commit. Never force.

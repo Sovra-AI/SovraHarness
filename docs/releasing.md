@@ -33,6 +33,16 @@ Record user-facing notes under **Unreleased** in the changelog or in
 for an offline reminder about waiting changes; its first line does not decide
 the version level for the current change.
 
+## Check integration before publication
+
+After committing your change, fetch main. From trusted main run
+`python3 scripts/pr_merge_check.py <main-sha> <pr-head-sha>` with the full
+commit IDs before starting CI and MCP. Exit 0 means you can test the head
+as planned. For exit 2 inspect the merge delta, resolve conflicts and test
+the combined candidate per [desktop handoff](../AGENTS.md#desktop-pr-handoff).
+For exit 3 check whether the work already landed. Investigate other errors.
+Recheck if main or the head changes before publication.
+
 ## Merge an owner-tested desktop PR
 
 The owner completes CI and live verification before opening the PR on another
@@ -45,7 +55,9 @@ result on main and sync the clean local branch. Skip repeated builds and
 device tests. If conflict resolution or fixes change the code, flag it for
 testing on the development machine. Keep the source version and site steps
 below. For an outstanding version-only commit run check-release and check-docs
-without repeating the full CI gate. Report where testing happened.
+without repeating the full CI gate. Queue `scripts/pr-ci version-checks`
+to run both in one slot, separate from any active desktop build cache.
+Report where testing happened.
 
 ## Push a tested source version
 

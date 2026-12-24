@@ -292,9 +292,23 @@ Use [start-harness-pr-watcher](.agents/skills/start-harness-pr-watcher/SKILL.md)
 session. It syncs main, pauses for one ready PR and runs this repository's
 PR workflow through the agent. It resumes after verifying the merge on GitHub
 and local main. Keep the session open. On failure inspect the paused PR.
-Run `python3 scripts/install_pr_watchers.py` once per repository on each
-computer (Windows can use `py -3`). Open a new Codex, Claude Code,
-Antigravity, OpenCode or Grok session to pick up the skills.
+All six [coding skills](.agents/skills/) live in this checkout. On each
+computer run `python3 scripts/install_pr_watchers.py` from trusted Harness
+main, or `py -3 scripts/install_pr_watchers.py` on Windows. Reopen Codex,
+Claude Code, Antigravity, OpenCode or Grok. Installation starts no watchers.
+Use the matching checkout when running a watcher.
+
+| Skill | Purpose |
+| --- | --- |
+| `create-pr` | Publish the PR with its verified desktop dependency |
+| `do-pr` | Review and process a PR using the target repository’s rules |
+| `start-harness-pr-watcher` | Watch SovraHarness |
+| `start-adriod-pr-watcher` | Watch SovraAndroid |
+| `start-ios-pr-watcher` | Watch SovraiOSNative |
+| `sovra-release` | Record and verify the source version |
+
+See [PR setup and timing](docs/development.md#pr-setup-and-timing) for the
+30-minute target, platform requirements and cleanup.
 
 </details>
 
