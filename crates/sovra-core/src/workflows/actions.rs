@@ -212,11 +212,8 @@ impl ActionOutcome {
     /// else leaves the step as needing to be fixed by hand, and an undo nobody
     /// can vouch for says so.
     pub fn undo_event(&self, undo: &UndoStarted) -> RunEvent {
-        let failed = |reason: String| RunEvent::UndoFailed {
-            step: undo.step.clone(),
-            occurrence: undo.occurrence.clone(),
-            reason,
-        };
+        // A reason of any length is cut to what a run's history keeps.
+        let failed = |reason: String| RunEvent::undo_failed(undo, reason);
         match self {
             Self::Happened { .. } => RunEvent::UndoFinished {
                 step: undo.step.clone(),

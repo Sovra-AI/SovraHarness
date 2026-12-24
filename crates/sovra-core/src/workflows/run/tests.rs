@@ -2,8 +2,11 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::workflows::definition::{FieldKind, FormField, Place, Shape, When};
-use crate::workflows::effects::UndoSource;
+use crate::workflows::definition::{
+    FieldKind, FormField, MAX_READ_DEPTH, MAX_RESULT_DEPTH, MAX_STEP_NAME_CHARS, MAX_STEPS, Place,
+    Shape, When,
+};
+use crate::workflows::effects::{InputSpec, UndoSource};
 use crate::workflows::testing::{
     approval, asked_first, catalogue, invoices, morning_with_a_yes, one_step, only_step,
 };
@@ -3547,4 +3550,613 @@ fn a_run_records_how_long_it_may_take() {
     assert_eq!(*run_time_ms, 120_000);
     assert_eq!(sim.state().deadline(), Some(Timestamp(121_000)));
     assert_eq!(RunState::default().deadline(), None);
+}
+
+// ---------------------------------------------------------------------------
+// Everything that goes into an entry is bounded
+// ---------------------------------------------------------------------------
+
+/// The most a store keeps for one entry (`MAX_ENTRY_BYTES` in
+/// `sovra-store-surreal`).
+const STORE_ENTRY_BYTES: usize = 4 * 1024 * 1024;
+
+/// Text of `bytes` bytes that takes the most room once it is saved: every
+/// letter of it is written as six.
+fn worst_text(bytes: usize) -> String {
+    "\u{1}".repeat(bytes)
+}
+
+/// The largest group of named values the journal takes, in the form that is
+/// largest once saved: one name, and one text that uses up all the rest.
+fn largest_values() -> BTreeMap<String, Value> {
+    // The name is one letter and the value itself costs eight.
+    let text = worst_text(MAX_RESULT_BYTES - 1 - 8);
+    BTreeMap::from([("x".to_owned(), Value::text(text))])
+}
+
+/// A look at the weather called "look", then `step`.
+fn after_a_look(step: Step) -> Definition {
+    let mut definition = one_step("weather.today");
+    let Step::Do(look) = &mut definition.steps[0] else {
+        panic!("expected a Do step");
+    };
+    look.id = StepId::from("look");
+    definition.steps.push(step);
+    definition
+}
+
+/// What the weather gave back, with a summary of `summary`.
+fn weather(summary: String) -> Value {
+    Value::record([
+        ("summary", Value::text(summary)),
+        ("rain", Value::YesNo(false)),
+        ("high", Value::number(30)),
+    ])
+}
+
+fn summary() -> Reference {
+    Reference::new("look", ["summary"])
+}
+
+/// Runs the look in `definition`, has it give back a summary of `summary`,
+/// and says how the run ends.
+fn ends_after_a_summary_of(definition: Definition, summary: String) -> (Sim, Outcome) {
+    let mut sim = Sim::new(definition);
+    let look = sim.run_step();
+    sim.finish_step(&look, weather(summary));
+    let outcome = sim.outcome();
+    (sim, outcome)
+}
+
+#[test]
+fn what_a_step_is_given_is_bounded_like_what_it_gives_back() {
+    assert_eq!(Value::check_named(&largest_values()), Ok(()));
+    assert_eq!(Value::check_named(&BTreeMap::new()), Ok(()));
+    // One letter more, in the text or in a name, is too much.
+    let mut longer = largest_values();
+    longer.insert("y".to_owned(), Value::YesNo(true));
+    assert_eq!(
+        Value::check_named(&longer),
+        Err(WorkflowError::InputTooLarge)
+    );
+    let long_name = BTreeMap::from([("n".repeat(MAX_RESULT_BYTES), Value::YesNo(true))]);
+    assert_eq!(
+        Value::check_named(&long_name),
+        Err(WorkflowError::InputTooLarge)
+    );
+    // And no deeper than a result may be: a named value sits one deeper
+    // than a value alone.
+    let nested = |levels: usize| {
+        let value = (0..levels).fold(Value::text("x"), |inner, _| Value::List(vec![inner]));
+        BTreeMap::from([("deep".to_owned(), value)])
+    };
+    assert_eq!(Value::check_named(&nested(MAX_RESULT_DEPTH - 2)), Ok(()));
+    assert_eq!(
+        Value::check_named(&nested(MAX_RESULT_DEPTH - 1)),
+        Err(WorkflowError::InputTooLarge)
+    );
+    assert_eq!(
+        WorkflowError::InputTooLarge.to_string(),
+        "what that step is given is too large for Sovra to keep"
+    );
+}
+
+#[test]
+fn a_step_given_too_much_ends_the_run_before_its_action() {
+    // Two inputs that each take the whole of a large result: each alone is
+    // within what a result may be, and together they are too much.
+    let mut filing = only_step("mail.move");
+    let Step::Do(step) = &mut filing else {
+        panic!("expected a Do step");
+    };
+    step.id = StepId::from("file");
+    for name in ["subject", "label"] {
+        step.inputs.insert(name.to_owned(), Input::From(summary()));
+    }
+    let definition = after_a_look(filing);
+    assert!(check(&definition, &catalogue()).is_ready());
+    let (sim, outcome) = ends_after_a_summary_of(definition.clone(), "a".repeat(200_000));
+    assert_eq!(
+        outcome,
+        Outcome::Failed {
+            step: StepId::from("file"),
+            reason: "Step 2 is given more than Sovra can keep in a run's history, so Sovra did \
+                     not start it. Give it less, or use a smaller part of what an earlier step \
+                     gave back."
+                .to_owned(),
+        }
+    );
+    // Nothing was planned for it, so its action was never called.
+    assert_eq!(sim.state().attempts(&StepId::from("file")).len(), 0);
+    // With less, the same workflow goes through.
+    let mut sim = Sim::new(definition);
+    let look = sim.run_step();
+    sim.finish_step(&look, weather("a".repeat(100_000)));
+    let planned = sim.run_step();
+    assert_eq!(planned.step, StepId::from("file"));
+
+    // A driver that writes such a plan by hand is refused by the journal.
+    let mut too_much = planned;
+    too_much.inputs = largest_values();
+    too_much
+        .inputs
+        .insert("more".to_owned(), Value::text("and this"));
+    let mut sim = Sim::new(one_step("mail.move"));
+    assert_eq!(
+        sim.push(RunEvent::StepPlanned(too_much)),
+        Err(WorkflowError::InputTooLarge)
+    );
+}
+
+#[test]
+fn text_built_from_earlier_results_is_bounded_before_it_is_built() {
+    // The same large result dropped into one text many times over.
+    let many = Template(vec![Part::From(summary()); 1_000]);
+    let mut telling = only_step("notify.show");
+    let Step::Do(step) = &mut telling else {
+        panic!("expected a Do step");
+    };
+    step.id = StepId::from("tell");
+    step.inputs
+        .insert("message".to_owned(), Input::Template(many));
+    let (sim, outcome) = ends_after_a_summary_of(after_a_look(telling), "a".repeat(200_000));
+    assert_eq!(
+        outcome,
+        Outcome::Failed {
+            step: StepId::from("tell"),
+            reason: "Sovra could not put that text together, because it came out too long. Put \
+                     less of what earlier steps gave back into it."
+                .to_owned(),
+        }
+    );
+    assert_eq!(sim.state().attempts(&StepId::from("tell")).len(), 0);
+
+    // A question a person could not read to its end is not asked at all.
+    let asking = Step::AskMeFirst(AskStep {
+        id: StepId::from("ask"),
+        question: Template(vec![
+            Part::Text("Send this? ".to_owned()),
+            Part::From(summary()),
+        ]),
+        answer: AskKind::Approval,
+        who: vec![Who::Me],
+        expires_after_ms: 600_000,
+        on_expiry: OnExpiry::Refuse,
+    });
+    let (sim, outcome) =
+        ends_after_a_summary_of(after_a_look(asking.clone()), "a".repeat(MAX_SAID_BYTES));
+    assert_eq!(
+        outcome,
+        Outcome::Failed {
+            step: StepId::from("ask"),
+            reason: "Step 2 asks a question that came out too long to show. Put less of what \
+                     earlier steps gave back into it."
+                .to_owned(),
+        }
+    );
+    assert_eq!(sim.state().open_waits().len(), 0);
+    // One that fits is asked in full.
+    let mut sim = Sim::new(after_a_look(asking));
+    let look = sim.run_step();
+    sim.finish_step(&look, weather("a".repeat(MAX_SAID_BYTES - 11)));
+    let Asked::Question { text, .. } = sim.open_wait().asked else {
+        panic!("expected the question");
+    };
+    assert_eq!(text.len(), MAX_SAID_BYTES);
+
+    // A Stop ends the run whatever it says, so a message that came out too
+    // long is cut, on a whole letter, and the run still ends as it should.
+    let stopping = Step::Stop(StopStep {
+        id: StepId::from("end"),
+        message: Template(vec![Part::From(summary())]),
+    });
+    let (_, outcome) =
+        ends_after_a_summary_of(after_a_look(stopping), "\u{00E9}".repeat(MAX_SAID_BYTES));
+    let Outcome::StoppedByStep { step, message } = outcome else {
+        panic!("expected the stop, got {outcome:?}");
+    };
+    assert_eq!(step, StepId::from("end"));
+    assert!(message.len() <= MAX_SAID_BYTES, "{}", message.len());
+    assert!(message.len() > MAX_SAID_BYTES - 8, "{}", message.len());
+    assert!(message.ends_with('…') && message.starts_with('\u{00E9}'));
+}
+
+#[test]
+fn what_a_run_is_started_with_is_bounded() {
+    let begin = |input: BTreeMap<String, Value>| {
+        start(
+            &one_step("notify.show"),
+            &catalogue(),
+            RunId::from("run-1"),
+            TriggerEventId::by_hand("press-1"),
+            input,
+            StartedBy::ByHand { by: Who::Me },
+        )
+    };
+    let started = begin(largest_values()).unwrap();
+    let mut too_much = largest_values();
+    too_much.insert("more".to_owned(), Value::text("and this"));
+    assert_eq!(
+        begin(too_much.clone()),
+        Err(WorkflowError::RunInputTooLarge)
+    );
+    assert_eq!(
+        WorkflowError::RunInputTooLarge.to_string(),
+        "what this run was started with is too large for Sovra to keep"
+    );
+    // The journal refuses the same start written by hand, and the run has
+    // then not started.
+    let RunEvent::Started {
+        run,
+        workflow,
+        definition,
+        trigger,
+        started_by,
+        run_time_ms,
+        actions,
+        input: _,
+    } = started.clone()
+    else {
+        panic!("expected the start");
+    };
+    let by_hand = RunEvent::Started {
+        run,
+        workflow,
+        definition,
+        trigger,
+        input: too_much,
+        started_by,
+        run_time_ms,
+        actions,
+    };
+    let empty = RunState::default();
+    let entry = empty.entry(1, Timestamp(1_000), by_hand);
+    assert_eq!(empty.check(&entry), Err(WorkflowError::RunInputTooLarge));
+    assert_eq!(fold(&[entry]).status(), RunStatus::NotStarted);
+    let entry = empty.entry(1, Timestamp(1_000), started);
+    assert_eq!(empty.check(&entry), Ok(()));
+
+    // A start that could not be written down as one entry is refused too:
+    // here the catalogue describes an action with far too many inputs.
+    let heavy = ActionName::from("heavy.tool");
+    let mut spec = catalogue()
+        .get(&ActionName::from("notify.show"))
+        .unwrap()
+        .clone();
+    spec.name = heavy.clone();
+    for index in 0..40_000 {
+        spec.inputs.insert(
+            format!("an-input-with-a-long-name-{index:060}"),
+            InputSpec::optional(Shape::Text),
+        );
+    }
+    let mut definition = one_step("notify.show");
+    let Step::Do(step) = &mut definition.steps[0] else {
+        panic!("expected a Do step");
+    };
+    step.action = heavy;
+    assert_eq!(
+        start(
+            &definition,
+            &ActionCatalogue::new([spec]),
+            RunId::from("run-1"),
+            TriggerEventId::by_hand("press-1"),
+            BTreeMap::new(),
+            StartedBy::ByHand { by: Who::Me },
+        ),
+        Err(WorkflowError::EntryTooLarge)
+    );
+}
+
+#[test]
+fn a_reason_is_cut_to_a_stated_length_and_never_refused() {
+    let mut sim = Sim::new(one_step("mail.move"));
+    let planned = sim.run_step();
+    let reason_of = |event: &RunEvent| match event {
+        RunEvent::StepFailed { reason, .. }
+        | RunEvent::OutcomeUnknown { reason, .. }
+        | RunEvent::RefusedByGate { reason, .. }
+        | RunEvent::UndoFailed { reason, .. } => reason.clone(),
+        other => panic!("{other:?} has no reason"),
+    };
+    let undo = undo_of(&sim, &planned, "mail.move_back");
+    let short = "The label is not there.";
+    let exactly = "x".repeat(MAX_REASON_BYTES);
+    let long = "x".repeat(MAX_REASON_BYTES + 1);
+    // Letters of two bytes, so that the cut would fall inside one.
+    let accented = "\u{00E9}".repeat(MAX_REASON_BYTES);
+    let huge = worst_text(8 * 1024 * 1024);
+    for make in [
+        |planned: &StepPlanned, _: &UndoStarted, reason: &str| RunEvent::failed(planned, reason),
+        |planned: &StepPlanned, _: &UndoStarted, reason: &str| RunEvent::unknown(planned, reason),
+        |planned: &StepPlanned, _: &UndoStarted, reason: &str| {
+            RunEvent::refused_by_gate(planned, reason)
+        },
+        |_: &StepPlanned, undo: &UndoStarted, reason: &str| RunEvent::undo_failed(undo, reason),
+    ] {
+        let said = |reason: &str| reason_of(&make(&planned, &undo, reason));
+        assert_eq!(said(short), short);
+        assert_eq!(said(&exactly), exactly);
+        let cut = said(&long);
+        assert_eq!(cut.len(), MAX_REASON_BYTES);
+        assert!(cut.ends_with('…') && cut.starts_with("xxx"));
+        let cut = said(&accented);
+        assert!(cut.len() <= MAX_REASON_BYTES && cut.len() > MAX_REASON_BYTES - 8);
+        assert!(cut.ends_with("\u{00E9}…"));
+        assert_eq!(said(&huge).len(), MAX_REASON_BYTES);
+    }
+    // The journal takes a reason that was cut: how a try ended can always be
+    // written down.
+    sim.push(RunEvent::failed(&planned, huge)).unwrap();
+    assert_eq!(MAX_REASON_BYTES, 2_000);
+}
+
+/// The name each kind of event is saved under. Exhaustive, so a new kind
+/// cannot be added without the test below being told.
+fn kind_of(event: &RunEvent) -> &'static str {
+    match event {
+        RunEvent::Started { .. } => "started",
+        RunEvent::Resumed => "resumed",
+        RunEvent::StepPlanned(_) => "step_planned",
+        RunEvent::StepFinished { .. } => "step_finished",
+        RunEvent::StepFailed { .. } => "step_failed",
+        RunEvent::OutcomeUnknown { .. } => "outcome_unknown",
+        RunEvent::RefusedByGate { .. } => "refused_by_gate",
+        RunEvent::WaitOpened(_) => "wait_opened",
+        RunEvent::WaitAnswered { .. } => "wait_answered",
+        RunEvent::WaitExpired { .. } => "wait_expired",
+        RunEvent::TimerSet(_) => "timer_set",
+        RunEvent::TimerFired { .. } => "timer_fired",
+        RunEvent::UndoStarted(_) => "undo_started",
+        RunEvent::UndoFinished { .. } => "undo_finished",
+        RunEvent::UndoFailed { .. } => "undo_failed",
+        RunEvent::LimitReached { .. } => "limit_reached",
+        RunEvent::Stopped { .. } => "stopped",
+        RunEvent::Finished { .. } => "finished",
+    }
+}
+
+/// One event of every kind, each as large as the engine's own bounds let it
+/// be, and holding the text that is largest once saved.
+fn the_largest_of_every_kind() -> Vec<RunEvent> {
+    let sim = Sim::new(one_step("mail.move"));
+    let state = sim.state();
+    // A name as long as a step's may be, and as deep as a file is read.
+    let step = StepId::new("s".repeat(MAX_STEP_NAME_CHARS));
+    let path = StepPath(vec![step.clone(); MAX_READ_DEPTH + 1]);
+    let action = ActionName::new("a".repeat(MAX_STEP_NAME_CHARS));
+    let reason = worst_text(8 * 1024 * 1024);
+    let people: Vec<Who> = (0..10)
+        .map(|index| Who::Person {
+            name: format!("{}{index}", worst_text(40)),
+        })
+        .collect();
+    // A way back that takes ten things, each from deep inside a result.
+    let undo = UndoDeclaration {
+        action: action.clone(),
+        inputs: (0..10)
+            .map(|index| {
+                let field = vec!["f".repeat(MAX_STEP_NAME_CHARS); MAX_RESULT_DEPTH];
+                (format!("input-{index}"), UndoSource::Result(field))
+            })
+            .collect(),
+    };
+    let planned = StepPlanned {
+        step: step.clone(),
+        path: path.clone(),
+        occurrence: Occurrence::default(),
+        attempt: u32::MAX,
+        key: step_key(
+            state.workflow().unwrap(),
+            state.trigger().unwrap(),
+            &path,
+            0,
+        ),
+        action: action.clone(),
+        connection: Some(ConnectionKind(
+            crate::connection_catalogue::CatalogueKind::CompatibleService,
+        )),
+        inputs: largest_values(),
+        class: EffectClass::CanBeUndone,
+        leaves_computer: true,
+        undo: Some(undo),
+        approved_by: Some(WaitId::question(&step, u32::MAX)),
+        deadline: Timestamp(i64::MAX),
+    };
+    let started_undo = UndoStarted {
+        step: step.clone(),
+        occurrence: Occurrence::default(),
+        key: back_key(state.workflow().unwrap(), state.trigger().unwrap(), &path),
+        action: action.clone(),
+        inputs: largest_values(),
+    };
+    // As many actions as a workflow has steps, each with its way back, and
+    // each recorded with the richest facts the test catalogue holds.
+    let facts = catalogue().facts(&ActionName::from("files.move"));
+    let most_steps = usize::try_from(MAX_STEPS).unwrap();
+    let actions: BTreeMap<ActionName, ActionFacts> = (0..2 * most_steps)
+        .map(|index| {
+            let name = format!("{index:0MAX_STEP_NAME_CHARS$}");
+            (ActionName::new(name), facts.clone())
+        })
+        .collect();
+    let question = WaitOpened::new(
+        state.run_id().unwrap(),
+        state.definition_hash().unwrap(),
+        WaitId::question(&step, u32::MAX),
+        Asked::Question {
+            text: worst_text(MAX_SAID_BYTES),
+            answer: AskKind::Form {
+                fields: (0..10)
+                    .map(|index| FormField {
+                        name: format!("{}{index}", "n".repeat(MAX_STEP_NAME_CHARS - 1)),
+                        label: worst_text(200),
+                        kind: FieldKind::Text,
+                    })
+                    .collect(),
+            },
+        },
+        people,
+        Some(Expiry {
+            at: Timestamp(i64::MAX),
+            then: WhenExpired::AskSomeoneElse,
+        }),
+        Some(Covered::of(&planned)),
+    );
+    vec![
+        RunEvent::Started {
+            run: RunId::new("r".repeat(1024)),
+            workflow: WorkflowId::new("w".repeat(64)),
+            definition: state.definition_hash().unwrap(),
+            trigger: TriggerEventId::new("t".repeat(1024)),
+            input: largest_values(),
+            started_by: StartedBy::AtATime {
+                due_at: Timestamp(i64::MAX),
+            },
+            run_time_ms: u64::MAX,
+            actions,
+        },
+        RunEvent::Resumed,
+        RunEvent::finished(&planned, Value::text(worst_text(MAX_RESULT_BYTES - 8))),
+        RunEvent::failed(&planned, reason.clone()),
+        RunEvent::unknown(&planned, reason.clone()),
+        RunEvent::refused_by_gate(&planned, reason.clone()),
+        RunEvent::WaitAnswered {
+            wait: question.wait.clone(),
+            by: Who::Person {
+                name: worst_text(40),
+            },
+            answer: Answer::Form {
+                values: largest_values(),
+            },
+            content: question.content,
+        },
+        RunEvent::WaitExpired {
+            wait: question.wait.clone(),
+        },
+        RunEvent::WaitOpened(question),
+        RunEvent::TimerSet(TimerSet {
+            step: step.clone(),
+            occurrence: Occurrence::default(),
+            due_at: Timestamp(i64::MAX),
+            cut_short: true,
+        }),
+        RunEvent::TimerFired {
+            step: step.clone(),
+            occurrence: Occurrence::default(),
+        },
+        RunEvent::undo_failed(&started_undo, reason),
+        RunEvent::UndoFinished {
+            step: step.clone(),
+            occurrence: Occurrence::default(),
+        },
+        RunEvent::UndoStarted(started_undo),
+        RunEvent::LimitReached {
+            limit: LimitHit::CallsPerAction { action },
+        },
+        RunEvent::Stopped {
+            by: Who::Person {
+                name: worst_text(40),
+            },
+        },
+        RunEvent::Finished {
+            outcome: Outcome::StoppedByStep {
+                step: step.clone(),
+                message: worst_text(MAX_SAID_BYTES),
+            },
+        },
+        RunEvent::Finished {
+            outcome: Outcome::Failed {
+                step,
+                reason: worst_text(MAX_REASON_BYTES),
+            },
+        },
+        RunEvent::StepPlanned(planned),
+    ]
+}
+
+#[test]
+fn the_largest_entry_of_every_kind_fits_in_a_store_with_room_to_spare() {
+    // The bound itself leaves a quarter of what a store keeps unused.
+    assert_eq!(MAX_ENTRY_BYTES, 3 * 1024 * 1024);
+    const { assert!(MAX_ENTRY_BYTES + 1024 * 1024 <= STORE_ENTRY_BYTES) };
+
+    let state = RunState::default();
+    let mut kinds = BTreeSet::new();
+    let mut largest = (0, "");
+    for event in the_largest_of_every_kind() {
+        let kind = kind_of(&event);
+        kinds.insert(kind);
+        // With the largest owner number and the latest time a journal holds.
+        let mut entry = state.entry(u64::MAX, Timestamp(i64::MAX), event);
+        entry.run = RunId::new("r".repeat(1024));
+        entry.seq = u64::MAX;
+        entry.prev = Some(ContentHash::of(b"the entry before"));
+        let size = entry.saved_size();
+        // The size is that of the text a store keeps.
+        assert_eq!(size, serde_json::to_string(&entry).unwrap().len(), "{kind}");
+        assert!(
+            size <= MAX_ENTRY_BYTES,
+            "{kind} takes {size} bytes, more than the journal takes in"
+        );
+        largest = largest.max((size, kind));
+    }
+    assert_eq!(kinds.len(), 18, "{kinds:?}");
+    // The largest of all is well under what the journal takes in, which is
+    // well under what a store keeps: no entry the engine writes is ever
+    // refused for its size.
+    let (size, kind) = largest;
+    assert!(
+        size <= STORE_ENTRY_BYTES / 2,
+        "{kind} takes {size} bytes, more than half of what a store keeps"
+    );
+    // And it is the text that needs six letters for each of its own that
+    // makes it so large: about six times what a result may hold.
+    assert!(
+        size > 5 * MAX_RESULT_BYTES,
+        "{kind} takes only {size} bytes"
+    );
+}
+
+#[test]
+fn the_journal_refuses_an_entry_that_is_too_large_in_plain_words() {
+    let mut sim = Sim::new(one_step("mail.move"));
+    let planned = sim.run_step();
+    // Written by hand, past the helper that cuts a reason.
+    let oversize = RunEvent::StepFailed {
+        step: planned.step.clone(),
+        occurrence: Occurrence::default(),
+        attempt: planned.attempt,
+        reason: "x".repeat(MAX_ENTRY_BYTES),
+    };
+    let entry = sim.entry(oversize.clone());
+    assert!(entry.saved_size() > MAX_ENTRY_BYTES);
+    assert_eq!(sim.state().check(&entry), Err(WorkflowError::EntryTooLarge));
+    assert_eq!(
+        WorkflowError::EntryTooLarge.to_string(),
+        "that is too much for Sovra to keep as one entry of a run's history"
+    );
+    // Should one reach a journal all the same, nothing in it is acted on:
+    // the try is still open, and its real end can still be written.
+    assert_eq!(sim.push(oversize), Err(WorkflowError::EntryTooLarge));
+    let state = sim.state();
+    assert_eq!(state.rejected().len(), 1);
+    assert_eq!(state.attempts(&planned.step)[0].outcome, None);
+    sim.push(RunEvent::failed(&planned, "x".repeat(MAX_ENTRY_BYTES)))
+        .unwrap();
+    // One byte under the bound is taken: the bound is exact.
+    let mut sim = Sim::new(one_step("mail.move"));
+    let planned = sim.run_step();
+    let fitting = |reason_bytes: usize| RunEvent::StepFailed {
+        step: planned.step.clone(),
+        occurrence: Occurrence::default(),
+        attempt: planned.attempt,
+        reason: "x".repeat(reason_bytes),
+    };
+    let rest = sim.entry(fitting(0)).saved_size();
+    let exact = sim.entry(fitting(MAX_ENTRY_BYTES - rest));
+    assert_eq!(exact.saved_size(), MAX_ENTRY_BYTES);
+    assert_eq!(sim.state().check(&exact), Ok(()));
+    let over = sim.entry(fitting(MAX_ENTRY_BYTES - rest + 1));
+    assert_eq!(sim.state().check(&over), Err(WorkflowError::EntryTooLarge));
 }

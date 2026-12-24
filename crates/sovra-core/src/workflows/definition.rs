@@ -43,6 +43,25 @@ pub const MAX_DEFINITION_BYTES: usize = 256 * 1024;
 pub const MAX_RESULT_BYTES: usize = 256 * 1024;
 /// How many lists and groups may sit inside one another in a step's result.
 pub const MAX_RESULT_DEPTH: usize = 16;
+/// The longest reason a run's history keeps for a step that did not work, in
+/// bytes. A longer one is cut here and ends in "…"; it is never refused,
+/// because a failure must always be able to be written down.
+pub const MAX_REASON_BYTES: usize = 2_000;
+/// The longest question a run asks and the longest message a **Stop** ends
+/// with, in bytes, once every earlier result is dropped in. A person reads
+/// these in full.
+pub const MAX_SAID_BYTES: usize = 16 * 1024;
+/// The most one entry of a run's history may take, counted as the bytes of
+/// its saved form ([`JournalEntry::saved_size`](super::JournalEntry::saved_size)).
+///
+/// Everything that goes into an entry is bounded before it gets there: what a
+/// step is given and gives back, what a run is started with, a question, a
+/// reason. The largest of those is 256 KiB of letters, which saved as JSON is
+/// at most about six times as much, so no entry the engine itself writes
+/// comes near this. The journal refuses a larger one in plain words, so a
+/// store never has to. It is well under the 4 MiB a store keeps for one
+/// entry.
+pub const MAX_ENTRY_BYTES: usize = 3 * 1024 * 1024;
 /// The most steps a workflow may hold, and the highest its own limit may be set.
 pub const MAX_STEPS: u32 = 200;
 /// How many **If** steps may sit inside one another.
@@ -308,6 +327,34 @@ impl Value {
             Ok(())
         } else {
             Err(WorkflowError::ResultTooLarge)
+        }
+    }
+
+    /// Whether a group of named values is small and shallow enough to be
+    /// written into a run's history: what a step is given, what a run is
+    /// started with. The rule is the one for a result ([`Self::check_size`]),
+    /// with the names counted too: no more than [`MAX_RESULT_BYTES`] in all,
+    /// and no more than [`MAX_RESULT_DEPTH`] deep.
+    ///
+    /// What a step is given can come from outside, through an earlier
+    /// result. Without this bound an oversize one would only be refused by
+    /// the database under the journal, in words nobody can act on, and the
+    /// run would be stuck.
+    pub fn check_named(values: &BTreeMap<String, Self>) -> Result<(), WorkflowError> {
+        let mut left = MAX_RESULT_BYTES;
+        let fits = values.iter().all(|(name, value)| {
+            let Some(rest) = left.checked_sub(name.len()) else {
+                return false;
+            };
+            left = rest;
+            // A named value sits one deeper than a value alone, as a field
+            // of a group does.
+            value.spend(&mut left, 2)
+        });
+        if fits {
+            Ok(())
+        } else {
+            Err(WorkflowError::InputTooLarge)
         }
     }
 

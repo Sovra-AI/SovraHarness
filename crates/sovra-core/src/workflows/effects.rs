@@ -520,6 +520,11 @@ impl UndoDeclaration {
                 None => {}
             }
         }
+        // An undo that takes the whole of a large result several times over
+        // would be more than a run keeps for one step.
+        Value::check_named(&filled).map_err(|_| {
+            cannot("it would be given more than Sovra can keep in a run's history".to_owned())
+        })?;
         Ok(filled)
     }
 }
