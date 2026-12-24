@@ -735,14 +735,22 @@ What is known:
   crate's own default is weaker. Sovra goes through SurrealDB and sets
   nothing that changes the default, so it gets the stronger one. The outside
   reports disagreed on whether Sovra's database waits for the disk. It does.
-- **Measured.** A test on the branch `test/journal-crash-durability`
-  killed the process in the middle of commits and then checked that every
-  acknowledged entry was present. Over 500 kill rounds, 14,445 of 14,445
-  acknowledged commits were present. None was lost. The test is not
-  committed yet.
-- **Not tested.** A killed process is not a power cut. No test has cut power
-  to a machine. What happens then rests on the reading of the source above,
-  and a power-cut test on a machine that can be unplugged is still needed.
+- **Measured.** A test, now in `crates/sovra-store-surreal` on the branch
+  `feat/workflows`, kills the process in the middle of commits and then
+  checks that every acknowledged entry is present. Over 500 kill rounds,
+  14,445 of 14,445 acknowledged commits were present, and 14,509 of 14,509
+  on a second run against 0.63.0. None was lost, gapped or half-written.
+- **Measured.** A trace of the system calls during that test showed a
+  completed sync of the log file before every acknowledged commit, under the
+  default setting. With syncing switched off for a control run, the trace
+  showed none.
+- **Not tested.** A killed process is not a power cut. The control run with
+  syncing switched off also lost nothing, because a killed process leaves the
+  operating system's file cache intact. So the kill test cannot tell the two
+  settings apart and cannot catch a change to the sync setting. No test has
+  cut power to a machine. What happens then rests on the reading of the
+  source and the trace above, and a power-cut test on a machine that can be
+  unplugged is still needed.
 
 Three things follow in the design:
 
@@ -1909,7 +1917,7 @@ implementation plan
 | `feat/workflows` | This plan, its research and the attack review | Pushed |
 | `feat/chat-ai-in-models` | The My AIs move (wave 0) | 22 files changed, uncommitted. It compiles; no interface test has run. The phone fixtures need regenerating |
 | `feat/workflows-core` | The pure core (finished in waves 0 and 1) | 5 of 8 files written, about 5,700 lines, uncommitted and never compiled. The first files were written against the first version of this plan, so they have to be checked against the fifteen rules before anything is built on them |
-| `test/journal-crash-durability` | The crash test (spike 1) | Done and measured, uncommitted |
+| `test/journal-crash-durability` | The crash test (spike 1) | Committed and merged into `feat/workflows` |
 
 ### Phase 0: decisions and spikes
 

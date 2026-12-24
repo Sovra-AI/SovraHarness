@@ -3,9 +3,9 @@
 > **Status.** The [earlier plan](2026-12-23-agentic-workflows-plan.md), its
 > [research](2026-12-23-agentic-workflows-research.md) and the
 > [attack review](2026-12-24-workflow-attack-review.md) are on the branch
-> `feat/workflows`; three pieces are in progress on the branches
-> `feat/chat-ai-in-models`, `feat/workflows-core` and
-> `test/journal-crash-durability`; nothing is on `main`.
+> `feat/workflows`, and so is the crash test of the journal; two pieces are
+> in progress on the branches `feat/chat-ai-in-models` and
+> `feat/workflows-core`; nothing is on `main`.
 
 Date: 2026-12-24. Written against Sovra source version 0.62.0. Nothing
 described here is built yet except where "exists today" or "in progress" says
@@ -86,8 +86,13 @@ Sources:
   disk. It does: the engine's default is "sync on every commit"
   (`surrealdb-kvs-surrealkv-3.3.5/src/cnf.rs:93`), and Sovra sets nothing
   that changes it. A crash test killed the program 500 times mid-save and
-  found all 14,445 acknowledged saves afterwards. **A real power cut was not
-  tested**; that part is a reading of the source.
+  found all 14,445 acknowledged saves afterwards; a second run on 0.63.0
+  found all 14,509. A trace of the running test showed a completed sync of
+  the log before every acknowledged save. **A real power cut was not
+  tested.** The same kill test also passes with syncing switched off, because
+  a killed process leaves the operating system's file cache intact, so this
+  test cannot catch a change to the sync setting. That is why the setting is
+  stated explicitly and a power-cut test is still open.
 - **Sealing a workflow into the program file.** Three of four reports
   recommend it. The library's own README says it invalidates the Mac
   signature, so every deploy would need re-signing. Bundles stay separate
@@ -1006,10 +1011,10 @@ version.
 | Plan, research, attack review | `feat/workflows` | Pushed |
 | My AIs into Models | `feat/chat-ai-in-models` | 22 files changed, **uncommitted**. Compiles; no interface test has run. Phone fixtures need regenerating |
 | Workflow core | `feat/workflows-core` | 5 of 8 files written (about 5,700 lines), **uncommitted, never compiled** |
-| Crash test | `test/journal-crash-durability` | Done and measured, **uncommitted** |
+| Crash test | `test/journal-crash-durability` | Committed and merged into `feat/workflows` |
 
-The table records each piece as it stood when this plan was written. The
-three pieces of code are in progress, and none had a commit on its branch
+The table records each piece as it stands. The crash test is merged; the
+other two pieces of code are in progress and had no commit on their branches
 when this file was added to the repository. Nothing is on main, and you
 cannot create or run a workflow in Sovra yet.
 

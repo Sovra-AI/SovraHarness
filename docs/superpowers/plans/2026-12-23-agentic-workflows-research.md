@@ -350,7 +350,7 @@ premises come from general knowledge.
 | `sovra-store-surreal` opens the store from a `surrealkv://` path. No sync or durability option is set anywhere under `crates/` or `xtask/`. | Search for sync and durability settings on 2026-12-24 | High |
 | SurrealDB 3.3.5 syncs to the disk on every commit by default. The bare `surrealkv` crate's own default is weaker: it leaves writes in the operating system's cache. | `sync_mode: SyncMode::Every` in `surrealdb-kvs-surrealkv-3.3.5/src/cnf.rs`, line 93; the default `Durability::Eventual` in `surrealkv-0.21.4/src/transaction.rs` | High, from reading the source |
 | `rusqlite` 0.39 with bundled SQLite is already a workspace dependency. | `Cargo.toml` | High |
-| A crash test killed the process in the middle of commits. Over 500 kill rounds, 14,445 of 14,445 acknowledged commits were present afterwards. None was lost. | The branch `test/journal-crash-durability`, uncommitted; result as recorded in the implementation plan | Measured for a killed process |
+| A crash test killed the process in the middle of commits. Over 500 kill rounds, 14,445 of 14,445 acknowledged commits were present afterwards. None was lost. | `crates/sovra-store-surreal/src/crash_durability_tests.rs` on the branch `feat/workflows`; a second run on 0.63.0 found 14,509 of 14,509 | Measured for a killed process |
 
 A killed process is not a power cut. No test has cut power to a machine, so
 what happens then rests on the reading of the source above.
