@@ -1260,6 +1260,24 @@ earlier form is brought up to date once:
 Nothing of workflows is on `main` yet, so such folders exist only on the
 computers of people working on Sovra.
 
+**To settle before the first change of form after workflows are released:
+bringing rows up to date must not hold up opening.** Today the folder opens
+only when every row is done, and that takes as long as there are runs with a
+history. Measured once, in a debug build on a busy computer, with 500
+workflows and 22,000 rows:
+
+| What | Time |
+| --- | --- |
+| Opening the folder with nothing to bring up to date | 0.25 s |
+| The latest run of each of the 500 workflows | 0.11 s |
+| Opening it with 2,000 runs in the form before, once | 12.8 s |
+
+A person with years of runs would wait at a closed door, once for each change
+of form. The measurement is
+`opening_a_folder_with_many_workflows_is_measured` in
+`crates/sovra-store-surreal/src/workflow_list_tests.rs`. It is run by name and
+holds nobody to a number.
+
 ### The tables on a folder that already exists
 
 The workflow tables are defined outside the definitions every store has
