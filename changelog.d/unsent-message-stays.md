@@ -3,5 +3,7 @@
   had typed and not sent, and buttons that only open a page emptied the box. Now a
   shortcut such as **Try in chat** goes in front of your words, and **Ask** on a
   helper's card does the same. An example waits while a line over the box asks
-  whether to **Keep my message** or **Replace it**, in Chat and in Code. See
+  whether to **Keep my message** or **Replace it**, in Chat and in Code. Where a
+  small window has no room for that line and for a question from a workflow, the
+  workflow's question waits until you have answered the line. See
   [Skills](docs/skills-and-file-knowledge.md).
