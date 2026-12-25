@@ -52,7 +52,6 @@ const ACT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long stopping waits for an act that is being carried out.
 const STOP_WAIT: Duration = Duration::from_secs(5);
 
-const WORKFLOW_GONE: &str = "This workflow is not on your computer any more.";
 const RUN_GONE: &str = "Sovra does not have this run any more.";
 const PLAN_GONE: &str = "This plan can no longer be answered. Read the chat again.";
 const CHANGED: &str = "This changed since you last looked at it. Look at it again, then decide.";
@@ -374,6 +373,14 @@ fn not_read(message: &str) -> Box<RemoteResponse> {
     Box::new(failure(ErrorCode::StorageUnavailable, message))
 }
 
+/// Why there is no workflow to show, in the desk's words.
+enum NoView {
+    /// It is not there, or its saved file cannot be read.
+    Gone(String),
+    /// It could not be read just now.
+    Failed(String),
+}
+
 /// Everything about runs a page is written beside, owned.
 enum Runs {
     Ready(RunsBeside),
@@ -423,18 +430,18 @@ impl Shared {
         self.runs.questions().await
     }
 
-    /// One workflow as it is now. `Ok(None)` when it is gone.
-    async fn view(&self, id: &WorkflowId) -> Result<Option<Box<WorkflowView>>, String> {
+    /// One workflow as it is now.
+    async fn view(&self, id: &WorkflowId) -> Result<Box<WorkflowView>, NoView> {
         match self.desk.read(id).await {
-            HelperAnswer::Opened { view } => Ok(Some(view)),
-            HelperAnswer::Refused(_) => Ok(None),
-            HelperAnswer::Failed { message } => Err(message),
+            HelperAnswer::Opened { view } => Ok(view),
+            HelperAnswer::Refused(refusal) => Err(NoView::Gone(refusal.words())),
+            HelperAnswer::Failed { message } => Err(NoView::Failed(message)),
             HelperAnswer::Listed { .. }
             | HelperAnswer::Created { .. }
             | HelperAnswer::Changed { .. }
-            | HelperAnswer::WaitingForPerson { .. } => {
-                Err("Sovra could not read this workflow just now. Try again.".to_owned())
-            }
+            | HelperAnswer::WaitingForPerson { .. } => Err(NoView::Failed(
+                "Sovra could not read this workflow just now. Try again.".to_owned(),
+            )),
         }
     }
 
@@ -466,7 +473,6 @@ impl Shared {
                 self.view(&row.id)
                     .await
                     .ok()
-                    .flatten()
                     .and_then(|view| NextStep::of(&view))
             };
             next.extend(step.map(|step| (row.id.clone(), step)));
@@ -476,8 +482,10 @@ impl Shared {
 
     async fn workflow(&self, id: &str) -> Page {
         let id = WorkflowId::from(id);
-        let Some(view) = self.view(&id).await.map_err(|why| not_read(&why))? else {
-            return Ok(pages::gone("workflow", WORKFLOW_GONE));
+        let view = match self.view(&id).await {
+            Ok(view) => view,
+            Err(NoView::Gone(why)) => return Ok(pages::gone("workflow", &why)),
+            Err(NoView::Failed(why)) => return Err(not_read(&why)),
         };
         let runs = self.runs_now().await?;
         Ok(pages::workflow(
@@ -500,8 +508,10 @@ impl Shared {
                 )));
             }
         };
-        let Some(view) = self.view(&id).await.map_err(|why| not_read(&why))? else {
-            return Ok(pages::gone("runs", WORKFLOW_GONE));
+        let view = match self.view(&id).await {
+            Ok(view) => view,
+            Err(NoView::Gone(why)) => return Ok(pages::gone("runs", &why)),
+            Err(NoView::Failed(why)) => return Err(not_read(&why)),
         };
         let page = match self.runs.runs(&id, after, limit).await {
             Ok(page) => page,
@@ -534,12 +544,7 @@ impl Shared {
         // A workflow that is gone or cannot be read is not the same as the
         // one the run was made from. The run is shown all the same.
         let now: Option<DefinitionHash> = match &watch.workflow {
-            Some(workflow) => self
-                .view(workflow)
-                .await
-                .ok()
-                .flatten()
-                .map(|view| view.hash),
+            Some(workflow) => self.view(workflow).await.ok().map(|view| view.hash),
             None => None,
         };
         let open = self.questions().await.map_err(|why| runs_error(&why))?;
@@ -756,9 +761,9 @@ impl Shared {
         by: PersonAt,
     ) -> Went {
         let view = match self.view(&id).await {
-            Ok(Some(view)) => view,
-            Ok(None) => return Went::refused(WhyNot::Gone, WORKFLOW_GONE),
-            Err(why) => return Went::refused(WhyNot::NotNow, why),
+            Ok(view) => view,
+            Err(NoView::Gone(why)) => return Went::refused(WhyNot::Gone, why),
+            Err(NoView::Failed(why)) => return Went::refused(WhyNot::NotNow, why),
         };
         if view.hash != seen {
             return Went::refused(WhyNot::Changed, CHANGED);
