@@ -38,7 +38,10 @@ pub const MAX_WHY_BYTES: usize = 500;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepState {
-    /// The run has not come to it.
+    /// The run is going and has not come to it.
+    NotYet,
+    /// The run is over and never came to it, or stopped while it was waiting
+    /// here.
     NotReached,
     /// It is waiting: for its time, for the next person to be asked, or to be
     /// tried again.
@@ -69,6 +72,7 @@ impl StepState {
     pub fn words(self) -> &'static str {
         match self {
             Self::WouldDo => "Would do",
+            Self::NotYet => "Not yet",
             Self::NotReached => "Not reached",
             Self::Waiting => "Waiting",
             Self::Running => "Running",
@@ -220,17 +224,17 @@ pub fn run_view(state: &RunState, definition: &Definition) -> RunView {
         .outline()
         .into_iter()
         .map(|row| {
-            let seen = reader.seen.get(row.step.id()).copied().unwrap_or(Seen {
-                state: StepState::NotReached,
-                tries: 0,
-                started_at: None,
-                ended_at: None,
-            });
+            let seen = reader
+                .seen
+                .get(row.step.id())
+                .copied()
+                .unwrap_or_else(|| reader.untouched(Reach::NotReached));
             let would = match seen.state {
                 StepState::WouldDo => state
                     .would_of(row.step.id())
                     .map(|would| would_view(state, would, &numbers)),
-                StepState::NotReached
+                StepState::NotYet
+                | StepState::NotReached
                 | StepState::Waiting
                 | StepState::Running
                 | StepState::Done
@@ -284,7 +288,8 @@ fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
         | StepState::NeedsYou
         | StepState::Waiting => {}
         StepState::NotReached => return stopped_while_waiting(state, step).map(str::to_owned),
-        StepState::Running
+        StepState::NotYet
+        | StepState::Running
         | StepState::Done
         | StepState::PutBack
         | StepState::Skipped
@@ -634,20 +639,6 @@ struct Seen {
     ended_at: Option<Timestamp>,
 }
 
-impl Seen {
-    fn untouched(reach: Reach) -> Self {
-        Self {
-            state: match reach {
-                Reach::Reached | Reach::NotReached => StepState::NotReached,
-                Reach::Skipped => StepState::Skipped,
-            },
-            tries: 0,
-            started_at: None,
-            ended_at: None,
-        }
-    }
-}
-
 struct Reader<'a> {
     state: &'a RunState,
     /// What [`goes_on`] says of the run.
@@ -658,6 +649,20 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    /// A step nothing has happened at.
+    fn untouched(&self, reach: Reach) -> Seen {
+        Seen {
+            state: match reach {
+                Reach::Skipped => StepState::Skipped,
+                Reach::Reached | Reach::NotReached if self.goes_on => StepState::NotYet,
+                Reach::Reached | Reach::NotReached => StepState::NotReached,
+            },
+            tries: 0,
+            started_at: None,
+            ended_at: None,
+        }
+    }
+
     /// Reads one list of steps, and says whether the run got past its end.
     fn sequence(&mut self, steps: &'a [Step], mut reach: Reach) -> Reach {
         for step in steps {
@@ -673,7 +678,7 @@ impl<'a> Reader<'a> {
                         how_it_ended,
                         Some(Outcome::StoppedByStep { step, .. }) if *step == inner.id
                     );
-                    let mut seen = Seen::untouched(reach);
+                    let mut seen = self.untouched(reach);
                     if ended_here {
                         seen.state = StepState::Done;
                     }
@@ -698,7 +703,7 @@ impl<'a> Reader<'a> {
                     };
                     let after_then = self.sequence(&inner.then, then);
                     let after_otherwise = self.sequence(&inner.otherwise, otherwise);
-                    let mut seen = Seen::untouched(reach);
+                    let mut seen = self.untouched(reach);
                     let goes_on = match holds {
                         Some(taken) => {
                             seen.state = StepState::Done;
@@ -758,7 +763,7 @@ impl<'a> Reader<'a> {
     fn done(&self, id: &StepId, reach: Reach) -> (Seen, bool) {
         let attempts = self.state.attempts(id);
         let (Some(first), Some(last)) = (attempts.first(), attempts.last()) else {
-            return (Seen::untouched(reach), false);
+            return (self.untouched(reach), false);
         };
         let decision = self.state.decision_on(id, last.planned.attempt);
         // What the person is being asked about this try right now, if anything.
@@ -849,7 +854,7 @@ impl<'a> Reader<'a> {
             .map_while(|round| self.state.wait(&WaitId::question(id, round)))
             .collect();
         let (Some(first), Some(latest)) = (rounds.first(), rounds.last()) else {
-            return (Seen::untouched(reach), false);
+            return (self.untouched(reach), false);
         };
         let (state, goes_on) = match &latest.end {
             None if self.goes_on => (StepState::NeedsYou, false),
@@ -885,7 +890,7 @@ impl<'a> Reader<'a> {
     /// A **Wait** step, and whether the run went on past it.
     fn waited(&self, id: &StepId, reach: Reach) -> (Seen, bool) {
         let Some(timer) = self.state.timer(id) else {
-            return (Seen::untouched(reach), false);
+            return (self.untouched(reach), false);
         };
         let (state, goes_on) = match timer.fired_at {
             None if self.goes_on => (StepState::Waiting, false),
@@ -935,11 +940,11 @@ mod tests {
 
     #[test]
     fn a_run_reads_back_step_by_step_as_it_goes() {
-        use StepState::{Done, NeedsYou, NotReached, Running, Skipped};
+        use StepState::{Done, NeedsYou, NotYet, Running, Skipped};
         let mut trial = Trial::new(invoices());
         let view = run_view(&trial.state(), &trial.definition);
         assert_eq!(view.status, "Running.");
-        assert!(view.steps.iter().all(|step| step.state == NotReached));
+        assert!(view.steps.iter().all(|step| step.state == NotYet));
         assert_eq!(view.steps.len(), 5);
         assert_eq!(
             (view.steps[2].number.as_str(), view.steps[2].depth),
@@ -956,9 +961,9 @@ mod tests {
             [
                 row("1", Done, 1),
                 row("2", Done, 0),
-                row("2.1", NotReached, 0),
+                row("2.1", NotYet, 0),
                 row("2.2", Skipped, 0),
-                row("3", NotReached, 0),
+                row("3", NotYet, 0),
             ]
         );
         let first = &run_view(&trial.state(), &trial.definition).steps[0];
@@ -1072,7 +1077,7 @@ mod tests {
 
     #[test]
     fn waits_branches_and_a_stop_read_back() {
-        use StepState::{Done, NotReached, Skipped, Waiting};
+        use StepState::{Done, NotYet, Skipped, Waiting};
         let mut trial = Trial::new(morning_with_a_yes());
         let weather = trial.run_step();
         trial.write(RunEvent::finished(
@@ -1090,7 +1095,7 @@ mod tests {
         assert_eq!(rows[1], row("2", Done, 0));
         assert!(rows[2..5].iter().all(|step| step.1 == Skipped), "{rows:?}");
         assert_eq!(rows[5], row("3", Waiting, 1));
-        assert_eq!(rows[6], row("4", NotReached, 0));
+        assert_eq!(rows[6], row("4", NotYet, 0));
         assert_eq!(
             run_view(&trial.state(), &trial.definition).status,
             "Waiting for its time."
@@ -1105,6 +1110,28 @@ mod tests {
             run_view(&trial.state(), &trial.definition).status,
             "It finished and said: \"Morning summary finished: Dry\"."
         );
+    }
+
+    /// Regression: the steps still ahead in a run that is going said "Not
+    /// reached", as if it had ended before them.
+    #[test]
+    fn a_step_still_ahead_says_not_yet_until_the_run_is_over() {
+        let mut trial = Trial::new(asked_first("notify.show"));
+        let ahead = |trial: &Trial| {
+            let step = run_view(&trial.state(), &trial.definition).steps.remove(1);
+            (step.state.words(), step.why)
+        };
+        assert_eq!(ahead(&trial), ("Not yet", None));
+        trial.open_wait();
+        assert_eq!(ahead(&trial), ("Not yet", None));
+        // From the moment it is stopped, nothing comes to that step any more.
+        trial.write(RunEvent::Stopped {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        });
+        assert_eq!(ahead(&trial), ("Not reached", None));
+        trial.act();
+        assert_eq!(ahead(&trial), ("Not reached", None));
     }
 
     /// Regression: a step went on saying that it waits, or that it needs the
@@ -1234,8 +1261,9 @@ mod tests {
         let definition = one_step("notify.show");
         let view = run_view(&RunState::default(), &definition);
         assert_eq!(view.status, "Not started yet.");
-        assert_eq!(view.steps[0].state, StepState::NotReached);
+        assert_eq!(view.steps[0].state, StepState::NotYet);
         let words: Vec<&str> = [
+            StepState::NotYet,
             StepState::NotReached,
             StepState::Waiting,
             StepState::Running,
@@ -1253,6 +1281,7 @@ mod tests {
         assert_eq!(
             words,
             [
+                "Not yet",
                 "Not reached",
                 "Waiting",
                 "Running",

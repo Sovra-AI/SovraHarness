@@ -655,7 +655,7 @@ fn a_workflow_is_run_by_hand_watched_answered_and_finishes() {
     let states: Vec<StepState> = watched.steps.iter().map(|step| step.state).collect();
     assert_eq!(
         states,
-        [StepState::Done, StepState::NeedsYou, StepState::NotReached]
+        [StepState::Done, StepState::NeedsYou, StepState::NotYet]
     );
     assert_eq!(computer.script.said(), ["Starting"]);
 

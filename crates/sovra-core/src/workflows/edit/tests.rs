@@ -676,7 +676,7 @@ fn what_travels_in_events_is_saved_under_plain_names() {
     let view: RunView = run_view(&trial.state(), &trial.definition);
     assert_eq!(
         saved(&view),
-        r#"{"status":"Waiting for an answer.","steps":[{"step":"ask","number":"1","depth":0,"state":"needs_you","tries":1,"started_at":1000},{"step":"only","number":"2","depth":0,"state":"not_reached","tries":0}]}"#
+        r#"{"status":"Waiting for an answer.","steps":[{"step":"ask","number":"1","depth":0,"state":"needs_you","tries":1,"started_at":1000},{"step":"only","number":"2","depth":0,"state":"not_yet","tries":0}]}"#
     );
     let step: StepView = view.steps[0].clone();
     assert_eq!(step.state, StepState::NeedsYou);
@@ -684,9 +684,10 @@ fn what_travels_in_events_is_saved_under_plain_names() {
         saved(&[
             StepState::CannotTell,
             StepState::PutBack,
+            StepState::NotYet,
             StepState::NotReached
         ]),
-        r#"["cannot_tell","put_back","not_reached"]"#
+        r#"["cannot_tell","put_back","not_yet","not_reached"]"#
     );
 }
 
