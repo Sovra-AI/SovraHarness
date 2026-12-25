@@ -103,7 +103,10 @@ fn signed_in_google_account_is_linked_before_service_consent(cx: &mut TestAppCon
         );
         window.click("connection-action-google", cx);
         window.render_frame(cx);
-        assert_eq!(window.find("google-status").label(), Some("Connected"));
+        assert_eq!(
+            window.find("google-status").label(),
+            Some("Signed in (identity only)")
+        );
         assert!(
             window
                 .find("google-account-summary")

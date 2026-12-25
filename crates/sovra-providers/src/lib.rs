@@ -13,6 +13,7 @@ pub mod server;
 mod sigv4;
 mod summaries;
 mod transport;
+pub mod vault;
 pub use destination::ResolvedModel;
 mod owner_dacl;
 mod storage;

@@ -550,11 +550,11 @@ fn local_profile_signin_fits_both_themes_and_large_text(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn login_controls_remain_reachable_at_every_interface_size(cx: &mut TestAppContext) {
-    let (client, _commands, _events) = Client::loopback();
-    cx.update(|cx| sovra_ui::init(client, cx));
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let (client, _commands, events) = Client::loopback();
             cx.update(|cx| {
+                sovra_ui::init(client, cx);
                 Theme::change(mode, None, cx);
                 design::set_interface_scale(
                     sovra_core::models::InterfaceScale::from_percent(scale),
@@ -565,9 +565,18 @@ fn login_controls_remain_reachable_at_every_interface_size(cx: &mut TestAppConte
                 let shell = cx.new(|cx| Shell::new(0, window, cx));
                 Root::new(shell, window, cx)
             });
+            events
+                .send_blocking(sovra_core::Event::Auth(sovra_core::AuthEvent::Loaded {
+                    session: None,
+                    has_accounts: true,
+                    google_ready: false,
+                }))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                window.click("sidebar-user-profile", cx);
                 for id in [
                     "login-email-input",
                     "login-password-input",

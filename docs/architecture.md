@@ -110,20 +110,39 @@ No additional crate or dependency-layer change is needed.
 ## Persistence and credentials
 
 The composition root opens embedded SurrealDB through `MemoryStore`; only
-`sovra-store-surreal` names that dependency. The desktop uses a local SurrealKV
-store. A remote database service is not exposed as a desktop configuration option.
-The adapter owns schema application and migrations. Startup reports memory-store
-failures and can continue without memory.
+`sovra-store-surreal` names that dependency. By default, the desktop uses a
+local SurrealKV directory. When opt-in local data encryption (`SVE1`) is
+enabled, `SurrealStore` runs in memory via `kv-mem` while unlocked and persists
+atomically to `memory/memory.sve1`, leaving zero plaintext SurrealKV files on
+disk while keeping full BM25 and HNSW vector search working. A remote database
+service is not exposed as a desktop configuration option. The adapter owns
+schema application and migrations. Startup reports memory-store failures and
+can continue without memory.
+
+Local encryption follows the same crate layering: `sovra-core::vault` owns the
+pure `SVE1` header checks, `VaultCipher` / `SharedVaultCipher` ports, 160-bit
+Crockford Base32 recovery-key formatting, and brute-force backoff state
+machine; `sovra-providers::vault` implements AES-256-GCM + BLAKE3 KDF +
+Argon2id (`m = 64 MiB`, `t = 3`, `p = 1`) + zeroized DEK (`zeroize`) and
+owner-only `vault.json`; `sovra-runtime::vault` owns startup unlock,
+`SwitchableMemoryStore`, atomic store migration without restart, idle
+auto-lock, and `WorkspaceAccessGate` (which pauses paired-phone remote control
+while locked or signed out).
 
 Conversation evidence, interpreted facts, temporal corrections, and withdrawal
 are described in [Memory capture and recall](memory-capture-and-recall.md).
 Folder indexing uses its own SQLite catalog and search data; it is separate from
-chat memory. See [Files](files.md).
+chat memory and stays outside `SVE1` encryption. See [Files](files.md).
 
 Installed/release keys use the OS keychain. Debug `SOVRA_DEV=1` uses separate
-plaintext development files outside the checkout. Local accounts are workspace
-sign-in records, not independent encrypted stores. See
-[Configuration](configuration.md) and [Security](../SECURITY.md).
+plaintext development files outside the checkout and disables OS-keychain
+auto-unlock for local encryption so plaintext `dev-credentials/` is never used
+for vault keys. Local accounts still share one workspace profile per OS user
+(not per-account isolated folders), while opt-in `SVE1` encryption protects the
+profile's covered local stores at rest. See
+[Configuration](configuration.md),
+[Login and local encryption](login-and-server-alpha.md), and
+[Security](../SECURITY.md).
 
 ## UI and build dependencies
 

@@ -256,11 +256,19 @@ pub fn signup_choice(
     }
 }
 
-/// Length-first scoring (NIST SP 800-63B): long passphrases beat short noise.
+/// Length-first scoring (NIST SP 800-63B): long passphrases beat short noise,
+/// while repetitive low-diversity strings still warn the person live.
 pub fn password_strength(password: &str) -> PasswordStrength {
     let chars = password.chars().count();
     if chars < MIN_PASSWORD_CHARS {
         return PasswordStrength::TooShort;
+    }
+    let mut unique = std::collections::BTreeSet::new();
+    for ch in password.chars() {
+        unique.insert(ch);
+    }
+    if unique.len() < 5 {
+        return PasswordStrength::Weak;
     }
     if chars >= 20 {
         PasswordStrength::Strong
@@ -317,11 +325,17 @@ pub fn parse_oauth_redirect(request_line: &str) -> Option<OauthCallback> {
     let mut error = None;
     for pair in query.split('&') {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        match key {
-            "code" => code = Some(percent_decode(value)),
-            "state" => state = Some(percent_decode(value)),
-            "error" => error = Some(percent_decode(value)),
-            _ => {}
+        let slot = match key {
+            "code" => &mut code,
+            "state" => &mut state,
+            "error" => &mut error,
+            _ => continue,
+        };
+        if slot.replace(percent_decode(value)).is_some() {
+            return Some(OauthCallback::Denied {
+                reason: "duplicate_parameter".to_owned(),
+                state: String::new(),
+            });
         }
     }
     if let Some(reason) = error {
@@ -425,6 +439,25 @@ pub enum AuthCommand {
     OpenGoogleSignInPage,
     /// Abandon a waiting Google flow (closes the loopback listener).
     CancelGoogleSignIn,
+    /// Change the password of the currently signed-in local password account.
+    ChangePassword {
+        current_password: String,
+        new_password: String,
+    },
+    /// Add an email and password to a name-only local account.
+    SetPassword {
+        email: String,
+        new_password: String,
+    },
+    /// Rename the currently signed-in local account.
+    RenameAccount {
+        full_name: String,
+    },
+    /// Remove a saved local account (requires password when password-protected).
+    DeleteAccount {
+        account_id: String,
+        password: Option<String>,
+    },
     SignOut,
 }
 
@@ -447,6 +480,10 @@ impl std::fmt::Debug for AuthCommand {
             Self::OpenGoogleSignInPage => f.write_str("OpenGoogleSignInPage"),
             Self::StartGoogleSignIn => f.write_str("StartGoogleSignIn"),
             Self::CancelGoogleSignIn => f.write_str("CancelGoogleSignIn"),
+            Self::ChangePassword { .. } => f.write_str("ChangePassword { … }"),
+            Self::SetPassword { .. } => f.write_str("SetPassword { … }"),
+            Self::RenameAccount { .. } => f.write_str("RenameAccount { … }"),
+            Self::DeleteAccount { .. } => f.write_str("DeleteAccount { … }"),
             Self::SignOut => f.write_str("SignOut"),
         }
     }
@@ -494,6 +531,11 @@ pub enum AuthEvent {
         auth_url: String,
     },
     GoogleSignInCancelled,
+    /// Confirmation of a local account setting update (rename, password change, removal).
+    AccountUpdated {
+        session: Option<AuthSession>,
+        message: String,
+    },
     SignedOut,
     Failed {
         field: AuthField,
@@ -527,6 +569,8 @@ pub struct AuthState {
     pub error: Option<(AuthField, String)>,
     pub has_accounts: bool,
     pub google_ready: bool,
+    /// True when a saved Advanced Sign-In setup exists (so the Login screen can surface it after restart).
+    pub has_saved_advanced_setup: bool,
     pub local_profiles: Vec<LocalProfile>,
 }
 
@@ -538,7 +582,9 @@ impl AuthState {
 
     pub fn apply(&mut self, event: &AuthEvent) {
         match event {
-            AuthEvent::AdvancedSetup(_) => {}
+            AuthEvent::AdvancedSetup(setup) => {
+                self.has_saved_advanced_setup = setup.is_some();
+            }
             AuthEvent::AdvancedRecoverySent { message }
             | AuthEvent::AdvancedSignedOut { message } => {
                 self.phase = AuthPhase::SignedOut;
@@ -561,6 +607,8 @@ impl AuthState {
                 self.has_accounts = *has_accounts;
                 self.google_ready = *google_ready;
                 self.error = None;
+                self.notice = None;
+                self.advanced_progress = None;
                 self.phase = match session {
                     Some(session) => AuthPhase::SignedIn(session.clone()),
                     None => AuthPhase::SignedOut,
@@ -582,7 +630,16 @@ impl AuthState {
                     self.has_accounts = true;
                 }
                 self.error = None;
+                self.notice = None;
+                self.advanced_progress = None;
                 self.phase = AuthPhase::SignedIn(session.clone());
+            }
+            AuthEvent::AccountUpdated { session, message } => {
+                self.error = None;
+                self.notice = Some(message.clone());
+                if let Some(updated) = session {
+                    self.phase = AuthPhase::SignedIn(updated.clone());
+                }
             }
             AuthEvent::GoogleSignInStarted { auth_url } => {
                 self.error = None;
@@ -648,14 +705,24 @@ pub fn callback_page(success: bool) -> String {
             "You can close this tab and try again from the Sovra app.",
         )
     };
-    format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n\
-         <!doctype html><html><head><meta charset=\"utf-8\"><title>{title} · Sovra</title></head>\
+    let body = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title} · Sovra</title></head>\
          <body style=\"font-family:system-ui,sans-serif;display:flex;align-items:center;\
          justify-content:center;height:100vh;margin:0;background:#101014;color:#f4f4f6\">\
          <div style=\"text-align:center;max-width:26rem;padding:2rem\">\
          <h1 style=\"font-size:1.4rem;margin-bottom:.5rem\">{title}</h1>\
          <p style=\"opacity:.75;line-height:1.5\">{detail}</p></div></body></html>"
+    );
+    format!(
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: text/html; charset=utf-8\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: no-store\r\n\
+         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n\
+         Referrer-Policy: no-referrer\r\n\
+         Connection: close\r\n\r\n\
+         {body}",
+        body.len()
     )
 }
 
@@ -840,6 +907,46 @@ mod tests {
             password_strength("correct horse battery staple"),
             PasswordStrength::Strong
         );
+        assert_eq!(password_strength("aaaaaaaaaaaaaaa"), PasswordStrength::Weak);
+        assert!(password_strength("aaaaaaaaaaaaaaa").accepted());
+    }
+
+    #[test]
+    fn oauth_redirect_rejects_duplicate_parameters_and_sets_security_headers() {
+        assert_eq!(
+            parse_oauth_redirect("GET /callback?code=a&code=b&state=s HTTP/1.1"),
+            Some(OauthCallback::Denied {
+                reason: "duplicate_parameter".to_owned(),
+                state: String::new(),
+            })
+        );
+        assert_eq!(
+            parse_oauth_redirect("GET /callback?code=a&state=s1&state=s2 HTTP/1.1"),
+            Some(OauthCallback::Denied {
+                reason: "duplicate_parameter".to_owned(),
+                state: String::new(),
+            })
+        );
+        let page = callback_page(true);
+        assert!(page.contains("Content-Length:"));
+        assert!(page.contains("Cache-Control: no-store"));
+        assert!(page.contains("Content-Security-Policy:"));
+        assert!(page.contains("Referrer-Policy: no-referrer"));
+    }
+
+    #[test]
+    fn auth_state_clears_notice_and_advanced_progress_on_sign_in_and_load() {
+        let mut state = AuthState::default();
+        state.apply(&AuthEvent::AdvancedRecoverySent {
+            message: "Recovery sent".into(),
+        });
+        assert!(state.notice.is_some());
+        state.apply(&AuthEvent::SignedIn {
+            session: session(),
+            new_account: false,
+        });
+        assert_eq!(state.notice, None);
+        assert_eq!(state.advanced_progress, None);
     }
 
     #[test]

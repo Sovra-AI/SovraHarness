@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 use sovra_core::models::{
     CatalogSnapshot, ModelConnection, ModelError, ModelPreferences, ModelSecret, ProviderKind,
 };
+use sovra_core::vault::{SharedVaultCipher, is_encrypted_blob};
+
+const CONNECTIONS_VAULT_DOMAIN: &str = "models/connections";
+const CONNECTIONS_VAULT_AAD: &[u8] = b"connections.json";
 
 /// Sync by design: the runtime executes keychain and disk work in `spawn_blocking`.
 pub trait CredentialStore: Send + Sync {
@@ -251,6 +255,7 @@ pub struct ModelRepository {
     directory: PathBuf,
     credentials: Arc<dyn CredentialStore>,
     environment_keys: BTreeMap<String, ModelSecret>,
+    vault: SharedVaultCipher,
     /// One HTTP client per request time limit, shared by every clone of this
     /// repository, so repeated requests reuse an open connection instead of
     /// paying for a new one (and a new TLS handshake) each time.
@@ -279,6 +284,7 @@ impl std::fmt::Debug for ModelRepository {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ModelRepository")
             .field("directory", &self.directory)
+            .field("vault", &self.vault)
             .finish_non_exhaustive()
     }
 }
@@ -293,9 +299,16 @@ impl ModelRepository {
             directory,
             credentials,
             environment_keys,
+            vault: SharedVaultCipher::plaintext(),
             clients: Arc::default(),
             catalogs: Arc::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_vault(mut self, vault: SharedVaultCipher) -> Self {
+        self.vault = vault;
+        self
     }
 
     /// The shared HTTP client for `connection`'s time limit.
@@ -320,10 +333,23 @@ impl ModelRepository {
     }
 
     pub fn load(&self) -> Result<SavedModels, ModelError> {
+        // Fail closed when local encryption is locked, even before reading disk.
+        self.vault
+            .cipher()
+            .map_err(|err| ModelError(err.to_string()))?;
         let file = self.directory.join("connections.json");
         match std::fs::read(&file) {
-            Ok(bytes) => {
-                let saved: SavedModels = serde_json::from_slice(&bytes).map_err(|_| ModelError("Saved model connections could not be read. The original file has been preserved.".into()))?;
+            Ok(raw) => {
+                let bytes = self
+                    .vault
+                    .decrypt_for(CONNECTIONS_VAULT_DOMAIN, CONNECTIONS_VAULT_AAD, &raw)
+                    .map_err(|err| ModelError(err.to_string()))?;
+                let saved: SavedModels = serde_json::from_slice(&bytes).map_err(|_| {
+                    ModelError(
+                        "Saved model connections could not be read. The original file has been preserved."
+                            .into(),
+                    )
+                })?;
                 if saved.version != 1 {
                     return Err(ModelError(
                         "These model settings were saved by a newer app version.".into(),
@@ -337,7 +363,55 @@ impl ModelRepository {
     }
 
     pub fn save(&self, saved: &SavedModels) -> Result<(), ModelError> {
-        atomic_json(&self.directory.join("connections.json"), saved)
+        let bytes = serde_json::to_vec_pretty(saved)
+            .map_err(|_| ModelError("Could not serialize model settings.".into()))?;
+        let encoded = self
+            .vault
+            .encrypt_for(CONNECTIONS_VAULT_DOMAIN, CONNECTIONS_VAULT_AAD, &bytes)
+            .map_err(|err| ModelError(err.to_string()))?;
+        atomic_bytes(&self.directory.join("connections.json"), &encoded)
+    }
+
+    /// Atomically encrypts (`encrypt = true`) or decrypts (`encrypt = false`)
+    /// `connections.json` in place when enabling or disabling local encryption.
+    pub fn migrate_connections_vault(&self, encrypt: bool) -> Result<(), ModelError> {
+        let file = self.directory.join("connections.json");
+        let raw = match std::fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(ModelError("Could not read saved model connections.".into())),
+        };
+        if encrypt {
+            if is_encrypted_blob(&raw) {
+                // Already encrypted: verify it can be decrypted by the active vault key.
+                self.vault
+                    .decrypt_for(CONNECTIONS_VAULT_DOMAIN, CONNECTIONS_VAULT_AAD, &raw)
+                    .map_err(|err| ModelError(err.to_string()))?;
+                return Ok(());
+            }
+            let Some(cipher) = self
+                .vault
+                .cipher()
+                .map_err(|err| ModelError(err.to_string()))?
+            else {
+                return Err(ModelError(
+                    "Local encryption must be unlocked before encrypting model settings.".into(),
+                ));
+            };
+            let encrypted = cipher
+                .encrypt(CONNECTIONS_VAULT_DOMAIN, CONNECTIONS_VAULT_AAD, &raw)
+                .map_err(|err| ModelError(err.to_string()))?;
+            atomic_bytes(&file, &encrypted)
+        } else {
+            if !is_encrypted_blob(&raw) {
+                return Ok(());
+            }
+            let plaintext = self
+                .vault
+                .decrypt_for(CONNECTIONS_VAULT_DOMAIN, CONNECTIONS_VAULT_AAD, &raw)
+                .map_err(|err| ModelError(err.to_string()))?;
+            atomic_bytes(&file, &plaintext)
+        }
     }
 
     pub fn credential(&self, connection: &ModelConnection) -> Result<ModelSecret, ModelError> {
@@ -473,13 +547,17 @@ impl ModelRepository {
 }
 
 fn atomic_json(path: &Path, value: &impl Serialize) -> Result<(), ModelError> {
+    let bytes = serde_json::to_vec_pretty(value)
+        .map_err(|_| ModelError("Could not serialize model settings.".into()))?;
+    atomic_bytes(path, &bytes)
+}
+
+fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), ModelError> {
     let parent = path
         .parent()
         .ok_or_else(|| ModelError("Invalid settings path.".into()))?;
     std::fs::create_dir_all(parent)
         .map_err(|_| ModelError("Could not create model settings directory.".into()))?;
-    let bytes = serde_json::to_vec_pretty(value)
-        .map_err(|_| ModelError("Could not serialize model settings.".into()))?;
     let temporary = path.with_extension("json.tmp");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -490,7 +568,12 @@ fn atomic_json(path: &Path, value: &impl Serialize) -> Result<(), ModelError> {
     }
     let write = || -> std::io::Result<()> {
         let mut file = options.open(&temporary)?;
-        file.write_all(&bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(bytes)?;
         file.sync_all()?;
         std::fs::rename(&temporary, path)
     };
@@ -796,6 +879,82 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         assert!(repo.catalog_as_saved("router").unwrap().is_none());
         assert!(repo.catalog_as_saved("../escape").is_err());
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn connections_json_vault_round_trip_locked_refusal_and_migration() {
+        use crate::vault::AesGcmVaultCipher;
+
+        let path =
+            std::env::temp_dir().join(format!("sovra-model-vault-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+
+        let vault = SharedVaultCipher::plaintext();
+        let repo = ModelRepository::new(
+            path.clone(),
+            Arc::new(MemoryCredentials::default()),
+            BTreeMap::new(),
+        )
+        .with_vault(vault.clone());
+
+        // Start in plaintext mode: connections.json is written as readable JSON.
+        let mut saved = SavedModels::default();
+        saved.connections[0].name = "Private Router".into();
+        repo.save(&saved).unwrap();
+        let conn_path = path.join("connections.json");
+        let plain_bytes = std::fs::read(&conn_path).unwrap();
+        assert!(!is_encrypted_blob(&plain_bytes));
+        assert!(String::from_utf8_lossy(&plain_bytes).contains("Private Router"));
+
+        // Attempting to encrypt while vault is still plaintext fails cleanly.
+        assert!(repo.migrate_connections_vault(true).is_err());
+
+        // Unlock vault and migrate plaintext -> encrypted.
+        let cipher: Arc<dyn sovra_core::vault::VaultCipher> =
+            Arc::new(AesGcmVaultCipher::new([0x55; 32]));
+        vault.unlock(cipher.clone());
+        repo.migrate_connections_vault(true).unwrap();
+
+        let enc_bytes = std::fs::read(&conn_path).unwrap();
+        assert!(is_encrypted_blob(&enc_bytes));
+        assert!(!enc_bytes.windows(14).any(|w| w == b"Private Router"));
+
+        // Idempotent re-encryption succeeds.
+        repo.migrate_connections_vault(true).unwrap();
+        assert_eq!(repo.load().unwrap().connections, saved.connections);
+
+        // Save directly while unlocked writes encrypted SVE1 bytes.
+        saved.connections[0].name = "Updated Encrypted Router".into();
+        repo.save(&saved).unwrap();
+        let enc_bytes_2 = std::fs::read(&conn_path).unwrap();
+        assert!(is_encrypted_blob(&enc_bytes_2));
+        assert!(
+            !enc_bytes_2
+                .windows(24)
+                .any(|w| w == b"Updated Encrypted Router")
+        );
+        assert_eq!(repo.load().unwrap().connections, saved.connections);
+
+        // Locking the vault refuses both load and save without touching disk.
+        vault.lock();
+        assert!(repo.load().is_err());
+        assert!(repo.save(&saved).is_err());
+        assert!(repo.migrate_connections_vault(false).is_err());
+        assert_eq!(std::fs::read(&conn_path).unwrap(), enc_bytes_2);
+
+        // Unlock and migrate encrypted -> plaintext.
+        vault.unlock(cipher);
+        repo.migrate_connections_vault(false).unwrap();
+        let back_to_plain = std::fs::read(&conn_path).unwrap();
+        assert!(!is_encrypted_blob(&back_to_plain));
+        assert!(String::from_utf8_lossy(&back_to_plain).contains("Updated Encrypted Router"));
+        // Idempotent plaintext migration succeeds.
+        repo.migrate_connections_vault(false).unwrap();
+
+        vault.set_plaintext();
+        assert_eq!(repo.load().unwrap().connections, saved.connections);
+
         std::fs::remove_dir_all(path).unwrap();
     }
 }

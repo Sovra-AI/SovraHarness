@@ -150,6 +150,7 @@ impl AdvancedSignIn {
             | AuthEvent::Server(_)
             | AuthEvent::LocalProfiles(_)
             | AuthEvent::Submitting
+            | AuthEvent::AccountUpdated { .. }
             | AuthEvent::GoogleSignInStarted { .. }
             | AuthEvent::GoogleSignInCancelled
             | AuthEvent::Failed { .. } => {}

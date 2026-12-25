@@ -64,21 +64,31 @@ from 75% to 200%. To return to 100%, click the percentage beside **Text size**.
 
 If you see **Continue with Google**, select it and sign in with Google in your
 browser. Sovra brings your workspace forward when sign-in succeeds. Your Google account
-appears under **Connections → Google**. Choose **Choose Google services** there to allow access.
+appears under **Connections → Google** as **Signed in (identity only)**. Choose
+**Choose Google services** there to allow access to Gmail, Calendar, Files, Contacts or To-dos.
 
 To create a local account on a fresh workspace, type your
 name and press **Create account & start**, or choose **Continue as guest** and
 use Sovra without a name, email, or password. Email and password are optional
-and must be supplied together. Press Enter in the password box to sign in or
-finish creating the account. A name-only account can be reopened with
-**Sign in to Sovra** and that name on this computer. A guest visit is
+and must be supplied together; when you enter a password, live strength feedback
+and a **Confirm password** field appear. To encrypt Sovra's local data at rest
+on this computer from the start, check **Encrypt Sovra's local data on this
+computer** (reusing your account password when set, or choosing a 15+-character
+encryption passphrase for name-only signups). Press Enter in the password box
+to sign in or finish creating the account. A name-only account can be reopened
+with **Sign in to Sovra** and that name on this computer. A guest visit is
 remembered on the next launch until you sign out. Creating an account or
 signing in replaces that visit. A guest is not a second person for accepting or
 ending a company decision.
-Later launches restore the session or ask you to sign in. Google sign-in needs a
-configured desktop OAuth client; see [Google](google.md). Local accounts do not
-establish separate encrypted data stores or company SSO. The current sign-in
-limits are documented in [development](development.md#sign-in-integration-status).
+Later launches restore the session or ask you to unlock/sign in. To rename your
+account, add or change a password, sign out explicitly, lock Sovra (`/lock`),
+or turn local data encryption on or off later, open **Settings → Account &
+security** (or click your account profile in the sidebar, or run `/encryption`).
+Google sign-in needs a configured desktop OAuth client; see [Google](google.md).
+Local accounts share one workspace profile per OS user (use separate OS
+accounts to isolate people on one computer) and do not provide company SSO;
+see [Login and local encryption](login-and-server-alpha.md) and
+[development](development.md#sign-in-integration-status).
 
 ## The guided tour
 
@@ -145,7 +155,9 @@ under a completed chat reply. Add the question, your company's criteria, quoted
 evidence, a review date and what would end the decision, then save the draft.
 
 A second person signs in with a different local account to review and accept
-it. Continuing as a guest does not count. Use **Sign out**, then **Create another account** if that person is new here.
+it. Continuing as a guest does not count. Open **Settings → Account & security**
+(or click your account profile in the sidebar), choose **Sign out**, then
+**Create another account** if that person is new here.
 The record becomes the company position only after **Confirm acceptance**.
 Edits retain earlier versions and need fresh acceptance. See
 [Decision records](decisions.md) for hard stops, review dates and the limits of
@@ -202,6 +214,7 @@ group does not help. See [Teach a real AI model](training.md#teach-a-real-ai-mod
 | Work with online files | [Online storage](online-storage.md) |
 | Add tools from another service | [MCP servers](connected-services.md) |
 | Let a helper run a computer command | [Terminal](terminal.md) |
+| Encrypt local data, lock Sovra or manage your account | [Login and local encryption](login-and-server-alpha.md#opt-in-local-data-encryption) |
 
 Memory extraction happens in the background, so a newly stated fact may only be
 available on a later turn. Check its source before relying on it. Save useful

@@ -11,9 +11,13 @@ Its findings are not a promise about later commits. For behavior in this checkou
 does not constitute a new security assessment.
 
 This checkout also documents the separately consented public crash reporting
-boundary in [Bug reports](bug-reports.md). Public posting uses the connected
+boundary in [Bug reports](bug-reports.md), plus opt-in local data encryption
+(`SVE1`), login and OAuth callback hardening, owner-only `logs/` directory
+permissions on Unix, and paired-phone lock/sign-out gating summarized in the
+current-checkout notes below. Public posting uses the connected
 GitHub account after a click or separate automatic-reporting consent. It sends
-the app version, platform and recognized Sovra source location. This behavior is outside the historical baseline below.
+the app version, platform and recognized Sovra source location. These behaviors
+are outside the historical baseline below.
 The assessment covers the major application trust boundaries; it does not
 prove every code path safe or establish compliance certification.
 
@@ -152,6 +156,23 @@ Sources: [Google token lifecycle](../crates/sovra-google/src/oauth.rs),
 [Google session locking](../crates/sovra-google/src/lib.rs),
 [Microsoft session persistence](../crates/sovra-microsoft/src/lib.rs).
 Evidence: [native OAuth implementation](../crates/sovra-oauth/src/lib.rs).
+
+*Current-checkout login and OAuth hardening:* Native Google App Sign-In now
+refuses to silently merge into an existing local password account with the same
+email, preventing unverified-email collisions. Its loopback OAuth callback
+loops to read full headers (`\r\n\r\n`), rejects duplicate `code`/`state`/`error`
+parameters, sends `Content-Length`, `Cache-Control: no-store`,
+`Content-Security-Policy` and `Referrer-Policy: no-referrer`, and flushes and
+shuts down the socket cleanly. Local password sign-in, password changes,
+account deletion and local-encryption unlock enforce exponential backoff
+throttling after 3 consecutive failed attempts (`1s → 2s → 4s → 8s → 15s`,
+reset on success). Federated (`Advanced sign-in`) users are added to `accounts`
+for walled Company Records pickers, companion subprocess calls are serialized,
+`active_setup` is cleaned up across switches and sign-out, and failed sign-ins
+no longer clear an active Alpha stats server session.
+Evidence: [auth core](../crates/sovra-core/src/auth.rs),
+[vault throttle](../crates/sovra-core/src/vault.rs),
+[auth runtime](../crates/sovra-runtime/src/auth.rs).
 
 **Coding permissions: useful application checks, with a significant trust boundary.**
 Rules use the last matching configured rule. Saved approvals can resolve an
@@ -301,6 +322,17 @@ Evidence: [remote actor](../crates/sovra-runtime/src/remote_control.rs),
 [session validation and regression tests](../crates/sovra-core/src/remote_control/session.rs).
 The tests cited here were inspected, not executed during this review yet.
 
+*Current-checkout lock and sign-out gating:* Startup does not load workspace
+data or allow paired-phone remote control while Sovra is locked or signed out.
+Locking the local encryption vault or signing out updates `WorkspaceAccessGate`
+and immediately pauses paired-phone remote control (`"Sovra is locked on this
+computer."` / requiring local unlock and sign-in), while clearing visible UI
+workspace state from memory and hiding workspace titlebar/statusbar controls on
+the Login and Unlock screens.
+Evidence: [vault runtime and access gate](../crates/sovra-runtime/src/vault.rs),
+[remote control gating](../crates/sovra-runtime/src/remote_control.rs),
+[remote UI guard](../crates/sovra-ui/src/remote_control_view.rs).
+
 **Plugin network boundary and timeout qualification.**
 The inspected plugin HTTP client requires HTTPS, refuses redirects, disables
 system proxies and installs a dedicated public-address DNS resolver. It sets a
@@ -317,23 +349,61 @@ still bounds the guest. A targeted regression covers a start that is already
 past the budget and a join that must not return a late success.
 Evidence: [plugin runtime](../crates/sovra-runtime/src/plugins/code.rs).
 
-**Data at rest and logs: local storage is not an encryption guarantee.**
-The memory adapter opens an embedded SurrealKV directory by default. Its inspected
-configuration/opening path does not configure application-level encryption.
-Credential protection must therefore not be generalized to the memory database.
-The adapter also has a remote URL variant whose comment explicitly says
-remote authentication is not wired; this is not evidence that the desktop
-exposes a database server. It is a reason not to treat that adapter option as a
-production-ready authenticated remote store.
+**Data at rest and logs: baseline plaintext storage and current-checkout opt-in encryption (`SVE1`).**
+In the 0.12.1 baseline, the memory adapter opened an embedded SurrealKV
+directory without application-level encryption, and `logs/` had no explicit
+owner-only directory permission or secret-redaction filter. The adapter's
+remote URL variant still does not wire remote authentication; this is not
+evidence that the desktop exposes a database server, and it remains unsuitable
+as an authenticated remote store.
 Evidence: [store configuration](../crates/sovra-store-surreal/src/lib.rs).
 
+*Current-checkout update — opt-in local data encryption (`SVE1`) and log
+directory permissions:* Users can now opt into local data encryption during
+first-time account setup or under **Settings → Account & security**
+(`/encryption`, `/security`, `/local-encryption`). It uses envelope encryption:
+a random 256-bit DEK held in zeroized RAM (`zeroize`) and wiped on Lock or
+quit, per-store BLAKE3 KDF domain-separated subkeys (`sovra-local-v1:<domain>`),
+AES-256-GCM with 96-bit random nonces (single-shot ≤64 KiB and 64 KiB chunked
+streaming with chunk-index and final-chunk AAD binding), Argon2id passphrase
+KEK (`m = 64 MiB`, `t = 3`, `p = 1`, 16-byte random salt) in owner-only
+`vault.json` (`0600` on Unix / owner-only DACL on Windows), and an independent
+160-bit Crockford Base32 one-time recovery key (regenerable in Settings).
+The default unlock mode asks for the passphrase on every launch; optional OS
+keychain auto-unlock is unavailable in `SOVRA_DEV=1` debug launches so
+plaintext `dev-credentials/` is never used for vault keys.
+
+When enabled, `SurrealStore` runs in memory via `kv-mem` while unlocked and
+persists atomically to `memory/memory.sve1` (zero plaintext SurrealKV files on
+disk while encrypted, preserving BM25 and HNSW vector search), alongside
+encrypted `attachments/`, `code/snapshots/`, `code/` sessions/conversations/
+`unfinished/`, `schedules.json`, `notifications/`, `models/connections.json`,
+`connected-services/services.json`, `storage/places.json`,
+`terminal/settings.json`, `remote-control/phones.json`, `plugins/`, and
+`groups/`. Turning encryption on or off migrates covered stores atomically
+without a restart; on SSDs/copy-on-write filesystems, deleting prior plaintext
+files after enabling encryption later does not guarantee physical erasure of
+old blocks. Public downloaded AI weights (`laya/`, `training/tune/models/`,
+`voice/installed/`, `screen-packages/`), external-process stores
+(`chrome-profile`, `local-databases/mysql`, `local-databases/sqlite`,
+`whatsapp/session.sqlite`, `file-index/`), training runs, project recordings,
+ephemeral IPC files (`running/`, `development-control/`, `bug-reports/`),
+`logs/`, and external project folders (`~/Sovra Projects`) stay outside `SVE1`.
+`sovra --code-headless` refuses to run against an encrypted profile, and local
+accounts still share one workspace profile per OS user.
+Evidence: [vault core](../crates/sovra-core/src/vault.rs),
+[vault cipher and manifest](../crates/sovra-providers/src/vault.rs),
+[vault runtime](../crates/sovra-runtime/src/vault.rs),
+[encrypted Surreal store](../crates/sovra-store-surreal/src/encrypted.rs).
+
 Logging retains at most 14 daily files and defaults to info in release builds,
-with more verbose development logging and a `RUST_LOG` override. The logging
-initializer does not itself implement a universal secret-redaction filter or
-explicit owner-only file permissions. Individual call sites must avoid sensitive
-fields. Plugin debug logging can contain guest-supplied text, so logs deserve
-review before sharing. File-count retention is not a strict byte budget or a
-promise that a record disappears exactly fourteen days later.
+with more verbose development logging and a `RUST_LOG` override. In the current
+checkout, `logs/` is tightened to `0700` on Unix, but the logging initializer
+still does not implement a universal secret-redaction filter. Individual call
+sites must avoid sensitive fields. Plugin debug logging can contain
+guest-supplied text, so logs deserve review before sharing. File-count
+retention is not a strict byte budget or a promise that a record disappears
+exactly fourteen days later.
 Evidence: [logging setup](../crates/sovra-app/src/logging.rs),
 [plugin log host function](../crates/sovra-wasm/src/lib.rs).
 
@@ -503,7 +573,7 @@ verification in this review. Sources: [online storage](online-storage.md),
 | Medium, exposure-dependent | Windows private files get an owner-only access list with inheritance off | Keep refusing a grant to anyone else | The access-list decision is tested. A second Windows account was not used |
 | Medium | A sign-in name is resolved before the browser opens | Keep refusing a private, link-local, or loopback answer unless it is the typed address | Injected answers cover 127.0.0.1, a private address, and 169.254.169.254 |
 | Medium, availability | A plugin that runs out of time is reported as too slow | Keep the startup clock, and do not treat a late join as success | Regressions cover a slow start and a late join. The blocking worker is not killed at that instant |
-| Medium, confidentiality | Logs, cached models and local data depend on host protections | Document retention; enforce permissions; consider encryption and integrity rechecks | Filesystem and log-content tests |
+| Medium, confidentiality | Opt-in `SVE1` local encryption and Unix `0700` `logs/` dir are now in place; encryption is off by default, external-process stores and logs stay outside `SVE1`, logs lack universal redaction, and cached models rely on size/revision checks | Keep clear disclosure of what `SVE1` covers, consider log redaction, and keep integrity checks current | Vault round-trip/lock-gating, filesystem, and log-content tests |
 | Ongoing | Dependencies include explicit advisory exceptions | Revalidate reachability and remove exceptions as fixes become usable | Current platform dependency graphs and advisory review |
 
 The priorities describe deployment consequences, not CVSS scores or confirmed

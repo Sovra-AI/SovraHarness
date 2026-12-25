@@ -9,11 +9,13 @@ publish.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
+futures = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 sovra-core = { workspace = true }
 surrealdb = { workspace = true }
 tracing = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }

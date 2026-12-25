@@ -81,12 +81,16 @@ pub use mcp::{
 pub use terminal::TerminalConfig;
 mod teams;
 mod training;
+mod vault;
 pub use ai_tiers::LayaSetup;
 pub use groups::{GroupServices, QrEncoder, TransportFactory, TransportFuture};
 pub use models::ModelsConfig;
 pub use schedules::{JsonScheduleStore, MemoryScheduleStore};
 pub use storage::StorageConfig;
 pub use training::TrainingConfig;
+pub use vault::{
+    SwitchableMemoryStore, VaultConfig, VaultFlushOp, VaultMemoryOp, VaultMigrateAdaptersOp,
+};
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -490,6 +494,7 @@ pub fn start_with_auth(
             projects: None,
             updates: None,
             presence: None,
+            vault: None,
         },
     )
 }
@@ -563,6 +568,9 @@ pub struct RuntimeServices {
     /// Answers other copies of Sovra, counts what keeps this one running, and stops
     /// in order on a signal. `None` for runs without a window.
     pub presence: Option<PresenceConfig>,
+    /// Opt-in local data encryption (`vault.json`, cipher, memory/adapter migration hooks).
+    /// `None` keeps local encryption off for tests and minimal runtimes.
+    pub vault: Option<VaultConfig>,
 }
 
 impl std::fmt::Debug for RuntimeServices {
@@ -684,7 +692,38 @@ async fn serve(
         projects: projects_directory,
         updates: updates_config,
         presence,
+        vault: vault_config,
     } = services;
+    let vault_cipher = vault_config
+        .as_ref()
+        .map_or_else(sovra_core::SharedVaultCipher::plaintext, |cfg| {
+            cfg.cipher.clone()
+        });
+    let access_gate = vault::WorkspaceAccessGate::new();
+    let runtime_file_targets = vault_config
+        .as_ref()
+        .map(|cfg| {
+            vault::RuntimeFileTargets::collect(
+                &cfg.data_dir,
+                code.as_ref().map(|c| c.directory.as_path()),
+                notifications_directory.as_deref(),
+                mcp_catalogue.as_deref(),
+                storage.as_ref().map(|s| s.directory.as_path()),
+                terminal.as_ref().map(|t| t.settings_path.as_path()),
+                remote_control.as_ref().map(|r| r.directory.as_path()),
+            )
+        })
+        .unwrap_or_default();
+    let mut vault_startup = vault::VaultRuntime::initialize(
+        vault_config,
+        memory_factory,
+        runtime_file_targets,
+        &access_gate,
+    )
+    .await;
+    let memory = vault_startup.memory.clone();
+    let started_locked = vault_startup.started_locked;
+    let initial_vault_status = vault_startup.initial_status.take();
     // First, so another copy is answered while the saved work is still opening, and
     // last in front of the window, so it counts what every service reports.
     let (presence, ui_events) = match (presence, completion) {
@@ -730,12 +769,13 @@ async fn serve(
     let events = connections.route_events(ui_events, &handle);
     let connector_hub = remote_control::connectors::ConnectorHub::new();
     let events = connector_hub.observe_events(events, &handle);
-    let mut auth = auth::AuthRuntime::start(
+    let mut auth = auth::AuthRuntime::start_with_gate(
         signin,
         google.clone(),
         models.as_ref().map(|config| config.repository.clone()),
         events.clone(),
         &handle,
+        Some(access_gate.clone()),
     );
     auth.configure_plugin(auth_plugin);
     let google = google::GoogleRuntime::start(google, events.clone(), &handle);
@@ -749,11 +789,23 @@ async fn serve(
     let github = github::GitHubRuntime::start(github, bug_reports, events.clone(), &handle);
     let microsoft =
         microsoft::MicrosoftRuntime::start(microsoft, files.clone(), events.clone(), &handle);
-    let storage = storage::StorageRuntime::start(storage, files.clone(), events.clone(), &handle);
+    let storage = storage::StorageRuntime::start_with_vault(
+        storage,
+        files.clone(),
+        events.clone(),
+        &handle,
+        vault_cipher.clone(),
+    );
     let groups = groups::GroupRuntime::start(group_services, events.clone(), &handle);
     let training =
         training::TrainingRuntime::start(training, events.clone(), groups.training(), &handle);
-    let terminal = terminal::TerminalRuntime::start(terminal, events.clone(), &handle).await;
+    let terminal = terminal::TerminalRuntime::start_with_vault(
+        terminal,
+        events.clone(),
+        &handle,
+        vault_cipher.clone(),
+    )
+    .await;
     let chrome_bridge = chrome::start(&handle);
     let mut file_index = file_index::IndexRuntime::start(
         index.clone(),
@@ -802,16 +854,16 @@ async fn serve(
             memory_control.clone(),
         )
     });
-    let mut mcp = mcp::McpRuntime::start(
+    let mut mcp = mcp::McpRuntime::start_with_vault(
         mcp_repository,
         mcp_catalogue,
         mcp_sample_program,
         terminal.environment(),
         events.clone(),
         &handle,
+        vault_cipher.clone(),
     );
     mcp.set_home(code.as_ref().and_then(|code| code.home.clone()));
-    let memory = open_memory(memory_factory).await;
     // First after the store opens: it closes the gate until projects are read.
     let mut projects = projects::ProjectsRuntime::start(
         memory_control.projects().clone(),
@@ -845,11 +897,12 @@ async fn serve(
     // Before the runtimes whose events become notifications (Code, updates,
     // schedules): everything started from here emits through the inbox, which picks
     // out what to tell. Ready goes through it too and stays ahead of the saved list.
-    let (notifications, events) = notifications::NotificationsRuntime::start(
+    let (notifications, events) = notifications::NotificationsRuntime::start_with_vault(
         notifications_directory,
         events,
         &handle,
         memory_control.projects().clone(),
+        vault_cipher.clone(),
     );
     let screens = screens::ScreenRuntime::new(
         artifact_library.clone(),
@@ -902,6 +955,7 @@ async fn serve(
                 )
             }),
             show_unfinished: presence.is_some(),
+            vault: vault_cipher.clone(),
         },
         events.clone(),
         &handle,
@@ -973,8 +1027,17 @@ async fn serve(
         %version,
         adk_configured = harness.is_some(),
         memory_configured = memory.is_some(),
+        vault_locked = started_locked,
         "runtime started"
     );
+    if let Some(status) = initial_vault_status
+        && events
+            .send(Event::Vault(sovra_core::VaultEvent::Status(status)))
+            .await
+            .is_err()
+    {
+        return;
+    }
     if events
         .send(Event::Ready {
             version: version.clone(),
@@ -1000,7 +1063,7 @@ async fn serve(
     }
     let mut chat_history =
         chat_history::ChatHistoryRuntime::start(memory.clone(), events.clone(), &handle);
-    if memory.is_some() {
+    if memory.is_some() && !started_locked {
         chat_history.load();
     }
     let development = development
@@ -1092,10 +1155,43 @@ async fn serve(
             approvals: terminal.phone_bridge(),
             messaging: Some(connections.clone()),
             connectors: Some(connector_hub.clone()),
+            vault: vault_cipher,
+            workspace_locked_or_signed_out: access_gate.flag(),
         },
     );
+    let mut vault_runtime = {
+        let auth_reload = auth.reloader();
+        let chat_reload = chat_history.loader();
+        let control_unlock = memory_control.clone();
+        let remote_lock = remote_control.clone_lock_notifier();
+        let control_lock = memory_control.clone();
+        vault::VaultRuntime::start(
+            vault_startup,
+            vault::VaultHooks {
+                on_unlock: Arc::new(move || {
+                    control_unlock.invalidate_recall();
+                    auth_reload();
+                    chat_reload();
+                }),
+                on_lock: Arc::new(move || {
+                    control_lock.invalidate_recall();
+                    remote_lock();
+                }),
+                gate: access_gate,
+            },
+            events.clone(),
+            &handle,
+        )
+    };
     while let Ok(command) = commands.recv().await {
         tracing::debug!("command received");
+        if !matches!(
+            &command,
+            Command::Ping
+                | Command::Vault(sovra_core::VaultCommand::Load | sovra_core::VaultCommand::Lock)
+        ) {
+            vault_runtime.note_activity();
+        }
         // Protect setup and capture too: immediately dispatched extraction must
         // not race ahead of the foreground guard owned by the spawned turn.
         let _interactive_dispatch = matches!(
@@ -1206,6 +1302,7 @@ async fn serve(
             Command::Code(command) => code.send(command),
             Command::Training(command) => training.send(command),
             Command::Auth(command) => auth.handle(command),
+            Command::Vault(command) => vault_runtime.send(command),
             Command::Decisions(command) => auth.decisions(command),
             Command::Records(command) => auth.company_records(command),
             Command::Memory(command) => memory_review.send(command),
@@ -1952,6 +2049,7 @@ async fn serve(
     }
     mcp.stop().await;
     auth.stop().await;
+    vault_runtime.stop().await;
     if let Some(presence) = presence {
         presence.close().await;
     }

@@ -16352,9 +16352,13 @@ dependencies = [
 name = "sovra-providers"
 version = "0.65.0"
 dependencies = [
+ "aes-gcm 0.10.3",
  "argon2 0.6.0",
  "async-trait",
+ "base64 0.23.1",
+ "blake3",
  "futures",
+ "getrandom 0.4.4",
  "keyring",
  "oauth2",
  "reqwest 0.12.28",
@@ -16365,6 +16369,7 @@ dependencies = [
  "sovra-core",
  "thiserror 2.0.21",
  "url",
+ "zeroize",
 ]
 
 [[package]]
@@ -16425,12 +16430,14 @@ name = "sovra-store-surreal"
 version = "0.65.0"
 dependencies = [
  "async-trait",
+ "futures",
  "serde_json",
  "sha2 0.11.3",
  "sovra-core",
  "surrealdb",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]

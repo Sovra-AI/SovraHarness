@@ -10,7 +10,11 @@ use std::path::PathBuf;
 
 use std::sync::Arc;
 
+use sovra_core::SharedVaultCipher;
 use sovra_core::group::{GroupRecord, GroupStore, GroupStoreError, GroupStores};
+use sovra_core::vault::is_encrypted_blob;
+
+const GROUPS_VAULT_DOMAIN: &str = "groups/store";
 
 /// Numbers each save, for its temporary file's name.
 static NEXT_SAVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -19,26 +23,86 @@ static NEXT_SAVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 #[derive(Debug, Clone)]
 pub struct FileGroupStore {
     path: PathBuf,
+    vault: SharedVaultCipher,
 }
 
 impl FileGroupStore {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {
             path: dir.into().join("group.json"),
+            vault: SharedVaultCipher::plaintext(),
         }
+    }
+
+    #[must_use]
+    pub fn with_vault(mut self, vault: SharedVaultCipher) -> Self {
+        self.vault = vault;
+        self
     }
 
     /// The record kept in `<dir>/<name>`, for a computer's further groups.
-    fn named(dir: &std::path::Path, name: &str) -> Self {
+    fn named(dir: &std::path::Path, name: &str, vault: SharedVaultCipher) -> Self {
         Self {
             path: dir.join(name),
+            vault,
         }
     }
 
+    fn aad(&self) -> &[u8] {
+        self.path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("group.json")
+            .as_bytes()
+    }
+
+    /// Atomically encrypts (`encrypt = true`) or decrypts (`encrypt = false`) this
+    /// group's record file on disk under the configured vault cipher.
+    pub fn migrate_vault(&self, encrypt: bool) -> Result<(), GroupStoreError> {
+        self.vault
+            .cipher()
+            .map_err(|error| GroupStoreError::Write(error.to_string()))?;
+        if encrypt && !self.vault.is_unlocked() {
+            return Err(GroupStoreError::Write(
+                "Local encryption must be unlocked before encrypting group data.".into(),
+            ));
+        }
+        let raw = match fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(GroupStoreError::Read(error.to_string())),
+        };
+        let transformed = if encrypt {
+            if is_encrypted_blob(&raw) {
+                return Ok(());
+            }
+            self.vault
+                .encrypt_for(GROUPS_VAULT_DOMAIN, self.aad(), &raw)
+                .map_err(|error| GroupStoreError::Write(error.to_string()))?
+        } else {
+            if !is_encrypted_blob(&raw) {
+                return Ok(());
+            }
+            self.vault
+                .decrypt_for(GROUPS_VAULT_DOMAIN, self.aad(), &raw)
+                .map_err(|error| GroupStoreError::Read(error.to_string()))?
+        };
+        self.write_bytes(&transformed)
+    }
+
     fn read(&self) -> Result<GroupRecord, GroupStoreError> {
+        self.vault
+            .cipher()
+            .map_err(|error| GroupStoreError::Read(error.to_string()))?;
         match fs::read(&self.path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|error| GroupStoreError::Read(error.to_string())),
+            Ok(bytes) => {
+                let plain = self
+                    .vault
+                    .decrypt_for(GROUPS_VAULT_DOMAIN, self.aad(), &bytes)
+                    .map_err(|error| GroupStoreError::Read(error.to_string()))?;
+                serde_json::from_slice(&plain)
+                    .map_err(|error| GroupStoreError::Read(error.to_string()))
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 Ok(GroupRecord::default())
             }
@@ -47,14 +111,22 @@ impl FileGroupStore {
     }
 
     fn write(&self, record: &GroupRecord) -> Result<(), GroupStoreError> {
-        let write = |error: std::io::Error| GroupStoreError::Write(error.to_string());
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir).map_err(write)?;
-        }
         // Compact: the record is the group's whole signed history, written
         // again on every save, and nobody reads the file by eye.
         let bytes = serde_json::to_vec(record)
             .map_err(|error| GroupStoreError::Write(error.to_string()))?;
+        let stored = self
+            .vault
+            .encrypt_for(GROUPS_VAULT_DOMAIN, self.aad(), &bytes)
+            .map_err(|error| GroupStoreError::Write(error.to_string()))?;
+        self.write_bytes(&stored)
+    }
+
+    fn write_bytes(&self, bytes: &[u8]) -> Result<(), GroupStoreError> {
+        let write = |error: std::io::Error| GroupStoreError::Write(error.to_string());
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir).map_err(write)?;
+        }
         // A name of its own for every save, so two saves that overlap never
         // write into each other's unfinished file.
         let save = NEXT_SAVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -71,7 +143,7 @@ impl FileGroupStore {
         let written = options
             .open(&temporary)
             .and_then(|mut file| {
-                file.write_all(&bytes)?;
+                file.write_all(bytes)?;
                 file.sync_all()
             })
             .and_then(|()| fs::rename(&temporary, &self.path));
@@ -120,11 +192,52 @@ const MORE_SUFFIX: &str = ".json";
 #[derive(Debug, Clone)]
 pub struct FileGroupStores {
     dir: PathBuf,
+    vault: SharedVaultCipher,
 }
 
 impl FileGroupStores {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            vault: SharedVaultCipher::plaintext(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_vault(mut self, vault: SharedVaultCipher) -> Self {
+        self.vault = vault;
+        self
+    }
+
+    /// Atomically encrypts (`encrypt = true`) or decrypts (`encrypt = false`)
+    /// `group.json` and every `group-<hex>.json` file in `self.dir`.
+    pub fn migrate_vault(&self, encrypt: bool) -> Result<(), GroupStoreError> {
+        self.vault
+            .cipher()
+            .map_err(|error| GroupStoreError::Write(error.to_string()))?;
+        if encrypt && !self.vault.is_unlocked() {
+            return Err(GroupStoreError::Write(
+                "Local encryption must be unlocked before encrypting group data.".into(),
+            ));
+        }
+        FileGroupStore::named(&self.dir, "group.json", self.vault.clone())
+            .migrate_vault(encrypt)?;
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(GroupStoreError::Read(error.to_string())),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|error| GroupStoreError::Read(error.to_string()))?;
+            let Some(name) = entry.file_name().into_string().ok() else {
+                continue;
+            };
+            if Self::is_record(&name) {
+                FileGroupStore::named(&self.dir, &name, self.vault.clone())
+                    .migrate_vault(encrypt)?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether `name` is a further group's record and nothing else in the folder
@@ -151,7 +264,10 @@ impl GroupStores for FileGroupStores {
         names.sort();
         names
             .iter()
-            .map(|name| Arc::new(FileGroupStore::named(&self.dir, name)) as Arc<dyn GroupStore>)
+            .map(|name| {
+                Arc::new(FileGroupStore::named(&self.dir, name, self.vault.clone()))
+                    as Arc<dyn GroupStore>
+            })
             .collect()
     }
 
@@ -166,6 +282,7 @@ impl GroupStores for FileGroupStores {
         Some(Arc::new(FileGroupStore::named(
             &self.dir,
             &format!("{MORE_PREFIX}{hex}{MORE_SUFFIX}"),
+            self.vault.clone(),
         )))
     }
 }

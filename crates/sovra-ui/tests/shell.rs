@@ -455,12 +455,16 @@ fn main_chat_login_schedules_and_agui_surfaces_work_end_to_end(cx: &mut TestAppC
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
 
-        // The footer names its immediate action instead of promising an account menu.
+        // The footer opens Account & security where Sign out is explicit.
         assert_eq!(
             window.find("sidebar-user-profile").label(),
-            Some("Sign out")
+            Some("Account & security")
         );
         window.click("sidebar-user-profile", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings);
+        assert!(window.find("settings-account-security").visible());
+        window.click("settings-sign-out-btn", cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().route, ScreenRoute::Login);
         assert!(window.find("sovra-login-screen").visible());

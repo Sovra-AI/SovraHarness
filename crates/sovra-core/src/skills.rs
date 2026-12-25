@@ -136,6 +136,10 @@ pub enum SkillAction {
     /// Marks saved material as ready to teach, needing care, or out of date.
     /// It does not start teaching.
     LabelTeaching,
+    /// Immediately locks Sovra when local data encryption is enabled (or opens Security settings).
+    LockSovra,
+    /// Opens Settings directly to Account & Security / Local data encryption.
+    SecuritySettings,
 }
 
 impl SkillAction {

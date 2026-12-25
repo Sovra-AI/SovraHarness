@@ -165,6 +165,8 @@ const fn primary_action_label(action: SkillAction) -> &'static str {
         SkillAction::TeamChat => "Start team chat",
         SkillAction::ListMcpServers => "Show MCP servers",
         SkillAction::AdvancedSignIn => "Open sign-in",
+        SkillAction::LockSovra => "Lock Sovra",
+        SkillAction::SecuritySettings => "Open Account & security",
         SkillAction::RemoteControl => "Open phone pairing",
         SkillAction::Dictate => "Start recording",
         SkillAction::ReadAloud => "Read aloud",

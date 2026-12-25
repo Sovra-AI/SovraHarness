@@ -19,12 +19,16 @@ use sovra_core::code::{
     Before, FolderEntry, Found, GrepMatch, MAX_LINE_CHARS, MAX_RESULTS, MAX_TEXT_BYTES, MediaImage,
     PathPattern, ProjectFileError, ProjectFiles, ProjectMedia, ProjectPath, resolve,
 };
+use sovra_core::vault::is_encrypted_blob;
+use sovra_core::{SharedVaultCipher, VaultError};
 
 /// Most pictures one `read_file` hands the model (a PDF can hold many).
 const MAX_MEDIA_IMAGES: usize = 4;
 
 /// Snapshots may hold files too large to edit as text (a write can replace any file).
 const MAX_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
+const SNAPSHOTS_VAULT_DOMAIN: &str = "code/snapshots";
+const VAULT_ENVELOPE_OVERHEAD: u64 = 1024;
 /// Bounds a hostile pattern's compiled size; ripgrep uses the same order of magnitude.
 const MAX_REGEX_BYTES: usize = 1024 * 1024;
 /// Files a search opens before it gives up, so a huge tree can't stall a turn.
@@ -36,6 +40,7 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub struct LocalProjectFiles {
     snapshots: PathBuf,
     writes: Arc<Mutex<()>>,
+    vault: SharedVaultCipher,
 }
 
 impl LocalProjectFiles {
@@ -44,7 +49,74 @@ impl LocalProjectFiles {
         Self {
             snapshots,
             writes: Arc::new(Mutex::new(())),
+            vault: SharedVaultCipher::plaintext(),
         }
+    }
+
+    #[must_use]
+    pub fn with_vault(mut self, vault: SharedVaultCipher) -> Self {
+        self.vault = vault;
+        self
+    }
+
+    /// Atomically encrypts (`encrypt = true`) or decrypts (`encrypt = false`) all
+    /// rewind snapshot files in `self.snapshots`.
+    pub fn migrate_snapshots_vault(&self, encrypt: bool) -> Result<(), ProjectFileError> {
+        let _write = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        self.vault
+            .cipher()
+            .map_err(|error| vault_project_error("snapshots", &error))?;
+        if encrypt && !self.vault.is_unlocked() {
+            return Err(ProjectFileError::Io {
+                path: "snapshots".to_owned(),
+                message: "Local encryption must be unlocked before encrypting snapshots."
+                    .to_owned(),
+            });
+        }
+        let entries = match std::fs::read_dir(&self.snapshots) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(io_error("snapshots", &error)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|error| io_error("snapshots", &error))?;
+            if !entry
+                .file_type()
+                .map_err(|error| io_error("snapshots", &error))?
+                .is_file()
+            {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if self.snapshot_path(&name).is_err() {
+                continue;
+            }
+            let path = entry.path();
+            let raw = read_snapshot_file(&path, &name)?;
+            let transformed = if encrypt {
+                if is_encrypted_blob(&raw) {
+                    continue;
+                }
+                self.vault
+                    .encrypt_for(SNAPSHOTS_VAULT_DOMAIN, name.as_bytes(), &raw)
+                    .map_err(|error| vault_project_error(&name, &error))?
+            } else {
+                if !is_encrypted_blob(&raw) {
+                    continue;
+                }
+                self.vault
+                    .decrypt_for(SNAPSHOTS_VAULT_DOMAIN, name.as_bytes(), &raw)
+                    .map_err(|error| vault_project_error(&name, &error))?
+            };
+            let temp = temp_sibling(&path);
+            write_synced(&temp, &transformed)
+                .and_then(|()| std::fs::rename(&temp, &path))
+                .map_err(|error| {
+                    let _ = std::fs::remove_file(&temp);
+                    io_error(&name, &error)
+                })?;
+        }
+        Ok(())
     }
 
     fn snapshot_path(&self, hash: &str) -> Result<PathBuf, ProjectFileError> {
@@ -282,6 +354,10 @@ impl ProjectFiles for LocalProjectFiles {
     }
 
     fn snapshot(&self, root: &str, relative: &str) -> Result<Before, ProjectFileError> {
+        let cipher = self
+            .vault
+            .cipher()
+            .map_err(|error| vault_project_error(relative, &error))?;
         let dir = open_root(root)?;
         let path = inside(root, relative)?;
         let bytes = match read_bounded(&dir, &path, relative, MAX_SNAPSHOT_BYTES) {
@@ -291,18 +367,40 @@ impl ProjectFiles for LocalProjectFiles {
         };
         let hash = blake3::hash(&bytes).to_hex().to_string();
         let stored = self.snapshot_path(&hash)?;
-        // A copy cut short by a power loss keeps its name; only one of the right
-        // length is trusted, anything else is written again.
-        let kept = std::fs::metadata(&stored)
-            .is_ok_and(|kept| kept.is_file() && kept.len() == bytes.len() as u64);
+        // A copy cut short by a power loss keeps its name; only a verified copy is
+        // reused, anything else is written again.
+        let kept = if let Some(cipher) = &cipher {
+            std::fs::metadata(&stored).is_ok_and(|meta| {
+                meta.is_file()
+                    && meta.len() >= bytes.len() as u64
+                    && meta.len() <= (bytes.len() as u64).saturating_add(VAULT_ENVELOPE_OVERHEAD)
+            }) && read_snapshot_file(&stored, relative)
+                .ok()
+                .filter(|raw| is_encrypted_blob(raw))
+                .and_then(|raw| {
+                    cipher
+                        .decrypt(SNAPSHOTS_VAULT_DOMAIN, hash.as_bytes(), &raw)
+                        .ok()
+                })
+                .is_some_and(|plain| plain == bytes)
+        } else {
+            std::fs::metadata(&stored)
+                .is_ok_and(|kept| kept.is_file() && kept.len() == bytes.len() as u64)
+        };
         if !kept {
+            let payload = match cipher {
+                Some(cipher) => cipher
+                    .encrypt(SNAPSHOTS_VAULT_DOMAIN, hash.as_bytes(), &bytes)
+                    .map_err(|error| vault_project_error(relative, &error))?,
+                None => bytes,
+            };
             let snapshot_error = |e: &io::Error| ProjectFileError::Io {
                 path: relative.to_owned(),
                 message: format!("couldn't store the rewind snapshot: {e}"),
             };
             create_private_dir(&self.snapshots).map_err(|e| snapshot_error(&e))?;
             let temp = temp_sibling(&stored);
-            write_synced(&temp, &bytes)
+            write_synced(&temp, &payload)
                 .and_then(|()| std::fs::rename(&temp, &stored))
                 .map_err(|e| {
                     let _ = std::fs::remove_file(&temp);
@@ -372,11 +470,21 @@ impl LocalProjectFiles {
                 }
             }
             Before::Content { hash } => {
+                self.vault
+                    .cipher()
+                    .map_err(|error| vault_project_error(relative, &error))?;
                 let stored = self.snapshot_path(hash)?;
-                let bytes = std::fs::read(&stored).map_err(|e| ProjectFileError::Io {
-                    path: relative.to_owned(),
-                    message: format!("the rewind snapshot is missing: {e}"),
+                let raw = read_snapshot_file(&stored, relative).map_err(|e| match e {
+                    ProjectFileError::Io { message, .. } => ProjectFileError::Io {
+                        path: relative.to_owned(),
+                        message: format!("the rewind snapshot is missing: {message}"),
+                    },
+                    other => other,
                 })?;
+                let bytes = self
+                    .vault
+                    .decrypt_for(SNAPSHOTS_VAULT_DOMAIN, hash.as_bytes(), &raw)
+                    .map_err(|error| vault_project_error(relative, &error))?;
                 if blake3::hash(&bytes).to_hex().as_str() != hash {
                     return Err(ProjectFileError::Io {
                         path: relative.to_owned(),
@@ -725,7 +833,40 @@ fn write_project(root: &str, relative: &str, content: &[u8]) -> Result<(), Proje
 /// Writes a file outside the project and waits until it is on disk.
 fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
-    let mut file = std::fs::File::create(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+fn read_snapshot_file(path: &Path, label: &str) -> Result<Vec<u8>, ProjectFileError> {
+    let limit = MAX_SNAPSHOT_BYTES.saturating_add(VAULT_ENVELOPE_OVERHEAD);
+    let file = std::fs::File::open(path).map_err(|error| ProjectFileError::Io {
+        path: label.to_owned(),
+        message: error.to_string(),
+    })?;
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| ProjectFileError::Io {
+            path: label.to_owned(),
+            message: error.to_string(),
+        })?;
+    if bytes.len() as u64 > limit {
+        return Err(ProjectFileError::TooLarge(label.to_owned()));
+    }
+    Ok(bytes)
+}
+
+fn vault_project_error(path: &str, error: &VaultError) -> ProjectFileError {
+    ProjectFileError::Io {
+        path: path.to_owned(),
+        message: error.to_string(),
+    }
 }

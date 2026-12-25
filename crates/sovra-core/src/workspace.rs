@@ -20,9 +20,10 @@ use crate::schedules::{
 use crate::specialists::{SpecialistAgentSpec, default_sovra_srx_agents};
 use crate::status::RuntimeStatus;
 
-/// Top-level screen route (Login vs authenticated Main Workspace).
+/// Top-level screen route (Locked vault, Login, or authenticated Main Workspace).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenRoute {
+    Unlock,
     Login,
     MainWorkspace,
 }
@@ -149,7 +150,7 @@ pub fn window_title(
     waiting: usize,
 ) -> String {
     match route {
-        ScreenRoute::Login => product.to_owned(),
+        ScreenRoute::Unlock | ScreenRoute::Login => product.to_owned(),
         ScreenRoute::MainWorkspace if waiting == 0 => {
             format!("{} — {product}", tab.label_in(language))
         }
@@ -392,9 +393,9 @@ pub struct UserProfile {
 impl Default for UserProfile {
     fn default() -> Self {
         Self {
-            initials: "AA".to_owned(),
-            full_name: "Ahmed Al Mansoori".to_owned(),
-            email: "ahmed@sovra.ai".to_owned(),
+            initials: String::new(),
+            full_name: String::new(),
+            email: String::new(),
             workspace_label: "Personal Workspace".to_owned(),
         }
     }
@@ -426,6 +427,8 @@ pub struct WorkspaceState {
     pub user: UserProfile,
     /// Sign-in state, folded from [`Event::Auth`](crate::Event::Auth).
     pub auth: crate::auth::AuthState,
+    /// Local data encryption & lock status, folded from [`Event::Vault`](crate::Event::Vault).
+    pub vault: crate::vault::VaultStatus,
     pub session_id: String,
     pub messages: Vec<ChatMessage>,
     pub threads: Vec<ChatThread>,
@@ -552,6 +555,7 @@ impl WorkspaceState {
             active_tab: NavTab::Chat,
             user: UserProfile::default(),
             auth: crate::auth::AuthState::default(),
+            vault: crate::vault::VaultStatus::default(),
             session_id: initial_id,
             messages: Vec::new(),
             threads: vec![initial_thread],
@@ -640,17 +644,65 @@ impl WorkspaceState {
                 initials: session.initials(),
                 full_name: session.full_name.clone(),
                 email: session.email.clone(),
-                workspace_label: "Personal Workspace".to_owned(),
+                workspace_label: if session.is_guest() {
+                    "Guest session".to_owned()
+                } else {
+                    "Personal Workspace".to_owned()
+                },
             };
-            self.route = ScreenRoute::MainWorkspace;
-            self.offer_first_tour();
+            if !self.vault.locked {
+                self.route = ScreenRoute::MainWorkspace;
+                self.offer_first_tour();
+            }
         } else if !matches!(self.auth.phase, crate::auth::AuthPhase::Unknown) {
-            self.route = ScreenRoute::Login;
+            self.route = if self.vault.locked {
+                ScreenRoute::Unlock
+            } else {
+                ScreenRoute::Login
+            };
         }
     }
 
+    /// Folds a local-encryption event, gating the UI behind `ScreenRoute::Unlock`
+    /// whenever the vault is locked and wiping visible workspace records from RAM.
+    pub fn apply_vault(&mut self, event: &crate::vault::VaultEvent) {
+        self.vault.apply(event);
+        if self.vault.locked {
+            self.clear_sensitive_view_state();
+            self.route = ScreenRoute::Unlock;
+        } else if self.route == ScreenRoute::Unlock {
+            self.route = if self.auth.session().is_some() {
+                ScreenRoute::MainWorkspace
+            } else {
+                ScreenRoute::Login
+            };
+        }
+    }
+
+    /// Clears sensitive in-memory UI state when signing out or locking the vault.
+    pub fn clear_sensitive_view_state(&mut self) {
+        self.messages.clear();
+        self.threads.clear();
+        self.chat_history_notice = None;
+        self.queued_prompts.clear();
+        self.file_drafts.clear();
+        self.artifacts = crate::artifacts::ArtifactLibrary::default();
+        self.projects = crate::projects::ProjectsState::default();
+        self.notifications = crate::notifications::Inbox::default();
+        self.decisions = std::sync::Arc::default();
+        self.records = std::sync::Arc::default();
+        self.background_conversations.clear();
+        self.is_generating = false;
+        self.is_reconnecting = false;
+    }
+
     pub fn logout(&mut self) {
-        self.route = ScreenRoute::Login;
+        self.clear_sensitive_view_state();
+        self.route = if self.vault.locked {
+            ScreenRoute::Unlock
+        } else {
+            ScreenRoute::Login
+        };
     }
 
     pub fn select_tab(&mut self, tab: NavTab) {
@@ -1497,6 +1549,10 @@ impl WorkspaceState {
             }
             Event::Updates(event) => {
                 self.updates.apply(event);
+                None
+            }
+            Event::Vault(event) => {
+                self.apply_vault(event);
                 None
             }
             // The running version, so "Sovra version" reads right before the

@@ -14,9 +14,9 @@ and sign in in your browser. When sign-in succeeds, Sovra brings your workspace
 forward. If you close the browser early, choose **Open the page again** in Sovra. If your browser stays closed, choose
 **Copy sign-in link** and paste it into your browser. **Cancel** returns to the sign-in form.
 
-After Google sign-in, **Connections → Google** shows **Connected** and the email
-you signed in with. Select **Choose Google services** to allow access to Gmail,
-Calendar, Files, Contacts or To-dos on Google’s consent page.
+After Google sign-in, **Connections → Google** shows **Signed in (identity only)**
+and the email you signed in with. Select **Choose Google services** to allow
+access to Gmail, Calendar, Files, Contacts or To-dos on Google’s consent page.
 
 From a local or guest session, start with **Connections → Connect Google**. If this copy has no configured
 client, use **Use my own Google Cloud client** as described below.
@@ -25,7 +25,7 @@ client, use **Use my own Google Cloud client** as described below.
 
 | State | Card shows | One action |
 | --- | --- | --- |
-| Signed in to Sovra with Google | Connected, with the signed-in email | **Choose Google services** |
+| Signed in to Sovra with Google | Signed in (identity only), with the signed-in email | **Choose Google services** |
 | Not connected | What Sovra can do, the five services | **Connect Google** |
 | Connecting | "Your web browser has opened Google's sign-in page." | Open the page again · Copy link · Cancel |
 | Connected | Avatar initial, name, email; one row + switch per service; "Try asking…" examples | Switch a service; **Disconnect Google** (asks once more) |

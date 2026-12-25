@@ -1833,6 +1833,8 @@ fn default_chrome_is_english_and_choosing_another_language_updates_labels(cx: &m
         );
         window.click("sidebar-user-profile", cx);
         window.render_frame(cx);
+        window.click("settings-sign-out-btn", cx);
+        window.render_frame(cx);
         assert!(window.find("sovra-login-screen").visible());
         assert_eq!(
             window.find("login-welcome-title").label(),
@@ -2115,6 +2117,8 @@ fn default_chrome_is_english_and_choosing_another_language_updates_labels(cx: &m
             chrome(&UiLanguage::english(), ChromeKey::LoginPasswordPlaceholder)
         );
         window.click("sidebar-user-profile", cx);
+        window.render_frame(cx);
+        window.click("settings-sign-out-btn", cx);
         window.render_frame(cx);
         assert_eq!(
             window.find("login-submit-btn").label(),

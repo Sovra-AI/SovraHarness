@@ -23,9 +23,10 @@ use crate::RuntimeClient;
 use crate::chat_view::{ChatPresentation, render_chat_column};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::knowledge_view::render_knowledge_view;
-use crate::login::render_login_screen;
+use crate::login::{LoginInputs, render_login_screen};
 use crate::schedules_view::render_schedules_view;
 use crate::sidebar::{SidebarChrome, render_sidebar};
+use crate::unlock::{UnlockUi, render_recovery_key_modal, render_unlock_screen};
 
 /// How long the UI waits to coalesce streamed tokens into one update.
 const FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(8);
@@ -185,12 +186,28 @@ pub struct Shell {
     schedule_timeline_range: TimelineRange,
     advanced_signin: Entity<crate::advanced_signin::AdvancedSignIn>,
     advanced_signin_open: bool,
+    /// True when Advanced sign-in was opened from inside a signed-in workspace,
+    /// so Back returns directly to the workspace without flashing local sign-in.
+    advanced_signin_return_workspace: bool,
+    pub(crate) unlock: UnlockUi,
+    /// True once post-unlock, post-auth workspace data loads have been dispatched.
+    workspace_loaded: bool,
     login_name_input: Entity<InputState>,
     login_create_account: bool,
     login_email_input: Entity<InputState>,
     login_password_input: Entity<InputState>,
-    /// Enter in the password box uses the same sign-in as the button.
-    _login_password_events: Subscription,
+    login_confirm_password_input: Entity<InputState>,
+    pub(crate) login_encrypt_enabled: bool,
+    pub(crate) login_encrypt_unlock_mode: sovra_core::vault::UnlockMode,
+    login_encrypt_passphrase_input: Entity<InputState>,
+    login_encrypt_confirm_input: Entity<InputState>,
+    /// Queued local encryption setup triggered immediately after `CreateAccount` signs in.
+    pending_setup_encryption: Option<(String, sovra_core::vault::UnlockMode)>,
+    vault_enabling_from_setup: bool,
+    /// Auth field to focus on the next frame after an `AuthEvent::Failed`.
+    pending_focus_auth_field: Option<sovra_core::auth::AuthField>,
+    /// Enter and live change subscriptions for the login and setup fields.
+    _login_input_events: Vec<Subscription>,
     pub(crate) knowledge_times_open: bool,
     pub(crate) knowledge_open: std::collections::BTreeSet<crate::knowledge_view::KnowledgeSection>,
     pub(crate) pattern_place: crate::knowledge_view::PatternPlace,
@@ -363,6 +380,7 @@ impl Shell {
             InputState::new(window, cx).placeholder("Give me a short briefing of what's on today")
         });
         let advanced_signin = cx.new(|cx| crate::advanced_signin::AdvancedSignIn::new(window, cx));
+        let unlock = UnlockUi::new(window, cx);
         let login_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(login_name_placeholder));
         let login_email_input =
@@ -372,8 +390,23 @@ impl Shell {
                 .placeholder(login_password_placeholder)
                 .masked(true)
         });
-        let login_password_events =
-            cx.subscribe_in(&login_password_input, window, |shell, _, event, _, cx| {
+        let login_confirm_password_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Confirm password")
+                .masked(true)
+        });
+        let login_encrypt_passphrase_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Encryption passphrase (15+ characters)")
+                .masked(true)
+        });
+        let login_encrypt_confirm_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Confirm encryption passphrase")
+                .masked(true)
+        });
+        let login_input_events = vec![
+            cx.subscribe_in(&login_name_input, window, |shell, _, event, window, cx| {
                 if matches!(
                     event,
                     InputEvent::PressEnter {
@@ -381,9 +414,81 @@ impl Shell {
                         shift: false,
                     }
                 ) {
-                    shell.submit_login(cx);
+                    shell.submit_login_in(window, cx);
                 }
-            });
+            }),
+            cx.subscribe_in(&login_email_input, window, |shell, _, event, window, cx| {
+                if matches!(
+                    event,
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    }
+                ) {
+                    let creating = shell
+                        .state
+                        .auth
+                        .creating_account(shell.login_create_account);
+                    if !creating && shell.login_password_input.read(cx).value().is_empty() {
+                        shell
+                            .login_password_input
+                            .read(cx)
+                            .focus_handle(cx)
+                            .focus(window, cx);
+                    } else {
+                        shell.submit_login_in(window, cx);
+                    }
+                }
+            }),
+            cx.subscribe_in(
+                &login_password_input,
+                window,
+                |shell, _, event, window, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => shell.submit_login_in(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &login_confirm_password_input,
+                window,
+                |shell, _, event, window, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => shell.submit_login_in(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &login_encrypt_passphrase_input,
+                window,
+                |shell, _, event, window, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => shell.submit_login_in(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &login_encrypt_confirm_input,
+                window,
+                |shell, _, event, window, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => shell.submit_login_in(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+        ];
         let people_message_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Write a message"));
         let people_search_input =
@@ -625,6 +730,9 @@ impl Shell {
                         )
                     )
                 });
+                let clear_unlock_inputs = batch
+                    .iter()
+                    .any(|event| matches!(event, sovra_core::Event::Vault(sovra_core::VaultEvent::Unlocked)));
                 // Words of a reply still being written change the conversation
                 // and nothing else the window shows.
                 let only_streamed_words = batch.iter().all(streams_reply_words);
@@ -1183,25 +1291,41 @@ impl Shell {
                             });
                         }
                         if matches!(event, sovra_core::Event::Ready { .. }) {
-                            // The roster and library feed chat (@mentions, Saved).
+                            // Gate startup: check local vault & sign-in first.
+                            // Workspace data loads wait until unlocked and signed in.
                             let client = &cx.global::<RuntimeClient>().0;
-                            let _ =
-                                client.send(Command::Teams(sovra_core::teams::TeamCommand::Load));
-                            let _ = client.send(Command::Projects(
-                                sovra_core::projects::ProjectCommand::Load,
-                            ));
-                            let _ = client.send(Command::Artifacts(
-                                sovra_core::artifacts::ArtifactCommand::Load,
-                            ));
-                            let _ = client.send(Command::Connections(
-                                sovra_core::connections::ConnectionCommand::Load,
-                            ));
-                            let _ = client.send(Command::Mcp(sovra_core::mcp::McpCommand::Load));
-                            // Restores a saved session or gates the app behind Login.
+                            let _ = client.send(Command::Vault(sovra_core::VaultCommand::Load));
                             let _ = client.send(Command::Auth(sovra_core::AuthCommand::Load));
-                            let _ = client.send(Command::Schedule(ScheduleCommand::Load));
-                            let _ =
-                                client.send(Command::Group(sovra_core::group::GroupCommand::Load));
+                        }
+                        if let sovra_core::Event::Vault(vault_event) = &event {
+                            shell.models.update(cx, |models, cx| {
+                                models.security_settings.update(cx, |view, cx| {
+                                    view.observed_vault(vault_event, cx);
+                                });
+                            });
+                            match vault_event {
+                                sovra_core::VaultEvent::Locked => {
+                                    shell.workspace_loaded = false;
+                                    shell.notifications_ui.open = false;
+                                    shell.history_overlay_open = false;
+                                    shell.unlock.pending_focus_passphrase = true;
+                                    shell.close_plugin_workspace();
+                                }
+                                sovra_core::VaultEvent::RecoveryKeyReady { .. } => {
+                                    shell.unlock.recovery_saved_checked = false;
+                                    shell.unlock.recovery_copied = false;
+                                }
+                                sovra_core::VaultEvent::Unlocked => {
+                                    shell.unlock.local_error = None;
+                                    shell.unlock.recovery_mode = false;
+                                }
+                                sovra_core::VaultEvent::Status(status) => {
+                                    if status.locked {
+                                        shell.unlock.pending_focus_passphrase = true;
+                                    }
+                                }
+                                sovra_core::VaultEvent::Failed { .. } => {}
+                            }
                         }
                         // The Groups tab renders this computer's group and its knowledge.
                         // The pages that only read a group event see it here;
@@ -1231,11 +1355,43 @@ impl Shell {
                             });
                         }
                         if let sovra_core::Event::Auth(auth_event) = &event {
+                            shell.models.update(cx, |models, cx| {
+                                models.security_settings.update(cx, |view, cx| {
+                                    view.observed_auth(auth_event, cx);
+                                });
+                            });
                             match auth_event {
                                 sovra_core::AuthEvent::SignedIn { .. } => {
                                     return_from_google = matches!(shell.state.auth.phase, sovra_core::AuthPhase::WaitingForGoogle { .. });
+                                    shell.advanced_signin_open = false;
+                                    shell.advanced_signin_return_workspace = false;
+                                    shell.login_create_account = false;
+                                    if let Some((passphrase, unlock_mode)) =
+                                        shell.pending_setup_encryption.take()
+                                    {
+                                        shell.login_encrypt_enabled = false;
+                                        shell.vault_enabling_from_setup = true;
+                                        let _ = cx.global::<RuntimeClient>().0.send(
+                                            Command::Vault(sovra_core::VaultCommand::Enable {
+                                                passphrase,
+                                                unlock_mode,
+                                                auto_lock:
+                                                    sovra_core::vault::AutoLockDuration::Off,
+                                            }),
+                                        );
+                                    }
                                 }
-                                sovra_core::AuthEvent::SignedOut => return_from_google = false,
+                                sovra_core::AuthEvent::SignedOut => {
+                                    return_from_google = false;
+                                    shell.advanced_signin_open = false;
+                                    shell.advanced_signin_return_workspace = false;
+                                    shell.workspace_loaded = false;
+                                    shell.pending_setup_encryption = None;
+                                }
+                                sovra_core::AuthEvent::Failed { field, .. } => {
+                                    shell.pending_setup_encryption = None;
+                                    shell.pending_focus_auth_field = Some(*field);
+                                }
                                 _ => {}
                             }
                             let form_visible = shell.state.route == ScreenRoute::Login && shell.advanced_signin_open;
@@ -1281,13 +1437,27 @@ impl Shell {
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
                         }
+                        if let sovra_core::Event::Vault(vault_event) = &event
+                            && matches!(
+                                vault_event,
+                                sovra_core::VaultEvent::RecoveryKeyReady { .. }
+                                    | sovra_core::VaultEvent::Failed { .. }
+                            )
+                        {
+                            shell.vault_enabling_from_setup = false;
+                        }
+                        if matches!(&event, sovra_core::Event::Auth(_) | sovra_core::Event::Vault(_))
+                            && !shell.vault_enabling_from_setup
+                        {
+                            shell.maybe_load_workspace_data(cx);
+                        }
                         if matches!(&event, sovra_core::Event::Auth(_)) {
                             shell.models.update(cx, |models, cx| {
                                 models.google.sign_in_email.clone_from(&shell.state.google.sign_in_email);
                                 cx.notify();
                             });
                         }
-                        if matches!(&event, sovra_core::Event::Auth(_))
+                        if matches!(&event, sovra_core::Event::Auth(_) | sovra_core::Event::Vault(_))
                             && shell.state.route != ScreenRoute::MainWorkspace
                         {
                             shell.close_plugin_workspace();
@@ -1397,19 +1567,27 @@ impl Shell {
                             window.activate_window();
                         }
                         if let Some(shell) = this.upgrade() {
-                            shell
-                                .read(cx)
-                                .login_password_input
-                                .clone()
-                                .update(cx, |input, cx| {
-                                    input.set_value("", window, cx);
-                                });
+                            shell.update(cx, |shell, cx| {
+                                shell.clear_login_secrets(window, cx);
+                            });
                         }
                     });
                     if cleared.is_err() {
                         // Only a window can change a text box: the next one does,
                         // before it is drawn.
                         let _ = this.update(cx, |shell, _| shell.forget_password = true);
+                    }
+                }
+                if clear_unlock_inputs {
+                    let cleared = shown_in.update(cx, |_, window, cx| {
+                        if let Some(shell) = this.upgrade() {
+                            shell.update(cx, |shell, cx| {
+                                shell.unlock.clear_inputs(window, cx);
+                            });
+                        }
+                    });
+                    if cleared.is_err() {
+                        let _ = this.update(cx, |shell, _| shell.unlock.pending_clear = true);
                     }
                 }
                 if quit_to_install {
@@ -1531,6 +1709,11 @@ impl Shell {
             }
         });
         let shell_handle = cx.entity().downgrade();
+        models.update(cx, |models, cx| {
+            models.security_settings.update(cx, |view, _| {
+                view.set_shell(shell_handle.clone());
+            });
+        });
         // The sidebar is a cached view: it is built again only when told to.
         // Anything that says the shell or the Models page changed tells it;
         // the one thing that does not is a batch of streamed words, which
@@ -1667,11 +1850,22 @@ impl Shell {
             schedule_timeline_range: TimelineRange::Hours24,
             advanced_signin,
             advanced_signin_open: false,
+            advanced_signin_return_workspace: false,
+            unlock,
+            workspace_loaded: false,
             login_name_input,
             login_create_account: false,
             login_email_input,
             login_password_input,
-            _login_password_events: login_password_events,
+            login_confirm_password_input,
+            login_encrypt_enabled: false,
+            login_encrypt_unlock_mode: sovra_core::vault::UnlockMode::PassphraseEveryLaunch,
+            login_encrypt_passphrase_input,
+            login_encrypt_confirm_input,
+            pending_setup_encryption: None,
+            vault_enabling_from_setup: false,
+            pending_focus_auth_field: None,
+            _login_input_events: login_input_events,
             knowledge_times_open: false,
             knowledge_open: std::collections::BTreeSet::new(),
             pattern_place: crate::knowledge_view::PatternPlace::Empty,
@@ -1739,8 +1933,10 @@ impl Shell {
         // The old window went without telling the box it lost the keyboard.
         self.chat.composer_focused = false;
         if std::mem::take(&mut self.forget_password) {
-            self.login_password_input
-                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.clear_login_secrets(window, cx);
+        }
+        if self.unlock.pending_clear {
+            self.unlock.clear_inputs(window, cx);
         }
         crate::window_bound::rebind(window, cx);
         self.code_view
@@ -2221,6 +2417,7 @@ impl Shell {
             models.remote_only = false;
             models.bug_reports_open = false;
             models.closing_open = false;
+            models.security_open = false;
             models.groups_page = tab == NavTab::Groups;
             if tab == NavTab::Connections {
                 // Opening the tab shows the catalogue. A setup already in
@@ -2347,21 +2544,177 @@ impl Shell {
         self.refresh(cx);
     }
 
+    pub(crate) fn open_security_settings(
+        &mut self,
+        prompt: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_tab(NavTab::Settings, cx);
+        self.models.update(cx, |models, cx| {
+            models.security_open = true;
+            models.security_settings.update(cx, |view, cx| {
+                view.prompt_notice = prompt;
+                cx.notify();
+            });
+            cx.notify();
+        });
+    }
+
+    pub(crate) fn lock_vault(&mut self, cx: &mut Context<Self>) {
+        self.cancel_preparation(cx);
+        self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
+        self.voice.open = false;
+        self.workspace_loaded = false;
+        self.close_plugin_workspace();
+        self.send_vault_command(sovra_core::VaultCommand::Lock, cx);
+    }
+
+    fn maybe_load_workspace_data(&mut self, cx: &mut Context<Self>) {
+        if self.workspace_loaded || self.state.vault.locked || !self.state.auth.is_signed_in() {
+            return;
+        }
+        self.workspace_loaded = true;
+        let client = &cx.global::<RuntimeClient>().0;
+        let _ = client.send(Command::Teams(sovra_core::teams::TeamCommand::Load));
+        let _ = client.send(Command::Projects(
+            sovra_core::projects::ProjectCommand::Load,
+        ));
+        let _ = client.send(Command::Artifacts(
+            sovra_core::artifacts::ArtifactCommand::Load,
+        ));
+        let _ = client.send(Command::Connections(
+            sovra_core::connections::ConnectionCommand::Load,
+        ));
+        let _ = client.send(Command::Mcp(sovra_core::mcp::McpCommand::Load));
+        let _ = client.send(Command::Schedule(ScheduleCommand::Load));
+        let _ = client.send(Command::Group(sovra_core::group::GroupCommand::Load));
+    }
+
+    fn clear_login_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for input in [
+            &self.login_password_input,
+            &self.login_confirm_password_input,
+            &self.login_encrypt_passphrase_input,
+            &self.login_encrypt_confirm_input,
+        ] {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
     pub(crate) fn open_advanced_signin(&mut self, cx: &mut Context<Self>) {
         self.advanced_signin.update(cx, |view, _| view.opened());
+        self.advanced_signin_return_workspace =
+            self.state.route == ScreenRoute::MainWorkspace && self.state.auth.is_signed_in();
         self.advanced_signin_open = true;
         self.state.route = ScreenRoute::Login;
         self.refresh(cx);
     }
 
     pub fn submit_login(&mut self, cx: &mut Context<Self>) {
+        self.submit_login_inner(None, cx);
+    }
+
+    pub(crate) fn submit_login_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.submit_login_inner(Some(window), cx);
+    }
+
+    fn submit_login_inner(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         if self.state.auth.busy() {
             return;
         }
         let email = self.login_email_input.read(cx).value().to_string();
         let password = self.login_password_input.read(cx).value().to_string();
+        let confirm_password = self
+            .login_confirm_password_input
+            .read(cx)
+            .value()
+            .to_string();
         let full_name = self.login_name_input.read(cx).value().to_string();
         let creating = self.state.auth.creating_account(self.login_create_account);
+        self.pending_setup_encryption = None;
+        if creating {
+            if !password.is_empty() && password != confirm_password {
+                self.state.auth.error = Some((
+                    sovra_core::auth::AuthField::Password,
+                    "Those two passwords don't match. Check for typos and try again.".into(),
+                ));
+                if let Some(window) = window {
+                    self.login_confirm_password_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .focus(window, cx);
+                }
+                self.refresh(cx);
+                return;
+            }
+            if self.login_encrypt_enabled && !self.state.vault.enabled {
+                let passphrase = if password.is_empty() {
+                    let enc = self
+                        .login_encrypt_passphrase_input
+                        .read(cx)
+                        .value()
+                        .to_string();
+                    let enc_confirm = self
+                        .login_encrypt_confirm_input
+                        .read(cx)
+                        .value()
+                        .to_string();
+                    let strength = sovra_core::auth::password_strength(&enc);
+                    if !strength.accepted() {
+                        self.state.auth.error = Some((
+                            sovra_core::auth::AuthField::General,
+                            strength.label().into(),
+                        ));
+                        if let Some(window) = window {
+                            self.login_encrypt_passphrase_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        }
+                        self.refresh(cx);
+                        return;
+                    }
+                    if enc != enc_confirm {
+                        self.state.auth.error = Some((
+                            sovra_core::auth::AuthField::General,
+                            "Those two encryption passphrases don't match. Check for typos and try again.".into(),
+                        ));
+                        if let Some(window) = window {
+                            self.login_encrypt_confirm_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        }
+                        self.refresh(cx);
+                        return;
+                    }
+                    enc
+                } else {
+                    let strength = sovra_core::auth::password_strength(&password);
+                    if !strength.accepted() {
+                        self.state.auth.error = Some((
+                            sovra_core::auth::AuthField::Password,
+                            strength.label().into(),
+                        ));
+                        if let Some(window) = window {
+                            self.login_password_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        }
+                        self.refresh(cx);
+                        return;
+                    }
+                    password.clone()
+                };
+                let unlock_mode = if self.state.vault.keychain_available {
+                    self.login_encrypt_unlock_mode
+                } else {
+                    sovra_core::vault::UnlockMode::PassphraseEveryLaunch
+                };
+                self.pending_setup_encryption = Some((passphrase, unlock_mode));
+            }
+        }
         let command = if creating {
             sovra_core::AuthCommand::CreateAccount {
                 email,
@@ -2394,11 +2747,16 @@ impl Shell {
             return;
         }
         self.login_create_account = !self.login_create_account;
+        self.login_encrypt_enabled = false;
+        self.pending_setup_encryption = None;
         self.state.auth.error = None;
         for input in [
             &self.login_name_input,
             &self.login_email_input,
             &self.login_password_input,
+            &self.login_confirm_password_input,
+            &self.login_encrypt_passphrase_input,
+            &self.login_encrypt_confirm_input,
         ] {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
@@ -2460,6 +2818,11 @@ impl Shell {
         self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
         self.voice.open = false;
         self.login_create_account = false;
+        self.login_encrypt_enabled = false;
+        self.pending_setup_encryption = None;
+        self.advanced_signin_open = false;
+        self.advanced_signin_return_workspace = false;
+        self.workspace_loaded = false;
         let _ = cx
             .global::<RuntimeClient>()
             .0
@@ -4110,62 +4473,99 @@ impl Render for Shell {
         let t = design::tokens(cx);
         self.sync_window_title(window);
         self.sync_chrome_placeholders(window, cx);
+        if let Some(field) = self.pending_focus_auth_field.take()
+            && self.state.route == ScreenRoute::Login
+            && !self.advanced_signin_open
+        {
+            match field {
+                sovra_core::auth::AuthField::FullName => self
+                    .login_name_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx),
+                sovra_core::auth::AuthField::Email => self
+                    .login_email_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx),
+                sovra_core::auth::AuthField::Password => self
+                    .login_password_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx),
+                sovra_core::auth::AuthField::General => {}
+            }
+        }
+        if self.state.route == ScreenRoute::Unlock
+            && std::mem::take(&mut self.unlock.pending_focus_passphrase)
+        {
+            self.unlock.focus_passphrase(window, cx);
+        }
+        if self.state.route == ScreenRoute::Unlock
+            && std::mem::take(&mut self.unlock.pending_focus_passphrase)
+        {
+            self.unlock.focus_passphrase(window, cx);
+        }
+        let in_workspace = self.state.route == ScreenRoute::MainWorkspace
+            && self.state.vault.pending_recovery_key.is_none();
         let body_view = self.render_body(cx);
         let crash = &self.state.github.bug_reports;
-        let actions = crash
-            .pending
-            .as_ref()
-            .filter(|_| {
-                matches!(
-                    crash.banner,
-                    BugReportBanner::Review | BugReportBanner::Sending
-                )
-            })
-            .map(|report| {
-                let primary = if crash.banner == BugReportBanner::Sending {
-                    design::button("crash-report-sending", "Checking GitHub…", cx).disabled(true)
-                } else if matches!(
-                    self.state.github.state,
-                    sovra_core::github::GitHubState::Connected(_)
-                ) && report.fingerprint().is_some()
-                    && crash.notice.is_none()
-                {
-                    let report = report.clone();
-                    design::button("crash-report-post", "Post public crash report", cx).on_click(
-                        move |_, _, cx| {
-                            if !crate::remote_control_view::is_remote_input(cx) {
-                                let _ = cx.global::<RuntimeClient>().0.send(Command::GitHub(
-                                    sovra_core::github::GitHubCommand::PostBugReport(
-                                        report.clone(),
-                                    ),
-                                ));
-                            }
-                        },
+        let actions = in_workspace.then_some(crash).and_then(|crash| {
+            crash
+                .pending
+                .as_ref()
+                .filter(|_| {
+                    matches!(
+                        crash.banner,
+                        BugReportBanner::Review | BugReportBanner::Sending
                     )
-                } else {
-                    let draft = report.draft_url();
-                    design::button("crash-report-review", "Review saved crash on GitHub", cx)
-                        .on_click(move |_, _, cx| {
-                            if !crate::remote_control_view::is_remote_input(cx) {
-                                cx.open_url(&draft);
-                            }
-                        })
-                };
-                (primary, "Discard saved crash")
-            })
-            .or_else(|| {
-                let url = (crash.banner == BugReportBanner::Posted)
-                    .then(|| crash.issue_url())
-                    .flatten()?;
-                let button =
-                    design::button("crash-report-result", "View crash report on GitHub", cx)
-                        .on_click(move |_, _, cx| {
-                            if !crate::remote_control_view::is_remote_input(cx) {
-                                cx.open_url(&url);
-                            }
-                        });
-                Some((button, "Hide crash report"))
-            });
+                })
+                .map(|report| {
+                    let primary = if crash.banner == BugReportBanner::Sending {
+                        design::button("crash-report-sending", "Checking GitHub…", cx)
+                            .disabled(true)
+                    } else if matches!(
+                        self.state.github.state,
+                        sovra_core::github::GitHubState::Connected(_)
+                    ) && report.fingerprint().is_some()
+                        && crash.notice.is_none()
+                    {
+                        let report = report.clone();
+                        design::button("crash-report-post", "Post public crash report", cx)
+                            .on_click(move |_, _, cx| {
+                                if !crate::remote_control_view::is_remote_input(cx) {
+                                    let _ = cx.global::<RuntimeClient>().0.send(Command::GitHub(
+                                        sovra_core::github::GitHubCommand::PostBugReport(
+                                            report.clone(),
+                                        ),
+                                    ));
+                                }
+                            })
+                    } else {
+                        let draft = report.draft_url();
+                        design::button("crash-report-review", "Review saved crash on GitHub", cx)
+                            .on_click(move |_, _, cx| {
+                                if !crate::remote_control_view::is_remote_input(cx) {
+                                    cx.open_url(&draft);
+                                }
+                            })
+                    };
+                    (primary, "Discard saved crash")
+                })
+                .or_else(|| {
+                    let url = (crash.banner == BugReportBanner::Posted)
+                        .then(|| crash.issue_url())
+                        .flatten()?;
+                    let button =
+                        design::button("crash-report-result", "View crash report on GitHub", cx)
+                            .on_click(move |_, _, cx| {
+                                if !crate::remote_control_view::is_remote_input(cx) {
+                                    cx.open_url(&url);
+                                }
+                            });
+                    Some((button, "Hide crash report"))
+                })
+        });
         let crash_notice = actions.map(|(primary, dismiss)| {
             h_flex()
                 .w_full()
@@ -4188,11 +4588,11 @@ impl Render for Shell {
         });
         let title_bar = (Self::app_owns_titlebar(window)
             || self.state.development.enabled
-            || self.state.remote_control.generation.is_some())
+            || (in_workspace && self.state.remote_control.generation.is_some()))
         .then(|| self.render_title_bar(window, cx));
         // Linux windows framed by the system have no bar of ours: the bell and the
         // update pill move to the bottom right instead, so they are always there.
-        let has_bottom_status_controls = title_bar.is_none();
+        let has_bottom_status_controls = title_bar.is_none() && in_workspace;
         let status_bell = has_bottom_status_controls.then(|| {
             let pill = crate::notifications_view::update_pill(self, cx);
             let bell =
@@ -4227,7 +4627,11 @@ impl Render for Shell {
             .sovra_text(TextRole::Body, cx)
             .child(crate::app_menu::wheel_zoom())
             .children(title_bar)
-            .children(crate::projects_view::recording_banner(self, cx))
+            .children(
+                in_workspace
+                    .then(|| crate::projects_view::recording_banner(self, cx))
+                    .flatten(),
+            )
             .children(crash_notice)
             .child(body_view)
             .child(
@@ -4259,16 +4663,21 @@ impl Render for Shell {
                             .child(env!("CARGO_PKG_VERSION")),
                     )
                     // What the open Code project has used, as OpenCode's status shows.
-                    .children(self.code_usage(cx).map(|usage| {
-                        div()
-                            .id("status-usage")
-                            .test_support()
-                            .role(Role::Status)
-                            .aria_label(format!("Used so far: {usage}"))
-                            .min_w_0()
-                            .truncate()
-                            .child(usage)
-                    }))
+                    .children(
+                        in_workspace
+                            .then(|| self.code_usage(cx))
+                            .flatten()
+                            .map(|usage| {
+                                div()
+                                    .id("status-usage")
+                                    .test_support()
+                                    .role(Role::Status)
+                                    .aria_label(format!("Used so far: {usage}"))
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(usage)
+                            }),
+                    )
                     // Keep the model label short so notification controls remain visible
                     // beside it at large text sizes.
                     .child({
@@ -4297,7 +4706,7 @@ impl Render for Shell {
                                 // beside them is what gives up width.
                                 div().flex_shrink_0().child(item)
                             }))
-                            .child(
+                            .children(in_workspace.then(|| {
                                 div()
                                     .id("status-model")
                                     .test_support()
@@ -4322,8 +4731,8 @@ impl Render for Shell {
                                     .on_click(cx.listener(|shell, _, _, cx| {
                                         shell.choose_status_model(cx);
                                     }))
-                                    .child(model),
-                            )
+                                    .child(model)
+                            }))
                     }),
             )
     }
@@ -4433,8 +4842,10 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let in_workspace = self.state.route == ScreenRoute::MainWorkspace
+            && self.state.vault.pending_recovery_key.is_none();
         let page = match self.state.route {
-            ScreenRoute::Login => crate::WINDOW_BRAND,
+            ScreenRoute::Unlock | ScreenRoute::Login => crate::WINDOW_BRAND,
             ScreenRoute::MainWorkspace => self.state.active_tab.label_in(&self.state.language),
         };
         let border = cx.theme().border;
@@ -4476,30 +4887,33 @@ impl Shell {
                     .h_full()
                     .child(v_flex().absolute().inset_0().justify_center().child(title)),
             )
-            .children(self.state.remote_control.generation.is_some().then(|| {
-                let label = if narrow {
-                    "Phone on"
-                } else {
-                    "Phone control on"
-                };
-                design::title_button("remote-control-badge", label, cx)
-                    .accessibility_label("Phone control is on. Open phone controls")
-                    .on_click(cx.listener(|shell, _, _, cx| shell.open_remote_control(cx)))
-            }))
+            .children(
+                (in_workspace && self.state.remote_control.generation.is_some()).then(|| {
+                    let label = if narrow {
+                        "Phone on"
+                    } else {
+                        "Phone control on"
+                    };
+                    design::title_button("remote-control-badge", label, cx)
+                        .accessibility_label("Phone control is on. Open phone controls")
+                        .on_click(cx.listener(|shell, _, _, cx| shell.open_remote_control(cx)))
+                }),
+            )
             .children(
                 self.state
                     .development
                     .enabled
                     .then(|| crate::development_launch::badge(narrow, cx)),
             )
-            .children(crate::notifications_view::update_pill(self, cx))
+            .children(
+                in_workspace
+                    .then(|| crate::notifications_view::update_pill(self, cx))
+                    .flatten(),
+            )
             // Far right, where people look for it in other apps.
-            .child(crate::notifications_view::bell(
-                self,
-                gpui_kit::Anchor::TopRight,
-                true,
-                cx,
-            ))
+            .children(in_workspace.then(|| {
+                crate::notifications_view::bell(self, gpui_kit::Anchor::TopRight, true, cx)
+            }))
     }
 
     /// The shell is the window's root, so it alone sizes top-level panes from the
@@ -4546,36 +4960,70 @@ impl Shell {
         // Count from the same phases the Connections page paints, including MCP
         // and AI links that workspace state does not store.
         let connections_summary = self.models.read(cx).connection_nav_summary();
+        if let Some(recovery_key) = self.state.vault.pending_recovery_key.clone() {
+            return render_recovery_key_modal(
+                &recovery_key,
+                self.unlock.recovery_saved_checked,
+                self.unlock.recovery_copied,
+                cx,
+            )
+            .into_any_element();
+        }
         match self.state.route {
-            ScreenRoute::Login if self.advanced_signin_open => v_flex()
-                .id("advanced-sign-in-screen")
-                .test_support()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .overflow_y_scroll()
-                .items_center()
-                .p(t.space.large)
-                .gap(t.space.medium)
-                .child(
-                    design::button("advanced-back", "Back to local sign-in", cx).on_click(
-                        cx.listener(|shell, _, _, cx| {
-                            let _ = cx
-                                .global::<RuntimeClient>()
-                                .0
-                                .send(Command::Auth(sovra_core::AuthCommand::CancelAdvancedSignIn));
-                            shell.advanced_signin_open = false;
-                            shell.refresh(cx);
-                        }),
-                    ),
-                )
-                .child(self.advanced_signin.clone())
-                .into_any_element(),
+            ScreenRoute::Unlock => {
+                render_unlock_screen(&self.unlock, &self.state.vault.clone(), cx).into_any_element()
+            }
+            ScreenRoute::Login if self.advanced_signin_open => {
+                let return_to_workspace =
+                    self.advanced_signin_return_workspace && self.state.auth.is_signed_in();
+                let back_label = if return_to_workspace {
+                    "Back to Sovra"
+                } else {
+                    "Back to local sign-in"
+                };
+                v_flex()
+                    .id("advanced-sign-in-screen")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .items_center()
+                    .p(t.space.large)
+                    .gap(t.space.medium)
+                    .child(
+                        design::button("advanced-back", back_label, cx).on_click(cx.listener(
+                            move |shell, _, _, cx| {
+                                let _ = cx.global::<RuntimeClient>().0.send(Command::Auth(
+                                    sovra_core::AuthCommand::CancelAdvancedSignIn,
+                                ));
+                                shell.advanced_signin_open = false;
+                                let go_workspace = shell.advanced_signin_return_workspace
+                                    && shell.state.auth.is_signed_in();
+                                shell.advanced_signin_return_workspace = false;
+                                if go_workspace {
+                                    shell.state.route = ScreenRoute::MainWorkspace;
+                                }
+                                shell.refresh(cx);
+                            },
+                        )),
+                    )
+                    .child(self.advanced_signin.clone())
+                    .into_any_element()
+            }
             ScreenRoute::Login => render_login_screen(
-                &self.login_name_input,
-                &self.login_email_input,
-                &self.login_password_input,
+                &LoginInputs {
+                    name: &self.login_name_input,
+                    email: &self.login_email_input,
+                    password: &self.login_password_input,
+                    confirm_password: &self.login_confirm_password_input,
+                    encrypt_enabled: self.login_encrypt_enabled,
+                    encrypt_unlock_mode: self.login_encrypt_unlock_mode,
+                    encrypt_passphrase: &self.login_encrypt_passphrase_input,
+                    encrypt_confirm: &self.login_encrypt_confirm_input,
+                },
                 &self.state.auth.clone(),
+                &self.state.vault.clone(),
                 self.state.auth.creating_account(self.login_create_account),
                 cx,
             )

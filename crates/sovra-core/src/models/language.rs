@@ -1058,7 +1058,7 @@ fn arabic(key: ChromeKey) -> &'static str {
         ChromeKey::LoginCreating => "جارٍ إنشاء حسابك…",
         ChromeKey::LoginGoogle => "المتابعة باستخدام Google",
         ChromeKey::LoginHintSignIn => {
-            "أول زيارة؟ أدخل اسمك لإنشاء حسابك. البريد وكلمة المرور اختياريان."
+            "سجّل الدخول ببريدك وكلمة المرور، أو اختر ملفك المحلي أدناه. أو أنشئ حساباً جديداً."
         }
         ChromeKey::LoginHintCreate => {
             "اسمك يكفي للبدء. البريد وكلمة المرور اختياريان ويعملان على هذا الحاسوب فقط. لا تتوفر إعادة تعيين كلمة المرور عبر البريد."
@@ -1176,7 +1176,7 @@ fn english(key: ChromeKey) -> &'static str {
         ChromeKey::LoginCreating => "Creating your account…",
         ChromeKey::LoginGoogle => "Continue with Google",
         ChromeKey::LoginHintSignIn => {
-            "First time here? Enter your name to create your account. Email and a password are optional."
+            "Sign in with your email and password, choose a saved profile below, or create another account."
         }
         ChromeKey::LoginHintCreate => {
             "Your name is enough to start. Email and password are optional and work only on this computer. There is no password reset by email."

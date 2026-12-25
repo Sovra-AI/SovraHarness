@@ -309,7 +309,11 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
 fn desktop_only_actions_tell_the_phone_where_to_finish(cx: &mut TestAppContext) {
     let mut desk = Desk::open(cx, 1280., 2600.);
     for (tab, button, message) in [
-        ("Chat", "Sign out", "Sign out directly on your computer."),
+        (
+            "Settings",
+            "Sign out",
+            "Sign out directly on your computer.",
+        ),
         (
             "Settings",
             "Copy connection command",
