@@ -508,6 +508,7 @@ fn edit_as(
             id: id.clone(),
             edits,
             by,
+            from: PersonAt::ThisComputer,
         },
     );
     next_desk(events)
@@ -689,6 +690,7 @@ fn a_workflow_is_made_changed_undone_and_redone() {
             id: made.id.clone(),
             edits: vec![add(0, say("hello", "Hello"))],
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         },
     );
     let DeskEvent::Changed {
@@ -883,6 +885,7 @@ fn a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted() {
             id: id.clone(),
             proposal,
             seen: view.hash,
+            by: PersonAt::ThisComputer,
         },
     );
     let DeskEvent::ProposalSettled {
@@ -921,6 +924,7 @@ fn a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted() {
             id,
             proposal,
             seen: undone.hash,
+            by: PersonAt::ThisComputer,
         },
     );
     assert_eq!(
@@ -1068,6 +1072,7 @@ fn a_suggestion_is_accepted_only_for_the_workflow_it_was_read_beside() {
         id: id.clone(),
         proposal,
         seen,
+        by: PersonAt::ThisComputer,
     };
     send(&client, accept(read.hash));
     let refused = refusal(next_desk(&events));
@@ -1174,6 +1179,7 @@ fn only_a_few_suggestions_wait_and_one_the_workflow_outgrows_is_taken_away() {
             id,
             edits: vec![add(1, say("tell-0", "Mine"))],
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         },
     );
     let DeskEvent::Changed { view, .. } = next_desk(&events) else {
@@ -1993,6 +1999,93 @@ fn a_kept_version_is_brought_back_as_the_working_copy_and_what_is_in_use_stays()
 // ---------------------------------------------------------------------------
 
 #[test]
+fn what_is_done_on_a_phone_is_written_down_as_done_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let (client, events) = started_on(&DiskStore::at(dir.path()));
+    let phone = PersonAt::Phone {
+        device: "Kitchen phone".into(),
+    };
+    let made = hello(&client, &events);
+    let id = made.id.clone();
+
+    // A change made on the phone is the person's, and names the phone.
+    send(
+        &client,
+        DeskCommand::ApplyEdits {
+            id: id.clone(),
+            edits: vec![rename("Greet")],
+            by: Proposer::Person,
+            from: phone.clone(),
+        },
+    );
+    assert!(matches!(next_desk(&events), DeskEvent::Changed { .. }));
+    send(&client, DeskCommand::KeepVersion { id: id.clone() });
+    let DeskEvent::Changed { view, .. } = next_desk(&events) else {
+        panic!("kept");
+    };
+    assert_eq!(view.versions[0].proposed_by.unwrap().words(), "you");
+    assert_eq!(view.versions[0].phones, ["Kitchen phone"]);
+
+    // The helper's change to a workflow that has been on, with the person's yes
+    // on the phone.
+    assert!(matches!(
+        turn_on(&client, &events, &view),
+        DeskEvent::TurnedOn { .. }
+    ));
+    let DeskEvent::ProposalWaiting { proposal, view } = edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![add(1, notify("tell"))],
+    ) else {
+        panic!("it waits");
+    };
+    send(
+        &client,
+        DeskCommand::AcceptProposal {
+            id: id.clone(),
+            proposal,
+            seen: view.hash,
+            by: phone.clone(),
+        },
+    );
+    assert!(matches!(
+        next_desk(&events),
+        DeskEvent::ProposalSettled {
+            outcome: Settled::Accepted,
+            ..
+        }
+    ));
+    let record = record_on_disk(dir.path(), &id);
+    assert_eq!(record.since_version.words(), "Sovra's helper");
+    assert_eq!(record.phones_since_version, ["Kitchen phone"]);
+    assert_eq!(record.deleted, None);
+
+    // Deleted there: the record stays behind and says so.
+    send(
+        &client,
+        DeskCommand::TurnOff {
+            id: id.clone(),
+            by: phone.clone(),
+        },
+    );
+    assert!(matches!(next_desk(&events), DeskEvent::TurnedOff { .. }));
+    send(
+        &client,
+        DeskCommand::Delete {
+            id: id.clone(),
+            by: phone.clone(),
+        },
+    );
+    assert!(matches!(next_desk(&events), DeskEvent::Deleted { .. }));
+    let deleted = record_on_disk(dir.path(), &id).deleted.unwrap();
+    assert_eq!(deleted.by, Some(phone));
+    assert!(deleted.at.0 > 0);
+    stop(&client, &events);
+}
+
+#[test]
 fn a_workflow_that_is_on_is_turned_off_before_it_is_deleted_from_either_page() {
     let (client, events) = started();
     let ready = hello(&client, &events);
@@ -2002,7 +2095,13 @@ fn a_workflow_that_is_on_is_turned_off_before_it_is_deleted_from_either_page() {
         DeskEvent::TurnedOn { .. }
     ));
 
-    send(&client, DeskCommand::Delete { id: id.clone() });
+    send(
+        &client,
+        DeskCommand::Delete {
+            id: id.clone(),
+            by: PersonAt::ThisComputer,
+        },
+    );
     let refused = refusal(next_desk(&events));
     assert_eq!(refused.asked, Asked::Delete);
     assert_eq!(
@@ -2183,6 +2282,7 @@ fn changes_sent_at_the_same_moment_are_made_one_after_the_other() {
                             id: id.clone(),
                             edits: vec![add(0, say(&format!("{side}-{index}"), "Hello"))],
                             by: Proposer::Person,
+                            from: PersonAt::ThisComputer,
                         },
                     );
                 }

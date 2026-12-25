@@ -758,6 +758,7 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
             id: view.id.clone(),
             edits: vec![add(0, act("hello", "chat.say", &[("text", text("Hello"))]))],
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         })
         .await
     else {

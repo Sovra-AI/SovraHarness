@@ -235,6 +235,7 @@ impl Computer {
                 id: view.id,
                 edits,
                 by: Proposer::Person,
+                from: PersonAt::ThisComputer,
             })
             .await;
         let DeskEvent::Changed { view, .. } = changed else {

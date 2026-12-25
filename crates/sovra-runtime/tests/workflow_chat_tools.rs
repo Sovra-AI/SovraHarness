@@ -767,6 +767,7 @@ async fn turned_on(chat: &Chat) -> Box<WorkflowView> {
                 step,
             }],
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         })
         .await
     else {

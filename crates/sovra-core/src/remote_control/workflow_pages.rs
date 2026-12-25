@@ -22,7 +22,7 @@ use crate::group::ContentHash;
 use crate::shown_words::visible;
 use crate::workflow_builder::{PlanCard, PlanFace, PlanId, PlanStanding};
 use crate::workflow_desk::{
-    InUseVersion, PersonAt, StaysOff, WorkflowRow, WorkflowStanding, WorkflowView,
+    InUse, InUseVersion, PersonAt, StaysOff, WorkflowRow, WorkflowStanding, WorkflowView,
 };
 use crate::workflow_runs::{
     LatestRun, MadeFrom, NotRunRow, QuestionKind, QuestionRow, Refused, RunRow, RunWatch,
@@ -371,6 +371,11 @@ pub const ASK_HELPER_BUILT: &str =
 /// there.
 pub const ASK_CAN_DO_MORE: &str =
     "This version can do more than the one in use. Read what it can do before you turn it on.";
+/// Asked before a version is put into use when the one there cannot be read,
+/// so nobody can say what is new.
+pub const ASK_NOT_KNOWN: &str = "Sovra cannot read the version last turned on, so it cannot say \
+                                 what is new here. Read all of what this can do before you turn \
+                                 it on.";
 /// Asked before a workflow that starts by itself is run by hand.
 pub const ASK_RUN_NOW_TOO: &str =
     "This workflow starts by itself at its time. Do you want to run it now as well?";
@@ -383,6 +388,8 @@ pub fn ask_before_turning_on(view: &WorkflowView) -> Option<&'static str> {
         Some(ASK_HELPER_BUILT)
     } else if view.in_use.is_some() && !view.widened_since_on.is_empty() {
         Some(ASK_CAN_DO_MORE)
+    } else if matches!(view.in_use_reads, Some(Err(_))) {
+        Some(ASK_NOT_KNOWN)
     } else {
         None
     }
@@ -500,11 +507,7 @@ pub fn workflow(
             "hash": view.hash,
             "changed_at_ms": view.updated_at.0,
             "on": view.on,
-            "in_use": view.in_use.as_ref().map(|in_use| json!({
-                "hash": in_use.hash,
-                "words": turned_on_words(&in_use.by),
-                "at_ms": in_use.at.0,
-            })),
+            "in_use": view.in_use.as_ref().map(|in_use| in_use_of(in_use, view)),
             "changes_not_in_use": view.changes_not_in_use,
             "helper_built": view.helper_built,
             "suggestions": view.proposals.len(),
@@ -539,6 +542,37 @@ pub fn workflow(
                 .map_or_else(Vec::new, |overview| overview.questions_of(&view.id)),
         },
         "gone": null,
+    })
+}
+
+/// The version last turned on: who turned it on, and how it reads when what
+/// `view` shows is another one.
+fn in_use_of(in_use: &InUse, view: &WorkflowView) -> Value {
+    let (lines, not_read) = match &view.in_use_reads {
+        None => (None, None),
+        Some(Err(why)) => (None, Some(why)),
+        Some(Ok(lines)) => {
+            let lines: Vec<Value> = lines
+                .iter()
+                .map(|line| {
+                    let (text, was_cut) = cut(&line.text, MAX_LINE_CHARS);
+                    json!({
+                        "number": line.number,
+                        "depth": line.depth,
+                        "text": text,
+                        "cut": was_cut,
+                    })
+                })
+                .collect();
+            (Some(lines), None)
+        }
+    };
+    json!({
+        "hash": in_use.hash,
+        "words": turned_on_words(&in_use.by),
+        "at_ms": in_use.at.0,
+        "lines": lines,
+        "not_read": not_read,
     })
 }
 

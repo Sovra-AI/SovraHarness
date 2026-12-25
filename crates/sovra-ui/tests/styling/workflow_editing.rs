@@ -194,6 +194,7 @@ fn sent_edits(desk: &Desk, model: &Model) -> Vec<Edit> {
             id,
             edits,
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         },
     ] = sent.as_slice()
     else {

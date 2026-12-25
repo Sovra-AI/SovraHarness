@@ -3,8 +3,9 @@ use serde_json::{Value as Json, json};
 use super::super::phone_fixtures::is_the_example;
 use super::*;
 use crate::agui::{ChatMessage, MessageRole};
+use crate::artifacts::ArtifactVersion;
 use crate::workflow_builder::Plan;
-use crate::workflow_desk::{DeskRecord, InUse, NextStep, Tried, TurnOnReason, ViewParts, view};
+use crate::workflow_desk::{DeskRecord, NextStep, Tried, TurnOnReason, ViewParts, view};
 use crate::workflow_runs::{CoveredRow, DecisionChoice, EverythingStopped, MAX_RUNS_SHOWN};
 use crate::workflows::{
     ActionName, AskKind, AskStep, Choice, Comparison, DoStep, FormField, IfStep, Input, OnExpiry,
@@ -118,18 +119,32 @@ fn finished() -> Definition {
     definition
 }
 
+/// The same before a question was put before the move.
+fn invoices_without_the_question() -> Definition {
+    let mut definition = finished();
+    let Step::If(paid) = &mut definition.steps[1] else {
+        panic!("the If")
+    };
+    paid.then.remove(0);
+    definition
+}
+
+fn parts<'a>(definition: &'a Definition, record: &'a DeskRecord) -> ViewParts<'a> {
+    ViewParts {
+        definition,
+        record,
+        versions: &[],
+        proposals: &[],
+        can_undo: false,
+        can_redo: false,
+        created_at: AT,
+        updated_at: AT,
+    }
+}
+
 fn seen(definition: &Definition, record: &DeskRecord) -> WorkflowView {
     view(
-        &ViewParts {
-            definition,
-            record,
-            versions: &[],
-            proposals: &[],
-            can_undo: false,
-            can_redo: false,
-            created_at: AT,
-            updated_at: AT,
-        },
+        &parts(definition, record),
         &builtin_actions(),
         &LocalZone::utc(),
     )
@@ -523,7 +538,10 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
 
     // The helper made parts of it: the person is asked first.
     let mut record = tried(&definition);
-    record.note_change(crate::workflow_desk::Proposer::Helper);
+    record.note_change(
+        crate::workflow_desk::Proposer::Helper,
+        &PersonAt::ThisComputer,
+    );
     let page = shown(&seen(&definition, &record));
     let ready = &page["workflow"];
     assert_eq!(
@@ -578,6 +596,66 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
     );
     assert_eq!(page["workflow"]["try"]["reason"], ALL_STOPPED);
     assert_eq!(page["workflow"]["turn_on"]["can"], true);
+}
+
+/// What a phone is shown is the workflow as it is on the computer now. When
+/// another version is in use, it says how that one reads.
+#[test]
+fn a_changed_workflow_says_how_the_version_in_use_reads() {
+    let before = invoices_without_the_question();
+    let now = finished();
+    let mut record = on(&before);
+    record.note_try(Tried::new(now.hash(), AT, true, None));
+    let of = |versions: &[ArtifactVersion]| {
+        view(
+            &ViewParts {
+                versions,
+                ..parts(&now, &record)
+            },
+            &builtin_actions(),
+            &LocalZone::utc(),
+        )
+    };
+    let kept = ArtifactVersion {
+        content: crate::workflow_desk::saved_text(&before).unwrap(),
+        saved_at: AT,
+    };
+    let changed = of(&[kept]);
+    let page = shown(&changed);
+    let one = &page["workflow"];
+    assert_eq!(one["changes_not_in_use"], true);
+    assert_ne!(one["in_use"]["hash"], one["hash"]);
+    let lines = one["in_use"]["lines"].as_array().unwrap();
+    let written = sentences(&before, &builtin_actions(), &LocalZone::utc());
+    assert_eq!(lines.len(), written.len());
+    for (line, written) in lines.iter().zip(&written) {
+        assert_eq!(line["text"], written.text);
+        assert_eq!(line["depth"], written.depth);
+        assert_eq!(line["number"].as_str(), written.number.as_deref());
+    }
+    assert_eq!(one["in_use"]["not_read"], Json::Null);
+    assert_eq!(one["run"]["can"], false, "what is shown is not what runs");
+    is_the_example("workflow-changed-response.json", &with_view(page, None));
+
+    // The version in use is lost. Nobody can say what is new, so the person
+    // is asked to read all of it, and is not told that nothing is new.
+    let lost = of(&[]);
+    assert_eq!(lost.widened_since_on, Vec::new());
+    assert_eq!(ask_before_turning_on(&lost), Some(ASK_NOT_KNOWN));
+    let page = shown(&lost);
+    let one = &page["workflow"];
+    assert_eq!(one["in_use"]["lines"], Json::Null);
+    assert!(
+        one["in_use"]["not_read"]
+            .as_str()
+            .is_some_and(|why| why.contains("can no longer be found"))
+    );
+    assert_eq!(one["turn_on"]["ask"], ASK_NOT_KNOWN);
+
+    // The version shown is the one in use: there is no other to read.
+    let same = shown(&seen(&now, &on(&now)));
+    assert_eq!(same["workflow"]["in_use"]["lines"], Json::Null);
+    assert_eq!(same["workflow"]["in_use"]["not_read"], Json::Null);
 }
 
 /// Whatever a workflow is called and says, its words are never a string of

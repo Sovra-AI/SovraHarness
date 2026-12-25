@@ -725,8 +725,8 @@ own records, and acts on them, without going through the window. This section is
 the whole contract. A phone app is built from it and from
 [the fixtures](#workflow-fixtures).
 
-**Not answered yet.** This is the agreed form, written before the code. Until the
-computer lists `workflows` in `features`, a phone uses the
+**Ask which computer this is first.** A computer that answers these messages lists
+`workflows` in `features`. With one that does not, a phone uses the
 [Workflows page as it is on screen](#workflows-on-a-phone).
 
 **It works while Sovra's window is closed**, as long as Sovra is still running.
@@ -879,7 +879,9 @@ workflows yet. Make one on your computer, or describe a task in a chat."
     "in_use": {
       "hash": "<64 hexadecimal digits>",
       "words": "You turned it on, from Sam's phone.",
-      "at_ms": 1765341000000
+      "at_ms": 1765341000000,
+      "lines": null,
+      "not_read": null
     },
     "changes_not_in_use": false,
     "helper_built": false,
@@ -939,6 +941,8 @@ workflows yet. Make one on your computer, or describe a task in a chat."
 | `description` | Null when it has none |
 | `hash` | The workflow exactly as it is in this answer. It is what `seen` is filled with |
 | `in_use` | The version last turned on, or null when it never was. It stays after turning off |
+| `in_use.lines` | How that version reads, when it is another one than the answer shows. Each line is `{"number": "2.1", "depth": 1, "text": "…", "cut": false}`, in reading order: first what starts it, then its steps. `number` is null for a line that is no step, such as "Otherwise:". Null when what is shown is that version |
+| `in_use.not_read` | Null, or why that version cannot be read. Show it. Sovra does not run it, and `can_now_do_more` is empty because nobody knows |
 | `when` | What starts it. Show it above the steps. `at_a_time` is true when it starts by itself |
 | `steps` | Every step in reading order, at most 200. Show `number` and `text`, moved in by `depth` |
 | `under` | Null, or the **If** a step stands in and which of its two lists. `part` is `then` or `otherwise`. Write `words` once above the first step of each list, for another value too |
@@ -946,13 +950,19 @@ workflows yet. Make one on your computer, or describe a task in a chat."
 | `marks` | `cannot_be_undone`, `leaves_this_computer` or `asks_you_first`. Show `words` beside the step, for another value too. Never a colour alone |
 | `notes` | What is to be known about that step. `kind` is `fill_in` ("To fill in"), `fix` ("To fix") or `worth_knowing` ("Worth knowing"); for another value show the text alone. The first two stop the workflow being tried and turned on. The outer `notes` are about no one step: the start, a limit, the workflow as a whole |
 | `can_do` | **What this can do.** Show all four lists under "It reads", "It can change", "It can send to" and "It will ask", and write "Nothing", "Nothing", "Nowhere" and "Never" for an empty one. It is never cut |
-| `can_now_do_more` | What it can do now that the version in use could not. Empty when that is nothing |
+| `can_now_do_more` | What it can do now that the version in use could not. Empty when that is nothing, and when `in_use.not_read` says why nobody knows |
 | `helper_built` | It was never on, and Sovra's helper made or changed parts of it |
 | `tried` | Null when no try of the workflow exactly as it is in this answer has ended. A try of an earlier version does not count and is only in its runs. `problem` is the first thing that went wrong |
 | `try`, `run`, `turn_on` | Whether each may be pressed now. When not, show the button as unavailable with the reasons under it |
 | `turn_on.reasons` | Everything that stops it. `kind` is one of [the kinds of refusal](#workflow-refusals). For another value show `text` alone |
 | `run.ask`, `turn_on.ask` | Null, or a question to put to the person before sending. Send `confirmed: true` only after their yes. Beside the one for `turn_on` show all of `can_do` and `can_now_do_more` |
 | `questions` | Its open questions, by name |
+
+**Which version this is.** `hash`, `when`, `steps`, `notes`, `can_do`, `tried` and the
+three buttons are about the workflow as it is on the computer now, with every change
+made since it was turned on. While it is on and `changes_not_in_use` is true, another
+version is what runs. Say "Changes not in use yet", and show `in_use.lines` under "What
+runs now".
 
 `run` starts the version **in use**. When `changes_not_in_use` is true, what is on
 screen is not that version, so `run.can` is false and `reason` says to turn it on as
@@ -1425,7 +1435,7 @@ What was done from a phone says so, in Sovra's sentences:
 | `name` | 200 characters, then cut |
 | `description` | 2,000 characters, then cut |
 | Steps of a workflow or a run | 200 |
-| `text` of a step | 2,000 characters, then cut |
+| `text` of a step or of one of `in_use.lines` | 2,000 characters, then cut |
 | Runs on one page | 50 |
 | Questions in the list | 100, and 256 KiB of them whole |
 | A text in a form | 4,000 characters |
@@ -1459,6 +1469,7 @@ sorted, and mean nothing by their order.
 | `workflows-starting-response.json` | The list while Sovra starts up |
 | `workflow-request.json`, `workflow-response.json` | A workflow that was never on, with an **If**, a blank and a mark |
 | `workflow-turn-on-response.json` | One that is ready, with a question to ask before turning it on |
+| `workflow-changed-response.json` | One that is on and was changed since, with how the version in use reads |
 | `workflow-gone-response.json`, `workflow-unchanged-response.json` | One that is gone, and one that did not change |
 | `workflow-runs-request.json`, `workflow-runs-response.json` | A page of runs, with a try, one in progress and a start that did not happen |
 | `workflow-run-request.json`, `workflow-run-response.json` | A run that waits for a decision about a step, made from an older version |

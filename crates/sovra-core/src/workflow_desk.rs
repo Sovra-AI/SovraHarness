@@ -30,14 +30,16 @@ use crate::records::RecordRow;
 use crate::time_zone::LocalZone;
 use crate::workflows::{
     ActionCatalogue, Applied, CanDoCard, Definition, DefinitionHash, Edit, Finding, FindingKind,
-    MAX_DEFINITION_BYTES, Refusal, RefusalKind, Report, Sentence, StepId, Widening, WorkflowId,
-    apply_edits, can_do_card, check, sentences, widenings,
+    MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, StepId, Widening,
+    WorkflowId, apply_edits, can_do_card, check, sentences, widenings,
 };
 
 /// The kind the desk's own record is saved under, beside company records.
 pub const DESK_RECORD: &str = "workflow_desk";
 /// How many of the helper's suggestions may wait for an answer on one workflow.
 pub const MAX_PROPOSALS: usize = 3;
+/// How many paired phones are named beside who changed a workflow.
+pub const MAX_PHONES_NAMED: usize = 5;
 /// How many edits one change may hold.
 pub const MAX_EDITS_PER_CHANGE: usize = 200;
 /// How many workflows one person keeps.
@@ -138,6 +140,9 @@ pub enum DeskCommand {
         id: WorkflowId,
         edits: Vec<Edit>,
         by: Proposer,
+        /// Where the person was when they made the change. This computer for
+        /// a change of the helper's.
+        from: PersonAt,
     },
     /// The person says yes to a waiting suggestion.
     AcceptProposal {
@@ -148,6 +153,7 @@ pub enum DeskCommand {
         /// same edits on top of another workflow are another change than the
         /// one they read.
         seen: DefinitionHash,
+        by: PersonAt,
     },
     /// The person says no to a waiting suggestion.
     DeclineProposal {
@@ -184,6 +190,7 @@ pub enum DeskCommand {
     /// Move the workflow out of sight. It must be off.
     Delete {
         id: WorkflowId,
+        by: PersonAt,
     },
     /// Find where a folder the person just picked really is on this
     /// computer, with every shortcut on the way to it followed, so that a
@@ -288,6 +295,7 @@ impl HelperRequest {
                 id,
                 edits,
                 by: Proposer::Helper,
+                from: PersonAt::ThisComputer,
             },
         }
     }
@@ -574,6 +582,7 @@ pub enum NextStep {
     Finish,
     /// It is finished, and no try of it as it is now has worked.
     Try,
+    /// Nothing at all keeps it off.
     TurnOn,
 }
 
@@ -587,24 +596,29 @@ impl NextStep {
     }
 
     /// The next step for the workflow in `view`. `None` when it is on as it
-    /// is, and there is nothing left to do.
+    /// is, and there is nothing left to do, and when all that is left is a
+    /// suggestion to answer, which has a mark of its own.
     pub fn of(view: &WorkflowView) -> Option<Self> {
         if view.on && !view.changes_not_in_use {
             return None;
         }
-        Some(Self::after(&view.turn_on_blockers))
+        Self::after(&view.turn_on_blockers)
     }
 
-    /// The next step for a workflow that these things keep off. A suggestion
-    /// that waits has a mark of its own and does not make a workflow less
-    /// ready, so it decides nothing here.
-    fn after(reasons: &[TurnOnReason]) -> Self {
-        let mut next = Self::TurnOn;
+    /// The next step for a workflow that these things keep off. `TurnOn` only
+    /// when there are none: a workflow is never called ready to turn on while
+    /// anything keeps it off. Finishing it and trying it can be done beside a
+    /// suggestion that waits.
+    fn after(reasons: &[TurnOnReason]) -> Option<Self> {
+        if reasons.is_empty() {
+            return Some(Self::TurnOn);
+        }
+        let mut next = None;
         for reason in reasons {
             match reason.kind {
-                StaysOff::ToFix { .. } | StaysOff::MoreToFix => return Self::Finish,
+                StaysOff::ToFix { .. } | StaysOff::MoreToFix => return Some(Self::Finish),
                 StaysOff::NotTried | StaysOff::TryFailed | StaysOff::CannotTry => {
-                    next = Self::Try;
+                    next = Some(Self::Try);
                 }
                 StaysOff::Changed | StaysOff::SuggestionWaiting => {}
             }
@@ -748,6 +762,14 @@ pub struct TurnedOff {
     pub at: Timestamp,
 }
 
+/// Where and when a workflow was deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deleted {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<PersonAt>,
+    pub at: Timestamp,
+}
+
 /// Why a version was kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -773,6 +795,10 @@ pub struct VersionNote {
     pub hash: DefinitionHash,
     /// Who changed the workflow between the version before and this one.
     pub by: Authors,
+    /// The paired phones the person changed it from, or accepted a change of
+    /// the helper's on, by the names they gave them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phones: Vec<String>,
     /// What this version can do that the one before it could not, in plain
     /// words. For the first version, what it can do that an empty one cannot.
     #[serde(default)]
@@ -814,6 +840,14 @@ pub struct DeskRecord {
     /// Who has changed the working copy since the last kept version.
     #[serde(default)]
     pub since_version: Authors,
+    /// The paired phones the person has changed it from since then, or
+    /// accepted a change of the helper's on, at most [`MAX_PHONES_NAMED`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phones_since_version: Vec<String>,
+    /// Where and when it was deleted, once it is. Its place is not known for
+    /// one that was deleted from the Artifacts page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<Deleted>,
     #[serde(default)]
     pub notes: Vec<VersionNote>,
     #[serde(default)]
@@ -877,12 +911,32 @@ impl DeskRecord {
             && (self.since_version.helper || self.notes.iter().any(|note| note.by.helper))
     }
 
-    /// Notes that `by` changed the working copy. Returns whether that is news,
-    /// which is when the record has to be saved again.
-    pub fn note_change(&mut self, by: Proposer) -> bool {
+    /// Notes that `by` changed the working copy, and where the person was who
+    /// made the change or said yes to it. Returns whether that is news, which
+    /// is when the record has to be saved again.
+    pub fn note_change(&mut self, by: Proposer, from: &PersonAt) -> bool {
         let before = self.since_version;
         self.since_version = before.with(by);
-        self.since_version != before
+        let mut news = self.since_version != before;
+        match from {
+            PersonAt::ThisComputer => {}
+            PersonAt::Phone { device } => {
+                let name = PhoneName::new(device).as_str().to_owned();
+                if !self.phones_since_version.contains(&name)
+                    && self.phones_since_version.len() < MAX_PHONES_NAMED
+                {
+                    self.phones_since_version.push(name);
+                    news = true;
+                }
+            }
+        }
+        news
+    }
+
+    /// Starts "who changed it since the last version" afresh.
+    pub fn start_afresh(&mut self) {
+        self.since_version = Authors::default();
+        self.phones_since_version.clear();
     }
 
     /// Whether `working` has to be kept as a version before `by` changes it.
@@ -920,10 +974,11 @@ impl DeskRecord {
             kept_at,
             hash,
             by: self.since_version,
+            phones: self.phones_since_version.clone(),
             widened,
             why,
         });
-        self.since_version = Authors::default();
+        self.start_afresh();
     }
 
     /// Puts kept version `version` into use.
@@ -1064,6 +1119,8 @@ pub struct VersionRow {
     /// `None` for these three when the desk has no note for this version.
     pub hash: Option<DefinitionHash>,
     pub proposed_by: Option<Authors>,
+    /// The paired phones it was changed from ([`VersionNote::phones`]).
+    pub phones: Vec<String>,
     pub why: Option<KeptWhy>,
     pub widened: Vec<String>,
     /// Whether this is the version runs start with now.
@@ -1096,6 +1153,11 @@ pub struct WorkflowView {
     pub turned_off: Option<TurnedOff>,
     /// On, and the working copy is not the version in use.
     pub changes_not_in_use: bool,
+    /// The version last turned on in sentences, when the working copy is
+    /// another one, so a screen can show what differs. An error says why that
+    /// version cannot be read. Nothing is then known of what differs, and
+    /// `widened_since_on` is empty for that reason alone.
+    pub in_use_reads: Option<Result<Vec<Sentence>, String>>,
     /// What the working copy can do that the version last turned on could not.
     pub widened_since_on: Vec<Widening>,
     pub proposals: Vec<Proposal>,
@@ -1155,16 +1217,23 @@ pub fn view_where(
     let record = parts.record;
     let hash = definition.hash();
     let report = check(definition, catalogue);
-    // A version in use that cannot be read is not compared: the list of what
-    // changed is then empty, and "changes not in use" still says there are some.
-    let widened_since_on = record
+    // The version in use, when it is another one than this. One that cannot be
+    // read is not compared, and that is said.
+    let in_use = record
         .in_use
         .as_ref()
         .filter(|in_use| in_use.hash != hash)
-        .and_then(|in_use| parts.versions.get(usize::try_from(in_use.version).ok()?))
-        .and_then(|kept| Definition::from_json(&kept.content).ok())
-        .map(|in_use| widenings(&in_use, definition, catalogue))
-        .unwrap_or_default();
+        .map(|_| version_in_use(&definition.id, record, parts.versions));
+    let mut widened_since_on = Vec::new();
+    let mut in_use_reads = None;
+    match in_use {
+        Some(Ok(Some(version))) => {
+            widened_since_on = widenings(&version.definition, definition, catalogue);
+            in_use_reads = Some(Ok(sentences(&version.definition, catalogue, zone)));
+        }
+        Some(Err(why)) => in_use_reads = Some(Err(why)),
+        Some(Ok(None)) | None => {}
+    }
     let versions = parts
         .versions
         .iter()
@@ -1179,6 +1248,7 @@ pub fn view_where(
                 kept_at: kept.saved_at,
                 hash: note.map(|note| note.hash),
                 proposed_by: note.map(|note| note.by),
+                phones: note.map(|note| note.phones.clone()).unwrap_or_default(),
                 why: note.map(|note| note.why),
                 widened: note.map(|note| note.widened.clone()).unwrap_or_default(),
                 in_use: record.on
@@ -1216,6 +1286,7 @@ pub fn view_where(
                 .in_use
                 .as_ref()
                 .is_some_and(|in_use| in_use.hash != hash),
+        in_use_reads,
         widened_since_on,
         proposals: parts.proposals.to_vec(),
         can_undo: parts.can_undo,

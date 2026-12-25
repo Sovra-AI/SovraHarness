@@ -28,7 +28,7 @@ use sovra_core::artifacts::{
     clean_title,
 };
 use sovra_core::workflow_desk::{
-    Asked, Authors, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, DeskCommand,
+    Asked, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, Deleted, DeskCommand,
     DeskEvent, DeskRecord, DeskRefusal, HelperAnswer, HelperRequest, KeptWhy,
     MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, OnWorkflow, PersonAt, Proposal, ProposalId, Proposer,
     Settled, Tried, TurnOnFacts, TurnedOff, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding,
@@ -606,7 +606,7 @@ fn named_in(command: &DeskCommand) -> (Option<WorkflowId>, Option<u64>) {
         | DeskCommand::RestoreVersion { id, .. }
         | DeskCommand::TurnOn { id, .. }
         | DeskCommand::TurnOff { id, .. }
-        | DeskCommand::Delete { id } => (Some(id.clone()), None),
+        | DeskCommand::Delete { id, .. } => (Some(id.clone()), None),
     }
 }
 
@@ -651,6 +651,10 @@ impl Records {
         }
     }
 }
+
+/// A change of the person's whose command does not say where they were: an
+/// undo, a redo. Nothing is written down about the place.
+const HERE: (Proposer, &PersonAt) = (Proposer::Person, &PersonAt::ThisComputer);
 
 /// What the desk holds in memory about one workflow. The workflow itself is
 /// read from the artifact library each time, so there is one copy of it.
@@ -975,10 +979,18 @@ impl Worker {
                 description,
                 by,
             } => self.create(request_id, &title, &description, by).await,
-            DeskCommand::ApplyEdits { id, edits, by } => self.edit(&id, edits, by).await,
-            DeskCommand::AcceptProposal { id, proposal, seen } => {
-                self.accept(&id, proposal, seen).await
-            }
+            DeskCommand::ApplyEdits {
+                id,
+                edits,
+                by,
+                from,
+            } => self.edit(&id, edits, by, &from).await,
+            DeskCommand::AcceptProposal {
+                id,
+                proposal,
+                seen,
+                by,
+            } => self.accept(&id, proposal, seen, &by).await,
             DeskCommand::DeclineProposal { id, proposal } => self.decline(&id, proposal).await,
             DeskCommand::Undo { id } => self.undo(&id).await,
             DeskCommand::Redo { id } => self.redo(&id).await,
@@ -986,7 +998,7 @@ impl Worker {
             DeskCommand::RestoreVersion { id, version } => self.restore(&id, version).await,
             DeskCommand::TurnOn { id, seen, by } => self.turn_on(&id, seen, by).await,
             DeskCommand::TurnOff { id, by } => self.turn_off(&id, by).await,
-            DeskCommand::Delete { id } => self.delete(&id).await,
+            DeskCommand::Delete { id, by } => self.delete(&id, Some(by)).await,
             // The handle answers this beside the queue. One that came
             // through the queue all the same is answered the same way.
             DeskCommand::ResolveFolder {
@@ -1172,7 +1184,7 @@ impl Worker {
         id: &WorkflowId,
         before: &Artifact,
         applied: Applied,
-        by: Proposer,
+        (by, from): (Proposer, &PersonAt),
         remember: Option<Vec<Edit>>,
         settled: Option<ProposalId>,
     ) -> Result<Committed, Stop> {
@@ -1193,7 +1205,7 @@ impl Worker {
         // A try of the workflow as it was says nothing about what it is
         // about to become, so it goes with the change.
         let another = record.keep_try_only_of(definition.hash());
-        let changed = record.note_change(by);
+        let changed = record.note_change(by, from);
         if changed || another {
             self.write_record(id, record).await?;
         }
@@ -1357,7 +1369,7 @@ impl Worker {
             .await?;
         // Also when a version held exactly this already and none was added:
         // what the person made is kept, and what comes next is the helper's.
-        record.since_version = Authors::default();
+        record.start_afresh();
         self.write_record(id, record).await?;
         Ok(artifact)
     }
@@ -1402,7 +1414,7 @@ impl Worker {
         // The record first: an artifact is a workflow only when it has one,
         // so a workflow never exists without its "off".
         let mut record = DeskRecord::default();
-        record.note_change(by);
+        record.note_change(by, &PersonAt::ThisComputer);
         record.revision = 1;
         self.records.write(&id, &record).await.map_err(|error| {
             tracing::warn!(workflow = %id, %error, "a new workflow's record could not be saved");
@@ -1455,7 +1467,13 @@ impl Worker {
         Ok(())
     }
 
-    async fn edit(&mut self, id: &WorkflowId, edits: Vec<Edit>, by: Proposer) -> Result<(), Stop> {
+    async fn edit(
+        &mut self,
+        id: &WorkflowId,
+        edits: Vec<Edit>,
+        by: Proposer,
+        from: &PersonAt,
+    ) -> Result<(), Stop> {
         let (artifact, working) = self.working(id).await?;
         let entry = self.entry(id)?;
         let (used, waiting) = (entry.record.used(), entry.proposals.len());
@@ -1464,7 +1482,7 @@ impl Worker {
             Decision::Apply(applied) => {
                 let artifact = self.keep_before(id, artifact, &working, by).await?;
                 let done = self
-                    .commit(id, &artifact, *applied, by, Some(edits), None)
+                    .commit(id, &artifact, *applied, (by, from), Some(edits), None)
                     .await?;
                 self.tell_changed(done, ChangeKind::Edited, by).await
             }
@@ -1491,6 +1509,7 @@ impl Worker {
         id: &WorkflowId,
         proposal: ProposalId,
         seen: DefinitionHash,
+        by: &PersonAt,
     ) -> Result<(), Stop> {
         let (artifact, working) = self.working(id).await?;
         let stored = self
@@ -1528,7 +1547,7 @@ impl Worker {
                 id,
                 &artifact,
                 applied,
-                Proposer::Helper,
+                (Proposer::Helper, by),
                 Some(stored.edits),
                 Some(proposal),
             )
@@ -1573,10 +1592,7 @@ impl Worker {
             return Err(Stop::refused(Asked::Undo, "There is nothing to undo."));
         };
         let outcome = match apply_reverse(&working, &reverse, &self.catalogue) {
-            Ok(applied) => {
-                self.commit(id, &artifact, applied, Proposer::Person, None, None)
-                    .await
-            }
+            Ok(applied) => self.commit(id, &artifact, applied, HERE, None, None).await,
             Err(refusal) => Err(Stop::Refused(DeskRefusal::from_core(
                 Asked::Undo,
                 Proposer::Person,
@@ -1606,10 +1622,7 @@ impl Worker {
         // The person presses Redo, so it is the person's change: it is made
         // even when it lets the workflow do more, and says so.
         let outcome = match apply_edits(&working, &edits, &self.catalogue) {
-            Ok(applied) => {
-                self.commit(id, &artifact, applied, Proposer::Person, None, None)
-                    .await
-            }
+            Ok(applied) => self.commit(id, &artifact, applied, HERE, None, None).await,
             Err(refusal) => Err(Stop::Refused(DeskRefusal::from_core(
                 Asked::Redo,
                 Proposer::Person,
@@ -1708,7 +1721,7 @@ impl Worker {
                 KeptWhy::BeforeRestore,
             );
         }
-        record.note_change(Proposer::Person);
+        record.note_change(Proposer::Person, &PersonAt::ThisComputer);
         record.keep_try_only_of(restored.hash());
         let noted = self.write_record(id, record).await;
         let gone = self.sync_proposals(id, &restored).await;
@@ -1814,7 +1827,9 @@ impl Worker {
         Ok(())
     }
 
-    async fn delete(&mut self, id: &WorkflowId) -> Result<(), Stop> {
+    /// Deletes a workflow that is off. `by` is `None` when the command does
+    /// not say where it was done, as the Artifacts page's does not.
+    async fn delete(&mut self, id: &WorkflowId, by: Option<PersonAt>) -> Result<(), Stop> {
         if self.entry(id)?.record.on {
             return Err(Stop::Refused(
                 DeskRefusal::plain(
@@ -1830,6 +1845,14 @@ impl Worker {
         if self.artifacts.get(id.as_str()).await.is_some() {
             return Err(Stop::failed(NOT_DELETED));
         }
+        // The record stays behind the deleted workflow and says where that was
+        // done. The workflow is gone whether or not this is saved.
+        let mut record = self.entry(id)?.record.clone();
+        record.deleted = Some(Deleted {
+            by,
+            at: crate::now(),
+        });
+        let _ = self.write_record(id, record).await;
         if let Some(entries) = &mut self.entries {
             entries.remove(id);
         }
@@ -1852,7 +1875,7 @@ impl Worker {
         }
         let workflow = WorkflowId::new(id.clone());
         let outcome = match self.load().await {
-            Ok(()) if self.entry(&workflow).is_ok() => self.delete(&workflow).await,
+            Ok(()) if self.entry(&workflow).is_ok() => self.delete(&workflow, None).await,
             // Not one of the desk's: there is nothing here to turn off.
             Ok(()) => {
                 self.artifacts.delete(&id).await;
@@ -2095,6 +2118,7 @@ mod tests {
                 id: made.id.clone(),
                 edits: vec![say("hello")],
                 by: Proposer::Person,
+                from: PersonAt::ThisComputer,
             })
             .await
         else {
@@ -2395,6 +2419,7 @@ mod tests {
                 id: id.clone(),
                 edits: vec![say("hello")],
                 by: Proposer::Person,
+                from: PersonAt::ThisComputer,
             })
             .await
         else {
@@ -2431,6 +2456,7 @@ mod tests {
                 id: id.clone(),
                 edits: vec![rename("Greet")],
                 by: Proposer::Person,
+                from: PersonAt::ThisComputer,
             })
             .await
         else {
@@ -2498,6 +2524,7 @@ mod tests {
                 id: id.clone(),
                 edits: vec![say("hello")],
                 by: Proposer::Person,
+                from: PersonAt::ThisComputer,
             })
             .await
         else {
@@ -2509,6 +2536,7 @@ mod tests {
                 id: id.clone(),
                 edits: vec![rename("Something else")],
                 by: Proposer::Person,
+                from: PersonAt::ThisComputer,
             })
             .await
         else {

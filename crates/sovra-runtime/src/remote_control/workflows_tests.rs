@@ -147,6 +147,7 @@ async fn a_workflow_whose_file_cannot_be_read_is_turned_off_and_said_to_be() {
                 }),
             }],
             by: Proposer::Person,
+            from: by.clone(),
         })
         .await;
     let DeskEvent::Changed { view, .. } = changed else {

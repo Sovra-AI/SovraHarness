@@ -379,8 +379,9 @@ changes by the helper are made at once and wait under **Changes not in use yet**
 include the words of a question or a message, which file is used in the same folder, a
 **Do** step taken out, a shorter wait, and two steps that trade places. A step that changes
 something and comes to run before a question it used to follow does count as doing more.
-The pane says that there are changes and asks you to read the steps, and it does not yet
-show which steps differ. Read them again before you press **Use this version**.
+The pane says that there are changes and shows the steps of the version in use beside the
+steps as they are now, with a word on each line that differs. A difference that no line
+puts into words is not marked. Read the lines before you press **Use this version**.
 
 A yes counts for the version you were shown. If the workflow changes while you are reading
 what it can do or what the helper suggests, your yes is not used, and Sovra asks you to
