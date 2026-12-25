@@ -275,8 +275,8 @@ number. Among other things it refuses:
 - a result used before its step has certainly run, or from the other branch of
   an **If**;
 - a value of the wrong kind, and text that does not fit its meaning: a file
-  name with any path part, a drive, a name the computer keeps for itself or a
-  dot or space at its end; a folder that is not the full location of one
+  name with any path part, a drive, a name the computer keeps for itself, one
+  of `* ? " < > |`, or a dot or space at its end; a folder that is not the full location of one
   folder on this computer; an address that is not one address; characters
   that do not show. A rule on a list is applied to every item;
 - text that looks like a password or a key anywhere in the file: notes and
@@ -387,9 +387,12 @@ telling a model what the input is.
   does not show, and at most 1,024 bytes. On Windows a folder on another
   computer (`\\server\share`) is not taken. A workflow that comes from another
   kind of computer has its folders picked again.
-- **A file is one name inside a folder input** (`TextRule::FileName`), as
-  before. It may come from an earlier step, and is checked at the moment it is
-  used.
+- **A file is one name inside a folder input** (`TextRule::FileName`). It may
+  come from an earlier step, and is checked at the moment it is used. It is
+  judged by every computer's rules at once, because a workflow made on one
+  runs on another. So a file on a Mac or on Linux whose name holds one of `* ?
+  " < > |`, which Windows cannot use, is not opened, copied or moved by a
+  workflow until it is renamed.
 - **A sentence names a folder as a person does**, by its last name in quotes:
   `into "Paid"`. The card lists every place in full under what is done there
   (`Files in a folder you choose: "/home/sam/Paid". This can be put back`), and
