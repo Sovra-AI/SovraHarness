@@ -14,7 +14,7 @@ use super::{
 };
 use crate::connected_text::clip_text;
 use crate::text_search::Needle;
-use crate::workflow_desk::{WorkflowRow, WorkflowView};
+use crate::workflow_desk::{NextStep, WorkflowRow, WorkflowView};
 use crate::workflows::{
     Comparison, Definition, EditorOnly, Input, MAX_READ_DEPTH, Severity, Step, StepId,
 };
@@ -48,7 +48,9 @@ pub fn listing(rows: &[WorkflowRow], find: Option<&str>) -> Json {
             let mut entry = json!({
                 "workflow": row.id.as_str(),
                 "on": row.on,
-                "ready_to_turn_on": row.ready,
+                "ready_to_turn_on": row.problem.is_none()
+                    && !row.proposal_waiting
+                    && row.next.is_none_or(|next| next == NextStep::TurnOn),
                 "change_waiting_for_person": row.proposal_waiting,
                 "changed_since_turned_on": row.changes_not_in_use,
                 "quoted": { "name": clipped(&row.shown_as) },
@@ -244,7 +246,7 @@ pub fn reading(view: &WorkflowView, ask: &ReadAsk<'_>) -> Json {
         "cannot_be_turned_on_because": view
             .turn_on_blockers
             .iter()
-            .map(|blocker| clipped(blocker))
+            .map(|reason| clipped(&reason.text))
             .collect::<Vec<_>>(),
     });
 

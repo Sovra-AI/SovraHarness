@@ -7,7 +7,8 @@
 //! and closes with Escape.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Sizable as _, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, button::ButtonVariants, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
@@ -202,6 +203,7 @@ impl WorkflowPane {
                     &format!("workflow-card-error-go-{at}"),
                     finding,
                     &view.definition,
+                    false,
                     cx,
                 ));
         }
@@ -225,6 +227,7 @@ impl WorkflowPane {
                     &format!("workflow-card-warning-go-{at}"),
                     finding,
                     &view.definition,
+                    false,
                     cx,
                 ));
         }
@@ -232,10 +235,12 @@ impl WorkflowPane {
     }
 
     /// The buttons under a finding that open the parts it can be put right in.
-    fn ways_to_fix(
+    /// The first of them stands out when it is what the workflow needs next.
+    pub(super) fn ways_to_fix(
         id: &str,
         finding: &Finding,
         definition: &Definition,
+        stands_out: bool,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let t = design::tokens(cx);
@@ -252,6 +257,7 @@ impl WorkflowPane {
                 .children(ways.into_iter().enumerate().map(|(at, fix)| {
                     let words = fix.words(definition);
                     wrapping_button(named(format!("{id}-{at}")), IconName::ArrowRight, words, cx)
+                        .when(stands_out && at == 0, ButtonVariants::primary)
                         .on_click(cx.listener(move |pane, _, window, cx| match fix.clone() {
                             Fix::Open(subject) => pane.go_to(subject, cx),
                             Fix::Rename => {

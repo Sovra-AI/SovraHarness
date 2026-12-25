@@ -204,6 +204,8 @@ enum Reveal {
     Refusal,
     /// The step editor, which just opened or just said why not.
     Editor,
+    /// The change Sovra's helper suggests.
+    Suggestion,
     /// How the run that just started stands.
     Run,
     /// A question the person came here to answer.
@@ -1228,7 +1230,8 @@ impl WorkflowPane {
         // What waits for an answer about the workflow itself waits until the
         // run on screen is over.
         if !self.watching_one_go(cx) {
-            parts.extend(Self::proposal_band(view, cx).map(|band| (None, band)));
+            parts
+                .extend(Self::proposal_band(view, cx).map(|band| (Some(Reveal::Suggestion), band)));
             parts.extend(Self::changes_band(view, cx).map(|band| (None, band)));
         }
         let editing = self.editing(cx);

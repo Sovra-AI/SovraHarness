@@ -13,7 +13,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Role, TestAppContext, Window, px};
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::{
-    Asked, DeskCommand, DeskEvent, DeskRefusal, PersonAt, Proposer, Tried,
+    Asked, DeskCommand, DeskEvent, DeskRefusal, NextStep, PersonAt, Proposer, Tried,
 };
 use sovra_core::workflow_runs::{
     MadeFrom, NotTried, RunRow, RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat,
@@ -29,7 +29,7 @@ use sovra_ui::design;
 
 use super::workflow_building::{
     Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, notify, press, settle, step,
-    tab_reaches, there, unfinished, wait, wheel,
+    stop, tab_reaches, there, unfinished, wait, wheel,
 };
 use super::workflow_editing::{connect_phone, phone_sends};
 use super::workflow_sample::{INBOX, PAID, act, ask, say, text};
@@ -557,6 +557,111 @@ fn a_run_that_did_not_start_says_so_beside_the_button(cx: &mut TestAppContext) {
             "Sovra could not read its runs."
         );
         assert!(!disabled(window, "workflow-run"));
+    });
+}
+
+#[gpui_kit::test]
+fn each_reason_a_workflow_stays_off_has_the_way_to_put_it_right(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    let mut model = never_tried(&[
+        add(0, say("hello", "Good morning")),
+        add(1, unfinished("tell")),
+    ]);
+    open(&desk, cx, &model);
+    // Something is left to fill in: the line that says so opens the step.
+    desk.with(cx, |window, cx| {
+        assert_eq!(label(window, "workflow-blocker-go-0-0"), "Open step 2");
+        window.click("workflow-blocker-go-0-0", cx);
+    });
+    desk.with(cx, |window, cx| {
+        assert!(there(window, "workflow-step-editor"));
+        // The editor has the way to everything that is left in it.
+        assert!(there(window, ("workflow-blocker", 0usize)));
+        assert!(!there(window, "workflow-blocker-go-0-0"));
+        press(window, "workflow-step-close", cx);
+    });
+    assert_eq!(asked(&desk), []);
+
+    // Finished and never tried: the reason is that alone, and Try it is
+    // pressed for it, not a second button under the line.
+    desk.tell(cx, model.edit(&[Edit::RemoveStep { step: step("tell") }]));
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-status"),
+            NextStep::Try.words(),
+            "the line, the list and the phones say the same"
+        );
+        assert!(there(window, ("workflow-blocker", 0usize)));
+        assert!(!there(window, "workflow-blocker-go-0-0"));
+        assert!(!there(window, "workflow-see-change"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_change_that_waits_is_what_there_is_to_press_never_turn_on(cx: &mut TestAppContext) {
+    // So low that the change is out of sight under the header.
+    let desk = desk(cx, (640., 420., 100), ThemeMode::Dark);
+    let mut model = never_tried(&[add(0, say("hello", "Good morning")), add(1, stop("end"))]);
+    tried(&mut model, true);
+    let waiting = model.proposed(vec![Edit::RemoveStep { step: step("end") }]);
+    open(&desk, cx, &model);
+    desk.tell(cx, waiting);
+    desk.with(cx, |window, cx| {
+        assert!(!there(window, "workflow-turn-on"));
+        press(window, "workflow-see-change", cx);
+    });
+    desk.with(cx, |window, cx| {
+        frames(window, cx);
+        let pane = window.find("workflow-pane").bounds();
+        let title = window.find("workflow-proposal-title").bounds();
+        assert!(
+            title.top() >= pane.top() && title.bottom() <= pane.bottom(),
+            "{title:?} in {pane:?}"
+        );
+    });
+    // Looking at it answers nothing.
+    assert_eq!(desk.sent(), []);
+
+    // With something else left as well, that is what comes first, and the way
+    // to the change stands under its own line.
+    desk.tell(cx, model.edit(&[add(2, unfinished("tell"))]));
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-blocker-go-0-0"), "Open step 3");
+        assert_eq!(
+            label(window, "workflow-see-change"),
+            "See the change Sovra's helper suggests"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_run_that_a_limit_stops_leads_to_the_limits(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    let mut model = never_tried(&[add(0, say("hello", "Good morning"))]);
+    tried(&mut model, true);
+    model.turned_on();
+    open(&desk, cx, &model);
+    click(&desk, cx, "workflow-run");
+    assert_eq!(asked(&desk), [run_now(&model, 1, false)]);
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::StartAnswered {
+            workflow: model.id(),
+            press: named("run", 1),
+            answer: StartAnswer::Skipped,
+        },
+    );
+    desk.with(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-run-refused"),
+            StartAnswer::Skipped.words()
+        );
+        assert_eq!(label(window, "workflow-run-limits"), "Open its limits");
+        window.click("workflow-run-limits", cx);
+    });
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-step-editor"))
     });
 }
 

@@ -6,15 +6,18 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
+    Disableable as _, Selectable as _, Sizable as _, button::ButtonVariants, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
-use sovra_core::workflow_desk::{Asked, DeskCommand, DeskRefusal, WorkflowView};
+use sovra_core::workflow_desk::{
+    Asked, DeskCommand, DeskRefusal, StaysOff, TurnOnReason, WorkflowView,
+};
 
+use super::running::{self, Next};
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, SovraStyled as _, TextRole, WidthClass};
 use crate::side_pane::SidePane;
@@ -41,7 +44,7 @@ impl WorkflowPane {
             .children(view.map(|view| self.state_row(view, cx)))
             .children(view.map(|view| self.actions(view, cx)))
             .children(view.and_then(|view| self.run_lines(view, cx)))
-            .children(view.and_then(|view| Self::blockers(view, cx)))
+            .children(view.and_then(|view| self.blockers(view, cx)))
             // Sovra's helper built parts of it, and nobody was asked about
             // those one by one. It is said here, beside the switch, until the
             // person has turned the workflow on for the first time.
@@ -266,6 +269,11 @@ impl WorkflowPane {
             )
             .child(
                 design::button("workflow-can-do", "What this can do", cx)
+                    // What stops the changes being used is listed there.
+                    .when(
+                        view.on && running::next(view) == Next::Finish,
+                        ButtonVariants::primary,
+                    )
                     .selected(self.sheet == Sheet::CanDo)
                     .on_click(cx.listener(|pane, _, _, cx| {
                         if pane.sheet == Sheet::CanDo {
@@ -340,8 +348,9 @@ impl WorkflowPane {
     }
 
     /// Why the switch is off and cannot be pressed, each reason as a sentence
-    /// beside it. A tooltip alone would hide them from a keyboard and a phone.
-    fn blockers(view: &WorkflowView, cx: &Context<Self>) -> Option<AnyElement> {
+    /// beside it, with the way to put it right. A tooltip alone would hide them
+    /// from a keyboard and a phone.
+    fn blockers(&self, view: &WorkflowView, cx: &Context<Self>) -> Option<AnyElement> {
         if view.on || view.turn_on_blockers.is_empty() {
             return None;
         }
@@ -367,11 +376,63 @@ impl WorkflowPane {
                     view.turn_on_blockers
                         .iter()
                         .enumerate()
-                        .map(|(at, reason)| {
-                            parts::signed(("workflow-blocker", at), Sign::ToFix, reason.clone(), cx)
+                        .flat_map(|(at, reason)| {
+                            let line = parts::signed(
+                                ("workflow-blocker", at),
+                                Sign::ToFix,
+                                reason.text.clone(),
+                                cx,
+                            )
+                            .into_any_element();
+                            std::iter::once(line).chain(self.way_on(view, at, reason, cx))
                         }),
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The way to put one of those reasons right, chosen by what kind of
+    /// reason it is. **Try it** and the way to a change that is all that is
+    /// left stand in the row above already.
+    fn way_on(
+        &self,
+        view: &WorkflowView,
+        at: usize,
+        reason: &TurnOnReason,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        // The editor that is open has the ways to what is left in it.
+        if self.editing(cx) || self.looking_at_a_run() {
+            return None;
+        }
+        let next = running::next(view);
+        match &reason.kind {
+            StaysOff::ToFix { finding, step } => {
+                let found = view.report.errors().find(|one| {
+                    one.kind == *finding && one.step == *step && one.message == reason.text
+                })?;
+                Self::ways_to_fix(
+                    &format!("workflow-blocker-go-{at}"),
+                    found,
+                    &view.definition,
+                    at == 0 && next == Next::Finish,
+                    cx,
+                )
+            }
+            StaysOff::MoreToFix => Some(
+                div()
+                    .child(
+                        design::button("workflow-blockers-all", "See all of them", cx).on_click(
+                            cx.listener(|pane, _, _, cx| pane.open_sheet(Sheet::CanDo, cx)),
+                        ),
+                    )
+                    .into_any_element(),
+            ),
+            StaysOff::SuggestionWaiting => (next != Next::Answer)
+                .then(|| div().child(Self::see_the_change(cx)).into_any_element()),
+            StaysOff::Changed | StaysOff::NotTried | StaysOff::TryFailed | StaysOff::CannotTry => {
+                None
+            }
+        }
     }
 }

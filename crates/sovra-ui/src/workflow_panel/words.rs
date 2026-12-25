@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use sovra_core::workflow_desk::{KeptWhy, VersionRow, WorkflowRow, WorkflowView};
+use sovra_core::workflow_desk::{KeptWhy, NextStep, VersionRow, WorkflowRow, WorkflowView};
 use sovra_core::workflows::{Sentence, StepId};
 use sovra_core::{LocalZone, Timestamp};
 
@@ -160,7 +160,7 @@ pub(crate) fn status_line(view: &WorkflowView) -> String {
         (false, _) if to_fill > 0 => format!("Draft: {} to fill in", things(to_fill)),
         (false, _) if waiting > 0 => "A change is waiting for your answer".to_owned(),
         (false, _) if was_on => "Off".to_owned(),
-        (false, _) => "Ready to turn on".to_owned(),
+        (false, _) => view.next.unwrap_or(NextStep::TurnOn).words().to_owned(),
     }
 }
 
@@ -181,12 +181,12 @@ pub(crate) fn row_marks(row: &WorkflowRow) -> Vec<&'static str> {
     if row.proposal_waiting {
         marks.push("A change is waiting for you");
     }
-    // A workflow that is on and unchanged is in use as it is: "Ready" would
-    // only repeat "On".
-    if !row.ready {
-        marks.push("Not ready yet");
-    } else if !row.on {
-        marks.push("Ready");
+    // A workflow that is on has been turned on: "Ready to turn on" would say
+    // of its changes what "Changes not in use yet" already does.
+    if let Some(next) = row.next
+        && !(row.on && next == NextStep::TurnOn)
+    {
+        marks.push(next.words());
     }
     marks
 }
@@ -414,7 +414,13 @@ mod tests {
         ));
         let ready = seen(1, &tried);
         assert_eq!(status_line(&ready), "Ready to turn on");
-        assert_eq!(row_marks(&WorkflowRow::of(&ready)), ["Ready"]);
+        assert_eq!(row_marks(&WorkflowRow::of(&ready)), ["Ready to turn on"]);
+
+        // Finished and not tried: nothing is wrong with it, and that is not
+        // what the list says.
+        let untried = seen(1, &never_on);
+        assert_eq!(status_line(&untried), "Ready to try");
+        assert_eq!(row_marks(&WorkflowRow::of(&untried)), ["Ready to try"]);
 
         // On as it is: "On" says it all, and "Ready" would only repeat it.
         let mut on = DeskRecord::default();
@@ -430,7 +436,7 @@ mod tests {
         assert_eq!(status_line(&changed), "On. Changes not in use yet");
         assert_eq!(
             row_marks(&WorkflowRow::of(&changed)),
-            ["Changes not in use yet", "Not ready yet"]
+            ["Changes not in use yet", "Ready to try"]
         );
         on.note_try(sovra_core::workflow_desk::Tried::new(
             changed.hash,

@@ -349,7 +349,7 @@ async fn a_draft_is_built_in_small_edits_through_a_refusal_to_ready() {
     // Nothing is left to fix. What is left is the person's: to try it.
     assert!(view.report.is_ready());
     assert_eq!(
-        view.turn_on_blockers,
+        view.turn_on_words(),
         [sovra_core::workflow_desk::TRY_IT_FIRST]
     );
 
@@ -385,7 +385,7 @@ async fn a_draft_is_built_in_small_edits_through_a_refusal_to_ready() {
     );
     // What is left is the person's: to try it, and then to turn it on.
     assert_eq!(
-        view.turn_on_blockers,
+        view.turn_on_words(),
         [sovra_core::workflow_desk::TRY_IT_FIRST]
     );
     // It is still off: building it turned nothing on.

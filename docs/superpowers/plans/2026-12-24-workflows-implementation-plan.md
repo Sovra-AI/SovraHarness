@@ -1027,14 +1027,21 @@ version.
 | The helper's chat tools | `feat/workflows` | Merged: Sovra's helper can list, read, plan, create a draft and propose edits from an ordinary chat. A hostile-model test tries fourteen ways to turn on, accept, delete, restore or run, and none works |
 | Running a workflow from the app | `feat/workflows` | Merged: the app starts the driver on the real database with the real actions; commands run a workflow by hand, watch it, answer its question and stop it. Tested in the app crate with a kill and restart. No screen sends these commands yet |
 | The building screens | `feat/workflows` | Merged and checked in a running build: the Workflows page lists and creates workflows; a pane beside the chat shows the picture wired to real edits, undo and redo, what it can do, versions, on and off, and a change the helper suggests |
-| The step list and the step editor | `feat/workflows` | Merged as parts that are on no page yet; mounting them is in progress on `feat/workflows-building-ui-2` |
-| Trial runs | `feat/workflows-trial-driver` | Built and tested across the core, the store adapter, the driver and the real actions: reads happen, every change is recorded as "would do" and never made. Being merged onto the shared branch and connected to **Try it** on `feat/workflows-try` |
+| Changing every step by hand | `feat/workflows` | Merged and checked in a running build: the pane has **Flow** and **Steps**, and every kind of step, the start and a real folder are filled in by hand |
+| **Try it**, below the screen | `feat/workflows` | Merged: a try goes through a workflow as it is open and changes nothing, and a workflow is turned on only after a try of exactly that version has worked. No screen has the button yet, so a new workflow cannot be turned on until the run screens land |
+| Security read-through | `feat/workflows` | 17 findings from reading the code. The two most serious that were confirmed in the code are fixed, with most of the rest; what is still open is in the [security assessment](../../security-assessment.md#workflows) and is being fixed before anything reaches `main` |
+| The plan card | `feat/workflows-plan-card` | Written: a plan with **Build it**, which only a person can press. Most tests have run; its live check has not |
+| The run screens; what a screen is told about runs; messages for the phones | `feat/workflows-run-screens`, `feat/workflows-run-contract`, `feat/workflows-phone-wire` | In progress |
+| The phone apps | `feat/workflows` in each phone repository | In progress, from the agreed page of messages. The iPhone app cannot be built or run on this computer |
 
 The table records each piece as it stands. On `feat/workflows` a person can
-build a workflow by hand in the picture and turn it on, and Sovra's helper
-can draft one in chat. A person cannot yet change what a step says by hand,
-run a workflow from a screen, try one, or see a run. Nothing of the engine
-is on `main`.
+build a whole workflow by hand, and Sovra's helper can draft one in chat.
+Nothing on screen tries or runs one yet, and because a try has to work first,
+a new workflow cannot be turned on until that button is there. The last full
+check of the branch was 5,423 tests on 25 December: 5,421 passed, one test
+expected older wording and is corrected, and one slow test of the Code page
+failed under load and passed when it ran alone. Nothing of the engine is on
+`main`.
 
 ## 14. What cannot be proven on this computer
 

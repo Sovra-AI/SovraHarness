@@ -24,9 +24,10 @@ use gpui_kit::{
     TestSupportExt as _, div,
 };
 use sovra_core::Command;
-use sovra_core::workflow_desk::{PersonAt, WorkflowView};
+use sovra_core::workflow_desk::{NextStep, PersonAt, StaysOff, WorkflowView};
 use sovra_core::workflow_runs::{
-    RunAsked, RunRefusal, RunRow, RunWatch, RunsState, StopWhat, WorkflowCommand, WorkflowEvent,
+    RunAsked, RunRefusal, RunRow, RunWatch, RunsState, StopWhat, WhyNot, WorkflowCommand,
+    WorkflowEvent,
 };
 use sovra_core::workflows::{DefinitionHash, RunId, When, WorkflowId};
 
@@ -34,8 +35,8 @@ use super::{Keyboard, NOT_READY, Reveal, Sheet, WorkflowPane};
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use crate::shell::Shell;
-use crate::workflow_panel::StepEditor;
 use crate::workflow_panel::parts::{self, Sign, Tone};
+use crate::workflow_panel::{EditorSubject, StepEditor};
 
 /// Said when something typed cannot be saved, so what is on screen is not yet
 /// what would be tried.
@@ -45,18 +46,23 @@ const SAVE_FIRST: &str =
 const RUN_IS_THE_ONE_IN_USE: &str =
     "Run starts the version in use. Use your changes first, or undo them.";
 
-/// What a workflow needs next, which is the button that stands out.
+/// The button that stands out in the pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Next {
+    /// The way to the first thing to fill in or fix.
+    Finish,
     Try,
+    /// The way to the change that waits for an answer: nothing else is left.
+    Answer,
     TurnOn,
     Run,
     /// Nothing here: it runs by itself, or what it needs has its own band.
     Nothing,
 }
 
-/// The one place that decides what a workflow needs next. A try that worked
-/// comes before turning on, and turning on before running.
+/// Which button stands out for the workflow in `view`. What is left to do is
+/// the desk's to say ([`NextStep`]), so that this pane, the list and a phone
+/// never point at different things.
 pub(super) fn next(view: &WorkflowView) -> Next {
     if view.on && !view.changes_not_in_use {
         return if by_hand(view) {
@@ -65,15 +71,21 @@ pub(super) fn next(view: &WorkflowView) -> Next {
             Next::Nothing
         };
     }
-    let worked = view.tried.as_ref().is_some_and(|tried| tried.worked);
-    if view.turn_on_blockers.is_empty() {
+    match view.next {
+        Some(NextStep::Finish) => Next::Finish,
+        Some(NextStep::Try) => Next::Try,
+        Some(NextStep::TurnOn) | None if suggestion_waits(view) => Next::Answer,
         // The band of changes that are not in use has its own way to use them.
-        if view.on { Next::Nothing } else { Next::TurnOn }
-    } else if worked {
-        Next::Nothing
-    } else {
-        Next::Try
+        Some(NextStep::TurnOn) if !view.on => Next::TurnOn,
+        Some(NextStep::TurnOn) | None => Next::Nothing,
     }
+}
+
+/// Whether a change Sovra's helper suggests keeps this version out of use.
+fn suggestion_waits(view: &WorkflowView) -> bool {
+    view.turn_on_blockers
+        .iter()
+        .any(|reason| reason.kind == StaysOff::SuggestionWaiting)
 }
 
 const fn by_hand(view: &WorkflowView) -> bool {
@@ -103,6 +115,9 @@ struct Press {
 /// Why the last press did nothing, and what to put right first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NotDone {
+    /// What kind of reason it is, when the service gave one. The way to put
+    /// it right is chosen by this, never by the words.
+    kind: Option<WhyNot>,
     reason: String,
     to_fix: Vec<String>,
 }
@@ -110,6 +125,7 @@ struct NotDone {
 impl NotDone {
     fn because(reason: impl Into<String>) -> Self {
         Self {
+            kind: None,
             reason: reason.into(),
             to_fix: Vec::new(),
         }
@@ -460,7 +476,12 @@ impl WorkflowPane {
                             trial: false,
                         });
                     }
-                    None => self.running.refused = Some(NotDone::because(answer.words())),
+                    None => {
+                        self.running.refused = Some(NotDone {
+                            kind: answer.why_not(),
+                            ..NotDone::because(answer.words())
+                        });
+                    }
                 }
             }
             WorkflowEvent::Runs { runs: page } if page.workflow == wanted => {
@@ -576,6 +597,7 @@ impl WorkflowPane {
             | RunAsked::ListQuestions => return,
         }
         self.running.refused = Some(NotDone {
+            kind: Some(refusal.kind),
             reason: refusal.reason.clone(),
             to_fix: refusal.to_fix.clone(),
         });
@@ -621,6 +643,14 @@ impl WorkflowPane {
                     .into_any_element(),
             );
         }
+        if next == Next::Answer {
+            row.push(
+                Self::see_the_change(cx)
+                    .primary()
+                    .disabled(busy)
+                    .into_any_element(),
+            );
+        }
         if view.on {
             let scheduled_too = !by_hand(view);
             let start = Start::Run { scheduled_too };
@@ -661,7 +691,11 @@ impl WorkflowPane {
             return None;
         }
         // Each reason the switch cannot be pressed is listed under it already.
-        let listed: &[String] = if view.on { &[] } else { &view.turn_on_blockers };
+        let listed = if view.on {
+            Vec::new()
+        } else {
+            view.turn_on_words()
+        };
         Some(
             v_flex()
                 .w_full()
@@ -680,12 +714,17 @@ impl WorkflowPane {
                     refused
                         .to_fix
                         .iter()
-                        .filter(|fix| !listed.contains(fix))
+                        .filter(|fix| !listed.contains(&fix.as_str()))
                         .enumerate()
                         .map(|(at, fix)| {
                             parts::signed(("workflow-run-fix", at), Sign::ToFix, fix.clone(), cx)
                         })
                 }))
+                .children(
+                    refused
+                        .and_then(|refused| refused.kind)
+                        .and_then(|kind| Self::way_past(kind, cx)),
+                )
                 .children(run_waits.then(|| {
                     parts::words(
                         "workflow-run-why",
@@ -698,6 +737,45 @@ impl WorkflowPane {
                 }))
                 .into_any_element(),
         )
+    }
+
+    /// The button under a refusal that opens what decides it, when it is
+    /// something in this pane that is not listed there already.
+    fn way_past(kind: WhyNot, cx: &Context<Self>) -> Option<AnyElement> {
+        let button = match kind {
+            // How many runs there may be at once and in a day is up to the
+            // person.
+            WhyNot::Limit => design::button("workflow-run-limits", "Open its limits", cx)
+                .on_click(cx.listener(|pane, _, _, cx| pane.go_to(EditorSubject::Limits, cx))),
+            WhyNot::Changed
+            | WhyNot::NotReady
+            | WhyNot::NotTried
+            | WhyNot::SuggestionWaiting
+            | WhyNot::Off
+            | WhyNot::AlreadyOn
+            | WhyNot::Confirm
+            | WhyNot::Stopped
+            | WhyNot::Gone
+            | WhyNot::NotYours
+            | WhyNot::NotFitting
+            | WhyNot::PressUsed
+            | WhyNot::NotNow => return None,
+        };
+        Some(div().child(button).into_any_element())
+    }
+
+    /// The way to the change Sovra's helper suggests, which is shown with its
+    /// two answers further down the pane.
+    pub(super) fn see_the_change(cx: &Context<Self>) -> Button {
+        design::button("workflow-see-change", "See the change", cx)
+            .accessibility_label("See the change Sovra's helper suggests")
+            .on_click(cx.listener(|pane, _, _, cx| {
+                pane.leave_run(cx);
+                pane.sheet = Sheet::None;
+                pane.keyboard = Some(Keyboard::Pane);
+                pane.reveal.set(Some(Reveal::Suggestion));
+                cx.notify();
+            }))
     }
 
     fn stop_button(
@@ -971,9 +1049,10 @@ mod tests {
         let tried = |record: &mut DeskRecord, of: &Definition, worked: bool| {
             record.note_try(Tried::new(of.hash(), Timestamp(1), worked, Some("No")));
         };
-        // Nothing in it, or finished and never tried, or tried in vain.
+        // Nothing in it: the way to its first step, not a try that is refused.
         let empty = Definition::draft(WorkflowId::from("w"), "Mine");
-        assert_eq!(next(&seen(&empty, &record)), Next::Try);
+        assert_eq!(next(&seen(&empty, &record)), Next::Finish);
+        // Finished and never tried, or tried in vain.
         assert_eq!(next(&seen(&made, &record)), Next::Try);
         tried(&mut record, &made, false);
         assert_eq!(next(&seen(&made, &record)), Next::Try);
