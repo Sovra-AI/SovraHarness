@@ -13,11 +13,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sovra_core::notifications::{Notification, NotificationEvent, NotificationKind};
 use sovra_core::workflow_desk::{
-    DeskCommand, DeskEvent, DeskState, HelperRequest, PersonAt, Proposer, WorkflowView,
+    DeskCommand, DeskEvent, DeskState, HelperRequest, PersonAt, Proposer, TRY_IT_FIRST,
+    WorkflowView,
 };
 use sovra_core::workflow_runs::{
-    QuestionKind, QuestionRow, RunAsked, RunRefusal, RunsState, StartAnswer, StopWhat,
-    WorkflowCommand, WorkflowEvent,
+    MAX_RUNS_SHOWN, QuestionKind, QuestionRow, RunAsked, RunRefusal, RunsState, StartAnswer,
+    StopWhat, TryAnswer, WorkflowCommand, WorkflowEvent,
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, DefinitionHash,
@@ -144,6 +145,22 @@ impl Computer {
             saved: Some((folder, store)),
             ..Self::new()
         }
+    }
+
+    /// The runs on the disk that are not tries: what a test of real runs
+    /// counts. Every workflow here is tried once before it is turned on.
+    fn real_runs(&self) -> Vec<RunId> {
+        self.disk
+            .runs()
+            .into_iter()
+            .filter(|run| {
+                !self
+                    .disk
+                    .stored(run)
+                    .state()
+                    .is_ok_and(|state| state.is_trial())
+            })
+            .collect()
     }
 
     fn store(&self) -> Arc<dyn WorkflowStore> {
@@ -324,7 +341,102 @@ impl Screen {
         }
     }
 
+    /// Presses **Try it** and gives back the trial run that started.
+    fn tried(&mut self, view: &WorkflowView, press: &str) -> RunId {
+        self.send(WorkflowCommand::TryNow {
+            workflow: view.id.clone(),
+            seen: view.hash,
+            press: press.into(),
+            by: PersonAt::ThisComputer,
+        });
+        self.next(|event| match event {
+            WorkflowEvent::TryAnswered {
+                answer: TryAnswer::Started { run },
+                ..
+            } => Some(run.clone()),
+            _ => None,
+        })
+    }
+
+    /// Tries the workflow as it is, says yes to whatever the try asks, and
+    /// waits until the desk has noted how it went and nothing of the try is
+    /// left on the screen: no question, no item behind the bell, no run in
+    /// progress. What the try told is then behind the test, which reads on
+    /// from here.
+    fn try_it(&mut self, view: &WorkflowView) -> Box<WorkflowView> {
+        let press = format!("try-before-on-{}", self.told.len());
+        let watching = self
+            .runs
+            .watched
+            .as_ref()
+            .map(|watched| watched.run.clone());
+        self.send(WorkflowCommand::TryNow {
+            workflow: view.id.clone(),
+            seen: view.hash,
+            press,
+            by: PersonAt::ThisComputer,
+        });
+        let mut answered: Vec<String> = Vec::new();
+        let tried = loop {
+            let event = self.take_one();
+            if let Event::WorkflowDesk(DeskEvent::Tried { view: tried }) = event
+                && tried.id == view.id
+            {
+                break tried;
+            }
+            for question in self.runs.questions.clone() {
+                if question.trial
+                    && question.workflow == view.id
+                    && !answered.contains(&question.key())
+                {
+                    answered.push(question.key());
+                    self.answer(&question, Answer::Yes);
+                }
+            }
+        };
+        let id = view.id.clone();
+        self.until("the try to leave the screen", move |screen| {
+            let asking = screen
+                .runs
+                .questions
+                .iter()
+                .any(|question| question.trial && question.workflow == id);
+            let ringing = screen
+                .bell
+                .iter()
+                .any(|item| item.title.starts_with("Trying "));
+            (!asking && !ringing).then_some(())
+        });
+        // Trying moved the screen to the try. A test that was watching a
+        // run goes back to it, as a person does.
+        if let Some(run) = watching {
+            self.send(WorkflowCommand::OpenRun { run: run.clone() });
+            self.until(
+                "the run that was watched to be shown again",
+                move |screen| {
+                    screen
+                        .runs
+                        .watched
+                        .as_ref()
+                        .filter(|watched| watched.run == run)
+                        .map(|_| ())
+                },
+            );
+        }
+        self.read = self.told.len();
+        tried
+    }
+
+    /// Turns the workflow on as a person does: one that has not been tried
+    /// as it is now is tried first.
     fn turn_on(&mut self, view: &WorkflowView) -> Box<WorkflowView> {
+        if view
+            .turn_on_blockers
+            .iter()
+            .any(|blocker| blocker == TRY_IT_FIRST)
+        {
+            self.try_it(view);
+        }
         match self.desk(DeskCommand::TurnOn {
             id: view.id.clone(),
             seen: view.hash,
@@ -646,7 +758,7 @@ fn a_press_is_refused_unless_the_workflow_is_on_and_is_what_the_person_sees() {
         "This workflow is off. Turn it on before you run it."
     );
     assert_eq!(computer.script.calls(), Vec::new(), "nothing was ever run");
-    assert_eq!(computer.disk.runs(), Vec::new());
+    assert_eq!(computer.real_runs(), Vec::new());
     screen.close();
 }
 
@@ -692,7 +804,7 @@ fn the_same_press_delivered_twice_starts_one_run() {
         screen.start_answer(),
         StartAnswer::AlreadyStarted { run: run.clone() }
     );
-    assert_eq!(computer.disk.runs(), [run]);
+    assert_eq!(computer.real_runs(), [run]);
     assert_eq!(computer.script.said(), ["Starting"]);
     screen.close();
 }
@@ -760,7 +872,11 @@ fn a_second_run_is_skipped_queued_or_not_run_as_the_workflows_limits_say() {
         workflow: queueing.id.clone(),
     });
     let listed = screen.next(|event| match event {
-        WorkflowEvent::Runs { runs } if runs.not_run.len() == 1 && runs.runs.len() == 2 => {
+        // Two real runs, beside the try that came before it was turned on.
+        WorkflowEvent::Runs { runs }
+            if runs.not_run.len() == 1
+                && runs.runs.iter().filter(|row| !row.trial).count() == 2 =>
+        {
             Some(runs.clone())
         }
         _ => None,
@@ -1001,7 +1117,7 @@ fn turning_a_workflow_off_stops_its_runs_and_no_new_one_starts() {
         screen.refusal().reason,
         "This workflow is off. Turn it on before you run it."
     );
-    assert_eq!(computer.disk.runs().len(), 1);
+    assert_eq!(computer.real_runs().len(), 1);
     screen.close();
 }
 
@@ -1076,7 +1192,10 @@ fn a_run_that_is_not_there_cannot_be_opened_and_says_so() {
         WorkflowEvent::Runs { runs } => Some(runs.clone()),
         _ => None,
     });
-    assert_eq!((listed.runs.len(), listed.not_run.len()), (0, 0));
+    // None but the try that came before it was turned on.
+    assert_eq!((listed.runs.len(), listed.not_run.len()), (1, 0));
+    assert!(listed.runs[0].trial && !listed.runs[0].in_progress);
+    assert_eq!(computer.real_runs(), Vec::new());
     screen.close();
 }
 
@@ -1174,12 +1293,39 @@ fn notices_that_were_missed_are_made_up_for_by_reading_again() {
 
 #[test]
 fn a_command_that_arrives_before_the_driver_is_up_is_told_to_try_again() {
-    let computer = Computer::new();
-    let (mut screen, giver) = computer.start_before_the_store();
-    // The app is up and the desk works: a workflow can be made and turned on.
+    // A workflow is tried before it is turned on, and that takes a Sovra
+    // that is up. So this one was made and turned on before.
+    let computer = Computer::that_keeps_workflows();
+    let mut screen = computer.start();
     let on = screen.asking_workflow("Early");
+    screen.close();
+
+    let (mut screen, giver) = computer.start_before_the_store();
+    // The app is up and the desk works: the workflow is there, and on.
+    let DeskEvent::Opened { view: there } = screen.desk(DeskCommand::Open { id: on.id.clone() })
+    else {
+        panic!("the desk answers before the driver is up");
+    };
+    assert!(there.on);
 
     let every_command = [
+        WorkflowCommand::TryNow {
+            workflow: on.id.clone(),
+            seen: on.hash,
+            press: "try-early".into(),
+            by: PersonAt::ThisComputer,
+        },
+        WorkflowCommand::FinishWaitNow {
+            run: RunId::from("r"),
+            wait: sovra_core::workflows::WaitId::question(&StepId::from("ask"), 1),
+        },
+        WorkflowCommand::MoreRuns {
+            workflow: on.id.clone(),
+            after: sovra_core::workflows::RunCursor {
+                started_at: sovra_core::Timestamp(1),
+                run: RunId::from("r"),
+            },
+        },
         WorkflowCommand::RunNow {
             workflow: on.id.clone(),
             seen: on.hash,
@@ -1217,7 +1363,7 @@ fn a_command_that_arrives_before_the_driver_is_up_is_told_to_try_again() {
             "Sovra is still starting up. Try again in a moment."
         );
     }
-    assert_eq!(computer.disk.runs(), Vec::new(), "nothing was started");
+    assert_eq!(computer.real_runs(), Vec::new(), "nothing was started");
 
     // The store arrives, the driver comes up, and the same press works.
     giver.give(computer.store());
@@ -1282,7 +1428,7 @@ fn a_start_while_unfinished_runs_are_still_being_read_back_is_told_to_try_again(
         "Sovra is still starting up. Try again in a moment."
     );
     assert_eq!(
-        computer.disk.runs(),
+        computer.real_runs(),
         std::slice::from_ref(&left),
         "nothing new was started"
     );
@@ -1463,8 +1609,563 @@ fn nothing_the_helper_can_send_starts_stops_or_answers_a_run() {
             "a helper's request reached the runs: {event:?}"
         );
     }
-    assert_eq!(computer.disk.runs(), std::slice::from_ref(&run));
+    assert_eq!(computer.real_runs(), std::slice::from_ref(&run));
     assert_eq!(computer.script.said(), ["Starting"]);
     assert!(!kinds(&computer.disk, &run).contains(&"answered"));
+    screen.close();
+}
+
+// ---------------------------------------------------------------------------
+// Trying a workflow
+// ---------------------------------------------------------------------------
+
+/// The watched run, once it is `run` and has ended.
+fn ended_watch(screen: &mut Screen, run: &RunId) -> sovra_core::workflow_runs::RunWatch {
+    let run = run.clone();
+    screen.until("the run to end", move |screen| {
+        screen
+            .runs
+            .watched
+            .as_ref()
+            .filter(|watched| watched.run == run && !watched.in_progress)
+            .map(|watched| (**watched).clone())
+    })
+}
+
+#[test]
+fn a_workflow_that_is_off_is_tried_watched_answered_and_changes_nothing() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let made = screen.build(
+        "Morning note",
+        vec![say("first", "Starting"), ask("ask"), say("last", "Done")],
+    );
+    assert!(!made.on, "it was never turned on");
+    assert_eq!(made.turn_on_blockers, [TRY_IT_FIRST]);
+
+    // One press of Try it is one try, however often it is delivered.
+    let run = screen.tried(&made, "try-1");
+    screen.send(WorkflowCommand::TryNow {
+        workflow: made.id.clone(),
+        seen: made.hash,
+        press: "try-1".into(),
+        by: PersonAt::ThisComputer,
+    });
+    let again = screen.next(|event| match event {
+        WorkflowEvent::TryAnswered { answer, .. } => Some(answer.clone()),
+        _ => None,
+    });
+    assert_eq!(again, TryAnswer::AlreadyStarted { run: run.clone() });
+    assert_eq!(
+        screen.runs.last_try,
+        Some((made.id.clone(), "try-1".into(), again))
+    );
+
+    // It asks for real, and the question says it belongs to a try: on the
+    // card, and behind the bell.
+    let question = screen.question(&run);
+    assert!(question.trial);
+    assert_eq!(question.title, "Morning note");
+    assert_eq!(question.words, "Go ahead?");
+    let item = screen.until("the bell to say a try asks", |screen| {
+        screen
+            .bell
+            .iter()
+            .find(|item| item.kind == NotificationKind::Workflow)
+            .cloned()
+    });
+    assert_eq!(item.title, "Trying Morning note");
+    assert_eq!(item.body, "Go ahead?");
+
+    // The run is shown as a try from its first step: what the first step
+    // would do, and not that it was done.
+    let watched = screen.until("the try to be shown", |screen| {
+        screen
+            .runs
+            .watched
+            .as_ref()
+            .filter(|watched| watched.run == run)
+            .map(|watched| (**watched).clone())
+    });
+    assert!(watched.trial);
+    assert!(watched.in_progress);
+    assert_eq!(watched.title, "Morning note");
+    assert_eq!(watched.trial_result, None, "it has not ended");
+    assert_eq!(watched.steps[0].state, StepState::WouldDo);
+    let would = watched.steps[0].would.as_ref().expect("what it would do");
+    assert!(would.sentence.contains("Starting"), "{}", would.sentence);
+    assert_ne!(would.because, "");
+
+    // Answered through the same command as any question.
+    screen.answer(&question, Answer::Yes);
+    let watched = ended_watch(&mut screen, &run);
+    assert!(watched.trial);
+    assert!(
+        watched.status.contains("Nothing was changed"),
+        "{}",
+        watched.status
+    );
+    let result = watched
+        .trial_result
+        .expect("a try that ended says how it went");
+    assert!(result.worked, "{:?}", result.problems);
+    assert_eq!(result.definition, made.hash);
+    assert!(
+        !watched.trial_notes.is_empty(),
+        "what the try did not check"
+    );
+    assert_eq!(watched.steps[2].state, StepState::WouldDo);
+
+    // Nothing was carried out: the runner was never asked for anything.
+    assert_eq!(computer.script.calls(), Vec::new());
+    assert_eq!(computer.real_runs(), Vec::new());
+
+    // The desk has noted the try, so the workflow may now be turned on.
+    let noted = screen.until("the desk to note the try", |screen| {
+        screen
+            .desk
+            .open
+            .as_ref()
+            .filter(|open| open.id == made.id && open.turn_on_blockers.is_empty())
+            .cloned()
+    });
+    assert!(screen.desk.row(&made.id).is_some_and(|row| row.ready));
+    let on = screen.turn_on(&noted);
+    assert!(on.on);
+    assert_eq!(on.tried.as_ref().map(|tried| tried.worked), Some(true));
+
+    // The list of its runs holds the try, marked, with how it ended.
+    screen.send(WorkflowCommand::ListRuns {
+        workflow: made.id.clone(),
+    });
+    let listed = screen.until("the runs to be listed", |screen| {
+        screen
+            .runs
+            .listed
+            .as_ref()
+            .filter(|listed| listed.workflow == made.id && !listed.runs.is_empty())
+            .map(|listed| (**listed).clone())
+    });
+    assert_eq!(listed.runs.len(), 1);
+    assert_eq!(listed.older, 0);
+    let row = &listed.runs[0];
+    assert_eq!(row.run, run);
+    assert!(row.trial && !row.in_progress && row.ended_at.is_some());
+    assert!(row.status.contains("Nothing was changed"), "{}", row.status);
+    screen.close();
+}
+
+#[test]
+fn a_workflow_is_not_tried_when_it_changed_is_not_ready_or_everything_is_stopped() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let made = screen.build("Greet", vec![say("hello", "Hello")]);
+
+    // A press that cannot be told from another.
+    screen.send(WorkflowCommand::TryNow {
+        workflow: made.id.clone(),
+        seen: made.hash,
+        press: "  ".into(),
+        by: PersonAt::ThisComputer,
+    });
+    let refused = screen.refusal();
+    assert_eq!(refused.asked, RunAsked::Try);
+    assert_eq!(
+        refused.reason,
+        "Sovra could not tell this press of Try it from another. Press Try it again."
+    );
+
+    // The person is looking at something the workflow no longer is.
+    let changed = screen.change(
+        &made.id,
+        vec![Edit::Rename {
+            title: Some("Greet me".into()),
+            description: None,
+        }],
+    );
+    screen.send(WorkflowCommand::TryNow {
+        workflow: made.id.clone(),
+        seen: made.hash,
+        press: "try-old".into(),
+        by: PersonAt::ThisComputer,
+    });
+    let refused = screen.refusal();
+    assert_eq!(
+        refused.reason,
+        "This workflow has changed since you last looked at it. Look at it again, then try it."
+    );
+    assert_eq!(refused.press.as_deref(), Some("try-old"));
+    assert_eq!(refused.workflow, Some(made.id.clone()));
+
+    // A workflow that is not ready is not tried, and is told what to fix.
+    let DeskEvent::Created { view: empty, .. } = screen.desk(DeskCommand::CreateDraft {
+        request_id: 2,
+        title: "Nothing yet".into(),
+        description: String::new(),
+        by: Proposer::Person,
+    }) else {
+        panic!("a workflow is made");
+    };
+    screen.send(WorkflowCommand::TryNow {
+        workflow: empty.id.clone(),
+        seen: empty.hash,
+        press: "try-empty".into(),
+        by: PersonAt::ThisComputer,
+    });
+    let refused = screen.refusal();
+    assert_eq!(
+        refused.reason,
+        "This workflow is not ready to be tried. Fix what is listed here first."
+    );
+    let errors: Vec<String> = empty
+        .report
+        .errors()
+        .map(|finding| finding.message.clone())
+        .collect();
+    assert_ne!(errors, Vec::<String>::new());
+    assert_eq!(refused.to_fix, errors);
+
+    // A workflow that is not there.
+    screen.send(WorkflowCommand::TryNow {
+        workflow: WorkflowId::from("art-0-0"),
+        seen: made.hash,
+        press: "try-gone".into(),
+        by: PersonAt::ThisComputer,
+    });
+    assert_eq!(screen.refusal().asked, RunAsked::Try);
+
+    // While everything is stopped nothing is tried, and it is said plainly.
+    screen.send(WorkflowCommand::StopEverything {
+        by: PersonAt::ThisComputer,
+    });
+    screen.until("everything to be stopped", |screen| {
+        screen.runs.standing.everything_stopped.as_ref().map(|_| ())
+    });
+    screen.send(WorkflowCommand::TryNow {
+        workflow: changed.id.clone(),
+        seen: changed.hash,
+        press: "try-stopped".into(),
+        by: PersonAt::ThisComputer,
+    });
+    assert_eq!(
+        screen.refusal().reason,
+        "Every workflow is stopped until you let them run again, so Sovra did not try this one."
+    );
+    assert_eq!(computer.real_runs(), Vec::new(), "nothing was tried or run");
+
+    // Once workflows may run again, the same press works.
+    screen.send(WorkflowCommand::ResumeEverything);
+    screen.until("workflows to run again", |screen| {
+        screen
+            .runs
+            .standing
+            .everything_stopped
+            .is_none()
+            .then_some(())
+    });
+    let run = screen.tried(&changed, "try-stopped");
+    let watched = ended_watch(&mut screen, &run);
+    assert!(watched.trial_result.is_some_and(|result| result.worked));
+    screen.close();
+}
+
+#[test]
+fn a_workflow_that_is_on_is_tried_without_a_real_run_and_a_try_is_stopped_like_one() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("On already");
+    assert_eq!(computer.real_runs(), Vec::new());
+
+    // Tried while on: a trial run, and no run of the workflow.
+    let run = screen.tried(&on, "try-while-on");
+    let question = screen.question(&run);
+    assert!(question.trial);
+    assert_eq!(computer.real_runs(), Vec::new());
+    // A real run starts beside it: the try holds no turn up.
+    let real = screen.started(&on, "press-1");
+    assert_ne!(real, run);
+
+    // Stopping the try is the same Stop as for any run.
+    screen.send(WorkflowCommand::StopRun {
+        run: run.clone(),
+        by: PersonAt::ThisComputer,
+    });
+    screen.send(WorkflowCommand::OpenRun { run: run.clone() });
+    let watched = ended_watch(&mut screen, &run);
+    assert!(watched.trial);
+    assert!(
+        watched.trial_result.is_some_and(|result| !result.worked),
+        "a try that was stopped did not get to the end"
+    );
+    // The real run is still waiting for its own answer.
+    let waiting = screen.question(&real);
+    assert!(!waiting.trial);
+    screen.close();
+}
+
+#[test]
+fn a_trys_question_is_moved_on_now_and_a_real_runs_never_is() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("Wait for me");
+
+    // A real run's question gets its full time.
+    let real = screen.started(&on, "press-1");
+    let asked = screen.question(&real);
+    screen.send(WorkflowCommand::FinishWaitNow {
+        run: real.clone(),
+        wait: asked.wait,
+    });
+    let refused = screen.refusal();
+    assert_eq!(refused.asked, RunAsked::FinishWait);
+    assert_eq!(refused.run, Some(real.clone()));
+    assert_eq!(
+        refused.reason,
+        "This is a real run, and a real run gives every question its full time. Only a try can \
+         be moved on."
+    );
+    assert_eq!(kinds(&computer.disk, &real).last(), Some(&"asked"));
+
+    // A try's question is treated as unanswered now, and the try goes on as
+    // the workflow says it does when nobody answers: here, it ends.
+    let run = screen.tried(&on, "try-1");
+    let question = screen.until("the try to ask", |screen| {
+        screen
+            .runs
+            .questions
+            .iter()
+            .find(|question| question.run == run)
+            .cloned()
+    });
+    screen.send(WorkflowCommand::FinishWaitNow {
+        run: run.clone(),
+        wait: question.wait.clone(),
+    });
+    let finished = screen.next(|event| match event {
+        WorkflowEvent::FinishedNow { run, wait } => Some((run.clone(), wait.clone())),
+        _ => None,
+    });
+    assert_eq!(finished, (run.clone(), question.wait.clone()));
+    let watched = ended_watch(&mut screen, &run);
+    assert!(
+        watched.status.contains("nobody answered"),
+        "{}",
+        watched.status
+    );
+    // Moved on twice: the second finds nothing open.
+    screen.send(WorkflowCommand::FinishWaitNow {
+        run: run.clone(),
+        wait: question.wait,
+    });
+    assert_eq!(screen.refusal().asked, RunAsked::FinishWait);
+    // The real run was not touched.
+    assert_eq!(kinds(&computer.disk, &real).last(), Some(&"asked"));
+    screen.close();
+}
+
+#[test]
+fn a_yes_given_to_a_try_is_no_yes_to_a_real_run_and_the_other_way_round() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("Ask twice");
+    let real = screen.started(&on, "press-1");
+    let real_question = screen.question(&real);
+    let trying = screen.tried(&on, "try-1");
+    let try_question = screen.until("the try to ask", |screen| {
+        screen
+            .runs
+            .questions
+            .iter()
+            .find(|question| question.run == trying)
+            .cloned()
+    });
+    // The same words, the same step, and not the same question.
+    assert_eq!(real_question.words, try_question.words);
+    assert_eq!(real_question.wait, try_question.wait);
+    assert_ne!(real_question.content, try_question.content);
+    assert!(try_question.trial && !real_question.trial);
+
+    // The try's yes, aimed at the real run.
+    screen.send(WorkflowCommand::Answer {
+        run: real.clone(),
+        wait: real_question.wait.clone(),
+        answer: Answer::Yes,
+        content: try_question.content,
+        by: PersonAt::ThisComputer,
+    });
+    assert_eq!(screen.refusal().asked, RunAsked::Answer);
+    // The real run's yes, aimed at the try.
+    screen.send(WorkflowCommand::Answer {
+        run: trying.clone(),
+        wait: try_question.wait.clone(),
+        answer: Answer::Yes,
+        content: real_question.content,
+        by: PersonAt::ThisComputer,
+    });
+    assert_eq!(screen.refusal().asked, RunAsked::Answer);
+
+    // Neither was answered, and nothing ran because of it.
+    assert_eq!(kinds(&computer.disk, &real).last(), Some(&"asked"));
+    assert_eq!(kinds(&computer.disk, &trying).last(), Some(&"asked"));
+    assert_eq!(
+        computer.script.said(),
+        ["Starting"],
+        "the real run's first line only"
+    );
+
+    // Each takes its own yes. The try's changes nothing; the real run's
+    // lets the real step through.
+    screen.answer(&try_question, Answer::Yes);
+    let watched = ended_watch(&mut screen, &trying);
+    assert!(watched.trial_result.is_some_and(|result| result.worked));
+    assert_eq!(computer.script.said(), ["Starting"]);
+    screen.answer(&real_question, Answer::Yes);
+    screen.send(WorkflowCommand::OpenRun { run: real.clone() });
+    screen.ended(&real);
+    assert_eq!(computer.script.said(), ["Starting", "Done"]);
+    screen.close();
+}
+
+#[test]
+fn the_list_of_runs_is_given_a_page_at_a_time_with_tries_marked() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.build("Greet", vec![say("hello", "Hello")]);
+    // More runs than a page holds. Tries count against no limit, so they
+    // are the quickest way to have many; one real run goes among them.
+    let on = screen.turn_on(&on);
+    let real = screen.started(&on, "press-1");
+    screen.send(WorkflowCommand::OpenRun { run: real.clone() });
+    screen.ended(&real);
+    let more = MAX_RUNS_SHOWN + 6;
+    for index in 0..more {
+        let run = screen.tried(&on, &format!("try-{index}"));
+        ended_watch(&mut screen, &run);
+    }
+    // The try before it was turned on, the real run, and these.
+    let all = more + 2;
+
+    screen.send(WorkflowCommand::ListRuns {
+        workflow: on.id.clone(),
+    });
+    let first = screen.until("the newest page", |screen| {
+        screen
+            .runs
+            .listed
+            .as_ref()
+            .filter(|listed| listed.workflow == on.id && listed.runs.len() == MAX_RUNS_SHOWN)
+            .map(|listed| (**listed).clone())
+    });
+    assert_eq!(first.older, u64::try_from(all - MAX_RUNS_SHOWN).unwrap());
+    assert!(first.runs.iter().all(|row| row.trial && !row.in_progress));
+    let starts: Vec<_> = first.runs.iter().map(|row| row.started_at).collect();
+    let mut newest_first = starts.clone();
+    newest_first.sort_by(|a, b| b.cmp(a));
+    assert_eq!(starts, newest_first, "the newest first");
+
+    // The next page carries on from the last row, and is the last.
+    let after = first.cursor().expect("there are older runs to ask for");
+    screen.send(WorkflowCommand::MoreRuns {
+        workflow: on.id.clone(),
+        after,
+    });
+    let rest = screen.next(|event| match event {
+        WorkflowEvent::MoreRuns {
+            workflow,
+            runs,
+            last,
+        } => Some((workflow.clone(), runs.clone(), *last)),
+        _ => None,
+    });
+    assert_eq!(rest.0, on.id);
+    assert!(rest.2, "nothing older is left");
+    assert_eq!(rest.1.len(), all - MAX_RUNS_SHOWN);
+    assert_eq!(
+        rest.1
+            .iter()
+            .filter(|row| !row.trial)
+            .map(|row| &row.run)
+            .collect::<Vec<_>>(),
+        [&real],
+        "the one real run is among the oldest, and is not marked as a try"
+    );
+    let listed = screen.until("the whole list", |screen| {
+        screen
+            .runs
+            .listed
+            .as_ref()
+            .filter(|listed| listed.runs.len() == all)
+            .map(|listed| (**listed).clone())
+    });
+    assert_eq!(listed.older, 0);
+    assert_eq!(listed.cursor(), None);
+    let mut names: Vec<&RunId> = listed.runs.iter().map(|row| &row.run).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), all, "no run is listed twice or left out");
+
+    // Asking past the end gives an empty last page.
+    screen.send(WorkflowCommand::MoreRuns {
+        workflow: on.id.clone(),
+        after: listed.runs.last().unwrap().cursor().unwrap(),
+    });
+    let past = screen.next(|event| match event {
+        WorkflowEvent::MoreRuns { runs, last, .. } => Some((runs.len(), *last)),
+        _ => None,
+    });
+    assert_eq!(past, (0, true));
+    screen.close();
+}
+
+#[test]
+fn a_try_of_a_workflow_that_is_off_goes_on_after_a_restart_and_is_not_stopped() {
+    let computer = Computer::that_keeps_workflows();
+    let mut screen = computer.start();
+    let made = screen.build(
+        "Kept and tried",
+        vec![say("first", "Starting"), ask("ask"), say("last", "Done")],
+    );
+    // Kept as a version, so the copy the try runs can be found again after
+    // Sovra is closed. It is off, and was never on.
+    let kept = match screen.desk(DeskCommand::KeepVersion {
+        id: made.id.clone(),
+    }) {
+        DeskEvent::Changed { view, .. } => view,
+        other => panic!("a version is kept: {other:?}"),
+    };
+    assert_eq!(kept.hash, made.hash);
+    assert!(!kept.on);
+    let run = screen.tried(&kept, "try-1");
+    let asked = screen.question(&run);
+    assert!(asked.trial);
+    screen.close();
+
+    // Sovra starts again. The try is still asking, and it was not stopped
+    // for being a run of a workflow that is off.
+    let mut screen = computer.start();
+    let question = screen.question(&run);
+    assert!(question.trial);
+    assert_eq!(question.content, asked.content);
+    screen.answer(&question, Answer::Yes);
+    screen.send(WorkflowCommand::OpenRun { run: run.clone() });
+    let watched = ended_watch(&mut screen, &run);
+    assert!(
+        watched.trial_result.is_some_and(|result| result.worked),
+        "{}",
+        watched.status
+    );
+    assert!(
+        !screen
+            .told
+            .iter()
+            .any(|event| matches!(event, WorkflowEvent::Stopped { .. })),
+        "nothing was stopped"
+    );
+    assert_eq!(computer.script.calls(), Vec::new());
+    // The desk notes the try, so the workflow may be turned on.
+    let id = kept.id.clone();
+    screen.until("the desk to note the try", move |screen| {
+        screen.desk.row(&id).filter(|row| row.ready).map(|_| ())
+    });
     screen.close();
 }

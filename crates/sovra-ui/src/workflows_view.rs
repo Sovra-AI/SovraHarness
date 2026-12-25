@@ -242,6 +242,7 @@ impl Shell {
             | DeskEvent::ProposalSettled { .. }
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
+            | DeskEvent::Tried { .. }
             | DeskEvent::Deleted { .. }
             | DeskEvent::FolderResolved { .. }
             | DeskEvent::Failed { .. } => {}

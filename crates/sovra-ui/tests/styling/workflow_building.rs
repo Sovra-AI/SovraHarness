@@ -22,7 +22,7 @@ use sovra_core::models::InterfaceScale;
 use sovra_core::skills::{SkillEvent, builtin_skills};
 use sovra_core::workflow_desk::{
     Asked, ChangeKind, DeskCommand, DeskEvent, DeskRecord, DeskRefusal, KeptWhy, PersonAt,
-    Proposal, Proposer, Settled, ViewParts, WorkflowRow, WorkflowView, evaluate_proposal,
+    Proposal, Proposer, Settled, Tried, ViewParts, WorkflowRow, WorkflowView, evaluate_proposal,
     saved_text, view, widened_words,
 };
 use sovra_core::workflows::{
@@ -189,10 +189,20 @@ impl Model {
     }
 
     fn view(&self) -> Box<WorkflowView> {
+        // The person in these tests has tried the workflow as it is now, and
+        // the try worked. Turning on waits for that, and these tests are
+        // about everything else that decides it.
+        let mut record = self.record.clone();
+        record.note_try(Tried::new(
+            self.definition.hash(),
+            Timestamp(self.clock),
+            true,
+            None,
+        ));
         Box::new(view(
             &ViewParts {
                 definition: &self.definition,
-                record: &self.record,
+                record: &record,
                 versions: &self.versions,
                 proposals: &self.proposals(),
                 can_undo: self.undo,

@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::workflow_desk::{HelperRequest, InUse, InUseVersion};
 use crate::workflows::{
-    ActionName, Covered, Definition, Edit, Expiry, FieldKind, Lost, Occurrence, StepId, StepState,
-    Value, WaitOpened, builtin_actions,
+    ActionName, Covered, Definition, DoStep, Edit, Expiry, FieldKind, Input, Lost, Occurrence,
+    Step, StepId, StepState, Value, WaitOpened, builtin_actions, check,
 };
 use crate::{Command, Event, WorkspaceState};
 
@@ -163,6 +163,7 @@ fn a_refusal_names_what_was_asked_and_what_it_was_about() {
             run: None,
             press: Some("press-1".into()),
             reason: "Sovra is still starting up. Try again in a moment.".into(),
+            to_fix: Vec::new(),
         }
     );
     let stop = WorkflowCommand::StopRun {
@@ -297,7 +298,7 @@ fn a_yes_or_no_question_shows_what_a_yes_lets_through_and_when_it_runs_out() {
             then: WhenExpired::Refuse,
         }),
     );
-    let row = QuestionRow::of(&open, "Morning note".into(), &builtin_actions());
+    let row = QuestionRow::of(&open, "Morning note".into(), false, &builtin_actions());
     assert_eq!(row.title, "Morning note");
     assert_eq!(row.words, "Save the note?");
     assert_eq!(row.kind, QuestionKind::YesOrNo);
@@ -314,7 +315,7 @@ fn a_yes_or_no_question_shows_what_a_yes_lets_through_and_when_it_runs_out() {
     // The same question read again is the same row under the same name.
     assert_eq!(
         row,
-        QuestionRow::of(&open, "Morning note".into(), &builtin_actions())
+        QuestionRow::of(&open, "Morning note".into(), false, &builtin_actions())
     );
     assert_eq!(row.key(), format!("r1:{}", open.wait.wait.key()));
 
@@ -326,7 +327,7 @@ fn a_yes_or_no_question_shows_what_a_yes_lets_through_and_when_it_runs_out() {
         Some(saving_a_note(EffectClass::Final)),
         None,
     );
-    let row = QuestionRow::of(&last, "Morning note".into(), &builtin_actions());
+    let row = QuestionRow::of(&last, "Morning note".into(), false, &builtin_actions());
     assert!(row.covers.unwrap().cannot_be_undone);
 }
 
@@ -344,7 +345,7 @@ fn a_choice_a_form_and_a_step_that_went_wrong_each_show_what_can_be_answered() {
         None,
     );
     assert_eq!(
-        QuestionRow::of(&choice, "File".into(), &catalogue).kind,
+        QuestionRow::of(&choice, "File".into(), false, &catalogue).kind,
         QuestionKind::Choice {
             options: vec!["Paid".into(), "Unpaid".into()]
         }
@@ -364,7 +365,7 @@ fn a_choice_a_form_and_a_step_that_went_wrong_each_show_what_can_be_answered() {
         None,
         None,
     );
-    let row = QuestionRow::of(&form, "File".into(), &catalogue);
+    let row = QuestionRow::of(&form, "File".into(), false, &catalogue);
     assert_eq!(row.kind, QuestionKind::Form { fields });
     assert_eq!(row.covers, None);
 
@@ -377,7 +378,7 @@ fn a_choice_a_form_and_a_step_that_went_wrong_each_show_what_can_be_answered() {
         None,
         None,
     );
-    let row = QuestionRow::of(&lost, "File".into(), &catalogue);
+    let row = QuestionRow::of(&lost, "File".into(), false, &catalogue);
     assert!(
         row.words
             .starts_with("Sovra cannot tell whether this happened.")
@@ -423,6 +424,9 @@ fn watch(name: &str, status: &str) -> Box<RunWatch> {
         waiting_its_turn: false,
         damage: None,
         set_aside: None,
+        trial: false,
+        trial_result: None,
+        trial_notes: Vec::new(),
     })
 }
 
@@ -436,7 +440,7 @@ fn question(name: &str) -> QuestionRow {
         None,
     );
     open.run = run(name);
-    QuestionRow::of(&open, "Say hello".into(), &builtin_actions())
+    QuestionRow::of(&open, "Say hello".into(), false, &builtin_actions())
 }
 
 fn refused() -> WorkflowEvent {
@@ -462,10 +466,13 @@ fn the_state_follows_the_watched_run_the_listed_runs_and_the_questions() {
                 run: run("r1"),
                 status: "Waiting for its turn.".into(),
                 started_at: Some(Timestamp(2)),
+                ended_at: None,
+                in_progress: true,
+                trial: false,
                 waiting_its_turn: true,
                 needs_you: false,
             }],
-            more_runs: 0,
+            older: 0,
             not_run: vec![NotRunRow {
                 at: Timestamp(9),
                 why: "This workflow has reached its limit on runs for today.".into(),
@@ -565,6 +572,9 @@ fn what_a_screen_is_given_is_bounded() {
         run: run(&format!("r{index}")),
         status: "Running.".into(),
         started_at: None,
+        ended_at: None,
+        in_progress: true,
+        trial: false,
         waiting_its_turn: false,
         needs_you: false,
     };
@@ -572,7 +582,7 @@ fn what_a_screen_is_given_is_bounded() {
         runs: Box::new(WorkflowRuns {
             workflow: workflow(),
             runs: (0..MAX_RUNS_SHOWN + 3).map(row).collect(),
-            more_runs: 0,
+            older: 0,
             not_run: (0..MAX_NOT_RUN_SHOWN + 3)
                 .map(|at| NotRunRow {
                     at: Timestamp(i64::try_from(at).unwrap()),
@@ -602,5 +612,325 @@ fn the_workspace_folds_run_events() {
     assert_eq!(
         workspace.workflow_runs.watched.as_ref().unwrap().status,
         "Needs you."
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Trying a workflow
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_workflow_is_tried_as_it_is_now_and_only_when_it_is_ready() {
+    let ready = Definition {
+        steps: vec![Step::Do(DoStep {
+            id: StepId::from("hello"),
+            action: ActionName::from("chat.say"),
+            connection: None,
+            inputs: [("text".to_owned(), Input::Value(Value::text("Hello")))].into(),
+        })],
+        ..definition(When::ByHand)
+    };
+    let report = check(&ready, &builtin_actions());
+    assert_eq!(may_try_now(ready.hash(), ready.hash(), &report), Ok(()));
+
+    // What the person is looking at is not the workflow as it is now.
+    let other = definition(at_a_time()).hash();
+    let changed = may_try_now(ready.hash(), other, &report).unwrap_err();
+    assert_eq!(
+        changed.reason,
+        "This workflow has changed since you last looked at it. Look at it again, then try it."
+    );
+    assert_eq!(changed.to_fix, Vec::<String>::new());
+
+    // A workflow the checker would not let be turned on is not tried, and
+    // the refusal lists what to fix, in the checker's own words.
+    let empty = definition(When::ByHand);
+    let report = check(&empty, &builtin_actions());
+    let errors: Vec<String> = report
+        .errors()
+        .map(|finding| finding.message.clone())
+        .collect();
+    assert!(!errors.is_empty(), "a workflow with no steps is not ready");
+    let not_ready = may_try_now(empty.hash(), empty.hash(), &report).unwrap_err();
+    assert_eq!(
+        not_ready.reason,
+        "This workflow is not ready to be tried. Fix what is listed here first."
+    );
+    assert_eq!(not_ready.to_fix, errors);
+
+    // The refusal of the command carries both.
+    let pressed = WorkflowCommand::TryNow {
+        workflow: workflow(),
+        seen: empty.hash(),
+        press: "try-1".into(),
+        by: PersonAt::ThisComputer,
+    };
+    let refusal = pressed.refused_until(not_ready);
+    assert_eq!(refusal.asked, RunAsked::Try);
+    assert_eq!(refusal.workflow, Some(workflow()));
+    assert_eq!(refusal.press.as_deref(), Some("try-1"));
+    assert_eq!(refusal.to_fix, errors);
+}
+
+#[test]
+fn what_is_listed_to_fix_is_bounded() {
+    // Many steps, each with an action Sovra does not have.
+    let steps: Vec<Step> = (0..MAX_TO_FIX_SHOWN + 4)
+        .map(|index| {
+            Step::Do(DoStep {
+                id: StepId::from(format!("s{index}").as_str()),
+                action: ActionName::from("no.such.action"),
+                connection: None,
+                inputs: BTreeMap::new(),
+            })
+        })
+        .collect();
+    let broken = Definition {
+        steps,
+        ..definition(When::ByHand)
+    };
+    let report = check(&broken, &builtin_actions());
+    let errors = report.errors().count();
+    assert!(errors > MAX_TO_FIX_SHOWN, "{errors}");
+    let not_ready = may_try_now(broken.hash(), broken.hash(), &report).unwrap_err();
+    assert_eq!(not_ready.to_fix.len(), MAX_TO_FIX_SHOWN + 1);
+    let left = errors - MAX_TO_FIX_SHOWN;
+    assert_eq!(
+        not_ready.to_fix.last().unwrap(),
+        &format!("There are {left} more things to fix.")
+    );
+}
+
+#[test]
+fn the_new_commands_say_what_they_are_about_and_a_try_has_its_sentences() {
+    let finish = WorkflowCommand::FinishWaitNow {
+        run: run("r1"),
+        wait: WaitId::question(&StepId::from("ask"), 1),
+    };
+    assert_eq!(finish.asked(), RunAsked::FinishWait);
+    assert_eq!(finish.refused("No.").run, Some(run("r1")));
+    let more = WorkflowCommand::MoreRuns {
+        workflow: workflow(),
+        after: RunCursor {
+            started_at: Timestamp(4),
+            run: run("r4"),
+        },
+    };
+    assert_eq!(more.asked(), RunAsked::MoreRuns);
+    assert_eq!(more.refused("No.").workflow, Some(workflow()));
+
+    let started = TryAnswer::Started { run: run("t1") };
+    assert_eq!(started.run(), &run("t1"));
+    assert_eq!(
+        started.words(),
+        "The try has started. Nothing will be changed."
+    );
+    assert_eq!(
+        TryAnswer::AlreadyStarted { run: run("t1") }.words(),
+        "This try had already started."
+    );
+
+    // The state keeps how the last press of Try it went, and what was
+    // refused before it is over.
+    let mut state = RunsState::default();
+    state.apply(&refused());
+    state.apply(&WorkflowEvent::TryAnswered {
+        workflow: workflow(),
+        press: "try-1".into(),
+        answer: started.clone(),
+    });
+    assert_eq!(state.last_try, Some((workflow(), "try-1".into(), started)));
+    assert_eq!(state.refusal, None);
+    state.apply(&refused());
+    state.apply(&WorkflowEvent::FinishedNow {
+        run: run("t1"),
+        wait: WaitId::question(&StepId::from("ask"), 1),
+    });
+    assert_eq!(state.refusal, None);
+}
+
+#[test]
+fn a_question_asked_in_a_try_is_marked_as_one() {
+    let open = opened(
+        Asked::Question {
+            text: "Save the note?".into(),
+            answer: AskKind::Approval,
+        },
+        None,
+        None,
+    );
+    assert!(!QuestionRow::of(&open, "Morning note".into(), false, &builtin_actions()).trial);
+    let trying = QuestionRow::of(&open, "Morning note".into(), true, &builtin_actions());
+    assert!(trying.trial);
+    // It is the same question otherwise: answered through the same command,
+    // under the same name.
+    assert_eq!(
+        trying.key(),
+        QuestionRow::of(&open, "Morning note".into(), false, &builtin_actions()).key()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The list of a workflow's runs, a page at a time
+// ---------------------------------------------------------------------------
+
+/// A run that started at `at`, named after it.
+fn listed_row(at: i64) -> RunRow {
+    RunRow {
+        run: run(&format!("r{at:04}")),
+        status: "Finished.".into(),
+        started_at: Some(Timestamp(at)),
+        ended_at: Some(Timestamp(at + 1)),
+        in_progress: false,
+        trial: at % 2 == 0,
+        waiting_its_turn: false,
+        needs_you: false,
+    }
+}
+
+/// The runs that started at these moments, the newest first.
+fn page(newest: i64, oldest: i64) -> Vec<RunRow> {
+    (oldest..=newest).rev().map(listed_row).collect()
+}
+
+fn newest_page(newest: i64, oldest: i64, older: u64) -> WorkflowEvent {
+    WorkflowEvent::Runs {
+        runs: Box::new(WorkflowRuns {
+            workflow: workflow(),
+            runs: page(newest, oldest),
+            older,
+            not_run: Vec::new(),
+        }),
+    }
+}
+
+fn starts(state: &RunsState) -> Vec<i64> {
+    state
+        .listed
+        .as_ref()
+        .unwrap()
+        .runs
+        .iter()
+        .map(|row| row.started_at.unwrap().0)
+        .collect()
+}
+
+#[test]
+fn the_list_of_runs_grows_a_page_at_a_time_and_says_how_many_are_older() {
+    let mut state = RunsState::default();
+    // Ten runs in all; a page here is the newest four.
+    state.apply(&newest_page(10, 7, 6));
+    let listed = state.listed.as_ref().unwrap();
+    assert_eq!(starts(&state), [10, 9, 8, 7]);
+    assert_eq!(listed.older, 6);
+    assert!(
+        listed.runs[0].trial && !listed.runs[1].trial,
+        "tries are marked"
+    );
+    // The next page is asked for from the last row.
+    assert_eq!(
+        listed.cursor(),
+        Some(RunCursor {
+            started_at: Timestamp(7),
+            run: run("r0007"),
+        })
+    );
+
+    state.apply(&WorkflowEvent::MoreRuns {
+        workflow: workflow(),
+        runs: page(6, 3),
+        last: false,
+    });
+    assert_eq!(starts(&state), [10, 9, 8, 7, 6, 5, 4, 3]);
+    assert_eq!(state.listed.as_ref().unwrap().older, 2);
+
+    // The same page delivered twice adds nothing.
+    state.apply(&WorkflowEvent::MoreRuns {
+        workflow: workflow(),
+        runs: page(6, 3),
+        last: false,
+    });
+    assert_eq!(starts(&state).len(), 8);
+
+    // A page of another workflow is not this list's.
+    state.apply(&WorkflowEvent::MoreRuns {
+        workflow: WorkflowId::from("another"),
+        runs: page(2, 1),
+        last: true,
+    });
+    assert_eq!(starts(&state).len(), 8);
+
+    // The last page: nothing older is left, and nothing more to ask for.
+    state.apply(&WorkflowEvent::MoreRuns {
+        workflow: workflow(),
+        runs: page(2, 1),
+        last: true,
+    });
+    assert_eq!(starts(&state), [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+    let listed = state.listed.as_ref().unwrap();
+    assert_eq!(listed.older, 0);
+    assert_eq!(listed.cursor(), None);
+}
+
+#[test]
+fn news_of_the_newest_runs_keeps_the_older_pages_a_screen_asked_for() {
+    let mut state = RunsState::default();
+    state.apply(&newest_page(10, 7, 6));
+    state.apply(&WorkflowEvent::MoreRuns {
+        workflow: workflow(),
+        runs: page(6, 3),
+        last: false,
+    });
+    assert_eq!(state.listed.as_ref().unwrap().older, 2);
+
+    // Two new runs start. The newest page is told again: four rows, and
+    // eight older than them now.
+    state.apply(&newest_page(12, 9, 8));
+    assert_eq!(starts(&state), [12, 11, 10, 9, 8, 7, 6, 5, 4, 3]);
+    assert_eq!(
+        state.listed.as_ref().unwrap().older,
+        2,
+        "the two oldest are still the only ones not shown"
+    );
+
+    // The runs of another workflow are listed: the old list is gone whole.
+    state.apply(&WorkflowEvent::Runs {
+        runs: Box::new(WorkflowRuns {
+            workflow: WorkflowId::from("another"),
+            runs: page(2, 1),
+            older: 0,
+            not_run: Vec::new(),
+        }),
+    });
+    assert_eq!(starts(&state), [2, 1]);
+}
+
+#[test]
+fn a_screen_keeps_only_so_many_runs_however_many_pages_it_asks_for() {
+    let mut state = RunsState::default();
+    let all = i64::try_from(MAX_RUNS_KEPT).unwrap() + 120;
+    let size = i64::try_from(MAX_RUNS_SHOWN).unwrap();
+    let mut newest = all;
+    state.apply(&newest_page(
+        newest,
+        newest - size + 1,
+        u64::try_from(all - size).unwrap(),
+    ));
+    newest -= size;
+    while newest > 0 {
+        let oldest = (newest - size + 1).max(1);
+        state.apply(&WorkflowEvent::MoreRuns {
+            workflow: workflow(),
+            runs: page(newest, oldest),
+            last: oldest == 1,
+        });
+        newest = oldest - 1;
+    }
+    let listed = state.listed.as_ref().unwrap();
+    assert_eq!(listed.runs.len(), MAX_RUNS_KEPT);
+    assert_eq!(starts(&state)[0], all, "the newest are the ones kept");
+    assert!(
+        listed.older > 0,
+        "what was not kept is still counted as older"
     );
 }

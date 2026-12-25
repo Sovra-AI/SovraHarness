@@ -298,8 +298,61 @@ pub(crate) fn wait_ready(events: &Events) {
 }
 
 /// A runtime with no storage: everything is kept for the run.
+/// A runner that says every action happened. A try carries out nothing but
+/// a read, so it is only ever asked for one of those.
+struct SaysDone;
+
+#[async_trait::async_trait]
+impl sovra_core::workflows::ActionRunner for SaysDone {
+    fn actions(&self) -> Vec<ActionName> {
+        sovra_core::workflows::builtin_actions()
+            .names()
+            .cloned()
+            .collect()
+    }
+
+    async fn carry_out(
+        &self,
+        _: &sovra_core::workflows::ActionCall,
+    ) -> sovra_core::workflows::ActionOutcome {
+        sovra_core::workflows::ActionOutcome::Happened {
+            result: Value::record([]),
+        }
+    }
+
+    async fn already_happened(
+        &self,
+        _: &sovra_core::workflows::ActionCall,
+    ) -> sovra_core::workflows::ActionOutcome {
+        sovra_core::workflows::ActionOutcome::CannotTell {
+            reason: "This place cannot be asked.".to_owned(),
+        }
+    }
+}
+
+/// What a runtime is handed so that a workflow can be tried, which comes
+/// before turning one on: somewhere to keep runs, here in memory, and
+/// something to carry actions out.
+pub(crate) fn something_to_try_with() -> sovra_runtime::WorkflowServices {
+    use crate::workflows::support::{Disk, Life, Store};
+    let store: Arc<dyn sovra_core::workflows::WorkflowStore> =
+        Arc::new(Store::on(&Arc::new(Disk::default()), &Life::long()));
+    sovra_runtime::WorkflowServices::new(
+        sovra_runtime::WorkflowStoreTaker::ready(store),
+        sovra_runtime::WorkflowActions::Runner(Arc::new(SaysDone)),
+    )
+}
+
 fn started() -> (Client, Events) {
-    let client = sovra_runtime::start("9.9.9").expect("runtime starts");
+    let client = sovra_runtime::start_with_services(
+        "9.9.9",
+        sovra_core::AgentConfig::default(),
+        sovra_runtime::RuntimeServices {
+            workflows: Some(something_to_try_with()),
+            ..sovra_runtime::RuntimeServices::default()
+        },
+    )
+    .expect("runtime starts");
     let events = client.events();
     wait_ready(&events);
     (client, events)
@@ -311,9 +364,16 @@ fn started_on(store: &Arc<DiskStore>) -> (Client, Events) {
         let store = Arc::clone(&store);
         Box::pin(async move { Ok(store as Arc<dyn MemoryStore>) })
     });
-    let client =
-        sovra_runtime::start_with_config("9.9.9", sovra_core::AgentConfig::default(), Some(memory))
-            .expect("runtime starts");
+    let client = sovra_runtime::start_with_services(
+        "9.9.9",
+        sovra_core::AgentConfig::default(),
+        sovra_runtime::RuntimeServices {
+            memory: Some(memory),
+            workflows: Some(something_to_try_with()),
+            ..sovra_runtime::RuntimeServices::default()
+        },
+    )
+    .expect("runtime starts");
     let events = client.events();
     wait_ready(&events);
     (client, events)
@@ -473,7 +533,87 @@ fn open(client: &Client, events: &Events, id: &WorkflowId) -> Box<WorkflowView> 
     }
 }
 
+/// Tries the workflow as a person does with **Try it**, says yes to whatever
+/// the try asks, and waits until the desk has noted how the try went. A
+/// workflow that is not ready is not tried, and this says nothing: turning
+/// it on then says why.
+pub(crate) fn try_it(
+    client: &Client,
+    events: &Events,
+    view: &WorkflowView,
+) -> Option<Box<WorkflowView>> {
+    try_and_answer(client, events, view, &sovra_core::workflows::Answer::Yes)
+}
+
+/// [`try_it`], with `answer` given to whatever the try asks.
+fn try_and_answer(
+    client: &Client,
+    events: &Events,
+    view: &WorkflowView,
+    answer: &sovra_core::workflows::Answer,
+) -> Option<Box<WorkflowView>> {
+    use sovra_core::workflow_runs::{RunAsked, STARTING_UP, WorkflowCommand, WorkflowEvent};
+    static PRESSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let press = format!("try-{}", PRESSES.fetch_add(1, Ordering::SeqCst));
+    let pressed = || {
+        client
+            .send(Command::Workflow(WorkflowCommand::TryNow {
+                workflow: view.id.clone(),
+                seen: view.hash,
+                press: press.clone(),
+                by: PersonAt::ThisComputer,
+            }))
+            .expect("runtime accepts run commands");
+    };
+    pressed();
+    let mut answered: Vec<String> = Vec::new();
+    loop {
+        match recv(events) {
+            Event::WorkflowDesk(DeskEvent::Tried { view: tried }) if tried.id == view.id => {
+                return Some(tried);
+            }
+            Event::Workflow(WorkflowEvent::Refused(refusal)) if refusal.asked == RunAsked::Try => {
+                // The part that runs workflows comes up behind the runtime.
+                if refusal.reason == STARTING_UP {
+                    pressed();
+                } else {
+                    return None;
+                }
+            }
+            Event::Workflow(WorkflowEvent::Questions { questions, .. }) => {
+                for question in questions {
+                    if question.trial
+                        && question.workflow == view.id
+                        && !answered.contains(&question.key())
+                    {
+                        answered.push(question.key());
+                        client
+                            .send(Command::Workflow(WorkflowCommand::Answer {
+                                run: question.run.clone(),
+                                wait: question.wait.clone(),
+                                answer: answer.clone(),
+                                content: question.content,
+                                by: PersonAt::ThisComputer,
+                            }))
+                            .expect("runtime accepts run commands");
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Turns the workflow on as a person does: a workflow that has not been
+/// tried as it is now is tried first.
 fn turn_on(client: &Client, events: &Events, view: &WorkflowView) -> DeskEvent {
+    let needs_a_try = view
+        .turn_on_blockers
+        .iter()
+        .any(|blocker| blocker == sovra_core::workflow_desk::TRY_IT_FIRST);
+    if needs_a_try {
+        try_it(client, events, view);
+    }
     send(
         client,
         DeskCommand::TurnOn {
@@ -551,7 +691,11 @@ fn a_workflow_is_made_changed_undone_and_redone() {
     assert_eq!(step_names(&view), ["hello"]);
     assert!(widened.iter().any(|w| w.kind == WideningKind::NewAction));
     assert!(view.can_undo && !view.can_redo);
-    assert_eq!(view.turn_on_blockers, Vec::<String>::new());
+    // Nothing is left to fix, and it has not been tried yet.
+    assert_eq!(
+        view.turn_on_blockers,
+        [sovra_core::workflow_desk::TRY_IT_FIRST]
+    );
     assert_eq!(view.sentences.len(), 2);
 
     send(
@@ -607,7 +751,8 @@ fn a_workflow_is_made_changed_undone_and_redone() {
     };
     assert_eq!(workflows.len(), 1);
     assert_eq!(workflows[0].id, made.id);
-    assert!(workflows[0].ready && !workflows[0].on);
+    // Finished, and not ready to turn on until it has been tried.
+    assert!(!workflows[0].ready && !workflows[0].on);
     stop(&client, &events);
 }
 
@@ -1036,7 +1181,10 @@ fn the_helper_builds_a_workflow_that_was_never_on_without_waiting_and_waits_once
     }
     assert_eq!(step_names(&last), ["hello", "tell"]);
     assert!(last.helper_built);
-    assert_eq!(last.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(
+        last.turn_on_blockers,
+        [sovra_core::workflow_desk::TRY_IT_FIRST]
+    );
 
     // What the checked edits refuse is refused for the helper here too.
     let refused = refusal(edit_as(
@@ -1425,13 +1573,15 @@ fn turning_on_keeps_a_version_that_says_who_changed_it_and_what_it_widened() {
         panic!("renamed by the helper");
     };
 
-    // The person pressed Turn on while looking at an older workflow.
+    // The person pressed Turn on while looking at an older workflow. What
+    // they are looking at cannot be tried either, so both are said.
     let refused = refusal(turn_on(&client, &events, &with_step));
     assert_eq!(
         refused.reasons,
         [
             "This workflow has changed since you last looked at it. Look at it again, then turn \
-          it on."
+          it on.",
+            sovra_core::workflow_desk::TRY_IT_FIRST
         ]
     );
 
@@ -2100,5 +2250,192 @@ fn a_copy_of_sovra_with_nothing_to_look_at_folders_with_says_so() {
         resolve(&client, &events, 9, "/home/sam/Invoices"),
         Err("This copy of Sovra cannot look at folders.".to_owned())
     );
+    stop(&client, &events);
+}
+
+// ---------------------------------------------------------------------------
+// One try that worked before a workflow is turned on
+// ---------------------------------------------------------------------------
+
+/// Presses **Turn on** on exactly this view, with no try first.
+fn turn_on_as_it_is(client: &Client, events: &Events, view: &WorkflowView) -> DeskEvent {
+    send(
+        client,
+        DeskCommand::TurnOn {
+            id: view.id.clone(),
+            seen: view.hash,
+            by: PersonAt::ThisComputer,
+        },
+    );
+    next_desk(events)
+}
+
+#[test]
+fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
+    use sovra_core::workflow_desk::TRY_IT_FIRST;
+    let dir = tempfile::tempdir().unwrap();
+    let store = DiskStore::at(dir.path());
+    let (client, events) = started_on(&store);
+    let ready = hello(&client, &events);
+    let id = ready.id.clone();
+
+    // Never tried: not turned on, and told what to do.
+    assert_eq!(ready.tried, None);
+    assert_eq!(ready.turn_on_blockers, [TRY_IT_FIRST]);
+    let refused = refusal(turn_on_as_it_is(&client, &events, &ready));
+    assert_eq!(refused.asked, Asked::TurnOn);
+    assert_eq!(refused.reasons, [TRY_IT_FIRST]);
+    assert!(!record_on_disk(dir.path(), &id).on);
+
+    // Tried, and the try worked: the desk notes it, and it is turned on.
+    let tried = try_it(&client, &events, &ready).expect("the try is noted");
+    assert_eq!(tried.hash, ready.hash);
+    assert_eq!(tried.turn_on_blockers, Vec::<String>::new());
+    let noted = tried.tried.clone().expect("the try is in the view");
+    assert!(noted.worked && noted.hash == ready.hash && noted.problem.is_none());
+    assert_eq!(record_on_disk(dir.path(), &id).tried, Some(noted));
+    let DeskEvent::TurnedOn { view: on } = turn_on_as_it_is(&client, &events, &tried) else {
+        panic!("a workflow that was tried is turned on");
+    };
+    assert!(on.on);
+
+    // Already on and unchanged, and turned off and on again unchanged: the
+    // version in use was put into use by the person, and asks for no try.
+    assert!(matches!(
+        turn_on_as_it_is(&client, &events, &on),
+        DeskEvent::TurnedOn { .. }
+    ));
+    send(&client, DeskCommand::TurnOff { id: id.clone() });
+    let DeskEvent::TurnedOff { view: off } = next_desk(&events) else {
+        panic!("turned off");
+    };
+    assert_eq!(off.turn_on_blockers, Vec::<String>::new());
+    assert!(matches!(
+        turn_on_as_it_is(&client, &events, &off),
+        DeskEvent::TurnedOn { .. }
+    ));
+
+    // Changed since the try: the try says nothing about what it is now.
+    let changed = change(&client, &events, &id, vec![rename("Greet")]);
+    assert_eq!(changed.tried, None);
+    assert_eq!(changed.turn_on_blockers, [TRY_IT_FIRST]);
+    assert_eq!(record_on_disk(dir.path(), &id).tried, None);
+    assert_eq!(
+        refusal(turn_on_as_it_is(&client, &events, &changed)).reasons,
+        [TRY_IT_FIRST]
+    );
+    // It stays on as the version that was tried: only the new one waits.
+    let record = record_on_disk(dir.path(), &id);
+    assert!(record.on);
+    assert_eq!(record.in_use.map(|in_use| in_use.hash), Some(ready.hash));
+    // Tried as it is now, it is turned on as it is now.
+    let tried = try_it(&client, &events, &changed).expect("the try is noted");
+    let DeskEvent::TurnedOn { view: on } = turn_on_as_it_is(&client, &events, &tried) else {
+        panic!("the new version is turned on once it was tried");
+    };
+    assert_eq!(on.in_use.map(|in_use| in_use.hash), Some(changed.hash));
+    stop(&client, &events);
+}
+
+#[test]
+fn going_back_to_what_was_tried_does_not_bring_the_try_back() {
+    use sovra_core::workflow_desk::TRY_IT_FIRST;
+    let (client, events) = started();
+    let ready = hello(&client, &events);
+    let tried = try_it(&client, &events, &ready).expect("the try is noted");
+    assert_eq!(tried.turn_on_blockers, Vec::<String>::new());
+
+    let changed = change(&client, &events, &ready.id, vec![rename("Greet")]);
+    assert_eq!(changed.turn_on_blockers, [TRY_IT_FIRST]);
+    send(
+        &client,
+        DeskCommand::Undo {
+            id: ready.id.clone(),
+        },
+    );
+    let DeskEvent::Changed { view: back, .. } = next_desk(&events) else {
+        panic!("undone");
+    };
+    assert_eq!(back.hash, ready.hash, "it is what was tried again");
+    assert_eq!(back.tried, None);
+    assert_eq!(back.turn_on_blockers, [TRY_IT_FIRST]);
+    stop(&client, &events);
+}
+
+#[test]
+fn a_try_that_did_not_work_is_said_as_that_and_the_workflow_is_not_turned_on() {
+    use sovra_core::workflows::{Answer, AskKind, AskStep, OnExpiry, Template, Who};
+    let (client, events) = started();
+    let made = create(&client, &events, "Ask first");
+    let asking = change(
+        &client,
+        &events,
+        &made.id,
+        vec![
+            add(
+                0,
+                Step::AskMeFirst(AskStep {
+                    id: StepId::from("ask"),
+                    question: Template::plain("Go ahead?"),
+                    answer: AskKind::Approval,
+                    who: vec![Who::Me],
+                    expires_after_ms: 10 * 60_000,
+                    on_expiry: OnExpiry::Refuse,
+                }),
+            ),
+            add(1, say("hello", "Hello")),
+        ],
+    );
+
+    // The person says no to the try's question, so the try does not get to
+    // the end of the workflow.
+    let tried = try_and_answer(&client, &events, &asking, &Answer::No).expect("the try is noted");
+    let noted = tried.tried.clone().expect("the try is in the view");
+    assert!(!noted.worked);
+    let [blocker] = tried.turn_on_blockers.as_slice() else {
+        panic!("one thing stops it: {:?}", tried.turn_on_blockers);
+    };
+    assert!(
+        blocker.starts_with("The last try did not work: ")
+            && blocker.ends_with(". Fix that and try again.")
+            && blocker.contains("you said no"),
+        "{blocker}"
+    );
+    assert_eq!(
+        refusal(turn_on_as_it_is(&client, &events, &tried)).reasons,
+        tried.turn_on_blockers
+    );
+
+    // Tried again with a yes, it works, and is turned on.
+    let tried = try_it(&client, &events, &tried).expect("the try is noted");
+    assert_eq!(tried.turn_on_blockers, Vec::<String>::new());
+    assert!(matches!(
+        turn_on_as_it_is(&client, &events, &tried),
+        DeskEvent::TurnedOn { .. }
+    ));
+    stop(&client, &events);
+}
+
+#[test]
+fn a_copy_of_sovra_that_cannot_try_a_workflow_says_so_and_turns_none_on() {
+    use sovra_core::workflow_desk::CANNOT_TRY;
+    // Started with nothing that runs workflows.
+    let client = sovra_runtime::start("9.9.9").expect("runtime starts");
+    let events = client.events();
+    wait_ready(&events);
+    let ready = hello(&client, &events);
+    // It is not a try that failed, and no button would help.
+    assert_eq!(
+        CANNOT_TRY,
+        "This copy of Sovra cannot try a workflow, so it cannot turn one on."
+    );
+    assert_eq!(ready.tried, None);
+    assert_eq!(ready.turn_on_blockers, [CANNOT_TRY]);
+    assert_eq!(
+        refusal(turn_on_as_it_is(&client, &events, &ready)).reasons,
+        [CANNOT_TRY]
+    );
+    // Pressing Try it is answered in the same vein.
+    assert_eq!(try_it(&client, &events, &ready), None);
     stop(&client, &events);
 }

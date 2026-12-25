@@ -5,10 +5,14 @@ in ordinary words, for example "When an invoice arrives, read it, ask me if it
 is over 500, then file it".
 
 **You can build a workflow in this version, by hand or with Sovra's helper. It
-cannot run yet.** You can start an empty workflow, add steps to it, move
-them, name it, keep versions of it and turn it on. Two things are not here
+cannot be turned on or run yet.** You can start an empty workflow, add steps
+to it, move them, name it and keep versions of it. Three things are not here
 yet:
 
+- A new workflow cannot be turned on. A workflow has to be tried once before
+  it is turned on, so that you see what it would do first, and there is no
+  **Try it** button yet. Until there is, **Before it can be turned on** says
+  "Try it once before you turn it on. Press Try it."
 - Nothing runs a workflow, even one that is on.
 - What a step says cannot be changed by hand after it is added. By hand, a
   step can be added, moved and removed.
@@ -20,7 +24,7 @@ Sovra's helper can build a draft from a description: say what you want done
 in an ordinary chat, and it shows a short plan, waits for your answer, then
 builds the steps. The draft is off. You find it on the Workflows page, and
 under **Workflows** on the **Artifacts** page. Open it from the Workflows page
-to see it, change it and turn it on.
+to see it and change it.
 
 ## Open Workflows
 
@@ -100,7 +104,7 @@ Under the name one line says where the workflow stands:
 | The line | Means |
 | --- | --- |
 | Draft: 2 things to fill in | It has never been on, and two things stop it being turned on |
-| Ready to turn on | Nothing stops it |
+| Ready to turn on | Nothing stops it: it is finished, and a try of it as it is now worked |
 | On | It is on, as you see it |
 | On. Changes not in use yet | It is on, and you have changed it since |
 | Off | It was on before and is off now |
@@ -113,6 +117,14 @@ The switch says **On** or **Off**. Press it to turn the workflow on or off.
 When something stops the workflow being turned on, the switch cannot be
 pressed, and each reason is listed under it as a sentence, under **Before it
 can be turned on**.
+
+One of those reasons is that the workflow has not been tried as it is now:
+"Try it once before you turn it on. Press Try it." A try shows what every
+step would do and changes nothing. Any change to the workflow means it has to
+be tried again. A workflow that is already on stays on, and a workflow that
+was on can be turned off and on again without a new try, as long as it has
+not changed. There is no **Try it** button in this version yet, so a workflow
+that has never been on cannot be turned on yet.
 
 When Sovra's helper built any part of a workflow that has never been on, the
 pane says so under the switch: "Sovra's helper built parts of this. Read what

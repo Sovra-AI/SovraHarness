@@ -249,7 +249,15 @@ mod tests {
         assert_eq!(row_marks(&row), ["Not ready yet"]);
         assert_eq!(row_name(&row), "Mine. Off. Not ready yet.");
 
-        let ready = seen(1, &never_on);
+        // Finished, tried as it is, and the try worked.
+        let mut tried = DeskRecord::default();
+        tried.note_try(sovra_core::workflow_desk::Tried::new(
+            seen(1, &never_on).hash,
+            Timestamp(1),
+            true,
+            None,
+        ));
+        let ready = seen(1, &tried);
         assert_eq!(status_line(&ready), "Ready to turn on");
         assert_eq!(row_marks(&WorkflowRow::of(&ready)), ["Ready"]);
 

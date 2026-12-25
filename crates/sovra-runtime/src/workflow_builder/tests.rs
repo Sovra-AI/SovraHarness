@@ -37,6 +37,7 @@ impl Fixture {
             None,
             artifacts,
             None,
+            true,
             sender,
             turned_off,
             &tokio::runtime::Handle::current(),
@@ -69,6 +70,32 @@ impl Fixture {
                 .expect("the desk is running");
             if let Event::WorkflowDesk(event) = event {
                 return event;
+            }
+        }
+    }
+
+    /// A try of the workflow as it is ended and worked, as whatever runs
+    /// workflows would tell the desk. A workflow is turned on only after one.
+    async fn tried(&self, view: &WorkflowView) {
+        self.desk
+            .reader()
+            .tried(
+                &view.id,
+                sovra_core::workflow_desk::Tried::new(
+                    view.hash,
+                    sovra_core::Timestamp(7),
+                    true,
+                    None,
+                ),
+            )
+            .await;
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(10), self.events.recv())
+                .await
+                .expect("the desk notes the try")
+                .expect("the desk is running");
+            if matches!(event, Event::WorkflowDesk(DeskEvent::Tried { .. })) {
+                return;
             }
         }
     }
@@ -318,7 +345,12 @@ async fn a_draft_is_built_in_small_edits_through_a_refusal_to_ready() {
             .any(|widening| widening.words.contains(&folder("Invoices"))),
         "the folder it can now read is said in full: {widened:?}"
     );
-    assert!(view.report.is_ready() && view.turn_on_blockers.is_empty());
+    // Nothing is left to fix. What is left is the person's: to try it.
+    assert!(view.report.is_ready());
+    assert_eq!(
+        view.turn_on_blockers,
+        [sovra_core::workflow_desk::TRY_IT_FIRST]
+    );
 
     // A step that cannot be undone, with no question before it: refused in
     // the engine's words, with the fix, and nothing is changed.
@@ -350,7 +382,11 @@ async fn a_draft_is_built_in_small_edits_through_a_refusal_to_ready() {
         "the checker calls it ready: {:?}",
         view.report.findings
     );
-    assert_eq!(view.turn_on_blockers, [] as [String; 0]);
+    // What is left is the person's: to try it, and then to turn it on.
+    assert_eq!(
+        view.turn_on_blockers,
+        [sovra_core::workflow_desk::TRY_IT_FIRST]
+    );
     // It is still off: building it turned nothing on.
     assert!(!view.on && view.in_use.is_none() && view.helper_built);
     let saved = fixture.open(&view.id).await;
@@ -481,6 +517,7 @@ async fn a_change_that_lets_a_workflow_that_is_on_do_more_waits_for_the_person()
     else {
         panic!("the person adds a step");
     };
+    fixture.tried(&view).await;
     let DeskEvent::TurnedOn { view: on } = fixture
         .person(DeskCommand::TurnOn {
             id: view.id.clone(),

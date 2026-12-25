@@ -17,6 +17,11 @@
 //!   again from the driver.
 //! - **Every command is a person's.** Nothing here is reachable from
 //!   `HelperRequest`.
+//! - **A try is a run that changes nothing.** **Try it** starts a trial run
+//!   of the workflow as the person has it open, read from the desk at that
+//!   moment. It is watched, answered and stopped like any run. When one ends,
+//!   the desk is told whether it worked, because a workflow is turned on only
+//!   after a try of it that did.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -24,24 +29,25 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::Event;
-use sovra_core::workflow_desk::WorkflowStanding;
+use sovra_core::workflow_desk::{HelperAnswer, Tried, WorkflowStanding};
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
     MAX_NOT_RUN_SHOWN, MAX_QUESTIONS_SHOWN, MAX_RUNS_SHOWN, NotRunRow, QuestionRow, RunRow,
-    RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat, WorkflowCommand, WorkflowEvent,
-    WorkflowRuns as ListedRuns, may_run_now, press_is_sound,
+    RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat, TryAnswer, WorkflowCommand,
+    WorkflowEvent, WorkflowRuns as ListedRuns, may_run_now, may_try_now, press_is_sound,
 };
 use sovra_core::workflows::{
-    ActionCatalogue, ActionRunner, OpenWait, RunId, Who, WorkflowError, WorkflowId, WorkflowStore,
-    builtin_actions, runner_gaps,
+    ActionCatalogue, ActionRunner, OpenWait, RunCursor, RunId, RunListing, RunProgress, RunSummary,
+    Who, WorkflowError, WorkflowId, WorkflowStore, builtin_actions, runner_gaps,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use crate::workflow_desk::{DeskDefinitions, DeskReader};
 use crate::workflows::{
-    DefinitionSource, DriverError, DriverPorts, DriverSettings, Notice, Notices, RunSnapshot,
-    StartOutcome, StartRequest, StartTrigger, Stopped, WorkflowClock, WorkflowDriver,
+    DefinitionSource, DriverError, DriverPorts, DriverSettings, Notice, Notices, RunChange,
+    RunSnapshot, StartOutcome, StartRequest, StartTrigger, Stopped, TrialRequest, TrialStarted,
+    WorkflowClock, WorkflowDriver,
 };
 
 /// Commands that may wait their turn.
@@ -55,6 +61,9 @@ const GATHER: Duration = Duration::from_millis(150);
 const MOST_MARKED: usize = 1_024;
 /// How long stopping waits for a command that is being carried out.
 const STOP_WAIT: Duration = Duration::from_secs(5);
+/// How many runs are remembered as a try or a real run, so that a question
+/// can say which it belongs to without its run being read again.
+const KINDS_KEPT: usize = 512;
 
 const NOT_SET_UP: &str = "This copy of Sovra cannot run workflows.";
 const NO_STORE: &str = "Sovra could not open where it keeps workflow runs, so workflows cannot \
@@ -65,6 +74,13 @@ const SHUT_DOWN: &str = "The part of Sovra that runs workflows has shut down.";
 const TRY_AGAIN: &str = "Sovra cannot take this just now. Try again in a moment.";
 const BUSY: &str = "Too many requests are waiting. Wait a moment and try again.";
 const BAD_PRESS: &str = "Sovra could not tell this press of Run from another. Press Run again.";
+const BAD_TRY_PRESS: &str =
+    "Sovra could not tell this press of Try it from another. Press Try it again.";
+const NOT_OPENED: &str = "Sovra could not read this workflow just now. Try again.";
+const ONLY_A_TRY: &str = "This is a real run, and a real run gives every question its full \
+                          time. Only a try can be moved on.";
+const WAITS_FOR_YOU: &str = "This one waits for you however long it takes, so there is nothing \
+                             to move on. Choose one of its answers.";
 const TURNED_OFF_MEANWHILE: &str =
     "This workflow was turned off as the run started, so the run was stopped.";
 const NOT_WRITTEN_DOWN: &str = "Sovra could not write this down, so everything stays stopped \
@@ -217,6 +233,8 @@ impl WorkflowRuns {
             told_questions: None,
             told_standing: None,
             turned_off_early: BTreeSet::new(),
+            store: None,
+            tries: BTreeMap::new(),
             jobs: JoinSet::new(),
         };
         let task = handle.spawn(service.run(inbox, turned_off, started));
@@ -254,7 +272,7 @@ impl WorkflowRuns {
 async fn bring_up(
     services: BringUp,
     definitions: Arc<DeskDefinitions>,
-    ready: oneshot::Sender<Result<WorkflowDriver, &'static str>>,
+    ready: oneshot::Sender<Result<Up, &'static str>>,
 ) {
     let BringUp {
         store,
@@ -275,7 +293,7 @@ async fn bring_up(
         );
     }
     let ports = DriverPorts {
-        store,
+        store: Arc::clone(&store),
         runner,
         catalogue,
         definitions,
@@ -285,7 +303,7 @@ async fn bring_up(
     loop {
         match WorkflowDriver::start(ports.clone()).await {
             Ok(driver) => {
-                let _ = ready.send(Ok(driver));
+                let _ = ready.send(Ok((driver, store)));
                 return;
             }
             Err(error) => {
@@ -299,6 +317,10 @@ async fn bring_up(
 // ---------------------------------------------------------------------------
 // The service
 // ---------------------------------------------------------------------------
+
+/// The driver once it is up, and the store it runs on. The store is asked
+/// for the list of a workflow's runs, which the driver does not keep.
+type Up = (WorkflowDriver, Arc<dyn WorkflowStore>);
 
 enum Driver {
     /// Its store has not arrived, or it has not started on it yet.
@@ -362,6 +384,18 @@ impl Marked {
 struct After {
     /// Watch this run from now on.
     watch: Option<RunId>,
+    /// The task only read, or only told the desk: nothing a screen shows has
+    /// to be read again because of it.
+    nothing_changed: bool,
+}
+
+impl After {
+    fn nothing_changed() -> Self {
+        Self {
+            watch: None,
+            nothing_changed: true,
+        }
+    }
 }
 
 struct Service {
@@ -379,6 +413,11 @@ struct Service {
     /// Workflows turned off before the driver was up. Their runs are stopped
     /// once it is.
     turned_off_early: BTreeSet<WorkflowId>,
+    /// Where runs are kept, once the driver is up.
+    store: Option<Arc<dyn WorkflowStore>>,
+    /// Which runs are tries, as far as it has been read. A run is one or
+    /// the other from its first entry and never changes.
+    tries: BTreeMap<RunId, bool>,
     jobs: JoinSet<After>,
 }
 
@@ -387,7 +426,7 @@ impl Service {
         mut self,
         inbox: Receiver<WorkflowCommand>,
         turned_off: Receiver<WorkflowId>,
-        mut started: oneshot::Receiver<Result<WorkflowDriver, &'static str>>,
+        mut started: oneshot::Receiver<Result<Up, &'static str>>,
     ) {
         let mut notices: Option<Notices> = None;
         let mut tell_at: Option<tokio::time::Instant> = None;
@@ -421,8 +460,10 @@ impl Service {
                         }
                         // The command changed something, and its notices may
                         // have been gathered already.
-                        self.marked.everything = true;
-                        self.marked.now = true;
+                        if !after.nothing_changed {
+                            self.marked.everything = true;
+                            self.marked.now = true;
+                        }
                     }
                 }
             }
@@ -442,9 +483,10 @@ impl Service {
     }
 
     /// The driver is up, or there will be none.
-    fn came_up(&mut self, driver: Result<WorkflowDriver, &'static str>) -> Option<Notices> {
+    fn came_up(&mut self, driver: Result<Up, &'static str>) -> Option<Notices> {
         match driver {
-            Ok(driver) => {
+            Ok((driver, store)) => {
+                self.store = Some(store);
                 let notices = driver.subscribe();
                 let early = std::mem::take(&mut self.turned_off_early);
                 let parts = self.parts.clone();
@@ -466,7 +508,24 @@ impl Service {
 
     fn noticed(&mut self, notice: Notice) {
         match notice {
-            Notice::Run { run, workflow, .. } => {
+            Notice::Run {
+                run,
+                workflow,
+                what,
+                ..
+            } => {
+                // A run that ended may be a try, and the desk is told how a
+                // try went. It is read on a task of its own.
+                if what == RunChange::Ended
+                    && let Driver::Ready(driver) = &self.driver
+                {
+                    let (parts, driver) = (self.parts.clone(), driver.clone());
+                    let (run, workflow) = (run.clone(), workflow.clone());
+                    self.jobs.spawn(async move {
+                        tell_the_desk_of_a_try(&parts, &driver, &run, &workflow).await;
+                        After::nothing_changed()
+                    });
+                }
                 if self.marked.runs.len() >= MOST_MARKED {
                     self.marked.runs.clear();
                     self.marked.workflows.clear();
@@ -517,11 +576,14 @@ impl Service {
                         self.listed = Some(workflow.clone());
                     }
                     WorkflowCommand::RunNow { .. }
+                    | WorkflowCommand::TryNow { .. }
                     | WorkflowCommand::StopRun { .. }
                     | WorkflowCommand::StopWorkflow { .. }
                     | WorkflowCommand::StopEverything { .. }
                     | WorkflowCommand::ResumeEverything
                     | WorkflowCommand::Answer { .. }
+                    | WorkflowCommand::FinishWaitNow { .. }
+                    | WorkflowCommand::MoreRuns { .. }
                     | WorkflowCommand::ListQuestions => {}
                 }
                 self.parts
@@ -552,17 +614,50 @@ impl Service {
                 self.marked.asked.insert(Shown::Questions);
                 self.marked.now = true;
             }
+            // A later page is read once, for whoever asked, and is not told
+            // again when something changes: only the newest page is.
+            WorkflowCommand::MoreRuns { workflow, after } => {
+                let Some(store) = self.store.clone() else {
+                    return;
+                };
+                let parts = self.parts.clone();
+                self.jobs.spawn(async move {
+                    more_runs(&parts, &driver, store.as_ref(), workflow, after).await;
+                    After::nothing_changed()
+                });
+            }
             // Everything that changes something has a task of its own, so a
             // start that waits never holds up a stop or an answer.
             command @ (WorkflowCommand::RunNow { .. }
+            | WorkflowCommand::TryNow { .. }
             | WorkflowCommand::StopRun { .. }
             | WorkflowCommand::StopWorkflow { .. }
             | WorkflowCommand::StopEverything { .. }
             | WorkflowCommand::ResumeEverything
-            | WorkflowCommand::Answer { .. }) => {
+            | WorkflowCommand::Answer { .. }
+            | WorkflowCommand::FinishWaitNow { .. }) => {
                 let parts = self.parts.clone();
                 self.jobs
                     .spawn(async move { carry_out(&parts, &driver, command).await });
+            }
+        }
+    }
+
+    /// Whether each run that has an open question is a try. A run is read
+    /// once to find out, and remembered.
+    async fn which_are_tries(&mut self, driver: &WorkflowDriver, open: &[OpenWait]) {
+        if self.tries.len() > KINDS_KEPT {
+            self.tries.clear();
+        }
+        for open in open.iter().take(MAX_QUESTIONS_SHOWN) {
+            if self.tries.contains_key(&open.run) {
+                continue;
+            }
+            // A run that cannot be read just now is asked about again with
+            // the next telling. Until then its question is shown as a real
+            // one, which claims nothing a try does not also keep to.
+            if let Ok(snapshot) = driver.run(&open.run).await {
+                self.tries.insert(open.run.clone(), snapshot.trial);
             }
         }
     }
@@ -618,9 +713,10 @@ impl Service {
         }
 
         if let Some(workflow) = self.listed.clone()
+            && let Some(store) = self.store.clone()
             && (asked(Shown::Runs) || marked.everything || marked.workflows.contains(&workflow))
         {
-            match listed(&driver, &workflow, &needs_you).await {
+            match listed(&driver, store.as_ref(), &workflow, &needs_you).await {
                 Ok(runs) => {
                     self.parts
                         .tell(WorkflowEvent::Runs {
@@ -636,7 +732,8 @@ impl Service {
             }
         }
 
-        let questions = question_rows(&self.parts, &open).await;
+        self.which_are_tries(&driver, &open).await;
+        let questions = question_rows(&self.parts, &open, &self.tries).await;
         if asked(Shown::Questions) || self.told_questions.as_ref() != Some(&questions) {
             self.told_questions = Some(questions.clone());
             self.parts
@@ -684,7 +781,7 @@ async fn watch(
     run: &RunId,
 ) -> Result<RunWatch, DriverError> {
     let snapshot = driver.run(run).await?;
-    let title = match (snapshot.state.workflow(), snapshot.state.definition_hash()) {
+    let mut title = match (snapshot.state.workflow(), snapshot.state.definition_hash()) {
         (Some(workflow), Some(hash)) => parts
             .definitions
             .definition(workflow, hash)
@@ -694,6 +791,19 @@ async fn watch(
             .map(|definition| definition.title.clone()),
         (Some(_) | None, Some(_) | None) => None,
     };
+    // A try runs the workflow as it was open, which need not be a kept
+    // version. Its title is then the workflow's own, as it is now.
+    if title.is_none()
+        && snapshot.trial
+        && let Some(workflow) = snapshot.state.workflow()
+    {
+        title = parts
+            .desk
+            .standing(workflow)
+            .await
+            .ok()
+            .map(|standing| standing.title);
+    }
     Ok(watched_as(run, &snapshot, title.unwrap_or_default()))
 }
 
@@ -719,43 +829,25 @@ fn watched_as(run: &RunId, snapshot: &RunSnapshot, title: String) -> RunWatch {
             .set_aside
             .as_ref()
             .map(|aside| aside.reason.clone()),
+        trial: snapshot.trial,
+        trial_result: snapshot.trial_result.clone(),
+        trial_notes: snapshot.trial_notes.clone(),
     }
 }
 
-/// A workflow's runs in progress, the newest first, and its starts that did
-/// not happen.
+/// The newest page of a workflow's runs, tries included, and its starts that
+/// did not happen. The store answers from what it keeps beside each run, and
+/// reads no run's history for it.
 async fn listed(
     driver: &WorkflowDriver,
+    store: &dyn WorkflowStore,
     workflow: &WorkflowId,
     needs_you: &BTreeSet<&RunId>,
 ) -> Result<ListedRuns, DriverError> {
-    let in_progress: Vec<RunId> = driver
-        .runs_in_progress()
-        .await?
-        .into_iter()
-        .filter(|(_, of)| of == workflow)
-        .map(|(run, _)| run)
-        .collect();
-    let more_runs = in_progress.len().saturating_sub(MAX_RUNS_SHOWN);
-    let mut runs = Vec::new();
-    for run in in_progress.into_iter().take(MAX_RUNS_SHOWN) {
-        // A run that ended between the list and this read is simply not in
-        // progress any more.
-        let Ok(snapshot) = driver.run(&run).await else {
-            continue;
-        };
-        if !snapshot.state.is_in_progress() {
-            continue;
-        }
-        runs.push(RunRow {
-            status: snapshot.status_words(),
-            started_at: snapshot.state.started_at(),
-            waiting_its_turn: snapshot.waiting_its_turn,
-            needs_you: needs_you.contains(&run),
-            run,
-        });
-    }
-    runs.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(a.run.cmp(&b.run)));
+    let page = store.list_runs(workflow, MAX_RUNS_SHOWN, None).await?;
+    let all = store.count_runs(workflow).await?;
+    let older = all.saturating_sub(u64::try_from(page.len()).unwrap_or(u64::MAX));
+    let runs = rows(driver, page, needs_you).await;
     let not_run = driver
         .report()
         .await?
@@ -772,14 +864,104 @@ async fn listed(
     Ok(ListedRuns {
         workflow: workflow.clone(),
         runs,
-        more_runs,
+        older,
         not_run,
     })
 }
 
+/// The page of a workflow's runs after `after`, told to whoever asked.
+async fn more_runs(
+    parts: &Parts,
+    driver: &WorkflowDriver,
+    store: &dyn WorkflowStore,
+    workflow: WorkflowId,
+    after: RunCursor,
+) {
+    // One more than a page is asked for, so that the page can say whether
+    // anything older is left.
+    let told = match store
+        .list_runs(&workflow, MAX_RUNS_SHOWN + 1, Some(&after))
+        .await
+    {
+        Ok(mut page) => {
+            let last = page.len() <= MAX_RUNS_SHOWN;
+            page.truncate(MAX_RUNS_SHOWN);
+            let open = driver.open_questions().await.unwrap_or_default();
+            let needs_you: BTreeSet<&RunId> = open.iter().map(|open| &open.run).collect();
+            WorkflowEvent::MoreRuns {
+                runs: rows(driver, page, &needs_you).await,
+                workflow,
+                last,
+            }
+        }
+        Err(error) => {
+            let command = WorkflowCommand::MoreRuns { workflow, after };
+            not_done(&command, &DriverError::Workflow(error), false)
+        }
+    };
+    parts.tell(told).await;
+}
+
+/// Runs as rows. Only a run in progress is read: whether it waits its turn
+/// is known to the driver alone, and the driver's own sentence says more
+/// than the list keeps.
+async fn rows(
+    driver: &WorkflowDriver,
+    page: Vec<RunListing>,
+    needs_you: &BTreeSet<&RunId>,
+) -> Vec<RunRow> {
+    let mut rows = Vec::with_capacity(page.len());
+    for listing in page {
+        let mut row = RunRow {
+            status: summary_words(&listing.summary),
+            started_at: Some(listing.started_at),
+            ended_at: listing.ended_at,
+            in_progress: listing.in_progress,
+            trial: listing.trial,
+            waiting_its_turn: false,
+            needs_you: needs_you.contains(&listing.run),
+            run: listing.run,
+        };
+        if row.in_progress
+            && let Ok(snapshot) = driver.run(&row.run).await
+        {
+            row.status = snapshot.status_words();
+            row.waiting_its_turn = snapshot.waiting_its_turn;
+            // It may have ended between the list and this read.
+            row.in_progress = snapshot.state.is_in_progress();
+            row.ended_at = snapshot.state.ended_at();
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+/// What the list of runs keeps about one run, as a sentence.
+fn summary_words(summary: &RunSummary) -> String {
+    match summary {
+        RunSummary::NotStarted => "Not started yet.".to_owned(),
+        RunSummary::InProgress { status } => match status {
+            RunProgress::Running => "Running.",
+            RunProgress::WaitingForAnswer => "Waiting for an answer.",
+            RunProgress::WaitingForTime => "Waiting for its time.",
+            RunProgress::NeedsPerson => "Needs you: a step did not work.",
+            RunProgress::Stopping => "Stopping.",
+        }
+        .to_owned(),
+        RunSummary::Ended { words, .. } => words.clone(),
+        RunSummary::Damaged => "Part of this run's history is missing or was changed. Sovra \
+                                does nothing more with it."
+            .to_owned(),
+    }
+}
+
 /// The open questions as rows, at most [`MAX_QUESTIONS_SHOWN`], and how many
 /// more there are. A row carries its workflow's title as it is now.
-async fn question_rows(parts: &Parts, open: &[OpenWait]) -> (Vec<QuestionRow>, usize) {
+async fn question_rows(
+    parts: &Parts,
+    open: &[OpenWait],
+    tries: &BTreeMap<RunId, bool>,
+) -> (Vec<QuestionRow>, usize) {
     let mut titles: BTreeMap<WorkflowId, String> = BTreeMap::new();
     let mut rows = Vec::new();
     for open in open.iter().take(MAX_QUESTIONS_SHOWN) {
@@ -793,7 +975,8 @@ async fn question_rows(parts: &Parts, open: &[OpenWait]) -> (Vec<QuestionRow>, u
             titles.insert(open.workflow.clone(), title);
         }
         let title = titles.get(&open.workflow).cloned().unwrap_or_default();
-        rows.push(QuestionRow::of(open, title, &parts.catalogue));
+        let trial = tries.get(&open.run).copied().unwrap_or(false);
+        rows.push(QuestionRow::of(open, title, trial, &parts.catalogue));
     }
     // The same order every time, so a list that did not change reads as the
     // same list.
@@ -842,6 +1025,35 @@ async fn carry_out(parts: &Parts, driver: &WorkflowDriver, command: WorkflowComm
             }
             told
         }
+        WorkflowCommand::TryNow {
+            workflow,
+            seen,
+            press,
+            by: _,
+        } => {
+            let told = try_now(parts, driver, &command, workflow, *seen, press).await;
+            if let WorkflowEvent::TryAnswered { answer, .. } = &told {
+                after.watch = Some(answer.run().clone());
+            }
+            told
+        }
+        WorkflowCommand::FinishWaitNow { run, wait } => {
+            match driver.finish_wait_now(run, wait.clone()).await {
+                Ok(()) => WorkflowEvent::FinishedNow {
+                    run: run.clone(),
+                    wait: wait.clone(),
+                },
+                // The core's two reasons that are about what was asked for,
+                // said to a person.
+                Err(DriverError::Workflow(WorkflowError::OnlyInATrial)) => {
+                    WorkflowEvent::Refused(command.refused(ONLY_A_TRY))
+                }
+                Err(DriverError::Workflow(WorkflowError::UnknownTimer)) => {
+                    WorkflowEvent::Refused(command.refused(WAITS_FOR_YOU))
+                }
+                Err(error) => not_done(&command, &error, false),
+            }
+        }
         WorkflowCommand::StopRun { run, by: _ } => match driver.stop_run(run, Who::Me).await {
             Ok(()) => WorkflowEvent::Stopped {
                 what: StopWhat::Run(run.clone()),
@@ -887,9 +1099,11 @@ async fn carry_out(parts: &Parts, driver: &WorkflowDriver, command: WorkflowComm
             },
             Err(error) => not_done(&command, &error, false),
         },
-        // These are read in the loop, with everything else that is shown.
+        // These are read in the loop, with everything else that is shown, or
+        // on a task of their own.
         WorkflowCommand::OpenRun { .. }
         | WorkflowCommand::ListRuns { .. }
+        | WorkflowCommand::MoreRuns { .. }
         | WorkflowCommand::ListQuestions => return after,
     };
     parts.tell(told).await;
@@ -955,6 +1169,87 @@ async fn run_now(
     }
 }
 
+/// One press of **Try it**: the desk hands over the workflow as it is now,
+/// and the driver starts a trial run of exactly that. It needs no workflow
+/// to be on, and it changes nothing.
+async fn try_now(
+    parts: &Parts,
+    driver: &WorkflowDriver,
+    command: &WorkflowCommand,
+    workflow: &WorkflowId,
+    seen: sovra_core::workflows::DefinitionHash,
+    press: &str,
+) -> WorkflowEvent {
+    if !press_is_sound(press) {
+        return WorkflowEvent::Refused(command.refused(BAD_TRY_PRESS));
+    }
+    // Read quietly: trying a workflow opens nothing on a screen.
+    let view = match parts.desk.read(workflow).await {
+        HelperAnswer::Opened { view } => *view,
+        HelperAnswer::Refused(refusal) => {
+            return WorkflowEvent::Refused(command.refused(refusal.words()));
+        }
+        HelperAnswer::Failed { message } => {
+            return WorkflowEvent::Refused(command.refused(message));
+        }
+        HelperAnswer::Listed { .. }
+        | HelperAnswer::Created { .. }
+        | HelperAnswer::Changed { .. }
+        | HelperAnswer::WaitingForPerson { .. } => {
+            return WorkflowEvent::Refused(command.refused(NOT_OPENED));
+        }
+    };
+    if let Err(not_yet) = may_try_now(view.hash, seen, &view.report) {
+        return WorkflowEvent::Refused(command.refused_until(not_yet));
+    }
+    let request = TrialRequest {
+        definition: Arc::new(view.definition),
+        press: press.to_owned(),
+        by: Who::Me,
+        input: BTreeMap::new(),
+    };
+    let answer = match driver.start_trial(request).await {
+        Ok(TrialStarted::Started { run }) => TryAnswer::Started { run },
+        Ok(TrialStarted::AlreadyStarted { run }) => TryAnswer::AlreadyStarted { run },
+        Err(error) => return not_done(command, &error, false),
+    };
+    WorkflowEvent::TryAnswered {
+        workflow: workflow.clone(),
+        press: press.to_owned(),
+        answer,
+    }
+}
+
+/// A run ended. When it was a try whose result can be told, the desk hears
+/// which workflow was tried and whether the try worked: turning a workflow
+/// on waits for that. A real run, and a try that ended without a result
+/// because its copy of the workflow was gone, tell the desk nothing.
+async fn tell_the_desk_of_a_try(
+    parts: &Parts,
+    driver: &WorkflowDriver,
+    run: &RunId,
+    workflow: &WorkflowId,
+) {
+    let Ok(snapshot) = driver.run(run).await else {
+        return;
+    };
+    if !snapshot.trial {
+        return;
+    }
+    let Some(result) = snapshot.trial_result else {
+        return;
+    };
+    let at = snapshot.state.ended_at().unwrap_or_else(crate::now);
+    let tried = Tried::new(
+        result.definition,
+        at,
+        result.worked,
+        result.problems.first().map(String::as_str),
+    );
+    tracing::info!(%workflow, %run, worked = tried.worked, "a try of a workflow ended");
+    parts.desk.tried(workflow, tried).await;
+}
+
 async fn on_and_in_use(parts: &Parts, workflow: &WorkflowId) -> Result<WorkflowStanding, String> {
     parts.desk.standing(workflow).await
 }
@@ -995,8 +1290,9 @@ async fn stop_turned_off(parts: &Parts, driver: &WorkflowDriver, workflow: Workf
 
 /// Once the driver has read back what an earlier Sovra left: stops the runs
 /// of every workflow that was turned off before the driver was up, or that is
-/// off although it still has runs. The second happens when Sovra closed
-/// between a workflow being turned off and its runs being stopped.
+/// off although it still has real runs. The second happens when Sovra closed
+/// between a workflow being turned off and its runs being stopped. A try is
+/// no such run: a workflow that is off may be tried.
 async fn settle_what_was_turned_off(
     parts: &Parts,
     driver: &WorkflowDriver,
@@ -1007,7 +1303,18 @@ async fn settle_what_was_turned_off(
     }
     let mut off = early;
     if let Ok(runs) = driver.runs_in_progress().await {
-        let with_runs: BTreeSet<WorkflowId> = runs.into_iter().map(|(_, of)| of).collect();
+        let mut with_runs: BTreeSet<WorkflowId> = BTreeSet::new();
+        for (run, of) in runs {
+            // A try needs no workflow to be on, so a try of a workflow that
+            // is off is no sign that a stop was cut short. A run that cannot
+            // be read is taken for a real one.
+            if with_runs.contains(&of)
+                || driver.run(&run).await.is_ok_and(|snapshot| snapshot.trial)
+            {
+                continue;
+            }
+            with_runs.insert(of);
+        }
         for workflow in with_runs {
             if parts
                 .desk

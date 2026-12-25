@@ -5,10 +5,12 @@
 //! [`crate::workflow_desk`] keeps the workflows. This module is the contract
 //! between a screen and the service that runs them:
 //!
-//! - the commands ([`WorkflowCommand`]): run a workflow now, stop a run, a
-//!   workflow or everything, let workflows run again, answer a question, look
-//!   at a run, list a workflow's runs, list every open question;
-//! - when a workflow may be run by hand ([`may_run_now`]);
+//! - the commands ([`WorkflowCommand`]): run a workflow now, try it, stop a
+//!   run, a workflow or everything, let workflows run again, answer a
+//!   question, move a try past a question, look at a run, list a workflow's
+//!   runs a page at a time, list every open question;
+//! - when a workflow may be run by hand ([`may_run_now`]) and when it may be
+//!   tried ([`may_try_now`]);
 //! - the events ([`WorkflowEvent`]) and the state folded from them
 //!   ([`RunsState`]): the runs of one workflow, the run being watched, the
 //!   questions waiting for an answer, and whether everything is stopped.
@@ -25,7 +27,8 @@ use crate::group::ContentHash;
 use crate::workflow_desk::{PersonAt, WorkflowStanding};
 use crate::workflows::{
     ActionCatalogue, Answer, AskKind, Asked, Choice, DefinitionHash, EffectClass, FormField,
-    OpenWait, RunId, StepView, WaitId, When, WhenExpired, Who, WorkflowId,
+    OpenWait, Report, RunCursor, RunId, StepView, TrialNote, TrialResult, WaitId, When,
+    WhenExpired, Who, WorkflowId,
 };
 
 /// What a person is told when they ask for something before the part of
@@ -33,8 +36,13 @@ use crate::workflows::{
 pub const STARTING_UP: &str = "Sovra is still starting up. Try again in a moment.";
 /// What a screen shows for a run that waits behind another of its workflow.
 pub const WAITING_ITS_TURN: &str = "Waiting for its turn.";
-/// How many of a workflow's runs in progress a screen is given.
+/// How many of a workflow's runs one page of its list holds.
 pub const MAX_RUNS_SHOWN: usize = 50;
+/// How many of a workflow's runs a screen keeps at once, however many pages
+/// it asked for. Older ones are counted and not kept.
+pub const MAX_RUNS_KEPT: usize = 200;
+/// How many things to fix a refusal lists before it only counts the rest.
+pub const MAX_TO_FIX_SHOWN: usize = 5;
 /// How many starts that did not happen a screen is given, newest first.
 pub const MAX_NOT_RUN_SHOWN: usize = 50;
 /// How many open questions a screen is given.
@@ -81,11 +89,33 @@ pub enum WorkflowCommand {
         content: ContentHash,
         by: PersonAt,
     },
+    /// Try a workflow as the person has it open, on or off: a trial run,
+    /// which shows what each step would do and changes and sends nothing.
+    TryNow {
+        workflow: WorkflowId,
+        /// The workflow the person is looking at. The try is refused unless
+        /// it is the workflow as it is now.
+        seen: DefinitionHash,
+        /// Made up once where **Try it** is pressed, and carried unchanged,
+        /// so one press delivered twice is still one try.
+        press: String,
+        by: PersonAt,
+    },
+    /// Treat an open question of a try as unanswered now, without waiting
+    /// out its time, so the person sees what silence does. Refused for a
+    /// real run, where every question gets its full time.
+    FinishWaitNow { run: RunId, wait: WaitId },
     /// Ask for one run as it stands, and to be told when it changes.
     OpenRun { run: RunId },
-    /// Ask for a workflow's runs in progress and the starts that did not
-    /// happen, and to be told when they change.
+    /// Ask for the newest of a workflow's runs, tries included, and the
+    /// starts that did not happen, and to be told when they change.
     ListRuns { workflow: WorkflowId },
+    /// Ask for the page of a workflow's runs that comes after `after`, the
+    /// last run a screen already has ([`WorkflowRuns::cursor`]).
+    MoreRuns {
+        workflow: WorkflowId,
+        after: RunCursor,
+    },
     /// Ask for every open question.
     ListQuestions,
 }
@@ -99,8 +129,11 @@ pub enum RunAsked {
     StopEverything,
     ResumeEverything,
     Answer,
+    Try,
+    FinishWait,
     OpenRun,
     ListRuns,
+    MoreRuns,
     ListQuestions,
 }
 
@@ -113,8 +146,11 @@ impl WorkflowCommand {
             Self::StopEverything { .. } => RunAsked::StopEverything,
             Self::ResumeEverything => RunAsked::ResumeEverything,
             Self::Answer { .. } => RunAsked::Answer,
+            Self::TryNow { .. } => RunAsked::Try,
+            Self::FinishWaitNow { .. } => RunAsked::FinishWait,
             Self::OpenRun { .. } => RunAsked::OpenRun,
             Self::ListRuns { .. } => RunAsked::ListRuns,
+            Self::MoreRuns { .. } => RunAsked::MoreRuns,
             Self::ListQuestions => RunAsked::ListQuestions,
         }
     }
@@ -124,13 +160,17 @@ impl WorkflowCommand {
         let (workflow, run, press) = match self {
             Self::RunNow {
                 workflow, press, ..
+            }
+            | Self::TryNow {
+                workflow, press, ..
             } => (Some(workflow.clone()), None, Some(press.clone())),
-            Self::StopWorkflow { workflow, .. } | Self::ListRuns { workflow } => {
-                (Some(workflow.clone()), None, None)
-            }
-            Self::StopRun { run, .. } | Self::Answer { run, .. } | Self::OpenRun { run } => {
-                (None, Some(run.clone()), None)
-            }
+            Self::StopWorkflow { workflow, .. }
+            | Self::ListRuns { workflow }
+            | Self::MoreRuns { workflow, .. } => (Some(workflow.clone()), None, None),
+            Self::StopRun { run, .. }
+            | Self::Answer { run, .. }
+            | Self::FinishWaitNow { run, .. }
+            | Self::OpenRun { run } => (None, Some(run.clone()), None),
             Self::StopEverything { .. } | Self::ResumeEverything | Self::ListQuestions => {
                 (None, None, None)
             }
@@ -141,6 +181,16 @@ impl WorkflowCommand {
             run,
             press,
             reason: reason.into(),
+            to_fix: Vec::new(),
+        }
+    }
+
+    /// The refusal of this command for something a person can put right
+    /// first, with what to fix.
+    pub fn refused_until(&self, not_yet: NotTried) -> RunRefusal {
+        RunRefusal {
+            to_fix: not_yet.to_fix,
+            ..self.refused(not_yet.reason)
         }
     }
 }
@@ -151,10 +201,13 @@ pub struct RunRefusal {
     pub asked: RunAsked,
     pub workflow: Option<WorkflowId>,
     pub run: Option<RunId>,
-    /// The press of **Run** it answers, when it answers one.
+    /// The press of **Run** or **Try it** it answers, when it answers one.
     pub press: Option<String>,
     /// Why, in plain words.
     pub reason: String,
+    /// What to put right first, one sentence each, when the refusal is for
+    /// something the person can fix. Empty otherwise.
+    pub to_fix: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -198,9 +251,65 @@ pub fn may_run_now(
     Ok(version.in_use.hash)
 }
 
-/// Whether `press` can name one press of **Run**.
+/// Whether `press` can name one press of **Run** or of **Try it**.
 pub fn press_is_sound(press: &str) -> bool {
     !press.trim().is_empty() && press.len() <= MAX_PRESS_BYTES
+}
+
+// ---------------------------------------------------------------------------
+// When a workflow may be tried
+// ---------------------------------------------------------------------------
+
+/// Why a workflow was not tried, and what to put right first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotTried {
+    /// Why, in plain words.
+    pub reason: String,
+    /// What to fix, in the checker's words, at most [`MAX_TO_FIX_SHOWN`] and
+    /// then a count of the rest.
+    pub to_fix: Vec<String>,
+}
+
+/// Whether the person may try the workflow as it is now.
+///
+/// It is tried whether it is on or off. It is refused when what the person
+/// is looking at (`seen`) is not the workflow as it is now (`working`), and
+/// when the checker's `report` on it has errors: a workflow that is not
+/// ready cannot be tried, and the refusal lists what to fix.
+pub fn may_try_now(
+    working: DefinitionHash,
+    seen: DefinitionHash,
+    report: &Report,
+) -> Result<(), NotTried> {
+    if seen != working {
+        return Err(NotTried {
+            reason: "This workflow has changed since you last looked at it. Look at it again, \
+                     then try it."
+                .to_owned(),
+            to_fix: Vec::new(),
+        });
+    }
+    let errors: Vec<&str> = report
+        .errors()
+        .map(|finding| finding.message.as_str())
+        .collect();
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let mut to_fix: Vec<String> = errors
+        .iter()
+        .take(MAX_TO_FIX_SHOWN)
+        .map(|message| (*message).to_owned())
+        .collect();
+    match errors.len().saturating_sub(MAX_TO_FIX_SHOWN) {
+        0 => {}
+        1 => to_fix.push("There is 1 more thing to fix.".to_owned()),
+        more => to_fix.push(format!("There are {more} more things to fix.")),
+    }
+    Err(NotTried {
+        reason: "This workflow is not ready to be tried. Fix what is listed here first.".to_owned(),
+        to_fix,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -247,6 +356,32 @@ impl StartAnswer {
     }
 }
 
+/// What came of pressing **Try it**.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TryAnswer {
+    /// The try has started.
+    Started { run: RunId },
+    /// This press already started a try. Nothing new was started.
+    AlreadyStarted { run: RunId },
+}
+
+impl TryAnswer {
+    /// The trial run this press belongs to.
+    pub const fn run(&self) -> &RunId {
+        match self {
+            Self::Started { run } | Self::AlreadyStarted { run } => run,
+        }
+    }
+
+    /// What happened, as the sentence a screen shows.
+    pub fn words(&self) -> String {
+        match self {
+            Self::Started { .. } => "The try has started. Nothing will be changed.".to_owned(),
+            Self::AlreadyStarted { .. } => "This try had already started.".to_owned(),
+        }
+    }
+}
+
 /// What a stop was aimed at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopWhat {
@@ -257,16 +392,43 @@ pub enum StopWhat {
     TurnedOff(WorkflowId),
 }
 
-/// One run of the watched workflow, as a row.
+/// One run of the listed workflow, as a row.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent marks on a list row; one enum would mix unrelated states"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunRow {
     pub run: RunId,
-    /// Where it stands, in one sentence.
+    /// Where it stands or how it ended, in one sentence. For a try, the
+    /// sentence reads rightly under the word "Simulated".
     pub status: String,
     pub started_at: Option<Timestamp>,
+    /// When it ended, once it has.
+    pub ended_at: Option<Timestamp>,
+    /// Started and not ended.
+    pub in_progress: bool,
+    /// A try: a screen marks the row **Simulated**. It changed nothing.
+    pub trial: bool,
     pub waiting_its_turn: bool,
     /// A question of this run waits for an answer.
     pub needs_you: bool,
+}
+
+impl RunRow {
+    /// Where a list that ends with this row is carried on from.
+    pub fn cursor(&self) -> Option<RunCursor> {
+        Some(RunCursor {
+            started_at: self.started_at?,
+            run: self.run.clone(),
+        })
+    }
+
+    /// Whether this row comes after `other` in a list: it started earlier,
+    /// or at the same instant under a name that sorts first.
+    fn is_after(&self, other: &Self) -> bool {
+        (self.started_at, &self.run) < (other.started_at, &other.run)
+    }
 }
 
 /// A start that did not happen.
@@ -281,13 +443,81 @@ pub struct NotRunRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowRuns {
     pub workflow: WorkflowId,
-    /// Runs in progress, the newest first, at most [`MAX_RUNS_SHOWN`].
+    /// Its runs, the newest first, tries included and marked, ended ones
+    /// too. One page as it is sent, at most [`MAX_RUNS_SHOWN`]; as a screen
+    /// keeps it, every page asked for, at most [`MAX_RUNS_KEPT`].
     pub runs: Vec<RunRow>,
-    /// How many more are in progress and not listed.
-    pub more_runs: usize,
+    /// How many older runs there are after the last one in `runs`: "and 240
+    /// older".
+    pub older: u64,
     /// Starts that did not happen, the newest first, at most
     /// [`MAX_NOT_RUN_SHOWN`].
     pub not_run: Vec<NotRunRow>,
+}
+
+impl WorkflowRuns {
+    /// What [`WorkflowCommand::MoreRuns`] is asked with for the next page.
+    /// `None` when there is nothing older to ask for.
+    pub fn cursor(&self) -> Option<RunCursor> {
+        if self.older == 0 {
+            return None;
+        }
+        self.runs.last().and_then(RunRow::cursor)
+    }
+
+    /// Takes in the newest page again, sent because something changed, and
+    /// keeps the older pages a screen had already asked for.
+    fn refresh(&mut self, mut newest: Self) {
+        newest.runs.truncate(MAX_RUNS_SHOWN);
+        newest.not_run.truncate(MAX_NOT_RUN_SHOWN);
+        if newest.workflow != self.workflow {
+            *self = newest;
+            return;
+        }
+        // Everything that comes after the new page's last row was on a later
+        // page, and is still what it was.
+        let kept: Vec<RunRow> = match newest.runs.last() {
+            Some(last) => std::mem::take(&mut self.runs)
+                .into_iter()
+                .filter(|row| row.is_after(last))
+                .collect(),
+            None => Vec::new(),
+        };
+        let had = u64::try_from(kept.len()).unwrap_or(u64::MAX);
+        newest.older = newest.older.saturating_sub(had);
+        newest.runs.extend(kept);
+        *self = newest;
+        self.bound();
+    }
+
+    /// Adds the next page. `last` says nothing older is left after it.
+    fn add_page(&mut self, rows: &[RunRow], last: bool) {
+        let Some(end) = self.runs.last().cloned() else {
+            return;
+        };
+        // Only what carries the list on: a page asked for twice adds nothing.
+        let before = self.runs.len();
+        self.runs
+            .extend(rows.iter().filter(|row| row.is_after(&end)).cloned());
+        let added = u64::try_from(self.runs.len() - before).unwrap_or(u64::MAX);
+        // No run is ever taken out of the list, so what is older than this
+        // page is what was older before, less the page.
+        self.older = if last {
+            0
+        } else {
+            self.older.saturating_sub(added).max(1)
+        };
+        self.bound();
+    }
+
+    /// Keeps at most [`MAX_RUNS_KEPT`] rows, and counts the rest as older.
+    fn bound(&mut self) {
+        let over = self.runs.len().saturating_sub(MAX_RUNS_KEPT);
+        self.runs.truncate(MAX_RUNS_KEPT);
+        self.older = self
+            .older
+            .saturating_add(u64::try_from(over).unwrap_or(u64::MAX));
+    }
 }
 
 /// One run, step by step, as a screen shows it.
@@ -314,6 +544,20 @@ pub struct RunWatch {
     pub damage: Option<String>,
     /// Why Sovra is doing nothing more with this run, when it is not.
     pub set_aside: Option<String>,
+    /// A try: a screen heads the whole run **Simulated**, from its first
+    /// step to its end. It changed nothing and sent nothing. A step that was
+    /// shown and not done has the state `would_do`, and what it would do is
+    /// in its [`StepView::would`]: the sentence, what it would be given and
+    /// where each value will come from, what putting it back would do, and
+    /// the answers it assumes. All of it is bounded by the core.
+    pub trial: bool,
+    /// For a try that has ended: whether it worked, and why not, one
+    /// sentence each. `None` for a real run, a try still going, and a try
+    /// whose copy of the workflow is gone.
+    pub trial_result: Option<TrialResult>,
+    /// For a try that has ended: what it did and did not check, one sentence
+    /// of each kind, in the order to show them. Empty otherwise.
+    pub trial_notes: Vec<TrialNote>,
 }
 
 /// What a yes to a question lets through.
@@ -371,11 +615,16 @@ pub struct QuestionRow {
     pub when_expired: Option<WhenExpired>,
     /// The hash an answer must name ([`WorkflowCommand::Answer`]).
     pub content: ContentHash,
+    /// Asked while the workflow is being tried. A card and the bell say so
+    /// ("Trying <title>"): the answer counts only for the try, and nothing
+    /// is changed whatever it is.
+    pub trial: bool,
 }
 
 impl QuestionRow {
-    /// The row for an open question of the workflow called `title`.
-    pub fn of(open: &OpenWait, title: String, catalogue: &ActionCatalogue) -> Self {
+    /// The row for an open question of the workflow called `title`. `trial`
+    /// says the run that asks is a try.
+    pub fn of(open: &OpenWait, title: String, trial: bool, catalogue: &ActionCatalogue) -> Self {
         let asked = &open.wait.asked;
         let kind = match asked {
             Asked::Question { answer, .. } => match answer {
@@ -415,6 +664,7 @@ impl QuestionRow {
             expires_at: open.wait.expiry.map(|expiry| expiry.at),
             when_expired: open.wait.expiry.map(|expiry| expiry.then),
             content: open.wait.content,
+            trial,
         }
     }
 
@@ -447,12 +697,27 @@ pub enum WorkflowEvent {
         press: String,
         answer: StartAnswer,
     },
+    /// How a press of **Try it** went.
+    TryAnswered {
+        workflow: WorkflowId,
+        press: String,
+        answer: TryAnswer,
+    },
     /// The watched run as it stands now: the answer to
     /// [`WorkflowCommand::OpenRun`], and news of it afterwards.
     Run { run: Box<RunWatch> },
-    /// The listed workflow's runs: the answer to
-    /// [`WorkflowCommand::ListRuns`], and news of them afterwards.
+    /// The newest page of the listed workflow's runs: the answer to
+    /// [`WorkflowCommand::ListRuns`], and news of it afterwards.
     Runs { runs: Box<WorkflowRuns> },
+    /// The page that comes after the one a screen has: the answer to
+    /// [`WorkflowCommand::MoreRuns`].
+    MoreRuns {
+        workflow: WorkflowId,
+        /// At most [`MAX_RUNS_SHOWN`], the newest first.
+        runs: Vec<RunRow>,
+        /// Nothing older is left after these.
+        last: bool,
+    },
     /// Every open question, at most [`MAX_QUESTIONS_SHOWN`], and how many
     /// more there are.
     Questions {
@@ -475,6 +740,9 @@ pub enum WorkflowEvent {
     Resumed,
     /// The answer was taken.
     Answered { run: RunId, wait: WaitId },
+    /// An open question of a try was treated as unanswered, and the try went
+    /// on as the workflow says it does when nobody answers.
+    FinishedNow { run: RunId, wait: WaitId },
     /// Nothing was done, and this is why.
     Refused(RunRefusal),
     /// Something could not be read or written. In plain words.
@@ -501,6 +769,8 @@ pub struct RunsState {
     pub more_questions: usize,
     /// How the last press of **Run** went.
     pub last_start: Option<(WorkflowId, String, StartAnswer)>,
+    /// How the last press of **Try it** went.
+    pub last_try: Option<(WorkflowId, String, TryAnswer)>,
     /// The last refusal, until something is done.
     pub refusal: Option<RunRefusal>,
     /// The last thing that could not be read or written, in plain words.
@@ -518,12 +788,38 @@ impl RunsState {
                 self.last_start = Some((workflow.clone(), press.clone(), answer.clone()));
                 self.done();
             }
+            WorkflowEvent::TryAnswered {
+                workflow,
+                press,
+                answer,
+            } => {
+                self.last_try = Some((workflow.clone(), press.clone(), answer.clone()));
+                self.done();
+            }
             WorkflowEvent::Run { run } => self.watched = Some(run.clone()),
             WorkflowEvent::Runs { runs } => {
-                let mut runs = runs.clone();
-                runs.runs.truncate(MAX_RUNS_SHOWN);
-                runs.not_run.truncate(MAX_NOT_RUN_SHOWN);
-                self.listed = Some(runs);
+                // The first page there is starts the list. A later one
+                // replaces the newest page and keeps the older ones.
+                let listed = self.listed.get_or_insert_with(|| {
+                    Box::new(WorkflowRuns {
+                        workflow: runs.workflow.clone(),
+                        runs: Vec::new(),
+                        older: 0,
+                        not_run: Vec::new(),
+                    })
+                });
+                listed.refresh((**runs).clone());
+            }
+            WorkflowEvent::MoreRuns {
+                workflow,
+                runs,
+                last,
+            } => {
+                if let Some(listed) = &mut self.listed
+                    && listed.workflow == *workflow
+                {
+                    listed.add_page(runs, *last);
+                }
             }
             WorkflowEvent::Questions { questions, more } => {
                 self.questions = questions
@@ -537,7 +833,8 @@ impl RunsState {
             WorkflowEvent::Standing(standing) => self.standing = standing.clone(),
             WorkflowEvent::Stopped { .. }
             | WorkflowEvent::Resumed
-            | WorkflowEvent::Answered { .. } => self.done(),
+            | WorkflowEvent::Answered { .. }
+            | WorkflowEvent::FinishedNow { .. } => self.done(),
             WorkflowEvent::Refused(refusal) => self.refusal = Some(refusal.clone()),
             WorkflowEvent::Failed { message } => self.notice = Some(message.clone()),
         }
