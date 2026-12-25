@@ -3043,8 +3043,8 @@ progress and says so (`Stopped` with `StopWhat::TurnedOff`).
   and no workflow runs, and the person is told so.
 - A workflow turned off while the driver was starting has its runs stopped as
   soon as the driver is up.
-- **A try is not a sign of that.** A workflow that is off may be tried, so a
-  try still going when Sovra starts again is left to go on. Turning a
+- **A try is not stopped at a start.** A workflow that is off may be tried,
+  so a try still going when Sovra starts again is left to go on. Turning a
   workflow off does stop a try of it that is going, as stopping the
   workflow does.
 - Turning on a new version stops nothing. A run in progress keeps to the

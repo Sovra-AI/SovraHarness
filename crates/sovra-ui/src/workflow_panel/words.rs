@@ -270,11 +270,22 @@ mod tests {
         assert_eq!(row_marks(&WorkflowRow::of(&in_use)), [""; 0]);
         assert_eq!(row_name(&WorkflowRow::of(&in_use)), "Mine. On.");
 
-        // On, and changed since.
+        // On, and changed since. The changes have to be tried before they
+        // are put into use.
         let changed = seen(2, &on);
         assert_eq!(status_line(&changed), "On. Changes not in use yet");
         assert_eq!(
             row_marks(&WorkflowRow::of(&changed)),
+            ["Changes not in use yet", "Not ready yet"]
+        );
+        on.note_try(sovra_core::workflow_desk::Tried::new(
+            changed.hash,
+            Timestamp(2),
+            true,
+            None,
+        ));
+        assert_eq!(
+            row_marks(&WorkflowRow::of(&seen(2, &on))),
             ["Changes not in use yet"]
         );
 

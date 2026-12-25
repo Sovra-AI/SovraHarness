@@ -296,7 +296,7 @@ fn clock() -> &'static tokio::runtime::Runtime {
 
 /// Lets time pass, for what tells nobody when it has happened.
 pub(crate) fn pause(length: Duration) {
-    clock().block_on(tokio::time::sleep(length));
+    clock().block_on(async { tokio::time::sleep(length).await });
 }
 
 pub(crate) fn recv(events: &Events) -> Event {
