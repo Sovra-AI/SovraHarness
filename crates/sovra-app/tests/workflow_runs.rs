@@ -29,7 +29,7 @@ use sovra_core::workflow_desk::{
 };
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
-    MAX_RUNS_SHOWN, QuestionKind, QuestionRow, RunRow, RunWatch, RunsState, StartAnswer,
+    MAX_RUNS_SHOWN, QuestionKind, QuestionRow, RunRow, RunWatch, RunsState, StartAnswer, WhyNot,
     WorkflowCommand, WorkflowEvent,
 };
 use sovra_core::workflows::{
@@ -1005,7 +1005,7 @@ fn stopping_everything_holds_after_sovra_is_closed_and_opened_again() {
     });
     sovra.until("everything to be stopped", |_, sovra| {
         (sovra.stops == 1
-            && sovra.runs.standing.everything_stopped == Some(Who::Me)
+            && sovra.runs.standing.everything_stopped.is_some()
             && sovra.runs.standing.in_progress == 0)
             .then_some(())
     });
@@ -1013,11 +1013,12 @@ fn stopping_everything_holds_after_sovra_is_closed_and_opened_again() {
 
     let mut sovra = computer.start();
     sovra.until("the stop to be there after a restart", |_, sovra| {
-        (sovra.runs.standing.everything_stopped == Some(Who::Me)).then_some(())
+        sovra.runs.standing.everything_stopped.as_ref().map(|_| ())
     });
     assert_eq!(
         sovra.pressed(&on, "press-2"),
         StartAnswer::NotRun {
+            kind: WhyNot::Stopped,
             why: "Every workflow is stopped until you let them run again.".into()
         }
     );
@@ -1035,7 +1036,13 @@ fn stopping_everything_holds_after_sovra_is_closed_and_opened_again() {
     assert!(!watched.in_progress);
     assert_eq!(computer.world.done("note.save"), 0);
 
-    sovra.send(WorkflowCommand::ResumeEverything);
+    // The name of the stop is the one kept on the disk.
+    let stop = sovra.runs.standing.everything_stopped.clone().unwrap();
+    assert_eq!(stop.words(), "Every workflow is stopped. You stopped them.");
+    sovra.send(WorkflowCommand::ResumeEverything {
+        stop: stop.stop,
+        by: PersonAt::ThisComputer,
+    });
     sovra.until("workflows to be let run again", |_, sovra| {
         sovra
             .runs

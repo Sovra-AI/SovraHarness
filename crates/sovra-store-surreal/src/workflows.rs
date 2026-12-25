@@ -37,8 +37,8 @@ use async_trait::async_trait;
 use sovra_core::group::ContentHash;
 use sovra_core::workflows::{
     DueTimer, JournalEntry, JournalHead, MAX_RUNS_LISTED, OpenWait, RunCursor, RunId, RunIndex,
-    RunListing, RunSummary, StartClaim, StoredJournal, TimerRef, TriggerEventId, WaitOpened,
-    WorkflowError, WorkflowId, WorkflowStore, fold,
+    RunListing, RunSummary, StartClaim, StartedBy, StoredJournal, TimerRef, TriggerEventId,
+    WaitOpened, WorkflowError, WorkflowId, WorkflowStore, fold,
 };
 use sovra_core::{MemoryError, Timestamp};
 use surrealdb::IndexedResults;
@@ -129,7 +129,7 @@ LET $place = type::record('workflow_run', [$run]);
 LET $count = (SELECT VALUE count FROM ONLY $place) ?? 0;
 IF $count != $seq OR $prev != NONE { THROW string::concat('sovra-workflow/conflict/', <string> $count); };
 CREATE $claim CONTENT { workflow: $workflow, trigger: $trigger, run: $run } RETURN NONE;
-CREATE $place CONTENT { run: $run, run_key: $run_key, workflow: $workflow, trigger: $trigger, count: 1, last: $hash, owner: $owner, in_progress: $in_progress, trial: $trial, index_trigger: $index_trigger, started_at: $started_at, ended_at: $ended_at, summary: $summary, listed: $listed, index_form: $index_form, indexed_count: 1 } RETURN NONE;
+CREATE $place CONTENT { run: $run, run_key: $run_key, workflow: $workflow, trigger: $trigger, count: 1, last: $hash, owner: $owner, in_progress: $in_progress, trial: $trial, index_trigger: $index_trigger, started_by: $started_by, started_at: $started_at, ended_at: $ended_at, summary: $summary, listed: $listed, index_form: $index_form, indexed_count: 1 } RETURN NONE;
 CREATE type::record('workflow_entry', [$run, 0]) CONTENT { run: $run, position: 0, owner: $owner, bytes: $bytes, json: $json } RETURN NONE;
 FOR $wait IN $waits { UPSERT type::record('workflow_wait', [$run, $wait.key]) CONTENT { run: $run, workflow: $workflow, key: $wait.key, ordinal: $wait.ordinal, json: $wait.json } RETURN NONE; };
 FOR $timer IN $timers { CREATE type::record('workflow_timer', [$run, $timer.ordinal]) CONTENT { run: $run, ordinal: $timer.ordinal, due_at: $timer.due_at, json: $timer.json } RETURN NONE; };
@@ -149,7 +149,7 @@ IF $entry_run != $run { THROW 'sovra-workflow/wrong-run'; };
 IF $head.count != $seq OR $head.last != $prev { THROW string::concat('sovra-workflow/conflict/', <string> $head.count); };
 IF $head.owner > $owner { THROW 'sovra-workflow/stale-owner'; };
 CREATE type::record('workflow_entry', [$run, $seq]) CONTENT { run: $run, position: $seq, owner: $owner, bytes: $bytes, json: $json } RETURN NONE;
-UPDATE $place SET count = $seq + 1, last = $hash, owner = $owner, in_progress = $in_progress, trial = $trial, index_trigger = $index_trigger, started_at = $started_at, ended_at = $ended_at, summary = $summary, listed = $listed, run_key = $run_key, index_form = $index_form, indexed_count = $seq + 1 RETURN NONE;
+UPDATE $place SET count = $seq + 1, last = $hash, owner = $owner, in_progress = $in_progress, trial = $trial, index_trigger = $index_trigger, started_by = $started_by, started_at = $started_at, ended_at = $ended_at, summary = $summary, listed = $listed, run_key = $run_key, index_form = $index_form, indexed_count = $seq + 1 RETURN NONE;
 DELETE workflow_wait WHERE run = $run RETURN NONE;
 FOR $wait IN $waits { UPSERT type::record('workflow_wait', [$run, $wait.key]) CONTENT { run: $run, workflow: $head.workflow, key: $wait.key, ordinal: $wait.ordinal, json: $wait.json } RETURN NONE; };
 DELETE workflow_timer WHERE run = $run RETURN NONE;
@@ -175,20 +175,23 @@ pub(crate) const DUE_TIMERS: &str =
 
 /// The first page of a workflow's runs, the newest first. `run_key` orders
 /// runs that started at the same instant: see [`order_key`].
-pub(crate) const LIST_RUNS: &str = "SELECT run, in_progress, trial, index_trigger, started_at, ended_at, summary, run_key FROM workflow_run WHERE workflow = $workflow AND listed = true ORDER BY started_at DESC, run_key DESC LIMIT $limit;";
+pub(crate) const LIST_RUNS: &str = "SELECT run, in_progress, trial, index_trigger, started_by, started_at, ended_at, summary, run_key FROM workflow_run WHERE workflow = $workflow AND listed = true ORDER BY started_at DESC, run_key DESC LIMIT $limit;";
 /// A later page: only the runs that come after the cursor in that order. The
 /// bound on the start is implied by what follows it, and is said first so
 /// that the read begins at the cursor's instant, not at the newest run.
-pub(crate) const LIST_RUNS_AFTER: &str = "SELECT run, in_progress, trial, index_trigger, started_at, ended_at, summary, run_key FROM workflow_run WHERE workflow = $workflow AND listed = true AND started_at <= $at AND (started_at < $at OR run_key < $key) ORDER BY started_at DESC, run_key DESC LIMIT $limit;";
+pub(crate) const LIST_RUNS_AFTER: &str = "SELECT run, in_progress, trial, index_trigger, started_by, started_at, ended_at, summary, run_key FROM workflow_run WHERE workflow = $workflow AND listed = true AND started_at <= $at AND (started_at < $at OR run_key < $key) ORDER BY started_at DESC, run_key DESC LIMIT $limit;";
+/// The runs a later page would start with, counted: the same bounds as
+/// [`LIST_RUNS_AFTER`].
+pub(crate) const COUNT_RUNS_AFTER: &str = "SELECT count() AS total FROM workflow_run WHERE workflow = $workflow AND listed = true AND started_at <= $at AND (started_at < $at OR run_key < $key) GROUP ALL;";
 pub(crate) const COUNT_RUNS: &str = "SELECT count() AS total FROM workflow_run WHERE workflow = $workflow AND listed = true GROUP ALL;";
 
 /// The form of the index kept on a run's row, written on every row and
 /// recorded for the folder once every row has it. A folder that has not
 /// recorded this number may hold rows in an earlier form: the first form had
-/// no number, and held nothing a list of runs needs. Raise it whenever what a
-/// row holds changes, and every older row is worked out again at the next
-/// open.
-const INDEX_FORM: i64 = 2;
+/// no number, and held nothing a list of runs needs; the second did not say
+/// who or what started a run. Raise it whenever what a row holds changes, and
+/// every older row is worked out again at the next open.
+pub(crate) const INDEX_FORM: i64 = 3;
 
 /// How many runs are looked up at a time when rows are brought up to date.
 const REINDEX_BATCH: usize = 100;
@@ -205,7 +208,7 @@ LET $place = type::record('workflow_run', [$run]);
 LET $head = (SELECT count, last, workflow FROM ONLY $place);
 IF $head = NONE { THROW 'sovra-workflow/not-found'; };
 IF $head.count != $count OR $head.last != $last { THROW string::concat('sovra-workflow/conflict/', <string> $head.count); };
-UPDATE $place SET in_progress = $in_progress, trial = $trial, index_trigger = $index_trigger, started_at = $started_at, ended_at = $ended_at, summary = $summary, listed = $listed, run_key = $run_key, index_form = $index_form, indexed_count = $count RETURN NONE;
+UPDATE $place SET in_progress = $in_progress, trial = $trial, index_trigger = $index_trigger, started_by = $started_by, started_at = $started_at, ended_at = $ended_at, summary = $summary, listed = $listed, run_key = $run_key, index_form = $index_form, indexed_count = $count RETURN NONE;
 DELETE workflow_wait WHERE run = $run RETURN NONE;
 FOR $wait IN $waits { UPSERT type::record('workflow_wait', [$run, $wait.key]) CONTENT { run: $run, workflow: $head.workflow, key: $wait.key, ordinal: $wait.ordinal, json: $wait.json } RETURN NONE; };
 DELETE workflow_timer WHERE run = $run RETURN NONE;
@@ -220,7 +223,7 @@ LET $place = type::record('workflow_run', [$run]);
 LET $head = (SELECT count, last FROM ONLY $place);
 IF $head = NONE { THROW 'sovra-workflow/not-found'; };
 IF $head.count != $count OR $head.last != $last { THROW string::concat('sovra-workflow/conflict/', <string> $head.count); };
-UPDATE $place SET trial = $trial, index_trigger = $index_trigger, started_at = $started_at, ended_at = $ended_at, summary = $summary, listed = $listed, run_key = $run_key, index_form = $index_form, indexed_count = $count RETURN NONE;
+UPDATE $place SET trial = $trial, index_trigger = $index_trigger, started_by = $started_by, started_at = $started_at, ended_at = $ended_at, summary = $summary, listed = $listed, run_key = $run_key, index_form = $index_form, indexed_count = $count RETURN NONE;
 COMMIT TRANSACTION;";
 
 /// Why a transaction refused to write.
@@ -329,6 +332,7 @@ struct ListedRow {
     in_progress: bool,
     trial: bool,
     index_trigger: Option<String>,
+    started_by: Option<String>,
     started_at: Option<i64>,
     ended_at: Option<i64>,
     summary: String,
@@ -358,6 +362,9 @@ struct IndexBindings {
     in_progress: bool,
     trial: bool,
     index_trigger: Option<String>,
+    /// The `StartedBy` as the text of its JSON: it can hold a person's name
+    /// and what they call their phone.
+    started_by: Option<String>,
     started_at: Option<i64>,
     ended_at: Option<i64>,
     /// The `RunSummary` as the text of its JSON, like everything else that
@@ -560,7 +567,13 @@ fn index_bindings(run: &RunId, index: &RunIndex) -> Result<IndexBindings, Workfl
         WorkflowError::Backend("this run's index cannot be written".to_owned())
     }
     let summary = serde_json::to_string(&index.summary).map_err(unwritable)?;
-    let mut bytes = summary.len();
+    let started_by = index
+        .started_by
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(unwritable)?;
+    let mut bytes = summary.len() + started_by.as_ref().map_or(0, String::len);
     let mut waits = Vec::with_capacity(index.waits.len());
     for (ordinal, wait) in index.waits.iter().enumerate() {
         let json = serde_json::to_string(wait).map_err(unwritable)?;
@@ -595,6 +608,7 @@ fn index_bindings(run: &RunId, index: &RunIndex) -> Result<IndexBindings, Workfl
         in_progress: index.in_progress,
         trial: index.trial,
         index_trigger,
+        started_by,
         started_at: index.started_at.map(|at| at.0),
         ended_at: index.ended_at.map(|at| at.0),
         summary,
@@ -605,6 +619,57 @@ fn index_bindings(run: &RunId, index: &RunIndex) -> Result<IndexBindings, Workfl
         waits,
         timers,
     })
+}
+
+/// How many workflows are looked up in one request for their latest runs.
+const LATEST_AT_ONCE: usize = 50;
+
+/// [`LIST_RUNS`] for the newest run of the workflow bound as `workflow_`
+/// and `place`.
+pub(crate) fn latest_run(place: usize) -> String {
+    let statement = LIST_RUNS
+        .replace("$workflow", &format!("$workflow_{place}"))
+        .replace("$limit", "1");
+    format!("{statement}\n")
+}
+
+/// A row of the list of runs, as the core reads it: `None` for a run the core
+/// does not list.
+fn listing(row: ListedRow) -> Result<Option<RunListing>, WorkflowError> {
+    // The parse error is not passed on: it can quote the summary, which may
+    // hold words a person wrote into a workflow.
+    let summary: RunSummary = serde_json::from_str(&row.summary).map_err(|_| {
+        WorkflowError::Backend(format!(
+            "what the list says of run {} is stored as {} bytes that cannot be read",
+            row.run,
+            row.summary.len()
+        ))
+    })?;
+    let started_by = row
+        .started_by
+        .map(|text| serde_json::from_str::<StartedBy>(&text))
+        .transpose()
+        .map_err(|_| {
+            WorkflowError::Backend(format!(
+                "what started run {} is stored in a form that cannot be read",
+                row.run
+            ))
+        })?;
+    let run = RunId::new(row.run);
+    // The row as the index it was written from, and the core's own rule for
+    // what a list shows of it.
+    let index = RunIndex {
+        in_progress: row.in_progress,
+        waits: Vec::new(),
+        timers: Vec::new(),
+        trial: row.trial,
+        trigger: row.index_trigger.map(TriggerEventId::new),
+        started_by,
+        started_at: row.started_at.map(Timestamp),
+        ended_at: row.ended_at.map(Timestamp),
+        summary,
+    };
+    Ok(RunListing::of(&run, &index))
 }
 
 impl SurrealStore {
@@ -1115,29 +1180,7 @@ impl WorkflowStore for SurrealStore {
         let rows: Vec<ListedRow> = response.take(0).map_err(|error| failed(DOING, &error))?;
         let mut runs = Vec::with_capacity(rows.len());
         for row in rows {
-            // The parse error is not passed on: it can quote the summary,
-            // which may hold words a person wrote into a workflow.
-            let summary: RunSummary = serde_json::from_str(&row.summary).map_err(|_| {
-                WorkflowError::Backend(format!(
-                    "what the list says of run {} is stored as {} bytes that cannot be read",
-                    row.run,
-                    row.summary.len()
-                ))
-            })?;
-            let run = RunId::new(row.run);
-            // The row as the index it was written from, and the core's own
-            // rule for what a list shows of it.
-            let index = RunIndex {
-                in_progress: row.in_progress,
-                waits: Vec::new(),
-                timers: Vec::new(),
-                trial: row.trial,
-                trigger: row.index_trigger.map(TriggerEventId::new),
-                started_at: row.started_at.map(Timestamp),
-                ended_at: row.ended_at.map(Timestamp),
-                summary,
-            };
-            runs.extend(RunListing::of(&run, &index));
+            runs.extend(listing(row)?);
         }
         // The database chose and ordered the page. The core's rule is put to
         // it once more, so what is handed back is in the core's order by the
@@ -1157,6 +1200,64 @@ impl WorkflowStore for SurrealStore {
             .map_err(|refusal| unexpected(DOING, refusal))?;
         let rows: Vec<CountRow> = response.take(0).map_err(|error| failed(DOING, &error))?;
         read_back(rows.first().map_or(0, |row| row.total), "count of runs")
+    }
+
+    async fn count_runs_after(
+        &self,
+        workflow: &WorkflowId,
+        after: &RunCursor,
+    ) -> Result<u64, WorkflowError> {
+        const DOING: &str = "counting a workflow's older runs";
+        let mut response = self
+            .workflow_query(
+                DOING,
+                COUNT_RUNS_AFTER,
+                (
+                    "workflow",
+                    named(workflow.as_str(), "workflow")?,
+                    "at",
+                    after.started_at.0,
+                    "key",
+                    order_key(after.run.as_str()),
+                ),
+            )
+            .await?
+            .map_err(|refusal| unexpected(DOING, refusal))?;
+        let rows: Vec<CountRow> = response.take(0).map_err(|error| failed(DOING, &error))?;
+        read_back(rows.first().map_or(0, |row| row.total), "count of runs")
+    }
+
+    async fn latest_runs(
+        &self,
+        workflows: &[WorkflowId],
+    ) -> Result<Vec<(WorkflowId, RunListing)>, WorkflowError> {
+        const DOING: &str = "finding each workflow's latest run";
+        let mut latest = Vec::with_capacity(workflows.len());
+        for some in workflows.chunks(LATEST_AT_ONCE) {
+            // One small read for each, on the index a list of runs is read
+            // from, all sent together.
+            let statements: String = (0..some.len()).map(latest_run).collect();
+            let mut names = surrealdb::types::Object::default();
+            for (place, workflow) in some.iter().enumerate() {
+                names.insert(
+                    format!("workflow_{place}"),
+                    named(workflow.as_str(), "workflow")?,
+                );
+            }
+            let mut response = self
+                .workflow_query(DOING, &statements, names)
+                .await?
+                .map_err(|refusal| unexpected(DOING, refusal))?;
+            for (place, workflow) in some.iter().enumerate() {
+                let rows: Vec<ListedRow> = response
+                    .take(place)
+                    .map_err(|error| failed(DOING, &error))?;
+                for row in rows {
+                    latest.extend(listing(row)?.map(|run| (workflow.clone(), run)));
+                }
+            }
+        }
+        Ok(latest)
     }
 
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {

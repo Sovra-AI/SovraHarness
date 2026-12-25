@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use sovra_core::workflow_runs::EverythingStopped;
 use sovra_core::workflows::{
     ActedFrom, ActionCatalogue, ActionRunner, Definition, DefinitionHash, NotRunReason, RunId,
     RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult, TriggerEventId, Value, Who,
@@ -384,6 +385,9 @@ pub struct RunSnapshot {
     /// The run step by step. `None` when Sovra no longer has the version of
     /// the workflow the run keeps to.
     pub view: Option<RunView>,
+    /// The version of the workflow the run keeps to, or for a trial the copy
+    /// it is run on. `None` when Sovra no longer has it.
+    pub definition: Option<Arc<Definition>>,
     /// Why the journal cannot be trusted, when it cannot, as a sentence.
     pub damage: Option<String>,
     /// The run is recorded and waits behind another run of its workflow. It
@@ -448,10 +452,9 @@ pub const WAITING_ITS_TURN: &str = "Waiting for its turn.";
 pub struct DriverReport {
     /// The owner number this driver writes into every entry.
     pub owner: u64,
-    /// Who stopped everything, while everything is stopped.
-    pub everything_stopped: Option<Who>,
-    /// Where they were when they did, while everything is stopped.
-    pub everything_stopped_from: Option<ActedFrom>,
+    /// The stop that is in force, while everything is stopped: its name, who
+    /// did it and from where.
+    pub everything_stopped: Option<EverythingStopped>,
     /// Runs that were told to stop and whose journal is not known to say so
     /// yet, as when the store does not take it. None of them goes on.
     pub stops_not_saved: Vec<RunId>,
@@ -486,6 +489,13 @@ pub enum DriverError {
         "every workflow is stopped until you let them run again, so Sovra did not try this one"
     )]
     EverythingStopped,
+    /// The stop that was to be lifted is not the one in force. Everything was
+    /// stopped again since, and stays stopped.
+    #[error(
+        "Everything was stopped again since you last looked, so workflows stay stopped. Look at \
+         that stop, then let them run again"
+    )]
+    AnotherStop,
     #[error("Sovra is doing nothing more with this run. {reason}")]
     SetAside { why: SetAsideWhy, reason: String },
     /// The store did not take the stop. It is in force all the same: the

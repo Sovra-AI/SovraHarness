@@ -337,6 +337,19 @@ pub(super) fn all_of_words(items: &[String]) -> String {
     }
 }
 
+/// "you", "Sam", "you, Sam or Kim": people, in a sentence said to the person
+/// this Sovra belongs to, on one line.
+pub fn people_words(who: &[Who]) -> String {
+    let names: Vec<String> = who
+        .iter()
+        .map(|who| match who {
+            Who::Me => "you".to_owned(),
+            Who::Person { name } => name.trim().to_owned(),
+        })
+        .collect();
+    on_one_line(&any_of_words(&names))
+}
+
 fn any_of(who: &[Who]) -> String {
     let names: Vec<String> = who.iter().map(|who| who.words().to_owned()).collect();
     any_of_words(&names)

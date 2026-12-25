@@ -1,0 +1,650 @@
+//! The reader against a desk and a service with nothing behind them but
+//! memory: the answer goes to whoever asked, the screens hear what they
+//! always hear, and nothing the window watches is moved.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use async_channel::Receiver;
+use async_trait::async_trait;
+use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowView};
+use sovra_core::workflow_runs::StartAnswer;
+use sovra_core::workflows::{
+    ActedFrom, ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep,
+    Definition, DueTimer, Edit, JournalEntry, JournalHead, OnExpiry, OpenWait, RunIndex,
+    RunListing, SequenceRef, Slot, StartClaim, StartedBy, Step, StepId, StoredJournal, Template,
+    TriggerEventId, Value, Who, WorkflowError, WorkflowStore, builtin_actions,
+};
+use sovra_core::{Event, Timestamp};
+
+use super::*;
+use crate::artifacts::ArtifactRuntime;
+use crate::workflow_desk::WorkflowDesk;
+use crate::workflow_runs::{
+    BringUp, WorkflowRuns, WorkflowStoreGiver, WorkflowStoreTaker, workflow_store_handoff,
+};
+use crate::workflows::DriverSettings;
+
+// ---------------------------------------------------------------------------
+// A store, a runner and a Sovra to ask
+// ---------------------------------------------------------------------------
+
+struct Kept {
+    workflow: WorkflowId,
+    entries: Vec<JournalEntry>,
+    head: JournalHead,
+    index: RunIndex,
+}
+
+#[derive(Default)]
+struct Rows {
+    owners: u64,
+    runs: BTreeMap<RunId, Kept>,
+    used: BTreeMap<(WorkflowId, TriggerEventId), RunId>,
+}
+
+/// Keeps runs in memory, as the port asks.
+#[derive(Default)]
+struct InMemory(Mutex<Rows>);
+
+impl InMemory {
+    fn rows(&self) -> MutexGuard<'_, Rows> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn listed(&self, workflow: &WorkflowId) -> Vec<RunListing> {
+        self.rows()
+            .runs
+            .iter()
+            .filter(|(_, kept)| kept.workflow == *workflow)
+            .filter_map(|(run, kept)| RunListing::of(run, &kept.index))
+            .collect()
+    }
+}
+
+#[async_trait]
+impl WorkflowStore for InMemory {
+    async fn next_owner(&self) -> Result<u64, WorkflowError> {
+        let mut rows = self.rows();
+        rows.owners += 1;
+        Ok(rows.owners)
+    }
+
+    async fn start_run(
+        &self,
+        workflow: &WorkflowId,
+        trigger: &TriggerEventId,
+        run: &RunId,
+        first: JournalEntry,
+        index: RunIndex,
+    ) -> Result<StartClaim, WorkflowError> {
+        let mut rows = self.rows();
+        let claim = (workflow.clone(), trigger.clone());
+        if let Some(run) = rows.used.get(&claim) {
+            return Ok(StartClaim::AlreadyUsed { run: run.clone() });
+        }
+        rows.used.insert(claim, run.clone());
+        let head = JournalHead {
+            count: 1,
+            last: Some(first.hash()),
+        };
+        let kept = Kept {
+            workflow: workflow.clone(),
+            entries: vec![first],
+            head,
+            index,
+        };
+        rows.runs.insert(run.clone(), kept);
+        Ok(StartClaim::Started)
+    }
+
+    async fn append(
+        &self,
+        run: &RunId,
+        entry: JournalEntry,
+        index: RunIndex,
+    ) -> Result<(), WorkflowError> {
+        let mut rows = self.rows();
+        let kept = rows
+            .runs
+            .get_mut(run)
+            .ok_or_else(|| WorkflowError::NotFound(run.to_string()))?;
+        if entry.seq != kept.head.count || entry.prev != kept.head.last {
+            return Err(WorkflowError::Conflict {
+                expected: entry.seq,
+                found: kept.head.count,
+            });
+        }
+        kept.head = JournalHead {
+            count: kept.head.count + 1,
+            last: Some(entry.hash()),
+        };
+        kept.entries.push(entry);
+        kept.index = index;
+        Ok(())
+    }
+
+    async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
+        self.rows()
+            .runs
+            .get(run)
+            .map(|kept| StoredJournal {
+                entries: kept.entries.clone(),
+                head: kept.head,
+            })
+            .ok_or_else(|| WorkflowError::NotFound(run.to_string()))
+    }
+
+    async fn runs_in_progress(&self) -> Result<Vec<(RunId, WorkflowId)>, WorkflowError> {
+        Ok(self
+            .rows()
+            .runs
+            .iter()
+            .filter(|(_, kept)| kept.index.in_progress)
+            .map(|(run, kept)| (run.clone(), kept.workflow.clone()))
+            .collect())
+    }
+
+    async fn runs_started_since(
+        &self,
+        workflow: &WorkflowId,
+        since: Timestamp,
+    ) -> Result<u32, WorkflowError> {
+        let started = self
+            .listed(workflow)
+            .into_iter()
+            .filter(|run| !run.trial && run.started_at >= since)
+            .count();
+        Ok(u32::try_from(started).unwrap_or(u32::MAX))
+    }
+
+    async fn list_runs(
+        &self,
+        workflow: &WorkflowId,
+        limit: usize,
+        before: Option<&RunCursor>,
+    ) -> Result<Vec<RunListing>, WorkflowError> {
+        Ok(RunListing::page(self.listed(workflow), limit, before))
+    }
+
+    async fn count_runs(&self, workflow: &WorkflowId) -> Result<u64, WorkflowError> {
+        Ok(u64::try_from(self.listed(workflow).len()).unwrap_or(u64::MAX))
+    }
+
+    async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
+        Ok(self
+            .rows()
+            .runs
+            .iter()
+            .flat_map(|(run, kept)| {
+                kept.index.waits.iter().map(|wait| OpenWait {
+                    run: run.clone(),
+                    workflow: kept.workflow.clone(),
+                    wait: wait.clone(),
+                })
+            })
+            .collect())
+    }
+
+    async fn due_timers(&self, now: Timestamp) -> Result<Vec<DueTimer>, WorkflowError> {
+        Ok(self
+            .rows()
+            .runs
+            .iter()
+            .flat_map(|(run, kept)| {
+                kept.index
+                    .timers
+                    .iter()
+                    .filter(|(_, due_at)| *due_at <= now)
+                    .map(|(timer, due_at)| DueTimer {
+                        run: run.clone(),
+                        timer: timer.clone(),
+                        due_at: *due_at,
+                    })
+            })
+            .collect())
+    }
+}
+
+/// Says of every action that it happened.
+struct SaysYes;
+
+#[async_trait]
+impl ActionRunner for SaysYes {
+    fn actions(&self) -> Vec<ActionName> {
+        builtin_actions().names().cloned().collect()
+    }
+
+    async fn carry_out(&self, _: &ActionCall) -> ActionOutcome {
+        ActionOutcome::Happened {
+            result: Value::record([]),
+        }
+    }
+}
+
+struct Sovra {
+    desk: WorkflowDesk,
+    runs: WorkflowRuns,
+    /// What the screens are told.
+    events: Receiver<Event>,
+    _folder: tempfile::TempDir,
+}
+
+fn on_the_phone() -> PersonAt {
+    PersonAt::Phone {
+        device: "Sam's phone".to_owned(),
+    }
+}
+
+fn ask(name: &str) -> Step {
+    Step::AskMeFirst(AskStep {
+        id: StepId::from(name),
+        question: Template::plain("Go ahead?"),
+        answer: AskKind::Approval,
+        who: vec![Who::Me],
+        expires_after_ms: 600_000,
+        on_expiry: OnExpiry::Refuse,
+    })
+}
+
+impl Sovra {
+    /// With somewhere to keep runs, or, for `None`, a Sovra that was given
+    /// nothing to run workflows with.
+    fn start(store: Option<WorkflowStoreTaker>) -> Self {
+        let handle = tokio::runtime::Handle::current();
+        let folder = tempfile::tempdir().unwrap();
+        let (sender, events) = async_channel::unbounded();
+        let artifacts = ArtifactRuntime::new(None, sender.clone(), folder.path().into(), None);
+        let (turned_off, told_off) = async_channel::unbounded();
+        // With nothing that could try a workflow, the desk turns one on
+        // without a try, which is all these tests need of it.
+        let desk = WorkflowDesk::start(
+            None,
+            artifacts,
+            None,
+            false,
+            sender.clone(),
+            turned_off,
+            &handle,
+        );
+        let services = store.map(|store| BringUp {
+            store,
+            runner: Arc::new(SaysYes),
+            settings: DriverSettings {
+                longest_nap: Duration::from_millis(40),
+                retry_nap: Duration::from_millis(20),
+                ..DriverSettings::default()
+            },
+        });
+        let runs = WorkflowRuns::start(services, desk.reader(), told_off, sender, &handle);
+        Self {
+            desk,
+            runs,
+            events,
+            _folder: folder,
+        }
+    }
+
+    /// One that has read back what was left, which is nothing.
+    async fn ready() -> Self {
+        let sovra = Self::start(Some(WorkflowStoreTaker::ready(Arc::new(
+            InMemory::default(),
+        ))));
+        sovra
+            .told(|event| {
+                matches!(event, Event::Workflow(WorkflowEvent::Standing(_))).then_some(())
+            })
+            .await;
+        sovra
+    }
+
+    async fn told<T>(&self, pick: impl Fn(&Event) -> Option<T>) -> T {
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(10), self.events.recv())
+                .await
+                .expect("the screens are told in time")
+                .expect("Sovra is running");
+            if let Some(found) = pick(&event) {
+                return found;
+            }
+        }
+    }
+
+    async fn person(&self, command: DeskCommand) -> Box<WorkflowView> {
+        self.desk.send(command);
+        self.told(|event| match event {
+            Event::WorkflowDesk(
+                DeskEvent::Created { view, .. }
+                | DeskEvent::Changed { view, .. }
+                | DeskEvent::TurnedOn { view },
+            ) => Some(view.clone()),
+            _ => None,
+        })
+        .await
+    }
+
+    /// A workflow that is on and asks "Go ahead?".
+    async fn asking(&self) -> Box<WorkflowView> {
+        let made = self
+            .person(DeskCommand::CreateDraft {
+                request_id: 1,
+                title: "Morning note".to_owned(),
+                description: String::new(),
+                by: Proposer::Person,
+            })
+            .await;
+        let built = self
+            .person(DeskCommand::ApplyEdits {
+                id: made.id.clone(),
+                edits: vec![Edit::AddStep {
+                    at: Slot::new(SequenceRef::Top, 0),
+                    step: ask("ask"),
+                }],
+                by: Proposer::Person,
+            })
+            .await;
+        self.person(DeskCommand::TurnOn {
+            id: built.id.clone(),
+            seen: built.hash,
+            by: PersonAt::ThisComputer,
+        })
+        .await
+    }
+
+    /// Everything the screens have been told and nobody has read yet.
+    fn told_so_far(&self) -> Vec<WorkflowEvent> {
+        std::iter::from_fn(|| self.events.try_recv().ok())
+            .filter_map(|event| match event {
+                Event::Workflow(event) => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn press(view: &WorkflowView, press: &str) -> WorkflowCommand {
+    WorkflowCommand::RunNow {
+        workflow: view.id.clone(),
+        seen: view.hash,
+        press: press.to_owned(),
+        by: on_the_phone(),
+        scheduled_too: false,
+    }
+}
+
+async fn started(reader: &RunsReader, view: &WorkflowView, name: &str) -> RunId {
+    match reader.carry_out(press(view, name)).await {
+        WorkflowEvent::StartAnswered {
+            answer: StartAnswer::Started { run },
+            ..
+        } => run,
+        other => panic!("the run starts: {other:?}"),
+    }
+}
+
+/// The one open question, once there is one.
+async fn question(reader: &RunsReader) -> QuestionRow {
+    for _ in 0..500 {
+        let open = reader.questions().await.expect("questions can be read");
+        if let [only] = open.questions.as_slice() {
+            return only.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the run never asked");
+}
+
+// ---------------------------------------------------------------------------
+// What a reader is promised
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn whoever_asks_gets_the_answer_the_screens_get_and_moves_nothing_they_watch() {
+    let sovra = Sovra::ready().await;
+    let view = sovra.asking().await;
+    let reader = sovra.runs.reader();
+    let phone = ActedFrom::phone("Sam's phone");
+
+    let run = started(&reader, &view, "press-1").await;
+    // The screens hear of the press as of one from the window.
+    sovra
+        .told(|event| {
+            matches!(
+                event,
+                Event::Workflow(WorkflowEvent::StartAnswered { press, .. }) if press == "press-1"
+            )
+            .then_some(())
+        })
+        .await;
+    let asked = question(&reader).await;
+    assert_eq!(asked.run, run);
+    assert_eq!(asked.who, [Who::Me]);
+
+    // The run comes with the workflow it was made from, each time.
+    for _ in 0..2 {
+        let opened = reader.run(&run).await.unwrap();
+        assert_eq!(opened.run.run, run);
+        assert_eq!(
+            opened.run.started_by,
+            Some(StartedBy::ByHand {
+                by: Who::Me,
+                from: phone.clone()
+            })
+        );
+        assert_eq!(
+            opened.made_from.definition().map(Definition::hash),
+            Some(view.hash)
+        );
+    }
+    let overview = reader.overview().await.unwrap();
+    assert_eq!(overview.standing.in_progress, 1);
+    assert_eq!(overview.standing.questions, 1);
+    assert_eq!(overview.latest.len(), 1);
+    assert_eq!(overview.latest[0].workflow, view.id);
+    assert_eq!(overview.latest[0].last.run, run);
+    assert_eq!(overview.latest[0].going, 1);
+    assert!(overview.latest[0].needs_you);
+
+    // Nobody at the window asked for a run or a list, so none was sent there:
+    // not for the press, and not for anything that was read since.
+    let page = reader.runs(&view.id, None, 10).await.unwrap();
+    assert_eq!(page.runs.len(), 1);
+    let sent = sovra.told_so_far();
+    assert!(
+        !sent.iter().any(|event| matches!(
+            event,
+            WorkflowEvent::Run { .. } | WorkflowEvent::Runs { .. }
+        )),
+        "{sent:?}"
+    );
+
+    // What was just answered reads as answered.
+    let answered = reader
+        .carry_out(WorkflowCommand::Answer {
+            run: run.clone(),
+            wait: asked.wait.clone(),
+            answer: Answer::No,
+            content: asked.content,
+            by: on_the_phone(),
+        })
+        .await;
+    assert_eq!(
+        answered,
+        WorkflowEvent::Answered {
+            run,
+            wait: asked.wait
+        }
+    );
+    assert_eq!(reader.questions().await.unwrap().questions, []);
+}
+
+#[tokio::test]
+async fn a_command_that_only_shows_something_answers_the_one_who_asked() {
+    let sovra = Sovra::ready().await;
+    let view = sovra.asking().await;
+    let reader = sovra.runs.reader();
+    let run = started(&reader, &view, "press-1").await;
+    question(&reader).await;
+    sovra.told_so_far();
+
+    let WorkflowEvent::Run {
+        run: opened,
+        made_from: Some(MadeFrom::Kept(definition)),
+    } = reader
+        .carry_out(WorkflowCommand::OpenRun { run: run.clone() })
+        .await
+    else {
+        panic!("the run is opened, with its workflow");
+    };
+    assert_eq!((opened.run, definition.hash()), (run.clone(), view.hash));
+    let WorkflowEvent::Runs { runs } = reader
+        .carry_out(WorkflowCommand::ListRuns {
+            workflow: view.id.clone(),
+        })
+        .await
+    else {
+        panic!("the runs are listed");
+    };
+    assert_eq!(runs.runs.len(), 1);
+    assert!(matches!(
+        reader.carry_out(WorkflowCommand::ListQuestions).await,
+        WorkflowEvent::Questions { questions, more: 0 } if questions.len() == 1
+    ));
+    let gone = reader
+        .carry_out(WorkflowCommand::OpenRun {
+            run: RunId::from("no-such-run"),
+        })
+        .await;
+    assert!(
+        matches!(&gone, WorkflowEvent::Refused(refusal) if refusal.kind == WhyNot::Gone),
+        "{gone:?}"
+    );
+    assert_eq!(sovra.told_so_far(), [], "no screen heard of any of it");
+}
+
+#[tokio::test]
+async fn runs_are_read_a_page_at_a_time_with_what_is_behind_each_page() {
+    let sovra = Sovra::ready().await;
+    let view = sovra.asking().await;
+    let reader = sovra.runs.reader();
+    for index in 0..5 {
+        let run = started(&reader, &view, &format!("press-{index}")).await;
+        question(&reader).await;
+        let stopped = reader
+            .carry_out(WorkflowCommand::StopRun {
+                run: run.clone(),
+                by: on_the_phone(),
+            })
+            .await;
+        assert!(matches!(stopped, WorkflowEvent::Stopped { .. }));
+        // The next press is skipped while this run is still on its way out.
+        while reader.overview().await.unwrap().latest[0].going > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    let mut seen = Vec::new();
+    let mut after = None;
+    for (rows, older) in [(2, 3), (2, 1), (1, 0)] {
+        let page = reader.runs(&view.id, after, 2).await.unwrap();
+        assert_eq!((page.runs.len(), page.older), (rows, older));
+        assert_eq!(page.next.is_none(), older == 0);
+        seen.extend(page.runs.into_iter().map(|row| row.run));
+        after = page.next;
+    }
+    let whole = reader.runs(&view.id, None, usize::MAX).await.unwrap();
+    assert_eq!(
+        whole
+            .runs
+            .iter()
+            .map(|row| row.run.clone())
+            .collect::<Vec<_>>(),
+        seen
+    );
+    // Asking for none is asking for one, and a workflow nobody ran has none.
+    assert_eq!(reader.runs(&view.id, None, 0).await.unwrap().runs.len(), 1);
+    let none = reader
+        .runs(&WorkflowId::from("never"), None, 5)
+        .await
+        .unwrap();
+    assert_eq!((none.runs.len(), none.older, none.next), (0, 0, None));
+}
+
+#[tokio::test]
+async fn a_sovra_that_is_starting_or_cannot_run_workflows_says_which() {
+    async fn every_read(reader: &RunsReader) -> Vec<RunsNotRead> {
+        let run = RunId::from("r");
+        vec![
+            reader.run(&run).await.unwrap_err(),
+            reader
+                .runs(&WorkflowId::from("w"), None, 5)
+                .await
+                .unwrap_err(),
+            reader.questions().await.unwrap_err(),
+            reader.overview().await.unwrap_err(),
+        ]
+    }
+    let stop = || WorkflowCommand::StopEverything { by: on_the_phone() };
+
+    // Its store has not arrived.
+    let (giver, taker): (WorkflowStoreGiver, _) = workflow_store_handoff();
+    let sovra = Sovra::start(Some(taker));
+    let reader = sovra.runs.reader();
+    assert_eq!(every_read(&reader).await, vec![RunsNotRead::Starting; 4]);
+    let refused = reader.carry_out(stop()).await;
+    assert_eq!(
+        refused,
+        WorkflowEvent::Refused(stop().refused(WhyNot::NotNow, STARTING_UP))
+    );
+    drop(giver);
+
+    // It was given nothing to run them with.
+    let sovra = Sovra::start(None);
+    let reader = sovra.runs.reader();
+    for why in every_read(&reader).await {
+        assert!(matches!(why, RunsNotRead::Unavailable(_)), "{why:?}");
+        assert_eq!(why.words(), "This copy of Sovra cannot run workflows.");
+    }
+    assert!(matches!(
+        reader.carry_out(stop()).await,
+        WorkflowEvent::Refused(refusal) if refusal.kind == WhyNot::NotNow
+    ));
+
+    // It has shut down.
+    sovra.runs.stop().await;
+    for why in every_read(&reader).await {
+        assert!(matches!(why, RunsNotRead::Unavailable(_)), "{why:?}");
+    }
+    assert!(matches!(
+        reader.carry_out(stop()).await,
+        WorkflowEvent::Refused(refusal) if refusal.kind == WhyNot::NotNow
+    ));
+}
+
+#[tokio::test]
+async fn a_run_that_is_not_there_is_gone_and_not_a_failure() {
+    let sovra = Sovra::ready().await;
+    let reader = sovra.runs.reader();
+    let why = reader.run(&RunId::from("no-such-run")).await.unwrap_err();
+    assert_eq!(
+        why,
+        RunsNotRead::Gone("That run is no longer here.".to_owned())
+    );
+}
+
+/// The helper's tools ask through the desk, which has no form for running,
+/// stopping or answering. This type is private to the crate, so no other
+/// crate can hold one; here, the helper's own files must not name it, nor the
+/// service that hands it out.
+#[test]
+fn nothing_of_the_helpers_holds_the_persons_door() {
+    let helpers = [
+        include_str!("../../workflow_builder.rs"),
+        include_str!("../../workflow_actions/mod.rs"),
+    ];
+    for source in helpers {
+        for door in ["RunsReader", "WorkflowRuns", "WorkflowCommand"] {
+            assert!(!source.contains(door), "{door}");
+        }
+    }
+}

@@ -22,13 +22,18 @@
 //! Pure. What a question or a step holds is never copied here beyond the
 //! sentences a person is shown.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
 use crate::Timestamp;
 use crate::group::ContentHash;
 use crate::workflow_desk::{PersonAt, WorkflowStanding};
 use crate::workflows::{
-    ActionCatalogue, Answer, AskKind, Asked, Choice, DefinitionHash, EffectClass, FormField,
-    OpenWait, Report, RunCursor, RunId, StepView, TrialNote, TrialResult, WaitId, When,
-    WhenExpired, Who, WorkflowId,
+    ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
+    EffectClass, FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView, TrialNote,
+    TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words,
 };
 
 /// What a person is told when they ask for something before the part of
@@ -47,6 +52,9 @@ pub const MAX_TO_FIX_SHOWN: usize = 5;
 pub const MAX_NOT_RUN_SHOWN: usize = 50;
 /// How many open questions a screen is given.
 pub const MAX_QUESTIONS_SHOWN: usize = 100;
+/// How many workflows a screen is given a row about the latest run of: as
+/// many as there can be.
+pub const MAX_LATEST_SHOWN: usize = crate::workflow_desk::MAX_WORKFLOWS;
 /// The longest name one press of **Run** may carry.
 pub const MAX_PRESS_BYTES: usize = 128;
 /// How many tries of one workflow may be going at once.
@@ -82,7 +90,13 @@ pub enum WorkflowCommand {
     /// Stop every run and refuse every start, until told otherwise.
     StopEverything { by: PersonAt },
     /// Let workflows start again. Runs that were stopped stay stopped.
-    ResumeEverything,
+    ResumeEverything {
+        /// The stop the person was shown ([`EverythingStopped::stop`]).
+        /// Refused when everything was stopped again since: that stop is not
+        /// one they decided about.
+        stop: RunId,
+        by: PersonAt,
+    },
     /// Answer an open question.
     Answer {
         run: RunId,
@@ -124,6 +138,63 @@ pub enum WorkflowCommand {
     ListQuestions,
 }
 
+/// Why something was not done, as a kind a screen or a phone can act on. The
+/// sentence beside it says the rest and is what a person reads.
+///
+/// They are written as the phone's page spells them (`not_ready`), and that
+/// page says what each asks of whoever shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyNot {
+    /// What the person was looking at is not what is there now.
+    Changed,
+    /// Something is still to be filled in or fixed.
+    NotReady,
+    /// It has to be tried first, or its last try did not work.
+    NotTried,
+    /// A change Sovra's helper suggests waits for an answer.
+    SuggestionWaiting,
+    Off,
+    /// It is on as it is.
+    AlreadyOn,
+    /// The person has to say yes to it first.
+    Confirm,
+    /// Everything is stopped.
+    Stopped,
+    /// Too many at once, or too many today.
+    Limit,
+    /// The workflow, the run or the question is not there any more, or is
+    /// over: ended, answered, out of time.
+    Gone,
+    /// Someone else has to answer it.
+    NotYours,
+    /// What was given cannot be used as the answer to this question, such as
+    /// letters where a number is wanted.
+    NotFitting,
+    /// The press was used for something else.
+    PressUsed,
+    /// Sovra is starting up or shutting down, or could not take, read or save
+    /// it just now. Pressing again may work.
+    NotNow,
+}
+
+/// Why something was not done, with nothing more to say about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub kind: WhyNot,
+    /// Why, in plain words.
+    pub reason: String,
+}
+
+impl Refused {
+    pub fn new(kind: WhyNot, reason: impl Into<String>) -> Self {
+        Self {
+            kind,
+            reason: reason.into(),
+        }
+    }
+}
+
 /// What was asked for, when it was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RunAsked {
@@ -148,7 +219,7 @@ impl WorkflowCommand {
             Self::StopRun { .. } => RunAsked::StopRun,
             Self::StopWorkflow { .. } => RunAsked::StopWorkflow,
             Self::StopEverything { .. } => RunAsked::StopEverything,
-            Self::ResumeEverything => RunAsked::ResumeEverything,
+            Self::ResumeEverything { .. } => RunAsked::ResumeEverything,
             Self::Answer { .. } => RunAsked::Answer,
             Self::TryNow { .. } => RunAsked::Try,
             Self::FinishWaitNow { .. } => RunAsked::FinishWait,
@@ -159,8 +230,8 @@ impl WorkflowCommand {
         }
     }
 
-    /// The refusal of this command for `reason`, naming what it was about.
-    pub fn refused(&self, reason: impl Into<String>) -> RunRefusal {
+    /// The refusal of this command, naming what it was about.
+    pub fn refused(&self, kind: WhyNot, reason: impl Into<String>) -> RunRefusal {
         let (workflow, run, press) = match self {
             Self::RunNow {
                 workflow, press, ..
@@ -175,12 +246,13 @@ impl WorkflowCommand {
             | Self::Answer { run, .. }
             | Self::FinishWaitNow { run, .. }
             | Self::OpenRun { run } => (None, Some(run.clone()), None),
-            Self::StopEverything { .. } | Self::ResumeEverything | Self::ListQuestions => {
+            Self::StopEverything { .. } | Self::ResumeEverything { .. } | Self::ListQuestions => {
                 (None, None, None)
             }
         };
         RunRefusal {
             asked: self.asked(),
+            kind,
             workflow,
             run,
             press,
@@ -194,7 +266,7 @@ impl WorkflowCommand {
     pub fn refused_until(&self, not_yet: NotTried) -> RunRefusal {
         RunRefusal {
             to_fix: not_yet.to_fix,
-            ..self.refused(not_yet.reason)
+            ..self.refused(not_yet.kind, not_yet.reason)
         }
     }
 }
@@ -203,6 +275,7 @@ impl WorkflowCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunRefusal {
     pub asked: RunAsked,
+    pub kind: WhyNot,
     pub workflow: Option<WorkflowId>,
     pub run: Option<RunId>,
     /// The press of **Run** or **Try it** it answers, when it answers one.
@@ -227,29 +300,35 @@ pub fn may_run_now(
     standing: &WorkflowStanding,
     seen: DefinitionHash,
     scheduled_too: bool,
-) -> Result<DefinitionHash, String> {
+) -> Result<DefinitionHash, Refused> {
     if !standing.on {
-        return Err("This workflow is off. Turn it on before you run it.".to_owned());
+        return Err(Refused::new(
+            WhyNot::Off,
+            "This workflow is off. Turn it on before you run it.",
+        ));
     }
     let Some(version) = &standing.in_use else {
-        return Err("This workflow has no version that can be run. Turn it on again.".to_owned());
+        return Err(Refused::new(
+            WhyNot::Off,
+            "This workflow has no version that can be run. Turn it on again.",
+        ));
     };
     if version.in_use.hash != seen {
-        return Err(
+        return Err(Refused::new(
+            WhyNot::Changed,
             "What you are looking at is not the version of this workflow that is in use. Turn \
-             it on as it is now, then run it."
-                .to_owned(),
-        );
+             it on as it is now, then run it.",
+        ));
     }
     match version.definition.when {
         When::ByHand => {}
         When::AtATime { .. } if scheduled_too => {}
         When::AtATime { .. } => {
-            return Err(
+            return Err(Refused::new(
+                WhyNot::Confirm,
                 "This workflow starts by itself at its time. To run it now as well, choose Run \
-                 now."
-                    .to_owned(),
-            );
+                 now.",
+            ));
         }
     }
     Ok(version.in_use.hash)
@@ -267,6 +346,7 @@ pub fn press_is_sound(press: &str) -> bool {
 /// Why a workflow was not tried, and what to put right first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotTried {
+    pub kind: WhyNot,
     /// Why, in plain words.
     pub reason: String,
     /// What to fix, in the checker's words, at most [`MAX_TO_FIX_SHOWN`] and
@@ -287,6 +367,7 @@ pub fn may_try_now(
 ) -> Result<(), NotTried> {
     if seen != working {
         return Err(NotTried {
+            kind: WhyNot::Changed,
             reason: "This workflow has changed since you last looked at it. Look at it again, \
                      then try it."
                 .to_owned(),
@@ -311,6 +392,7 @@ pub fn may_try_now(
         more => to_fix.push(format!("There are {more} more things to fix.")),
     }
     Err(NotTried {
+        kind: WhyNot::NotReady,
         reason: "This workflow is not ready to be tried. Fix what is listed here first.".to_owned(),
         to_fix,
     })
@@ -330,17 +412,23 @@ pub struct TriesSoFar {
 /// A try counts toward none of the workflow's own limits, so it has these of
 /// its own: a button that is stuck, or a phone that sends the same thing over
 /// and over, does not start them without end.
-pub fn room_for_a_try(so_far: TriesSoFar) -> Result<(), String> {
+pub fn room_for_a_try(so_far: TriesSoFar) -> Result<(), Refused> {
     if so_far.going >= MAX_TRIES_AT_ONCE {
-        return Err(format!(
-            "{MAX_TRIES_AT_ONCE} tries of this workflow are still going. Finish or stop one of \
-             them first."
+        return Err(Refused::new(
+            WhyNot::Limit,
+            format!(
+                "{MAX_TRIES_AT_ONCE} tries of this workflow are still going. Finish or stop one \
+                 of them first."
+            ),
         ));
     }
     if so_far.today >= MAX_TRIES_A_DAY {
-        return Err(format!(
-            "This workflow has been tried {MAX_TRIES_A_DAY} times today, and that is the most in \
-             one day. Try it again tomorrow."
+        return Err(Refused::new(
+            WhyNot::Limit,
+            format!(
+                "This workflow has been tried {MAX_TRIES_A_DAY} times today, and that is the \
+                 most in one day. Try it again tomorrow."
+            ),
         ));
     }
     Ok(())
@@ -362,7 +450,11 @@ pub enum StartAnswer {
     /// A run is going and the workflow skips a new one meanwhile.
     Skipped,
     /// It did not start, and is on the list of starts that did not happen.
-    NotRun { why: String },
+    NotRun {
+        kind: WhyNot,
+        /// Why, in plain words.
+        why: String,
+    },
 }
 
 impl StartAnswer {
@@ -376,6 +468,15 @@ impl StartAnswer {
         }
     }
 
+    /// Why no run belongs to this press, as a kind. `None` when one does.
+    pub const fn why_not(&self) -> Option<WhyNot> {
+        match self {
+            Self::Started { .. } | Self::Queued { .. } | Self::AlreadyStarted { .. } => None,
+            Self::Skipped => Some(WhyNot::Limit),
+            Self::NotRun { kind, .. } => Some(*kind),
+        }
+    }
+
     /// What happened, as the sentence a screen shows.
     pub fn words(&self) -> String {
         match self {
@@ -385,7 +486,7 @@ impl StartAnswer {
             Self::Skipped => {
                 "A run of this workflow is still going, so this one was skipped.".to_owned()
             }
-            Self::NotRun { why } => why.clone(),
+            Self::NotRun { why, .. } => why.clone(),
         }
     }
 }
@@ -437,8 +538,12 @@ pub struct RunRow {
     /// Where it stands or how it ended, in one sentence. For a try, the
     /// sentence reads rightly under the word "Simulated".
     pub status: String,
+    /// Who or what started it, and from where; [`StartedBy::words`] says it.
+    /// `None` only when the start of its history can no longer be read.
+    pub started_by: Option<StartedBy>,
     pub started_at: Option<Timestamp>,
-    /// When it ended, once it has.
+    /// When it ended, once it has. With `started_at` it says how long the
+    /// run took, the time it waited for a person or its turn included.
     pub ended_at: Option<Timestamp>,
     /// Started and not ended.
     pub in_progress: bool,
@@ -463,6 +568,22 @@ impl RunRow {
     fn is_after(&self, other: &Self) -> bool {
         (self.started_at, &self.run) < (other.started_at, &other.run)
     }
+}
+
+/// How the runs of one workflow stand, in one small row, so a list of
+/// workflows can say it beside each of them. It is worked out from what is
+/// kept beside each run, and no run's history is read for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestRun {
+    pub workflow: WorkflowId,
+    /// Its newest run, a try included and marked: when it started, who or
+    /// what started it, and where it stands or how it ended.
+    pub last: RunRow,
+    /// How many of its runs have started and not ended, tries and runs that
+    /// wait their turn included. One is running now when this is not 0.
+    pub going: usize,
+    /// One of its runs waits for a person, which need not be the newest.
+    pub needs_you: bool,
 }
 
 /// A start that did not happen.
@@ -583,7 +704,13 @@ pub struct RunWatch {
     pub steps: Vec<StepView>,
     /// How many entries the run's history holds.
     pub entries: u64,
+    /// Who or what started it, and from where; [`StartedBy::words`] says it.
+    /// `None` only when the start of its history can no longer be read.
+    pub started_by: Option<StartedBy>,
     pub started_at: Option<Timestamp>,
+    /// When it ended, once it has. With `started_at` it says how long the
+    /// run took, the time it waited for a person or its turn included.
+    pub ended_at: Option<Timestamp>,
     pub waiting_its_turn: bool,
     /// Why the run's history cannot be trusted, when it cannot.
     pub damage: Option<String>,
@@ -603,6 +730,48 @@ pub struct RunWatch {
     /// For a try that has ended: what it did and did not check, one sentence
     /// of each kind, in the order to show them. Empty otherwise.
     pub trial_notes: Vec<TrialNote>,
+}
+
+/// The workflow a run was made from: the version it started with and keeps
+/// to, whatever is changed later, or for a try the copy it is run on. A
+/// screen draws an opened run from this and never from the workflow as it is
+/// now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MadeFrom {
+    Kept(Arc<Definition>),
+    /// Sovra no longer has it, so the run has no picture and no steps to
+    /// show, only how it ended. Why, in plain words.
+    NotKept {
+        words: String,
+    },
+}
+
+impl MadeFrom {
+    /// `definition` when it is still kept. `trial` says the run is a try,
+    /// whose copy is kept for a while only.
+    pub fn of(definition: Option<Arc<Definition>>, trial: bool) -> Self {
+        definition.map_or_else(
+            || Self::NotKept {
+                words: if trial {
+                    "Sovra no longer has the copy of the workflow this try was run on, so it \
+                     cannot show its steps. Try the workflow again to see them."
+                } else {
+                    "Sovra no longer has the version of the workflow this run was made from, so \
+                     it cannot show its steps."
+                }
+                .to_owned(),
+            },
+            Self::Kept,
+        )
+    }
+
+    /// The workflow, when it is still kept.
+    pub fn definition(&self) -> Option<&Definition> {
+        match self {
+            Self::Kept(definition) => Some(definition),
+            Self::NotKept { .. } => None,
+        }
+    }
 }
 
 /// The action a question is about: what a yes lets through, or what the step
@@ -660,6 +829,11 @@ pub struct QuestionRow {
     pub expires_at: Option<Timestamp>,
     /// What happens when it runs out of time.
     pub when_expired: Option<WhenExpired>,
+    /// Who may answer. A screen offers the buttons only when
+    /// [`Who::Me`] is among them.
+    pub who: Vec<Who>,
+    /// Who is asked next when nobody answers in time. Empty when nobody is.
+    pub asked_next: Vec<Who>,
     /// The hash an answer must name ([`WorkflowCommand::Answer`]).
     pub content: ContentHash,
     /// Asked while the workflow is being tried. A card and the bell say so
@@ -710,15 +884,87 @@ impl QuestionRow {
             }),
             expires_at: open.wait.expiry.map(|expiry| expiry.at),
             when_expired: open.wait.expiry.map(|expiry| expiry.then),
+            who: open.wait.who.clone(),
+            asked_next: Vec::new(),
             content: open.wait.content,
             trial,
         }
+    }
+
+    /// Says who the workflow asks next when nobody answers this in time.
+    #[must_use]
+    pub fn then_asks(mut self, next: Vec<Who>) -> Self {
+        self.asked_next = next;
+        self
+    }
+
+    /// Who may answer, in a sentence: "You or Sam can answer."
+    pub fn who_words(&self) -> String {
+        let people = people_words(&self.who);
+        match people.strip_prefix("you") {
+            Some(rest) if self.who.first() == Some(&Who::Me) => format!("You{rest} can answer."),
+            Some(_) | None => format!("{people} can answer."),
+        }
+    }
+
+    /// What happens when nobody answers in time, in a sentence. `None` for a
+    /// question that waits however long it takes.
+    pub fn if_nobody_words(&self) -> Option<String> {
+        Some(match self.when_expired? {
+            WhenExpired::Refuse => "If nobody answers in time, the workflow stops.".to_owned(),
+            WhenExpired::CarryOn => {
+                "If nobody answers in time, it carries on without an answer.".to_owned()
+            }
+            WhenExpired::AskSomeoneElse => {
+                let next = if self.asked_next.is_empty() {
+                    "someone else".to_owned()
+                } else {
+                    people_words(&self.asked_next)
+                };
+                format!(
+                    "If nobody answers in time, it asks {next}. If there is still no answer, the \
+                     workflow stops."
+                )
+            }
+        })
     }
 
     /// The name this question is kept under wherever one is needed: a bell
     /// item, a card. The same question read again has the same name.
     pub fn key(&self) -> String {
         format!("{}:{}", self.run, self.wait.key())
+    }
+}
+
+/// One time a person stopped everything, while it is in force.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EverythingStopped {
+    /// This stop's own name. It holds after a restart, and no other stop
+    /// ever has it, so letting workflows run again names the stop it lifts
+    /// ([`WorkflowCommand::ResumeEverything`]).
+    pub stop: RunId,
+    /// Who stopped everything. Only the person this Sovra belongs to can.
+    pub by: Who,
+    /// Where they were. `None` when what Sovra kept of this stop can no
+    /// longer be read. It is in force all the same.
+    pub from: Option<ActedFrom>,
+}
+
+impl EverythingStopped {
+    /// Who stopped everything, and from where, in two sentences on one line.
+    pub fn words(&self) -> String {
+        let stopped = "Every workflow is stopped.";
+        let Some(from) = &self.from else {
+            return format!("{stopped} Sovra can no longer read where that was done.");
+        };
+        let who = match &self.by {
+            Who::Me => "You".to_owned(),
+            by @ Who::Person { .. } => people_words(std::slice::from_ref(by)),
+        };
+        let from = from
+            .words()
+            .map_or_else(String::new, |from| format!(", {from}"));
+        format!("{stopped} {who} stopped them{from}.")
     }
 }
 
@@ -731,8 +977,9 @@ pub struct RunsStanding {
     pub needs_you: usize,
     /// Questions waiting for an answer.
     pub questions: usize,
-    /// Who stopped everything, while everything is stopped.
-    pub everything_stopped: Option<Who>,
+    /// The stop that is in force, while everything is stopped: the last one
+    /// when it was done more than once.
+    pub everything_stopped: Option<EverythingStopped>,
 }
 
 /// What happened about running workflows.
@@ -752,7 +999,23 @@ pub enum WorkflowEvent {
     },
     /// The watched run as it stands now: the answer to
     /// [`WorkflowCommand::OpenRun`], and news of it afterwards.
-    Run { run: Box<RunWatch> },
+    Run {
+        run: Box<RunWatch>,
+        /// The workflow the run was made from. It never changes, so it comes
+        /// with the first of these for a run that is opened, and is `None`
+        /// in the news that follows. [`RunsState`] keeps it meanwhile.
+        made_from: Option<MadeFrom>,
+    },
+    /// How the runs of each workflow stand. Told once for every workflow when
+    /// the part of Sovra that runs them is up, and after that only the rows
+    /// that changed, a few times a second at most.
+    Latest {
+        /// At most [`MAX_LATEST_SHOWN`]. A workflow that never ran has none.
+        rows: Vec<LatestRun>,
+        /// These are the rows of every workflow: a row that is not among
+        /// them is gone. Otherwise the others are as they were.
+        all: bool,
+    },
     /// The newest page of the listed workflow's runs: the answer to
     /// [`WorkflowCommand::ListRuns`], and news of it afterwards.
     Runs { runs: Box<WorkflowRuns> },
@@ -814,6 +1077,12 @@ pub struct RunsState {
     pub listed: Option<Box<WorkflowRuns>>,
     /// The run being watched.
     pub watched: Option<Box<RunWatch>>,
+    /// The workflow a run was made from, and which run: see
+    /// [`Self::made_from`].
+    pub watched_from: Option<(RunId, MadeFrom)>,
+    /// How the runs of each workflow that ever ran stand, at most
+    /// [`MAX_LATEST_SHOWN`] of them.
+    pub latest: BTreeMap<WorkflowId, LatestRun>,
     pub questions: Vec<QuestionRow>,
     /// How many open questions are not in `questions`.
     pub more_questions: usize,
@@ -846,7 +1115,32 @@ impl RunsState {
                 self.last_try = Some((workflow.clone(), press.clone(), answer.clone()));
                 self.done();
             }
-            WorkflowEvent::Run { run } => self.watched = Some(run.clone()),
+            WorkflowEvent::Run { run, made_from } => {
+                if let Some(made_from) = made_from {
+                    self.watched_from = Some((run.run.clone(), made_from.clone()));
+                } else if self
+                    .watched_from
+                    .as_ref()
+                    .is_some_and(|(of, _)| *of != run.run)
+                {
+                    // What is kept is another run's, and never shown for this.
+                    self.watched_from = None;
+                }
+                self.watched = Some(run.clone());
+            }
+            WorkflowEvent::Latest { rows, all } => {
+                if *all {
+                    self.latest.clear();
+                }
+                for row in rows {
+                    // One that is there already is always brought up to date.
+                    if self.latest.len() < MAX_LATEST_SHOWN
+                        || self.latest.contains_key(&row.workflow)
+                    {
+                        self.latest.insert(row.workflow.clone(), row.clone());
+                    }
+                }
+            }
             WorkflowEvent::Runs { runs } => {
                 // The first page there is starts the list. A later one
                 // replaces the newest page and keeps the older ones.
@@ -891,9 +1185,20 @@ impl RunsState {
         }
     }
 
+    /// The workflow the watched run was made from: what a screen draws it
+    /// from. `None` while no run is watched.
+    pub fn made_from(&self) -> Option<&MadeFrom> {
+        let watched = self.watched.as_ref()?;
+        self.watched_from
+            .as_ref()
+            .filter(|(run, _)| *run == watched.run)
+            .map(|(_, made_from)| made_from)
+    }
+
     /// Stops showing the watched run. Nothing is sent.
     pub fn close_run(&mut self) {
         self.watched = None;
+        self.watched_from = None;
     }
 
     /// Stops showing the listed workflow's runs. Nothing is sent.

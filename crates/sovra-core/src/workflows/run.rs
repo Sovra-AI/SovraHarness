@@ -241,6 +241,26 @@ pub enum StartedBy {
     },
 }
 
+impl StartedBy {
+    /// Who or what started the run, and from where, in a sentence on one
+    /// line: "You started it, from Sam's phone."
+    pub fn words(&self) -> String {
+        let said = match self {
+            Self::ByHand { by, from } => {
+                let from = from
+                    .words()
+                    .map_or_else(String::new, |from| format!(", {from}"));
+                match by {
+                    Who::Me => format!("You started it{from}."),
+                    Who::Person { name } => format!("{name} started it{from}."),
+                }
+            }
+            Self::AtATime { .. } => "It started by itself at its time.".to_owned(),
+        };
+        on_one_line(&said)
+    }
+}
+
 /// What a question is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

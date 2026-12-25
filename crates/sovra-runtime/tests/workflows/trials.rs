@@ -15,7 +15,8 @@ use sovra_runtime::workflows::{
 
 use super::support::{
     CrashPoint, Life, MINUTE, Rig, act, all_waiting, ask, catalogue_reading_as, count, ended,
-    kinds, pause, question, read, say, tell, tell_the_total, text, until, when_large, workflow,
+    kinds, let_run_again, pause, question, read, say, tell, tell_the_total, text, until,
+    when_large, workflow,
 };
 
 /// Reads, tells, waits, asks, then does something that cannot be put back.
@@ -613,7 +614,7 @@ async fn nothing_is_tried_while_everything_is_stopped_and_a_trial_going_is_stopp
     assert_eq!(driver.report().await.unwrap().not_run, []);
 
     // Once workflows may run again, the same press is tried.
-    driver.resume_everything().await.unwrap();
+    let_run_again(&driver).await;
     let tried = rig.try_it(&driver, "hello", "try-2").await;
     question(&driver, &tried).await;
     assert_eq!(rig.world.calls(), []);

@@ -19,6 +19,7 @@ use sovra_core::workflows::{
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 
+use super::control::EveryStop;
 use super::copies::TrialCopies;
 use super::run::{RunEnd, RunExit, RunFacts, Seed, Shared, Turn, carry, sentence};
 use super::signals::{AnswerAsk, Mailbox, Pending, Said, StoppedBy};
@@ -72,6 +73,8 @@ enum Request {
         reply: oneshot::Sender<(Result<(), WorkflowError>, Waiting)>,
     },
     ResumeEverything {
+        stop: RunId,
+        by: StoppedBy,
         reply: oneshot::Sender<Result<(), DriverError>>,
     },
     Recovered {
@@ -143,6 +146,17 @@ impl Notices {
             Err(broadcast::error::RecvError::Closed) => None,
         }
     }
+
+    /// The next notice when there is one already. It never waits.
+    pub(crate) fn next_already_here(&mut self) -> Option<Notice> {
+        match self.inner.try_recv() {
+            Ok(notice) => Some(notice),
+            Err(broadcast::error::TryRecvError::Lagged(count)) => Some(Notice::Missed { count }),
+            Err(broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed) => {
+                None
+            }
+        }
+    }
 }
 
 impl WorkflowDriver {
@@ -162,7 +176,7 @@ impl WorkflowDriver {
     ) -> Result<Self, DriverError> {
         let owner = ports.store.next_owner().await?;
         let in_progress = ports.store.runs_in_progress().await?;
-        let stopped = control::stopped_by(ports.store.as_ref(), &in_progress).await;
+        let stopped = control::stop_in_force(ports.store.as_ref(), &in_progress).await;
         let unfinished: Vec<(RunId, WorkflowId)> = in_progress
             .into_iter()
             .filter(|(_, workflow)| !control::is_marker(workflow))
@@ -356,8 +370,19 @@ impl WorkflowDriver {
 
     /// Lets workflows start again after [`Self::stop_everything`]. Runs that
     /// were stopped stay stopped.
-    pub async fn resume_everything(&self) -> Result<(), DriverError> {
-        self.ask(|reply| Request::ResumeEverything { reply })
+    ///
+    /// `stop` is the stop being lifted ([`DriverReport::everything_stopped`]).
+    /// Refused with [`DriverError::AnotherStop`], and nothing starts, when it
+    /// is not the one in force. Nothing being stopped is no fault. `by` and
+    /// `from` say who lets them run, and where they were.
+    pub async fn resume_everything(
+        &self,
+        stop: &RunId,
+        by: Who,
+        from: ActedFrom,
+    ) -> Result<(), DriverError> {
+        let (stop, by) = (stop.clone(), StoppedBy { who: by, from });
+        self.ask(|reply| Request::ResumeEverything { stop, by, reply })
             .await?
     }
 
@@ -397,6 +422,7 @@ impl WorkflowDriver {
             trial: state.is_trial(),
             state,
             view,
+            definition,
             damage,
             waiting_its_turn: standing.waiting_its_turn,
             set_aside: standing.set_aside,
@@ -512,11 +538,10 @@ struct Supervisor {
     known: BTreeMap<RunId, Known>,
     set_aside: BTreeMap<RunId, SetAside>,
     not_run: VecDeque<NotRun>,
-    /// Who stopped everything, while everything is stopped.
-    stopped: Option<StoppedBy>,
-    /// The stop of everything is in force and not written down yet: when to
-    /// try again, and the name of the marker run that says it.
-    unwritten: Option<(tokio::time::Instant, RunId)>,
+    /// The stop that is in force, while everything is stopped.
+    stopped: Option<EveryStop>,
+    /// It is not written down yet: when to try again.
+    unwritten: Option<tokio::time::Instant>,
     /// Stops that were asked for and are not known to be in their run's
     /// journal. Each goes with every task its run is given until one ends
     /// with the stop written down, so a run whose stop the store did not
@@ -541,7 +566,7 @@ impl Supervisor {
     fn new(
         shared: Arc<Shared>,
         unfinished: Vec<(RunId, WorkflowId)>,
-        stopped: Option<StoppedBy>,
+        stopped: Option<EveryStop>,
     ) -> Self {
         let runs = || unfinished.iter().map(|(run, _)| run.clone());
         Self {
@@ -574,7 +599,7 @@ impl Supervisor {
             self.fill_slots();
             let retry_at = self.faulted.front().map(|(at, _)| *at);
             let give_up_at = self.waiting_starts.front().map(|start| start.give_up_at);
-            let write_at = self.unwritten.as_ref().map(|(at, _)| *at);
+            let write_at = self.unwritten;
             tokio::select! {
                 request = inbox.recv() => {
                     let Some(request) = request else { break };
@@ -637,8 +662,8 @@ impl Supervisor {
             Request::StopEverything { by, reply } => {
                 let _ = reply.send(self.stop_everything(by).await);
             }
-            Request::ResumeEverything { reply } => {
-                let _ = reply.send(self.resume_everything().await);
+            Request::ResumeEverything { stop, by, reply } => {
+                let _ = reply.send(self.resume_everything(&stop, &by).await);
             }
             Request::Recovered { reply } => {
                 if self.recovering.is_empty() {
@@ -675,8 +700,7 @@ impl Supervisor {
         queued.sort_by_key(|(run, known)| (known.started_at, *run));
         DriverReport {
             owner: self.shared.owner,
-            everything_stopped: self.stopped.as_ref().map(|by| by.who.clone()),
-            everything_stopped_from: self.stopped.as_ref().map(|by| by.from.clone()),
+            everything_stopped: self.stopped.as_ref().map(EveryStop::told),
             stops_not_saved: self.stops.keys().cloned().collect(),
             run_tasks: self.active.len(),
             runs_known: self.known.len(),
@@ -922,8 +946,10 @@ impl Supervisor {
     fn spawn(&mut self, run: RunId, seed: Seed, turn: Turn, mut first: Pending) {
         // While everything is stopped no run goes on, whatever it is looked
         // at for.
-        if let Some(by) = &self.stopped {
-            self.stops.entry(run.clone()).or_insert_with(|| by.clone());
+        if let Some(stop) = &self.stopped {
+            self.stops
+                .entry(run.clone())
+                .or_insert_with(|| stop.by.clone());
         }
         self.keep_stop(&run, &first);
         if let Some(by) = self.stops.get(&run) {
@@ -1359,8 +1385,22 @@ impl Supervisor {
     }
 
     async fn stop_everything(&mut self, by: StoppedBy) -> (Result<(), WorkflowError>, Waiting) {
-        // In force at once, whatever the store says next.
-        self.stopped = Some(by.clone());
+        // In force at once, whatever the store says next. Its name is new
+        // each time, so whoever lifts a stop lifts the one they were shown.
+        let stop = mint_run_id().unwrap_or_else(|_| {
+            // No other driver has this owner number, and no two stops of one
+            // driver are made in the same millisecond by a person.
+            RunId::new(format!(
+                "stop-{}-{}",
+                self.shared.owner,
+                self.shared.now().0
+            ))
+        });
+        self.stopped = Some(EveryStop {
+            stop,
+            by: by.clone(),
+            readable: true,
+        });
         self.shared
             .tell(Notice::EverythingStopped { stopped: true });
         tracing::warn!("every workflow stopped");
@@ -1377,18 +1417,14 @@ impl Supervisor {
     /// it, it is tried again later, under the same name, for as long as
     /// everything is stopped.
     async fn write_down_the_stop(&mut self) -> Result<(), WorkflowError> {
-        let marker = self.unwritten.take().map(|(_, marker)| marker);
-        let Some(by) = self.stopped.clone() else {
+        self.unwritten = None;
+        let Some(EveryStop { stop, by, .. }) = self.stopped.clone() else {
             return Ok(());
-        };
-        let marker = match marker {
-            Some(marker) => marker,
-            None => mint_run_id()?,
         };
         let store = Arc::clone(&self.shared.ports.store);
         let written = control::remember_stop(
             store.as_ref(),
-            marker.clone(),
+            stop,
             self.shared.owner,
             self.shared.now(),
             by,
@@ -1397,19 +1433,23 @@ impl Supervisor {
         if let Err(error) = &written {
             tracing::warn!(%error, "that everything is stopped could not be written down; trying again");
             let at = tokio::time::Instant::now() + self.shared.ports.settings.retry_nap;
-            self.unwritten = Some((at, marker));
+            self.unwritten = Some(at);
         }
         written
     }
 
-    async fn resume_everything(&mut self) -> Result<(), DriverError> {
-        if self.stopped.is_none() {
+    async fn resume_everything(&mut self, stop: &RunId, by: &StoppedBy) -> Result<(), DriverError> {
+        let Some(in_force) = &self.stopped else {
             return Ok(());
+        };
+        if in_force.stop != *stop {
+            return Err(DriverError::AnotherStop);
         }
         control::forget_stop(
             self.shared.ports.store.as_ref(),
             self.shared.owner,
             self.shared.now(),
+            by,
         )
         .await?;
         self.stopped = None;
