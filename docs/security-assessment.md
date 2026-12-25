@@ -1117,8 +1117,18 @@ folder is treated as an ordinary folder.
   workflow on is recorded with the phone's name (test:
   `a_workflow_turned_on_from_a_phone_is_recorded_as_turned_on_there`), and so is turning
   one off, in the runs it stops as well (test:
-  `a_workflow_turned_off_on_a_phone_says_so_in_the_runs_it_stops`). Where a change, a yes
-  to a suggestion or a delete was made is not recorded.
+  `a_workflow_turned_off_on_a_phone_says_so_in_the_runs_it_stops`). The phones a workflow
+  was changed from are kept with each version, a yes to a suggestion included, and a
+  delete says where it was made (test:
+  `what_is_done_on_a_phone_is_written_down_as_done_there`). Where a workflow was made, an
+  undo, a redo, a version kept or brought back, and a suggestion declined are not
+  recorded, and neither is a delete from the Artifacts page.
+- What Sovra's helper is given can read workflows and suggest changes. A person's door to
+  the desk, `PersonDesk`, is a separate thing that the helper's tools are never given
+  (test: `nothing_the_helper_is_given_reaches_the_persons_door`).
+- A version in use that cannot be read is not compared. The pane says that it cannot, and
+  shows everything the new version can do before it is used (test:
+  `a_version_in_use_that_cannot_be_read_is_said_and_everything_is_shown_before_another_is_used`).
 - A copy has the default permissions for new files until those of the original are set on
   it. On Linux and macOS it can then still be run as a program if the original could.
 - The records of file actions have owner-only permissions on Linux and macOS, not on

@@ -63,7 +63,10 @@ impl WorkflowPane {
             ),
             Sheet::UseVersion { read } => self.frame(
                 "workflow-use-sheet",
-                "This version can do more than the one in use",
+                match view.in_use_reads {
+                    Some(Err(_)) => "Read what this can do before you use it",
+                    Some(Ok(_)) | None => "This version can do more than the one in use",
+                },
                 Self::use_version(view, *read, cx),
                 cx,
             ),
@@ -512,7 +515,7 @@ impl WorkflowPane {
                         .danger()
                         .on_click(cx.listener(move |pane, _, _, cx| {
                             if sure {
-                                pane.ask(|id| DeskCommand::Delete { id }, cx);
+                                pane.delete_now(cx);
                             } else {
                                 pane.sheet = Sheet::Delete { sure: true };
                                 pane.keyboard = Some(super::Keyboard::Sheet);
@@ -529,10 +532,30 @@ impl WorkflowPane {
     /// is put into use, and asked once.
     fn use_version(view: &WorkflowView, read: DefinitionHash, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        // What the version in use can do is not known, so there is no list of
+        // what is more: the person reads all of it.
+        let unknown = match &view.in_use_reads {
+            Some(Err(why)) => Some(why.clone()),
+            Some(Ok(_)) | None => None,
+        };
         v_flex()
             .w_full()
             .min_w_0()
             .gap(t.space.small)
+            .children(unknown.map(|why| {
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.small)
+                    .child(parts::said(
+                        "workflow-use-why",
+                        why,
+                        Role::Note,
+                        Tone::Plain,
+                        cx,
+                    ))
+                    .child(Self::card(view, cx))
+            }))
             .children(view.widened_since_on.iter().enumerate().map(|(at, more)| {
                 parts::signed(
                     ("workflow-use-widens", at),

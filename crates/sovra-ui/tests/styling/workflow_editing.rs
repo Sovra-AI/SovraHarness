@@ -194,6 +194,7 @@ fn sent_edits(desk: &Desk, model: &Model) -> Vec<Edit> {
             id,
             edits,
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         },
     ] = sent.as_slice()
     else {
@@ -267,11 +268,13 @@ fn the_list_is_shown_first_where_the_picture_reads_badly_and_the_choice_is_kept(
                 // Which one is showing is said in words, not by colour alone.
                 assert!(label(window, shown).ends_with(". Showing"), "{where_}");
                 assert!(!label(window, other).ends_with(". Showing"), "{where_}");
-                // There is no tab for runs: nothing shows a run yet.
-                assert!(!there(window, "workflow-tab-runs"), "{where_}");
                 check_fits(
                     window,
-                    &["workflow-tab-flow", "workflow-tab-steps"],
+                    &[
+                        "workflow-tab-flow",
+                        "workflow-tab-steps",
+                        "workflow-tab-runs",
+                    ],
                     &where_,
                 );
                 // What is shown has room: it is never squeezed to a strip.

@@ -78,10 +78,12 @@ pub(super) fn next(view: &WorkflowView) -> Next {
     match view.next {
         Some(NextStep::Finish) => Next::Finish,
         Some(NextStep::Try) => Next::Try,
-        Some(NextStep::TurnOn) | None if suggestion_waits(view) => Next::Answer,
-        // The band of changes that are not in use has its own way to use them.
         Some(NextStep::TurnOn) if !view.on => Next::TurnOn,
-        Some(NextStep::TurnOn) | None => Next::Nothing,
+        // The band of changes that are not in use has its own way to use them.
+        Some(NextStep::TurnOn) => Next::Nothing,
+        // Nothing is left to do but to answer.
+        None if suggestion_waits(view) => Next::Answer,
+        None => Next::Nothing,
     }
 }
 
@@ -478,6 +480,7 @@ impl WorkflowPane {
     }
 
     fn look_at(&mut self, shown: Shown) {
+        self.leave_runs_tab();
         self.running.shown = Some(shown);
         self.sheet = Sheet::None;
         self.more_open = false;

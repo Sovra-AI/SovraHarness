@@ -414,6 +414,7 @@ fn what_is_typed_is_saved_before_it_is_tried(cx: &mut TestAppContext) {
             id: model.id(),
             edits: vec![edit.clone()],
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         })]
     );
     desk.tell(cx, model.edit(&[edit]));

@@ -430,6 +430,7 @@ impl WorkflowPane {
             self.more_open = false;
             self.renaming = false;
             self.happened = None;
+            self.leave_runs_tab();
             self.running.start_over();
             self.title.clear();
             self.list.update(cx, |list, cx| list.set_selected(None, cx));
@@ -878,11 +879,13 @@ impl WorkflowPane {
             });
         self.problem = None;
         self.refused = Refused::UnderTheTab;
+        let from = self.person_at(cx);
         let sent = self.send(
             DeskCommand::ApplyEdits {
                 id,
                 edits,
                 by: Proposer::Person,
+                from,
             },
             cx,
         );
@@ -1033,7 +1036,9 @@ impl WorkflowPane {
     /// Puts the version of the workflow the person `read` into use. Two
     /// things are shown first, and the person asked once: what Sovra's helper
     /// built into a workflow that has never been on, and what a version can
-    /// do that the one in use cannot. `asked` is whether that was done.
+    /// do that the one in use cannot. When the one in use cannot be read,
+    /// nobody knows what is more, so all it can do is shown. `asked` is
+    /// whether that was done.
     fn turn_on(&mut self, read: DefinitionHash, asked: bool, cx: &mut Context<Self>) {
         let Some(view) = self.open_view(cx) else {
             return;
@@ -1049,7 +1054,7 @@ impl WorkflowPane {
             None
         } else if view.helper_built {
             Some(Sheet::HelperBuilt { read })
-        } else if view.widened_since_on.is_empty() {
+        } else if view.widened_since_on.is_empty() && !matches!(view.in_use_reads, Some(Err(_))) {
             None
         } else {
             Some(Sheet::UseVersion { read })
@@ -1099,11 +1104,13 @@ impl WorkflowPane {
             return;
         }
         self.problem = None;
+        let by = self.person_at(cx);
         self.ask(
             |id| DeskCommand::AcceptProposal {
                 id,
                 proposal,
                 seen: now,
+                by,
             },
             cx,
         );
@@ -1117,6 +1124,12 @@ impl WorkflowPane {
             .map_or(PersonAt::ThisComputer, |shell| {
                 crate::workflow_panel::person_at(shell.read(cx).workspace(), cx)
             })
+    }
+
+    /// The last yes to **Delete**.
+    fn delete_now(&mut self, cx: &mut Context<Self>) {
+        let by = self.person_at(cx);
+        self.ask(|id| DeskCommand::Delete { id, by }, cx);
     }
 
     /// **Turn off**, from wherever it was pressed.

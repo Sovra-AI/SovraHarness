@@ -186,7 +186,7 @@ fn a_workflow_counts_as_used_from_its_first_turn_on_and_stays_so_when_off() {
     let mut record = DeskRecord::default();
     assert_eq!(record.used(), Used::Never);
     record.add_proposal(vec![Edit::Tidy], Timestamp(1));
-    record.note_change(Proposer::Helper);
+    record.note_change(Proposer::Helper, &PersonAt::ThisComputer);
     assert_eq!(record.used(), Used::Never, "only turning on makes it used");
     record.turn_on(says_hello().hash(), 0, PersonAt::ThisComputer, Timestamp(2));
     assert_eq!(record.used(), Used::HasBeen);
@@ -203,12 +203,12 @@ fn a_never_on_workflow_says_when_the_helper_built_parts_of_it() {
     let working = says_hello();
     let mut record = DeskRecord::default();
     assert!(!view_of(&working, &record, &[]).helper_built);
-    record.note_change(Proposer::Person);
+    record.note_change(Proposer::Person, &PersonAt::ThisComputer);
     assert!(
         !view_of(&working, &record, &[]).helper_built,
         "the person's own"
     );
-    record.note_change(Proposer::Helper);
+    record.note_change(Proposer::Helper, &PersonAt::ThisComputer);
     assert!(view_of(&working, &record, &[]).helper_built);
 
     // Keeping a version starts "who changed it since" afresh. The helper's
@@ -222,7 +222,7 @@ fn a_never_on_workflow_says_when_the_helper_built_parts_of_it() {
     // from then on a helper's widening change waits for them.
     record.turn_on(working.hash(), 0, PersonAt::ThisComputer, Timestamp(6));
     assert!(!view_of(&working, &record, &versions).helper_built);
-    record.note_change(Proposer::Helper);
+    record.note_change(Proposer::Helper, &PersonAt::ThisComputer);
     assert!(!view_of(&working, &record, &versions).helper_built);
 }
 
@@ -385,11 +385,13 @@ fn every_command() -> Vec<DeskCommand> {
             id: id.clone(),
             edits: vec![Edit::Tidy],
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         },
         DeskCommand::AcceptProposal {
             id: id.clone(),
             proposal: ProposalId(0),
             seen: says_hello().hash(),
+            by: PersonAt::ThisComputer,
         },
         DeskCommand::DeclineProposal {
             id: id.clone(),
@@ -411,7 +413,10 @@ fn every_command() -> Vec<DeskCommand> {
             id: id.clone(),
             by: PersonAt::ThisComputer,
         },
-        DeskCommand::Delete { id },
+        DeskCommand::Delete {
+            id,
+            by: PersonAt::ThisComputer,
+        },
         DeskCommand::ResolveFolder {
             request_id: 2,
             location: "/home/sam/Invoices".into(),
@@ -564,7 +569,7 @@ fn what_a_person_made_is_kept_once_before_a_run_of_the_helpers_changes() {
     // Nobody has changed it since the last version: there is one already.
     assert!(!record.keeps_before(Proposer::Helper, &working));
     // The person's own change never needs one.
-    record.note_change(Proposer::Person);
+    record.note_change(Proposer::Person, &PersonAt::ThisComputer);
     assert!(!record.keeps_before(Proposer::Person, &working));
     assert!(record.keeps_before(Proposer::Helper, &working));
 
@@ -578,10 +583,10 @@ fn what_a_person_made_is_kept_once_before_a_run_of_the_helpers_changes() {
     );
     for _ in 0..3 {
         assert!(!record.keeps_before(Proposer::Helper, &working));
-        record.note_change(Proposer::Helper);
+        record.note_change(Proposer::Helper, &PersonAt::ThisComputer);
     }
     // Until the person has changed it again.
-    record.note_change(Proposer::Person);
+    record.note_change(Proposer::Person, &PersonAt::ThisComputer);
     assert!(record.keeps_before(Proposer::Helper, &working));
 
     // There is nothing to keep of a workflow with only a name.
@@ -823,39 +828,50 @@ fn each_reason_a_workflow_stays_off_has_a_kind_and_the_kinds_say_what_comes_next
     let worked = Tried::new(hash, Timestamp(1), true, None);
 
     assert_eq!(kinds(&facts), [StaysOff::NotTried]);
-    assert_eq!(next(&facts), NextStep::Try);
+    assert_eq!(next(&facts), Some(NextStep::Try));
     let tried = TurnOnFacts {
         tried: Some(&failed),
         ..facts
     };
     assert_eq!(kinds(&tried), [StaysOff::TryFailed]);
-    assert_eq!(next(&tried), NextStep::Try);
+    assert_eq!(next(&tried), Some(NextStep::Try));
     let cannot = TurnOnFacts {
         can_try: false,
         ..facts
     };
     assert_eq!(kinds(&cannot), [StaysOff::CannotTry]);
 
-    // Nothing is left, and a suggestion that waits does not change that. It
-    // does stop the workflow being turned on, and says so by its kind.
+    // Nothing is left, so it can be turned on. A suggestion that waits stops
+    // that, and is a mark of its own: no other next step is named.
     let ready = TurnOnFacts {
         tried: Some(&worked),
         ..facts
     };
     assert_eq!(kinds(&ready), []);
-    assert_eq!(next(&ready), NextStep::TurnOn);
+    assert_eq!(next(&ready), Some(NextStep::TurnOn));
     let waiting = TurnOnFacts {
         proposals_waiting: 2,
         ..ready
     };
     assert_eq!(kinds(&waiting), [StaysOff::SuggestionWaiting]);
-    assert_eq!(next(&waiting), NextStep::TurnOn);
+    assert_eq!(next(&waiting), None);
+    // Trying it can still be done beside the suggestion.
+    let to_try = TurnOnFacts {
+        proposals_waiting: 1,
+        ..facts
+    };
+    assert_eq!(
+        kinds(&to_try),
+        [StaysOff::NotTried, StaysOff::SuggestionWaiting]
+    );
+    assert_eq!(next(&to_try), Some(NextStep::Try));
     let other = Definition::draft(WorkflowId::from("w"), "Another").hash();
     let looked_at_another = TurnOnFacts {
         seen: Some(other),
         ..ready
     };
     assert_eq!(kinds(&looked_at_another), [StaysOff::Changed]);
+    assert_eq!(next(&looked_at_another), None);
 
     // What is to fix names what was found and the step it is about, so a
     // button can lead there. Past a few, the rest is one reason more.
@@ -896,13 +912,60 @@ fn each_reason_a_workflow_stays_off_has_a_kind_and_the_kinds_say_what_comes_next
     );
     assert_eq!(found.last(), Some(&StaysOff::MoreToFix));
     assert_eq!(found.len(), BLOCKERS_SHOWN + 1);
-    assert_eq!(next(&unfinished), NextStep::Finish);
+    assert_eq!(next(&unfinished), Some(NextStep::Finish));
+    let unfinished = TurnOnFacts {
+        proposals_waiting: 1,
+        ..unfinished
+    };
+    assert_eq!(next(&unfinished), Some(NextStep::Finish));
 
     // The words are the same everywhere a workflow is listed.
     assert_eq!(
         [NextStep::Finish, NextStep::Try, NextStep::TurnOn].map(NextStep::words),
         ["Not ready yet", "Ready to try", "Ready to turn on"]
     );
+}
+
+#[test]
+fn a_workflow_that_anything_keeps_off_is_never_called_ready_to_turn_on() {
+    let every = [
+        StaysOff::Changed,
+        StaysOff::ToFix {
+            finding: FindingKind::Blank,
+            step: None,
+        },
+        StaysOff::MoreToFix,
+        StaysOff::NotTried,
+        StaysOff::TryFailed,
+        StaysOff::CannotTry,
+        StaysOff::SuggestionWaiting,
+    ];
+    // A kind added later has to be put in the list above.
+    for kind in &every {
+        match kind {
+            StaysOff::Changed
+            | StaysOff::ToFix { .. }
+            | StaysOff::MoreToFix
+            | StaysOff::NotTried
+            | StaysOff::TryFailed
+            | StaysOff::CannotTry
+            | StaysOff::SuggestionWaiting => {}
+        }
+    }
+    // Every way these can come together, and only none of them is ready.
+    for together in 0..1_u32 << every.len() {
+        let reasons: Vec<TurnOnReason> = every
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| together & (1 << index) != 0)
+            .map(|(_, kind)| TurnOnReason::new(kind.clone(), "Something keeps it off."))
+            .collect();
+        assert_eq!(
+            NextStep::after(&reasons) == Some(NextStep::TurnOn),
+            reasons.is_empty(),
+            "{reasons:?}"
+        );
+    }
 }
 
 #[test]
@@ -1077,18 +1140,47 @@ fn a_new_record_is_off_and_nobody_has_changed_anything() {
 #[test]
 fn who_changed_a_workflow_is_news_once_for_each() {
     let mut record = DeskRecord::default();
-    assert!(record.note_change(Proposer::Helper));
-    assert!(!record.note_change(Proposer::Helper));
+    assert!(record.note_change(Proposer::Helper, &PersonAt::ThisComputer));
+    assert!(!record.note_change(Proposer::Helper, &PersonAt::ThisComputer));
     assert_eq!(record.since_version.words(), "Sovra's helper");
-    assert!(record.note_change(Proposer::Person));
-    assert!(!record.note_change(Proposer::Person));
+    assert!(record.note_change(Proposer::Person, &PersonAt::ThisComputer));
+    assert!(!record.note_change(Proposer::Person, &PersonAt::ThisComputer));
     assert_eq!(record.since_version.words(), "you and Sovra's helper");
+}
+
+#[test]
+fn the_phones_a_workflow_was_changed_from_are_kept_with_the_version() {
+    let phone = |device: &str| PersonAt::Phone {
+        device: device.to_owned(),
+    };
+    let mut record = DeskRecord::default();
+    assert!(!serde_json::to_string(&record).unwrap().contains("phones"));
+    record.note_change(Proposer::Person, &PersonAt::ThisComputer);
+    // The phone is news although the person has changed it already, once.
+    assert!(record.note_change(Proposer::Person, &phone("Kitchen phone")));
+    assert!(!record.note_change(Proposer::Person, &phone("Kitchen phone")));
+    // A name is tidied like the names in the runs, and only a few are kept.
+    assert!(record.note_change(Proposer::Helper, &phone("Work\nphone")));
+    for index in 0..10 {
+        record.note_change(Proposer::Person, &phone(&format!("Phone {index}")));
+    }
+    assert_eq!(record.phones_since_version.len(), MAX_PHONES_NAMED);
+    assert_eq!(record.phones_since_version[0], "Kitchen phone");
+    assert!(!record.phones_since_version[1].contains('\n'));
+
+    let working = says_hello();
+    record.note_version(0, Timestamp(5), working.hash(), Vec::new(), KeptWhy::Asked);
+    assert_eq!(record.phones_since_version, Vec::<String>::new());
+    let record = DeskRecord::from_json(&serde_json::to_string(&record).unwrap()).unwrap();
+    let row = &view_of(&working, &record, &[kept(&working, 5)]).versions[0];
+    assert_eq!(row.phones.len(), MAX_PHONES_NAMED);
+    assert_eq!(row.phones[0], "Kitchen phone");
 }
 
 #[test]
 fn a_kept_version_records_who_changed_it_and_what_it_widened_and_starts_afresh() {
     let mut record = DeskRecord::default();
-    record.note_change(Proposer::Helper);
+    record.note_change(Proposer::Helper, &PersonAt::ThisComputer);
     let working = says_hello();
     let widened = widened_words(
         &Definition::draft(id(), "Say hello"),
@@ -1152,7 +1244,7 @@ fn suggestions_get_names_that_are_never_used_twice() {
 fn a_record_is_saved_and_read_back_whole() {
     let mut record = DeskRecord::default();
     let working = says_hello();
-    record.note_change(Proposer::Person);
+    record.note_change(Proposer::Person, &PersonAt::ThisComputer);
     record.note_version(
         0,
         Timestamp(9),
@@ -1161,7 +1253,7 @@ fn a_record_is_saved_and_read_back_whole() {
         KeptWhy::TurnedOn,
     );
     record.turn_on(working.hash(), 0, PersonAt::ThisComputer, Timestamp(9));
-    record.note_change(Proposer::Helper);
+    record.note_change(Proposer::Helper, &PersonAt::ThisComputer);
     record.add_proposal(vec![add(1, notify("tell"))], Timestamp(12));
     record.revision = 4;
     let row = record.row(&id()).unwrap();
@@ -1267,6 +1359,7 @@ fn changes_made_after_turning_on_are_not_in_use_and_say_what_they_widen() {
     let same = view_of(&turned_on, &record, &versions);
     assert!(same.on && !same.changes_not_in_use);
     assert_eq!(same.widened_since_on, []);
+    assert_eq!(same.in_use_reads, None, "it is the version in use");
     assert!(same.versions[0].in_use);
 
     // Moving a box is not a change to what is in use.
@@ -1289,6 +1382,22 @@ fn changes_made_after_turning_on_are_not_in_use_and_say_what_they_widen() {
             .any(|widening| widening.kind == WideningKind::NewAction)
     );
     assert!(WorkflowRow::of(&changed).changes_not_in_use);
+    // The version in use reads as it did when it was turned on.
+    assert_eq!(
+        changed.in_use_reads,
+        Some(Ok(same.sentences.clone())),
+        "what a screen puts beside the version here"
+    );
+    assert_ne!(changed.sentences, same.sentences);
+
+    // A version in use that cannot be read is said, and never passed off as
+    // one that can do no less than the version here.
+    let lost = view_of(&wider, &record, &[]);
+    assert_eq!(lost.widened_since_on, []);
+    let Some(Err(why)) = lost.in_use_reads else {
+        panic!("the version in use is gone");
+    };
+    assert!(why.contains("can no longer be found"), "{why}");
 
     // A change that widens nothing is still a change not in use.
     let renamed = apply_edits(&turned_on, &[rename("Greet")], &catalogue)
@@ -1314,7 +1423,7 @@ fn the_versions_are_listed_newest_first_with_what_the_desk_noted() {
         .definition;
     let versions = [kept(&first, 10), kept(&second, 30), kept(&first, 50)];
     let mut record = DeskRecord::default();
-    record.note_change(Proposer::Person);
+    record.note_change(Proposer::Person, &PersonAt::ThisComputer);
     record.note_version(
         0,
         Timestamp(10),
@@ -1322,7 +1431,7 @@ fn the_versions_are_listed_newest_first_with_what_the_desk_noted() {
         vec!["A".into()],
         KeptWhy::Asked,
     );
-    record.note_change(Proposer::Helper);
+    record.note_change(Proposer::Helper, &PersonAt::ThisComputer);
     record.note_version(
         1,
         Timestamp(30),

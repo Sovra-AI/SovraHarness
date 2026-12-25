@@ -13,7 +13,7 @@ use sovra_core::Timestamp;
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::PersonAt;
 use sovra_core::workflow_runs::{
-    EverythingStopped, LatestRun, NotRunRow, RunRow, RunsStanding, StopWhat, WhyNot,
+    EverythingStopped, LatestRun, NotRunRow, RunRow, RunsStanding, StopWhat, TryAnswer, WhyNot,
     WorkflowCommand, WorkflowEvent, WorkflowRuns,
 };
 use sovra_core::workflows::{ActedFrom, PhoneName, RunCursor, RunId, StartedBy, Who};
@@ -184,6 +184,51 @@ fn runs_are_listed_newest_first_a_page_at_a_time_and_opened_as_they_were(cx: &mu
     click(&desk, cx, "workflow-tab-runs");
     desk.with(cx, |window, _| {
         assert!(label(window, ("workflow-run-row", 2usize)).ends_with(" This one is on screen"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_new_run_and_another_workflow_are_never_hidden_behind_the_list_of_runs(
+    cx: &mut TestAppContext,
+) {
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let model = morning();
+    open(&desk, cx, &model);
+    // A try that is started from the list is shown, not left in the list, and
+    // the way of looking that was picked is there again.
+    click(&desk, cx, "workflow-tab-flow");
+    click(&desk, cx, "workflow-tab-runs");
+    click(&desk, cx, "workflow-try");
+    let sent = asked(&desk);
+    let [WorkflowCommand::TryNow { press, .. }] = sent.as_slice() else {
+        panic!("one try is asked for: {sent:?}");
+    };
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::TryAnswered {
+            workflow: model.id(),
+            press: press.clone(),
+            answer: TryAnswer::Started {
+                run: RunId::from("t1"),
+            },
+        },
+    );
+    hear(&desk, cx, opened(&model, watch(&model, "t1", true)));
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-runs"));
+        assert!(there(window, "workflow-flow-canvas"));
+    });
+    // Another workflow opens on its steps, not on its runs.
+    click(&desk, cx, "workflow-run-close");
+    click(&desk, cx, "workflow-tab-runs");
+    desk.with(cx, |window, _| assert!(there(window, "workflow-runs")));
+    let mut other = Model::new("w2", "Evening summary", &[add(0, wait("pause"))]);
+    other.turned_on();
+    desk.open(cx, &other);
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-runs"));
+        assert!(there(window, "workflow-flow-canvas"));
     });
 }
 

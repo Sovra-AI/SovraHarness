@@ -261,7 +261,9 @@ impl Shell {
     /// every delete.
     fn delete_unreadable_workflow(&mut self, row: &WorkflowRow, cx: &mut Context<Self>) {
         if self.confirm_delete(format!("workflow:{}", row.id), cx) {
-            send(DeskCommand::Delete { id: row.id.clone() }, cx);
+            let by = crate::workflow_panel::person_at(self.workspace(), cx);
+            let id = row.id.clone();
+            send(DeskCommand::Delete { id, by }, cx);
         }
     }
 

@@ -166,7 +166,7 @@ pub(crate) fn status_line(view: &WorkflowView) -> String {
         (false, _) if to_fill > 0 => format!("Draft: {} to fill in", things(to_fill)),
         (false, _) if waiting > 0 => "A change is waiting for your answer".to_owned(),
         (false, _) if was_on => "Off".to_owned(),
-        (false, _) => view.next.unwrap_or(NextStep::TurnOn).words().to_owned(),
+        (false, _) => view.next.map_or("Off", NextStep::words).to_owned(),
     }
 }
 
@@ -258,7 +258,17 @@ pub(crate) const fn kept_why(why: Option<KeptWhy>) -> &'static str {
 /// Who changed the workflow before a version was kept, as a sentence.
 pub(crate) fn changed_by(row: &VersionRow) -> String {
     match row.proposed_by {
-        Some(by) if by.person || by.helper => format!("Changed by {}.", by.words()),
+        Some(by) if by.person || by.helper => {
+            let who = by.words();
+            // The person's phones: they made the change there, or said yes to
+            // the helper's.
+            let on = row.phones.join(" and ");
+            match (on.is_empty(), by.person) {
+                (true, _) => format!("Changed by {who}."),
+                (false, true) => format!("Changed by {who}, also from {on}."),
+                (false, false) => format!("Changed by {who}, with your yes from {on}."),
+            }
+        }
         Some(_) => "Nothing was changed before it was kept.".to_owned(),
         None => "Sovra has no note of who changed it.".to_owned(),
     }
@@ -604,6 +614,7 @@ mod tests {
                 person: true,
                 helper: true,
             }),
+            phones: Vec::new(),
             why: Some(KeptWhy::TurnedOn),
             widened: Vec::new(),
             in_use: true,
@@ -611,6 +622,25 @@ mod tests {
         assert_eq!(version_title(&row), "Version 1");
         assert_eq!(changed_by(&row), "Changed by you and Sovra's helper.");
         assert_eq!(kept_why(row.why), "Kept when the workflow was turned on.");
+        let on_a_phone = VersionRow {
+            phones: vec!["Kitchen phone".to_owned()],
+            ..row.clone()
+        };
+        assert_eq!(
+            changed_by(&on_a_phone),
+            "Changed by you and Sovra's helper, also from Kitchen phone."
+        );
+        let yes_on_a_phone = VersionRow {
+            proposed_by: Some(Authors {
+                person: false,
+                helper: true,
+            }),
+            ..on_a_phone
+        };
+        assert_eq!(
+            changed_by(&yes_on_a_phone),
+            "Changed by Sovra's helper, with your yes from Kitchen phone."
+        );
         let unknown = VersionRow {
             proposed_by: None,
             why: None,

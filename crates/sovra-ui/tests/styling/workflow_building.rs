@@ -233,7 +233,8 @@ impl Model {
     pub(super) fn edit(&mut self, edits: &[Edit]) -> DeskEvent {
         let applied = apply_edits(&self.definition, edits, &builtin_actions()).unwrap();
         self.definition = applied.definition;
-        self.record.note_change(Proposer::Person);
+        self.record
+            .note_change(Proposer::Person, &PersonAt::ThisComputer);
         self.undo = true;
         self.redo = false;
         self.now();
@@ -757,8 +758,7 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                     "An old one. On. Sovra cannot read this workflow's file.",
                     "File my invoices. On. Changes not in use yet. Open this workflow",
                     "Morning summary. Off. Ready to turn on. Open this workflow",
-                    "Tell me about the washing. Off. A change is waiting for you. Ready to turn on. \
-                     Open this workflow",
+                    "Tell me about the washing. Off. A change is waiting for you. Open this workflow",
                     "Water the plants. Off. Not ready yet. Open this workflow",
                 ]
                 .into_iter()
@@ -831,7 +831,8 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
             assert_eq!(
                 desk.sent(),
                 [DeskCommand::Delete {
-                    id: WorkflowId::from("e")
+                    id: WorkflowId::from("e"),
+                    by: PersonAt::ThisComputer
                 }],
                 "{where_}"
             );
@@ -1238,6 +1239,7 @@ fn each_header_control_sends_exactly_its_command(cx: &mut TestAppContext) {
                 description: None,
             }],
             by: Proposer::Person,
+            from: PersonAt::ThisComputer
         }]
     );
     desk.tell(
@@ -1464,6 +1466,14 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
              more than that. Read the steps before you use this version."
         );
         assert!(!there(window, ("workflow-changes-widens", 0usize)));
+        // What differs is there to read, with a word on the line that is new.
+        assert_eq!(
+            label(window, "workflow-changes-in-use"),
+            "The version in use"
+        );
+        assert!(!there(window, "workflow-changes-in-use-mark-2"));
+        assert_eq!(label(window, "workflow-changes-here"), "The version here");
+        assert!(label(window, "workflow-changes-here-line-2").starts_with("New: 2. "));
         press(window, "workflow-use-version", cx);
     });
     assert_eq!(
@@ -1570,7 +1580,9 @@ fn what_sovras_helper_built_is_read_before_it_is_turned_on_for_the_first_time(
         // Never turned on, and the helper changed it: nobody was asked about
         // those changes one by one.
         let mut model = Model::new("w1", "Morning summary", &[add(0, notify("tell"))]);
-        model.record.note_change(Proposer::Helper);
+        model
+            .record
+            .note_change(Proposer::Helper, &PersonAt::ThisComputer);
         assert!(model.view().helper_built);
         desk.open(cx, &model);
         let seen = model.view().hash;
@@ -1714,6 +1726,7 @@ fn a_drag_in_the_picture_is_the_edit_and_a_refusal_puts_the_box_back(cx: &mut Te
             id: model.id(),
             edits: vec![moved.clone()],
             by: Proposer::Person,
+            from: PersonAt::ThisComputer
         }]
     );
 
@@ -1812,6 +1825,7 @@ fn a_drag_in_the_picture_is_the_edit_and_a_refusal_puts_the_box_back(cx: &mut Te
             id: model.id(),
             edits: vec![Edit::Tidy],
             by: Proposer::Person,
+            from: PersonAt::ThisComputer
         }]
     );
 }
@@ -1981,6 +1995,47 @@ fn a_change_that_was_not_counted_is_never_called_no_change(cx: &mut TestAppConte
     });
 }
 
+#[gpui_kit::test]
+fn a_version_in_use_that_cannot_be_read_is_said_and_everything_is_shown_before_another_is_used(
+    cx: &mut TestAppContext,
+) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    model.turned_on();
+    desk.open(cx, &model);
+    desk.tell(cx, model.edit(&[add(1, wait("again"))]));
+    // What was turned on is not among the kept versions any more.
+    model.versions.clear();
+    let view = model.view();
+    desk.tell(cx, DeskEvent::Opened { view: view.clone() });
+    let Some(Err(why)) = view.in_use_reads.clone() else {
+        panic!("the version in use cannot be read");
+    };
+    desk.with(cx, |window, cx| {
+        // It does not say that nothing here can do more: nobody knows.
+        assert_eq!(label(window, "workflow-changes-what"), why);
+        assert!(!there(window, "workflow-changes-in-use"));
+        press(window, "workflow-use-version", cx);
+    });
+    assert_eq!(desk.sent(), [], "it asks before it is put into use");
+    desk.with(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-use-sheet"),
+            "Read what this can do before you use it"
+        );
+        assert_eq!(label(window, "workflow-use-why"), why);
+        press(window, "workflow-use-yes", cx);
+    });
+    assert_eq!(
+        desk.sent(),
+        [DeskCommand::TurnOn {
+            id: model.id(),
+            seen: view.hash,
+            by: PersonAt::ThisComputer,
+        }]
+    );
+}
+
 const LOOK_AGAIN: &str = "This workflow changed while you were reading. Look again.";
 
 /// Sovra's helper gives the notice other words. It lets the workflow do no
@@ -2000,7 +2055,9 @@ fn helper_rewords(model: &mut Model, words: &str) -> DeskEvent {
     else {
         panic!("an edit is told as a change");
     };
-    model.record.note_change(Proposer::Helper);
+    model
+        .record
+        .note_change(Proposer::Helper, &PersonAt::ThisComputer);
     DeskEvent::Changed {
         view,
         change,
@@ -2014,7 +2071,9 @@ fn a_yes_counts_only_for_the_version_that_was_read(cx: &mut TestAppContext) {
     let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
     // Never on, and built by the helper: what it can do is read first.
     let mut model = Model::new("w1", "Morning summary", &[add(0, notify("tell"))]);
-    model.record.note_change(Proposer::Helper);
+    model
+        .record
+        .note_change(Proposer::Helper, &PersonAt::ThisComputer);
     desk.open(cx, &model);
     desk.with(cx, |window, cx| press(window, "workflow-on", cx));
     desk.with(cx, |window, _| {
@@ -2131,6 +2190,7 @@ fn a_suggestion_is_answered_only_as_it_was_read(cx: &mut TestAppContext) {
             id: model.id(),
             proposal,
             seen: model.view().hash,
+            by: PersonAt::ThisComputer
         }]
     );
 
@@ -2395,6 +2455,7 @@ fn a_suggestion_is_shown_with_what_it_widens_and_accepted_declined_or_dropped(
             id: model.id(),
             proposal: next.id,
             seen: view.hash,
+            by: PersonAt::ThisComputer
         }]
     );
     let stored = model.record.take_proposal(next.id).unwrap();
@@ -2469,7 +2530,9 @@ fn versions_are_listed_newest_first_and_one_is_restored_after_asking(cx: &mut Te
 
     // Two versions: one kept by asking, which can do what an empty workflow
     // could not, and one kept by turning on. The working copy changed since.
-    model.record.note_change(Proposer::Person);
+    model
+        .record
+        .note_change(Proposer::Person, &PersonAt::ThisComputer);
     desk.tell(cx, model.kept());
     desk.tell(cx, model.edit(&[add(1, wait("pause"))]));
     desk.tell(cx, model.turned_on());
@@ -2650,7 +2713,10 @@ fn delete_asks_twice_and_a_workflow_that_is_on_is_turned_off_first(cx: &mut Test
         desk.with(cx, |window, cx| press(window, "workflow-delete-yes", cx));
         assert_eq!(
             desk.sent(),
-            [DeskCommand::Delete { id: model.id() }],
+            [DeskCommand::Delete {
+                id: model.id(),
+                by: PersonAt::ThisComputer
+            }],
             "{where_}"
         );
 

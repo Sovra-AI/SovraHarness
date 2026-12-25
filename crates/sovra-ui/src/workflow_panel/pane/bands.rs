@@ -6,7 +6,7 @@ use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
-use sovra_core::workflow_desk::{DeskCommand, Proposal, WorkflowView};
+use sovra_core::workflow_desk::{DeskCommand, WorkflowView};
 use sovra_core::workflows::Sentence;
 
 use super::WorkflowPane;
@@ -79,7 +79,15 @@ impl WorkflowPane {
                         cx,
                     )
                 }))
-                .child(Self::before_and_after(proposal, cx))
+                .child(Self::before_and_after(
+                    ("workflow-proposal-before", "Now", &proposal.before),
+                    (
+                        "workflow-proposal-after",
+                        "With this change",
+                        &proposal.after,
+                    ),
+                    cx,
+                ))
                 .child(
                     h_flex()
                         .w_full()
@@ -92,12 +100,17 @@ impl WorkflowPane {
         )
     }
 
-    /// The steps as they are and as they would be, each list in its own
-    /// scrolling box so a long workflow never pushes the answers out of reach.
-    fn before_and_after(proposal: &Proposal, cx: &Context<Self>) -> AnyElement {
+    /// The steps before and after a change, each list with its name and title
+    /// in its own scrolling box, so a long workflow never pushes the answers
+    /// out of reach.
+    fn before_and_after(
+        (before_name, before_title, before): (&'static str, &'static str, &[Sentence]),
+        (after_name, after_title, after): (&'static str, &'static str, &[Sentence]),
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
-        let before = words::mark_lines(&proposal.before, &proposal.after, LineMark::TakenOut);
-        let after = words::mark_lines(&proposal.after, &proposal.before, LineMark::New);
+        let taken_out = words::mark_lines(before, after, LineMark::TakenOut);
+        let new = words::mark_lines(after, before, LineMark::New);
         h_flex()
             .w_full()
             .min_w_0()
@@ -105,19 +118,13 @@ impl WorkflowPane {
             .items_start()
             .gap(t.space.small)
             .child(Self::lines(
-                "workflow-proposal-before",
-                "Now",
-                &proposal.before,
-                &before,
+                before_name,
+                before_title,
+                before,
+                &taken_out,
                 cx,
             ))
-            .child(Self::lines(
-                "workflow-proposal-after",
-                "With this change",
-                &proposal.after,
-                &after,
-                cx,
-            ))
+            .child(Self::lines(after_name, after_title, after, &new, cx))
             .into_any_element()
     }
 
@@ -210,6 +217,12 @@ impl WorkflowPane {
         }
         let t = design::tokens(cx);
         let blocked = !view.turn_on_blockers.is_empty();
+        // What reads differently from the version in use. A new name alone
+        // changes no line, and then there is nothing to put side by side.
+        let differs = match &view.in_use_reads {
+            Some(Ok(in_use)) if *in_use != view.sentences => Some(in_use),
+            Some(Ok(_) | Err(_)) | None => None,
+        };
         Some(
             v_flex()
                 .id("workflow-changes")
@@ -229,15 +242,24 @@ impl WorkflowPane {
                 ))
                 .child(parts::words(
                     "workflow-changes-what",
-                    if view.widened_since_on.is_empty() {
+                    match &view.in_use_reads {
+                        // Nothing is known of what differs, and the version in
+                        // use is not run either: the desk says why.
+                        Some(Err(why)) => why.clone(),
                         // Other words in a question, another file in the same
                         // folder, a step taken out or another order let it
                         // do no more, and are changes all the same.
-                        "The workflow still runs as it was when you turned it on. Nothing here \
-                         lets it do more than that. Read the steps before you use this version."
-                    } else {
-                        "The workflow still runs as it was when you turned it on. The version \
-                         here can do more:"
+                        Some(Ok(_)) | None if view.widened_since_on.is_empty() => {
+                            "The workflow still runs as it was when you turned it on. Nothing \
+                             here lets it do more than that. Read the steps before you use this \
+                             version."
+                                .to_owned()
+                        }
+                        Some(Ok(_)) | None => {
+                            "The workflow still runs as it was when you turned it on. The \
+                             version here can do more:"
+                                .to_owned()
+                        }
                     },
                     Role::Note,
                     TextRole::Body,
@@ -249,6 +271,13 @@ impl WorkflowPane {
                         ("workflow-changes-widens", at),
                         Sign::CanDo,
                         more.words.clone(),
+                        cx,
+                    )
+                }))
+                .children(differs.map(|in_use| {
+                    Self::before_and_after(
+                        ("workflow-changes-in-use", "The version in use", in_use),
+                        ("workflow-changes-here", "The version here", &view.sentences),
                         cx,
                     )
                 }))

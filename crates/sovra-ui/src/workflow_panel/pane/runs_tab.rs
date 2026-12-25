@@ -69,6 +69,7 @@ impl WorkflowPane {
 
     /// Opens a run from the list in the picture or the steps, as it was.
     fn open_past_run(&mut self, run: Shown, cx: &mut Context<Self>) {
+        // Also when it is on screen already.
         self.leave_runs_tab();
         self.reveal.set(Some(Reveal::Run));
         if self.running.shown.as_ref() != Some(&run) {
