@@ -245,6 +245,10 @@ Under it, each thing the step needs has its name, **(needed)** or
   be moved earlier or later in the text, or taken out.
 - **Leave it for later.** This leaves a **blank**.
 
+Something a new step needs opens ready for you to give it, so you can type at
+once. **Leave it for later** is one press away, and Sovra remembers it for as
+long as the workflow is open.
+
 Typing is saved when you press Enter or leave the box. Until then the box says
 "Not saved yet". If what you typed cannot be used, the reason is shown under
 the box and nothing is changed. If Sovra refuses a change, the reason is shown
@@ -275,8 +279,18 @@ step asks nothing, and what you typed is still there when you come back.
 A blank is something a step needs that you have not decided yet. It carries a
 question, such as "Folder to move into?", which you can reword. A workflow
 with a blank cannot be turned on: each blank is listed under **Before it can
-be turned on**, and is shown on its step as **Still to fill in**. Fill a blank
-by opening its step and choosing another way to give it.
+be turned on**, and is shown on its step as **Still to fill in**. Open its step
+to fill it in: the question stands over the place where the answer goes. A
+blank you left for later yourself shows its question to reword instead, until
+you choose another way to give it.
+
+#### Something to fix that is in another place
+
+Some things Sovra finds in a step are put right somewhere else: a wait that is
+longer than one run may take, a step that needs a question before it. The line
+that says so has a button that takes you there, such as **Open its limits** or
+**Add a step before step 2**. The same buttons stand beside each line under
+**What this can do**.
 
 #### Choose a folder
 

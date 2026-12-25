@@ -44,8 +44,11 @@ use sovra_core::workflows::{
 };
 use sovra_core::{LocalZone, Timestamp};
 
+use super::fixes::Fix;
 use super::parts::shown;
-use super::step_words::{NewStep, SpanUnit, finding_look, kind_icon, kind_of, new_step};
+use super::step_words::{
+    NewStep, SpanUnit, finding_look, kind_icon, kind_of, new_step, wrapping_button,
+};
 use super::words::{has_hidden, visible};
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use parts::Owner;
@@ -72,6 +75,8 @@ pub enum StepEditorEvent {
         input: String,
         location: String,
     },
+    /// Something said here is put right in another part: open that one.
+    GoTo(EditorSubject),
 }
 
 /// What the editor shows.
@@ -389,6 +394,9 @@ pub struct StepEditor {
     picker: Option<Picker>,
     choosing_action: bool,
     how: HashMap<Key, How>,
+    /// The inputs the person chose to leave for later, in this workflow. Any
+    /// other blank opens ready to be filled in.
+    left: HashSet<Key>,
     units: HashMap<Key, SpanUnit>,
     more: bool,
     /// The step that is being removed, while the editor asks about the steps
@@ -462,6 +470,7 @@ impl StepEditor {
             picker: None,
             choosing_action: false,
             how: HashMap::new(),
+            left: HashSet::new(),
             units: HashMap::new(),
             more: false,
             removing: false,
@@ -1293,6 +1302,7 @@ impl StepEditor {
         self.drafts.clear();
         self.problems.clear();
         self.how.clear();
+        self.left.clear();
         self.units.clear();
         self.names.clear();
         self.typed_folders.clear();
@@ -1585,20 +1595,55 @@ impl StepEditor {
             .collect()
     }
 
-    pub(super) fn finding_line(id: String, finding: &Finding, cx: &App) -> AnyElement {
+    /// A finding as a line, with a button to each part it can be put right
+    /// in that is not the one on screen.
+    pub(super) fn finding_line(
+        &self,
+        id: &str,
+        finding: &Finding,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let (icon, word) = finding_look(finding.severity);
         let ink = match finding.severity {
             sovra_core::workflows::Severity::Error => cx.theme().danger,
             sovra_core::workflows::Severity::Warning => cx.theme().warning,
         };
-        Self::line(
-            id,
+        let line = Self::line(
+            id.to_owned(),
             icon,
             Some(ink),
             format!("{word}: {}", finding.message),
             Role::Note,
             cx,
-        )
+        );
+        let elsewhere = Fix::all(finding, &self.definition)
+            .into_iter()
+            .filter_map(|fix| {
+                let words = fix.words(&self.definition);
+                match fix {
+                    Fix::Open(subject) if self.subject.as_ref() != Some(&subject) => {
+                        Some((subject, words))
+                    }
+                    Fix::Open(_) | Fix::Rename => None,
+                }
+            });
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .child(line)
+            .children(elsewhere.enumerate().map(|(at, (subject, words))| {
+                wrapping_button(
+                    SharedString::from(format!("{id}-go-{at}")),
+                    IconName::ArrowRight,
+                    words,
+                    cx,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(StepEditorEvent::GoTo(subject.clone()));
+                }))
+            }))
+            .into_any_element()
     }
 
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1687,7 +1732,7 @@ impl StepEditor {
     /// What stands over the fields: a refusal that belongs to no field, what
     /// the last change did, and what the checker found that belongs to no
     /// field.
-    fn top_notes(&self, beside_fields: &BTreeSet<String>, cx: &App) -> Vec<AnyElement> {
+    fn top_notes(&self, beside_fields: &BTreeSet<String>, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut notes = Vec::new();
         if let Some(refused) = &self.refused
             && refused.subject == self.subject_key()
@@ -1715,11 +1760,7 @@ impl StepEditor {
             if Self::input_named(finding, beside_fields).is_some() {
                 continue;
             }
-            notes.push(Self::finding_line(
-                format!("workflow-step-finding-{shown}"),
-                finding,
-                cx,
-            ));
+            notes.push(self.finding_line(&format!("workflow-step-finding-{shown}"), finding, cx));
             shown += 1;
         }
         notes

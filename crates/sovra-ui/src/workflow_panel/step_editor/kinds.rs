@@ -333,8 +333,11 @@ impl StepEditor {
             Some(Input::Value(_)) => Some(How::Type),
             Some(Input::From(_)) => Some(How::Earlier),
             Some(Input::Template(_)) => Some(How::Text),
-            Some(Input::Blank { .. }) => Some(How::Later),
-            None => None,
+            // A blank is there to be filled in, so it opens ready for that:
+            // the first of its ways. It stays a blank only where the person
+            // said so themselves.
+            Some(Input::Blank { .. }) if self.left.contains(&self.key(&field)) => Some(How::Later),
+            Some(Input::Blank { .. }) | None => None,
         };
         let how = self
             .how
@@ -491,9 +494,13 @@ impl StepEditor {
                     let field = FieldId::How(of.clone());
                     let key = this.key(&field);
                     this.picker = None;
+                    if way != How::Later {
+                        this.left.remove(&key);
+                    }
                     match way {
                         How::Later => {
                             this.how.remove(&key);
+                            this.left.insert(key);
                             let already = this.the_do().is_ok_and(|step| {
                                 matches!(step.inputs.get(&of), Some(Input::Blank { .. }))
                             });
@@ -524,6 +531,21 @@ impl StepEditor {
             }
         }
 
+        // A blank can carry a question of its own, by Sovra's helper or by the
+        // person. It is said where the answer goes.
+        if let Some(Input::Blank { ask }) = given
+            && how != How::Later
+            && !is_folder
+            && !ask.trim().is_empty()
+            && *ask != question
+        {
+            block = block.child(Self::help(
+                format!("workflow-step-part-{name}-asks"),
+                ask,
+                cx,
+            ));
+        }
+
         // What is filled in for the way that is chosen.
         match how {
             How::Later => {
@@ -545,27 +567,46 @@ impl StepEditor {
             }
             How::Type => match wanted.shape {
                 Shape::YesNo => {
-                    let on = matches!(given, Some(Input::Value(Value::YesNo(true))));
                     let of = name.to_owned();
-                    block = block.child(
-                        Switch::new(SharedString::from(format!("workflow-step-switch-{name}")))
-                            .checked(on)
-                            .label(if on { "Yes" } else { "No" })
-                            .accessibility_label(SharedString::from(label.clone()))
-                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                    let blank = matches!(given, Some(Input::Blank { .. }));
+                    block = if blank {
+                        // A switch would show a no that nobody gave.
+                        block.child(Self::choices(
+                            &format!("workflow-step-yes-no-{name}"),
+                            "Yes or no",
+                            vec![("yes", "Yes".to_owned()), ("no", "No".to_owned())],
+                            None,
+                            &pick(move |this, at, _, cx| {
                                 let built =
-                                    this.set_input(&of, Input::Value(Value::YesNo(*checked)));
+                                    this.set_input(&of, Input::Value(Value::YesNo(at == 0)));
                                 this.send_or_say(&FieldId::How(of.clone()), built, cx);
-                            })),
-                    );
+                            }),
+                            cx,
+                        ))
+                    } else {
+                        let on = matches!(given, Some(Input::Value(Value::YesNo(true))));
+                        block.child(
+                            Switch::new(SharedString::from(format!("workflow-step-switch-{name}")))
+                                .checked(on)
+                                .label(if on { "Yes" } else { "No" })
+                                .accessibility_label(SharedString::from(label.clone()))
+                                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                    let built =
+                                        this.set_input(&of, Input::Value(Value::YesNo(*checked)));
+                                    this.send_or_say(&FieldId::How(of.clone()), built, cx);
+                                })),
+                        )
+                    };
                     if stricter {
+                        let choosing = if blank { "A yes" } else { "Turning this on" };
                         block = block.child(Self::line(
                             format!("workflow-step-part-{name}-stricter"),
                             IconName::TriangleAlert,
                             None,
-                            "Turning this on means the step cannot be undone, so it will need \
-                             a yes-or-no question before it."
-                                .to_owned(),
+                            format!(
+                                "{choosing} means the step cannot be undone, so it will need a \
+                                 yes-or-no question before it."
+                            ),
                             Role::Note,
                             cx,
                         ));
@@ -665,8 +706,8 @@ impl StepEditor {
             .into_iter()
             .enumerate()
             .map(|(at, finding)| {
-                Self::finding_line(
-                    format!("workflow-step-part-{name}-finding-{at}"),
+                self.finding_line(
+                    &format!("workflow-step-part-{name}-finding-{at}"),
                     finding,
                     cx,
                 )

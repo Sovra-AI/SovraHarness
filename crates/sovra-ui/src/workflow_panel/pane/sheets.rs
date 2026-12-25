@@ -6,17 +6,22 @@
 //! Every sheet has a heading and **Close**, takes the keyboard when it opens,
 //! and closes with Escape.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{Sizable as _, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, VersionRow, WorkflowView};
-use sovra_core::workflows::{CanDoCard, DefinitionHash, Finding, FindingKind, Severity};
+use sovra_core::workflows::{
+    CanDoCard, Definition, DefinitionHash, Finding, FindingKind, Severity,
+};
 
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::workflow_panel::fixes::Fix;
 use crate::workflow_panel::parts::{self, Sign, Tone};
+use crate::workflow_panel::step_words::wrapping_button;
 use crate::workflow_panel::words;
 
 /// The sign a finding is shown with.
@@ -186,12 +191,19 @@ impl WorkflowPane {
             ));
         }
         for (at, finding) in errors.enumerate() {
-            card = card.child(parts::signed(
-                ("workflow-card-error", at),
-                sign_of(finding),
-                finding.message.clone(),
-                cx,
-            ));
+            card = card
+                .child(parts::signed(
+                    ("workflow-card-error", at),
+                    sign_of(finding),
+                    finding.message.clone(),
+                    cx,
+                ))
+                .children(Self::ways_to_fix(
+                    &format!("workflow-card-error-go-{at}"),
+                    finding,
+                    &view.definition,
+                    cx,
+                ));
         }
         let mut warnings = view.report.warnings().peekable();
         if warnings.peek().is_some() {
@@ -202,14 +214,54 @@ impl WorkflowPane {
             ));
         }
         for (at, finding) in warnings.enumerate() {
-            card = card.child(parts::signed(
-                ("workflow-card-warning", at),
-                Sign::WorthKnowing,
-                finding.message.clone(),
-                cx,
-            ));
+            card = card
+                .child(parts::signed(
+                    ("workflow-card-warning", at),
+                    Sign::WorthKnowing,
+                    finding.message.clone(),
+                    cx,
+                ))
+                .children(Self::ways_to_fix(
+                    &format!("workflow-card-warning-go-{at}"),
+                    finding,
+                    &view.definition,
+                    cx,
+                ));
         }
         card.into_any_element()
+    }
+
+    /// The buttons under a finding that open the parts it can be put right in.
+    fn ways_to_fix(
+        id: &str,
+        finding: &Finding,
+        definition: &Definition,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let t = design::tokens(cx);
+        let ways = Fix::all(finding, definition);
+        if ways.is_empty() {
+            return None;
+        }
+        Some(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .gap(t.space.compact)
+                .children(ways.into_iter().enumerate().map(|(at, fix)| {
+                    let words = fix.words(definition);
+                    wrapping_button(named(format!("{id}-{at}")), IconName::ArrowRight, words, cx)
+                        .on_click(cx.listener(move |pane, _, window, cx| match fix.clone() {
+                            Fix::Open(subject) => pane.go_to(subject, cx),
+                            Fix::Rename => {
+                                pane.sheet = Sheet::None;
+                                pane.begin_rename(window, cx);
+                            }
+                        }))
+                }))
+                .into_any_element(),
+        )
     }
 
     fn versions(

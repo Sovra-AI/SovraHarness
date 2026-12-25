@@ -197,7 +197,20 @@ impl WorkflowPane {
                 input,
                 location,
             } => self.use_folder(step, input, location, cx),
+            StepEditorEvent::GoTo(subject) => self.go_to(subject.clone(), cx),
         }
+    }
+
+    /// Opens the part of the workflow something is put right in, with its
+    /// step picked in the picture and the list.
+    pub(super) fn go_to(&mut self, subject: EditorSubject, cx: &mut Context<Self>) {
+        let step = match &subject {
+            EditorSubject::Step(step) => Some(step.clone()),
+            EditorSubject::When | EditorSubject::Limits | EditorSubject::NewStep(_) => None,
+        };
+        self.sheet = Sheet::None;
+        self.select(step, cx);
+        self.open_editor(subject, cx);
     }
 
     /// Close and Back to chat were pressed. Returns whether the workflow can

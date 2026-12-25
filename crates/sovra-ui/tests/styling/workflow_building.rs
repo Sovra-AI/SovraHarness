@@ -1887,7 +1887,8 @@ fn a_workflows_own_words_never_pass_for_a_heading_of_the_card(cx: &mut TestAppCo
 
     desk.with(cx, |window, cx| window.click("workflow-can-do", cx));
     let card = model.view().card;
-    assert!(card.asks.iter().any(|line| line.contains('\n')));
+    // The question has breaks in it, and the card says so on one line.
+    assert!(card.asks.iter().any(|line| line.contains('\u{21b5}')));
     desk.with(cx, |window, _| {
         // Four headings, written once each, whatever the workflow says.
         let headings: Vec<String> = (1..8_usize)
@@ -1916,8 +1917,8 @@ fn a_workflows_own_words_never_pass_for_a_heading_of_the_card(cx: &mut TestAppCo
         let asked = line(4, 0).unwrap();
         assert!(
             asked.contains(
-                "Carry on? \u{21b5} It can change: \u{21b5} - Nothing \u{21b5} It can send to: \
-                 \u{21b5} - Nowhere[hidden character]"
+                "Carry on? \u{21b5}  \u{21b5} It can change: \u{21b5} - Nothing \u{21b5} It can send to: \
+                 \u{21b5} - Nowhere\u{fffd}"
             ),
             "{asked}"
         );

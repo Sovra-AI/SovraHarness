@@ -163,7 +163,8 @@ impl Stage {
                 StepEditorEvent::Close
                 | StepEditorEvent::Leave
                 | StepEditorEvent::PickFolder { .. }
-                | StepEditorEvent::FolderTyped { .. } => None,
+                | StepEditorEvent::FolderTyped { .. }
+                | StepEditorEvent::GoTo(_) => None,
             })
             .collect();
         assert_eq!(changes.len(), 1, "one deliberate change: {changes:?}");
@@ -488,7 +489,8 @@ fn changes(stage: &Stage) -> Vec<Vec<Edit>> {
             StepEditorEvent::Close
             | StepEditorEvent::Leave
             | StepEditorEvent::PickFolder { .. }
-            | StepEditorEvent::FolderTyped { .. } => None,
+            | StepEditorEvent::FolderTyped { .. }
+            | StepEditorEvent::GoTo(_) => None,
         })
         .collect()
 }
@@ -1241,6 +1243,142 @@ fn an_input_is_left_for_later_and_a_stricter_switch_says_so(cx: &mut TestAppCont
             .sentence("mv")
             .contains("replacing any file of that name")
     );
+}
+
+#[gpui_kit::test]
+fn a_blank_opens_ready_to_be_filled_in_and_later_is_one_press_away(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let slot = Slot::new(SequenceRef::Top, 2);
+    let stage = Stage::tall(cx, &sample::pipeline(), EditorSubject::NewStep(slot));
+    stage.change(cx, |window, cx| {
+        press(window, cx, "workflow-step-action-chat.say");
+    });
+    let said = "say-something-in-the-chat";
+    // The box to type in is there at once, empty, and what is missing is said.
+    stage.with(cx, |window, _| {
+        assert_eq!(value(window, "workflow-step-input-text"), "");
+        assert!(there(window, "workflow-step-how-text-later"));
+        assert!(!there(window, "workflow-step-ask-text"));
+        assert_eq!(
+            label(window, "workflow-step-blanks"),
+            "Still to fill in: What to say."
+        );
+    });
+    // Leaving the box as it is changes nothing: it stays a blank.
+    stage.nothing(cx, |window, cx| {
+        window.click("workflow-step-input-text", cx);
+        window.press("tab", cx);
+    });
+    // Left for later, it stays so however often the step is opened again, and
+    // nothing is sent for it: it was a blank already.
+    stage.nothing(cx, |window, cx| {
+        press(window, cx, "workflow-step-how-text-later");
+    });
+    stage.show(cx, of("list"));
+    stage.show(cx, of(said));
+    stage.with(cx, |window, _| {
+        assert_eq!(value(window, "workflow-step-ask-text"), "What to say?");
+        assert!(!there(window, "workflow-step-input-text"));
+    });
+    // And typed after all.
+    stage.nothing(cx, |window, cx| {
+        press(window, cx, "workflow-step-how-text-type");
+    });
+    let edits = stage.change(cx, |window, cx| {
+        fill(window, cx, "workflow-step-input-text", "All moved");
+    });
+    assert_eq!(edits, given(said, "text", text("All moved")));
+}
+
+#[gpui_kit::test]
+fn a_blank_says_its_own_question_and_a_yes_or_no_is_never_shown_as_a_no(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Dark);
+    let asked = sample::after(
+        &sample::pipeline(),
+        &[
+            given("say", "text", blank("What should Sam be told?")),
+            given("mv", "replace", blank("Take the place of the old one?")),
+        ]
+        .concat(),
+    );
+    let stage = Stage::tall(cx, &asked, of("say"));
+    stage.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-step-part-text-asks"),
+            "What should Sam be told?"
+        );
+        assert_eq!(value(window, "workflow-step-input-text"), "");
+    });
+    stage.show(cx, of("mv"));
+    stage.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-switch-replace"));
+        let answers = window.find("workflow-step-yes-no-replace");
+        assert_eq!(answers.label(), Some("Yes or no"));
+        // What a yes would do to the step is said before it is pressed.
+        assert!(there(window, "workflow-step-part-replace-stricter"));
+    });
+    let edits = stage.change(cx, |window, cx| {
+        press(window, cx, "workflow-step-yes-no-replace-no");
+    });
+    assert_eq!(
+        edits,
+        given("mv", "replace", Input::Value(Value::YesNo(false)))
+    );
+    stage.with(cx, |window, _| {
+        assert_eq!(
+            window.find("workflow-step-switch-replace").checked(),
+            Some(false)
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_finding_put_right_in_another_part_has_a_button_that_opens_it(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    // A move that replaces needs a question directly before it.
+    // No edit can take the question away, and a workflow can arrive
+    // without one.
+    let mut unsafe_move = sample::family();
+    for one in &mut unsafe_move.steps {
+        if let Step::If(inner) = one {
+            inner.then.retain(|step| step.id().as_str() != "sure");
+        }
+    }
+    let stage = Stage::tall(cx, &unsafe_move, of("move"));
+    stage.with(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-step-finding-0-go-0"),
+            "Add a step before step 3.1"
+        );
+        press(window, cx, "workflow-step-finding-0-go-0");
+    });
+    let before = EditorSubject::NewStep(Slot::new(SequenceRef::Then { of: step("check") }, 0));
+    assert_eq!(stage.reported(), vec![StepEditorEvent::GoTo(before)]);
+    // A wait longer than a run may take: the step is on screen, and the
+    // time a run may take is in another part.
+    let long = Step::Wait(WaitStep {
+        id: step("long"),
+        wait: WaitFor::Duration { ms: 7_200_000 },
+    });
+    let stage = Stage::tall(cx, &sample::built(vec![long]), of("long"));
+    stage.with(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-step-finding-0-go-0"),
+            "Open its limits"
+        );
+        assert!(!there(window, "workflow-step-finding-0-go-1"));
+        press(window, cx, "workflow-step-finding-0-go-0");
+    });
+    assert_eq!(
+        stage.reported(),
+        vec![StepEditorEvent::GoTo(EditorSubject::Limits)]
+    );
+    // What is put right in the step itself has no button to it.
+    let stage = Stage::tall(cx, &sample::family(), of("read"));
+    stage.with(cx, |window, _| {
+        assert!(there(window, "workflow-step-part-file-finding-0"));
+        assert!(!there(window, "workflow-step-part-file-finding-0-go-0"));
+    });
 }
 
 #[gpui_kit::test]

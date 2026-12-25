@@ -15,9 +15,11 @@
 //! - `step_words`: what the list and the editor both know about a step: what
 //!   an earlier step gives back, how a length of time is typed, a new step.
 //! - `new_step`: the step each kind starts as when it is added.
+//! - `fixes`: which part of the pane puts a finding of the checker right.
 //! - `words` and `parts`: the plain words and the small pieces the pane and
 //!   the Workflows page share.
 
+mod fixes;
 pub mod flow_canvas;
 mod new_step;
 pub(crate) mod pane;
