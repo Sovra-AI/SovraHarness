@@ -329,6 +329,69 @@ These selections can contain quoted file text or sensitive information. Review e
 page. Sovra rechecks membership, permission, recipient and the previous version
 under the group write lock. Group document rules apply after sending.
 
+### Workflows
+
+A [workflow](docs/workflows.md) is a list of steps that Sovra follows the same way
+each time. In this version you can build one and turn it on. No button runs one yet,
+and nothing starts one at a set time. The part of Sovra that runs a workflow is
+already inside the app, so this section says what a run may do.
+
+**What a step can do.** It can show a notice on this computer, write a line in the
+workflow's own chat and save a note. It can list the files in a folder, read the text
+of a file, copy a file, move a file and make a folder. File steps use your account's
+access and do not ask each time. They work only in folders written in the workflow. A
+folder cannot come from what an earlier step found, and Sovra does not follow a link
+out of a folder. Sovra's own data folder is refused. Every other folder you can open
+is allowed, including folders that hold passwords and keys. A move that replaces a
+file cannot be put back, so a yes-or-no question must stand directly before it.
+
+**No step sends anything over the network in this version.** A step that would is
+refused before it is carried out. What a workflow holds can still leave in other ways:
+
+- When Sovra's helper builds or reads a workflow in chat, the AI that chat uses gets
+  its name, its steps and the full location of its folders.
+- When you type in a workflow's own chat, the lines already there go to the AI too.
+  That includes lines a run wrote, which can hold text from your files.
+- A paired phone can see workflows, their chats, their notes and their notices.
+- You can share a saved workflow with a group from **Artifacts**.
+- A folder that another program copies to an online service is an ordinary folder to
+  Sovra. What a step saves there can leave.
+
+**Only a person can turn a workflow on.** Sovra's helper can build a draft and suggest
+changes. It has no way to turn a workflow on, accept its own suggestion, delete or
+restore a workflow, start or stop a run, or answer a question. Once a workflow has
+been on, a change by the helper that Sovra counts as doing more waits for you. Other
+changes by the helper are made at once and wait under **Changes not in use yet**. These
+include the words of a question or a message, which file is used in the same folder, a
+**Do** step taken out, and some changes to the order of the steps. A step can come to
+stand before a question it used to follow, and the pane can still say that nothing the
+workflow can do has changed. Read the steps again before you press **Use this version**.
+
+A paired phone counts as you here. It can change a workflow, turn it on or off and
+delete it, and Sovra writes down that this was done at this computer.
+
+**What is kept.** Every run keeps a history in Sovra's data folder. It holds what each
+step was given and gave back: file names, up to 128 KB of text from each file read, the
+words of questions, and your answers. It is not encrypted. This version has no way to
+delete it and no limit on how much is kept, and deleting a workflow does not remove it.
+Other programs running under your account can read it and change it.
+
+**Be careful about these things.**
+
+- Choose a folder that holds only what the workflow needs.
+- Read the steps, not only **What this can do**. The words of a question, a message
+  and a notice are the workflow's own words. Sovra does not check them and does not
+  mark them as the workflow's, on that card or in a notice.
+- A yes covers the step and the names in it. It does not cover what is inside the
+  file, which can change before you answer.
+- "This can be put back" means a way back is known. Nothing in this version puts it back.
+- If Sovra cannot save at that moment, stopping a run or turning a workflow off may not
+  stop what is going on.
+- The rules for files have been tried on Linux only, not on macOS or Windows.
+
+What holds each of these, and what is not covered, is in the
+[security assessment](docs/security-assessment.md#workflows).
+
 ### Auto mode for coding agents
 
 **Auto** answers approval requests without asking the person, including the first
