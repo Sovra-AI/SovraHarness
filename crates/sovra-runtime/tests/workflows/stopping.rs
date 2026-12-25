@@ -3,7 +3,7 @@
 //! step, and holds after a restart.
 
 use sovra_core::workflows::{
-    Answer, Definition, Outcome, Overlap, RunId, StopReason, Who, WorkflowError,
+    ActedFrom, Answer, Definition, Outcome, Overlap, RunId, StopReason, Who, WorkflowError,
 };
 use sovra_runtime::workflows::{DriverError, NotRunWhy, SetAsideWhy, StartOutcome};
 
@@ -18,7 +18,10 @@ fn asks(id: &str) -> Definition {
 
 fn stopped_by_me() -> Outcome {
     Outcome::Stopped {
-        why: StopReason::ByPerson { by: Who::Me },
+        why: StopReason::ByPerson {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        },
     }
 }
 
@@ -30,7 +33,10 @@ async fn stopping_a_run_that_waits_ends_it_and_nothing_more_runs() {
     let asked = question(&driver, &run).await;
     all_waiting(&driver).await;
 
-    driver.stop_run(&run, Who::Me).await.unwrap();
+    driver
+        .stop_run(&run, Who::Me, ActedFrom::ThisComputer)
+        .await
+        .unwrap();
     // The stop is in the journal by the time the caller hears back.
     assert!(kinds(&rig.disk.events(&run)).contains(&"stopped"));
     assert_eq!(ended(&driver, &run).await, stopped_by_me());
@@ -47,7 +53,9 @@ async fn stopping_a_run_that_waits_ends_it_and_nothing_more_runs() {
         Err(DriverError::Workflow(WorkflowError::RunFinished))
     );
     assert_eq!(
-        driver.stop_run(&run, Who::Me).await,
+        driver
+            .stop_run(&run, Who::Me, ActedFrom::ThisComputer)
+            .await,
         Err(DriverError::Workflow(WorkflowError::RunFinished))
     );
     assert_eq!(rig.world.calls(), []);
@@ -65,7 +73,10 @@ async fn a_stop_while_a_step_runs_hears_the_step_out_and_starts_no_other() {
     .await;
 
     // The stop does not wait for the action.
-    driver.stop_run(&run, Who::Me).await.unwrap();
+    driver
+        .stop_run(&run, Who::Me, ActedFrom::ThisComputer)
+        .await
+        .unwrap();
     assert_eq!(
         kinds(&rig.disk.events(&run)),
         ["started", "planned", "stopped"]
@@ -94,7 +105,7 @@ async fn a_stop_that_sovra_died_on_still_holds_after_the_restart() {
         question(&driver, &run).await;
         tokio::select! {
             () = life.died() => {}
-            _ = driver.stop_run(&run, Who::Me) => life.died().await,
+            _ = driver.stop_run(&run, Who::Me, ActedFrom::ThisComputer) => life.died().await,
         }
         run
     };
@@ -140,7 +151,10 @@ async fn stopping_a_workflow_stops_each_of_its_runs_and_no_other() {
     let other = rig.press(&driver, "other", "press-1").await;
     question(&driver, &other).await;
 
-    let mut stopped = driver.stop_workflow(&line().id, Who::Me).await.unwrap();
+    let mut stopped = driver
+        .stop_workflow(&line().id, Who::Me, ActedFrom::ThisComputer)
+        .await
+        .unwrap();
     stopped.sort_by(|one, other| one.0.cmp(&other.0));
     let mut expected = vec![(first.clone(), Ok(())), (second.clone(), Ok(()))];
     expected.sort_by(|one, other| one.0.cmp(&other.0));
@@ -188,7 +202,10 @@ async fn stopping_everything_stops_every_run_and_refuses_starts_until_resumed() 
         let other = rig.press(&driver, "other", "press-1").await;
         question(&driver, &other).await;
 
-        let stopped = driver.stop_everything(Who::Me).await.unwrap();
+        let stopped = driver
+            .stop_everything(Who::Me, ActedFrom::ThisComputer)
+            .await
+            .unwrap();
         assert_eq!(stopped.remembered, Ok(()));
         assert_eq!(stopped.runs.len(), 3);
         assert!(stopped.runs.iter().all(|(_, how)| *how == Ok(())));
@@ -255,7 +272,7 @@ async fn stopping_everything_is_finished_by_the_next_sovra_when_this_one_dies_ha
         question(&driver, &two).await;
         tokio::select! {
             () = life.died() => {}
-            _ = driver.stop_everything(Who::Me) => life.died().await,
+            _ = driver.stop_everything(Who::Me, ActedFrom::ThisComputer) => life.died().await,
         }
         [one, two]
     };
@@ -304,7 +321,10 @@ async fn a_run_whose_workflow_is_gone_is_set_aside_and_can_still_be_stopped() {
         ["started", "asked", "resumed"]
     );
 
-    driver.stop_run(&run, Who::Me).await.unwrap();
+    driver
+        .stop_run(&run, Who::Me, ActedFrom::ThisComputer)
+        .await
+        .unwrap();
     assert_eq!(ended(&driver, &run).await, stopped_by_me());
     assert_eq!(rig.world.calls(), []);
 }

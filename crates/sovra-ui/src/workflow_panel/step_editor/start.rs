@@ -226,7 +226,7 @@ impl StepEditor {
     /// The start time a person gets when they pick a way of starting by the
     /// clock, keeping the time of day they had.
     fn start_form(&self, form: usize) -> Option<StartTime> {
-        let now = match self.definition.when {
+        let now = match self.ahead.when {
             When::AtATime { cadence } => Some(cadence),
             When::ByHand => None,
         };
@@ -275,7 +275,7 @@ impl StepEditor {
                 ],
                 Some(usize::from(matches!(when, When::AtATime { .. }))),
                 &pick(|this, at, _, cx| {
-                    let edits = match (at, this.definition.when) {
+                    let edits = match (at, this.ahead.when) {
                         (0, When::AtATime { .. }) => this.set_when(When::ByHand),
                         (1, When::ByHand) => this.set_when(When::AtATime {
                             cadence: StartTime::Daily { hour: 9, minute: 0 },
@@ -350,7 +350,7 @@ impl StepEditor {
                             DAYS.iter().position(|(day, ..)| *day == weekday),
                             &pick(|this, at, _, cx| {
                                 let (Some((weekday, ..)), When::AtATime { cadence }) =
-                                    (DAYS.get(at), this.definition.when)
+                                    (DAYS.get(at), this.ahead.when)
                                 else {
                                     return;
                                 };
@@ -510,22 +510,19 @@ impl StepEditor {
                     ],
                     Some(usize::from(limits.overlap == Overlap::Queue)),
                     &pick(|this, at, _, cx| {
-                        let mut limits = this.definition.limits;
+                        let mut limits = this.ahead.limits;
                         limits.overlap = if at == 0 {
                             Overlap::Skip
                         } else {
                             Overlap::Queue
                         };
-                        if limits != this.definition.limits {
-                            this.send(
-                                &FieldId::Limit(Limit::Queue),
-                                vec![Edit::SetLimits { limits }],
-                                cx,
-                            );
+                        if limits != this.ahead.limits {
+                            this.send(&FieldId::Overlap, vec![Edit::SetLimits { limits }], cx);
                         }
                     }),
                     cx,
                 ));
+                section = section.children(self.field_notes(&FieldId::Overlap, cx));
             }
         }
         section.into_any_element()

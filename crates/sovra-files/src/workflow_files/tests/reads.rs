@@ -94,10 +94,12 @@ fn a_list_holds_the_ordinary_files_of_the_folder_in_the_order_of_their_names() {
         [("C.PDF".to_owned(), 0), ("a.pdf".to_owned(), 5)]
     );
     assert_eq!(part(&pdfs, "count"), &Value::number(2));
-    // It is never a pattern.
-    let stars = happened(desk.run(&list_call(&desk, "Inbox", Some("*.pdf"))));
-    assert_eq!(listed(&stars), []);
-    assert_eq!(part(&stars, "count"), &Value::number(0));
+    // It is never a pattern, and one written as a pattern is refused.
+    assert_eq!(
+        did_not_happen(desk.run(&list_call(&desk, "Inbox", Some("*.pdf")))),
+        "\"Ending\" cannot be used, because a file name may not hold * ? \" < > or |, which \
+         some computers cannot use."
+    );
 
     // An empty folder is an empty list, not a failure.
     desk.folder("Empty");

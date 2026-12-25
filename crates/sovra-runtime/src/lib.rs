@@ -872,6 +872,8 @@ async fn serve(
         memory.clone(),
         artifact_library.clone(),
         workflow_files,
+        // With nothing that runs workflows, none can be tried either.
+        workflow_services.is_some(),
         events.clone(),
         workflow_turned_off,
         &handle,

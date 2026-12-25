@@ -1,0 +1,1 @@
+- **Turning a workflow off holds, also on a full disk and after a restart.** When Sovra cannot save that a run is stopped, the run does nothing more all the same, and Sovra tells you that it is still trying to save it. When Sovra starts again, no run of a workflow that is off does another step. See [Workflow internals](docs/workflow-internals.md#turning-off-stops).

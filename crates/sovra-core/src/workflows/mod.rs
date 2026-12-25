@@ -6,8 +6,12 @@
 //!   **When**, a tree of steps, limits, a canonical form and the BLAKE3 hash
 //!   that is its identity. Values, their shapes, and the limits every other
 //!   file shares;
+//! - `acted_from.rs`: where a person was when they answered, stopped a run or
+//!   started one ([`ActedFrom`]): at this computer, or on a paired phone;
 //! - `address.rs`: where a step can go ([`Slot`]): a list of steps and a gap
 //!   in it, named the same way by the picture, the step list and every edit;
+//! - `shown.rs`: text as a person sees it: what a workflow's words may not
+//!   hold, and how a sentence writes them on one line;
 //! - `start_time.rs`: when a workflow starts by the clock, in a stored form
 //!   of its own ([`StartTime`]);
 //! - `effects.rs`: what an action declares about itself ([`ActionSpec`],
@@ -19,6 +23,8 @@
 //!   ([`builtin_actions`]), and which of them a person may pick;
 //! - `check.rs`: the checker that decides whether a workflow may be turned on
 //!   ([`check`]);
+//! - `earlier.rs`: what a step may use from the steps before it, for a picker
+//!   ([`earlier_results`]), read off the checker's own walk;
 //! - `run.rs`: a run as a journal of entries, the fold that turns a journal
 //!   into a [`RunState`], [`next`], which says what a driver must do now, and
 //!   the bounds on everything an entry holds;
@@ -42,28 +48,30 @@
 //! - `testing.rs` and `regressions.rs`: workflows and made-up actions the
 //!   tests share, and one test for each fault a review found. Tests only.
 //!
-//! Nothing in Sovra runs this module yet. A storage adapter for runs exists
-//! in `sovra-store-surreal` and nothing uses it, and a Workflows page and a
-//! view that draws the picture exist in `sovra-ui` and are wired to nothing.
-//! A driver exists in `sovra-runtime` and nothing starts it. There is no `Command`
-//! and no `Event`, and nothing carries a built-in action out: this is library
-//! code with tests.
-//! `docs/workflow-internals.md` describes how the pieces fit.
+//! `sovra-app` puts the parts together: the driver in `sovra-runtime` walks
+//! runs through [`next`], the adapter in `sovra-store-surreal` keeps their
+//! journals, and the Workflows page in `sovra-ui` shows and edits workflows.
+//! Not everything here has a button on a screen yet.
+//! `docs/workflow-internals.md` describes how the pieces fit and what is
+//! still missing.
 //!
 //! Pure: every function takes the instant it needs. There is no clock, no IO and
 //! no expression language. A step uses an earlier result through a stored
 //! [`Reference`] (which step, which field), and a [`Template`] only substitutes
 //! such references into text.
 
+mod acted_from;
 mod actions;
 mod address;
 mod builtin;
 mod check;
 mod definition;
+mod earlier;
 mod edit;
 mod effects;
 mod flow;
 mod run;
+mod shown;
 mod start_time;
 mod store;
 mod summary;
@@ -72,10 +80,15 @@ mod testing;
 mod trial_report;
 mod view;
 
+// What a workflow's own words could do to what Sovra says of it.
+#[cfg(test)]
+mod hostile_words;
+
 // The tests a review of this module left behind, one for each fault it found.
 #[cfg(test)]
 mod regressions;
 
+pub use acted_from::{ActedFrom, MAX_PHONE_NAME_CHARS, PhoneName};
 pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gaps};
 pub use address::{SequenceRef, Slot};
 pub use builtin::{
@@ -92,6 +105,7 @@ pub use definition::{
     OnExpiry, OutlineRow, Overlap, Part, Place, Reference, SCHEMA_VERSION, Shape, Step, StepId,
     StepPath, StopStep, Template, Value, WaitFor, WaitStep, When, Who, WorkflowId,
 };
+pub use earlier::{EarlierResult, EarlierStep, Wanted, earlier_results};
 pub use edit::{
     Applied, Edit, EditHistory, Refusal, RefusalKind, Reverse, Widening, WideningKind, apply_edit,
     apply_edits, apply_reverse, edit_widens, widenings,
@@ -110,17 +124,17 @@ pub use run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry,
     JournalEntry, JournalHead, LimitHit, Lost, NotDone, NotRunReason, Occurrence, Outcome,
     Rejected, RepeatKey, RunEvent, RunId, RunState, RunStatus, StandIn, StartDecision, StartLoad,
-    StartedBy, StepPlanned, StopReason, TimerRef, TimerSet, TrialAction, TrialFacts,
-    TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId, WaitOpened, WhenExpired, Would,
-    WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, load, may_start, next, repeat_key,
-    start, start_trial, undo_key, wake_at,
+    StartedBy, StepPlanned, StopReason, TRIAL_COPY_GONE, TimerRef, TimerSet, TrialAction,
+    TrialFacts, TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId, WaitOpened,
+    WhenExpired, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, load, may_start,
+    next, repeat_key, start, start_trial, undo_key, wake_at,
 };
 pub use start_time::{ClockTime, MAX_START_GAP_MS, StartDay, StartTime};
 pub use store::{
     DueTimer, MAX_LISTED_WORDS_BYTES, MAX_RUNS_LISTED, OpenWait, RunCursor, RunEnding, RunIndex,
     RunListing, RunProgress, RunSummary, StartClaim, StoredJournal, WorkflowStore,
 };
-pub use summary::{CanDoCard, Sentence, can_do_card, sentences};
+pub use summary::{CanDoCard, Sentence, can_do_card, result_words, sentences};
 pub use trial_report::{TrialNote, TrialNoteKind, TrialResult, trial_notes, trial_result};
 pub use view::{
     MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, RunView, StepState, StepView,

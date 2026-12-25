@@ -20,16 +20,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use sovra_core::connection_catalogue::CatalogueKind;
 use sovra_core::group::ContentHash;
 use sovra_core::workflows::{
-    ActionCatalogue, ActionName, ActionSpec, Answer, AskKind, AskStep, Asked, Assumed, Assumption,
-    Choice, ConnectionKind, Covered, Definition, DoStep, DueTimer, EditorOnly, Effect, EffectClass,
-    Expiry, Input, InputSpec, JournalEntry, JournalHead, LimitHit, Limits, Lost, MAX_RESULT_BYTES,
-    NotDone, Number, Occurrence, OnExpiry, OpenWait, Outcome, Phrase, Reference, RunEnding,
-    RunEvent, RunId, RunIndex, RunListing, RunState, RunSummary, SCHEMA_VERSION, Shape, StandIn,
-    StartClaim, StartedBy, Step, StepId, StepPath, StepPlanned, StopReason, StopStep, Template,
-    TimerRef, TimerSet, TriggerEventId, UndoDeclaration, UndoSource, UndoStarted, Value, WaitFor,
-    WaitId, WaitOpened, WaitStep, When, WhenExpired, Who, WorkflowError, WorkflowId, WorkflowStore,
-    Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, next, repeat_key, start,
-    start_trial, undo_key, wake_at,
+    ActedFrom, ActionCatalogue, ActionName, ActionSpec, Answer, AskKind, AskStep, Asked, Assumed,
+    Assumption, Choice, ConnectionKind, Covered, Definition, DoStep, DueTimer, EditorOnly, Effect,
+    EffectClass, Expiry, Input, InputSpec, JournalEntry, JournalHead, LimitHit, Limits, Lost,
+    MAX_RESULT_BYTES, NotDone, Number, Occurrence, OnExpiry, OpenWait, Outcome, Phrase, Reference,
+    RunEnding, RunEvent, RunId, RunIndex, RunListing, RunState, RunSummary, SCHEMA_VERSION, Shape,
+    StandIn, StartClaim, StartedBy, Step, StepId, StepPath, StepPlanned, StopReason, StopStep,
+    Template, TimerRef, TimerSet, TriggerEventId, UndoDeclaration, UndoSource, UndoStarted, Value,
+    WaitFor, WaitId, WaitOpened, WaitStep, When, WhenExpired, Who, WorkflowError, WorkflowId,
+    WorkflowStore, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, next,
+    repeat_key, start, start_trial, undo_key, wake_at,
 };
 use sovra_core::{MemoryError, MemoryStore, NewFact, Timestamp};
 use tokio::time::Instant;
@@ -211,7 +211,10 @@ fn first_entry(
         RunId::from(run),
         trigger.clone(),
         BTreeMap::new(),
-        StartedBy::ByHand { by: Who::Me },
+        StartedBy::ByHand {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        },
     )
     .expect("the checker lets this workflow start");
     RunState::default().entry(owner, Timestamp(at), started)
@@ -527,6 +530,7 @@ async fn a_driver_runs_against_the_port_and_a_waiting_run_is_only_rows() {
         RunEvent::WaitAnswered {
             wait: wait.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer: Answer::Yes,
             content: wait.content,
         },
@@ -835,6 +839,7 @@ impl Driver<'_> {
         self.write(RunEvent::WaitAnswered {
             wait: wait.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer,
             content: wait.content,
         })
@@ -1079,6 +1084,7 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
             by: Who::Person {
                 name: "Sam".to_owned(),
             },
+            from: ActedFrom::phone("Sam's phone – هاتف"),
             answer: Answer::Form {
                 values: BTreeMap::from([("amount".to_owned(), nested.clone())]),
             },
@@ -1087,6 +1093,7 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
         RunEvent::WaitAnswered {
             wait: trouble.wait,
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer: Answer::Decision {
                 choice: Choice::LeaveIt,
             },
@@ -1128,6 +1135,7 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
             by: Who::Person {
                 name: "Sam".to_owned(),
             },
+            from: ActedFrom::phone("Sam's phone – هاتف"),
         },
         RunEvent::Finished {
             outcome: Outcome::Stopped {
@@ -1135,6 +1143,9 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
                     limit: LimitHit::Wait { step },
                 },
             },
+        },
+        RunEvent::Finished {
+            outcome: Outcome::WorkflowGone,
         },
     ]
     .into_iter()
@@ -1161,6 +1172,7 @@ fn what_only_a_trial_writes(
         Who::Person {
             name: "Sam".to_owned(),
         },
+        ActedFrom::phone("Sam's phone"),
     )
     .expect("the checker lets this workflow be tried");
     assert!(
@@ -1444,6 +1456,7 @@ async fn a_run_reads_back_the_same_at_every_position_after_the_store_is_reopened
                         RunEvent::WaitAnswered {
                             wait: open.wait.clone(),
                             by: Who::Me,
+                            from: ActedFrom::ThisComputer,
                             answer: Answer::Yes,
                             content: open.content,
                         }
@@ -2134,6 +2147,7 @@ async fn a_write_that_fails_half_way_leaves_no_part_of_itself() {
         RunEvent::WaitAnswered {
             wait: wait.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer: Answer::Yes,
             content: wait.content,
         },

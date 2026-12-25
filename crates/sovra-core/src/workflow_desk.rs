@@ -143,6 +143,11 @@ pub enum DeskCommand {
     AcceptProposal {
         id: WorkflowId,
         proposal: ProposalId,
+        /// The workflow the person was looking at when they read the
+        /// suggestion. It is refused when the workflow has changed since: the
+        /// same edits on top of another workflow are another change than the
+        /// one they read.
+        seen: DefinitionHash,
     },
     /// The person says no to a waiting suggestion.
     DeclineProposal {
@@ -174,6 +179,7 @@ pub enum DeskCommand {
     },
     TurnOff {
         id: WorkflowId,
+        by: PersonAt,
     },
     /// Move the workflow out of sight. It must be off.
     Delete {
@@ -469,6 +475,78 @@ pub fn decide(
 // When a workflow may be turned on
 // ---------------------------------------------------------------------------
 
+/// What a person is told when they accept a suggestion for a workflow that
+/// has changed since they read it.
+pub const CHANGED_WHILE_READING: &str = "This workflow changed while you were reading. Look again.";
+
+/// What a person is told when a workflow has not been tried as it is now.
+pub const TRY_IT_FIRST: &str = "Try it once before you turn it on. Press Try it.";
+/// What a person is told when a workflow has to be tried and this copy of
+/// Sovra has nothing to try one with. It is not a try that failed.
+pub const CANNOT_TRY: &str = "This copy of Sovra cannot try a workflow, so it cannot turn one on.";
+/// The most letters of a try's first problem the desk keeps.
+pub const MAX_TRY_PROBLEM_CHARS: usize = 300;
+
+/// The try of a workflow that counts, as the desk keeps it: which workflow
+/// was tried, and whether the try worked. It is a try that worked when there
+/// was one, and the last that ended when there was none
+/// ([`DeskRecord::note_try`]).
+///
+/// It is kept only for the workflow as it was tried. Any change that makes
+/// the workflow another one takes it away
+/// ([`DeskRecord::keep_try_only_of`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tried {
+    /// The workflow that was tried, exactly.
+    pub hash: DefinitionHash,
+    /// When the try ended.
+    pub at: Timestamp,
+    /// It was shown to its end with nothing a real run could not do.
+    pub worked: bool,
+    /// The first thing that went wrong, in one sentence, when it did not
+    /// work. At most [`MAX_TRY_PROBLEM_CHARS`] letters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+impl Tried {
+    /// A try that ended, with its first problem cut to what is kept.
+    pub fn new(hash: DefinitionHash, at: Timestamp, worked: bool, problem: Option<&str>) -> Self {
+        let problem = problem
+            .map(str::trim)
+            .filter(|problem| !worked && !problem.is_empty())
+            .map(|problem| problem.chars().take(MAX_TRY_PROBLEM_CHARS).collect());
+        Self {
+            hash,
+            at,
+            worked,
+            problem,
+        }
+    }
+}
+
+/// Why this workflow still has to be tried, when it has.
+fn not_tried(facts: &TurnOnFacts<'_>) -> Option<String> {
+    // The version last turned on was put into use by the person already.
+    if facts.in_use == Some(facts.working) {
+        return None;
+    }
+    match facts.tried.filter(|tried| tried.hash == facts.working) {
+        Some(tried) if tried.worked => None,
+        // Said before anything about a try that failed: "try again" is no
+        // help where nothing can be tried.
+        Some(_) | None if !facts.can_try => Some(CANNOT_TRY.to_owned()),
+        Some(tried) => Some(match tried.problem.as_deref() {
+            Some(problem) => format!(
+                "The last try did not work: {}. Fix that and try again.",
+                problem.trim_end_matches(['.', ' '])
+            ),
+            None => "The last try did not work. Fix what it showed and try again.".to_owned(),
+        }),
+        None => Some(TRY_IT_FIRST.to_owned()),
+    }
+}
+
 /// What turning on is judged by. A later condition is one more field here and
 /// one more line in [`turn_on_blockers`].
 #[derive(Debug, Clone, Copy)]
@@ -483,13 +561,30 @@ pub struct TurnOnFacts<'a> {
     /// `None` when nobody has pressed it and a screen only asks whether it
     /// could be.
     pub seen: Option<DefinitionHash>,
+    /// The try of this workflow that counts, when the desk has one on record
+    /// ([`DeskRecord::tried`]).
+    pub tried: Option<&'a Tried>,
+    /// The version last turned on, when there is one.
+    pub in_use: Option<DefinitionHash>,
+    /// Whether this copy of Sovra can try a workflow at all. It cannot when
+    /// it was started with nothing that runs workflows.
+    pub can_try: bool,
 }
 
 /// Everything that stops this workflow being turned on, in plain words. When
 /// it is empty the workflow may be turned on.
 ///
-/// This is the one place the conditions live. "One successful try first" is
-/// not built yet: it belongs here, as one more line.
+/// This is the one place the conditions live.
+///
+/// **One try that worked comes first.** A workflow is turned on only when a
+/// try of exactly the workflow as it is now (`working`) has ended and worked
+/// ([`Tried::worked`]). A try of anything else says nothing about it, and a
+/// later try of the same thing that did not work takes nothing back. The one
+/// exception is the version last turned on (`in_use`): it was put into
+/// use by the person already, so turning it on again, or being on and
+/// unchanged, asks for no new try. The line about trying is left out while
+/// the checker still has something to fix, because a workflow that is not
+/// ready cannot be tried either.
 pub fn turn_on_blockers(facts: &TurnOnFacts<'_>) -> Vec<String> {
     let mut blockers = Vec::new();
     if facts.seen.is_some_and(|seen| seen != facts.working) {
@@ -514,6 +609,11 @@ pub fn turn_on_blockers(facts: &TurnOnFacts<'_>) -> Vec<String> {
         0 => {}
         1 => blockers.push("There is 1 more thing to fix.".to_owned()),
         more => blockers.push(format!("There are {more} more things to fix.")),
+    }
+    if errors.is_empty()
+        && let Some(blocker) = not_tried(facts)
+    {
+        blockers.push(blocker);
     }
     match facts.proposals_waiting {
         0 => {}
@@ -544,6 +644,13 @@ pub struct InUse {
     pub at: Timestamp,
 }
 
+/// Where and when a workflow was last turned off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnedOff {
+    pub by: PersonAt,
+    pub at: Timestamp,
+}
+
 /// Why a version was kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -554,6 +661,8 @@ pub enum KeptWhy {
     TurnedOn,
     /// An earlier version was about to take its place as the working copy.
     BeforeRestore,
+    /// Sovra's helper was about to change what a person had made or changed.
+    BeforeHelper,
 }
 
 /// What the desk remembers about one kept version. The version's text is kept
@@ -601,6 +710,10 @@ pub struct DeskRecord {
     /// can still say what has changed since.
     #[serde(default)]
     pub in_use: Option<InUse>,
+    /// Where it was turned off, while it is off. `None` for a workflow that
+    /// was never on, and for one turned off before this was written down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turned_off: Option<TurnedOff>,
     /// Who has changed the working copy since the last kept version.
     #[serde(default)]
     pub since_version: Authors,
@@ -610,9 +723,47 @@ pub struct DeskRecord {
     pub proposals: Vec<StoredProposal>,
     #[serde(default)]
     next_proposal: u64,
+    /// The try of the workflow as it is now that counts: one that worked, or
+    /// else the last that ended. Taken away by any change that makes the
+    /// workflow another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tried: Option<Tried>,
 }
 
 impl DeskRecord {
+    /// Notes a try that ended. Returns whether that is news.
+    ///
+    /// Two tries of one workflow may go at once, and are heard of in any
+    /// order. So the order they arrive in decides nothing: a try that worked
+    /// is never replaced by one of the same workflow that did not, because
+    /// the workflow has worked once exactly as it is, and between two alike
+    /// the one that ended last is kept.
+    pub fn note_try(&mut self, tried: Tried) -> bool {
+        if let Some(kept) = self.tried.as_ref().filter(|kept| kept.hash == tried.hash) {
+            let counts_more = match (kept.worked, tried.worked) {
+                (true, false) => false,
+                (false, true) => true,
+                (true, true) | (false, false) => tried.at > kept.at,
+            };
+            if !counts_more {
+                return false;
+            }
+        }
+        self.tried = Some(tried);
+        true
+    }
+
+    /// Takes the try away unless it was of the workflow with this hash: a
+    /// try says nothing about a workflow that has changed since. Returns
+    /// whether anything was taken away.
+    pub fn keep_try_only_of(&mut self, hash: DefinitionHash) -> bool {
+        if self.tried.as_ref().is_some_and(|tried| tried.hash != hash) {
+            self.tried = None;
+            return true;
+        }
+        false
+    }
+
     /// Whether this workflow has ever been put into use.
     pub const fn used(&self) -> Used {
         if self.in_use.is_some() {
@@ -635,6 +786,27 @@ impl DeskRecord {
         let before = self.since_version;
         self.since_version = before.with(by);
         self.since_version != before
+    }
+
+    /// Whether `working` has to be kept as a version before `by` changes it.
+    ///
+    /// It has when the helper is about to change a workflow a person has made
+    /// or changed since the last version. A helper may take steps out of a
+    /// workflow that has never been on without asking, and **Undo** does not
+    /// outlive Sovra, so without a version nothing would hold what the person
+    /// made. The version starts "who changed it since" afresh, so the changes
+    /// a helper makes one after the other bring one version and not one each.
+    ///
+    /// A workflow that has nothing in it but its name is not kept.
+    pub fn keeps_before(&self, by: Proposer, working: &Definition) -> bool {
+        match by {
+            Proposer::Person => false,
+            Proposer::Helper => {
+                self.since_version.person
+                    && working.hash()
+                        != Definition::draft(working.id.clone(), working.title.clone()).hash()
+            }
+        }
     }
 
     /// Notes a version that was just kept as number `version`.
@@ -660,6 +832,7 @@ impl DeskRecord {
     /// Puts kept version `version` into use.
     pub fn turn_on(&mut self, hash: DefinitionHash, version: u32, by: PersonAt, at: Timestamp) {
         self.on = true;
+        self.turned_off = None;
         self.in_use = Some(InUse {
             hash,
             version,
@@ -668,8 +841,9 @@ impl DeskRecord {
         });
     }
 
-    pub fn turn_off(&mut self) {
+    pub fn turn_off(&mut self, by: PersonAt, at: Timestamp) {
         self.on = false;
+        self.turned_off = Some(TurnedOff { by, at });
     }
 
     /// Keeps a suggestion for the person and gives it its name.
@@ -821,6 +995,8 @@ pub struct WorkflowView {
     pub on: bool,
     /// The version last turned on. Still there when the workflow is off.
     pub in_use: Option<InUse>,
+    /// Where and when it was turned off, while it is off.
+    pub turned_off: Option<TurnedOff>,
     /// On, and the working copy is not the version in use.
     pub changes_not_in_use: bool,
     /// What the working copy can do that the version last turned on could not.
@@ -839,6 +1015,11 @@ pub struct WorkflowView {
     /// says so before the first turn-on: "Sovra's helper built parts of this.
     /// Read what it can do before you turn it on."
     pub helper_built: bool,
+    /// The try that counts of the workflow exactly as it is now: when it
+    /// ended, whether it worked, and the first problem when it did not. A try
+    /// that worked stays here when a later one did not; how each try went is
+    /// in the list of runs. `None` when no try of it as it is now has ended.
+    pub tried: Option<Tried>,
 }
 
 /// What [`view`] is built from.
@@ -855,8 +1036,21 @@ pub struct ViewParts<'a> {
     pub updated_at: Timestamp,
 }
 
-/// Builds what a screen shows about one workflow.
+/// Builds what a screen shows about one workflow, in a Sovra that can try
+/// workflows.
 pub fn view(parts: &ViewParts<'_>, catalogue: &ActionCatalogue, zone: &LocalZone) -> WorkflowView {
+    view_where(parts, catalogue, zone, true)
+}
+
+/// Builds what a screen shows about one workflow. `can_try` says whether
+/// this copy of Sovra can try a workflow at all: where it cannot, a workflow
+/// that still has to be tried says that, and not "Press Try it".
+pub fn view_where(
+    parts: &ViewParts<'_>,
+    catalogue: &ActionCatalogue,
+    zone: &LocalZone,
+    can_try: bool,
+) -> WorkflowView {
     let definition = parts.definition;
     let record = parts.record;
     let hash = definition.hash();
@@ -895,11 +1089,15 @@ pub fn view(parts: &ViewParts<'_>, catalogue: &ActionCatalogue, zone: &LocalZone
             })
         })
         .collect();
+    let tried = record.tried.clone().filter(|tried| tried.hash == hash);
     let turn_on_blockers = turn_on_blockers(&TurnOnFacts {
         report: &report,
         proposals_waiting: parts.proposals.len(),
         working: hash,
         seen: None,
+        tried: tried.as_ref(),
+        in_use: record.in_use.as_ref().map(|in_use| in_use.hash),
+        can_try,
     });
     WorkflowView {
         id: definition.id.clone(),
@@ -912,6 +1110,7 @@ pub fn view(parts: &ViewParts<'_>, catalogue: &ActionCatalogue, zone: &LocalZone
         report,
         on: record.on,
         in_use: record.in_use.clone(),
+        turned_off: record.turned_off.clone(),
         changes_not_in_use: record.on
             && record
                 .in_use
@@ -925,6 +1124,7 @@ pub fn view(parts: &ViewParts<'_>, catalogue: &ActionCatalogue, zone: &LocalZone
         older_versions: parts.versions.len().saturating_sub(VERSIONS_SHOWN),
         turn_on_blockers,
         helper_built: record.helper_built(),
+        tried,
     }
 }
 
@@ -1076,6 +1276,14 @@ pub enum DeskEvent {
     TurnedOff {
         view: Box<WorkflowView>,
     },
+    /// A try of the workflow as it is now ended, and the desk noted it. The
+    /// view says whether it worked ([`WorkflowView::tried`]) and whether the
+    /// workflow may now be turned on. It is not sent for a try that changes
+    /// nothing here: one of a workflow that has changed since, or one that
+    /// did not work after another had.
+    Tried {
+        view: Box<WorkflowView>,
+    },
     Deleted {
         id: WorkflowId,
     },
@@ -1193,9 +1401,10 @@ impl DeskState {
                 self.follow(view);
                 self.made(&view.id);
             }
-            // A suggestion that waits is news about the workflow, and the
-            // refusal before it, if there was one, still stands.
-            DeskEvent::ProposalWaiting { view, .. } => {
+            // A suggestion that waits, and a try that ended, are news about
+            // the workflow, and the refusal before it, if there was one,
+            // still stands.
+            DeskEvent::ProposalWaiting { view, .. } | DeskEvent::Tried { view } => {
                 self.put(view);
                 self.follow(view);
             }
@@ -1347,6 +1556,7 @@ impl HelperAnswer {
             DeskEvent::ProposalSettled { .. }
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
+            | DeskEvent::Tried { .. }
             | DeskEvent::Deleted { .. }
             | DeskEvent::FolderResolved { .. } => Self::Failed {
                 message: "Sovra's helper cannot ask for that.".to_owned(),
@@ -1373,6 +1583,8 @@ pub struct WorkflowStanding {
     /// The working copy's title, for a sentence about this workflow.
     pub title: String,
     pub on: bool,
+    /// Where it was turned off, while it is off.
+    pub turned_off: Option<TurnedOff>,
     /// The version last turned on. `None` when it never was.
     pub in_use: Option<InUseVersion>,
 }

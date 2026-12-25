@@ -1,7 +1,7 @@
 //! The rows of the step list, worked out once from a workflow so that drawing
 //! a frame only reads them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use gpui_kit::SharedString;
 use sovra_core::workflows::{
@@ -9,6 +9,7 @@ use sovra_core::workflows::{
     SequenceRef, Severity, Slot, Step, StepId,
 };
 
+use super::super::parts::shown;
 use super::super::step_words::{blanks_of, kind_of, steps_inside};
 
 /// One thing the checker found, as a row shows it.
@@ -25,12 +26,16 @@ pub(super) struct StepRow {
     /// "2.1".
     pub(super) number: SharedString,
     pub(super) kind: BoxKind,
-    /// The sentence exactly as `sovra_core::workflows::sentences` wrote it.
+    /// The sentence as `sovra_core::workflows::sentences` wrote it, with
+    /// nothing in the workflow's own words hidden.
     pub(super) sentence: SharedString,
     /// "Step 2.1. " and the sentence: what a screen reader calls the row.
     pub(super) name: SharedString,
     /// "step 2.1": how another sentence refers to it.
     pub(super) short: SharedString,
+    /// The person's own name for the step, in quotes so that it is not taken
+    /// for Sovra's words.
+    pub(super) label: Option<SharedString>,
     pub(super) marks: Vec<Mark>,
     /// The question of each blank still to be filled in.
     pub(super) blanks: Vec<SharedString>,
@@ -88,6 +93,7 @@ pub(super) struct Rows {
 struct Builder<'a> {
     scene: &'a FlowScene,
     words: HashMap<&'a StepId, (&'a str, &'a str)>,
+    labels: &'a BTreeMap<StepId, String>,
     found: HashMap<&'a StepId, Vec<&'a Finding>>,
     targets: HashMap<&'a Slot, usize>,
     boxes: HashMap<&'a StepId, usize>,
@@ -133,6 +139,7 @@ impl Rows {
         let mut builder = Builder {
             scene,
             words,
+            labels: &definition.editor.labels,
             found,
             targets: scene
                 .drop_targets
@@ -160,7 +167,7 @@ impl Rows {
         let when = sentences
             .iter()
             .find(|sentence| sentence.step.is_none())
-            .map(|sentence| SharedString::from(sentence.text.clone()))
+            .map(|sentence| shown(sentence.text.clone()))
             .unwrap_or_default();
         builder.push(
             0,
@@ -199,7 +206,7 @@ impl Found {
     fn of(finding: &Finding) -> Self {
         Self {
             severity: finding.severity,
-            message: SharedString::from(finding.message.clone()),
+            message: shown(finding.message.clone()),
         }
     }
 }
@@ -253,6 +260,7 @@ impl<'a> Builder<'a> {
             self.gap(&slot, depth);
             let id = step.id();
             let (number, sentence) = self.words.get(id).copied().unwrap_or_default();
+            let sentence = shown(sentence.to_owned());
             let marks = self
                 .boxes
                 .get(id)
@@ -270,14 +278,16 @@ impl<'a> Builder<'a> {
                     step: id.clone(),
                     number: SharedString::from(number.to_owned()),
                     kind: kind_of(step),
-                    sentence: SharedString::from(sentence.to_owned()),
                     name: SharedString::from(format!("Step {number}. {sentence}")),
+                    sentence,
                     short: SharedString::from(format!("step {number}")),
+                    label: self
+                        .labels
+                        .get(id)
+                        .filter(|label| !label.trim().is_empty())
+                        .map(|label| shown(format!("\u{201c}{}\u{201d}", label.trim()))),
                     marks,
-                    blanks: blanks_of(step)
-                        .into_iter()
-                        .map(SharedString::from)
-                        .collect(),
+                    blanks: blanks_of(step).into_iter().map(shown).collect(),
                     findings,
                     slot,
                     inside: steps_inside(step),

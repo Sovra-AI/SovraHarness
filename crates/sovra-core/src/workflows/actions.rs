@@ -991,6 +991,7 @@ mod tests {
             input: BTreeMap::new(),
             started_by: crate::workflows::run::StartedBy::ByHand {
                 by: crate::workflows::definition::Who::Me,
+                from: crate::workflows::acted_from::ActedFrom::ThisComputer,
             },
             run_time_ms: definition.limits.run_time_ms,
             // Only the actions its steps use, as a run started before undo

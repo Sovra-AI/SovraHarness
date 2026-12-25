@@ -4,6 +4,10 @@
 //! Both are written from the definition and the action catalogue by fixed rules.
 //! No model is involved, so the words a person reads before turning a workflow
 //! on are exactly what the steps say and cannot be talked round.
+//!
+//! A sentence is one line, whatever is in it. The words a workflow holds, and
+//! what a step read, stand in quotes with a mark where a line break was, so
+//! nothing in them can start a line that reads as Sovra's own.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -19,6 +23,7 @@ use super::effects::{
     folder_name,
 };
 use super::run::{Covered, StandIn};
+use super::shown::{in_quotes, inside_quotes, on_one_line};
 use crate::time_zone::LocalZone;
 use crate::{ScheduleCadence, Weekday};
 
@@ -131,6 +136,7 @@ pub fn can_do_card(
     let writer = Writer::new(definition, catalogue, zone);
     let mut card = CanDoCard::default();
     let add = |lines: &mut Vec<String>, line: String| {
+        let line = on_one_line(&line);
         if !lines.contains(&line) {
             lines.push(line);
         }
@@ -147,17 +153,17 @@ pub fn can_do_card(
                     add(
                         &mut card.changes,
                         format!(
-                            "Whatever \"{}\" changes. Sovra does not know what it does, so it \
+                            "Whatever {} changes. Sovra does not know what it does, so it \
                              treats it as something that cannot be put back",
-                            step.action
+                            in_quotes(step.action.as_str())
                         ),
                     );
                     add(
                         &mut card.sends,
                         format!(
-                            "Wherever \"{}\" sends. Sovra does not know what it does, so it \
+                            "Wherever {} sends. Sovra does not know what it does, so it \
                              treats it as sending information out",
-                            step.action
+                            in_quotes(step.action.as_str())
                         ),
                     );
                     continue;
@@ -179,18 +185,18 @@ pub fn can_do_card(
                 // The card says the most this step could do as it is written.
                 let facts = spec.facts();
                 let class = facts.strictest_class(&step.inputs);
-                let put_back = match class {
+                let way_back = match class {
                     EffectClass::Reads => None,
                     EffectClass::RepeatSafe | EffectClass::CanBeUndone
                         if facts.undo_of_call(class).is_some() =>
                     {
-                        Some(". This can be put back")
+                        Some(HAS_A_WAY_BACK)
                     }
                     EffectClass::RepeatSafe | EffectClass::CanBeUndone | EffectClass::Final => {
-                        Some(". This cannot be put back")
+                        Some(HAS_NO_WAY_BACK)
                     }
                 };
-                match put_back {
+                match way_back.map(|says| format!(". {says}")) {
                     None => {
                         for line in listed(&spec.touches, PlaceKind::ReadsFrom, "") {
                             add(&mut card.reads, line);
@@ -203,7 +209,7 @@ pub fn can_do_card(
                         for place in places_named(spec, &step.inputs, PlaceKind::ReadsFrom) {
                             add(&mut card.reads, format!("{touches}: {place}"));
                         }
-                        for line in listed(&spec.touches, PlaceKind::Changes, ending) {
+                        for line in listed(&spec.touches, PlaceKind::Changes, &ending) {
                             add(&mut card.changes, line);
                         }
                     }
@@ -230,6 +236,28 @@ pub fn can_do_card(
     card
 }
 
+// ---------------------------------------------------------------------------
+// The way back
+// ---------------------------------------------------------------------------
+//
+// An action declares what would put it back, and every run writes that down.
+// Nothing in this version of Sovra does it: there is no **Put it back** yet.
+// So no sentence may promise it. Everything the core says about a way back is
+// written here, to be changed in this one place when that button exists.
+
+/// What the card says of a change that has a way back, after what is changed.
+/// When Sovra can do it: "This can be put back".
+pub(super) const HAS_A_WAY_BACK: &str = "There is a way back, but Sovra cannot do it for you yet";
+/// And of one that has none.
+pub(super) const HAS_NO_WAY_BACK: &str = "This cannot be put back";
+
+/// What would put a step back, as the picture's undo lane and a trial show
+/// it. `phrase` is the undo action read out. When Sovra can do it: "Put it
+/// back: …".
+pub(super) fn way_back_words(phrase: &str) -> String {
+    format!("The way back: {phrase}.")
+}
+
 /// "the invoice total": a field of a result, in words. The whole result is
 /// "the result".
 pub(super) fn field_words(field: &[String]) -> String {
@@ -238,6 +266,34 @@ pub(super) fn field_words(field: &[String]) -> String {
     }
     let names: Vec<String> = field.iter().map(|name| name.replace('_', " ")).collect();
     format!("the {}", names.join(" "))
+}
+
+/// What every sentence about `definition` calls an earlier result: "the total
+/// from step 1". What an **Ask me first** gives back is named for what it is:
+/// the answer, the choice. A step's sentence puts the same words in square
+/// brackets, so a picker that shows these shows what the sentence will say.
+pub fn result_words(definition: &Definition, reference: &Reference) -> String {
+    let asked = matches!(definition.find(&reference.step), Some(Step::AskMeFirst(_)));
+    reference_words(&definition.numbers(), asked, reference)
+}
+
+/// [`result_words`], for whoever has the numbers already. `asked` says
+/// whether the step is an **Ask me first**.
+pub(super) fn reference_words(
+    numbers: &BTreeMap<StepId, String>,
+    asked: bool,
+    reference: &Reference,
+) -> String {
+    let from = numbers.get(&reference.step).map_or_else(
+        || in_quotes(reference.step.as_str()),
+        |number| format!("step {number}"),
+    );
+    match reference.field.as_slice() {
+        [field] if asked && field == APPROVED => format!("the answer from {from}"),
+        [field] if asked && field == CHOICE => format!("the choice from {from}"),
+        [field] if asked && field == ANSWERED => format!("whether {from} was answered"),
+        field => format!("{} from {from}", on_one_line(&field_words(field))),
+    }
 }
 
 /// "1 day", "2 hours and 30 minutes": a length of time in at most two units.
@@ -287,7 +343,7 @@ fn any_of(who: &[Who]) -> String {
 }
 
 fn quoted(items: &[String]) -> Vec<String> {
-    items.iter().map(|item| format!("\"{item}\"")).collect()
+    items.iter().map(|item| in_quotes(item)).collect()
 }
 
 /// `text` with a capital first letter. Text that starts with anything but a
@@ -402,7 +458,12 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// A step in one sentence, on one line.
     fn step(&self, step: &Step) -> String {
+        on_one_line(&self.said(step))
+    }
+
+    fn said(&self, step: &Step) -> String {
         match step {
             Step::Do(step) => self.do_words(step),
             Step::AskMeFirst(step) => self.ask_words(step),
@@ -524,7 +585,7 @@ impl<'a> Writer<'a> {
             Input::From(reference) => format!("[{}]", self.reference(reference)),
             Input::Template(template) => self.template(template),
             // A blank reads as the question that fills it in.
-            Input::Blank { ask } => format!("({})", ask.trim()),
+            Input::Blank { ask } => format!("({})", on_one_line(ask.trim())),
         }
     }
 
@@ -533,7 +594,7 @@ impl<'a> Writer<'a> {
         let mut text = String::from("\"");
         for part in &template.0 {
             match part {
-                Part::Text(words) => text.push_str(words),
+                Part::Text(words) => text.push_str(&inside_quotes(words)),
                 Part::From(reference) => {
                     text.push('[');
                     text.push_str(&self.reference(reference));
@@ -545,20 +606,9 @@ impl<'a> Writer<'a> {
         text
     }
 
-    /// "the total from step 1". What an **Ask me first** gives back is named
-    /// for what it is: the answer, the choice.
     fn reference(&self, reference: &Reference) -> String {
-        let from = self.numbers.get(&reference.step).map_or_else(
-            || format!("\"{}\"", reference.step),
-            |number| format!("step {number}"),
-        );
         let asked = matches!(self.steps.get(&reference.step), Some(Step::AskMeFirst(_)));
-        match reference.field.as_slice() {
-            [field] if asked && field == APPROVED => format!("the answer from {from}"),
-            [field] if asked && field == CHOICE => format!("the choice from {from}"),
-            [field] if asked && field == ANSWERED => format!("whether {from} was answered"),
-            field => format!("{} from {from}", field_words(field)),
-        }
+        reference_words(&self.numbers, asked, reference)
     }
 }
 
@@ -575,11 +625,14 @@ impl Covered {
     }
 
     /// Every place the action a yes covers can reach, in full, one sentence
-    /// each: `It can change things in "/home/sam/Paid".`
+    /// each, with the part it plays: `Folder to move into: it can change
+    /// things in "/home/sam/Paid".` The part is the label a picker shows for
+    /// that input.
     ///
     /// [`Self::words`] shows a folder by its last name, as every sentence
     /// does. A screen that asks for a yes shows these beside it, so two
-    /// folders of one name are never taken for each other.
+    /// folders of one name are never taken for each other, and neither is
+    /// the one a file leaves for the one it goes to.
     pub fn places(&self, catalogue: &ActionCatalogue) -> Vec<String> {
         let Some(spec) = catalogue.get(&self.action) else {
             return Vec::new();
@@ -587,7 +640,12 @@ impl Covered {
         spec.places()
             .filter_map(|(name, kind)| {
                 let value = self.inputs.get(name)?;
-                Some(format!("It can {} {}.", kind.words(), value_words(value)))
+                let can = format!("can {} {}.", kind.words(), value_words(value));
+                let label = spec.inputs.get(name).map_or("", |input| input.label.trim());
+                Some(on_one_line(&match label {
+                    "" => format!("It {can}"),
+                    label => format!("{label}: it {can}"),
+                }))
             })
             .collect()
     }
@@ -632,9 +690,7 @@ pub(super) fn call_words(
 /// calls it; where it is in full is on the card and beside a question.
 pub(super) fn value_in(value: &Value, spec: Option<&InputSpec>) -> String {
     match (value, spec.and_then(|spec| spec.rule)) {
-        (Value::Text(location), Some(TextRule::FolderLocation)) => {
-            format!("\"{}\"", folder_name(location))
-        }
+        (Value::Text(location), Some(TextRule::FolderLocation)) => in_quotes(folder_name(location)),
         (Value::Text(_), Some(TextRule::FileName | TextRule::EmailAddress) | None)
         | (
             Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_),
@@ -669,7 +725,10 @@ pub(super) fn place_words(input: &Input) -> String {
 
 /// How an action Sovra does not have is named in place of its sentence.
 pub(super) fn not_known(action: &ActionName) -> String {
-    format!("use \"{action}\", which this Sovra does not have")
+    format!(
+        "use {}, which this Sovra does not have",
+        in_quotes(action.as_str())
+    )
 }
 
 /// One input of an action, as a sentence needs it.
@@ -713,7 +772,7 @@ pub(super) fn action_words(sentence: &[Phrase], said: impl Fn(&str) -> Option<Sa
             join(&mut text, &piece);
         }
     }
-    text
+    on_one_line(&text)
 }
 
 /// Adds `piece` to a sentence: after one space, or directly when it starts
@@ -739,7 +798,7 @@ pub(super) fn action_outline(sentence: &[Phrase]) -> String {
 
 pub(super) fn value_words(value: &Value) -> String {
     match value {
-        Value::Text(text) => format!("\"{text}\""),
+        Value::Text(text) => in_quotes(text),
         Value::Number(number) => number.words(),
         Value::YesNo(true) => "yes".to_owned(),
         Value::YesNo(false) => "no".to_owned(),
@@ -917,7 +976,7 @@ It reads:
 
 It can change:
 - Notifications on this computer. This cannot be put back
-- Email in your Google account. This can be put back
+- Email in your Google account. There is a way back, but Sovra cannot do it for you yet
 
 It can send to:
 - Your Google account
@@ -935,7 +994,10 @@ It will ask:
         let card = can_do_card(&definition, &catalogue(), &zone);
         assert_eq!(
             card.changes,
-            ["Files on this computer: \"Archive\". This can be put back"]
+            [
+                "Files on this computer: \"Archive\". There is a way back, but Sovra cannot do \
+                 it for you yet"
+            ]
         );
         assert_eq!(card.sends, [] as [&str; 0]);
         let Step::Do(step) = &mut definition.steps[0] else {
@@ -1187,5 +1249,57 @@ It will ask:
             field_words(&items(&["invoice", "due_date"])),
             "the invoice due date"
         );
+    }
+
+    /// Every action declares what would put it back, and nothing in Sovra does
+    /// it. When **Put it back** is built, this test changes with the words.
+    #[test]
+    fn nothing_promises_a_way_back_that_sovra_does_not_take() {
+        use crate::workflows::builtin::builtin_actions;
+
+        let zone = LocalZone::utc();
+        let mut ways = 0;
+        for actions in [catalogue(), builtin_actions()] {
+            for name in actions.names() {
+                let definition = one_step(name.as_str());
+                let card = can_do_card(&definition, &actions, &zone);
+                let scene = crate::workflows::layout(&definition, &actions, &zone);
+                let lane = scene.undo_lane.map(|lane| lane.items).unwrap_or_default();
+                let mut said: Vec<String> = [card.reads, card.changes, card.sends, card.asks]
+                    .into_iter()
+                    .flatten()
+                    .chain(
+                        sentences(&definition, &actions, &zone)
+                            .into_iter()
+                            .map(|line| line.text),
+                    )
+                    .collect();
+                // The one line that says there is a way back says at once
+                // that nobody takes it.
+                for line in &said {
+                    assert_eq!(
+                        line.contains("way back"),
+                        line.ends_with(HAS_A_WAY_BACK),
+                        "{line}"
+                    );
+                    ways += usize::from(line.contains("way back"));
+                }
+                for item in lane {
+                    assert!(item.text.starts_with("The way back: "), "{}", item.text);
+                    said.push(item.text);
+                }
+                for line in said {
+                    for promise in [
+                        "Put it back",
+                        "can be put back",
+                        "can be undone",
+                        "will undo",
+                    ] {
+                        assert!(!line.contains(promise), "{line}");
+                    }
+                }
+            }
+        }
+        assert!(ways > 3, "{ways}");
     }
 }

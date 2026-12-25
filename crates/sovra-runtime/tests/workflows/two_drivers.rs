@@ -1,7 +1,9 @@
 //! Two drivers on one store. The one that started later owns every run; the
 //! earlier one finds out at its next write, stops at once and starts nothing.
 
-use sovra_core::workflows::{Answer, Asked, Choice, Outcome, RunEvent, WorkflowError};
+use sovra_core::workflows::{
+    ActedFrom, Answer, Asked, Choice, Outcome, RunEvent, Who, WorkflowError,
+};
 use sovra_runtime::workflows::{DriverError, SetAsideWhy};
 
 use super::support::{
@@ -137,7 +139,7 @@ async fn a_driver_that_lost_the_run_in_the_middle_of_a_step_stops_and_writes_not
     );
     assert_eq!(rig.disk.journal(&run), before);
     assert_eq!(
-        older.stop_run(&run, sovra_core::workflows::Who::Me).await,
+        older.stop_run(&run, Who::Me, ActedFrom::ThisComputer).await,
         Err(DriverError::SetAside {
             why: SetAsideWhy::TakenOver,
             reason: "Another copy of Sovra has taken over this run.".to_owned(),
@@ -170,7 +172,7 @@ async fn a_start_through_the_older_driver_still_claims_its_event_once() {
     assert_eq!(rig.press(&older, "pay", "press-1").await, run);
     assert_eq!(rig.disk.runs(), std::slice::from_ref(&run));
     // And it cannot stop a run it does not own.
-    let stop = older.stop_run(&run, sovra_core::workflows::Who::Me).await;
+    let stop = older.stop_run(&run, Who::Me, ActedFrom::ThisComputer).await;
     assert!(
         matches!(
             stop,

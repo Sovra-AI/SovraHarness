@@ -190,7 +190,7 @@ fn a_workflow_counts_as_used_from_its_first_turn_on_and_stays_so_when_off() {
     assert_eq!(record.used(), Used::Never, "only turning on makes it used");
     record.turn_on(says_hello().hash(), 0, PersonAt::ThisComputer, Timestamp(2));
     assert_eq!(record.used(), Used::HasBeen);
-    record.turn_off();
+    record.turn_off(PersonAt::ThisComputer, Timestamp(20));
     assert_eq!(
         record.used(),
         Used::HasBeen,
@@ -389,6 +389,7 @@ fn every_command() -> Vec<DeskCommand> {
         DeskCommand::AcceptProposal {
             id: id.clone(),
             proposal: ProposalId(0),
+            seen: says_hello().hash(),
         },
         DeskCommand::DeclineProposal {
             id: id.clone(),
@@ -406,7 +407,10 @@ fn every_command() -> Vec<DeskCommand> {
             seen: says_hello().hash(),
             by: PersonAt::ThisComputer,
         },
-        DeskCommand::TurnOff { id: id.clone() },
+        DeskCommand::TurnOff {
+            id: id.clone(),
+            by: PersonAt::ThisComputer,
+        },
         DeskCommand::Delete { id },
         DeskCommand::ResolveFolder {
             request_id: 2,
@@ -553,18 +557,301 @@ fn being_on_is_no_part_of_a_workflow_so_no_edit_can_set_it() {
     assert_eq!(saved_text(&working).unwrap(), saved);
 }
 
+#[test]
+fn what_a_person_made_is_kept_once_before_a_run_of_the_helpers_changes() {
+    let working = says_hello();
+    let mut record = DeskRecord::default();
+    // Nobody has changed it since the last version: there is one already.
+    assert!(!record.keeps_before(Proposer::Helper, &working));
+    // The person's own change never needs one.
+    record.note_change(Proposer::Person);
+    assert!(!record.keeps_before(Proposer::Person, &working));
+    assert!(record.keeps_before(Proposer::Helper, &working));
+
+    // Once it is kept, the helper's changes bring no more versions.
+    record.note_version(
+        0,
+        Timestamp(5),
+        working.hash(),
+        Vec::new(),
+        KeptWhy::BeforeHelper,
+    );
+    for _ in 0..3 {
+        assert!(!record.keeps_before(Proposer::Helper, &working));
+        record.note_change(Proposer::Helper);
+    }
+    // Until the person has changed it again.
+    record.note_change(Proposer::Person);
+    assert!(record.keeps_before(Proposer::Helper, &working));
+
+    // There is nothing to keep of a workflow with only a name.
+    let named = Definition::draft(WorkflowId::from("w"), "Only a name");
+    assert!(!record.keeps_before(Proposer::Helper, &named));
+    let described = Definition {
+        description: "What I want it to do".into(),
+        ..named
+    };
+    assert!(record.keeps_before(Proposer::Helper, &described));
+}
+
 // ---------------------------------------------------------------------------
 // Turning on
 // ---------------------------------------------------------------------------
 
+/// What stops `definition` being turned on once it has been tried as it is
+/// and the try worked: everything but the rule about trying.
 fn blockers(definition: &Definition, waiting: usize, seen: Option<DefinitionHash>) -> Vec<String> {
+    let tried = Tried::new(definition.hash(), Timestamp(1), true, None);
+    blockers_with(definition, waiting, seen, Some(&tried), None)
+}
+
+fn blockers_with(
+    definition: &Definition,
+    waiting: usize,
+    seen: Option<DefinitionHash>,
+    tried: Option<&Tried>,
+    in_use: Option<DefinitionHash>,
+) -> Vec<String> {
     let report = check(definition, &builtin_actions());
     turn_on_blockers(&TurnOnFacts {
         report: &report,
         proposals_waiting: waiting,
         working: definition.hash(),
         seen,
+        tried,
+        in_use,
+        can_try: true,
     })
+}
+
+/// One row of the turn-on table: what it is called, the try on record, the
+/// version last turned on, and what stops turning on.
+type TurnOnCase<'a> = (
+    &'a str,
+    Option<&'a Tried>,
+    Option<DefinitionHash>,
+    Vec<String>,
+);
+
+#[test]
+fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
+    let working = says_hello();
+    let hash = working.hash();
+    let mut other = working.clone();
+    other.title = "Another workflow".into();
+    let other = other.hash();
+    assert_ne!(hash, other);
+    let at = Timestamp(9);
+    let worked = Tried::new(hash, at, true, None);
+    let failed = Tried::new(hash, at, false, Some("Step 2 was given nothing to read."));
+    let failed_silently = Tried::new(hash, at, false, None);
+    let of_another = Tried::new(other, at, true, None);
+    let none: Vec<String> = Vec::new();
+    let try_first = vec![TRY_IT_FIRST.to_owned()];
+
+    // (the try on record, the version last turned on, what stops turning on)
+    let table: [TurnOnCase<'_>; 8] = [
+        ("never tried", None, None, try_first.clone()),
+        ("tried and worked", Some(&worked), None, none.clone()),
+        (
+            "tried and failed",
+            Some(&failed),
+            None,
+            vec![
+                "The last try did not work: Step 2 was given nothing to read. Fix that and try \
+                 again."
+                    .to_owned(),
+            ],
+        ),
+        (
+            "tried and failed, with nothing said",
+            Some(&failed_silently),
+            None,
+            vec!["The last try did not work. Fix what it showed and try again.".to_owned()],
+        ),
+        (
+            "changed since the try",
+            Some(&of_another),
+            None,
+            try_first.clone(),
+        ),
+        (
+            "already on, or turned on before, and unchanged",
+            None,
+            Some(hash),
+            none.clone(),
+        ),
+        (
+            "changed since it was turned on, and not tried since",
+            None,
+            Some(other),
+            try_first,
+        ),
+        (
+            "changed since it was turned on, tried since and worked",
+            Some(&worked),
+            Some(other),
+            none,
+        ),
+    ];
+    for (case, tried, in_use, expected) in table {
+        for seen in [None, Some(hash)] {
+            assert_eq!(
+                blockers_with(&working, 0, seen, tried, in_use),
+                expected,
+                "{case}"
+            );
+        }
+    }
+
+    // Where Sovra has nothing to try a workflow with, the same workflow says
+    // so, and never that a try failed or that a button would help. One that
+    // needs no try is not held up by it.
+    let report = check(&working, &builtin_actions());
+    let without = |tried: Option<&Tried>, in_use: Option<DefinitionHash>| {
+        turn_on_blockers(&TurnOnFacts {
+            report: &report,
+            proposals_waiting: 0,
+            working: hash,
+            seen: None,
+            tried,
+            in_use,
+            can_try: false,
+        })
+    };
+    assert_eq!(without(None, None), [CANNOT_TRY]);
+    assert_eq!(without(Some(&of_another), Some(other)), [CANNOT_TRY]);
+    // Not even when one did fail, in a Sovra that could try: "try again"
+    // would be no help here.
+    assert_eq!(without(Some(&failed), None), [CANNOT_TRY]);
+    assert_eq!(without(None, Some(hash)), Vec::<String>::new());
+    assert_eq!(without(Some(&worked), None), Vec::<String>::new());
+
+    // A workflow that is not ready is told what to fix, and not to try it:
+    // it cannot be tried either.
+    let empty = Definition::draft(WorkflowId::from("w"), "Nothing yet");
+    let not_ready = blockers_with(&empty, 0, None, None, None);
+    assert_ne!(not_ready, Vec::<String>::new());
+    assert!(
+        !not_ready.contains(&TRY_IT_FIRST.to_owned()),
+        "{not_ready:?}"
+    );
+}
+
+#[test]
+fn a_try_is_kept_only_for_the_workflow_as_it_was_tried() {
+    let working = says_hello();
+    let hash = working.hash();
+    let mut record = DeskRecord::default();
+    assert!(view_of(&working, &record, &[]).tried.is_none());
+    assert_eq!(
+        view_of(&working, &record, &[]).turn_on_blockers,
+        [TRY_IT_FIRST]
+    );
+
+    let tried = Tried::new(
+        hash,
+        Timestamp(4),
+        true,
+        Some("not kept for a try that worked"),
+    );
+    assert_eq!(tried.problem, None);
+    assert!(record.note_try(tried.clone()));
+    assert!(!record.note_try(tried.clone()), "the same try is no news");
+    let seen = view_of(&working, &record, &[]);
+    assert_eq!(seen.tried, Some(tried.clone()));
+    assert_eq!(seen.turn_on_blockers, Vec::<String>::new());
+
+    // It survives being written down and read back.
+    let read = DeskRecord::from_json(&serde_json::to_string(&record).unwrap()).unwrap();
+    assert_eq!(read.tried, Some(tried));
+
+    // The same workflow keeps its try. A changed one loses it, and going
+    // back to what was tried does not bring it back.
+    assert!(!record.keep_try_only_of(hash));
+    let mut changed = working.clone();
+    changed.title = "Changed".into();
+    assert!(record.keep_try_only_of(changed.hash()));
+    assert_eq!(record.tried, None);
+    assert!(!record.keep_try_only_of(hash));
+    assert_eq!(
+        view_of(&working, &record, &[]).turn_on_blockers,
+        [TRY_IT_FIRST]
+    );
+
+    // A try on record of another workflow is not shown as this one's, even
+    // before anything took it away.
+    record.note_try(Tried::new(changed.hash(), Timestamp(5), true, None));
+    let seen = view_of(&working, &record, &[]);
+    assert_eq!(seen.tried, None);
+    assert_eq!(seen.turn_on_blockers, [TRY_IT_FIRST]);
+
+    // A long problem is cut to what is kept.
+    let long = Tried::new(hash, Timestamp(6), false, Some(&"x".repeat(5_000)));
+    assert_eq!(
+        long.problem.map(|problem| problem.chars().count()),
+        Some(MAX_TRY_PROBLEM_CHARS)
+    );
+}
+
+#[test]
+fn of_two_tries_of_one_workflow_the_one_that_worked_counts_whichever_is_heard_first() {
+    let working = says_hello();
+    let hash = working.hash();
+    let try_at = |at: i64, worked: bool| Tried::new(hash, Timestamp(at), worked, Some("It broke."));
+    // Two tries, in the order the desk hears of them, and the one it keeps.
+    // They may go at once, so the one that ended first may be heard last.
+    let table = [
+        (try_at(1, true), try_at(2, false), try_at(1, true)),
+        (try_at(2, true), try_at(1, false), try_at(2, true)),
+        (try_at(1, false), try_at(2, true), try_at(2, true)),
+        (try_at(2, false), try_at(1, true), try_at(1, true)),
+        (try_at(1, false), try_at(2, false), try_at(2, false)),
+        (try_at(2, false), try_at(1, false), try_at(2, false)),
+        (try_at(1, true), try_at(2, true), try_at(2, true)),
+        (try_at(2, true), try_at(1, true), try_at(2, true)),
+    ];
+    for (first, second, kept) in table {
+        let mut record = DeskRecord::default();
+        assert!(record.note_try(first.clone()));
+        let news = record.note_try(second.clone());
+        assert_eq!(record.tried.as_ref(), Some(&kept), "{first:?}, {second:?}");
+        assert_eq!(news, kept == second, "{first:?}, {second:?}");
+    }
+
+    // A try of another workflow says nothing about this one, so it does not
+    // hold its place.
+    let mut record = DeskRecord::default();
+    let mut other = working;
+    other.title = "Another workflow".into();
+    record.note_try(Tried::new(other.hash(), Timestamp(9), true, None));
+    assert!(record.note_try(try_at(1, false)));
+    assert_eq!(record.tried, Some(try_at(1, false)));
+}
+
+#[test]
+fn a_try_that_ended_is_news_about_the_workflow_and_opens_nothing() {
+    let mut state = DeskState::default();
+    let mine = seen_as("mine", "My own");
+    state.apply(&DeskEvent::Opened { view: mine.clone() });
+    state.apply(&refused(Some("mine")));
+
+    // A try of another workflow ended: its row is brought up to date.
+    state.apply(&DeskEvent::Tried {
+        view: seen_as("other", "Another"),
+    });
+    assert_eq!(state.open, Some(mine.clone()));
+    assert!(state.row(&WorkflowId::from("other")).is_some());
+    assert!(state.open_refusal().is_some(), "a refusal still stands");
+
+    // A try of the open workflow ended: what is open is the new view.
+    let mut tried = mine;
+    tried.tried = Some(Tried::new(tried.hash, Timestamp(3), true, None));
+    tried.turn_on_blockers.clear();
+    state.apply(&DeskEvent::Tried {
+        view: tried.clone(),
+    });
+    assert_eq!(state.open, Some(tried));
 }
 
 #[test]
@@ -709,7 +996,7 @@ fn turning_off_keeps_which_version_was_last_in_use() {
         Timestamp(40),
     );
     assert!(record.on);
-    record.turn_off();
+    record.turn_off(PersonAt::ThisComputer, Timestamp(20));
     assert!(!record.on);
     let in_use = record.in_use.unwrap();
     assert_eq!(
@@ -812,7 +1099,8 @@ fn a_workflow_that_was_never_on_has_nothing_in_use_and_nothing_to_compare() {
     assert!(!seen.on);
     assert!(!seen.changes_not_in_use);
     assert_eq!(seen.widened_since_on, []);
-    assert_eq!(seen.turn_on_blockers, Vec::<String>::new());
+    // It is finished, and has not been tried yet.
+    assert_eq!(seen.turn_on_blockers, [TRY_IT_FIRST]);
     assert_eq!(seen.hash, working.hash());
     assert_eq!(seen.sentences.len(), 2, "when it starts, and its one step");
     assert_eq!(
@@ -820,7 +1108,14 @@ fn a_workflow_that_was_never_on_has_nothing_in_use_and_nothing_to_compare() {
         can_do_card(&working, &builtin_actions(), &LocalZone::utc()).text()
     );
     let row = WorkflowRow::of(&seen);
-    assert!(row.ready && !row.on && !row.changes_not_in_use && !row.proposal_waiting);
+    assert!(!row.ready && !row.on && !row.changes_not_in_use && !row.proposal_waiting);
+
+    // Once a try of it as it is has worked, it could be turned on.
+    let mut record = DeskRecord::default();
+    record.note_try(Tried::new(working.hash(), Timestamp(3), true, None));
+    let seen = view_of(&working, &record, &[]);
+    assert_eq!(seen.turn_on_blockers, Vec::<String>::new());
+    assert!(WorkflowRow::of(&seen).ready);
 }
 
 #[test]
@@ -873,7 +1168,7 @@ fn changes_made_after_turning_on_are_not_in_use_and_say_what_they_widen() {
     assert_eq!(changed.widened_since_on, []);
 
     // Off: nothing is in use, and what changed since is still said.
-    record.turn_off();
+    record.turn_off(PersonAt::ThisComputer, Timestamp(20));
     let off = view_of(&wider, &record, &versions);
     assert!(!off.on && !off.changes_not_in_use);
     assert_ne!(off.widened_since_on, Vec::new());
@@ -1501,7 +1796,7 @@ fn the_version_in_use_is_the_one_that_was_turned_on_and_never_the_working_copy()
     assert_eq!(found.in_use.hash, turned_on.hash());
 
     // Turned off, it is still the version that was last in use.
-    record.turn_off();
+    record.turn_off(PersonAt::ThisComputer, Timestamp(20));
     assert!(version_in_use(&id(), &record, &versions).unwrap().is_some());
 }
 

@@ -1220,10 +1220,11 @@ impl StepsList {
 
         // What a screen reader says after the row's name.
         let mut said: Vec<String> = row
-            .marks
+            .label
             .iter()
-            .map(|mark| format!("{}.", mark.words()))
+            .map(|label| format!("Your name for it: {label}."))
             .collect();
+        said.extend(row.marks.iter().map(|mark| format!("{}.", mark.words())));
         said.extend(
             row.blanks
                 .iter()
@@ -1398,6 +1399,20 @@ impl StepsList {
                             .children(handle)
                             .child(sentence),
                     )
+                    .children(row.label.as_ref().map(|label| {
+                        // The person's own name for the step, under what it does.
+                        div()
+                            .id(named("workflow-steps-label", id))
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(SharedString::from(format!("Your name for it: {label}")))
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child(label.clone())
+                    }))
                     .children(marks)
                     .children(blanks)
                     .children(Self::found_lines(

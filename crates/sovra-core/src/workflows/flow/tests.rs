@@ -850,7 +850,7 @@ line box 3 to join 0: (12,50) (12,54) (28,54)
 line box 2 to box 4 into otherwise of large: (28,32) (28,34) (44,34) (44,42)
 line box 4 to join 0: (44,50) (44,54) (28,54)
 tail from box 5 into the last gap: (28,66) (28,68)
-undo beside box 5 at (64,60) 24x4: Put it back: move the email called [the subject from step 1] back out of the label "Paid".
+undo beside box 5 at (64,60) 24x4: The way back: move the email called [the subject from step 1] back out of the label "Paid".
     line: (40,62) (64,62)
 drop top 0 "Before step 1" at (16,8) 24x4
 drop top 1 "Before step 2" at (16,20) 24x4
@@ -1243,7 +1243,7 @@ fn every_part_of_a_scene_is_saved_under_a_plain_name() {
             "items": [{
                 "step": "file",
                 "beside": 5,
-                "text": "Put it back: move the email called [the subject from step 1] back out of the label \"Paid\".",
+                "text": "The way back: move the email called [the subject from step 1] back out of the label \"Paid\".",
                 "rect": {"x": 64, "y": 60, "width": 24, "height": 4},
                 "line": [{"x": 40, "y": 62}, {"x": 64, "y": 62}],
             }],
@@ -2092,7 +2092,7 @@ fn the_undo_lane_names_each_way_back_beside_its_step() {
         undo_texts(&invoices),
         [(
             "file",
-            "Put it back: move the email called [the subject from step 1] back out of the label \
+            "The way back: move the email called [the subject from step 1] back out of the label \
              \"Paid\"."
         )]
     );
@@ -2129,15 +2129,15 @@ fn the_undo_lane_names_each_way_back_beside_its_step() {
         [
             (
                 "left",
-                "Put it back: move the email called \"Invoice 12\" back out of the label \"Paid\"."
+                "The way back: move the email called \"Invoice 12\" back out of the label \"Paid\"."
             ),
             (
                 "right",
-                "Put it back: move the file \"a.pdf\" back out of \"Archive\"."
+                "The way back: move the file \"a.pdf\" back out of \"Archive\"."
             ),
             (
                 "after",
-                "Put it back: move the email called \"Invoice 12\" back out of the label \"Paid\"."
+                "The way back: move the email called \"Invoice 12\" back out of the label \"Paid\"."
             ),
         ]
     );
@@ -2210,7 +2210,7 @@ fn an_undo_reads_out_what_the_step_gave_back_and_says_when_it_is_missing() {
     let scene = layout(&definition, &both, &zone);
     assert_eq!(
         undo_texts(&scene),
-        [("draft", "Put it back: delete [the draft from step 2].")]
+        [("draft", "The way back: delete [the draft from step 2].")]
     );
 
     let alone = ActionCatalogue::new([make]);
@@ -2219,7 +2219,7 @@ fn an_undo_reads_out_what_the_step_gave_back_and_says_when_it_is_missing() {
         undo_texts(&scene),
         [(
             "draft",
-            "Put it back: use \"draft.delete\", which this Sovra does not have."
+            "The way back: use \"draft.delete\", which this Sovra does not have."
         )]
     );
 }

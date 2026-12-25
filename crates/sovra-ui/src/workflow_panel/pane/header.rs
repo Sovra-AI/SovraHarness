@@ -105,7 +105,7 @@ impl WorkflowPane {
                 )
                 .into_any_element(),
             Some(view) => {
-                let title = view.definition.title.clone();
+                let title = parts::shown(view.definition.title.clone());
                 // The name is the way to change it: pressing it opens a box
                 // in its place.
                 design::button("workflow-name", "", cx)
@@ -179,8 +179,8 @@ impl WorkflowPane {
                 } else {
                     "Back to chat"
                 })
-                .tooltip("Everything is saved. Open it again from Workflows.")
-                .on_click(slot(crate::shell::Shell::close_workflow)),
+                .tooltip("Every change is saved. Open it again from Workflows.")
+                .on_click(slot(crate::shell::Shell::leave_workflow)),
             )
             .into_any_element()
     }
@@ -218,6 +218,8 @@ impl WorkflowPane {
         let short = self.width_class == WidthClass::Compact;
         let blocked = !view.on && !view.turn_on_blockers.is_empty();
         let on = view.on;
+        // The switch is pressed for the workflow that was drawn with it.
+        let read = view.hash;
         let switch = Switch::new("workflow-on")
             .checked(on)
             .label(words::on_word(on))
@@ -229,11 +231,11 @@ impl WorkflowPane {
                 "This workflow is off. Turn it on"
             })
             .disabled(blocked)
-            .on_click(cx.listener(|pane, wanted: &bool, _, cx| {
+            .on_click(cx.listener(move |pane, wanted: &bool, _, cx| {
                 if *wanted {
-                    pane.turn_on(false, cx);
+                    pane.turn_on(read, false, cx);
                 } else {
-                    pane.ask(|id| DeskCommand::TurnOff { id }, cx);
+                    pane.turn_off(cx);
                 }
             }));
         let row = h_flex()

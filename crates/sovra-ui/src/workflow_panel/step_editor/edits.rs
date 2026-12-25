@@ -33,11 +33,13 @@ pub(super) fn folder(
         return Err(NOT_HERE.to_owned());
     };
     let value = Value::text(location);
-    if let Some(why) = catalogue
+    let Some(wanted) = catalogue
         .get(&found.action)
         .and_then(|spec| spec.inputs.get(input))
-        .and_then(|wanted| wanted.refuses(&value))
-    {
+    else {
+        return Err("What this step does now has no use for that folder.".to_owned());
+    };
+    if let Some(why) = wanted.refuses(&value) {
         return Err(format!("That folder cannot be used, because {why}."));
     }
     Ok(vec![Edit::SetInput {
@@ -62,6 +64,16 @@ pub(super) fn typed_value(shape: &Shape, text: &str) -> Result<Value, String> {
         Shape::List(_) | Shape::Record(_) => {
             Err("This cannot be typed. Use something from an earlier step.".to_owned())
         }
+    }
+}
+
+/// What an input is given, as text that can hold earlier results. Plain typed
+/// text counts as text with none in it yet.
+pub(super) fn text_given(given: Option<&Input>) -> Template {
+    match given {
+        Some(Input::Template(template)) => template.clone(),
+        Some(Input::Value(Value::Text(text))) => Template::plain(text.clone()),
+        Some(Input::Value(_) | Input::From(_) | Input::Blank { .. }) | None => Template::default(),
     }
 }
 
@@ -137,10 +149,13 @@ pub(super) fn compared_shape(test: &Comparison, left: Option<&Shape>) -> Shape {
     }
 }
 
+/// Every edit is built on the workflow with what was sent before it already
+/// made (`StepEditor::ahead`). An edit that replaces a whole step would take
+/// back a change to the same step that is still being saved otherwise.
 impl StepEditor {
     pub(super) fn the_step(&self) -> Result<&Step, String> {
         self.step_id()
-            .and_then(|step| self.definition.find(step))
+            .and_then(|step| self.ahead.find(step))
             .ok_or_else(|| NOT_HERE.to_owned())
     }
 
@@ -256,17 +271,10 @@ impl StepEditor {
     // Text that holds earlier results
     // -----------------------------------------------------------------------
 
-    /// The text `owner` names, as the workflow holds it. Plain typed text
-    /// counts as text with no earlier results in it yet.
+    /// The text `owner` names, for building an edit on.
     pub(super) fn template_at(&self, owner: &Owner) -> Result<Template, String> {
         Ok(match (owner, self.the_step()?) {
-            (Owner::Input(input), Step::Do(step)) => match step.inputs.get(input) {
-                Some(Input::Template(template)) => template.clone(),
-                Some(Input::Value(Value::Text(text))) => Template::plain(text.clone()),
-                Some(Input::Value(_) | Input::From(_) | Input::Blank { .. }) | None => {
-                    Template::default()
-                }
-            },
+            (Owner::Input(input), Step::Do(step)) => text_given(step.inputs.get(input)),
             (Owner::Question, Step::AskMeFirst(step)) => step.question.clone(),
             (Owner::Message, Step::Stop(step)) => step.message.clone(),
             (Owner::Input(_) | Owner::Question | Owner::Message, _) => {
@@ -399,7 +407,7 @@ impl StepEditor {
     /// when it still fits what is looked at, and is "is empty" otherwise.
     pub(super) fn look_at(&self, reference: &Reference) -> Result<Vec<Edit>, String> {
         let id = self.step_id().cloned().ok_or_else(|| NOT_HERE.to_owned())?;
-        let shape = shape_of(&self.definition, &self.catalogue, &id, reference);
+        let shape = shape_of(&self.ahead, &self.catalogue, &id, reference);
         self.with_if(|step| {
             step.left = reference.clone();
             let fits = |value: &Input, wanted: &Shape| match value {
@@ -431,7 +439,7 @@ impl StepEditor {
     // -----------------------------------------------------------------------
 
     pub(super) fn set_when(&self, when: When) -> Vec<Edit> {
-        if self.definition.when == when {
+        if self.ahead.when == when {
             Vec::new()
         } else {
             vec![Edit::SetWhen { when }]
@@ -439,7 +447,7 @@ impl StepEditor {
     }
 
     fn start_time(&self) -> Result<StartTime, String> {
-        match self.definition.when {
+        match self.ahead.when {
             When::AtATime { cadence } => Ok(cadence),
             When::ByHand => Err("Choose \"At a time\" first.".to_owned()),
         }
@@ -456,9 +464,12 @@ impl StepEditor {
     // Text boxes
     // -----------------------------------------------------------------------
 
-    /// The length of time the workflow holds for `field`, when it is one.
+    /// The length of time the workflow holds for `field`, when it is one. It
+    /// is what the box and its unit show, so it is read from the workflow as
+    /// the desk last gave it.
     pub(super) fn span_now(&self, field: &FieldId) -> u64 {
-        match (field, self.the_step().ok()) {
+        let shown = self.step_id().and_then(|step| self.definition.find(step));
+        match (field, shown) {
             (FieldId::Expires, Some(Step::AskMeFirst(ask))) => ask.expires_after_ms,
             (FieldId::ElseExpires, Some(Step::AskMeFirst(ask))) => match &ask.on_expiry {
                 OnExpiry::AskSomeoneElse {
@@ -560,7 +571,7 @@ impl StepEditor {
                 })
             }
             FieldId::CompareValue => self.with_if(|step| {
-                let left = shape_of(&self.definition, &self.catalogue, &step.id, &step.left);
+                let left = shape_of(&self.ahead, &self.catalogue, &step.id, &step.left);
                 let value = Input::Value(typed_value(
                     &compared_shape(&step.test, left.as_ref()),
                     text,
@@ -574,7 +585,7 @@ impl StepEditor {
                 Ok(())
             }),
             FieldId::OneOf(at) => self.with_if(|step| {
-                let left = shape_of(&self.definition, &self.catalogue, &step.id, &step.left);
+                let left = shape_of(&self.ahead, &self.catalogue, &step.id, &step.left);
                 let value = typed_value(&compared_shape(&step.test, left.as_ref()), text)?;
                 if let Comparison::IsOneOf { values } = &mut step.test
                     && let Some(one) = values.get_mut(*at)
@@ -649,10 +660,10 @@ impl StepEditor {
                 self.start_edit(StartTime::OnceAt { at })
             }
             FieldId::Limit(limit) => {
-                let mut limits = self.definition.limits;
+                let mut limits = self.ahead.limits;
                 let unit = limit.ms(&limits).map(|_| self.unit_now(field));
                 limit.set(&mut limits, text, unit)?;
-                if limits == self.definition.limits {
+                if limits == self.ahead.limits {
                     return Ok(Vec::new());
                 }
                 Ok(vec![Edit::SetLimits { limits }])
@@ -671,6 +682,7 @@ impl StepEditor {
             FieldId::Action
             | FieldId::ActionSearch
             | FieldId::How(_)
+            | FieldId::Folder(_)
             | FieldId::Pieces(_)
             | FieldId::SourceSearch
             | FieldId::AnswerKind
@@ -680,6 +692,7 @@ impl StepEditor {
             | FieldId::Compare
             | FieldId::WaitKind
             | FieldId::StartKind
+            | FieldId::Overlap
             | FieldId::Remove => Ok(Vec::new()),
         }
     }

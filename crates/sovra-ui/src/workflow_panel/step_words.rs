@@ -2,10 +2,11 @@
 //! its kind and icon, what an earlier step gives back that it may use, how a
 //! length of time is typed, and what a new step starts as.
 //!
-//! Nothing here changes a workflow. Every sentence about a step still comes
-//! from `sovra_core::workflows::sentences`, and whether a workflow is right is
-//! still the checker's business: [`sources_for`] only keeps a picker from
-//! offering what the checker would then refuse.
+//! Nothing here changes a workflow. Every sentence about a step comes from
+//! `sovra_core::workflows::sentences`, whether a workflow is right is the
+//! checker's business, and what a step may use from the steps before it is
+//! `sovra_core::workflows::earlier_results`, which asks the checker's own
+//! rules.
 
 use std::collections::BTreeMap;
 
@@ -13,17 +14,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{App, ElementId, ParentElement as _, SharedString, Styled as _, div};
 use sovra_core::workflows::{
-    ActionCatalogue, ActionName, ActionSpec, AskKind, BoxKind, BuiltinAction, Comparison,
-    Definition, DoStep, Input, MAX_READ_DEPTH, Mark, OnExpiry, PickableAction, Reference, Severity,
-    Shape, Slot, Step, StepId,
+    ActionCatalogue, ActionName, ActionSpec, BoxKind, BuiltinAction, Comparison, Definition,
+    DoStep, Input, MAX_READ_DEPTH, PickableAction, Reference, Severity, Shape, Slot, Step, StepId,
+    Wanted, earlier_results,
 };
 
 use super::new_step::{StepKind, cannot_add, new_step as started};
-
-/// The fields every answered question gives back, as `sovra_core` saves them.
-const ANSWERED: &str = "answered";
-const APPROVED: &str = "approved";
-const CHOICE: &str = "choice";
 
 pub(super) const fn kind_of(step: &Step) -> BoxKind {
     match step {
@@ -35,26 +31,9 @@ pub(super) const fn kind_of(step: &Step) -> BoxKind {
     }
 }
 
-/// The same icons the picture gives each kind of box.
-pub(super) const fn kind_icon(kind: BoxKind) -> IconName {
-    match kind {
-        BoxKind::When => IconName::Zap,
-        BoxKind::Do => IconName::Play,
-        BoxKind::AskMeFirst => IconName::MessageCircleQuestionMark,
-        BoxKind::If => IconName::Split,
-        BoxKind::Wait => IconName::Hourglass,
-        BoxKind::Stop => IconName::CircleStop,
-    }
-}
-
-/// The same icons the picture gives each mark.
-pub(super) const fn mark_icon(mark: Mark) -> IconName {
-    match mark {
-        Mark::CannotBeUndone => IconName::TriangleAlert,
-        Mark::LeavesThisComputer => IconName::Globe,
-        Mark::AsksYouFirst => IconName::UserCheck,
-    }
-}
+/// The icons of each kind of box and of each mark are the picture's own: one
+/// table, so a step looks the same in the picture, the list and the editor.
+pub(super) use super::flow_canvas::{kind_icon, mark_icon};
 
 /// How a finding is told apart from another without colour: an icon and a word.
 pub(super) const fn finding_look(severity: Severity) -> (IconName, &'static str) {
@@ -129,233 +108,6 @@ pub(super) fn blank_question(name: &str, spec: Option<&ActionSpec>) -> String {
 // What an earlier step gives back
 // ---------------------------------------------------------------------------
 
-/// What a result is wanted for, which decides the kinds of value that fit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Wanted<'a> {
-    /// To be given whole to an input of this kind.
-    Fill(&'a Shape),
-    /// To be put into a sentence.
-    InText,
-    /// To be looked at by an **If**.
-    LookAt,
-}
-
-/// One thing an earlier step gives back.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Source {
-    pub(super) reference: Reference,
-    pub(super) shape: Shape,
-    /// "the count from step 1".
-    pub(super) words: String,
-}
-
-/// An earlier step, with everything it gives back that fits.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct SourceStep {
-    pub(super) step: StepId,
-    pub(super) number: String,
-    pub(super) fields: Vec<Source>,
-}
-
-/// "the count from step 1". What an **Ask me first** gives back is named for
-/// what it is: the answer, the choice.
-///
-/// `sovra_core` writes the same words into a step's sentence and does not
-/// offer them by themselves, so they are written again here. The tests hold
-/// the two together: each result a picker offers is put into a step, and the
-/// step's sentence must then hold these exact words.
-pub(super) fn reference_words(definition: &Definition, reference: &Reference) -> String {
-    let from = definition.numbers().get(&reference.step).map_or_else(
-        || format!("\"{}\"", reference.step),
-        |number| format!("step {number}"),
-    );
-    let asked = matches!(definition.find(&reference.step), Some(Step::AskMeFirst(_)));
-    match reference.field.as_slice() {
-        [field] if asked && field == APPROVED => format!("the answer from {from}"),
-        [field] if asked && field == CHOICE => format!("the choice from {from}"),
-        [field] if asked && field == ANSWERED => format!("whether {from} was answered"),
-        [] => format!("the result from {from}"),
-        field => {
-            let names: Vec<String> = field.iter().map(|name| name.replace('_', " ")).collect();
-            format!("the {} from {from}", names.join(" "))
-        }
-    }
-}
-
-/// The step that stands beside a step that was found: the one before it, or
-/// the one after it. `None` at that end of its list.
-struct Beside<'a>(Option<&'a Step>);
-
-/// The steps that have certainly run by the time `user` does, in order, and
-/// the step directly before `user` in its own list. `None` when `user` is not
-/// in the workflow.
-///
-/// A step inside a branch of an earlier **If** is left out: it may not have
-/// run. The steps before an **If** that `user` sits under are kept.
-fn sure_before<'a>(
-    steps: &'a [Step],
-    user: &StepId,
-    sure: &mut Vec<&'a Step>,
-    depth: usize,
-) -> Option<Beside<'a>> {
-    let mut previous = None;
-    for step in steps {
-        if step.id() == user {
-            return Some(Beside(previous));
-        }
-        if let Step::If(inner) = step
-            && depth < MAX_READ_DEPTH
-        {
-            let mark = sure.len();
-            for branch in [&inner.then, &inner.otherwise] {
-                if let Some(found) = sure_before(branch, user, sure, depth + 1) {
-                    return Some(found);
-                }
-                sure.truncate(mark);
-            }
-        }
-        sure.push(step);
-        previous = Some(step);
-    }
-    None
-}
-
-/// Every named part of `shape`, with the path to it. A group of details is
-/// walked into; the group itself is not offered, because no input takes one.
-fn parts_of(shape: &Shape, path: &mut Vec<String>, found: &mut Vec<(Vec<String>, Shape)>) {
-    let Shape::Record(fields) = shape else {
-        return;
-    };
-    for (name, inner) in fields {
-        path.push(name.clone());
-        match inner {
-            Shape::Record(_) if path.len() < MAX_READ_DEPTH => parts_of(inner, path, found),
-            Shape::Record(_) => {}
-            Shape::Text | Shape::Number | Shape::YesNo | Shape::List(_) => {
-                found.push((path.clone(), inner.clone()));
-            }
-        }
-        path.pop();
-    }
-}
-
-/// What `step` gives back, as the checker sees it. A question that carries on
-/// when nobody answers only surely gives back whether it was answered, and
-/// its yes or no when it asks for one.
-fn gives(step: &Step, catalogue: &ActionCatalogue) -> Vec<(Vec<String>, Shape)> {
-    let mut found = Vec::new();
-    match step {
-        Step::Do(step) => {
-            if let Some(spec) = catalogue.get(&step.action) {
-                parts_of(&spec.output_shape(), &mut Vec::new(), &mut found);
-            }
-        }
-        Step::AskMeFirst(step) => {
-            parts_of(&step.answer.result_shape(), &mut Vec::new(), &mut found);
-            match step.on_expiry {
-                OnExpiry::Refuse | OnExpiry::AskSomeoneElse { .. } => {}
-                OnExpiry::Skip => found.retain(|(path, _)| {
-                    matches!(path.as_slice(), [only] if only == ANSWERED || only == APPROVED)
-                }),
-            }
-        }
-        Step::If(_) | Step::Wait(_) | Step::Stop(_) => {}
-    }
-    found
-}
-
-/// Whether `user` is a step that changes something and stands directly after
-/// the yes-or-no question `previous`. Such a step may not use that answer:
-/// what a yes covers would then depend on the yes.
-fn covered_by(
-    user: &Step,
-    previous: Option<&Step>,
-    input: Option<&str>,
-    catalogue: &ActionCatalogue,
-) -> Option<StepId> {
-    let Step::Do(step) = user else {
-        return None;
-    };
-    let Some(Step::AskMeFirst(asked)) = previous else {
-        return None;
-    };
-    match asked.answer {
-        AskKind::Approval => {}
-        AskKind::Choice { .. } | AskKind::Form { .. } => return None,
-    }
-    // Judged as the checker will judge the step once the input is given an
-    // earlier result, which can only make the step stricter.
-    let mut inputs = step.inputs.clone();
-    if let Some(input) = input {
-        inputs.insert(
-            input.to_owned(),
-            Input::From(Reference {
-                step: asked.id.clone(),
-                field: Vec::new(),
-            }),
-        );
-    }
-    catalogue
-        .facts(&step.action)
-        .strictest_class(&inputs)
-        .changes()
-        .then(|| asked.id.clone())
-}
-
-/// What the step called `user` may use from earlier steps, for `wanted`.
-///
-/// `input` is the input being filled in, when `user` is a **Do** step.
-pub(super) fn sources_for(
-    definition: &Definition,
-    catalogue: &ActionCatalogue,
-    user: &StepId,
-    input: Option<&str>,
-    wanted: Wanted<'_>,
-) -> Vec<SourceStep> {
-    let mut sure = Vec::new();
-    let Some(Beside(previous)) = sure_before(&definition.steps, user, &mut sure, 0) else {
-        return Vec::new();
-    };
-    let own_question = definition
-        .find(user)
-        .and_then(|step| covered_by(step, previous, input, catalogue));
-    let numbers = definition.numbers();
-    let mut steps = Vec::new();
-    for step in sure {
-        if own_question.as_ref() == Some(step.id()) {
-            continue;
-        }
-        let fields: Vec<Source> = gives(step, catalogue)
-            .into_iter()
-            .filter(|(_, shape)| match wanted {
-                Wanted::Fill(wanted) => shape == wanted,
-                Wanted::InText => shape.is_plain(),
-                Wanted::LookAt => true,
-            })
-            .map(|(field, shape)| {
-                let reference = Reference {
-                    step: step.id().clone(),
-                    field,
-                };
-                Source {
-                    words: reference_words(definition, &reference),
-                    reference,
-                    shape,
-                }
-            })
-            .collect();
-        if fields.is_empty() {
-            continue;
-        }
-        steps.push(SourceStep {
-            step: step.id().clone(),
-            number: numbers.get(step.id()).cloned().unwrap_or_default(),
-            fields,
-        });
-    }
-    steps
-}
-
 /// The kind of value `reference` gives, when it is one `user` may use.
 pub(super) fn shape_of(
     definition: &Definition,
@@ -363,11 +115,11 @@ pub(super) fn shape_of(
     user: &StepId,
     reference: &Reference,
 ) -> Option<Shape> {
-    sources_for(definition, catalogue, user, None, Wanted::LookAt)
+    earlier_results(definition, catalogue, user, None, Wanted::LookAt)
         .into_iter()
         .flat_map(|step| step.fields)
-        .find(|source| source.reference == *reference)
-        .map(|source| source.shape)
+        .find(|result| result.reference == *reference)
+        .map(|result| result.shape)
 }
 
 // ---------------------------------------------------------------------------
@@ -562,6 +314,9 @@ pub(super) fn guards_final(
     catalogue: &ActionCatalogue,
     ask: &StepId,
 ) -> bool {
+    /// The step after one that was found. `None` at the end of its list.
+    struct Beside<'a>(Option<&'a Step>);
+
     fn after<'a>(steps: &'a [Step], id: &StepId, depth: usize) -> Option<Beside<'a>> {
         for (at, step) in steps.iter().enumerate() {
             if step.id() == id {
