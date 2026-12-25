@@ -264,6 +264,8 @@ mod tests {
             include_str!("fixtures/pair-request.json"),
             include_str!("fixtures/inspect-request.json"),
             include_str!("fixtures/attach-photo-request.json"),
+            include_str!("fixtures/send-chat-request.json"),
+            include_str!("fixtures/send-code-request.json"),
             include_str!("fixtures/data-request.json"),
             include_str!("fixtures/attachment-request.json"),
             include_str!("fixtures/notifications-request.json"),

@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 /// Bounds keep local clients from monopolising the UI thread or allocating freely.
 pub const MAX_TEXT_BYTES: usize = 4096;
+/// Maximum prompt size for atomic phone send requests (`SendChat` / `SendCode`).
+pub const MAX_SEND_TEXT_BYTES: usize = 32 * 1024;
 pub const MAX_TARGET_BYTES: usize = 2048;
 pub const MAX_ELEMENTS: usize = 1000;
 /// A control's name. Longer names are cut.
@@ -133,6 +135,22 @@ pub enum UiRequest {
         chat: String,
         jpeg: PhonePhoto,
     },
+    /// Atomically populate and submit the active Chat composer in one round-trip.
+    SendChat {
+        /// Optional expected chat session id (required when `expect_attachments` is true).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat: Option<String>,
+        text: String,
+        #[serde(default)]
+        expect_attachments: bool,
+    },
+    /// Atomically submit a message to the active Code session in one round-trip.
+    SendCode {
+        /// Optional expected code session id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        text: String,
+    },
     Inspect {},
     Screenshot {},
     Click {
@@ -172,6 +190,31 @@ impl UiRequest {
                 }
                 Ok(())
             }
+            Self::SendChat {
+                chat,
+                text,
+                expect_attachments,
+            } => {
+                if *expect_attachments && chat.is_none() {
+                    return Err("chat must be provided when expect_attachments is true");
+                }
+                validate_optional_id(chat.as_deref())?;
+                if text.len() > MAX_SEND_TEXT_BYTES || text.contains('\0') {
+                    return Err("text must be at most 32768 bytes and contain no NUL");
+                }
+                if !*expect_attachments && text.trim().is_empty() {
+                    return Err("text must be non-blank");
+                }
+                Ok(())
+            }
+            Self::SendCode { session, text } => {
+                validate_optional_id(session.as_deref())?;
+                if text.trim().is_empty() || text.len() > MAX_SEND_TEXT_BYTES || text.contains('\0')
+                {
+                    return Err("text must be non-blank, at most 32768 bytes, and contain no NUL");
+                }
+                Ok(())
+            }
             Self::Click { target } | Self::Scroll { target, .. } | Self::Drag { target, .. }
                 if target.is_empty() || target.len() > MAX_TARGET_BYTES =>
             {
@@ -198,6 +241,15 @@ impl UiRequest {
             | Self::Drag { .. } => Ok(()),
         }
     }
+}
+
+fn validate_optional_id(id: Option<&str>) -> Result<(), &'static str> {
+    if let Some(id) = id
+        && (id.trim().is_empty() || id.len() > 256 || id.chars().any(char::is_control))
+    {
+        return Err("id must be 1 to 256 bytes without control characters");
+    }
+    Ok(())
 }
 
 impl DevelopmentState {
@@ -320,6 +372,113 @@ mod tests {
         );
         assert!(
             serde_json::from_str::<UiRequest>(r#"{"action":"inspect","enable":true}"#).is_err()
+        );
+    }
+
+    #[test]
+    fn atomic_send_requests_validate_bounds_ids_and_blanks() {
+        assert!(
+            UiRequest::SendChat {
+                chat: Some("chat-1".into()),
+                text: "x".repeat(MAX_SEND_TEXT_BYTES),
+                expect_attachments: false,
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            UiRequest::SendChat {
+                chat: None,
+                text: "x".repeat(MAX_SEND_TEXT_BYTES + 1),
+                expect_attachments: false,
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            UiRequest::SendChat {
+                chat: None,
+                text: "   \n  ".into(),
+                expect_attachments: false,
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            UiRequest::SendChat {
+                chat: None,
+                text: "with photo".into(),
+                expect_attachments: true,
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            UiRequest::SendChat {
+                chat: Some("chat-1".into()),
+                text: String::new(),
+                expect_attachments: true,
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            UiRequest::SendChat {
+                chat: Some("chat\n1".into()),
+                text: "hi".into(),
+                expect_attachments: false,
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            UiRequest::SendChat {
+                chat: None,
+                text: "bad\0text".into(),
+                expect_attachments: false,
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            UiRequest::SendCode {
+                session: Some("code-1".into()),
+                text: "Run tests".into(),
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            UiRequest::SendCode {
+                session: None,
+                text: " ".into(),
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            UiRequest::SendCode {
+                session: Some("code-1".into()),
+                text: "x".repeat(MAX_SEND_TEXT_BYTES + 1),
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            UiRequest::SendCode {
+                session: Some(String::new()),
+                text: "Run tests".into(),
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            UiRequest::SendCode {
+                session: None,
+                text: "a\0b".into(),
+            }
+            .validate()
+            .is_err()
         );
     }
 }

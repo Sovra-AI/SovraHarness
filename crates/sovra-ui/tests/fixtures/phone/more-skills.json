@@ -6527,7 +6527,7 @@
     },
     {
       "target": "6ce42b1bbd83614a",
-      "label": "Use Sovra from your phone\nName or rename this computer and pair your phone. Tap the name on your phone to add another computer or switch between them. Each stays paired until you choose Disconnect.\nLet me use Sovra from my phone.",
+      "label": "Use Sovra from your phone\nName this computer and pair your phone to send messages in Chat or Code. Tap its name on the phone to add or switch computers. Each stays paired until you choose Disconnect.\nLet me use Sovra from my phone.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -8866,5 +8866,5 @@
   ],
   "code_session": null,
   "revision": "f931a62d117081c1",
-  "view": "1292610c60504919"
+  "view": "4ff0211827048af4"
 }
