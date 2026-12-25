@@ -69,7 +69,7 @@ Add keys under **Models → API keys**. They stay in your keychain. [Attach file
 
 [Chat reconnects automatically](docs/models.md#if-your-internet-drops-during-a-reply).
 
-Name computers in **Settings**. On your phone, [tap the name to switch](docs/remote-control.md).
+Name computers in **Settings**. [Switch computers](docs/remote-control.md) or [send messages from your phone](docs/remote-control.md#sending-a-message-from-your-phone).
 
 [Sessions and replies](docs/coding-agents.md#the-sessions-page) · [Merge branches](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
 

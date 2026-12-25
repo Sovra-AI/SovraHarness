@@ -133,7 +133,8 @@ Sleep does not unpair a phone. While the computer is asleep a phone cannot reach
 it. When it wakes, a gap of more than 30 seconds between the one-second checks
 (the monotonic clock stops during sleep on macOS and Linux; both clocks jump on
 Windows) makes phone access listen again, with the same device key and the same
-relay and direct addresses the phone already saved. A phone that is open says
+relay and direct addresses the phone already saved, and schedules follow-up
+interface probes at +5 s and +15 s if any relay is still offline. A phone that is open says
 Hello on that address and continues. It does not need to be forgotten, and it
 does not need **Pair another phone**. Hello also reports the address the computer
 has now, so the next dial can follow a computer that has actually moved.
@@ -144,14 +145,21 @@ ordinary one-second check, does not restart access.
 A change of network while awake can do the same without a sleep. On macOS, joining
 or leaving a VPN left every endpoint off its relay for good: Iroh kept asking the
 old network's name servers, its fallback to public ones was blocked by the VPN, and
-nothing failed loudly. So the desktop also watches whether any endpoint is connected
-to its relay (`RemoteEndpoint::online`). After 45 s with none, it closes the
-endpoints and opens new ones in the same way, which read the network as it is now.
-It does not do this while a phone is connected (that phone is working, perhaps on
-the same network with no Internet) or while a pairing code is showing (a restart
-would drop it). With no Internet at all a restart cannot help, so the wait doubles
-each time, up to 10 minutes, and returns to 45 s once a relay connects. Endpoints
-that are reachable on the same network only are not watched.
+nothing failed loudly. So the desktop watches both the active non-loopback network
+interface fingerprint (every 3 seconds) and per-relay health
+(`RemoteEndpoint::relay_health`). When local interfaces change, it immediately calls
+`notify_network_change()` without dropping active connections and resets the
+cut-off backoff. When any relay is down for 15 seconds, it first runs a
+non-disruptive `notify_network_change()` probe. If every relay stays down for 45 s
+(or the primary publisher stays offline for 90 s with no connection active in the
+last 30 s), it closes the endpoints and opens new ones using the saved hints, which
+read the network as it is now. A pairing code on screen is never dropped by this,
+and connections silent for more than 30 s do not block recovery. With no Internet at
+all, the wait doubles each time up to 2 minutes, and returns to 45 s once every
+relay connects. Endpoints that are reachable on the same network only are not
+watched. During an internal restart while access remains enabled (`keep-on`), a
+stale activation generation returns `stale_session` instead of `disabled` so the
+phone reconnects quietly instead of showing that phone control is off.
 
 Phone control uses its own device key, endpoints, and authorization. It does not
 grant access through group membership or Development MCP. The ALPN is
@@ -171,6 +179,17 @@ In **Training**, you can also choose **Use my text** and paste the text.
 Use the computer to sign out of Sovra, change Development mode or copy its
 connection command.
 If a page is missing, check that both apps have the latest navigation updates.
+
+## Sending a message from your phone
+
+In **Chat** or **Code**, type your message and tap **Send**. If your
+connection drops, let Sovra reconnect, then read the conversation before
+sending again. Your computer may already have received the message.
+
+If Sovra asks you to review attachments, open the original chat. Wait for
+the files to finish preparing and check what is attached. Remove any files
+you do not want to send. If you have files waiting in **Code**, review them
+on the computer before sending a new message from your phone.
 
 ## Reaching the computer from any network
 
@@ -277,12 +296,14 @@ input or pairing.
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
 | Attach photo | Generation, session, sequence, observed revision, chat ID and bounded JPEG | Queued for preparation in the open draft. Inspect for readiness or a reading error before sending. |
+| Send chat | Generation, session, sequence, observed revision, optional chat ID (required when `expect_attachments` is true), text (up to 32 KiB) and `expect_attachments` | `{delivered: true, chat_session, notice?}` after submitting through the real Chat composer in one round-trip |
+| Send code | Generation, session, sequence, observed revision, optional code session ID and non-blank text (up to 32 KiB) | `{delivered: true, code_session, notice?}` after submitting through the active Code session in one round-trip |
 | Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `connector_status`, `install_connector`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card, and `install_connector` only starts allowlisted built-in connectors or official plugins (see *Record reads*) |
 | Agent | Generation, session, sequence and one action on a coding session | `{accepted: true}`, or a typed refusal (see *Coding sessions*) |
 
 The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
 `control`, `data`, `agent` or `workspace`. Control embeds the validated native `request`, whose `action` is
-`inspect`, `screenshot`, `click`, `type`, `key`, `scroll` or `attach_photo`. Fixed 32-byte values
+`inspect`, `screenshot`, `click`, `type`, `key`, `scroll`, `attach_photo`, `send_chat` or `send_code`. Fixed 32-byte values
 are represented by 64 hexadecimal characters. Requests cannot supply a claimed
 phone identity. Replies use the `status` tag: `paired`, `ready`, `result` or
 `error`. Error codes are stable machine-readable values; clients display the
@@ -323,9 +344,10 @@ or stale revision, inspect again. Read operations may retry. An `approval` query
 changes a decision, so never retry it automatically. A version mismatch
 offers an update instruction, not silent downgrade.
 
-Enforced protocol limits: 256 KiB request frames (UI text retains its 4 KiB limit), 8 MiB response
-frames, 5 MiB PNGs, 1000 observed controls, 4096-byte text, 100 scroll lines,
-16 connections and 8 pending UI calls. The desktop allows 5 seconds for a handshake,
+Enforced protocol limits: 256 KiB request frames (keystroke `type` text retains its 4 KiB limit; atomic `send_chat` and `send_code` prompts accept up to 32 KiB), 8 MiB response
+frames, 5 MiB PNGs, 1000 observed controls, 100 scroll lines,
+32 connections and 8 pending UI calls. The desktop allows up to 15 seconds to bind
+endpoints on startup and 5 seconds for a handshake,
 pairing, Hello or disconnect. The worker waits 5 seconds for a 3-second UI operation,
 12 seconds for a data query or agent action (including up to 10 seconds for a folder check)
 and 67 seconds for a 65-second workspace operation. A successful agent reply
@@ -344,10 +366,14 @@ and pairing attempts globally so new keys cannot bypass limits: the runtime
 admits at most 16 handshakes a second. Paired phones share 32 requests a second.
 Phones that are not paired are counted apart, at most 8 a second, so they cannot
 use up the paired budget. A connection that is not paired, or that keeps presenting
-a wrong invitation, is closed after three such refusals. When all 16 places are
-taken, the longest-connected phone that is not paired is hung up, at most once a
-second, so a paired phone can still get in. The transport allows one incoming stream at a time per connection.
-Slow readers/writers must not occupy all slots indefinitely. An idle connection
+a wrong invitation, is closed after three such refusals. A silent connection that has
+not yet completed a request closes after 10 seconds, clearing orphaned multi-relay
+handshakes quickly. When a paired phone finishes Hello, any other open connections
+from that same device are closed immediately. When all 32 places are
+taken, the longest-connected phone that is not paired is hung up first, and if only
+paired connections remain the oldest idle non-controller connection is closed, at most once a
+second, so a paired phone can still get in. The transport allows one incoming stream at a time per connection, with 256 KiB QUIC receive windows.
+Slow readers/writers must not occupy all slots indefinitely. An established idle connection
 also closes after 90 seconds without a request; both ends send a QUIC keep-alive
 every 10 seconds meanwhile, which holds the mapping in carrier and home NATs, and
 the transport gives a connection up after 60 seconds without any packet at all.
@@ -410,7 +436,16 @@ on some platform renderers. Do not assume image pixels equal logical control
 coordinates. Version 1 clients should offer accessible labeled controls from
 Inspect rather than deriving click coordinates from the image.
 
-Input results contain `input_delivered: true` and a human-readable `next` hint.
+Compatible phones can send multiline text in one request using `send_chat`
+or `send_code`. Supply the revision from Inspect and the intended session ID
+when available. The desktop checks the destination before switching pages.
+For a chat with files, send the chat ID and `expect_attachments: true` from
+that open chat. A text-only request refuses staged files in Chat or Code.
+For either send action, `delivered: true` means the desktop handled the
+request. Check `notice` for a refusal and inspect the conversation for the
+result before retrying.
+
+Ordinary input results contain `input_delivered: true` and a human-readable `next` hint.
 Delivery is not proof a chat finished or a save succeeded. Scroll `lines` is signed:
 negative moves down, positive moves up. The native request schema is in
 [`development.rs`](../crates/sovra-core/src/development.rs); sharing these data

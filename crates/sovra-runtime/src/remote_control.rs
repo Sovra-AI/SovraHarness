@@ -97,6 +97,9 @@ impl std::fmt::Debug for RemoteConfig {
 }
 
 pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Binding endpoints waits for keychain access, preserved-port retries and initial
+/// relay probing (`RELAY_WAIT`), which can exceed `IO_TIMEOUT`.
+const BIND_TIMEOUT: Duration = Duration::from_secs(15);
 /// The QUIC sender learns when the entire reply was acknowledged, not how much
 /// reached the phone in between. Allow about 10 KiB/s and a short interruption,
 /// but bound the time a stalled reader can hold a connection.
@@ -109,12 +112,14 @@ pub(super) fn reply_deadline(response: &RemoteResponse) -> Duration {
     let extra_ms = bytes.saturating_mul(100_000) / (1024 * 1024);
     (Duration::from_secs(15) + Duration::from_millis(extra_ms)).min(Duration::from_mins(3))
 }
+/// How long an incoming connection may stay silent before its first request succeeds.
+pub(super) const PRE_HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a connected phone may stay silent before its place is given up. Long
 /// enough for a pause in use; the transport's keep-alives hold the path through
 /// carrier NATs meanwhile, so coming back needs no new relay handshake.
 pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 /// Phone connections served at once.
-const MAX_CONNECTIONS: usize = 16;
+const MAX_CONNECTIONS: usize = 32;
 const UI_TIMEOUT: Duration = Duration::from_secs(3);
 /// Record reads a phone may have open at once, and how long one may take: a store
 /// read on a busy disk, not the UI thread, so it gets a little longer.
@@ -536,12 +541,23 @@ fn slept(monotonic: Duration, wall: Duration) -> bool {
     monotonic > SLEEP_GAP || wall.saturating_sub(monotonic) > SLEEP_GAP
 }
 
+/// How often to check whether local network interfaces changed.
+const NETWORK_CHECK_EVERY: Duration = Duration::from_secs(3);
+/// Non-disruptive `notify_network_change` probe before tearing down endpoints.
+const NETWORK_CHANGE_NOTIFY_AT: Duration = Duration::from_secs(15);
 /// How long phone access may be cut off from every relay before it is opened afresh.
 /// Longer than a relay reconnecting by itself after a blip; short enough that a phone
 /// is not kept out for long.
 const FIRST_CUT_OFF_RESTART: Duration = Duration::from_secs(45);
+/// How long the primary relay may stay offline while another relay is connected
+/// and no connection had recent activity before endpoints are reopened.
+const PARTIAL_CUT_OFF_RESTART: Duration = Duration::from_secs(90);
+/// Connections silent longer than this do not hold back cut-off recovery.
+const RECENT_ACTIVITY_WINDOW: Duration = Duration::from_secs(30);
 /// With no Internet at all a restart cannot help, so they thin out to this.
-const MAX_CUT_OFF_RESTART: Duration = Duration::from_mins(10);
+const MAX_CUT_OFF_RESTART: Duration = Duration::from_mins(2);
+/// Follow-up relay probes after waking from sleep, giving Wi-Fi/DHCP/DNS time to settle.
+const WAKE_FOLLOW_UPS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
 
 pub(crate) struct RemoteRuntime {
     commands: Sender<RemoteCommand>,
@@ -626,6 +642,7 @@ struct Actor {
     tasks: JoinSet<u64>,
     connections: BTreeMap<u64, Arc<dyn RemoteConnection>>,
     live_connections: BTreeSet<u64>,
+    last_activity: BTreeMap<u64, Instant>,
     controller: Option<Controller>,
     pending: BTreeMap<u64, Pending>,
     request_id: u64,
@@ -635,10 +652,19 @@ struct Actor {
     /// Both clocks at the last tick, to notice that the computer slept.
     clock: Arc<dyn RemoteClock>,
     last_tick: (Instant, SystemTime),
+    /// Last observed interface fingerprint and when it was checked.
+    last_network_fingerprint: Option<u64>,
+    last_network_check: Option<Instant>,
     /// Since when no relay has been connected, while access is on.
     cut_off_since: Option<Instant>,
+    notified_cut_off: bool,
+    /// Since when at least one relay (or the primary) was down while another stayed up.
+    partial_cut_off_since: Option<Instant>,
+    notified_partial: bool,
     /// How long to stay cut off before the next restart; it grows while restarts do not help.
     cut_off_wait: Duration,
+    /// Scheduled `notify_network_change` follow-ups after waking from sleep.
+    wake_follow_ups: Vec<Instant>,
     /// Address a phone already saved. The next listen must keep it dialable.
     preserve_address: Option<PeerAddress>,
     data: RemoteData,
@@ -687,6 +713,7 @@ impl Actor {
             tasks: JoinSet::new(),
             connections: BTreeMap::new(),
             live_connections: BTreeSet::new(),
+            last_activity: BTreeMap::new(),
             controller: None,
             pending: BTreeMap::new(),
             request_id: 0,
@@ -694,9 +721,15 @@ impl Actor {
             retry_delay: FIRST_RETRY,
             clock,
             last_tick,
+            last_network_fingerprint: None,
+            last_network_check: None,
             preserve_address: None,
             cut_off_since: None,
+            notified_cut_off: false,
+            partial_cut_off_since: None,
+            notified_partial: false,
             cut_off_wait: FIRST_CUT_OFF_RESTART,
+            wake_follow_ups: Vec::new(),
             data,
             queries: JoinSet::new(),
         }
@@ -739,9 +772,12 @@ impl Actor {
                     admissions = 0;
                     requests = 0;
                     stranger_requests = 0;
+                    let now = Instant::now();
                     self.notice_sleep().await;
+                    self.run_wake_follow_ups(now).await;
+                    self.check_network_change(now).await;
                     self.make_room();
-                    self.restart_when_cut_off(Instant::now()).await;
+                    self.restart_when_cut_off(now).await;
                     self.expire().await;
                     self.retry().await;
                 }
@@ -749,6 +785,7 @@ impl Actor {
                     if let Some(Ok(id)) = finished {
                         self.live_connections.remove(&id);
                         self.connections.remove(&id);
+                        self.last_activity.remove(&id);
                         if self.controller.as_ref().is_some_and(|owner| owner.connection == id) {
                             self.clear_controller();
                             self.publish().await;
@@ -782,10 +819,15 @@ impl Actor {
                                     stranger_requests > 8
                                 };
                                 if self.state.generation != Some(generation) || !self.live_connections.contains(&id) {
-                                    let _ = reply.send(failure(ErrorCode::Disabled, "Remote control stopped."));
+                                    let _ = reply.send(self.generation_stopped_failure(
+                                        self.state.generation != Some(generation),
+                                    ));
                                 } else if over {
                                     let _ = reply.send(failure(ErrorCode::Busy, "Too many requests. Wait briefly."));
                                 } else {
+                                    if paired {
+                                        self.last_activity.insert(id, Instant::now());
+                                    }
                                     self.incoming(id, peer, *request, reply).await;
                                 }
                             }
@@ -798,6 +840,7 @@ impl Actor {
                         let Some(id) = connection_id.checked_add(1) else { break };
                         connection_id = id;
                         self.live_connections.insert(id);
+                        self.last_activity.insert(id, Instant::now());
                         let generation = self.state.generation.expect("active endpoint has an activation");
                         let messages = messages.clone();
                         self.tasks.spawn(worker::serve(id, generation, handshake, messages));
@@ -842,51 +885,153 @@ impl Actor {
         self.publish().await;
     }
 
-    /// A change of network while awake (a VPN switching on or off, another Wi-Fi) can
-    /// leave phone access off every relay for good: the network library keeps asking
-    /// the old network's name servers and never reconnects. Nothing fails loudly, and a
-    /// phone away from home cannot get in until Sovra restarts. So when no relay has
-    /// been connected for a while, open phone access afresh, as after sleep: new
-    /// endpoints read the network as it is now. Paired phones stay paired.
-    ///
-    /// Left alone while a phone is connected (it is working, perhaps on this network
-    /// with no Internet) and while a pairing code is showing (a restart would drop it).
-    async fn restart_when_cut_off(&mut self, now: Instant) {
-        let online = self
-            .endpoint
-            .as_ref()
-            .and_then(|endpoint| endpoint.online());
-        match online {
-            Some(false) => {}
-            Some(true) => {
-                self.cut_off_since = None;
-                self.cut_off_wait = FIRST_CUT_OFF_RESTART;
-                return;
-            }
-            // Off, or reachable on this network only: nothing to watch.
-            None => {
-                self.cut_off_since = None;
-                return;
-            }
+    /// Report `StaleSession` during automatic restarts so phones reconnect quietly
+    /// instead of displaying "phone control is off".
+    fn generation_stopped_failure(&self, generation_changed: bool) -> RemoteResponse {
+        if generation_changed && self.policy.starts_at_launch() {
+            failure(
+                ErrorCode::StaleSession,
+                "Refreshing the connection. Reconnecting…",
+            )
+        } else {
+            failure(ErrorCode::Disabled, "Remote control stopped.")
         }
-        if !self.live_connections.is_empty() || self.state.invitation.is_some() {
+    }
+
+    async fn check_network_change(&mut self, now: Instant) {
+        let Some(endpoint) = self.endpoint.clone() else {
+            return;
+        };
+        if self
+            .last_network_check
+            .is_some_and(|at| now.saturating_duration_since(at) < NETWORK_CHECK_EVERY)
+        {
+            return;
+        }
+        self.last_network_check = Some(now);
+        let Some(fingerprint) = network_fingerprint(&endpoint).await else {
+            return;
+        };
+        if let Some(previous) = self.last_network_fingerprint {
+            if previous != fingerprint {
+                tracing::info!("network interfaces changed; probing phone relays");
+                self.last_network_fingerprint = Some(fingerprint);
+                self.cut_off_wait = FIRST_CUT_OFF_RESTART;
+                self.cut_off_since = None;
+                self.notified_cut_off = false;
+                self.partial_cut_off_since = None;
+                self.notified_partial = false;
+                let _ = tokio::time::timeout(IO_TIMEOUT, endpoint.notify_network_change()).await;
+            }
+        } else {
+            self.last_network_fingerprint = Some(fingerprint);
+        }
+    }
+
+    async fn run_wake_follow_ups(&mut self, now: Instant) {
+        if !self.wake_follow_ups.iter().any(|at| *at <= now) {
+            return;
+        }
+        self.wake_follow_ups.retain(|at| *at > now);
+        let Some(endpoint) = self.endpoint.clone() else {
+            return;
+        };
+        if endpoint
+            .relay_health()
+            .is_some_and(|health| health.connected < health.total)
+        {
+            let _ = tokio::time::timeout(IO_TIMEOUT, endpoint.notify_network_change()).await;
+        } else {
+            self.wake_follow_ups.clear();
+        }
+    }
+
+    /// Two-stage cut-off recovery: first probe interfaces/relays non-disruptively
+    /// at 15 s when any relay is down; then reopen endpoints at 45 s when every relay
+    /// is down (or 90 s when the primary publisher is down and no connection has been
+    /// active in the last 30 s). Paired phones stay paired and pairing codes stay open.
+    async fn restart_when_cut_off(&mut self, now: Instant) {
+        let Some(endpoint) = self.endpoint.clone() else {
+            self.cut_off_since = None;
+            self.notified_cut_off = false;
+            self.partial_cut_off_since = None;
+            self.notified_partial = false;
+            return;
+        };
+        let Some(health) = endpoint.relay_health() else {
+            self.cut_off_since = None;
+            self.notified_cut_off = false;
+            self.partial_cut_off_since = None;
+            self.notified_partial = false;
+            return;
+        };
+        if health.connected == health.total && health.primary_connected {
+            self.cut_off_since = None;
+            self.notified_cut_off = false;
+            self.partial_cut_off_since = None;
+            self.notified_partial = false;
+            self.cut_off_wait = FIRST_CUT_OFF_RESTART;
+            return;
+        }
+        let has_recent_activity = self.last_activity.iter().any(|(id, at)| {
+            self.live_connections.contains(id)
+                && now.saturating_duration_since(*at) < RECENT_ACTIVITY_WINDOW
+        });
+        if health.connected > 0 {
+            self.cut_off_since = None;
+            self.notified_cut_off = false;
+            let since = *self.partial_cut_off_since.get_or_insert(now);
+            let elapsed = now.saturating_duration_since(since);
+            if !self.notified_partial && elapsed >= NETWORK_CHANGE_NOTIFY_AT {
+                self.notified_partial = true;
+                let _ = tokio::time::timeout(IO_TIMEOUT, endpoint.notify_network_change()).await;
+            }
+            if health.primary_connected
+                || has_recent_activity
+                || self.state.invitation.is_some()
+                || elapsed < PARTIAL_CUT_OFF_RESTART
+            {
+                return;
+            }
+            tracing::info!(
+                waited_s = PARTIAL_CUT_OFF_RESTART.as_secs(),
+                connected = health.connected,
+                total = health.total,
+                "primary phone relay stayed offline; restarting phone access"
+            );
+            self.reopen_for_cut_off(&endpoint).await;
+            return;
+        }
+        self.partial_cut_off_since = None;
+        self.notified_partial = false;
+        let since = *self.cut_off_since.get_or_insert(now);
+        let elapsed = now.saturating_duration_since(since);
+        if !self.notified_cut_off && elapsed >= NETWORK_CHANGE_NOTIFY_AT {
+            self.notified_cut_off = true;
+            let _ = tokio::time::timeout(IO_TIMEOUT, endpoint.notify_network_change()).await;
+        }
+        if self.state.invitation.is_some() {
             self.cut_off_since = Some(now);
             return;
         }
-        let since = *self.cut_off_since.get_or_insert(now);
-        if now.saturating_duration_since(since) < self.cut_off_wait {
+        if has_recent_activity || elapsed < self.cut_off_wait {
             return;
         }
         tracing::info!(
             waited_s = self.cut_off_wait.as_secs(),
             "phone access is cut off from every relay; restarting it"
         );
+        self.reopen_for_cut_off(&endpoint).await;
+    }
+
+    async fn reopen_for_cut_off(&mut self, endpoint: &Arc<dyn RemoteEndpoint>) {
         self.cut_off_since = None;
+        self.notified_cut_off = false;
+        self.partial_cut_off_since = None;
+        self.notified_partial = false;
         self.cut_off_wait = (self.cut_off_wait * 2).min(MAX_CUT_OFF_RESTART);
         // Keep the address phones saved, as after sleep, so they reconnect by themselves.
-        if let Some(endpoint) = &self.endpoint {
-            self.preserve_address = Some(Self::current_address(endpoint.as_ref()));
-        }
+        self.preserve_address = Some(Self::current_address(endpoint.as_ref()));
         self.disable().await;
         self.retry_delay = FIRST_RETRY;
         self.retry_at = Some(Instant::now());
@@ -900,11 +1045,9 @@ impl Actor {
         address
     }
 
-    /// When every connection place is taken, hangs up on the longest-connected
-    /// phone that is not paired, so a paired phone can always get in within a
-    /// moment. Phones that are not paired can keep a place by asking again and
-    /// again (a forgotten phone still knows the address); paired ones are never
-    /// hung up on here. One a second at most: this runs on the actor's tick.
+    /// When every connection place is taken, hang up on the longest-connected
+    /// unpaired phone first; if all remaining places are idle paired connections,
+    /// evict the oldest idle non-controller connection so a paired phone can get in.
     fn make_room(&mut self) {
         if self.tasks.len() < MAX_CONNECTIONS {
             return;
@@ -921,6 +1064,17 @@ impl Actor {
         if let Some(connection) = oldest_unpaired {
             // Its worker sees the closed connection and gives the place back.
             connection.close();
+            return;
+        }
+        let controller_id = self.controller.as_ref().map(|owner| owner.connection);
+        let oldest_non_controller = self
+            .connections
+            .iter()
+            .filter(|(id, _)| Some(**id) != controller_id)
+            .min_by_key(|(id, _)| (self.last_activity.get(id).copied(), **id))
+            .map(|(_, connection)| connection.clone());
+        if let Some(connection) = oldest_non_controller {
+            connection.close();
         }
     }
 
@@ -932,6 +1086,7 @@ impl Actor {
     ) {
         if self.state.generation == Some(generation) && self.live_connections.contains(&id) {
             self.connections.insert(id, connection);
+            self.last_activity.insert(id, Instant::now());
         } else {
             connection.close();
         }
@@ -994,6 +1149,7 @@ impl Actor {
             RemoteCommand::Stop => {
                 self.retry_at = None;
                 self.preserve_address = None;
+                self.wake_follow_ups.clear();
                 self.policy.set_keep_on(false);
                 self.disable().await;
                 // A stop that can't be saved would come back at the next launch: say so
@@ -1071,16 +1227,18 @@ impl Actor {
             .as_ref()
             .ok_or("Phone control is unavailable in this session.")?;
         let generation = nonce()?;
-        // Keep a phone's saved address across a wake. A failed open leaves it set
-        // so the next try still binds that port and relay, not a new one.
-        let preserve = self.preserve_address.clone();
-        let endpoint = tokio::time::timeout(IO_TIMEOUT, (config.transport)(preserve))
+        // Keep a phone's saved address across this bind attempt; clear it before
+        // awaiting so a failed preserved bind lets the next retry pick fresh ports.
+        let preserve = self.preserve_address.take();
+        let endpoint = tokio::time::timeout(BIND_TIMEOUT, (config.transport)(preserve))
             .await
             .map_err(|_| "Phone connection setup timed out.")??;
         storage::remember_ports(&config.directory, endpoint.as_ref()).await;
         self.policy.enable(generation.0);
         self.state.generation = Some(generation);
         self.state.error = None;
+        self.last_network_fingerprint = network_fingerprint(&endpoint).await;
+        self.last_network_check = Some(Instant::now());
         self.endpoint = Some(endpoint);
         if self.policy.phones().is_empty()
             && let Err(error) = self.invite()
@@ -1088,7 +1246,6 @@ impl Actor {
             self.disable().await;
             return Err(error);
         }
-        self.preserve_address = None;
         Ok(())
     }
 
@@ -1121,6 +1278,11 @@ impl Actor {
         self.retry_delay = FIRST_RETRY;
         self.retry_at = Some(Instant::now());
         self.retry().await;
+        let wake_now = Instant::now();
+        self.wake_follow_ups = WAKE_FOLLOW_UPS
+            .into_iter()
+            .map(|delay| wake_now + delay)
+            .collect();
     }
 
     fn invite(&mut self) -> Result<(), String> {
@@ -1209,6 +1371,13 @@ impl Actor {
         }
         self.connections.clear();
         self.live_connections.clear();
+        self.last_activity.clear();
+        self.last_network_fingerprint = None;
+        self.last_network_check = None;
+        self.cut_off_since = None;
+        self.notified_cut_off = false;
+        self.partial_cut_off_since = None;
+        self.notified_partial = false;
         self.tasks.abort_all();
         self.queries.abort_all();
         while self.tasks.join_next().await.is_some() {}
@@ -1611,20 +1780,26 @@ impl Actor {
     async fn hello(&mut self, id: u64, peer: DeviceId) -> RemoteResponse {
         let (Some(generation), Some(endpoint)) = (self.state.generation, self.endpoint.clone())
         else {
-            return access_failure(AccessError::Disabled);
+            return self.generation_stopped_failure(true);
         };
         if let Err(error) = self.policy.authorize(PROTOCOL_VERSION, peer, &generation.0) {
             return access_failure(error);
         }
-        if let Some(owner) = &self.controller {
-            if owner.phone != peer {
-                return failure(ErrorCode::Busy, "Another phone is controlling Sovra.");
-            }
-            if owner.connection != id
-                && let Some(previous) = self.connections.get(&owner.connection)
-            {
-                previous.close();
-            }
+        if let Some(owner) = &self.controller
+            && owner.phone != peer
+        {
+            return failure(ErrorCode::Busy, "Another phone is controlling Sovra.");
+        }
+        // Close every other open connection from this phone (e.g. parallel multi-relay
+        // dials that won't be used) so slots are reclaimed immediately.
+        let duplicates: Vec<Arc<dyn RemoteConnection>> = self
+            .connections
+            .iter()
+            .filter(|(conn_id, conn)| **conn_id != id && conn.peer() == peer)
+            .map(|(_, conn)| conn.clone())
+            .collect();
+        for previous in duplicates {
+            previous.close();
         }
         let session = match nonce() {
             Ok(session) => session,
@@ -1738,6 +1913,16 @@ impl Actor {
             })))
             .await;
     }
+}
+
+// Listing OS network interfaces is a synchronous system call. Keep it off
+// the runtime workers that deliver phone requests and handle disconnects.
+async fn network_fingerprint(endpoint: &Arc<dyn RemoteEndpoint>) -> Option<u64> {
+    let endpoint = Arc::clone(endpoint);
+    tokio::task::spawn_blocking(move || endpoint.network_fingerprint())
+        .await
+        .ok()
+        .flatten()
 }
 
 async fn accept(

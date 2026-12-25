@@ -907,7 +907,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "remote-control",
             "Use Sovra from your phone",
-            "Name or rename this computer and pair your phone. Tap the name on your phone to add another computer or switch between them. Each stays paired until you choose Disconnect.",
+            "Name this computer and pair your phone to send messages in Chat or Code. Tap its name on the phone to add or switch computers. Each stays paired until you choose Disconnect.",
             SkillAction::RemoteControl,
             &[],
         ),

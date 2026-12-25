@@ -1763,6 +1763,20 @@ impl CodeView {
         self.submit_as(session_id, prompt, false, window, cx);
     }
 
+    /// Submits a phone message through the active Code session's normal send path
+    /// and returns any immediate refusal notice.
+    pub(crate) fn submit_phone_code(
+        &mut self,
+        session_id: &str,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        self.notice = None;
+        self.submit(session_id, text, window, cx);
+        self.notice.clone()
+    }
+
     /// `queue`: while the helper works, the message waits until it finishes
     /// (⌘Enter) instead of going in at the next step.
     fn submit_as(
