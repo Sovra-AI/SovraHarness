@@ -1,8 +1,6 @@
 //! What the step editor shows for each kind of step: a **Do** and its inputs,
 //! an **Ask me first**, an **If**, a **Wait** and a **Stop**.
 
-use std::collections::BTreeMap;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::ButtonVariants as _, h_flex, switch::Switch, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -22,7 +20,7 @@ use super::super::step_words::{
 };
 use super::edits::{compared_shape, instant_text, new_detail, text_given, value_text};
 use super::parts::{Option2, Owner, pick};
-use super::{FieldId, How, Picker, StepEditor, StepEditorEvent};
+use super::{FieldId, FieldNames, How, Picker, StepEditor, StepEditorEvent};
 use crate::design;
 
 const ONLY_WRITTEN_HERE: &str =
@@ -139,16 +137,10 @@ impl StepEditor {
         let t = design::tokens(cx);
         let catalogue = self.catalogue.clone();
         let spec = catalogue.get(&step.action);
-        let mut names: BTreeMap<String, String> = step
-            .inputs
-            .keys()
-            .map(|name| (name.clone(), label_of(name, "")))
-            .collect();
-        if let Some(spec) = spec {
-            let labels = spec.inputs.iter();
-            names
-                .extend(labels.map(|(name, wanted)| (name.clone(), label_of(name, &wanted.label))));
-        }
+        // Something the action does not take has no field to say it beside.
+        let names: FieldNames = spec
+            .map(|spec| spec.inputs.keys().cloned().collect())
+            .unwrap_or_default();
         let mut parts = self.top_notes(&names, cx);
 
         // What is still blank, in one line.
@@ -304,7 +296,7 @@ impl StepEditor {
         name: &str,
         wanted: &InputSpec,
         stricter: bool,
-        names: &BTreeMap<String, String>,
+        names: &FieldNames,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -695,7 +687,7 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let t = design::tokens(cx);
-        let mut parts = self.top_notes(&BTreeMap::new(), cx);
+        let mut parts = self.top_notes(&FieldNames::new(), cx);
         let guards = guards_final(&self.definition, &self.catalogue, &step.id);
 
         let question =
@@ -1082,7 +1074,7 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let t = design::tokens(cx);
-        let mut parts = self.top_notes(&BTreeMap::new(), cx);
+        let mut parts = self.top_notes(&FieldNames::new(), cx);
         let left = self.looked_at_shape(step);
 
         let open = self.picker == Some(Picker::LookAt);
@@ -1374,7 +1366,7 @@ impl StepEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut parts = self.top_notes(&BTreeMap::new(), cx);
+        let mut parts = self.top_notes(&FieldNames::new(), cx);
         let until = matches!(step.wait, WaitFor::Until { .. });
         let mut wait =
             Self::section("workflow-step-wait-part", "How long to wait", cx).child(Self::choices(
@@ -1447,7 +1439,7 @@ impl StepEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut parts = self.top_notes(&BTreeMap::new(), cx);
+        let mut parts = self.top_notes(&FieldNames::new(), cx);
         let message = self.text_with_results(&Owner::Message, "Message", &step.message, window, cx);
         parts.push(
             Self::section(

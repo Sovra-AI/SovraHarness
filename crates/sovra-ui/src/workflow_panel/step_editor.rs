@@ -19,7 +19,7 @@ mod parts;
 mod start;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -274,6 +274,9 @@ struct Refused {
 }
 
 type Key = (String, FieldId);
+
+/// The inputs that have a field on screen, by the name they are saved under.
+pub(super) type FieldNames = BTreeSet<String>;
 
 /// The part a new step is chosen in, as a [`Key`] names it.
 const NEW: &str = "new";
@@ -1569,24 +1572,21 @@ impl StepEditor {
             .collect()
     }
 
-    /// The input of a **Do** step a finding is about, when its words name one.
-    /// `inputs` is each input's saved name, and the label the words use for it.
-    fn input_named(finding: &Finding, inputs: &BTreeMap<String, String>) -> Option<String> {
-        inputs
-            .iter()
-            .find(|(_, label)| finding.message.contains(&format!("\"{label}\"")))
-            .map(|(name, _)| name.clone())
+    /// The input of a **Do** step a finding is about, when it has a field. The
+    /// finding names it; its words may quote a file or a step that is called
+    /// like another field.
+    fn input_named<'a>(finding: &'a Finding, inputs: &FieldNames) -> Option<&'a str> {
+        finding
+            .input
+            .as_deref()
+            .filter(|name| inputs.contains(*name))
     }
 
     /// The findings to show beside the input called `input`.
-    pub(super) fn findings_beside(
-        &self,
-        input: &str,
-        all: &BTreeMap<String, String>,
-    ) -> Vec<&Finding> {
+    pub(super) fn findings_beside(&self, input: &str, all: &FieldNames) -> Vec<&Finding> {
         self.findings()
             .into_iter()
-            .filter(|finding| Self::input_named(finding, all).as_deref() == Some(input))
+            .filter(|finding| Self::input_named(finding, all) == Some(input))
             .collect()
     }
 
@@ -1692,7 +1692,7 @@ impl StepEditor {
     /// What stands over the fields: a refusal that belongs to no field, what
     /// the last change did, and what the checker found that belongs to no
     /// field.
-    fn top_notes(&self, beside_fields: &BTreeMap<String, String>, cx: &App) -> Vec<AnyElement> {
+    fn top_notes(&self, beside_fields: &FieldNames, cx: &App) -> Vec<AnyElement> {
         let mut notes = Vec::new();
         if let Some(refused) = &self.refused
             && refused.subject == self.subject_key()
