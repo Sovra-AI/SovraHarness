@@ -137,6 +137,55 @@ fn press_plus(window: &mut Window, gap: usize, cx: &mut App) {
     frames(window, cx);
 }
 
+/// Scrolls the step editor until a part of it is in sight, with the wheel
+/// over the part of the editor that is itself in sight. Where the editor has
+/// no more to scroll, the wheel moves the pane, as it does for a person.
+fn reveal_in_editor(window: &mut Window, id: impl Into<gpui_kit::ElementId>, cx: &mut App) {
+    use gpui_kit::InputEvent as _;
+    let id = id.into();
+    if !there(window, "workflow-step-scroll") {
+        // Where the editor has the tab's place to itself it is as tall as
+        // its form, and the pane is what scrolls.
+        reveal(window, "workflow-pane", id, cx);
+        return;
+    }
+    for _ in 0..160 {
+        window.render_frame(cx);
+        let part = window.find(id.clone()).bounds();
+        let pane = window.find("workflow-pane").bounds();
+        let editor = window.find("workflow-step-scroll").bounds();
+        let top = editor.top().max(pane.top());
+        let bottom = editor.bottom().min(pane.bottom());
+        if part.top() >= top - px(1.) && part.bottom() <= bottom + px(1.) {
+            return;
+        }
+        let delta = if part.top() < top {
+            top - part.top()
+        } else {
+            bottom - part.bottom()
+        };
+        let position = gpui_kit::point(editor.left() + px(2.), (top + bottom) / 2.);
+        window.pointer_move(position, None, cx);
+        window.dispatch_event(
+            gpui_kit::ScrollEvent {
+                position,
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
+                modifiers: window.modifiers(),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    }
+    panic!(
+        "{id:?} must be reachable by scrolling the step editor: it is at {:?}, the editor at \
+         {:?}, in the pane at {:?}",
+        window.find(id.clone()).bounds(),
+        window.find("workflow-step-scroll").bounds(),
+        window.find("workflow-pane").bounds()
+    );
+}
+
 /// The one change the person just made, as the pane sent it.
 fn sent_edits(desk: &Desk, model: &Model) -> Vec<Edit> {
     let sent = desk.sent();
@@ -720,23 +769,18 @@ fn a_step_is_added_from_the_list_and_from_the_picture_through_one_chooser(cx: &m
             assert!(!there(window, "workflow-add-sheet"), "{where_}");
             check_fits(window, &["workflow-step-close"], &where_);
             // An If has nothing to look at yet, and says so when it is tried.
-            reveal(window, "workflow-step-scroll", "workflow-step-new-if", cx);
+            reveal_in_editor(window, "workflow-step-new-if", cx);
             window.click("workflow-step-new-if", cx);
         });
         assert_eq!(desk.sent(), [], "{where_}");
         desk.with(cx, |window, cx| {
-            reveal(
-                window,
-                "workflow-step-scroll",
-                "workflow-step-action-problem",
-                cx,
-            );
+            reveal_in_editor(window, "workflow-step-action-problem", cx);
             assert!(
                 label(window, "workflow-step-action-problem")
                     .starts_with("An If looks at what an earlier step found"),
                 "{where_}"
             );
-            reveal(window, "workflow-step-scroll", "workflow-step-new-wait", cx);
+            reveal_in_editor(window, "workflow-step-new-wait", cx);
             window.click("workflow-step-new-wait", cx);
         });
         let edits = sent_edits(&desk, &model);
@@ -788,12 +832,7 @@ fn a_step_is_added_from_the_list_and_from_the_picture_through_one_chooser(cx: &m
                 "{where_}"
             );
             assert!(there(window, "workflow-step-new"), "{where_}");
-            reveal(
-                window,
-                "workflow-step-scroll",
-                "workflow-step-action-notify.show",
-                cx,
-            );
+            reveal_in_editor(window, "workflow-step-action-notify.show", cx);
             assert_eq!(
                 label(window, "workflow-step-action-notify.show"),
                 "Show a notification. Shows a short message in Sovra's notifications on this \
@@ -814,6 +853,7 @@ fn a_step_is_added_from_the_list_and_from_the_picture_through_one_chooser(cx: &m
         };
         assert_eq!(*at, Slot::new(SequenceRef::Top, 1), "{where_}");
         assert_ne!(does.id, first, "{where_}");
+        let second = does.id.clone();
         assert!(
             does.inputs
                 .values()
@@ -833,31 +873,41 @@ fn a_step_is_added_from_the_list_and_from_the_picture_through_one_chooser(cx: &m
 
         // A new step the desk refuses is chosen again, with the reason.
         desk.with(cx, |window, cx| window.press("escape", cx));
+        // This time by keyboard alone, from the list: A, then Enter on the
+        // place it offers.
         show_steps(&desk, cx);
-        let scene = model.scene();
-        let last = scene
-            .drop_targets
-            .iter()
-            .position(|target| target.slot == Slot::new(SequenceRef::Top, 2))
-            .unwrap();
+        // The step added last is the one the list has brought into sight.
+        let line = format!("workflow-steps-sentence-{second}");
         desk.with(cx, |window, cx| {
-            reveal(window, "workflow-pane", ("workflow-steps-add", last), cx);
-            window.click(("workflow-steps-add", last), cx);
+            reveal(window, "workflow-pane", line.clone(), cx);
+            window.click(line.clone(), cx);
+        });
+        desk.with(cx, |window, cx| window.press("escape", cx));
+        desk.with(cx, |window, cx| {
+            // Closing the editor gave the keyboard back to the list.
+            assert_eq!(
+                window.find("workflow-steps-list").focused(),
+                Some(true),
+                "{where_}"
+            );
+            window.press("a", cx);
+            window.press("enter", cx);
+        });
+        desk.with(cx, |window, _| {
+            assert!(
+                label(window, "workflow-step-title").starts_with("New step. "),
+                "{where_}"
+            );
         });
         desk.with(cx, |window, cx| {
-            reveal(window, "workflow-step-scroll", "workflow-step-new-stop", cx);
+            reveal_in_editor(window, "workflow-step-new-stop", cx);
             window.click("workflow-step-new-stop", cx);
         });
         let _ = sent_edits(&desk, &model);
         desk.tell(cx, refused(&model, "Nothing can come after a Stop."));
         desk.with(cx, |window, cx| {
             assert!(there(window, "workflow-step-new"), "{where_}");
-            reveal(
-                window,
-                "workflow-step-scroll",
-                "workflow-step-action-refused",
-                cx,
-            );
+            reveal_in_editor(window, "workflow-step-action-refused", cx);
             assert_eq!(
                 label(window, "workflow-step-action-refused"),
                 "Not changed. Nothing can come after a Stop.",
@@ -987,8 +1037,33 @@ fn lists_a_folder() -> Model {
     )
 }
 
+/// The one folder the pane just asked the desk to look for: the number of
+/// the request, and the location.
+fn asked_for_folder(desk: &Desk) -> (u64, String) {
+    let sent = desk.sent();
+    let [
+        DeskCommand::ResolveFolder {
+            request_id,
+            location,
+        },
+    ] = sent.as_slice()
+    else {
+        panic!("one folder to look for: {sent:?}");
+    };
+    (*request_id, location.clone())
+}
+
+fn folder_answer(request_id: u64, folder: Result<&str, &str>) -> DeskEvent {
+    DeskEvent::FolderResolved {
+        request_id,
+        folder: folder.map(str::to_owned).map_err(str::to_owned),
+    }
+}
+
 #[gpui_kit::test]
-fn a_folder_is_chosen_in_the_computers_own_folder_window(cx: &mut TestAppContext) {
+fn a_folder_is_chosen_in_the_computers_own_folder_window_and_its_real_place_is_kept(
+    cx: &mut TestAppContext,
+) {
     let desk = desk(cx, TALL, ThemeMode::Light);
     let mut model = lists_a_folder();
     desk.open(cx, &model);
@@ -1007,9 +1082,20 @@ fn a_folder_is_chosen_in_the_computers_own_folder_window(cx: &mut TestAppContext
     assert!(cx.did_prompt_for_paths());
     cx.simulate_path_prompt_response(|asked| {
         assert!(asked.directories && !asked.files && !asked.multiple);
-        Some(vec![PathBuf::from("/home/sam/Inbox")])
+        Some(vec![PathBuf::from("/home/sam/Shortcut to Inbox")])
     });
     settle(cx);
+    // Nothing is changed yet: the desk is asked where the folder really is,
+    // and the step says it is looking.
+    let (first, location) = asked_for_folder(&desk);
+    assert_eq!(location, "/home/sam/Shortcut to Inbox");
+    desk.with(cx, |window, _| {
+        let looking = window.find("workflow-step-folder-folder-looking");
+        assert_eq!(looking.role(), Some(Role::Status));
+        assert_eq!(looking.label(), Some("Looking at that folder…"));
+    });
+    // The real location is what the step is given.
+    desk.tell(cx, folder_answer(first, Ok("/home/sam/Inbox")));
     let chosen = vec![Edit::SetInput {
         step: step("list"),
         input: "folder".to_owned(),
@@ -1018,6 +1104,7 @@ fn a_folder_is_chosen_in_the_computers_own_folder_window(cx: &mut TestAppContext
     assert_eq!(sent_edits(&desk, &model), chosen);
     desk.tell(cx, model.edit(&chosen));
     desk.with(cx, |window, cx| {
+        assert!(!there(window, "workflow-step-folder-folder-looking"));
         assert_eq!(
             label(window, "workflow-step-folder-folder"),
             "Chosen: /home/sam/Inbox"
@@ -1030,12 +1117,37 @@ fn a_folder_is_chosen_in_the_computers_own_folder_window(cx: &mut TestAppContext
     cx.simulate_path_prompt_response(|_| None);
     settle(cx);
     assert_eq!(desk.sent(), []);
+
+    // A folder the desk cannot use: its reason is beside the input, in its
+    // own words, and the step keeps the folder it had.
+    desk.with(cx, |window, cx| {
+        assert!(!there(window, "workflow-step-how-folder-problem"));
+        window.click("workflow-step-choose-folder", cx);
+    });
+    cx.simulate_path_prompt_response(|_| Some(vec![PathBuf::from("/media/usb/Gone")]));
+    settle(cx);
+    let (second, location) = asked_for_folder(&desk);
+    assert_eq!(location, "/media/usb/Gone");
+    assert_ne!(second, first, "each look-up has a number of its own");
+    // An answer to the look-up before it is not taken for this one.
+    desk.tell(cx, folder_answer(first, Ok("/home/sam/Other")));
+    assert_eq!(desk.sent(), []);
     desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-step-folder-folder-looking"));
+    });
+    let why = "Sovra could not find that folder in time. It may be on a disk that is slow or \
+               not connected. Try again.";
+    desk.tell(cx, folder_answer(second, Err(why)));
+    assert_eq!(desk.sent(), []);
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-folder-folder-looking"));
+        let said = window.find("workflow-step-how-folder-problem");
+        assert_eq!(said.role(), Some(Role::Alert));
+        assert_eq!(said.label(), Some(why));
         assert_eq!(
             label(window, "workflow-step-folder-folder"),
             "Chosen: /home/sam/Inbox"
         );
-        assert!(!there(window, "workflow-step-how-folder-problem"));
     });
 }
 
@@ -1119,7 +1231,7 @@ fn from_a_phone_the_folder_window_never_opens_and_the_location_is_typed(cx: &mut
             "The folder window opens on the computer itself, where a phone cannot see it. Type \
              where the folder is instead."
         );
-        // A location that is not a whole one is not sent on.
+        // A location that is not a whole one is never looked for.
         assert_eq!(
             window.find("workflow-step-folder-input-folder").label(),
             Some("Where the folder is")
@@ -1144,6 +1256,10 @@ fn from_a_phone_the_folder_window_never_opens_and_the_location_is_typed(cx: &mut
             "/home/sam/Inbox",
         );
     });
+    // A typed location is looked for the same way as a chosen one.
+    let (asked, location) = asked_for_folder(&desk);
+    assert_eq!(location, "/home/sam/Inbox");
+    desk.tell(cx, folder_answer(asked, Ok("/home/sam/Inbox")));
     let typed = vec![Edit::SetInput {
         step: step("list"),
         input: "folder".to_owned(),

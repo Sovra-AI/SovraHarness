@@ -411,7 +411,7 @@ impl Desk {
 pub(super) fn show_flow(desk: &Desk, cx: &mut TestAppContext) {
     desk.with(cx, |window, cx| press(window, "workflow-tab-flow", cx));
     desk.with(cx, |window, _| {
-        assert!(there(window, "workflow-flow-canvas"))
+        assert!(there(window, "workflow-flow-canvas"));
     });
 }
 
@@ -672,7 +672,7 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                 let status = label(window, "workflows-status");
                 assert!(
                     status.contains("You can build a whole workflow by hand here")
-                        && status.contains("can build a draft when you ask it in an ordinary chat")
+                        && status.contains("build a draft when you ask it in an ordinary chat")
                         && status.contains("cannot be run from the screen yet"),
                     "{where_}: {status}"
                 );

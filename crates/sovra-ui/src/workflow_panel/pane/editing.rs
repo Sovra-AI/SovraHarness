@@ -14,16 +14,24 @@ use gpui_kit::{
     PathPromptOptions, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     div,
 };
+use sovra_core::workflow_desk::DeskCommand;
 use sovra_core::workflows::{Edit, StepId};
 
-use super::{Keyboard, Reveal, Tab, WorkflowPane};
+use super::{FolderLookup, Keyboard, Reveal, Tab, WorkflowPane};
 use crate::design::{self, SovraStyled as _, Surface, WidthClass};
 use crate::workflow_panel::step_words::wrapping_button;
-use crate::workflow_panel::{EditorSubject, StepEditor, StepEditorEvent, StepsListEvent};
+use crate::workflow_panel::{
+    EditorHeight, EditorSubject, StepEditor, StepEditorEvent, StepsListEvent,
+};
 
 /// The text size from which the list is shown first: at one and a half times
 /// the usual size the picture's words are small beside everything else.
 const LARGE_TEXT_PERCENT: u16 = 150;
+
+/// Where this pane's folder look-ups are numbered from. The Workflows page
+/// counts its own requests up from one, and the helper's carry a mark in
+/// their highest bit, so neither reaches these.
+const FOLDER_REQUESTS: u64 = 1 << 32;
 
 const NO_FOLDER_WINDOW: &str =
     "The folder window could not open on this computer. Type where the folder is instead.";
@@ -88,6 +96,19 @@ impl WorkflowPane {
     /// list. Where it has not, the editor takes their place.
     fn has_room_beside(&self) -> bool {
         self.width_class >= WidthClass::Expanded
+    }
+
+    /// Tells the editor how tall to be for where it sits: filling its place
+    /// beside the picture or the list, or as tall as its form where it has
+    /// their place to itself and the pane scrolls it.
+    pub(super) fn fit_editor(&self, cx: &mut Context<Self>) {
+        let height = if self.has_room_beside() {
+            EditorHeight::Fills
+        } else {
+            EditorHeight::Grows
+        };
+        self.editor
+            .update(cx, |editor, cx| editor.set_height(height, cx));
     }
 
     /// Where the keyboard goes back to from the editor: the tab on screen.
@@ -222,11 +243,65 @@ impl WorkflowPane {
     }
 
     /// Gives one input of one step the folder at `location`, chosen in the
-    /// folder window or typed. The editor checks it the way the engine will,
-    /// and reports the edit or says beside the input why it cannot be used.
+    /// folder window or typed. A location the step could never take is
+    /// refused at once, beside the input. Any other is looked for on the
+    /// disk first, because a step is given the folder's real location: one
+    /// reached through a shortcut is refused when the workflow runs.
     fn use_folder(&mut self, step: &StepId, input: &str, location: &str, cx: &mut Context<Self>) {
-        self.editor.update(cx, |editor, cx| {
-            editor.folder_picked(step, input, location, cx);
+        let fits = self.editor.update(cx, |editor, cx| {
+            editor.folder_fits(step, input, location, cx)
+        });
+        if !fits {
+            return;
+        }
+        self.lookups += 1;
+        let request_id = FOLDER_REQUESTS + self.lookups;
+        let sent = self.send(
+            DeskCommand::ResolveFolder {
+                request_id,
+                location: location.to_owned(),
+            },
+            cx,
+        );
+        if sent {
+            // A newer look-up takes the place of one still on its way.
+            self.looking = Some(FolderLookup {
+                request_id,
+                step: step.clone(),
+                input: input.to_owned(),
+            });
+            self.editor
+                .update(cx, |editor, cx| editor.folder_looking(step, input, cx));
+        } else {
+            self.problem = None;
+            self.editor.update(cx, |editor, cx| {
+                editor.folder_refused(step, input, super::NOT_READY, cx);
+            });
+        }
+    }
+
+    /// The desk's answer about a folder: its real location, which is given
+    /// to the step, or why a workflow cannot use it, shown beside the input.
+    /// An answer nobody is waiting for is let go.
+    pub(super) fn folder_found(
+        &mut self,
+        request_id: u64,
+        folder: Result<&String, &str>,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .looking
+            .as_ref()
+            .is_none_or(|lookup| lookup.request_id != request_id)
+        {
+            return;
+        }
+        let Some(FolderLookup { step, input, .. }) = self.looking.take() else {
+            return;
+        };
+        self.editor.update(cx, |editor, cx| match folder {
+            Ok(real) => editor.folder_picked(&step, &input, real, cx),
+            Err(why) => editor.folder_refused(&step, &input, why, cx),
         });
     }
 
@@ -334,7 +409,7 @@ impl WorkflowPane {
                 frame.flex_1()
             }
         });
-        div()
+        let body = div()
             .id("workflow-tab-body")
             .test_support()
             .flex()
@@ -342,15 +417,22 @@ impl WorkflowPane {
             .items_stretch()
             .w_full()
             .min_w_0()
-            // Its height is what is left in the pane, and never less than
-            // the least a picture, a list or a form can be read at. Without
-            // the zero minimum it would take the height its content asks
-            // for, and push what is under it out of the pane.
-            .min_h_0()
-            .flex_grow_1()
             .flex_shrink_0()
+            .gap(t.space.small);
+        if editing && !beside {
+            // The editor alone is as tall as its form, and the pane scrolls
+            // it with everything else: nothing scrolls inside the pane's own
+            // scrolling, which a short pane at a large text size could not
+            // be used with.
+            return body.children(editor).into_any_element();
+        }
+        // Its height is what is left in the pane, and never less than the
+        // least a picture or a list can be read at. Without the zero minimum
+        // it would take the height its content asks for, and push what is
+        // under it out of the pane.
+        body.min_h_0()
+            .flex_grow_1()
             .flex_basis(t.workflow.pane_picture_min_height)
-            .gap(t.space.small)
             .children(looked_at)
             .children(editor)
             .into_any_element()

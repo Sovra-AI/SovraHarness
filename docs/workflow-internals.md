@@ -418,7 +418,6 @@ a later piece.
   there, turned on there, and a change the helper suggests is accepted or
   declined there. Nothing on screen starts a run, shows one or asks its
   question.
-- Changing what a step says by hand.
 
 ## The workflow as a picture
 
@@ -2627,10 +2626,12 @@ record folder and never in a folder a workflow names:
   unless someone has removed that too.
 - **Stray working files are not cleared away.** A working file is left only
   by a crash, and is cleared by the next call with the same key.
-- **No screen sends `ResolveFolder` yet**
+- **The Workflow pane sends `ResolveFolder` for every folder a person
+  chooses or types**
   ([Finding where a picked folder really is](#finding-where-a-picked-folder-really-is)),
-  so until one does a folder whose location has a link in it is only
-  refused, with its real place named.
+  so a step is given the folder's real location. A workflow built another
+  way, whose folder has a link in its location, is refused, with its real
+  place named.
 - **Between a last look and the step it guards there is a moment.** A file
   swapped for another in that moment is caught where it can be (the open
   refuses a link, and a moved file is compared with the one that was read),

@@ -206,6 +206,17 @@ pub(super) enum How {
     Later,
 }
 
+/// How tall the editor is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorHeight {
+    /// As tall as the room it is given: what does not fit scrolls inside it.
+    Fills,
+    /// As tall as what it shows: whatever holds it scrolls. For a place that
+    /// already scrolls as one, so that nothing scrolls inside something that
+    /// scrolls.
+    Grows,
+}
+
 /// Where the editor is with a press of Close.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Closing {
@@ -286,6 +297,7 @@ pub struct StepEditor {
     /// really is.
     looking: Option<Key>,
     closing: Closing,
+    height: EditorHeight,
 }
 
 impl std::fmt::Debug for StepEditor {
@@ -344,6 +356,16 @@ impl StepEditor {
             typed_folders: HashSet::new(),
             looking: None,
             closing: Closing::No,
+            height: EditorHeight::Fills,
+        }
+    }
+
+    /// How tall the editor is: as tall as its room, scrolling inside it
+    /// (which it is to begin with), or as tall as what it shows.
+    pub fn set_height(&mut self, height: EditorHeight, cx: &mut Context<Self>) {
+        if self.height != height {
+            self.height = height;
+            cx.notify();
         }
     }
 
@@ -512,6 +534,28 @@ impl StepEditor {
             Err(why) => {
                 self.problems.insert(key, SharedString::from(why));
                 cx.notify();
+            }
+        }
+    }
+
+    /// Whether the folder at `location` is one this input can take at all,
+    /// before anyone looks for it on the disk. When it is not, the reason is
+    /// shown beside the input, as [`Self::folder_picked`] shows it.
+    pub fn folder_fits(
+        &mut self,
+        step: &StepId,
+        input: &str,
+        location: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = (format!("step:{step}"), FieldId::How(input.to_owned()));
+        match edits::folder(&self.definition, &self.catalogue, step, input, location) {
+            Ok(_) => true,
+            Err(why) => {
+                self.looking = None;
+                self.problems.insert(key, SharedString::from(why));
+                cx.notify();
+                false
             }
         }
     }
@@ -1426,20 +1470,32 @@ impl Render for StepEditor {
                 cx,
             )
         });
-        v_flex()
+        let form = v_flex()
+            .w_full()
+            .min_w_0()
+            .max_w(t.layout.reading_width)
+            .mx_auto()
+            .p(t.space.small)
+            .gap(t.space.medium)
+            .child(header)
+            .children(leaving)
+            .children(closing)
+            .children(body);
+        let editor = v_flex()
             .id("workflow-step-editor")
             .test_support()
             .role(Role::Group)
             .aria_label("Step editor")
             .track_focus(&self.focus)
             .relative()
-            .size_full()
+            .w_full()
             .min_w_0()
-            .min_h_0()
             .child(design::width_probe(cx, |view: &mut Self| {
                 &mut view.width_class
-            }))
-            .child(
+            }));
+        match self.height {
+            EditorHeight::Grows => editor.child(form),
+            EditorHeight::Fills => editor.h_full().min_h_0().child(
                 div()
                     .id("workflow-step-scroll")
                     .test_support()
@@ -1451,19 +1507,8 @@ impl Render for StepEditor {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .max_w(t.layout.reading_width)
-                            .mx_auto()
-                            .p(t.space.small)
-                            .gap(t.space.medium)
-                            .child(header)
-                            .children(leaving)
-                            .children(closing)
-                            .children(body),
-                    ),
-            )
+                    .child(form),
+            ),
+        }
     }
 }

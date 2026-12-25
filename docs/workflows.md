@@ -256,19 +256,21 @@ step. It is chosen, so that you can see exactly where the workflow reaches.
 
 1. Open the step and press **Choose a folder…**. Your computer's own folder
    window opens.
-2. Pick the folder and confirm. The step then says **Chosen:** and the
+2. Pick the folder and confirm. The step says "Looking at that folder…"
+   while Sovra finds where the folder really is, then **Chosen:** and the
    folder's whole location.
+
+The location Sovra saves is the folder's real one. If you picked the folder
+through a shortcut to it, the step shows the place the shortcut leads to.
 
 If the folder window cannot open, the step says so and shows a box, **Where
 the folder is**. Type the folder's whole location there and press Enter. From
 a paired phone the folder window never opens, because it would open on the
 computer where you could not see it. The same box is shown instead.
 
-A folder that cannot be used is not saved, and the step says why.
-
-Sovra saves the location as you chose it. If the location passes through a
-shortcut to another folder, the workflow will refuse to use it when it runs.
-Choose the folder itself.
+A folder that cannot be used is not saved, and the step says why: for
+example that there is no folder there, or that Sovra could not find it in
+time on a slow or unplugged disk. Choose again to try once more.
 
 ### When it starts
 

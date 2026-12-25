@@ -451,8 +451,11 @@ theme and the shared tokens.
   the computer's own folder window (`StepEditorEvent::PickFolder`). Only when
   that window cannot open, or the press came from a paired phone, does the
   editor show a box to type the whole location in
-  (`StepEditor::folder_window_failed`). A typed location is checked the same
-  way as a chosen one.
+  (`StepEditor::folder_window_failed`). Either way the pane asks the desk
+  where the folder really is (`DeskCommand::ResolveFolder`) and gives the
+  step that location. The editor says "Looking at that folder…" until the
+  answer comes, and shows the desk's reason beside the input when the folder
+  cannot be used.
 
 `tests/styling/workflow_steps.rs` and `tests/styling/workflow_step_editor.rs`
 check both at the minimum window, a 2560px window and 200% text in both themes,

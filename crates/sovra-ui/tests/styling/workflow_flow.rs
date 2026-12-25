@@ -1251,18 +1251,23 @@ fn fit_shows_the_whole_picture_and_zoom_keeps_words_readable(cx: &mut TestAppCon
 
         // Larger than the pane, the wheel moves the picture. With Ctrl held
         // it zooms instead.
-        for _ in 0..30 {
+        for _ in 0..3 {
             window.press("+", cx);
         }
         frames(window, cx);
-        let before = shown(window, 0).unwrap().bounds();
+        // Any box that is in the picture now: zooming in may have moved the
+        // first one out of it.
+        let at = (0..scene.boxes.len())
+            .find(|at| shown(window, *at).is_some())
+            .unwrap();
+        let before = shown(window, at).unwrap().bounds();
         window.scroll(
             "workflow-flow-canvas",
             ScrollDelta::Pixels(point(px(0.), px(-30.))),
             cx,
         );
         frames(window, cx);
-        let after = shown(window, 0).unwrap().bounds();
+        let after = shown(window, at).unwrap().bounds();
         assert!((after.top() - (before.top() - px(30.))).abs() < px(1.));
         assert!((after.left() - before.left()).abs() < px(1.));
         window.press("0", cx);

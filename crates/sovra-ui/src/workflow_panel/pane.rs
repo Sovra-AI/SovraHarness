@@ -94,6 +94,15 @@ enum Refused {
     InTheEditor,
 }
 
+/// A folder the desk was asked to find the real location of, and the input
+/// of the step it is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FolderLookup {
+    request_id: u64,
+    step: StepId,
+    input: String,
+}
+
 /// The two ways to look at a workflow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -163,6 +172,10 @@ pub(crate) struct WorkflowPane {
     in_flight: VecDeque<bool>,
     /// Where the last refusal is shown, so that it is said once.
     refused: Refused,
+    /// The folder being looked for on the disk, until the desk answers.
+    looking: Option<FolderLookup>,
+    /// How many folders this pane has asked the desk to look for.
+    lookups: u64,
     /// Whether the computer's folder window is open.
     picking: bool,
     /// Held so the answer of the folder window is heard.
@@ -232,6 +245,8 @@ impl WorkflowPane {
             adding: None,
             in_flight: VecDeque::new(),
             refused: Refused::UnderTheTab,
+            looking: None,
+            lookups: 0,
             picking: false,
             picker: None,
             more_open: false,
@@ -299,6 +314,7 @@ impl WorkflowPane {
             self.adding = None;
             self.in_flight.clear();
             self.refused = Refused::UnderTheTab;
+            self.looking = None;
             self.more_open = false;
             self.renaming = false;
             self.happened = None;
@@ -328,6 +344,7 @@ impl WorkflowPane {
         self.adding = None;
         self.in_flight.clear();
         self.refused = Refused::UnderTheTab;
+        self.looking = None;
         self.editor.update(cx, StepEditor::shut);
         self.more_open = false;
         self.renaming = false;
@@ -433,9 +450,7 @@ impl WorkflowPane {
                 ..
             } if about(id) => {
                 // Whatever was tried is not so: the picture and the list
-                // show the workflow as it is, and a step being added is not
-                // there.
-                self.adding = None;
+                // show the workflow as it is.
                 if matches!(self.sheet, Sheet::UseVersion | Sheet::HelperBuilt) {
                     self.sheet = Sheet::None;
                 }
@@ -460,6 +475,12 @@ impl WorkflowPane {
                     // has to scroll to.
                     self.reveal.set(Some(Reveal::Refusal));
                 }
+                // A step that was being added is not coming. The editor,
+                // told why, asks again what the step should do; one that was
+                // not told stops waiting for it.
+                if self.adding.take().is_some() && self.refused == Refused::UnderTheTab {
+                    self.editor.update(cx, StepEditor::not_sent);
+                }
             }
             DeskEvent::Failed {
                 id: Some(id),
@@ -475,6 +496,21 @@ impl WorkflowPane {
                     self.problem = Some(message.clone());
                     self.follow(desk, false, cx);
                 }
+            }
+            DeskEvent::FolderResolved { request_id, folder } => {
+                self.folder_found(*request_id, folder.as_ref().map_err(String::as_str), cx);
+            }
+            // The desk could not look for the folder at all.
+            DeskEvent::Failed {
+                request_id: Some(request_id),
+                message,
+                ..
+            } if self
+                .looking
+                .as_ref()
+                .is_some_and(|lookup| lookup.request_id == *request_id) =>
+            {
+                self.folder_found(*request_id, Err(message.as_str()), cx);
             }
             DeskEvent::Deleted { id } if about(id) => return self.gone(cx),
             // A list without this workflow: it was deleted somewhere else.
@@ -493,7 +529,6 @@ impl WorkflowPane {
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
             | DeskEvent::Deleted { .. }
-            | DeskEvent::FolderResolved { .. }
             | DeskEvent::Failed { .. } => return Seen::Nothing,
         }
         cx.notify();
@@ -926,6 +961,7 @@ impl WorkflowPane {
 impl Render for WorkflowPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.place_keyboard(window, cx);
+        self.fit_editor(cx);
         let this = &*self;
         let cx = &*cx;
         let t = design::tokens(cx);

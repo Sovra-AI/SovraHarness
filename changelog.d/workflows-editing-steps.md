@@ -16,8 +16,10 @@
   step is added and opens to be filled in.
 - **A folder is chosen in your computer's own folder window.** **Choose a
   folder…** opens it, and the step then shows the folder's whole location.
-  If that window cannot open, or you are on a paired phone, the step shows a
-  box to type the location in instead.
+  Sovra saves where the folder really is, so a folder picked through a
+  shortcut still works when the workflow runs. If that window cannot open,
+  or you are on a paired phone, the step shows a box to type the location in
+  instead.
 - **Closing a step never drops what you typed without asking.** **Close**
   saves what can be saved first. If something you typed cannot be saved,
   Sovra asks once: **Keep editing** or **Leave it**.
