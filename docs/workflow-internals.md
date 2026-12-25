@@ -3523,7 +3523,8 @@ for the service: when the service falls behind, the driver says how many
 notices were dropped, and the service reads everything it shows again
 instead of guessing. What changed and could not be read is read again after
 the driver's own pause for a store that is busy (`retry_nap`, five seconds),
-so a run that ended meanwhile is not shown as going for good.
+so a run that ended meanwhile is not shown as going for good, and neither is
+"1 run going" when only the count could not be read.
 
 **Whatever the window watches, it is told how that ends.** A run that was opened
 stays the one that is watched when it cannot be read just now, or when the open

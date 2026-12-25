@@ -46,6 +46,9 @@ enum Down {
     Runs,
     /// Nobody can be told which questions are open.
     Questions,
+    /// Which runs are going can be told to whoever has just asked for the
+    /// newest runs, as the rows do, and to nobody else.
+    Overall,
 }
 
 /// Holds back whoever comes, for as long as the test keeps it shut.
@@ -78,6 +81,8 @@ struct Rows {
     down: BTreeSet<Down>,
     /// How often somebody asked for what the store could not give.
     asked_in_vain: usize,
+    /// The newest runs were asked for a moment ago.
+    just_listed: bool,
     owners: u64,
     runs: BTreeMap<RunId, Kept>,
     used: BTreeMap<(WorkflowId, TriggerEventId), RunId>,
@@ -209,6 +214,10 @@ impl WorkflowStore for InMemory {
     }
 
     async fn runs_in_progress(&self) -> Result<Vec<(RunId, WorkflowId)>, WorkflowError> {
+        let for_the_rows = std::mem::take(&mut self.rows().just_listed);
+        if !for_the_rows {
+            self.give(Down::Overall)?;
+        }
         Ok(self
             .rows()
             .runs
@@ -237,6 +246,7 @@ impl WorkflowStore for InMemory {
         limit: usize,
         before: Option<&RunCursor>,
     ) -> Result<Vec<RunListing>, WorkflowError> {
+        self.rows().just_listed = true;
         Ok(RunListing::page(self.listed(workflow), limit, before))
     }
 

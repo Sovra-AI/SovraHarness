@@ -296,3 +296,37 @@ async fn the_end_of_the_watched_run_is_told_when_the_store_called_it_a_fault() {
     window.store.works_again();
     assert_eq!(window.shown().await, (run, false));
 }
+
+#[tokio::test]
+async fn how_many_runs_are_going_is_told_as_soon_as_it_can_be_read() {
+    let window = Window::open().await;
+    let going = |event: &Event| match event {
+        Event::Workflow(WorkflowEvent::Standing(standing)) => Some(standing.in_progress),
+        _ => None,
+    };
+    window.presses_run(&window.first, "press-1");
+    let run = window.starts("press-1").await;
+    while window.sovra.told(going).await != 1 {}
+
+    window.store.goes_down(Down::Overall);
+    window.hears_the_end_of(&run).await;
+    // Everything there is to tell has been told but this one thing, which is
+    // asked for again and again, and no more often than that.
+    tokio::time::sleep(GATHER * 3).await;
+    let before = window.store.rows().asked_in_vain;
+    let since = tokio::time::Instant::now();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let asked = window.store.rows().asked_in_vain - before;
+    let most = since.elapsed().as_millis() / 20 + 1;
+    assert!(asked > 0, "it is given up on");
+    assert!(asked as u128 <= most, "asked {asked} times");
+    let told = window.sovra.told_so_far();
+    assert!(
+        !told
+            .iter()
+            .any(|event| matches!(event, WorkflowEvent::Standing(_)))
+    );
+
+    window.store.works_again();
+    assert_eq!(window.sovra.told(going).await, 0);
+}

@@ -578,6 +578,9 @@ struct Marked {
     /// How the runs of every workflow stand is read again, and not only of
     /// those in `workflows`: Sovra has just started, or notices were missed.
     every_workflow: bool,
+    /// The open questions and how things stand overall are read again. They
+    /// are with anything else that is marked, so this is for when nothing is.
+    overall: bool,
     /// What a person asked to be shown, so it is told even when nothing
     /// changed.
     asked: BTreeSet<Shown>,
@@ -592,6 +595,7 @@ impl Marked {
     fn any(&self) -> bool {
         self.everything
             || self.every_workflow
+            || self.overall
             || !self.asked.is_empty()
             || !self.runs.is_empty()
             || !self.workflows.is_empty()
@@ -1165,6 +1169,7 @@ impl Service {
                 again.workflows.extend(marked.workflows);
                 again.everything = marked.everything;
                 again.every_workflow = marked.every_workflow;
+                again.overall = true;
                 self.read_again(again);
                 return;
             }
@@ -1259,7 +1264,10 @@ impl Service {
                     self.parts.tell(WorkflowEvent::Standing(standing)).await;
                 }
             }
-            Err(error) => tracing::warn!(%error, "how workflow runs stand could not be read"),
+            Err(error) => {
+                tracing::warn!(%error, "how workflow runs stand could not be read");
+                again.overall = true;
+            }
         }
         self.read_again(again);
     }
@@ -1312,6 +1320,7 @@ impl Service {
         self.marked.workflows.extend(again.workflows);
         self.marked.everything |= again.everything;
         self.marked.every_workflow |= again.every_workflow;
+        self.marked.overall |= again.overall;
         self.marked.unread = true;
     }
 }
