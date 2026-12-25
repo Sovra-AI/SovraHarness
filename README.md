@@ -256,8 +256,9 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
   for each task, with `AGENTS.md` as the shared rules across coding environments.
 - [Test the running app through MCP](docs/development-mcp.md)
 - [Releasing](docs/releasing.md): every source change landing on `main` with
-  changelog notes gets its own patch, minor, or major. Use `/sovra-release` in Codex, Claude Code,
-  or Grok Build to prepare the source version. `cargo xtask release` updates the
+  changelog notes gets its own patch, minor, or major. Use `/sovra-release` in your
+  coding client. After the preview, `scripts/pr-ci prepare-version LEVEL` generates
+  the version and runs the release and docs checks in one slot. `cargo xtask release` updates the
   source version in this README, the package manifests and changelog. Push tested
   source changes to `main`; users build Sovra from source. All tests run locally
   through the harness built-in MCP server. Binary publishing is paused.
