@@ -67,6 +67,19 @@ fn library_control(
     design::button(id, label, cx).small().min_h(height)
 }
 
+/// Bounds a reading label using the same limit as [`sovra_core::development::LabelBudget`].
+fn bounded_reading(content: &str) -> String {
+    let limit = sovra_core::development::MAX_READING_CHARS;
+    match content.char_indices().nth(limit) {
+        Some((end, _)) => {
+            let mut out = content[..end].to_owned();
+            out.push(sovra_core::development::CUT_MARK);
+            out
+        }
+        None => content.to_owned(),
+    }
+}
+
 /// The first words of a shared piece of writing, on one line.
 /// Code and web pages use `source_card_lines` instead.
 ///
@@ -1049,6 +1062,16 @@ impl ArtifactsView {
     }
 
     fn save_copy(&mut self, artifact: &Artifact, cx: &mut Context<Self>) {
+        if crate::remote_control_view::is_remote_input(cx) {
+            if let Some(shell) = self.shell.upgrade() {
+                shell.update(cx, |shell, cx| {
+                    shell.state.artifacts.notice =
+                        Some("Save a copy directly on this computer.".into());
+                    shell.refresh(cx);
+                });
+            }
+            return;
+        }
         let id = artifact.id.clone();
         let home = std::env::home_dir().unwrap_or_default();
         let downloads = home.join("Downloads");
@@ -1103,6 +1126,8 @@ impl Render for ArtifactsView {
         v_flex()
             .id("sovra-artifacts-view")
             .test_support()
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("Artifacts")
             .size_full()
             .min_w_0()
             .min_h_0()
@@ -1119,6 +1144,8 @@ impl Render for ArtifactsView {
                         div()
                             .id("artifacts-notice")
                             .test_support()
+                            .role(gpui_kit::Role::Note)
+                            .aria_label(notice.clone())
                             .sovra_text(TextRole::Caption, cx)
                             .text_color(t.text_secondary)
                             .child(notice)
@@ -1229,6 +1256,7 @@ impl ArtifactsView {
             .child(
                 library_control("artifact-folder-all", "All folders", cx)
                     .selected(self.filter.collection.is_none())
+                    .toggled(self.filter.collection.is_none())
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.filter.collection = None;
                         view.page = 0;
@@ -1238,6 +1266,7 @@ impl ArtifactsView {
             .child(
                 library_control("artifact-favorites", "Favorites", cx)
                     .selected(self.filter.favorites_only)
+                    .toggled(self.filter.favorites_only)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.projects.section = with_projects.then_some(Section::Saved);
                         view.filter.favorites_only = !view.filter.favorites_only;
@@ -1251,9 +1280,11 @@ impl ArtifactsView {
             } else {
                 &folder
             };
+            let picked = self.filter.collection.as_ref() == Some(&folder);
             filters = filters.child(
                 library_control(("artifact-folder", index), format!("{label} ({count})"), cx)
-                    .selected(self.filter.collection.as_ref() == Some(&folder))
+                    .selected(picked)
+                    .toggled(picked)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.projects.section = with_projects.then_some(Section::Saved);
                         view.filter.collection = Some(folder.clone());
@@ -1270,9 +1301,11 @@ impl ArtifactsView {
         .into_iter()
         .enumerate()
         {
+            let picked = self.filter.sort == sort;
             filters = filters.child(
                 library_control(("artifact-sort", index), label, cx)
-                    .selected(self.filter.sort == sort)
+                    .selected(picked)
+                    .toggled(picked)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.filter.sort = sort;
                         view.page = 0;
@@ -1321,6 +1354,7 @@ impl ArtifactsView {
         filters = filters.child(
             library_control("artifact-kind-all", kinds_label, cx)
                 .selected(self.filter.kind.is_none())
+                .toggled(self.filter.kind.is_none())
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.filter.kind = None;
                     view.page = 0;
@@ -1332,6 +1366,7 @@ impl ArtifactsView {
                 .iter()
                 .position(|info| info.kind == kind)
                 .unwrap_or_default();
+            let picked = self.filter.kind == Some(kind);
             filters = filters.child(
                 library_control(
                     ("artifact-kind", index),
@@ -1339,7 +1374,8 @@ impl ArtifactsView {
                     cx,
                 )
                 .icon(Icon::new(kind_icon(kind)))
-                .selected(self.filter.kind == Some(kind))
+                .selected(picked)
+                .toggled(picked)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.projects.section = with_projects.then_some(Section::Saved);
                     view.filter.kind = Some(kind);
@@ -1799,10 +1835,12 @@ impl ArtifactsView {
                     let mut files = h_flex().w_full().flex_wrap().gap(t.space.small);
                     for (index, name) in project.files.keys().enumerate() {
                         let name = name.clone();
+                        let picked = selected == Some(&name);
                         files = files.child(
                             design::button(("artifact-project-file", index), name.clone(), cx)
                                 .small()
-                                .selected(selected == Some(&name))
+                                .selected(picked)
+                                .toggled(picked)
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.project_file = Some(name.clone());
                                     cx.notify();
@@ -1820,16 +1858,31 @@ impl ArtifactsView {
                         .min_w_0()
                         .gap(t.space.small)
                         .child(files)
-                        .child(coloured_source("", &source, cx))
+                        .child(
+                            div()
+                                .id("artifact-project-file-preview")
+                                .test_support()
+                                .role(gpui_kit::Role::Code)
+                                .aria_label(bounded_reading(&source))
+                                .w_full()
+                                .min_w_0()
+                                .child(coloured_source("", &source, cx)),
+                        )
                         .into_any_element()
                 }
                 Err(error) => div().child(error).into_any_element(),
             }
         } else {
+            let preview_role = if artifact.kind.previews_as_source() {
+                gpui_kit::Role::Code
+            } else {
+                gpui_kit::Role::Article
+            };
             div()
                 .id("artifact-preview")
                 .test_support()
-                .aria_label(snippet(&artifact.content))
+                .role(preview_role)
+                .aria_label(bounded_reading(&artifact.content))
                 .w_full()
                 .min_w_0()
                 .p(t.space.medium)
@@ -2128,10 +2181,16 @@ impl ArtifactsView {
                 })),
             );
         }
+        let preview_role = if artifact.kind.previews_as_source() {
+            gpui_kit::Role::Code
+        } else {
+            gpui_kit::Role::Article
+        };
         let preview = div()
             .id("shared-artifact-preview")
             .test_support()
-            .aria_label(snippet(&artifact.content))
+            .role(preview_role)
+            .aria_label(bounded_reading(&artifact.content))
             .w_full()
             .min_w_0()
             .p(t.space.medium)
@@ -2283,6 +2342,10 @@ fn shared_card(
                 .child(Icon::new(kind_icon(card.kind)).text_color(cx.theme().primary))
                 .child(
                     div()
+                        .id(("shared-artifact-title", index))
+                        .test_support()
+                        .role(gpui_kit::Role::Note)
+                        .aria_label(card.title.clone())
                         .min_w_0()
                         .flex_1()
                         .sovra_text(TextRole::SectionTitle, cx)
@@ -2292,6 +2355,10 @@ fn shared_card(
         )
         .child(
             div()
+                .id(("shared-artifact-meta", index))
+                .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label(caption.clone())
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
                 .child(caption),
@@ -2409,6 +2476,21 @@ fn artifact_card(
     } else {
         &artifact.collection
     };
+    let meta = format!(
+        "{} · {made_by} · {}",
+        artifact.kind.label(),
+        format_relative_time(artifact.updated_at, now)
+    );
+    let folder_meta = format!(
+        "{}{}{}",
+        if artifact.pinned { "Favorite · " } else { "" },
+        if artifact.train_ok && artifact.kind.trainable() {
+            "OK to train on · "
+        } else {
+            ""
+        },
+        folder
+    );
     v_flex()
         .id(("artifact-card", index))
         .test_support()
@@ -2425,6 +2507,10 @@ fn artifact_card(
                 .child(Icon::new(kind_icon(artifact.kind)).text_color(cx.theme().primary))
                 .child(
                     div()
+                        .id(("artifact-card-title", index))
+                        .test_support()
+                        .role(gpui_kit::Role::Note)
+                        .aria_label(artifact.title.clone())
                         .min_w_0()
                         .flex_1()
                         .sovra_text(TextRole::SectionTitle, cx)
@@ -2434,13 +2520,13 @@ fn artifact_card(
         )
         .child(
             div()
+                .id(("artifact-card-meta", index))
+                .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label(meta.clone())
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child(format!(
-                    "{} · {made_by} · {}",
-                    artifact.kind.label(),
-                    format_relative_time(artifact.updated_at, now)
-                )),
+                .child(meta),
         )
         .children(projects::project_caption(projects, index, cx))
         .child(render_card_blurb(
@@ -2451,20 +2537,24 @@ fn artifact_card(
             cx,
         ))
         .children(unkept.then(|| {
+            let text = "Not kept yet. Open it and press Keep, or it goes after 7 days.";
             div()
+                .id(("artifact-unkept", index))
+                .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label(text)
                 .sovra_text(TextRole::Caption, cx)
-                .child("Not kept yet. Open it and press Keep, or it goes after 7 days.")
+                .child(text)
         }))
-        .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-            "{}{}{}",
-            if artifact.pinned { "Favorite · " } else { "" },
-            if artifact.train_ok && artifact.kind.trainable() {
-                "OK to train on · "
-            } else {
-                ""
-            },
-            folder
-        )))
+        .child(
+            div()
+                .id(("artifact-card-folder", index))
+                .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label(folder_meta.clone())
+                .sovra_text(TextRole::Caption, cx)
+                .child(folder_meta),
+        )
         .child(
             h_flex()
                 .flex_wrap()

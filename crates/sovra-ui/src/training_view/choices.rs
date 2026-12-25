@@ -46,7 +46,7 @@ impl TrainingView {
         let t = design::tokens(cx);
         let locked = self.locked();
         let mut card = parts::card(self.compact(), cx)
-            .child(parts::title("Starting point", cx))
+            .child(parts::heading("training-base-title", "Starting point", cx))
             .child(parts::body(
                 "Pick the size of model to teach. Bigger models learn more and take longer.",
                 cx,
@@ -239,7 +239,11 @@ impl TrainingView {
             );
         }
         let mut card = parts::card(self.compact(), cx)
-            .child(parts::title("How thorough?", cx))
+            .child(parts::heading(
+                "training-presets-title",
+                "How thorough?",
+                cx,
+            ))
             .child(options);
         if self.form.preset.is_none() {
             card = card.child(parts::status(
@@ -346,7 +350,7 @@ impl TrainingView {
         let problem = self.problem();
         let has_run = self.state.plan.is_some();
         let mut card = parts::card(self.compact(), cx)
-            .child(parts::title("Start", cx))
+            .child(parts::heading("training-start-title", "Start", cx))
             .child(self.group_section(cx))
             .child(
                 v_flex()

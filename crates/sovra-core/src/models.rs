@@ -877,7 +877,7 @@ pub struct ModelsState {
     /// Why the chosen model cannot answer right now, as reported by the runtime.
     pub active_problem: Option<String>,
     pub laya: crate::ai_tiers::LayaStatus,
-    /// The latest sample question sorted on My AIs.
+    /// The latest sample question sorted under Your chat AI on Models.
     pub tier_test: Option<(String, crate::ai_tiers::TierDecision)>,
 }
 

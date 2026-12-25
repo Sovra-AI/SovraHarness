@@ -642,6 +642,8 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         page = page.child(
             div()
                 .id("atlas-filter-scroll")
+                .role(gpui_kit::Role::ScrollView)
+                .aria_label("Map filters")
                 .test_support()
                 .w_full()
                 .min_h_0()
@@ -677,6 +679,8 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         view = view.child(
             div()
                 .id("atlas-list-scroll")
+                .role(gpui_kit::Role::ScrollView)
+                .aria_label("Map items")
                 .test_support()
                 .size_full()
                 .overflow_y_scroll()
@@ -702,6 +706,8 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
     if let Some(i) = s.selected_index() {
         let inspector_pane = div()
             .id("atlas-inspector-scroll")
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("Node details")
             .test_support()
             .min_h_0()
             .min_w_0()
@@ -882,6 +888,9 @@ fn inspector(s: &MapView, index: usize, cx: &mut Context<Shell>) -> impl IntoEle
         )
         .child(
             div()
+                .id("atlas-selection-detail")
+                .test_support()
+                .aria_label(node.detail.clone())
                 .sovra_text(TextRole::Body, cx)
                 .min_w_0()
                 .whitespace_normal()

@@ -189,7 +189,7 @@ mod tests {
             roster
                 .iter()
                 .any(|spec| spec.id == crate::research::DEEP_RESEARCH_AGENT_ID),
-            "roster still lists DeepResearchAgent for Skills / My AIs"
+            "roster still lists DeepResearchAgent for Skills"
         );
         let every: BTreeSet<Capability> = [
             Capability::WebSearch,

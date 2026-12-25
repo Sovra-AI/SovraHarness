@@ -34,10 +34,9 @@ const PRIMARY_TABS: [NavTab; 9] = [
     NavTab::Groups,
 ];
 
-const AI_SETUP_TABS: [NavTab; 6] = [
+const AI_SETUP_TABS: [NavTab; 5] = [
     NavTab::Models,
     NavTab::Training,
-    NavTab::MyAis,
     NavTab::Knowledge,
     NavTab::Connections,
     NavTab::Settings,
@@ -174,6 +173,8 @@ pub(crate) fn render_sidebar(
                 div()
                     .id("sidebar-nav-scroll")
                     .test_support()
+                    .role(gpui_kit::Role::ScrollView)
+                    .aria_label("Sidebar navigation")
                     .flex_1()
                     .min_h_0()
                     .w_full()
@@ -202,6 +203,8 @@ pub(crate) fn render_sidebar(
                     div()
                         .id("sidebar-nav-scroll")
                         .test_support()
+                        .role(gpui_kit::Role::ScrollView)
+                        .aria_label("Sidebar navigation")
                         .w_full()
                         .min_h_0()
                         .flex_shrink(1.0)
@@ -323,6 +326,8 @@ fn render_collapsed_sidebar(
         .child(
             v_flex()
                 .id("chat-history-rail-collapsed")
+                .role(gpui_kit::Role::ScrollView)
+                .aria_label("Sidebar navigation")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
@@ -414,7 +419,6 @@ fn nav_tab_meta(tab: NavTab) -> (&'static str, IconName) {
         NavTab::Artifacts => ("nav-artifacts", IconName::LibraryBig),
         NavTab::Schedules => ("nav-schedules", IconName::Calendar),
         NavTab::Models => ("nav-models", IconName::Box),
-        NavTab::MyAis => ("nav-my-ais", IconName::User),
         NavTab::Knowledge => ("nav-knowledge", IconName::Database),
         NavTab::Skills => ("nav-skills", IconName::BookOpen),
         NavTab::Settings => ("nav-settings", IconName::Settings),
@@ -423,6 +427,30 @@ fn nav_tab_meta(tab: NavTab) -> (&'static str, IconName) {
         NavTab::Training => ("nav-training", IconName::BookOpen),
         NavTab::Plugins => ("nav-plugins", IconName::Puzzle),
     }
+}
+
+/// Canonical sidebar tab metadata for paired phone snapshots.
+/// Keeps display order and live context badges in sync with the desktop sidebar.
+pub(crate) fn nav_tabs_snapshot(
+    state: &WorkspaceState,
+    connections_summary: Option<&str>,
+) -> serde_json::Value {
+    let entries: Vec<serde_json::Value> = PRIMARY_TABS
+        .into_iter()
+        .chain(AI_SETUP_TABS)
+        .map(|tab| {
+            let mut entry = serde_json::json!({
+                "id": tab.label(),
+                "label": tab.label_in(&state.language),
+                "active": state.active_tab == tab,
+            });
+            if let Some((badge, _)) = nav_context_badge(tab, state, connections_summary) {
+                entry["badge"] = badge.into();
+            }
+            entry
+        })
+        .collect();
+    serde_json::Value::Array(entries)
 }
 
 fn nav_context_badge(

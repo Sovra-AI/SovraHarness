@@ -168,6 +168,11 @@ impl MemoryView {
         }
         for (index, link) in detail.neighborhood.connections.iter().enumerate() {
             let id = link.fact.id.clone();
+            let meta = format!(
+                "{} · {}",
+                standing(&link.fact),
+                date(link.fact.created_at, &self.zone)
+            );
             panel = panel.child(
                 v_flex()
                     .id(("memory-connection", index))
@@ -187,15 +192,21 @@ impl MemoryView {
                     )
                     .child(
                         div()
+                            .id(("memory-connection-text", index))
+                            .test_support()
+                            .aria_label(link.fact.content.clone())
                             .min_w_0()
                             .sovra_text(TextRole::Reading, cx)
                             .child(link.fact.content.clone()),
                     )
-                    .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-                        "{} · {}",
-                        standing(&link.fact),
-                        date(link.fact.created_at, &self.zone)
-                    )))
+                    .child(
+                        div()
+                            .id(("memory-connection-meta", index))
+                            .test_support()
+                            .aria_label(meta.clone())
+                            .sovra_text(TextRole::Caption, cx)
+                            .child(meta),
+                    )
                     .child(
                         design::button(
                             ("memory-connection-open", index),

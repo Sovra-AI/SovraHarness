@@ -90,6 +90,8 @@
     },
     {
       "target": "4aafe4314377c2ea",
+      "label": "Sidebar navigation",
+      "role": "ScrollView",
       "visible": true,
       "bounds": {
         "x": 16.5,
@@ -185,7 +187,7 @@
       }
     },
     {
-      "target": "a86ea01ce9ff2b64",
+      "target": "a0f7787c1cd5832f",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -208,7 +210,7 @@
       }
     },
     {
-      "target": "2bc7f0b3a27c6d9b",
+      "target": "966561dd3fb066fc",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -231,7 +233,7 @@
       }
     },
     {
-      "target": "2249ec9f5ec3e68e",
+      "target": "602c22993acb10a3",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -266,7 +268,7 @@
       }
     },
     {
-      "target": "d6a60d4f002aaa87",
+      "target": "16e026d35dd175b2",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -289,7 +291,7 @@
       }
     },
     {
-      "target": "06582a9d522208ac",
+      "target": "d08238cd94fb0151",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -312,7 +314,7 @@
       }
     },
     {
-      "target": "4bf3d758c0b74ff8",
+      "target": "dbe62a03afeaf7cc",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -322,8 +324,8 @@
       }
     },
     {
-      "target": "6ee7769691ea8710",
-      "label": "My AIs",
+      "target": "43363a74a0d26392",
+      "label": "Knowledge",
       "role": "Button",
       "visible": true,
       "checked": false,
@@ -346,7 +348,7 @@
       }
     },
     {
-      "target": "393619effa527964",
+      "target": "c047af4b84a82566",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -356,8 +358,8 @@
       }
     },
     {
-      "target": "43363a74a0d26392",
-      "label": "Knowledge",
+      "target": "f4d54d575ebd2b28",
+      "label": "Skills",
       "role": "Button",
       "visible": true,
       "checked": false,
@@ -369,7 +371,7 @@
       }
     },
     {
-      "target": "5682f70092940467",
+      "target": "2bd467fd52dab3f8",
       "visible": true,
       "bounds": {
         "x": 20.5,
@@ -423,8 +425,8 @@
       }
     },
     {
-      "target": "f4d54d575ebd2b28",
-      "label": "Skills",
+      "target": "11aa54198cf44a5b",
+      "label": "Plugins",
       "role": "Button",
       "visible": false,
       "checked": false,
@@ -436,7 +438,7 @@
       }
     },
     {
-      "target": "2dd9ef06e9848566",
+      "target": "949a0e720e1f7938",
       "visible": false,
       "bounds": {
         "x": 20.5,
@@ -446,8 +448,8 @@
       }
     },
     {
-      "target": "11aa54198cf44a5b",
-      "label": "Plugins",
+      "target": "c2e36e53dfb0654b",
+      "label": "Models",
       "role": "Button",
       "visible": false,
       "checked": false,
@@ -471,7 +473,7 @@
       }
     },
     {
-      "target": "7254e0d05425534f",
+      "target": "bb359ba24738a4a6",
       "visible": false,
       "bounds": {
         "x": 20.5,
@@ -481,8 +483,8 @@
       }
     },
     {
-      "target": "c2e36e53dfb0654b",
-      "label": "Models",
+      "target": "b3efac6588f81653",
+      "label": "Schedules",
       "role": "Button",
       "visible": false,
       "checked": false,
@@ -494,7 +496,7 @@
       }
     },
     {
-      "target": "8eb0c02878538f90",
+      "target": "adabf6914adb0daa",
       "visible": false,
       "bounds": {
         "x": 20.5,
@@ -504,8 +506,8 @@
       }
     },
     {
-      "target": "b3efac6588f81653",
-      "label": "Schedules",
+      "target": "e1435dbd4ce4d6ac",
+      "label": "Connections",
       "role": "Button",
       "visible": false,
       "checked": false,
@@ -529,7 +531,7 @@
       }
     },
     {
-      "target": "b7f7a7aaabee0639",
+      "target": "93aa5b0e438ffc09",
       "visible": false,
       "bounds": {
         "x": 20.5,
@@ -549,8 +551,8 @@
       }
     },
     {
-      "target": "e1435dbd4ce4d6ac",
-      "label": "Connections",
+      "target": "292dc6286c5e6935",
+      "label": "Settings",
       "role": "Button",
       "visible": false,
       "checked": false,
@@ -574,34 +576,11 @@
       }
     },
     {
-      "target": "7ecfb275e75ed740",
+      "target": "3fba40537acd6ba4",
       "visible": false,
       "bounds": {
         "x": 20.5,
         "y": 495.0,
-        "width": 14.0,
-        "height": 14.0
-      }
-    },
-    {
-      "target": "292dc6286c5e6935",
-      "label": "Settings",
-      "role": "Button",
-      "visible": false,
-      "checked": false,
-      "bounds": {
-        "x": 16.5,
-        "y": 518.0,
-        "width": 22.0,
-        "height": 28.0
-      }
-    },
-    {
-      "target": "025a3ced9fc4a8c3",
-      "visible": false,
-      "bounds": {
-        "x": 20.5,
-        "y": 525.0,
         "width": 14.0,
         "height": 14.0
       }
@@ -643,13 +622,87 @@
       }
     }
   ],
-  "total": 56,
+  "total": 54,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
   "interface_scale_percent": 100,
   "chat_session": "chat-00000000000000000000000000000000-0",
+  "active_tab": "Code",
+  "active_tab_title": "Code",
+  "nav_tabs": [
+    {
+      "id": "Chat",
+      "label": "Chat",
+      "active": false
+    },
+    {
+      "id": "Projects",
+      "label": "Projects",
+      "active": false
+    },
+    {
+      "id": "Code",
+      "label": "Code",
+      "active": true
+    },
+    {
+      "id": "Skills",
+      "label": "Skills",
+      "active": false
+    },
+    {
+      "id": "Plugins",
+      "label": "Plugins",
+      "active": false
+    },
+    {
+      "id": "Team",
+      "label": "Team",
+      "active": false
+    },
+    {
+      "id": "Artifacts",
+      "label": "Artifacts",
+      "active": false
+    },
+    {
+      "id": "Schedules",
+      "label": "Schedules",
+      "active": false
+    },
+    {
+      "id": "Groups",
+      "label": "Groups",
+      "active": false
+    },
+    {
+      "id": "Models",
+      "label": "Models",
+      "active": false
+    },
+    {
+      "id": "Training",
+      "label": "Training",
+      "active": false
+    },
+    {
+      "id": "Knowledge",
+      "label": "Knowledge",
+      "active": false
+    },
+    {
+      "id": "Connections",
+      "label": "Connections",
+      "active": false
+    },
+    {
+      "id": "Settings",
+      "label": "Settings",
+      "active": false
+    }
+  ],
   "code_session": "garden",
-  "revision": "bc57a64211b08f9a",
-  "view": "c0668bd9d5265679"
+  "revision": "92be6b721d54c011",
+  "view": "ed24ad74d79c8b9a"
 }

@@ -273,8 +273,17 @@ This can expose a private interface address to someone who sees a pairing link o
 to a paired phone. These extra hints are not added to the public lookup record.
 The connection still verifies the paired identity.
 
-Connection handling caps live connections at 16, applies handshake/read/reply
-deadlines, and closes a connection after three pairing/authorization refusals.
+Connection handling caps live connections at 32, applies handshake/read/reply
+deadlines (closing silent pre-Hello connections after 10 seconds and duplicate
+connections from the same device on Hello), and closes a connection after three
+pairing/authorization refusals. When all slots are full, the oldest unpaired
+connection is evicted first, then the oldest idle non-controller connection.
+Atomic `send_chat` and `send_code` requests enforce the same session, sequence,
+observation revision, invitation pause, and open-window checks as other UI
+mutations, bounding text to 32 KiB without NUL bytes and routing through the
+normal Chat and Code submit handlers. A text-only send refuses files staged
+on the computer. Sending chat attachments requires the observed chat ID,
+an explicit request for attachments and a ready draft in the open chat.
 The actor separates paired and unpaired request budgets and rechecks authorization
 for pending UI replies. These controls address several common remote-control
 failure modes. Their presence does not establish that every rendered secret is
@@ -875,6 +884,13 @@ with `--development-mcp --second`.
 In desktop chat, dropping files or pasting copied files or pictures stages them
 for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
+
+Phone inspection includes sidebar names, activity badges, the current page
+and the active plugin workspace ID. Labels can include signed-in account names
+and project details, including items outside the visible scroll area.
+The desktop checks the input source before signing out of Sovra, changing
+Development mode or copying its connection command. Those actions require
+local input. Opening **More** grants no additional pairing rights.
 
 A paired phone can read help, connector status and suggested drafts for
 enabled skills. It can request setup of the Chrome helper, Google, Microsoft,

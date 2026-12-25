@@ -139,8 +139,20 @@ impl MicrosoftSetup {
 
     fn account(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let t = design::tokens(cx);
+        let account_note = match self.kind {
+            MicrosoftSetupKind::Work => {
+                "Use the account your workplace or school gave you. You need permission to register an app in its Microsoft Entra directory. If this is blocked, ask your IT administrator using the message below."
+            }
+            MicrosoftSetupKind::Personal => {
+                "For Outlook.com, Hotmail or Live accounts. You still need access to a Microsoft Entra directory to register the connection. A personal email account alone may not provide this. Read Microsoft's requirements or ask someone who manages your directory for help."
+            }
+        };
         v_flex().gap(t.space.medium).min_w_0()
-            .child("Connect your own Outlook, files, calendar, notes and to-dos. This one-time setup uses your own Microsoft app registration. You do not need a new Windows login.")
+            .child(note(
+                "microsoft-account-intro",
+                "Connect your own Outlook, files, calendar, notes and to-dos. This one-time setup uses your own Microsoft app registration. You do not need a new Windows login.",
+                cx,
+            ))
             .child(RadioGroup::new("microsoft-account-kind").gap(t.space.small)
                 .child(Radio::new(0usize).label("Work or school").cursor_pointer())
                 .child(Radio::new(1usize).label("Personal").cursor_pointer())
@@ -149,10 +161,7 @@ impl MicrosoftSetup {
                     view.kind = if *index == 0 { MicrosoftSetupKind::Work } else { MicrosoftSetupKind::Personal };
                     cx.notify();
                 })))
-            .child(match self.kind {
-                MicrosoftSetupKind::Work => "Use the account your workplace or school gave you. You need permission to register an app in its Microsoft Entra directory. If this is blocked, ask your IT administrator using the message below.",
-                MicrosoftSetupKind::Personal => "For Outlook.com, Hotmail or Live accounts. You still need access to a Microsoft Entra directory to register the connection. A personal email account alone may not provide this. Read Microsoft's requirements or ask someone who manages your directory for help.",
-            })
+            .child(note("microsoft-account-help", account_note, cx))
             .child(h_flex().flex_wrap().gap(t.space.small)
                 .child(design::button("microsoft-setup-help", "Microsoft's requirements", cx)
                     .on_click(|_, _, cx| cx.open_url(MICROSOFT_SETUP_HELP)))
@@ -172,14 +181,14 @@ impl MicrosoftSetup {
     fn registration(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let t = design::tokens(cx);
         v_flex().gap(t.space.medium).min_w_0()
-            .child("Open Microsoft Entra. If asked, sign in with the account that can manage your directory.")
+            .child(note("microsoft-reg-intro", "Open Microsoft Entra. If asked, sign in with the account that can manage your directory.", cx))
             .child(design::button("microsoft-open-setup", "Open Microsoft setup", cx).on_click(|_, _, cx| cx.open_url(MICROSOFT_SETUP_URL)))
-            .child("1. In App registrations, choose New registration.")
-            .child("2. Name it Sovra on my computer.")
-            .child("3. Under Supported account types, choose:")
+            .child(note("microsoft-reg-step-1", "1. In App registrations, choose New registration.", cx))
+            .child(note("microsoft-reg-step-2", "2. Name it Sovra on my computer.", cx))
+            .child(note("microsoft-reg-step-3", "3. Under Supported account types, choose:", cx))
             .child(note("microsoft-account-choice", self.kind.account_choice(), cx))
-            .child("4. Leave Redirect URI empty for now and choose Register. Keep that page open for the next step.")
-            .child("If you cannot register apps, go Back and copy the help request. Your administrator can do these steps for you.")
+            .child(note("microsoft-reg-step-4", "4. Leave Redirect URI empty for now and choose Register. Keep that page open for the next step.", cx))
+            .child(note("microsoft-reg-help", "If you cannot register apps, go Back and copy the help request. Your administrator can do these steps for you.", cx))
             .child(design::primary_button("microsoft-setup-next", "I registered the app", cx)
                 .on_click(cx.listener(|view, _, _, cx| view.go(Step::ReturnAddress, cx))))
     }
@@ -187,17 +196,17 @@ impl MicrosoftSetup {
     fn return_address(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         let t = design::tokens(cx);
         v_flex().gap(t.space.medium).min_w_0()
-            .child("In your app's Microsoft page:")
-            .child("1. Choose Authentication, then Add a platform (or Add redirect URI).")
-            .child("2. Choose Mobile and desktop applications.")
-            .child("3. Add this exact Redirect URI, then choose Configure or Save:")
+            .child(note("microsoft-return-intro", "In your app's Microsoft page:", cx))
+            .child(note("microsoft-return-step-1", "1. Choose Authentication, then Add a platform (or Add redirect URI).", cx))
+            .child(note("microsoft-return-step-2", "2. Choose Mobile and desktop applications.", cx))
+            .child(note("microsoft-return-step-3", "3. Add this exact Redirect URI, then choose Configure or Save:", cx))
             .child(note("microsoft-return-address", RETURN_ADDRESS, cx))
             .child(design::button("microsoft-copy-return", "Copy return address", cx)
                 .on_click(cx.listener(|view, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(RETURN_ADDRESS.into()));
                     view.copied = Some("Return address copied: http://localhost"); cx.notify();
                 })))
-            .child("Use Mobile and desktop, not Web. Do not create a client secret. Your browser returns to Sovra on this computer after sign-in.")
+            .child(note("microsoft-return-help", "Use Mobile and desktop, not Web. Do not create a client secret. Your browser returns to Sovra on this computer after sign-in.", cx))
             .child(self.confirmation(cx))
             .child(design::primary_button("microsoft-setup-next", "Continue to IDs", cx)
                 .disabled(!self.return_confirmed)
@@ -208,7 +217,7 @@ impl MicrosoftSetup {
         let t = design::tokens(cx);
         let result = self.read(cx);
         let mut content = v_flex().gap(t.space.medium).min_w_0()
-            .child("In Microsoft's app registration, open Overview. Copy the IDs with these exact labels. Do not use Object ID.")
+            .child(note("microsoft-signin-intro", "In Microsoft's app registration, open Overview. Copy the IDs with these exact labels. Do not use Object ID.", cx))
             .child(field("microsoft-app-id", "Application (client) ID", &self.app_id, "A public ID, not an email address, password or client secret.", cx));
         if self.kind == MicrosoftSetupKind::Work {
             content = content.child(field(
@@ -231,8 +240,8 @@ impl MicrosoftSetup {
             ));
         }
         content
-            .child("Sovra checks the ID format here. Microsoft checks the registration when you sign in. You will review access on Microsoft's page; your workplace may need to approve it.")
-            .child("Sovra can read your content, create email drafts for you to send, add appointments without guests and add to-dos when you ask. Teams and other work services stay off until you choose them.")
+            .child(note("microsoft-signin-note-1", "Sovra checks the ID format here. Microsoft checks the registration when you sign in. You will review access on Microsoft's page; your workplace may need to approve it.", cx))
+            .child(note("microsoft-signin-note-2", "Sovra can read your content, create email drafts for you to send, add appointments without guests and add to-dos when you ask. Teams and other work services stay off until you choose them.", cx))
             .child(design::primary_button("microsoft-save-connect", "Save and sign in", cx)
                 .disabled(result.is_err() || !self.return_confirmed)
                 .on_click(cx.listener(|view, _, _, cx| {
@@ -252,6 +261,7 @@ fn note<T: Into<gpui_kit::SharedString>>(
     div()
         .id(id)
         .test_support()
+        .role(gpui_kit::Role::Note)
         .aria_label(text.clone())
         .min_w_0()
         .sovra_text(TextRole::Body, cx)

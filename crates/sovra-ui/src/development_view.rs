@@ -8,8 +8,9 @@ use crate::{
 use gpui_kit::component::{ActiveTheme as _, checkbox::Checkbox};
 use gpui_kit::test::{ElementSnapshot, TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    App, Context, InputEvent as _, IntoElement, Keystroke, MouseButton, ParentElement as _,
-    ScrollDelta, ScrollEvent, Styled as _, Window, point,
+    App, Context, InputEvent as _, InteractiveElement as _, IntoElement, Keystroke, MouseButton,
+    ParentElement as _, Role, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window, point,
 };
 use serde_json::{Value, json};
 use sovra_core::{
@@ -23,24 +24,63 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let enabled = self.development.enabled;
+        let status_text = if enabled {
+            "On · local testing access is enabled"
+        } else {
+            "Off · coding assistants cannot control Sovra"
+        };
         settings_section("settings-development", "Development mode", "Let coding assistants inspect and test this app through a local MCP connection. They can operate real controls and change your data. Use a test workspace for destructive tests.", cx)
             .child(Checkbox::new("development-mode-toggle").cursor_pointer().label("Enable development mode").checked(enabled)
                 .on_click(cx.listener(|view, checked: &bool, _, cx| {
-                    if crate::remote_control_view::is_remote_input(cx) { return; }
+                    if crate::remote_control_view::is_remote_input(cx) {
+                        view.development.error =
+                            Some("Change this setting directly on your computer.".into());
+                        cx.notify();
+                        return;
+                    }
                     // Close the UI gate synchronously; queued input cannot overtake the off switch.
                     view.development.enabled = *checked;
                     if !checked { view.development.generation = None; }
                     let _ = cx.global::<RuntimeClient>().0.send(Command::Development(DevelopmentCommand::SetEnabled(*checked)));
                     cx.notify();
                 })))
-            .child(caption(if enabled { "On · local testing access is enabled" } else { "Off · coding assistants cannot control Sovra" }, cx))
+            .child(
+                caption(status_text, cx)
+                    .id("development-status")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(status_text),
+            )
             .child(gpui_kit::div().min_w_0().sovra_text(TextRole::Caption, cx).child("Connect with this command (stdio MCP):"))
-            .child(gpui_kit::div().w_full().min_w_0().truncate().sovra_text(TextRole::Caption, cx).child(self.development.connection_command.clone()))
+            .child(
+                gpui_kit::div()
+                    .id("development-command")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(self.development.connection_command.clone())
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(self.development.connection_command.clone()),
+            )
             .child(design::button("development-copy-command", "Copy connection command", cx)
                 .on_click(cx.listener(|view, _, _, cx| {
+                    if crate::remote_control_view::decline_phone_action(
+                        "Copy the connection command directly on your computer.", cx,
+                    ) {
+                        return;
+                    }
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(view.development.connection_command.clone()));
                 })))
-            .children(self.development.error.as_ref().map(|error| caption(error.clone(), cx).text_color(cx.theme().danger)))
+            .children(self.development.error.as_ref().map(|error| {
+                caption(error.clone(), cx)
+                    .id("development-error")
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(error.clone())
+                    .text_color(cx.theme().danger)
+            }))
     }
 }
 
@@ -259,6 +299,9 @@ pub(crate) fn execute(
         UiRequest::AttachPhoto { .. } => {
             return Err("Photos require a paired phone and an open chat.".into());
         }
+        UiRequest::SendChat { .. } | UiRequest::SendCode { .. } => {
+            return Err("Direct message sending requires a paired phone.".into());
+        }
         UiRequest::Click { target: id } => {
             let element = target(window, &id, generation)?;
             let bounds = observed_bounds(&element, &window.elements(), viewport);
@@ -394,9 +437,11 @@ pub(crate) fn execute_with_workspace(
             }
             UiRequest::Type { .. } | UiRequest::Key { .. } => view.read(cx).development_focused(),
             UiRequest::Inspect {} => true,
-            UiRequest::AttachPhoto { .. } | UiRequest::Screenshot {} | UiRequest::Drag { .. } => {
-                false
-            }
+            UiRequest::AttachPhoto { .. }
+            | UiRequest::SendChat { .. }
+            | UiRequest::SendCode { .. }
+            | UiRequest::Screenshot {}
+            | UiRequest::Drag { .. } => false,
         };
         if browser_target {
             if !view.read(cx).development_ready() {

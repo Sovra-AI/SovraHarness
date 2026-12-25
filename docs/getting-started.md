@@ -180,7 +180,7 @@ group does not help. See [Teach a real AI model](training.md#teach-a-real-ai-mod
 
 | I want to… | Start here |
 | --- | --- |
-| See or change your chat AI | [My AIs](models.md#my-ais) |
+| See or change your chat AI | [Models → Your chat AI](models.md#your-chat-ai) |
 | Attach a document, picture or recording | [Files in chat](files.md) |
 | Keep the chats and files for one thing together | [Projects](projects.md) |
 | Read or search a folder | [Skills and file knowledge](skills-and-file-knowledge.md) |

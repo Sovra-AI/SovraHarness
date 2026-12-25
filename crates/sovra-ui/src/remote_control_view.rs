@@ -7,7 +7,10 @@ use crate::{
     shell::Shell,
 };
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
-use gpui_kit::{App, Context, IntoElement, ParentElement as _, Styled as _, Window, div};
+use gpui_kit::{
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
+};
 use sovra_core::{
     Command, NavTab,
     development::UiRequest,
@@ -21,15 +24,24 @@ enum RemoteInput {
     #[default]
     Local,
     Phone,
-    NavigationDeclined,
+    Declined(&'static str),
 }
 impl gpui_kit::Global for RemoteInput {}
 
 pub(crate) fn is_remote_input(cx: &App) -> bool {
     matches!(
         cx.try_global::<RemoteInput>(),
-        Some(RemoteInput::Phone | RemoteInput::NavigationDeclined)
+        Some(RemoteInput::Phone | RemoteInput::Declined(_))
     )
+}
+
+/// Return a reason to the paired phone when an action needs the computer.
+pub(crate) fn decline_phone_action(message: &'static str, cx: &mut App) -> bool {
+    if !is_remote_input(cx) {
+        return false;
+    }
+    cx.set_global(RemoteInput::Declined(message));
+    true
 }
 
 pub(crate) fn set_remote_input(on: bool, cx: &mut App) {
@@ -79,7 +91,9 @@ impl PhoneNavigation {
             && previous == tab
             && cx.background_executor().now().duration_since(at) < REFRESH_WINDOW
         {
-            cx.set_global(RemoteInput::NavigationDeclined);
+            cx.set_global(RemoteInput::Declined(
+                "Another page just opened on your computer. Tap again to switch back.",
+            ));
             return true;
         }
         false
@@ -99,6 +113,9 @@ impl Shell {
 impl ModelsView {
     fn send_remote(&mut self, command: RemoteCommand, cx: &mut Context<Self>) {
         if is_remote_input(cx) {
+            self.remote_control.error =
+                Some("Change this setting directly on your computer.".into());
+            cx.notify();
             return;
         }
         let command = match command {
@@ -189,16 +206,27 @@ impl ModelsView {
             ))
             .child(actions);
         if let Some(error) = &self.remote_control.name_error {
-            card = card.child(caption(error.clone(), cx).text_color(cx.theme().danger));
+            card = card.child(
+                caption(error.clone(), cx)
+                    .id("remote-name-error")
+                    .test_support()
+                    .role(gpui_kit::Role::Alert)
+                    .aria_label(error.clone())
+                    .text_color(cx.theme().danger),
+            );
         } else if let Some(name) = &self.remote_control.computer_name {
-            card = card.child(caption(
-                if name.is_empty() {
-                    "Using the default name".to_owned()
-                } else {
-                    format!("Saved name · {name}")
-                },
-                cx,
-            ));
+            let label = if name.is_empty() {
+                "Using the default name".to_owned()
+            } else {
+                format!("Saved name · {name}")
+            };
+            card = card.child(
+                caption(label.clone(), cx)
+                    .id("remote-saved-name")
+                    .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(label),
+            );
         }
         card
     }
@@ -249,16 +277,33 @@ impl ModelsView {
                 ),
             );
         }
+        let status_label = if enabled {
+            "Phone control is on"
+        } else {
+            "Phone control is off"
+        };
         let mut card = settings_section("remote-control-section", "Use Sovra from your phone",
             "Continue chats while this computer is awake and Sovra is open. Disconnect removes the pairing. To reconnect, scan a new code.", cx)
-            .child(caption(if enabled { "Phone control is on" } else { "Phone control is off" }, cx));
+            .child(
+                caption(status_label, cx)
+                    .id("remote-control-status")
+                    .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(status_label),
+            );
         if let Some(ticket) = &self.remote_control.invitation {
             let label = if ticket.computer_name.is_empty() {
                 "This code uses the default computer name.".to_owned()
             } else {
                 format!("Name in this code · {}", ticket.computer_name)
             };
-            card = card.child(caption(label, cx));
+            card = card.child(
+                caption(label.clone(), cx)
+                    .id("remote-control-code-name")
+                    .test_support()
+                    .role(gpui_kit::Role::Note)
+                    .aria_label(label),
+            );
         }
         card = card.child(actions);
         for phone in &self.remote_control.phones {
@@ -272,6 +317,17 @@ impl ModelsView {
                     .gap(t.space.small)
                     .child(
                         div()
+                            .id(gpui_kit::SharedString::from(format!(
+                                "remote-control-phone-{}",
+                                id.to_hex()
+                            )))
+                            .test_support()
+                            .role(gpui_kit::Role::Note)
+                            .aria_label(format!(
+                                "{} · {}",
+                                phone.name,
+                                if connected { "Connected" } else { "Paired" }
+                            ))
                             .flex_1()
                             .min_w_0()
                             .truncate()
@@ -315,6 +371,9 @@ impl ModelsView {
                 design::button("remote-control-copy", "Copy pairing link", cx).on_click(
                     cx.listener(|view, _, _, cx| {
                         if is_remote_input(cx) {
+                            view.remote_control.error =
+                                Some("Copy the pairing link directly on your computer.".into());
+                            cx.notify();
                             return;
                         }
                         if let Some(ticket) = &view.remote_control.invitation
@@ -328,12 +387,14 @@ impl ModelsView {
         } else if enabled && self.remote_control.phones.is_empty() {
             card = card.child(caption("Create a new code to pair your phone.", cx));
         }
-        card.children(
-            self.remote_control
-                .error
-                .as_ref()
-                .map(|error| caption(error.clone(), cx).text_color(cx.theme().danger)),
-        )
+        card.children(self.remote_control.error.as_ref().map(|error| {
+            caption(error.clone(), cx)
+                .id("remote-control-error")
+                .test_support()
+                .role(gpui_kit::Role::Alert)
+                .aria_label(error.clone())
+                .text_color(cx.theme().danger)
+        }))
     }
 }
 
@@ -452,7 +513,18 @@ pub(crate) fn execute(
         UiRequest::Inspect {} => {
             slim(&mut snapshot);
             if let Some(shell) = shell {
-                let state = &shell.read(cx).state;
+                let shell = shell.read(cx);
+                let state = &shell.state;
+                snapshot["active_tab"] = state.active_tab.label().into();
+                snapshot["active_tab_title"] = state.active_tab.label_in(&state.language).into();
+                snapshot["nav_tabs"] = shell.nav_tabs_snapshot(cx);
+                // A plugin can retain an unfinished draft while another page is open.
+                if state.route == sovra_core::ScreenRoute::MainWorkspace
+                    && state.active_tab == NavTab::Plugins
+                    && let Some((plugin_id, _)) = &shell.plugins.workspace
+                {
+                    snapshot["active_workspace_plugin"] = plugin_id.as_str().into();
+                }
                 let chat = state.session_id.clone();
                 let code = state.code.active_session().map(|s| s.id.clone());
                 if state.showing_chat() {
@@ -577,6 +649,8 @@ pub(crate) fn execute(
             return Ok(Output::Data(snapshot));
         }
         UiRequest::AttachPhoto { .. }
+        | UiRequest::SendChat { .. }
+        | UiRequest::SendCode { .. }
         | UiRequest::Click { .. }
         | UiRequest::Type { .. }
         | UiRequest::Key { .. }
@@ -584,6 +658,25 @@ pub(crate) fn execute(
             if !observed =>
         {
             return Err(stale());
+        }
+        UiRequest::SendChat {
+            chat,
+            text,
+            expect_attachments,
+        } => {
+            let shell = shell.ok_or_else(stale)?;
+            return execute_send_chat(
+                &shell,
+                chat.as_deref(),
+                &text,
+                expect_attachments,
+                window,
+                cx,
+            );
+        }
+        UiRequest::SendCode { session, text } => {
+            let shell = shell.ok_or_else(stale)?;
+            return execute_send_code(&shell, session.as_deref(), text, window, cx);
         }
         UiRequest::AttachPhoto { chat, jpeg } => {
             let shell = shell.ok_or_else(stale)?;
@@ -619,17 +712,194 @@ pub(crate) fn execute(
             lines,
         },
     };
-    set_remote_input(true, cx);
-    let output = native(request, prefix, viewport, window, cx);
-    let declined = matches!(cx.global::<RemoteInput>(), RemoteInput::NavigationDeclined);
-    // Reset after GPUI flushes effects emitted by this input (e.g. InputEvent::PressEnter)
-    // so handlers like submit_composer still observe remote-input attribution.
-    cx.defer(|cx| set_remote_input(false, cx));
-    if declined {
-        return Err(failure(
-            ErrorCode::InvalidRequest,
-            "Another page just opened on your computer. Tap again to switch back.",
-        ));
+    with_remote_input(cx, |cx| {
+        native(request, prefix, viewport, window, cx)
+            .map_err(|error| failure(ErrorCode::OutcomeUnknown, &error))
+    })
+}
+
+fn check_phone_input(cx: &App) -> Result<(), RemoteFailure> {
+    match cx.global::<RemoteInput>() {
+        RemoteInput::Declined(message) => Err(failure(ErrorCode::InvalidRequest, message)),
+        RemoteInput::Phone | RemoteInput::Local => Ok(()),
     }
-    output.map_err(|error| failure(ErrorCode::OutcomeUnknown, &error))
+}
+
+fn with_remote_input<T>(
+    cx: &mut App,
+    action: impl FnOnce(&mut App) -> Result<T, RemoteFailure>,
+) -> Result<T, RemoteFailure> {
+    set_remote_input(true, cx);
+    let result = action(cx);
+    // Keep the phone attribution until GPUI flushes events such as PressEnter.
+    cx.defer(|cx| set_remote_input(false, cx));
+    check_phone_input(cx)?;
+    result
+}
+
+fn execute_send_chat(
+    shell: &gpui_kit::Entity<Shell>,
+    chat: Option<&str>,
+    text: &str,
+    expect_attachments: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<crate::development_view::Output, RemoteFailure> {
+    use sovra_core::files::AttachmentState;
+
+    with_remote_input(cx, |cx| {
+        {
+            let view = shell.read(cx);
+            let state = &view.state;
+            if let Some(expected) = chat
+                && state.session_id != expected
+            {
+                return Err(failure(
+                    ErrorCode::InvalidRequest,
+                    "Open the original chat before sending this message.",
+                ));
+            }
+            // Inspect omits the contents of text inputs. Never silently replace
+            // words the person hasn't sent, even just after a chat switch.
+            let live = view.composer_input.read(cx).value();
+            let draft = view.pending_composer_text.as_deref().unwrap_or(&live);
+            if !draft.is_empty() && draft != text {
+                return Err(failure(
+                    ErrorCode::InvalidRequest,
+                    "Send or clear the draft in Chat on your computer first.",
+                ));
+            }
+            let staged = state
+                .file_drafts
+                .get(&state.session_id)
+                .filter(|draft| !draft.files.is_empty());
+            if !expect_attachments && staged.is_some() {
+                return Err(failure(
+                    ErrorCode::InvalidRequest,
+                    "Review or remove the attachments in this chat before sending.",
+                ));
+            }
+            if expect_attachments {
+                if state.active_tab != NavTab::Chat || chat.is_none() {
+                    return Err(failure(
+                        ErrorCode::InvalidRequest,
+                        "Open the original chat before sending attachments.",
+                    ));
+                }
+                if let Some(setup) = &state.file_setup {
+                    return Err(failure(ErrorCode::InvalidRequest, &setup.message));
+                }
+                if state.is_generating {
+                    return Err(failure(
+                        ErrorCode::Busy,
+                        "Wait for the current reply before sending attachments.",
+                    ));
+                }
+                let Some(draft) = staged else {
+                    return Err(failure(
+                        ErrorCode::InvalidRequest,
+                        "No attachments are staged in this chat.",
+                    ));
+                };
+                if let Some(message) = draft.files.iter().find_map(|file| match file {
+                    AttachmentState::Preparing { .. } => {
+                        Some("Attachments are still getting ready.")
+                    }
+                    AttachmentState::Failed { message, .. } => Some(message.as_str()),
+                    AttachmentState::Ready(_) => None,
+                }) {
+                    return Err(failure(ErrorCode::InvalidRequest, message));
+                }
+                if draft.ready().is_none() {
+                    return Err(failure(
+                        ErrorCode::InvalidRequest,
+                        "Attachments are not ready to send.",
+                    ));
+                }
+            }
+        }
+        if shell.read(cx).state.active_tab != NavTab::Chat {
+            shell.update(cx, |shell, cx| {
+                shell.navigate_to_tab(NavTab::Chat, window, cx);
+            });
+            check_phone_input(cx)?;
+        }
+        let (chat_session, notice) =
+            shell.update(cx, |shell, cx| shell.submit_phone_chat(text, window, cx));
+        let mut value = serde_json::json!({
+            "delivered": true,
+            "chat_session": chat_session,
+        });
+        if let Some(notice) = notice {
+            value["notice"] = notice.into();
+        }
+        Ok(crate::development_view::Output::Data(value))
+    })
+}
+
+fn execute_send_code(
+    shell: &gpui_kit::Entity<Shell>,
+    session: Option<&str>,
+    text: String,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<crate::development_view::Output, RemoteFailure> {
+    with_remote_input(cx, |cx| {
+        let view = shell.read(cx);
+        let Some(active) = view.state.code.active_session() else {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Open a coding session before sending a message.",
+            ));
+        };
+        if let Some(expected) = session
+            && expected != active.id
+        {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Open the original coding session before sending this message.",
+            ));
+        }
+        if view
+            .code_view
+            .read(cx)
+            .would_replace_draft(active, &text, cx)
+        {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Send or clear the draft in Code on your computer first.",
+            ));
+        }
+        let code_session = active.id.clone();
+        if view
+            .state
+            .code
+            .attached
+            .get(&code_session)
+            .is_some_and(|items| !items.is_empty())
+        {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Review or remove the attachments in Code on your computer before sending.",
+            ));
+        }
+        if shell.read(cx).state.active_tab != NavTab::Code {
+            shell.update(cx, |shell, cx| {
+                shell.navigate_to_tab(NavTab::Code, window, cx);
+            });
+            check_phone_input(cx)?;
+        }
+        let code_view = shell.read(cx).code_view.clone();
+        let notice = code_view.update(cx, |code, cx| {
+            code.submit_phone_code(&code_session, text, window, cx)
+        });
+        let mut value = serde_json::json!({
+            "delivered": true,
+            "code_session": code_session,
+        });
+        if let Some(notice) = notice {
+            value["notice"] = notice.into();
+        }
+        Ok(crate::development_view::Output::Data(value))
+    })
 }

@@ -236,8 +236,8 @@ impl Skill {
                 "/schedules ".to_owned(),
             ),
             "agents" => (
-                "Open My AIs, turn on Choose an AI by how hard the question is, pick a strong AI that thinks hard for complex questions, then try: Think hard: plan a week of dinners for a family of four on a budget.".to_owned(),
-                "/my-ais ".to_owned(),
+                "Open Models, turn on Choose an AI by how hard the question is under Your chat AI, pick a strong AI that thinks hard for complex questions, then try: Think hard: plan a week of dinners for a family of four on a budget.".to_owned(),
+                "/chat-ai ".to_owned(),
             ),
             "install-android" => (
                 "Help me put Sovra on my Android phone, so I can read my chats away from my desk.".to_owned(),
@@ -863,10 +863,11 @@ pub fn builtin_skills() -> Vec<Skill> {
         ),
         action(
             "agents",
-            "My AIs",
-            "See or change the AI that answers your messages, choose how long it thinks, and pick a different AI for simple, medium and complex questions. Sovra sorts each message itself, with quick rules or Laya, a small sorting AI that runs on this computer.",
+            "Your chat AI",
+            "Open Models to see or change the AI that answers your messages, choose how long it thinks, and pick a different AI for simple, medium and complex questions. Sovra sorts each message itself, with quick rules or Laya, a small sorting AI that runs on this computer.",
             SkillAction::Agents,
-            &["my-ais", "thinking", "think"],
+            // `my-ais` was this page's own name before it moved into Models.
+            &["chat-ai", "my-ais", "thinking", "think"],
         ),
         action(
             "notifications",
@@ -906,7 +907,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "remote-control",
             "Use Sovra from your phone",
-            "Name or rename this computer and pair your phone. Tap the name on your phone to add another computer or switch between them. Each stays paired until you choose Disconnect.",
+            "Name this computer and pair your phone to send messages in Chat or Code. Tap its name on the phone to add or switch computers. Each stays paired until you choose Disconnect.",
             SkillAction::RemoteControl,
             &[],
         ),

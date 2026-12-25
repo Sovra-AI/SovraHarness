@@ -602,6 +602,8 @@ impl ModelsView {
                 caption(message.clone(), cx)
                     .id(("storage-place-problem", idx))
                     .test_support()
+                    .role(gpui_kit::Role::Alert)
+                    .aria_label(message.clone())
                     .text_color(cx.theme().danger),
             );
         }
@@ -785,6 +787,8 @@ impl ModelsView {
                     caption(message.clone(), cx)
                         .id("storage-browser-error")
                         .test_support()
+                        .role(gpui_kit::Role::Alert)
+                        .aria_label(message.clone())
                         .text_color(cx.theme().danger),
                 );
             }

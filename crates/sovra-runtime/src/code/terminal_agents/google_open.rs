@@ -613,9 +613,10 @@ mod tests {
     #[test]
     fn gemini_matches_by_project_hash_and_only_uses_the_metadata_header() {
         let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path().join(".gemini/tmp/named-project/chats");
+        let home = temp.path().canonicalize().unwrap();
+        let dir = home.join(".gemini/tmp/named-project/chats");
         fs::create_dir_all(&dir).unwrap();
-        let project = temp.path().to_string_lossy().into_owned();
+        let project = home.to_string_lossy().into_owned();
         let hash = crate::download::hex(&Sha256::digest(project.as_bytes()));
         let meta = serde_json::json!({"sessionId":"session-1","projectHash":hash,"summary":"Plan"});
         fs::write(
@@ -625,11 +626,11 @@ mod tests {
         .unwrap();
         fs::write(dir.join("session-2.jsonl"), format!("invalid\n{meta}")).unwrap();
         let vars = ConfigVariables::new(BTreeMap::new());
-        let saved = collect(temp.path(), &vars, &[project], &mut []);
+        let saved = collect(&home, &vars, &[project], &mut []);
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].title.as_deref(), Some("Plan"));
         assert_eq!(
-            collect(temp.path(), &vars, &["other".into()], &mut []),
+            collect(&home, &vars, &["other".into()], &mut []),
             Vec::<Agent>::new()
         );
     }

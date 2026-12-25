@@ -16,6 +16,9 @@ struct Endpoint {
     address: PeerAddress,
     /// What `online` answers; `None` until a test says otherwise.
     online: std::sync::Mutex<Option<bool>>,
+    relay_health: std::sync::Mutex<Option<sovra_core::remote_control::RelayHealth>>,
+    fingerprint: std::sync::Mutex<Option<u64>>,
+    notify_count: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Debug)]
@@ -96,6 +99,23 @@ impl RemoteEndpoint for Endpoint {
 
     fn online(&self) -> Option<bool> {
         *self.online.lock().unwrap()
+    }
+    fn relay_health(&self) -> Option<sovra_core::remote_control::RelayHealth> {
+        if let Some(health) = *self.relay_health.lock().unwrap() {
+            return Some(health);
+        }
+        self.online()
+            .map(|up| sovra_core::remote_control::RelayHealth {
+                total: 1,
+                connected: usize::from(up),
+                primary_connected: up,
+            })
+    }
+    async fn notify_network_change(&self) {
+        self.notify_count.fetch_add(1, Ordering::SeqCst);
+    }
+    fn network_fingerprint(&self) -> Option<u64> {
+        *self.fingerprint.lock().unwrap()
     }
     fn address(&self) -> PeerAddress {
         self.address.clone()
@@ -195,6 +215,9 @@ impl Fixture {
                                     addrs,
                                 },
                                 online: std::sync::Mutex::new(None),
+                                relay_health: std::sync::Mutex::new(None),
+                                fingerprint: std::sync::Mutex::new(None),
+                                notify_count: std::sync::atomic::AtomicUsize::new(0),
                             });
                             output
                                 .send(endpoint.clone())
@@ -234,6 +257,9 @@ impl Fixture {
                             addrs,
                         },
                         online: std::sync::Mutex::new(None),
+                        relay_health: std::sync::Mutex::new(None),
+                        fingerprint: std::sync::Mutex::new(None),
+                        notify_count: std::sync::atomic::AtomicUsize::new(0),
                     });
                     output
                         .send(endpoint.clone())
@@ -652,8 +678,8 @@ async fn a_full_table_makes_room_by_dropping_an_unpaired_phone() {
     let mut connections = Vec::new();
     // The phones' ends, kept so each connection stays open until it is closed here.
     let mut phones = Vec::new();
-    // The paired phone connected first; fourteen strangers followed.
-    for id in 1..=15u64 {
+    // The paired phone connected first; thirty strangers followed.
+    for id in 1..(MAX_CONNECTIONS as u64) {
         let (phone, requests) = async_channel::bounded::<IncomingRequest>(1);
         phones.push(phone);
         let peer = if id == 1 {
@@ -671,7 +697,7 @@ async fn a_full_table_makes_room_by_dropping_an_unpaired_phone() {
         connections.iter().all(|c| !c.requests.is_closed()),
         "with a place free nobody is hung up on"
     );
-    // The sixteenth place is taken by a phone still connecting.
+    // The final place is taken by a phone still connecting.
     actor.tasks.spawn(std::future::pending());
     actor.make_room();
     let closed: Vec<bool> = connections.iter().map(|c| c.requests.is_closed()).collect();
@@ -1328,6 +1354,9 @@ impl Fixture {
                     closed: AtomicBool::new(false),
                     address,
                     online: std::sync::Mutex::new(None),
+                    relay_health: std::sync::Mutex::new(None),
+                    fingerprint: std::sync::Mutex::new(None),
+                    notify_count: std::sync::atomic::AtomicUsize::new(0),
                 });
                 output
                     .send(endpoint.clone())
@@ -2317,4 +2346,337 @@ async fn connector_queries_require_matching_enabled_skill_and_stay_idempotent() 
         calls.lock().unwrap().as_slice(),
         &[sovra_core::skills::ConnectorId::Chrome]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn pre_hello_connections_expire_after_ten_seconds_while_established_stay_open() {
+    let generation = DeviceId([1; 32]);
+    let (sender_idle, requests_idle) = async_channel::bounded(1);
+    let (messages_idle, actor_idle) = async_channel::bounded(2);
+    let idle_worker = tokio::runtime::Handle::current().spawn(worker::serve(
+        1,
+        generation,
+        Box::new(Handshake(Arc::new(Connection {
+            peer: DeviceId([3; 32]),
+            requests: requests_idle,
+        }))),
+        messages_idle,
+    ));
+    assert!(matches!(
+        actor_idle.recv().await.unwrap(),
+        WorkerMessage::Connected { .. }
+    ));
+    tokio::time::advance(PRE_HELLO_TIMEOUT + Duration::from_secs(1)).await;
+    idle_worker.await.unwrap();
+    assert!(
+        sender_idle.is_closed(),
+        "silent pre-Hello connection expired"
+    );
+
+    let (sender_ok, requests_ok) = async_channel::bounded(1);
+    let phone = Phone(sender_ok);
+    let (messages_ok, actor_ok) = async_channel::bounded(2);
+    let ok_worker = tokio::runtime::Handle::current().spawn(worker::serve(
+        2,
+        generation,
+        Box::new(Handshake(Arc::new(Connection {
+            peer: DeviceId([4; 32]),
+            requests: requests_ok,
+        }))),
+        messages_ok,
+    ));
+    assert!(matches!(
+        actor_ok.recv().await.unwrap(),
+        WorkerMessage::Connected { .. }
+    ));
+    let hello = async {
+        let WorkerMessage::Request { reply, .. } = actor_ok.recv().await.unwrap() else {
+            panic!("expected hello");
+        };
+        reply
+            .send(RemoteResponse::Ready {
+                computer_name: None,
+                version: PROTOCOL_VERSION,
+                generation,
+                session: DeviceId([5; 32]),
+                max_request_bytes: MAX_REQUEST_BYTES,
+                max_response_bytes: MAX_RESPONSE_BYTES,
+                address: PeerAddress {
+                    device: DeviceId([7; 32]),
+                    relay: None,
+                    addrs: Vec::new(),
+                },
+            })
+            .unwrap();
+    };
+    let (_, ()) = tokio::join!(phone.call(RemoteOperation::Hello {}), hello);
+    tokio::time::advance(PRE_HELLO_TIMEOUT + Duration::from_secs(5)).await;
+    assert!(
+        !ok_worker.is_finished(),
+        "established connection stays open"
+    );
+    drop(phone);
+    ok_worker.await.unwrap();
+}
+
+#[tokio::test]
+async fn hello_closes_all_duplicate_connections_from_the_same_paired_phone() {
+    let fixture = Fixture::new();
+    let (config, endpoints) = fixture.config();
+    let (events, _) = async_channel::unbounded();
+    let mut actor = Actor::new(Some(config), events, RemoteData::none()).await;
+    let peer = DeviceId([1; 32]);
+    let other = DeviceId([2; 32]);
+    actor.policy = RemoteAccess::restore(
+        vec![
+            sovra_core::remote_control::PairedPhone {
+                device: peer,
+                name: "Mine".into(),
+            },
+            sovra_core::remote_control::PairedPhone {
+                device: other,
+                name: "Other".into(),
+            },
+        ],
+        true,
+    )
+    .unwrap();
+    actor.command(RemoteCommand::Start).await;
+    let _ep = endpoints.recv().await.unwrap();
+    let generation = actor.state.generation.unwrap();
+    let mut receivers = Vec::new();
+    let mut phones = Vec::new();
+    for (id, who) in [(1, peer), (2, peer), (3, peer), (4, other)] {
+        let (phone, requests) = async_channel::bounded::<IncomingRequest>(1);
+        phones.push(phone);
+        let conn = Arc::new(Connection {
+            peer: who,
+            requests,
+        });
+        actor.live_connections.insert(id);
+        actor.record_connection(generation, id, conn.clone());
+        receivers.push(conn);
+    }
+    let response = actor.hello(3, peer).await;
+    assert!(matches!(response, RemoteResponse::Ready { .. }));
+    assert!(receivers[0].requests.is_closed(), "duplicate 1 closed");
+    assert!(receivers[1].requests.is_closed(), "duplicate 2 closed");
+    assert!(!receivers[2].requests.is_closed(), "active hello kept");
+    assert!(!receivers[3].requests.is_closed(), "other phone untouched");
+}
+
+#[tokio::test]
+async fn full_table_evicts_oldest_idle_non_controller_when_only_paired_connections_exist() {
+    let (events, _) = async_channel::unbounded();
+    let mut actor = Actor::new(None, events, RemoteData::none()).await;
+    let paired = DeviceId([1; 32]);
+    actor.policy = RemoteAccess::restore(
+        vec![sovra_core::remote_control::PairedPhone {
+            device: paired,
+            name: "My phone".into(),
+        }],
+        true,
+    )
+    .unwrap();
+    let base = Instant::now();
+    let mut conns = Vec::new();
+    let mut phones = Vec::new();
+    for id in 1..=(MAX_CONNECTIONS as u64) {
+        let (phone, requests) = async_channel::bounded::<IncomingRequest>(1);
+        phones.push(phone);
+        let conn = Arc::new(Connection {
+            peer: paired,
+            requests,
+        });
+        actor.connections.insert(id, conn.clone());
+        // Connection 1 is the active controller (oldest activity); connection 2 is oldest non-controller.
+        actor
+            .last_activity
+            .insert(id, base + Duration::from_secs(id));
+        actor.tasks.spawn(std::future::pending());
+        conns.push(conn);
+    }
+    actor.controller = Some(Controller {
+        connection: 1,
+        phone: paired,
+        session: DeviceId([9; 32]),
+        guard: SessionGuard::new(DeviceId([8; 32]), DeviceId([9; 32])),
+        workspace: None,
+    });
+    actor.make_room();
+    assert!(!conns[0].requests.is_closed(), "active controller stays");
+    assert!(
+        conns[1].requests.is_closed(),
+        "oldest idle non-controller is evicted"
+    );
+    assert!(
+        conns[2..].iter().all(|c| !c.requests.is_closed()),
+        "only one connection evicted"
+    );
+}
+
+#[tokio::test]
+async fn failed_preserved_bind_clears_preserve_address_for_next_retry() {
+    let fixture = Fixture::new();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Option<PeerAddress>>::new()));
+    let seen_clone = Arc::clone(&seen);
+    let attempts = Arc::new(AtomicU64::new(0));
+    let attempts_clone = Arc::clone(&attempts);
+    let config = RemoteConfig {
+        directory: fixture.0.clone(),
+        qr: Arc::new(|_| Vec::new()),
+        transport: Arc::new(move |preserve| {
+            let seen = Arc::clone(&seen_clone);
+            let attempts = Arc::clone(&attempts_clone);
+            Box::pin(async move {
+                seen.lock().unwrap().push(preserve);
+                let n = attempts.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    return Err("port in use".into());
+                }
+                let (sender, incoming) = async_channel::bounded(4);
+                Ok(Arc::new(Endpoint {
+                    incoming,
+                    sender,
+                    closed: AtomicBool::new(false),
+                    address: PeerAddress {
+                        device: DeviceId([7; 32]),
+                        relay: None,
+                        addrs: vec!["127.0.0.1:4567".into()],
+                    },
+                    online: std::sync::Mutex::new(None),
+                    relay_health: std::sync::Mutex::new(None),
+                    fingerprint: std::sync::Mutex::new(None),
+                    notify_count: std::sync::atomic::AtomicUsize::new(0),
+                }) as Arc<dyn RemoteEndpoint>)
+            })
+        }),
+        clock: None,
+        tick_every: None,
+    };
+    let (events, _) = async_channel::unbounded();
+    let mut actor = Actor::new(Some(config), events, RemoteData::none()).await;
+    let saved = PeerAddress {
+        device: DeviceId([7; 32]),
+        relay: Some("https://relay.example/".into()),
+        addrs: vec!["127.0.0.1:9999".into()],
+    };
+    actor.preserve_address = Some(saved.clone());
+    assert!(actor.enable().await.is_err());
+    assert!(actor.preserve_address.is_none());
+    assert!(actor.enable().await.is_ok());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.as_slice(), &[Some(saved), None]);
+}
+
+#[tokio::test]
+async fn fingerprint_change_partial_loss_zombie_activity_and_wake_follow_ups() {
+    use sovra_core::remote_control::RelayHealth;
+    let fixture = Fixture::new();
+    let (config, endpoints) = fixture.config();
+    let (events, _) = async_channel::unbounded();
+    let mut actor = Actor::new(Some(config), events, RemoteData::none()).await;
+    actor.policy = RemoteAccess::restore(
+        vec![sovra_core::remote_control::PairedPhone {
+            device: DeviceId([1; 32]),
+            name: "My phone".into(),
+        }],
+        true,
+    )
+    .unwrap();
+    actor.command(RemoteCommand::Start).await;
+    let first = endpoints.recv().await.unwrap();
+    *first.fingerprint.lock().unwrap() = Some(100);
+    *first.relay_health.lock().unwrap() = Some(RelayHealth {
+        total: 2,
+        connected: 1,
+        primary_connected: false,
+    });
+    let t0 = Instant::now();
+    // Seed network check and change fingerprint after 3 s.
+    actor.last_network_check = None;
+    actor.check_network_change(t0).await;
+    actor.cut_off_wait = MAX_CUT_OFF_RESTART;
+    *first.fingerprint.lock().unwrap() = Some(200);
+    actor
+        .check_network_change(t0 + Duration::from_secs(2))
+        .await;
+    assert_eq!(first.notify_count.load(Ordering::SeqCst), 0);
+    actor
+        .check_network_change(t0 + Duration::from_secs(3))
+        .await;
+    assert_eq!(first.notify_count.load(Ordering::SeqCst), 1);
+    assert_eq!(actor.cut_off_wait, FIRST_CUT_OFF_RESTART);
+
+    // Partial relay loss (primary down, 1 of 2 up): notifies at 15 s, rebinds at 90 s.
+    actor.restart_when_cut_off(t0).await;
+    actor
+        .restart_when_cut_off(t0 + Duration::from_secs(15))
+        .await;
+    assert_eq!(first.notify_count.load(Ordering::SeqCst), 2);
+    assert!(!first.closed.load(Ordering::SeqCst));
+    // A zombie connection silent for >30 s does not block the 90 s rebind.
+    actor.live_connections.insert(99);
+    actor.last_activity.insert(99, t0 + Duration::from_secs(10));
+    actor
+        .restart_when_cut_off(t0 + Duration::from_secs(90))
+        .await;
+    assert!(first.closed.load(Ordering::SeqCst));
+    let second = endpoints.try_recv().expect("primary loss triggers rebind");
+
+    // Wake follow-ups probe only while connected < total.
+    *second.relay_health.lock().unwrap() = Some(RelayHealth {
+        total: 2,
+        connected: 1,
+        primary_connected: true,
+    });
+    actor.wake_follow_ups = vec![t0 + Duration::from_secs(5), t0 + Duration::from_secs(15)];
+    actor.run_wake_follow_ups(t0 + Duration::from_secs(5)).await;
+    assert_eq!(second.notify_count.load(Ordering::SeqCst), 1);
+    *second.relay_health.lock().unwrap() = Some(RelayHealth {
+        total: 2,
+        connected: 2,
+        primary_connected: true,
+    });
+    actor
+        .run_wake_follow_ups(t0 + Duration::from_secs(15))
+        .await;
+    assert_eq!(second.notify_count.load(Ordering::SeqCst), 1);
+    assert_eq!(actor.wake_follow_ups, Vec::<Instant>::new());
+}
+
+#[tokio::test]
+async fn generation_mismatch_reports_stale_session_only_while_keep_on_is_active() {
+    let (events, _) = async_channel::unbounded();
+    let mut actor = Actor::new(None, events, RemoteData::none()).await;
+    assert!(matches!(
+        actor.generation_stopped_failure(true),
+        RemoteResponse::Error {
+            code: ErrorCode::Disabled,
+            ..
+        }
+    ));
+    actor.policy = RemoteAccess::restore(
+        vec![sovra_core::remote_control::PairedPhone {
+            device: DeviceId([1; 32]),
+            name: "My phone".into(),
+        }],
+        true,
+    )
+    .unwrap();
+    assert!(matches!(
+        actor.generation_stopped_failure(true),
+        RemoteResponse::Error {
+            code: ErrorCode::StaleSession,
+            ..
+        }
+    ));
+    assert!(matches!(
+        actor.generation_stopped_failure(false),
+        RemoteResponse::Error {
+            code: ErrorCode::Disabled,
+            ..
+        }
+    ));
+    assert_eq!(MAX_CUT_OFF_RESTART, Duration::from_mins(2));
 }

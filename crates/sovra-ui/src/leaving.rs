@@ -38,10 +38,26 @@ pub(crate) enum Question {
     Saving,
 }
 
+fn tell_local_only(cx: &mut App) {
+    cx.defer(|cx| {
+        if let Some(window) = window_host::window(cx) {
+            let _ = window.update(cx, |_, window, cx| {
+                window.push_notification(
+                    gpui_kit::component::notification::Notification::info(
+                        "Change this setting directly on your computer.",
+                    ),
+                    cx,
+                );
+            });
+        }
+    });
+}
+
 /// Quit, from the menu, Ctrl+Q or Settings: lists what will stop, every time.
 pub(crate) fn request_quit(cx: &mut App) {
     // Ending Sovra from a phone would also end the phone's own way back.
     if is_remote_input(cx) {
+        tell_local_only(cx);
         return;
     }
     // The press may come from inside the window, which is busy until it returns.
@@ -59,6 +75,7 @@ pub(crate) fn request_update(cx: &mut App) {
     // Installing closes this window: a phone watching it could not see it
     // come back, so the restart is left to someone at the computer.
     if is_remote_input(cx) {
+        tell_local_only(cx);
         return;
     }
     cx.defer(|cx| {
@@ -259,9 +276,11 @@ fn buttons(question: Option<Question>, cx: &App) -> impl IntoElement + use<> {
         design::button("leaving-stop", label, cx)
             .danger()
             .on_click(|_, _, cx| {
-                if !is_remote_input(cx) {
-                    cx.defer(window_host::begin_quit);
+                if is_remote_input(cx) {
+                    tell_local_only(cx);
+                    return;
                 }
+                cx.defer(window_host::begin_quit);
             })
     };
     let cancel = || {
@@ -283,10 +302,12 @@ fn buttons(question: Option<Question>, cx: &App) -> impl IntoElement + use<> {
             design::button("leaving-update", "Stop them and update", cx)
                 .danger()
                 .on_click(|_, window, cx| {
-                    if !is_remote_input(cx) {
-                        dismiss(window, cx);
-                        install(cx);
+                    if is_remote_input(cx) {
+                        tell_local_only(cx);
+                        return;
                     }
+                    dismiss(window, cx);
+                    install(cx);
                 }),
         ),
         Some(_) if !running.stays() => row.child(cancel()).child(stop("Quit Sovra")),
@@ -299,9 +320,11 @@ fn buttons(question: Option<Question>, cx: &App) -> impl IntoElement + use<> {
 
 fn keep_working(window: &mut Window, cx: &mut App) {
     // A phone that shows this window would lose it.
-    if !is_remote_input(cx) {
-        window_host::keep_working(window, cx);
+    if is_remote_input(cx) {
+        tell_local_only(cx);
+        return;
     }
+    window_host::keep_working(window, cx);
 }
 
 fn dismiss(window: &mut Window, cx: &mut App) {

@@ -393,6 +393,8 @@ impl Render for TeamView {
         v_flex()
             .id("sovra-team-view")
             .test_support()
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("Team")
             .size_full()
             .min_w_0()
             .min_h_0()
@@ -636,6 +638,10 @@ impl TeamView {
             ))
             .children(self.error.clone().map(|error| {
                 div()
+                    .id("team-form-error")
+                    .test_support()
+                    .role(gpui_kit::Role::Alert)
+                    .aria_label(error.clone())
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(cx.theme().danger)
                     .child(error)
@@ -734,8 +740,25 @@ impl TeamView {
                     .gap(t.space.medium)
                     .children(templates.into_iter().enumerate().map(|(index, template)| {
                         let pick = template.clone();
+                        let description = if template.tagline.trim().is_empty() {
+                            template.personality_line()
+                        } else {
+                            template.tagline.as_str()
+                        };
+                        let template_label =
+                            format!("{}, {}. {}", template.name, template.role, description);
                         card_shell(("team-template", index), Surface::Glass, cx)
-                            .child(member_identity(&template, cx))
+                            .test_support()
+                            .child(
+                                div()
+                                    .id(("team-template-text", index))
+                                    .test_support()
+                                    .role(gpui_kit::Role::Note)
+                                    .aria_label(template_label)
+                                    .w_full()
+                                    .min_w_0()
+                                    .child(member_identity(&template, cx)),
+                            )
                             .child(
                                 design::button(("team-template-add", index), "Add to my team", cx)
                                     .on_click(cx.listener(move |view, _, window, cx| {
@@ -745,16 +768,27 @@ impl TeamView {
                     }))
                     .child(
                         card_shell("team-template-blank", Surface::Glass, cx)
+                            .test_support()
                             .child(
-                                div()
-                                    .sovra_text(TextRole::SectionTitle, cx)
-                                    .child("Make your own"),
-                            )
-                            .child(
-                                div()
-                                    .sovra_text(TextRole::Body, cx)
-                                    .text_color(t.text_secondary)
-                                    .child("Describe a helper in your own words."),
+                                v_flex()
+                                    .id("team-template-blank-text")
+                                    .test_support()
+                                    .role(gpui_kit::Role::Note)
+                                    .aria_label(
+                                        "Make your own. Describe a helper in your own words.",
+                                    )
+                                    .gap(t.space.small)
+                                    .child(
+                                        div()
+                                            .sovra_text(TextRole::SectionTitle, cx)
+                                            .child("Make your own"),
+                                    )
+                                    .child(
+                                        div()
+                                            .sovra_text(TextRole::Body, cx)
+                                            .text_color(t.text_secondary)
+                                            .child("Describe a helper in your own words."),
+                                    ),
                             )
                             .child(design::button("team-template-new", "Start", cx).on_click(
                                 cx.listener(|view, _, window, cx| {
@@ -894,6 +928,7 @@ fn member_card(
         cx,
     )
     .test_support()
+    .role(gpui_kit::Role::Button)
     .cursor_pointer()
     .aria_label(format!("{}, {}, {line}", member.name, member.role))
     .opacity(if member.active {
@@ -1089,6 +1124,7 @@ fn opened_helper(
                     )
                     .small()
                     .selected(picked)
+                    .toggled(picked)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if view.picked.iter().any(|picked| picked == &id) {
                             view.picked.retain(|picked| picked != &id);

@@ -99,7 +99,7 @@ async fn prepare(
             let notes = match query {
                 None => String::new(),
                 Some(_) if !web_enabled => return Err(
-                    "Web search is off. Turn it on in My AIs and Skills, then try again.".into()
+                    "Web search is off. Turn it on in Settings, then try again.".into()
                 ),
                 Some(query) if query.is_empty() => return Err(
                     "What should I look up? Cancel and include a public search topic in your request.".into()

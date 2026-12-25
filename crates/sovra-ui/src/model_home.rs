@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use sovra_core::models::{ModelCommand, ModelInfo, ModelKey, RecommendedModelCard, SetupStage};
 
+use crate::ai_tiers_view::{heading, said};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{GoToChat, ModelsView, StartSystemTour, caption, pill};
 
@@ -198,6 +199,9 @@ impl ModelsView {
         self.form_subscriptions.clear();
         self.selected = None;
         self.compare_open = false;
+        // The home opens from its top, where **Your chat AI** is, also when it was
+        // left scrolled down.
+        self.home_scroll.set_offset(gpui_kit::Point::default());
         cx.notify();
     }
 
@@ -349,6 +353,8 @@ impl ModelsView {
             design::primary_button(("models-home-rec-btn", index), button_label, cx)
         };
 
+        let badge = rec.kind.badge();
+        let summary = rec.kind.summary();
         v_flex()
             .id(("models-home-rec", index))
             .test_support()
@@ -374,8 +380,20 @@ impl ModelsView {
                             .flex_wrap()
                             .items_center()
                             .gap(t.space.compact)
-                            .child(pill(rec.kind.badge(), cx))
-                            .child(div().sovra_text(TextRole::Body, cx).child(rec.name.clone())),
+                            .child(
+                                pill(badge, cx)
+                                    .id(("models-home-rec-badge", index))
+                                    .test_support()
+                                    .aria_label(badge),
+                            )
+                            .child(
+                                div()
+                                    .id(("models-home-rec-name", index))
+                                    .test_support()
+                                    .aria_label(rec.name.clone())
+                                    .sovra_text(TextRole::Body, cx)
+                                    .child(rec.name.clone()),
+                            ),
                     )
                     .child(
                         button
@@ -386,7 +404,12 @@ impl ModelsView {
                             })),
                     ),
             )
-            .child(caption(rec.kind.summary(), cx))
+            .child(
+                caption(summary, cx)
+                    .id(("models-home-rec-summary", index))
+                    .test_support()
+                    .aria_label(summary),
+            )
             .child(
                 div()
                     .id(("models-home-rec-price", index))
@@ -526,7 +549,7 @@ impl ModelsView {
         let mut next = v_flex()
             .w_full()
             .p(spacing)
-            .gap(t.space.small)
+            .gap(if narrow { t.space.snug } else { t.space.small })
             .sovra_surface(Surface::Subtle, cx);
         if !self.state.loaded {
             next = next.child(
@@ -581,7 +604,11 @@ impl ModelsView {
                     .w_full()
                     .min_w_0()
                     .gap(t.space.small)
-                    .child(caption("Your chat model · Ready", cx))
+                    .child(said(
+                        "models-home-active-status",
+                        "Ready to answer in Chat",
+                        cx,
+                    ))
                     .child(
                         div()
                             .w_full()
@@ -898,7 +925,27 @@ impl ModelsView {
                 ));
         }
 
-        content = content.child(next);
+        // The simple part comes first: one AI and what to do with it, or the next
+        // setup step.
+        content = content.child(
+            v_flex()
+                .id("models-chat-ai")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(heading("models-chat-ai-title", "Your chat AI", cx))
+                .child(next),
+        );
+        // How long it thinks and an AI per difficulty belong with a chat AI that
+        // answers. During setup they wait below the steps that get one.
+        let tiers = self
+            .ai_tiers
+            .as_ref()
+            .and_then(gpui_kit::WeakEntity::upgrade);
+        if active.is_some() {
+            content = content.children(tiers.clone());
+        }
         // Per-file AIs only matter once chat works; during setup they are a distraction.
         content = content.children(active.is_some().then(|| {
             v_flex()
@@ -976,6 +1023,8 @@ impl ModelsView {
                                 },
                             );
                             h_flex()
+                                .id(("model-purpose-card", index))
+                                .test_support()
                                 .w_full()
                                 .flex_wrap()
                                 .justify_between()
@@ -989,10 +1038,18 @@ impl ModelsView {
                                         .gap(t.space.compact)
                                         .child(
                                             div()
+                                                .id(("model-purpose-label", index))
+                                                .test_support()
+                                                .aria_label(purpose.label())
                                                 .sovra_text(TextRole::Body, cx)
                                                 .child(purpose.label()),
                                         )
-                                        .child(caption(name, cx)),
+                                        .child(
+                                            caption(name.clone(), cx)
+                                                .id(("model-purpose-model", index))
+                                                .test_support()
+                                                .aria_label(name),
+                                        ),
                                 )
                                 .child(
                                     design::button(
@@ -1067,15 +1124,45 @@ impl ModelsView {
                     ),
             );
         }
+        if active.is_none() {
+            content = content.children(tiers);
+        }
+        content = content.child(
+            v_flex()
+                .id("models-browse-section")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(heading("models-browse-title", "Browse all models", cx))
+                .child(said(
+                    "models-browse-note",
+                    "Every model from the services you connected, with its price and what it is good for. Compare them, or choose a different one.",
+                    cx,
+                ))
+                .child(
+                    h_flex().w_full().min_w_0().flex_wrap().child(
+                        design::button("models-open-catalog", "Open the full list", cx)
+                            .accessibility_label("Open the full list of models")
+                            .on_click(cx.listener(|view, _, _, cx| view.open_model_catalog(cx))),
+                    ),
+                ),
+        );
 
         v_flex()
             .id("models-setup-home")
+            // A phone reads a page that names its scroller whole, and scrolls this
+            // to reach what is below the window's edge.
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("Models")
             .test_support()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .p(t.space.large)
+            // Keep the first setup action in view below the chat AI heading.
+            .p(if narrow { t.space.small } else { t.space.large })
             .overflow_y_scroll()
+            .track_scroll(&self.home_scroll)
             .child(content)
     }
 }

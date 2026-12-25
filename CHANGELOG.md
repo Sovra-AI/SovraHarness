@@ -13,6 +13,68 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.66.0] — 2026-12-25
+
+- **Choose a model in a small window.** The first suggested model’s button stays fully visible at the minimum window size.
+
+- **Review attachments before sending from a phone.** A text-only message
+  leaves files waiting in Chat or Code untouched. A message addressed to a
+  different conversation leaves the page on your computer open.
+
+- **Keep unsent drafts on your computer.** A message from your phone leaves a different draft in Chat or Code intact and tells you how to continue.
+
+- **Faster, more reliable phone connections.** Added single-round-trip `send_chat` and `send_code` phone actions (up to 32 KiB, still revision-checked and routed through the normal Chat and Code submit paths), larger 256 KiB QUIC receive windows, resilient per-relay binding and accepting so one failed relay no longer drops phone access, proactive interface-change and two-stage relay recovery (including wake-from-sleep follow-up probes and `stale_session` replies during internal restarts), 15 s startup bind allowance with fresh-port fallback after a failed preserved bind, 32 connection slots, a 10 s pre-Hello idle timeout, and immediate cleanup of duplicate connections from the same paired phone.
+
+## [0.65.0] — 2026-12-24
+
+- **My AIs is now part of Models.** **Models** opens on **Your chat AI**: the
+  AI that answers you, with **Go to chat** and **Change model** (or the next
+  setup step if none is ready). Under it you choose how long it thinks and,
+  if you like, a different AI for simple, medium and complex questions,
+  including Laya. The page ends with **Browse all models**, where **Open the
+  full list** shows every model; **Back to Models** returns. The sidebar has
+  one entry fewer, and nothing My AIs did was removed. See
+  [Your chat AI](docs/models.md#your-chat-ai).
+- **The shortcuts you know still work.** `/agents`, `/my-ais`, `/thinking` and
+  `/think` open Models at **Your chat AI**, and so does the new `/chat-ai`. The
+  `/` menu lists it as **Your chat AI**. On **Skills** the card is still
+  **Use a cheap AI for easy questions and a strong one for hard ones**.
+- **On a paired phone, tap More, then Models.** The phone's **More** list
+  follows the computer's sidebar, so it no longer lists **My AIs**. Everything
+  it had is on **Models**, with the same names for the pickers, the switch and
+  Laya. The two buttons on the chat AI are now named **Go to chat** and
+  **Change the selected AI**. See
+  [Your chat AI on a phone](docs/remote-control.md#your-chat-ai-on-a-phone).
+- **Opening Models always starts at the top.** A page you left scrolled down
+  shows your chat AI again when you come back to it.
+- **A clearer message when web search is off.** Making a project that needs a
+  web search now says to turn it on in Settings, where that switch is.
+
+## [0.64.0] — 2026-12-24
+
+- **Install all six PR and source release skills from one checkout.** Watchers
+  show the time remaining for each PR. Version checks can run together without
+  waiting for a running test app to release its build cache.
+
+- **Make Codex and Gemini session tests portable.** Tests resolve the temporary
+  home directory before creating fixtures so a system symlink cannot hide
+  the sessions from the readers.
+
+## [0.63.0] — 2026-12-24
+
+- **Phone controls explain when to finish on your computer.** If you tap Sign
+  out or try to copy the Development mode command on your phone, Sovra tells
+  you where to finish and leaves your session and clipboard alone. Switching
+  pages also keeps an unfinished plugin from showing on the wrong page.
+
+- **Every sidebar page is readable and navigable from paired phones.** Inspect
+  snapshots now report `active_tab`, `active_tab_title`, `nav_tabs` (with live
+  context badges), and `active_workspace_plugin`, and expose labelled
+  `ScrollView` containers on `Sidebar navigation` and every sidebar page so
+  phones can drive all options under **More**. Local-only OS pickers and
+  desktop-only actions show a clear notice or alert instead of opening an
+  invisible dialog on the computer.
+
 ## [0.62.0] — 2026-12-23
 
 - **Find Chrome from chat setup.** Choosing **Open Plugins** now shows
@@ -5947,7 +6009,11 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.62.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.66.0...HEAD
+[0.66.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.65.0...v0.66.0
+[0.65.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.64.0...v0.65.0
+[0.64.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.63.0...v0.64.0
+[0.63.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.62.0...v0.63.0
 [0.62.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.61.0...v0.62.0
 [0.61.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.60.0...v0.61.0
 [0.60.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.59.0...v0.60.0

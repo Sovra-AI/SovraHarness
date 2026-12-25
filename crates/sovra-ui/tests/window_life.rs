@@ -385,10 +385,13 @@ fn the_skills_page_leads_to_what_closing_does(cx: &mut TestAppContext) {
     draw(cx, |window, cx| {
         let card = (0..160_usize)
             .find(|index| {
-                window.try_find(("skill-card", *index)).is_some_and(|card| {
-                    card.label()
-                        .is_some_and(|label| label.contains("Keep sessions working when I close"))
-                })
+                window
+                    .try_find(("skill-card-text", *index))
+                    .is_some_and(|card| {
+                        card.label().is_some_and(|label| {
+                            label.contains("Keep sessions working when I close")
+                        })
+                    })
             })
             .expect("a card on the Skills page");
         let pane = window.find("sovra-skills-view").bounds();

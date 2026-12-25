@@ -192,7 +192,11 @@ impl TrainingView {
             _ => "This computer only".to_owned(),
         };
         let mut card = parts::card(self.compact(), cx)
-            .child(parts::title(format!("Training {name}"), cx))
+            .child(parts::heading(
+                "training-live-title",
+                format!("Training {name}"),
+                cx,
+            ))
             .child(parts::status("training-status", status.clone(), cx))
             .child(
                 Progress::new("training-progress")
@@ -256,7 +260,11 @@ impl TrainingView {
             .w_full()
             .min_w_0()
             .gap(t.space.compact)
-            .child(parts::title("What it writes right now", cx));
+            .child(parts::heading(
+                "training-sample-title",
+                "What it writes right now",
+                cx,
+            ));
         writing = match sample {
             Some(sample) => writing
                 .child(

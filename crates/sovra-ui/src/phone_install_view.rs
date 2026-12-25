@@ -1,7 +1,9 @@
 //! Phone installation starts in Connections or Skills, with a guided handoff in Chat.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::{
+    Icon, WindowExt as _, button::ButtonVariants as _, h_flex, notification::Notification, v_flex,
+};
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement as _,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
@@ -115,10 +117,17 @@ impl ModelsView {
                                         Icon::new(IconName::ChevronRight).size(t.layout.icon_small),
                                     ),
                             )
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                if !is_remote_input(cx) {
-                                    cx.emit(InstallPhone(platform));
+                            .on_click(cx.listener(move |_, _, window, cx| {
+                                if is_remote_input(cx) {
+                                    window.push_notification(
+                                        Notification::info(
+                                            "Open Connections directly on your computer to install Sovra on your phone.",
+                                        ),
+                                        cx,
+                                    );
+                                    return;
                                 }
+                                cx.emit(InstallPhone(platform));
                             }))
                     })),
             )
@@ -129,6 +138,21 @@ impl ModelsView {
 impl Shell {
     pub(crate) fn check_phone_release(&mut self, platform: PhonePlatform, cx: &mut Context<Self>) {
         if is_remote_input(cx) {
+            self.skill_menu.notice =
+                Some("Open this directly on your computer to install Sovra on your phone.".into());
+            cx.defer(|cx| {
+                if let Some(window) = crate::window_host::window(cx) {
+                    let _ = window.update(cx, |_, window, cx| {
+                        window.push_notification(
+                            Notification::info(
+                                "Open this directly on your computer to install Sovra on your phone.",
+                            ),
+                            cx,
+                        );
+                    });
+                }
+            });
+            self.refresh(cx);
             return;
         }
         self.select_tab(NavTab::Chat, cx);
@@ -261,8 +285,14 @@ impl Shell {
                     .child(
                         design::button("phone-install-copy", "Copy install link", cx)
                             .icon(IconName::Copy)
-                            .on_click(cx.listener(move |shell, _, _, cx| {
+                            .on_click(cx.listener(move |shell, _, window, cx| {
                                 if is_remote_input(cx) {
+                                    window.push_notification(
+                                        Notification::info(
+                                            "Copy the install link directly on your computer.",
+                                        ),
+                                        cx,
+                                    );
                                     return;
                                 }
                                 cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
@@ -304,13 +334,20 @@ impl Shell {
                         design::button("phone-install-source", "View releases on GitHub", cx)
                             .ghost()
                             .icon(IconName::ExternalLink)
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                if !is_remote_input(cx) {
-                                    cx.open_url(&format!(
-                                        "https://github.com/{}/releases",
-                                        platform.repository()
-                                    ));
+                            .on_click(cx.listener(move |_, _, window, cx| {
+                                if is_remote_input(cx) {
+                                    window.push_notification(
+                                        Notification::info(
+                                            "Open releases directly on your computer.",
+                                        ),
+                                        cx,
+                                    );
+                                    return;
                                 }
+                                cx.open_url(&format!(
+                                    "https://github.com/{}/releases",
+                                    platform.repository()
+                                ));
                             })),
                     ),
             );
@@ -325,8 +362,12 @@ impl Shell {
             cx,
         )
         .icon(IconName::Link)
-        .on_click(cx.listener(|shell, _, _, cx| {
+        .on_click(cx.listener(|shell, _, window, cx| {
             if is_remote_input(cx) {
+                window.push_notification(
+                    Notification::info("Pair a phone directly on your computer."),
+                    cx,
+                );
                 return;
             }
             shell.dismiss_phone_install(cx);

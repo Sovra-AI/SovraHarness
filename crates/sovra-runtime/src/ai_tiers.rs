@@ -37,7 +37,7 @@ impl std::fmt::Debug for LayaSetup {
 /// A message waits at most this long for Laya; the quick sorter answers otherwise.
 /// Laya takes about a quarter of a second on a laptop processor.
 const CHAT_DEADLINE: Duration = Duration::from_millis(1_500);
-/// The sample-question tester on My AIs may wait for a first load as well.
+/// The sample-question tester on Models may wait for a first load as well.
 pub(crate) const TEST_DEADLINE: Duration = Duration::from_secs(20);
 /// Download progress is reported in steps of this many bytes.
 const PROGRESS_STEP: u64 = 4_000_000;

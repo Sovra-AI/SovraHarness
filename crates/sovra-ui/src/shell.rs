@@ -26,7 +26,6 @@ use crate::chat_view::{ChatPresentation, render_chat_column};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::knowledge_view::render_knowledge_view;
 use crate::login::render_login_screen;
-use crate::my_ais_view::render_my_ais_view;
 use crate::schedules_view::render_schedules_view;
 use crate::sidebar::{SidebarChrome, render_sidebar};
 
@@ -409,6 +408,8 @@ impl Shell {
             let models = models.clone();
             cx.new(|cx| crate::ai_tiers_view::AiTiersView::new(models, window, cx))
         };
+        // Models draws it under the chat AI.
+        models.update(cx, |models, _| models.ai_tiers = Some(ai_tiers.downgrade()));
         let memory_view =
             cx.new(|cx| crate::memory_view::MemoryView::new(models.clone(), window, cx));
         let models_navigation = cx.subscribe_in(
@@ -1805,7 +1806,6 @@ impl Shell {
                 self.microsoft_card.update(cx, |_, cx| cx.notify());
             }
             NavTab::Chat
-            | NavTab::MyAis
             | NavTab::Models
             | NavTab::Schedules
             | NavTab::Skills
@@ -2256,10 +2256,7 @@ impl Shell {
             }
             cx.notify();
         });
-        if matches!(
-            tab,
-            NavTab::MyAis | NavTab::Models | NavTab::Settings | NavTab::Connections
-        ) {
+        if matches!(tab, NavTab::Models | NavTab::Settings | NavTab::Connections) {
             let _ = cx
                 .global::<RuntimeClient>()
                 .0
@@ -2332,7 +2329,14 @@ impl Shell {
         self.models.clone()
     }
 
-    /// The chat thinking picker My AIs and the composer both show.
+    /// Opens Models at **Your chat AI**: the chat AI, how long it thinks and an AI per
+    /// question difficulty. This is where the My AIs page went. The section is the
+    /// top of the model home, which opening Models shows from its top.
+    pub fn open_chat_ai(&mut self, cx: &mut Context<Self>) {
+        self.select_tab(NavTab::Models, cx);
+    }
+
+    /// The chat thinking picker Models and the composer both show.
     pub(crate) fn ai_tiers(&self) -> &Entity<crate::ai_tiers_view::AiTiersView> {
         &self.ai_tiers
     }
@@ -2449,7 +2453,19 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// Metadata about sidebar pages for paired phone snapshots.
+    pub(crate) fn nav_tabs_snapshot(&self, cx: &App) -> serde_json::Value {
+        let connections_summary = self.models.read(cx).connection_nav_summary();
+        crate::sidebar::nav_tabs_snapshot(&self.state, connections_summary.as_deref())
+    }
+
     pub fn logout(&mut self, cx: &mut Context<Self>) {
+        if crate::remote_control_view::decline_phone_action(
+            "Sign out directly on your computer.",
+            cx,
+        ) {
+            return;
+        }
         self.cancel_preparation(cx);
         self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
         self.voice.open = false;
@@ -2964,6 +2980,25 @@ impl Shell {
         });
         self.annotate_skill(window, cx);
         self.refresh(cx);
+    }
+
+    /// Populate and submit the Chat composer for an atomic phone request.
+    /// Dismisses autocomplete so bare `/skill` or `@project` text submits directly
+    /// instead of only inserting a suggestion chip.
+    pub(crate) fn submit_phone_chat(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (String, Option<String>) {
+        self.fill_composer_draft(text, window, cx);
+        self.skill_menu.dismissed = true;
+        self.skill_menu.notice = None;
+        self.submit_composer(window, cx);
+        (
+            self.state.session_id.clone(),
+            self.skill_menu.notice.clone(),
+        )
     }
 
     fn say_enabled(&self) -> bool {
@@ -4613,9 +4648,6 @@ impl Shell {
                     NavTab::Code => self.code_view.clone().into_any_element(),
                     NavTab::Projects => self.render_studio(cx),
                     NavTab::Training => self.training_view.clone().into_any_element(),
-                    NavTab::MyAis => {
-                        render_my_ais_view(&self.models, &self.ai_tiers, cx).into_any_element()
-                    }
                     NavTab::Schedules => render_schedules_view(
                         &self.state,
                         &crate::schedules_view::ScheduleForm {
@@ -4686,6 +4718,7 @@ impl Shell {
                                     .child(
                                         design::button("saved-work-artifacts", "Library", cx)
                                             .selected(self.saved_page == SavedPage::Work)
+                                            .toggled(self.saved_page == SavedPage::Work)
                                             .on_click(cx.listener(|shell, _, _, cx| {
                                                 shell.saved_page = SavedPage::Work;
                                                 cx.notify();
@@ -4696,6 +4729,7 @@ impl Shell {
                                         // label stays short so the row never wraps in a small window.
                                         design::button("saved-work-decisions", "Records", cx)
                                             .selected(self.saved_page != SavedPage::Work)
+                                            .toggled(self.saved_page != SavedPage::Work)
                                             .on_click(cx.listener(|shell, _, _, cx| {
                                                 shell.open_decisions(cx);
                                             })),

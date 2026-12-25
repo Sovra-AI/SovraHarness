@@ -46,20 +46,23 @@ impl ModelsView {
                 })),
         );
         if let Some(host) = &self.terminal.host {
+            let host_text = format!(
+                "This computer: {} · {} · starts in {}",
+                host.os_version,
+                host.shell.label(),
+                host.working_dir
+            );
             section = section.child(
                 div()
                     .id("terminal-host")
                     .test_support()
+                    .role(Role::Note)
+                    .aria_label(host_text.clone())
                     .min_w_0()
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(t.text_secondary)
                     .whitespace_normal()
-                    .child(format!(
-                        "This computer: {} · {} · starts in {}",
-                        host.os_version,
-                        host.shell.label(),
-                        host.working_dir
-                    )),
+                    .child(host_text),
             );
         }
         // Said once at start-up when the saved rules could not be used.
@@ -109,6 +112,8 @@ impl ModelsView {
                             div()
                                 .id(("terminal-rule", index))
                                 .test_support()
+                                .role(Role::Note)
+                                .aria_label(format!("{rule} …"))
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()

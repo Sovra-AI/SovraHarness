@@ -708,7 +708,8 @@ mod tests {
     #[test]
     fn codex_uses_name_instead_of_prompt_and_never_attaches_an_unowned_turn() {
         let root = tempfile::tempdir().unwrap();
-        let db = Connection::open(root.path().join("state_5.sqlite")).unwrap();
+        let home = root.path().canonicalize().unwrap();
+        let db = Connection::open(home.join("state_5.sqlite")).unwrap();
         db.execute_batch("CREATE TABLE threads(id,cwd,name,agent_nickname,updated_at,git_branch,archived,originator,title);").unwrap();
         for (id, name, archived, folder) in [
             (A, Some("Review"), 0, "/repo"),
@@ -718,7 +719,7 @@ mod tests {
         ] {
             db.execute("INSERT INTO threads VALUES (?,?,?,NULL,unixepoch(),'feature',?,'codex-tui','private')",rusqlite::params![id,folder,name,archived]).unwrap();
         }
-        let history = Connection::open(root.path().join("thread_history_1.sqlite")).unwrap();
+        let history = Connection::open(home.join("thread_history_1.sqlite")).unwrap();
         history.execute_batch("CREATE TABLE thread_turns(thread_id,turn_id,rollout_ordinal,status);
                                CREATE TABLE thread_items(thread_id,turn_id,rollout_ordinal,item_type);").unwrap();
         for id in [A, B] {
@@ -736,7 +737,7 @@ mod tests {
             ..Agent::default()
         }];
         let mut rows = Vec::new();
-        codex(root.path(), &["/repo".into()], &mut live, &mut rows);
+        codex(&home, &["/repo".into()], &mut live, &mut rows);
         assert_eq!(rows.len(), 1);
         assert_eq!(live[0].title.as_deref(), Some("Review"));
         assert_eq!(live[0].summary.as_deref(), Some("Searching the web"));
@@ -829,7 +830,8 @@ mod tests {
     #[test]
     fn codex_reads_recent_visible_turns_only_for_the_exact_thread_and_folder() {
         let root = tempfile::tempdir().unwrap();
-        let folder = root.path().join(".codex");
+        let home = root.path().canonicalize().unwrap();
+        let folder = home.join(".codex");
         fs::create_dir_all(&folder).unwrap();
         let state = Connection::open(folder.join("state_5.sqlite")).unwrap();
         state
@@ -864,7 +866,7 @@ mod tests {
         }
         history.execute("INSERT INTO thread_items VALUES (?,42,'webSearch','private'), (?,43,'commandExecution','private')",[A,A]).unwrap();
         let mut row = session(Provider::Codex, A, "/repo".into());
-        let entries = read_turns(root.path(), &row);
+        let entries = read_turns(&home, &row);
         assert_eq!(entries.len(), 40);
         assert_eq!(entries[0].text, "Reply 3");
         assert_eq!(entries[38].text, "Reply 41");
@@ -876,8 +878,8 @@ mod tests {
                 rusqlite::params![A, private.to_string()],
             )
             .unwrap();
-        assert_eq!(read_turns(root.path(), &row), entries);
+        assert_eq!(read_turns(&home, &row), entries);
         row.folder = "/repo/other".into();
-        assert_eq!(read_turns(root.path(), &row), Vec::<Entry>::new());
+        assert_eq!(read_turns(&home, &row), Vec::<Entry>::new());
     }
 }

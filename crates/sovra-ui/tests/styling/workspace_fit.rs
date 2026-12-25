@@ -441,24 +441,6 @@ fn workspace_pages_follow_the_pane(cx: &mut TestAppContext) {
                     assert_centred(composer, main, "chat");
                 }
 
-                shell.update(cx, |shell, cx| shell.select_tab(NavTab::MyAis, cx));
-                check_page(
-                    window,
-                    cx,
-                    &fit,
-                    "sovra-my-ais-view",
-                    "open-models-catalog-btn",
-                    Some(CappedColumn {
-                        id: "my-ais-column",
-                        cap: |tokens| tokens.layout.reading_width,
-                    }),
-                );
-                inside_window(
-                    window.find("my-ais-current-choice").bounds(),
-                    fit.window_px,
-                    "current AI choice",
-                );
-
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Schedules, cx));
                 check_page(
                     window,
@@ -563,6 +545,9 @@ fn workspace_pages_follow_the_pane(cx: &mut TestAppContext) {
                         cap: |tokens| tokens.layout.reading_width,
                     }),
                 );
+                for part in ["models-chat-ai", "ai-tiers", "models-browse-section"] {
+                    inside_window(window.find(part).bounds(), fit.window_px, part);
+                }
 
                 shell.update(cx, Shell::logout);
                 check_page(

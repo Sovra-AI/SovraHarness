@@ -41,7 +41,6 @@ mod model_connection_editor;
 mod model_details;
 mod model_home;
 mod models_view;
-mod my_ais_view;
 mod native_surface;
 mod notifications_view;
 mod onboarding_bar;

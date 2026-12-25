@@ -86,8 +86,25 @@ impl ModelsView {
                 .setup
                 .as_ref()
                 .map_or("your Pi", |setup| setup.host.as_str());
-            panel = panel.child(caption(format!("You're connecting to {host}. Confirm this is your computer. Sovra will remember its identity and stop if it changes."), cx))
-                .child(caption(format!("Connection identity: {fingerprint}"), cx));
+            let explain = format!(
+                "You're connecting to {host}. Confirm this is your computer. Sovra will remember its identity and stop if it changes."
+            );
+            let identity = format!("Connection identity: {fingerprint}");
+            panel = panel
+                .child(
+                    caption(explain.clone(), cx)
+                        .id("pi-pairing-explain")
+                        .test_support()
+                        .role(gpui_kit::Role::Alert)
+                        .aria_label(explain),
+                )
+                .child(
+                    caption(identity.clone(), cx)
+                        .id("pi-pairing-fingerprint")
+                        .test_support()
+                        .role(gpui_kit::Role::Note)
+                        .aria_label(identity),
+                );
         }
         if pairing.busy()
             && let Some(request_id) = pairing.request_id

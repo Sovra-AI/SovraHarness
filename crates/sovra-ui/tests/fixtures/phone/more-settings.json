@@ -1,0 +1,2901 @@
+{
+  "elements": [
+    {
+      "target": "d2abf3774f7244a9",
+      "visible": true,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1280.0,
+        "height": 34.0
+      }
+    },
+    {
+      "target": "31c0045311cfcfaa",
+      "label": "Phone control is on. Open phone controls",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1081.0,
+        "y": 0.0,
+        "width": 169.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "35bbf3fe1309404d",
+      "label": "Notifications",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1250.0,
+        "y": 0.0,
+        "width": 22.0,
+        "height": 33.0
+      }
+    },
+    {
+      "target": "22797b7906a2449b",
+      "visible": true,
+      "bounds": {
+        "x": 12.0,
+        "y": 7.5,
+        "width": 1069.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "9a99a0da72b643be",
+      "visible": true,
+      "bounds": {
+        "x": 0.0,
+        "y": 34.0,
+        "width": 256.0,
+        "height": 840.0
+      }
+    },
+    {
+      "target": "700e7edee6710834",
+      "visible": true,
+      "bounds": {
+        "x": 0.0,
+        "y": 34.0,
+        "width": 1280.0,
+        "height": 840.0
+      }
+    },
+    {
+      "target": "acb17d37949d25e4",
+      "visible": true,
+      "bounds": {
+        "x": 256.0,
+        "y": 34.0,
+        "width": 1024.0,
+        "height": 840.0
+      }
+    },
+    {
+      "target": "d9ba13a38c2117d2",
+      "label": "Collapse sidebar",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 221.0,
+        "y": 42.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "cba9fd0619264c20",
+      "label": "Settings",
+      "role": "ScrollView",
+      "visible": true,
+      "bounds": {
+        "x": 280.0,
+        "y": 58.0,
+        "width": 976.0,
+        "height": 792.0
+      }
+    },
+    {
+      "target": "4c5c11b4d3ad55ea",
+      "label": "Settings",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 58.0,
+        "width": 768.0,
+        "height": 62.5
+      }
+    },
+    {
+      "target": "1b6ad63cee12b4bc",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 58.0,
+        "width": 768.0,
+        "height": 2737.0
+      }
+    },
+    {
+      "target": "42dee53508a8b0f7",
+      "label": "Start a fresh conversation",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 78.0,
+        "width": 239.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "a5443634239d8008",
+      "label": "Chat",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 122.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "26b67759e133e69e",
+      "label": "Sidebar navigation",
+      "role": "ScrollView",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 122.0,
+        "width": 239.0,
+        "height": 430.0
+      }
+    },
+    {
+      "target": "49baa668d82fd341",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 127.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "77bf065c082cfbde",
+      "label": "This computer",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 128.5,
+        "width": 144.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c951b63fe29f1a1a",
+      "label": "Take a tour",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1025.0,
+        "y": 128.5,
+        "width": 127.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "bebb62055f4cf2d3",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 129.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "008e798a9ea6721d",
+      "label": "Projects",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 152.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "bdb48df5ba3d18ab",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 157.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "9520b5f0c0228310",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 159.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "984577e514b74226",
+      "label": "Code",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 182.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "9878faac503730ed",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 187.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "bea351b7248378db",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 188.5,
+        "width": 768.0,
+        "height": 170.5
+      }
+    },
+    {
+      "target": "0b0aad8f6aed6c1f",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 189.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "d3ff294dceeb4caf",
+      "label": "Appearance",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 205.5,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "90e98a163d584167",
+      "label": "Skills",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 212.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "5b0ce1913ed0a66e",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 217.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "8ddcc3232134f8bb",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 219.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "301f0aa55c947617",
+      "label": "Choose a light or dark workspace.",
+      "role": "Note",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 236.0,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "c8c966cffcea70b8",
+      "label": "Plugins",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 242.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "f118d0692bf3855e",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 247.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "cb1564878bd678cb",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 249.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "c1d1e640b2065498",
+      "label": "Light appearance",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 262.0,
+        "width": 76.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "b2de21e6742cd532",
+      "label": "Dark appearance",
+      "role": "Button",
+      "visible": true,
+      "checked": true,
+      "bounds": {
+        "x": 481.0,
+        "y": 262.0,
+        "width": 68.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "1023d34322b372cb",
+      "label": "Team",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 272.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "494242aa047ce4b3",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 277.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "283036f5398a10d5",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 279.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "d0d53b608bd16508",
+      "label": "Artifacts",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 302.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "8585969e92775f93",
+      "label": "Make text smaller",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 481.0,
+        "y": 306.0,
+        "width": 51.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "34ccf7a3e0590623",
+      "label": "Text size 100%, reset to 100%",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 536.0,
+        "y": 306.0,
+        "width": 68.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "55a072f3a352470a",
+      "label": "Make text larger",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 608.0,
+        "y": 306.0,
+        "width": 51.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "e772166e5238708c",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 307.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "c484af77ab2fd497",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 309.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "b3424ebb740a663b",
+      "label": "Schedules",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 332.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "241ea08a67ce6801",
+      "label": "2",
+      "visible": true,
+      "bounds": {
+        "x": 223.0,
+        "y": 335.0,
+        "width": 16.0,
+        "height": 22.0
+      }
+    },
+    {
+      "target": "2c65a65b6b6cf4c0",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 337.0,
+        "width": 177.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "7d80bd360898c21b",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 339.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "109b160692323714",
+      "label": "Groups",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 362.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "184dda17ae720303",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 367.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "b648b7b1950da9cb",
+      "label": "Bug reports",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 367.0,
+        "width": 768.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "2898a92c4b10bd1c",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 369.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "8bfd651b341a5c87",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 392.0,
+        "width": 239.0,
+        "height": 26.0
+      }
+    },
+    {
+      "target": "97836ea804fa8810",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 411.0,
+        "width": 768.0,
+        "height": 218.5
+      }
+    },
+    {
+      "target": "b682ee9c63b3b7ea",
+      "label": "Models",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 420.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "c194f339de850a0c",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 425.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "550e6fdb42627678",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 427.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "8efe5ed6bf192232",
+      "label": "Language",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 428.0,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "2426ed0233cc828d",
+      "label": "Training",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 450.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "56605294b9fd2c52",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 455.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "46bfeda62c720106",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 457.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "6b9bac1a47cb2f05",
+      "label": "Choose the language for chrome and replies. Saved like appearance.",
+      "role": "Note",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 458.5,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "20187da5ce12f22f",
+      "label": "Knowledge",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 480.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "0a527c2563023ef7",
+      "label": "العربية (Arabic)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 484.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "5ccc05df2b19b1b5",
+      "label": "Languages",
+      "role": "ScrollView",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 484.5,
+        "width": 734.0,
+        "height": 128.0
+      }
+    },
+    {
+      "target": "16b27d3df86cba25",
+      "label": "English",
+      "role": "Button",
+      "visible": true,
+      "checked": true,
+      "bounds": {
+        "x": 574.0,
+        "y": 484.5,
+        "width": 93.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "75f899f0aa9bbb4c",
+      "label": "Français (French)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 671.0,
+        "y": 484.5,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "18b259879d50f968",
+      "label": "Español (Spanish)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 852.0,
+        "y": 484.5,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "9bb360cdbae07c25",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 485.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "c456e295004c5557",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 487.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "2835269911d5d8dd",
+      "label": "Connections",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 8.0,
+        "y": 510.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "712d9139f3d2879d",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 515.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "159b9d6bdfa5e4c5",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 517.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "7d807a5c005c7165",
+      "label": "中文 (Chinese)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 524.5,
+        "width": 135.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "134394e8d40e6ae7",
+      "label": "繁體中文 (Chinese (Traditional))",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 540.0,
+        "y": 524.5,
+        "width": 270.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "64a201859497b369",
+      "label": "日本語 (Japanese)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 814.0,
+        "y": 524.5,
+        "width": 152.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "5f2b2bf703a956d2",
+      "label": "हिन्दी (Hindi)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 970.0,
+        "y": 524.5,
+        "width": 152.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "40a09e5f2be07efd",
+      "label": "Settings",
+      "role": "Button",
+      "visible": true,
+      "checked": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 540.0,
+        "width": 239.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "45d6dd203463c2d0",
+      "visible": true,
+      "bounds": {
+        "x": 38.0,
+        "y": 545.0,
+        "width": 201.0,
+        "height": 17.5
+      }
+    },
+    {
+      "target": "c03d933a6c48915b",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 547.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "99107e8129095e2c",
+      "label": "Português (Portuguese)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 564.5,
+        "width": 219.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "f5dd818091ee3dcd",
+      "label": "Русский (Russian)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 624.0,
+        "y": 564.5,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d0cc7302bc732a7e",
+      "label": "Deutsch (German)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 805.0,
+        "y": 564.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "2f64222e80d09f02",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 569.0,
+        "width": 239.0,
+        "height": 200.0
+      }
+    },
+    {
+      "target": "3df05a2b7320f388",
+      "visible": true,
+      "bounds": {
+        "x": 33.0,
+        "y": 572.0,
+        "width": 205.0,
+        "height": 24.0
+      }
+    },
+    {
+      "target": "d099b0fdd8f0f796",
+      "label": "Search chats",
+      "role": "TextInput",
+      "visible": true,
+      "bounds": {
+        "x": 41.0,
+        "y": 574.0,
+        "width": 189.0,
+        "height": 20.0
+      }
+    },
+    {
+      "target": "0f8a2373a584d7d1",
+      "label": "Filter conversations",
+      "role": "RadioGroup",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 603.0,
+        "width": 239.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "565ae45ef2bc29e1",
+      "label": "Italiano (Italian)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 604.5,
+        "width": 186.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "cadc07da2983c82a",
+      "label": "한국어 (Korean)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 591.0,
+        "y": 604.5,
+        "width": 135.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "5e9fdec1c19eb76c",
+      "label": "Türkçe (Turkish)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 730.0,
+        "y": 604.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "4fa3ffe834a1277f",
+      "label": "Nederlands (Dutch)",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 903.0,
+        "y": 604.5,
+        "width": 186.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "6fb212dabe78a600",
+      "label": "Chats",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 10.0,
+        "y": 605.0,
+        "width": 116.5,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "178a26d6faf8ac48",
+      "label": "Scheduled",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 128.5,
+        "y": 605.0,
+        "width": 116.5,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "fdbc433a145a11e9",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 637.5,
+        "width": 768.0,
+        "height": 126.5
+      }
+    },
+    {
+      "target": "8096a837fc9e971c",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 639.0,
+        "width": 239.0,
+        "height": 70.0
+      }
+    },
+    {
+      "target": "3818deb9febbdc03",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 639.0,
+        "width": 239.0,
+        "height": 130.0
+      }
+    },
+    {
+      "target": "f90bde40f30f8cbc",
+      "label": "Connections",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 654.5,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "fdb0f6962d373d0c",
+      "label": "AI, WhatsApp, Telegram, Google, and services you already use live on their own page.",
+      "role": "Note",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 685.0,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "983291d08b58e86a",
+      "label": "Open Connections",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 711.0,
+        "width": 734.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "ddf953665cf2af7c",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 772.0,
+        "width": 768.0,
+        "height": 144.5
+      }
+    },
+    {
+      "target": "24e2b82345ee55ff",
+      "label": "Take a guided tour",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 782.0,
+        "width": 239.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "09a317f493bf0839",
+      "label": "Groups",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 789.0,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "caf86e35282648fe",
+      "label": "Share notes, documents and helpers with your family or team. Groups has its own page now, with everything explained step by step.",
+      "role": "Note",
+      "visible": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 819.5,
+        "width": 734.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "83ca9037adf68182",
+      "label": "Sign out",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 822.0,
+        "width": 239.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "eda6eb50c362a0f5",
+      "visible": true,
+      "bounds": {
+        "x": 8.0,
+        "y": 878.5,
+        "width": 60.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "c55368a9ecec299c",
+      "label": "Sovra",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 1255.0,
+        "y": 878.5,
+        "width": 17.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "d59b07b0e5f96e9a",
+      "visible": false,
+      "bounds": {
+        "x": 1280.0,
+        "y": 16.5,
+        "width": 0.0,
+        "height": 0.0
+      }
+    },
+    {
+      "target": "896f2cee9cb74821",
+      "label": "Polski (Polish)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 644.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "81c62cb62fff045e",
+      "label": "Tiếng Việt (Vietnamese)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 566.0,
+        "y": 644.5,
+        "width": 228.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "2ba05e5ce5a38d1e",
+      "label": "ไทย (Thai)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 798.0,
+        "y": 644.5,
+        "width": 119.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d35e69fadafae1ff",
+      "label": "Bahasa Indonesia (Indonesian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 684.5,
+        "width": 278.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "f9f1c712bd9e666f",
+      "label": "Bahasa Melayu (Malay)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 683.0,
+        "y": 684.5,
+        "width": 211.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "45b61e95ee359e1e",
+      "label": "Українська (Ukrainian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 898.0,
+        "y": 684.5,
+        "width": 219.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "e2d7b3e67e73169b",
+      "label": "Svenska (Swedish)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 724.5,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "67e0e85774bfc16c",
+      "label": "Dansk (Danish)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 582.0,
+        "y": 724.5,
+        "width": 152.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "e75e14d62a441a7b",
+      "label": "Suomi (Finnish)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 738.0,
+        "y": 724.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "a52ab562398d53bc",
+      "label": "Norsk (Norwegian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 903.0,
+        "y": 724.5,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "04db888cd527e184",
+      "label": "Čeština (Czech)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 764.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "ff035efd205eb81f",
+      "label": "Ελληνικά (Greek)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 566.0,
+        "y": 764.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0052271220cb128e",
+      "label": "עברית (Hebrew)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 739.0,
+        "y": 764.5,
+        "width": 152.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "8d59f9483e3f3ac4",
+      "label": "فارسی (Persian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 895.0,
+        "y": 764.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "00a753eaf63f8102",
+      "label": "اردو (Urdu)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 804.5,
+        "width": 127.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0caa350064889cf2",
+      "label": "বাংলা (Bengali)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 532.0,
+        "y": 804.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "ace9a9f16c4b6b77",
+      "label": "தமிழ் (Tamil)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 697.0,
+        "y": 804.5,
+        "width": 144.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "bceab99037f567d6",
+      "label": "తెలుగు (Telugu)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 845.0,
+        "y": 804.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c5d66516c199ac9c",
+      "label": "मराठी (Marathi)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 844.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "812780dea9a024a6",
+      "label": "ગુજરાતી (Gujarati)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 566.0,
+        "y": 844.5,
+        "width": 186.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d1194ca76e0accbd",
+      "label": "ಕನ್ನಡ (Kannada)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 756.0,
+        "y": 844.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "ce11f5f038f96e4a",
+      "label": "മലയാളം (Malayalam)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 921.0,
+        "y": 844.5,
+        "width": 186.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "7dad49fec3187506",
+      "label": "Open Groups",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 863.5,
+        "width": 125.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "4fc1b53ae6f75d9b",
+      "label": "ਪੰਜਾਬੀ (Punjabi)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 884.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "759e6f821f1e3491",
+      "label": "Kiswahili (Swahili)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 574.0,
+        "y": 884.5,
+        "width": 194.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "67c658b500f7d51d",
+      "label": "አማርኛ (Amharic)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 772.0,
+        "y": 884.5,
+        "width": 152.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "5f8046a0d4853d23",
+      "label": "Hausa",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 928.0,
+        "y": 884.5,
+        "width": 76.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "9da6b2ce0ca07151",
+      "visible": false,
+      "bounds": {
+        "x": 384.0,
+        "y": 924.5,
+        "width": 768.0,
+        "height": 248.5
+      }
+    },
+    {
+      "target": "2c1cef3407afbdf4",
+      "label": "Yorùbá (Yoruba)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 924.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "2e79bfe7afa08d8c",
+      "label": "Igbo",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 566.0,
+        "y": 924.5,
+        "width": 68.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "607b7a7f17f1821d",
+      "label": "isiZulu (Zulu)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 638.0,
+        "y": 924.5,
+        "width": 152.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "2103487d08550633",
+      "label": "Afrikaans",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 794.0,
+        "y": 924.5,
+        "width": 110.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "1d48ffaf0ea0931e",
+      "label": "Română (Romanian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 908.0,
+        "y": 924.5,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0c9b494a3b92b424",
+      "label": "Development mode",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 941.5,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "d6ffbcb497799fcf",
+      "label": "Magyar (Hungarian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 964.5,
+        "width": 186.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "ef0742a90145a39e",
+      "label": "Български (Bulgarian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 591.0,
+        "y": 964.5,
+        "width": 211.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "967b3aaf3c70df02",
+      "label": "Hrvatski (Croatian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 806.0,
+        "y": 964.5,
+        "width": 194.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c2236e9ab86b8fff",
+      "label": "Let coding assistants inspect and test this app through a local MCP connection. They can operate real controls and change your data. Use a test workspace for destructive tests.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 972.0,
+        "width": 734.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "fceff94416a04ab6",
+      "label": "Slovenčina (Slovak)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1004.5,
+        "width": 194.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d5049799c8ed405b",
+      "label": "Slovenščina (Slovenian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 599.0,
+        "y": 1004.5,
+        "width": 228.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "e8f2b7a3158309be",
+      "label": "Lietuvių (Lithuanian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 831.0,
+        "y": 1004.5,
+        "width": 211.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "3f4b5ed6157458dc",
+      "label": "Enable development mode",
+      "role": "CheckBox",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1016.0,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "cc2ecf9dee8ec498",
+      "label": "Off · coding assistants cannot control Sovra",
+      "role": "Status",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1042.0,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "7acfc50739d3e883",
+      "label": "Latviešu (Latvian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1044.5,
+        "width": 186.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "45ec432da38819a9",
+      "label": "Eesti (Estonian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 591.0,
+        "y": 1044.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "601b82aadd1c138d",
+      "label": "Српски (Serbian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 764.0,
+        "y": 1044.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d686ab9c038f2710",
+      "label": "Bosanski (Bosnian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 937.0,
+        "y": 1044.5,
+        "width": 186.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "deed1c9d069e8397",
+      "label": "Македонски (Macedonian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1084.5,
+        "width": 228.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "50c626bfc6c8d490",
+      "label": "Shqip (Albanian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 633.0,
+        "y": 1084.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "af47bfbeb36085fa",
+      "label": "ქართული (Georgian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 806.0,
+        "y": 1084.5,
+        "width": 186.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "8a441180aecbcc00",
+      "label": "",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1094.0,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "5bd21cab045f5383",
+      "label": "Copy connection command",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1120.0,
+        "width": 734.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "37f41ffa3d925ed8",
+      "label": "Հայերեն (Armenian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1124.5,
+        "width": 186.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "838dac8f080d959c",
+      "label": "Azərbaycan (Azerbaijani)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 591.0,
+        "y": 1124.5,
+        "width": 236.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "897e8cd60f043ca8",
+      "label": "Қазақша (Kazakh)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 831.0,
+        "y": 1124.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0567adf0b8d450e7",
+      "label": "Oʻzbekcha (Uzbek)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1164.5,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "02c6d70b654ca90e",
+      "label": "Монгол (Mongolian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 582.0,
+        "y": 1164.5,
+        "width": 186.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "8f3bbd062d47f10f",
+      "label": "नेपाली (Nepali)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 772.0,
+        "y": 1164.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "22dc73c1564ff247",
+      "label": "සිංහල (Sinhala)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 937.0,
+        "y": 1164.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "6d42a509c0be4015",
+      "visible": false,
+      "bounds": {
+        "x": 384.0,
+        "y": 1181.0,
+        "width": 768.0,
+        "height": 173.5
+      }
+    },
+    {
+      "target": "62705604192ebf24",
+      "label": "Sovra version",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1198.0,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "4eb6b2229e3c4e6e",
+      "label": "မြန်မာ (Burmese)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1204.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d27724ab48e3fe1d",
+      "label": "ខ្មែរ (Khmer)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 574.0,
+        "y": 1204.5,
+        "width": 144.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "f3c80f5970854cc0",
+      "label": "ລາວ (Lao)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 722.0,
+        "y": 1204.5,
+        "width": 110.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "170d09147bd76070",
+      "label": "Tagalog",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 836.0,
+        "y": 1204.5,
+        "width": 93.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "6a9e9778444d5b3c",
+      "label": "Català (Catalan)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 933.0,
+        "y": 1204.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0911a0b3497f2512",
+      "label": "Sovra looks for new versions by itself. When one is released, the bell says so straight away, and one click installs it. Your chats and settings stay as they are.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1228.5,
+        "width": 734.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "7a5d5411a458a2bc",
+      "label": "Euskara (Basque)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1244.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "588e627e95586771",
+      "label": "Galego (Galician)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 574.0,
+        "y": 1244.5,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "a82522551fc23240",
+      "label": "Cymraeg (Welsh)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 755.0,
+        "y": 1244.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d97d6d8043631a69",
+      "label": "Gaeilge (Irish)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 920.0,
+        "y": 1244.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "79380279f99d599b",
+      "label": "You have Sovra .",
+      "role": "Status",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1272.5,
+        "width": 734.0,
+        "height": 21.0
+      }
+    },
+    {
+      "target": "d0f7c13d8fe8479e",
+      "label": "Íslenska (Icelandic)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1284.5,
+        "width": 202.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "6c5dbd99d39c9fa4",
+      "label": "Malti (Maltese)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 607.0,
+        "y": 1284.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "07e6c6f47acf58e7",
+      "label": "Lëtzebuergesch (Luxembourgish)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 772.0,
+        "y": 1284.5,
+        "width": 286.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c539d36a77e1f8e7",
+      "label": "Check for updates",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1301.5,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "2222e346f2359e42",
+      "label": "Беларуская (Belarusian)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1324.5,
+        "width": 228.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "4001b1dc2dc86e06",
+      "label": "پښتو (Pashto)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 633.0,
+        "y": 1324.5,
+        "width": 144.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "7bc287b8295ad89f",
+      "label": "سنڌي (Sindhi)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 781.0,
+        "y": 1324.5,
+        "width": 144.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0c44bcd96e6846e0",
+      "label": "Kurdî (Kurdish)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 929.0,
+        "y": 1324.5,
+        "width": 161.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "57d9c2b62be416b9",
+      "visible": false,
+      "bounds": {
+        "x": 384.0,
+        "y": 1362.5,
+        "width": 768.0,
+        "height": 191.5
+      }
+    },
+    {
+      "target": "130ca45320619d8f",
+      "label": "کوردیی ناوەندی (Central Kurdish)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1364.5,
+        "width": 303.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "09b30005da2d7ac9",
+      "label": "ייִדיש (Yiddish)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 708.0,
+        "y": 1364.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "96f8ca80b369108c",
+      "label": "ދިވެހި (Dhivehi)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 881.0,
+        "y": 1364.5,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c047cbc84831cbdf",
+      "label": "When you close Sovra",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1379.5,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "75499ad4dc084726",
+      "label": "ئۇيغۇرچە (Uyghur)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1404.5,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "15bed815b6bd9c1e",
+      "label": "Soomaali (Somali)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 582.0,
+        "y": 1404.5,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d9651681b7e68b38",
+      "label": "Kinyarwanda",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 763.0,
+        "y": 1404.5,
+        "width": 127.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "a0aaecd6eb67f6e1",
+      "label": "If sessions are working, or something else is running, only the window closes and the work carries on. Open Sovra again to see it. If nothing is running, Sovra quits. A crash, an update, or signing out of the computer, restarting it or turning it off stops your sessions.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1410.0,
+        "width": 734.0,
+        "height": 54.0
+      }
+    },
+    {
+      "target": "f72071f1149f707c",
+      "label": "Kreyòl ayisyen (Haitian Creole)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1444.5,
+        "width": 295.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "8af06baf4ef15878",
+      "label": "Basa Jawa (Javanese)",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 700.0,
+        "y": 1444.5,
+        "width": 202.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "aa1ecb7714c9086b",
+      "label": "Nothing is running.",
+      "role": "Status",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1472.0,
+        "width": 734.0,
+        "height": 21.0
+      }
+    },
+    {
+      "target": "1f284286cbe1ddb1",
+      "label": "Quit Sovra",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1501.0,
+        "width": 119.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "ef9dd5283117d41f",
+      "visible": false,
+      "bounds": {
+        "x": 384.0,
+        "y": 1562.0,
+        "width": 768.0,
+        "height": 236.5
+      }
+    },
+    {
+      "target": "58ea214409d9d2ce",
+      "label": "Personal instructions",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1579.0,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "62ee7dc59ce02643",
+      "label": "Tell Sovra what to keep in mind in every chat: your work, preferences, or how you like answers.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1609.5,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "a692261d154f2628",
+      "label": "Explain simply (no jargon)",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1661.5,
+        "width": 251.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "087bb3bc95ed024c",
+      "label": "Short bullet points",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 656.0,
+        "y": 1661.5,
+        "width": 192.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "22c4c0863f0d05c8",
+      "label": "Step-by-step helper",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 852.0,
+        "y": 1661.5,
+        "width": 192.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "7d01dbee6ca13fda",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1705.5,
+        "width": 734.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "b6867bd3cd322f4b",
+      "label": "Always-on context and custom instructions",
+      "role": "TextInput",
+      "visible": false,
+      "bounds": {
+        "x": 412.0,
+        "y": 1711.5,
+        "width": 712.0,
+        "height": 20.0
+      }
+    },
+    {
+      "target": "b1eb3c842c440e78",
+      "label": "Save instructions",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1745.5,
+        "width": 175.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "a57a3580ebb92c45",
+      "visible": false,
+      "bounds": {
+        "x": 384.0,
+        "y": 1806.5,
+        "width": 768.0,
+        "height": 444.5
+      }
+    },
+    {
+      "target": "9b5b29c5dbbcd329",
+      "label": "Memory & tools",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1823.5,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "45318cfab1a944e9",
+      "label": "Choose what Sovra can use to help you.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 1854.0,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "02606492626e97a5",
+      "label": "Simple & Friendly",
+      "role": "Button",
+      "visible": false,
+      "checked": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 1902.0,
+        "width": 177.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d86e0be80bbc6e23",
+      "label": "Balanced & Clear",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 582.0,
+        "y": 1902.0,
+        "width": 169.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "629d4d789090993e",
+      "label": "Short & Direct",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 755.0,
+        "y": 1902.0,
+        "width": 152.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "a7237e7049d67e35",
+      "label": "Step-by-Step Guide",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 911.0,
+        "y": 1902.0,
+        "width": 186.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "36c2fff85ae02c8e",
+      "label": "Remember across conversations",
+      "role": "CheckBox",
+      "visible": false,
+      "checked": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 1968.0,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "9a855fe8bdc34332",
+      "label": "Interactive answers",
+      "role": "CheckBox",
+      "visible": false,
+      "checked": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 2050.0,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "caf0d99ab94ab23d",
+      "label": "Web search",
+      "role": "CheckBox",
+      "visible": false,
+      "checked": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 2114.0,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "adf2b228111c7ef6",
+      "label": "Confirm important actions",
+      "role": "CheckBox",
+      "visible": false,
+      "checked": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 2178.0,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "aa98dbaeba634000",
+      "visible": false,
+      "bounds": {
+        "x": 384.0,
+        "y": 2259.0,
+        "width": 768.0,
+        "height": 207.5
+      }
+    },
+    {
+      "target": "231ec420a30bf210",
+      "label": "Terminal",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 2276.0,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "0fc2b91bd9e7d403",
+      "label": "Let Sovra run commands on this computer, like a helper typing into the terminal for you. Anything that changes files, installs software or uses the internet waits for your OK. Commands that only look at things run straight away.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 2306.5,
+        "width": 734.0,
+        "height": 54.0
+      }
+    },
+    {
+      "target": "5f2d6efb663363c1",
+      "label": "Let Sovra use the terminal",
+      "role": "CheckBox",
+      "visible": false,
+      "checked": true,
+      "bounds": {
+        "x": 401.0,
+        "y": 2368.5,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "1e65a103d1de287a",
+      "visible": false,
+      "bounds": {
+        "x": 384.0,
+        "y": 2474.5,
+        "width": 768.0,
+        "height": 320.5
+      }
+    },
+    {
+      "target": "2a4ccb6ba835ed0b",
+      "label": "Server connection · Alpha",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 2491.5,
+        "width": 734.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "ee258bee6d1760f8",
+      "label": "Optional connection for an enterprise stats plugin. Signing in does not start tracking or sharing.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 2522.0,
+        "width": 734.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "cf0ab337bd6b03ca",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 2570.0,
+        "width": 734.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "3c91c93a77f9976c",
+      "label": "Server address",
+      "role": "TextInput",
+      "visible": false,
+      "bounds": {
+        "x": 412.0,
+        "y": 2576.0,
+        "width": 712.0,
+        "height": 20.0
+      }
+    },
+    {
+      "target": "26e16a065ba89298",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 2654.0,
+        "width": 734.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "efb7b154921d56fa",
+      "label": "Access key",
+      "role": "PasswordInput",
+      "visible": false,
+      "bounds": {
+        "x": 412.0,
+        "y": 2660.0,
+        "width": 712.0,
+        "height": 20.0
+      }
+    },
+    {
+      "target": "751a8f4db3699411",
+      "label": "Sign in",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 2716.0,
+        "width": 93.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "2644f354f932f60d",
+      "label": "Use saved connection",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 502.0,
+        "y": 2716.0,
+        "width": 202.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "47faad4bb10e6369",
+      "label": "Sign out",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 712.0,
+        "y": 2716.0,
+        "width": 102.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "22f2066e98b964ed",
+      "label": "No plugin has prepared stats to share.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 401.0,
+        "y": 2760.0,
+        "width": 734.0,
+        "height": 18.0
+      }
+    }
+  ],
+  "total": 235,
+  "truncated": false,
+  "input_values": "omitted for privacy",
+  "appearance": "dark",
+  "interface_scale_percent": 100,
+  "chat_session": "chat-00000000000000000000000000000000-0",
+  "active_tab": "Settings",
+  "active_tab_title": "Settings",
+  "nav_tabs": [
+    {
+      "id": "Chat",
+      "label": "Chat",
+      "active": false
+    },
+    {
+      "id": "Projects",
+      "label": "Projects",
+      "active": false
+    },
+    {
+      "id": "Code",
+      "label": "Code",
+      "active": false
+    },
+    {
+      "id": "Skills",
+      "label": "Skills",
+      "active": false
+    },
+    {
+      "id": "Plugins",
+      "label": "Plugins",
+      "active": false
+    },
+    {
+      "id": "Team",
+      "label": "Team",
+      "active": false
+    },
+    {
+      "id": "Artifacts",
+      "label": "Artifacts",
+      "active": false
+    },
+    {
+      "id": "Schedules",
+      "label": "Schedules",
+      "active": false,
+      "badge": "2"
+    },
+    {
+      "id": "Groups",
+      "label": "Groups",
+      "active": false
+    },
+    {
+      "id": "Models",
+      "label": "Models",
+      "active": false
+    },
+    {
+      "id": "Training",
+      "label": "Training",
+      "active": false
+    },
+    {
+      "id": "Knowledge",
+      "label": "Knowledge",
+      "active": false
+    },
+    {
+      "id": "Connections",
+      "label": "Connections",
+      "active": false
+    },
+    {
+      "id": "Settings",
+      "label": "Settings",
+      "active": true
+    }
+  ],
+  "code_session": null,
+  "revision": "e221c9ea4865c35f",
+  "view": "d6ea8fb6ca18bc6b"
+}

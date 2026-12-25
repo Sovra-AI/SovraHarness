@@ -92,6 +92,8 @@ pub enum SkillAction {
     Knowledge,
     ExploreKnowledge,
     Schedules,
+    /// Opens Models at **Your chat AI**: the chat AI, how long it thinks, and an AI
+    /// per question difficulty.
     Agents,
     TeamChat,
     Artifacts,

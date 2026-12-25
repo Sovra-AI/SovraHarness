@@ -3,7 +3,9 @@
 from pathlib import Path
 import shutil
 
-SKILLS = ("start-harness-pr-watcher", "create-pr", "do-pr")
+SKILLS = ("start-harness-pr-watcher", "start-adriod-pr-watcher", "start-ios-pr-watcher",
+          "create-pr", "do-pr", "sovra-release")
+RELEASE_MARKER = "SOVRA_RELEASE_SKILL_MANAGED"
 CLIENTS = (".codex/skills", ".claude/skills", ".grok/skills", ".config/opencode/skills",
            ".cursor/skills", ".gemini/skills", ".gemini/config/skills")
 MARKER = ".sovra-watcher"
@@ -51,17 +53,18 @@ def install(home):
     for name in SKILLS:
         source = ROOT / ".agents/skills" / name
         canonical = home / ".agents/skills" / name
+        marker = RELEASE_MARKER if name == "sovra-release" else MARKER
         for base in (".agents/skills", *CLIENTS):
             folder = home / base / name
-            if name == "do-pr" and folder.exists() and not (folder / MARKER).is_file():
+            if name == "do-pr" and folder.exists() and not (folder / marker).is_file():
                 if not (folder / "SKILL.md").is_file():
                     raise RuntimeError(f"Refusing to replace {folder}")
                 continue  # Preserve an existing cross-repository skill.
             if folder.is_symlink():
-                if folder.resolve() != canonical.resolve():
+                if folder == canonical or folder.resolve() != canonical.resolve():
                     raise RuntimeError(f"Refusing to replace {folder}")
                 continue
-            if folder.exists() and not (folder / MARKER).is_file():
+            if folder.exists() and not (folder / marker).is_file():
                 raise RuntimeError(f"Refusing to replace {folder}")
             folder.parent.mkdir(parents=True, exist_ok=True)
             if folder != canonical and not folder.exists():
@@ -72,7 +75,13 @@ def install(home):
                     # Windows accounts without symlink permission use standalone copies.
                     pass
             folder.mkdir(exist_ok=True)
-            (folder / MARKER).touch()
+            if name == "sovra-release":
+                for item in (RELEASE_MARKER, "SKILL.md", "agents/openai.yaml", "scripts/install.sh"):
+                    dest = folder / item
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source / item, dest)
+                continue
+            (folder / marker).touch()
             if name == "do-pr":
                 (folder / "SKILL.md").write_text(DISPATCH, encoding="utf-8")
                 continue

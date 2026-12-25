@@ -126,6 +126,14 @@ impl FileIndexView {
 
 impl Shell {
     pub(crate) fn choose_index_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::remote_control_view::is_remote_input(cx) {
+            self.file_index.state.notice = Some(
+                "Add new root folders directly on the computer. From a phone, you can browse and search folders that are already indexed."
+                    .into(),
+            );
+            cx.notify();
+            return;
+        }
         let original = self.composer_input.read(cx).value().to_string();
         let session = self.state.session_id.clone();
         let remaining = self
@@ -323,15 +331,23 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         .child(design::button("index-folder", "Add folders", cx).self_start().max_w_full()
             .on_click(cx.listener(|shell, _, window, cx| shell.choose_index_folder(window, cx))))
         .child(div().sovra_text(TextRole::Caption, cx).child("Choose one or more folders to search on this computer. Chat sends requested file details and saved passages to your selected AI service. Files stay in their original folders."))
-        .children(state.notice.as_ref().map(|notice| div().sovra_text(TextRole::Body, cx).child(notice.clone())))
+        .children(state.notice.as_ref().map(|notice| {
+            div()
+                .id("index-notice")
+                .test_support()
+                .role(gpui_kit::Role::Alert)
+                .aria_label(notice.clone())
+                .sovra_text(TextRole::Body, cx)
+                .child(notice.clone())
+        }))
         .children(selection::render(shell, cx))
         .children((!state.roots.is_empty()).then(|| div().id("index-capture-summary").test_support()
             .role(gpui_kit::Role::Status).aria_label(capture_summary.clone())
             .min_w_0().sovra_text(TextRole::Body, cx).child(capture_summary)))
-        .children(state.roots.iter().filter(|root| root.status == IndexStatus::Scanning).map(|root| folder_card(shell, root, cx)))
+        .children(state.roots.iter().enumerate().filter(|(_, root)| root.status == IndexStatus::Scanning).map(|(index, root)| folder_card(shell, index, root, cx)))
         .children((!state.roots.is_empty()).then(|| render_search(shell, cx)))
         .children((!state.roots.is_empty()).then(|| browser::render(shell, cx)))
-        .children(state.roots.iter().filter(|root| root.status != IndexStatus::Scanning).map(|root| folder_card(shell, root, cx)));
+        .children(state.roots.iter().enumerate().filter(|(_, root)| root.status != IndexStatus::Scanning).map(|(index, root)| folder_card(shell, index, root, cx)));
     if let Some(root_id) = shell
         .file_index
         .semantic_root
@@ -378,7 +394,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
             let selection = target.clone();
             chooser = chooser.child(crate::widgets::model_destination::choice(
                 &target,
-                gpui_kit::SharedString::from(format!("semantic-destination-{index}")).into(),
+                gpui_kit::SharedString::from(format!("semantic-destination-{index}")),
                 design::button(("enable-semantic", index), "Enable for this folder", cx).on_click(
                     cx.listener(move |shell, _, _, cx| {
                         shell.index_command(
@@ -474,19 +490,41 @@ fn render_search(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + u
         .enumerate()
     {
         let preview: String = passage.text.chars().take(800).collect();
+        let path_line = format!(
+            "{} · lines {}–{}",
+            passage.path, passage.start_line, passage.end_line
+        );
         let mut result = v_flex()
             .id(("index-search-passage", index))
             .test_support()
             .gap(t.space.compact)
             .p(t.space.small)
             .sovra_surface(Surface::Subtle, cx)
-            .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-                "{} · lines {}–{}",
-                passage.path, passage.start_line, passage.end_line
-            )))
-            .child(div().sovra_text(TextRole::Body, cx).child(preview));
+            .child(
+                div()
+                    .id(("index-search-passage-path", index))
+                    .test_support()
+                    .aria_label(path_line.clone())
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(path_line),
+            )
+            .child(
+                div()
+                    .id(("index-search-passage-text", index))
+                    .test_support()
+                    .aria_label(preview.clone())
+                    .sovra_text(TextRole::Body, cx)
+                    .child(preview),
+            );
         if let Some(note) = &passage.note {
-            result = result.child(div().sovra_text(TextRole::Caption, cx).child(note.clone()));
+            result = result.child(
+                div()
+                    .id(("index-search-passage-note", index))
+                    .test_support()
+                    .aria_label(note.clone())
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(note.clone()),
+            );
         }
         let reference = passage.reference.clone();
         let already = state
@@ -575,6 +613,7 @@ enum RemovalPrompt {
 
 fn folder_card(
     shell: &Shell,
+    index: usize,
     root: &IndexedRoot,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
@@ -618,6 +657,8 @@ fn folder_card(
         IndexStatus::Failed => "Couldn't finish reading this folder",
     };
     let mut row = v_flex()
+        .id(("index-folder-card", index))
+        .test_support()
         .min_w_0()
         .gap(t.space.small)
         .p(t.space.small)
@@ -628,6 +669,7 @@ fn folder_card(
                     "index-path-{}",
                     root.id
                 )))
+                .test_support()
                 .min_w_0()
                 .text_ellipsis()
                 .aria_label(root.path.display().to_string())

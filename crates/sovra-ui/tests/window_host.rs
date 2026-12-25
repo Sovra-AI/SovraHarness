@@ -306,7 +306,7 @@ fn keyboard(window: &Window) -> Vec<String> {
 
 #[gpui_kit::test]
 fn tab_walks_the_same_controls_in_the_same_order_in_a_second_window(cx: &mut TestAppContext) {
-    for tab in [NavTab::Chat, NavTab::MyAis, NavTab::Training] {
+    for tab in [NavTab::Chat, NavTab::Models, NavTab::Training] {
         let walk = |host: &Host, cx: &mut TestAppContext| -> Vec<Vec<String>> {
             (0..30)
                 .map(|_| {
@@ -546,7 +546,7 @@ fn choose(host: &Host, label: &str, cx: &mut TestAppContext) {
 fn a_menu_opens_and_takes_a_choice_by_mouse_and_keyboard_in_a_second_window(
     cx: &mut TestAppContext,
 ) {
-    let mut host = Host::open(cx, NavTab::MyAis);
+    let mut host = Host::open(cx, NavTab::Models);
     offer_models(&host, &["Garden writer", "Deep thinker"], cx);
     press_picker(&host, "Chat AI thinking", cx);
     host.press("escape", cx);
@@ -597,7 +597,7 @@ fn a_menu_opens_and_takes_a_choice_by_mouse_and_keyboard_in_a_second_window(
 fn a_menu_from_an_earlier_window_waits_for_a_press_when_the_keyboard_leaves(
     cx: &mut TestAppContext,
 ) {
-    let mut host = Host::open(cx, NavTab::MyAis);
+    let mut host = Host::open(cx, NavTab::Models);
     offer_models(&host, &["Garden writer"], cx);
     let shuts_itself = |host: &Host, cx: &mut TestAppContext| {
         press_picker(host, "Chat AI thinking", cx);
@@ -644,7 +644,7 @@ fn a_smaller_second_window_gets_its_own_layout(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_menu_left_open_when_the_window_closed_still_works(cx: &mut TestAppContext) {
-    let mut host = Host::open(cx, NavTab::MyAis);
+    let mut host = Host::open(cx, NavTab::Models);
     offer_models(&host, &["Garden writer"], cx);
     press_picker(&host, "Chat AI thinking", cx);
     host.second_window(cx);
@@ -727,7 +727,7 @@ fn the_keyboard_returns_to_the_pane_when_its_button_goes_in_a_second_window(
 #[gpui_kit::test]
 fn model_pickers_show_what_changed_while_there_was_no_window(cx: &mut TestAppContext) {
     // Shown before the close, and never shown before it.
-    for before in [NavTab::MyAis, NavTab::Code] {
+    for before in [NavTab::Models, NavTab::Code] {
         let mut host = Host::open(cx, before);
         offer_models(&host, &["Garden writer"], cx);
         host.close(cx);
@@ -736,7 +736,7 @@ fn model_pickers_show_what_changed_while_there_was_no_window(cx: &mut TestAppCon
         let offered = |host: &Host, cx: &mut TestAppContext| {
             let shell = host.shell.clone();
             host.draw(cx, |_, cx| {
-                shell.update(cx, |shell, cx| shell.select_tab(NavTab::MyAis, cx));
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Models, cx));
             });
             press_picker(host, "AI for complex questions", cx);
             let offered = choices(host, cx);

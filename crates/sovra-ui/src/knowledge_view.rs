@@ -200,7 +200,7 @@ pub(crate) fn render_knowledge_view(
     }
     if shell.memory_view.read(cx).source_only() && !shell.explorer.reading_personal_source {
         return v_flex()
-            .id("sovra-memory-source-view").test_support()
+            .id("sovra-memory-source-view").role(gpui_kit::Role::ScrollView).aria_label("Memory source").test_support()
             .flex_1().min_w_0().min_h_0().h_full().items_center().overflow_y_scroll()
             .p(t.space.medium)
             .child(v_flex().id("knowledge-column").test_support().w_full().min_w_0().flex_shrink_0().max_w(t.layout.reading_width).mx_auto().gap(t.space.small)
@@ -214,6 +214,8 @@ pub(crate) fn render_knowledge_view(
     }
     let mut page = v_flex()
         .id("sovra-knowledge-view")
+        .role(gpui_kit::Role::ScrollView)
+        .aria_label("Knowledge")
         .test_support()
         .flex_1()
         .min_w_0()
@@ -647,6 +649,7 @@ fn row_shell(
     let hover = t.subtle;
     let row = v_flex()
         .id(id)
+        .role(gpui_kit::Role::Button)
         .w_full()
         .min_w_0()
         .px(t.space.small)

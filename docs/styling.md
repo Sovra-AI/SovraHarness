@@ -273,7 +273,7 @@ Radii are pixels (GPUI buttons take `Pixels`) multiplied by the live root. Only
 Check the space left **inside** a page. At 640×420 and 200% text, the
 window is 20rem wide. After a 3.5rem rail and two 1.5rem insets, Team has
 13.5rem for a card. Use `FitsPane::prefer_width` for Team cards, the tour's
-AI choices and the **Try a question** field in My AIs. The preferred 14rem
+AI choices and the **Try a question** field on Models. The preferred 14rem
 tells the row when to wrap. A single item can shrink to its column.
 The Team introduction gets the same preference so that its actions move
 to the next line before the explanation becomes a sliver.
@@ -290,7 +290,7 @@ test cases for the native app, not a claim of browser conformance.
 | Area | What to verify | Rationale |
 | --- | --- | --- |
 | Sign-in, tour, navigation and Settings | Resize while the tour is open. Reach the next step, leave the tour and open Settings. Try a wide, short window as well as portrait. | [Material window size classes](https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes) treat height independently of width. |
-| Chat, Team, Skills, Groups and My AIs | Keep a draft, resize, then reach the action beside it. Check the child bounds against the padded column. | [W3C reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html) and [text resizing](https://www.w3.org/WAI/WCAG22/Understanding/resize-text.html) cover narrow layouts and intermediate sizes. |
+| Chat, Team, Skills, Groups and Your chat AI on Models | Keep a draft, resize, then reach the action beside it. Check the child bounds against the padded column. | [W3C reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html) and [text resizing](https://www.w3.org/WAI/WCAG22/Understanding/resize-text.html) cover narrow layouts and intermediate sizes. |
 | Connections, Models, Plugins, Training and Schedules | Check loading, errors and retry with long names. Tab to the last action and check it is visible above fixed controls. | [W3C focus visibility around fixed content](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html) and [target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html). |
 | Knowledge, Code and saved work | Keep diagrams, terminal output and source scrolling locally. Check the surrounding text and commands still fit when details undock. | [Windows responsive techniques](https://learn.microsoft.com/en-us/windows/apps/design/layout/responsive-design) describe moving controls and changing pane arrangements. |
 

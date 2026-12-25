@@ -722,7 +722,7 @@ impl Shell {
             }
             SkillAction::Knowledge => self.select_tab(NavTab::Knowledge, cx),
             SkillAction::Schedules => self.select_tab(NavTab::Schedules, cx),
-            SkillAction::Agents => self.select_tab(NavTab::MyAis, cx),
+            SkillAction::Agents => self.open_chat_ai(cx),
             SkillAction::TeamChat => self.ask_team(
                 &crate::team_view::AskTeam {
                     member: None,
@@ -2742,8 +2742,8 @@ for two";
             window.click("skill-filter-research", cx);
             window.render_frame(cx);
             let index = card_with_title(window, &copy.friendly_title);
-            let card = window.find(("skill-card", index));
-            let label = card
+            let label = window
+                .find(("skill-card-text", index))
                 .label()
                 .expect("card names its visible text")
                 .to_owned();
@@ -3390,7 +3390,7 @@ for two";
             window.render_frame(cx);
             let index = card_with_title(window, &copy.friendly_title);
             let label = window
-                .find(("skill-card", index))
+                .find(("skill-card-text", index))
                 .label()
                 .expect("card names its visible text")
                 .to_owned();
@@ -3423,7 +3423,7 @@ for two";
     fn card_with_title_opt(window: &Window, title: &str) -> Option<usize> {
         (0..sovra_core::skills::MAX_SKILLS).find(|&index| {
             window
-                .try_find(("skill-card", index))
+                .try_find(("skill-card-text", index))
                 .is_some_and(|card| card.label().is_some_and(|label| label.contains(title)))
         })
     }

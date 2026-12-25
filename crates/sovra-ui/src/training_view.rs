@@ -366,6 +366,14 @@ impl TrainingView {
     /// Opens the operating system's file dialog. The path is only passed on in
     /// the plan; the runtime is what reads the file.
     fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::remote_control_view::is_remote_input(cx) {
+            self.file_notice = Some(
+                "You can't open a file picker from a phone. Paste your text under Use my text, train on Use what I marked, or pick a local file on the computer."
+                    .into(),
+            );
+            cx.notify();
+            return;
+        }
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -617,6 +625,8 @@ impl Render for TrainingView {
             .child(self.helping_card(cx));
         div()
             .id("training-page")
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("Training")
             .test_support()
             .size_full()
             .min_w_0()

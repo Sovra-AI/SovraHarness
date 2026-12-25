@@ -44,6 +44,8 @@ impl MemoryView {
                 div()
                     .id("memory-subjects-loading")
                     .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label("Finding subjects…")
                     .child("Finding subjects…"),
             );
         } else if let Some(error) = &self.state.error {
@@ -51,6 +53,8 @@ impl MemoryView {
                 div()
                     .id("memory-subjects-error")
                     .test_support()
+                    .role(gpui_kit::Role::Alert)
+                    .aria_label(error.clone())
                     .child(error.clone()),
             );
         } else if self.state.subjects.subjects.is_empty() {
@@ -100,7 +104,14 @@ impl MemoryView {
                             .sovra_text(TextRole::Reading, cx)
                             .child(subject.name.clone()),
                     )
-                    .child(div().sovra_text(TextRole::Caption, cx).child(count))
+                    .child(
+                        div()
+                            .id(("memory-subject-count", index))
+                            .test_support()
+                            .aria_label(count.clone())
+                            .sovra_text(TextRole::Caption, cx)
+                            .child(count),
+                    )
                     .child(
                         design::button(("memory-subject-open", index), "View saved details", cx)
                             .self_start()

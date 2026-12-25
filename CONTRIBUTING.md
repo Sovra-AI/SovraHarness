@@ -73,7 +73,8 @@ Read before writing code:
 
 Several people work on this repository. Day-to-day work goes through pull
 requests so local tests, the changelog, and review happen before `main` moves.
-Run the checks on the development machine before opening the PR.
+Before testing, [compare the proposed merge](docs/releasing.md#check-integration-before-publication)
+with the committed head. Run the checks on the development machine before opening the PR.
 
 1. Branch from the latest upstream `main`. Keep the branch short-lived and focused.
    Name it `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, or `chore/<topic>`.
@@ -95,10 +96,11 @@ Run the checks on the development machine before opening the PR.
    titled after the first commit. From a fork, open it on GitHub and fill in the
    template. Record the tests run locally through the harness built-in MCP server,
    and any failures.
-5. Owner-tested desktop PRs are merge-only. Verify the reviewed head, base, approvals,
-   mergeability and required GitHub checks. Do not repeat builds, CI, Development MCP
-   or phone tests on the merge machine. If fixes change the code, return the new
-   revision for testing on the development machine. Keep the version and site steps.
+5. Follow the [desktop PR handoff](AGENTS.md#desktop-pr-handoff). Verify the
+   reviewed head, base, approvals, mergeability and required GitHub checks.
+   Skip repeat builds, CI, Development MCP and phone tests for the identical
+   owner-tested tree. Verify changed integration code once before landing.
+   Keep the version and site steps.
 
 Do not force-push `main`. Do not commit to `main` on your laptop except for
 an agreed hotfix; even then, run all tests locally through the harness built-in

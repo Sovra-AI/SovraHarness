@@ -49,6 +49,8 @@ pub(crate) struct VoiceUi {
 impl Shell {
     pub(crate) fn voice_command(&mut self, command: VoiceCommand, cx: &mut Context<Self>) {
         if crate::remote_control_view::is_remote_input(cx) {
+            self.voice.state.notice = Some("Use Voice directly on your computer.".into());
+            self.refresh(cx);
             return;
         }
         if matches!(
@@ -80,6 +82,8 @@ impl Shell {
 
     pub(crate) fn start_dictation(&mut self, cx: &mut Context<Self>) {
         if crate::remote_control_view::is_remote_input(cx) {
+            self.voice.state.notice = Some("Use Voice directly on your computer.".into());
+            self.refresh(cx);
             return;
         }
         self.voice.say_panel = SayPanel::Inactive;
@@ -115,6 +119,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if crate::remote_control_view::is_remote_input(cx) {
+            self.voice.state.notice = Some("Use Voice directly on your computer.".into());
+            self.refresh(cx);
             return;
         }
         self.chat.composer_options_open = false;
@@ -154,6 +160,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if crate::remote_control_view::is_remote_input(cx) {
+            self.voice.state.notice = Some("Use Voice directly on your computer.".into());
+            self.skill_menu.notice = Some("Use Voice directly on your computer.".into());
+            self.refresh(cx);
             return;
         }
         self.select_tab(sovra_core::NavTab::Chat, cx);
