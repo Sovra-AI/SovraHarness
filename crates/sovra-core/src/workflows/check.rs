@@ -342,6 +342,10 @@ struct Checker<'a> {
     findings: Vec<Finding>,
     /// Every step's number, the first one winning when a name is used twice.
     everywhere: BTreeMap<&'a StepId, String>,
+    /// The step behind each of those numbers. A large workflow is full of
+    /// earlier results, and looking through all its steps for each of them
+    /// took seconds.
+    steps: BTreeMap<&'a StepId, &'a Step>,
     branches: Branches<'a>,
     /// Steps the walk has passed, whether or not they always run.
     seen: BTreeSet<&'a StepId>,
@@ -364,6 +368,12 @@ impl<'a> Checker<'a> {
                 .outline()
                 .into_iter()
                 .map(|row| (row.step.id(), row.number))
+                .rev()
+                .collect(),
+            steps: definition
+                .outline()
+                .into_iter()
+                .map(|row| (row.step.id(), row.step))
                 .rev()
                 .collect(),
             branches,
@@ -1302,7 +1312,7 @@ impl<'a> Checker<'a> {
     /// What the earlier result `reference` names is called.
     fn called(&self, reference: &Reference) -> Called {
         Called::of(
-            MadeBy::step(self.definition.find(&reference.step)),
+            MadeBy::step(self.steps.get(&reference.step).copied()),
             &reference.field,
         )
     }
