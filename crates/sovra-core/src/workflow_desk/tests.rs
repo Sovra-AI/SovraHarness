@@ -819,7 +819,7 @@ fn of_two_tries_of_one_workflow_the_one_that_worked_counts_whichever_is_heard_fi
     // A try of another workflow says nothing about this one, so it does not
     // hold its place.
     let mut record = DeskRecord::default();
-    let mut other = working.clone();
+    let mut other = working;
     other.title = "Another workflow".into();
     record.note_try(Tried::new(other.hash(), Timestamp(9), true, None));
     assert!(record.note_try(try_at(1, false)));

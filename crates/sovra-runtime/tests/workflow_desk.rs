@@ -283,16 +283,24 @@ fn copy_folder(from: &Path, to: &Path) {
 
 pub(crate) type Events = async_channel::Receiver<Event>;
 
-pub(crate) fn recv(events: &Events) -> Event {
-    // A clock for the wait, shared by every test in this file.
+/// A clock to wait by, shared by every test that waits.
+fn clock() -> &'static tokio::runtime::Runtime {
     static CLOCK: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
-    let clock = CLOCK.get_or_init(|| {
+    CLOCK.get_or_init(|| {
         tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
             .expect("a clock for the tests")
-    });
-    clock
+    })
+}
+
+/// Lets time pass, for what tells nobody when it has happened.
+pub(crate) fn pause(length: Duration) {
+    clock().block_on(tokio::time::sleep(length));
+}
+
+pub(crate) fn recv(events: &Events) -> Event {
+    clock()
         .block_on(async { tokio::time::timeout(WAIT, events.recv()).await })
         .expect("timed out waiting for the runtime")
         .expect("the runtime stopped")
@@ -964,8 +972,7 @@ fn what_a_person_made_is_kept_before_the_helper_changes_it_and_outlives_a_restar
     assert_eq!(kept.why, Some(KeptWhy::BeforeHelper));
     assert_eq!(kept.hash, Some(made.hash));
     assert!(
-        kept.proposed_by
-            .is_some_and(|by| by.person && !by.helper),
+        kept.proposed_by.is_some_and(|by| by.person && !by.helper),
         "it is the person's work: {kept:?}"
     );
 

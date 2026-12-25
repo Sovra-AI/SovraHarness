@@ -17,13 +17,13 @@ use sovra_core::workflow_desk::{
     WorkflowView,
 };
 use sovra_core::workflow_runs::{
-    MAX_RUNS_SHOWN, MAX_TRIES_A_DAY, MAX_TRIES_AT_ONCE, QuestionKind, QuestionRow, RunAsked, RunRefusal, RunsState, StartAnswer,
-    StopWhat, TryAnswer, WorkflowCommand, WorkflowEvent,
+    MAX_RUNS_SHOWN, MAX_TRIES_A_DAY, MAX_TRIES_AT_ONCE, QuestionKind, QuestionRow, RunAsked,
+    RunRefusal, RunsState, StartAnswer, StopWhat, TryAnswer, WorkflowCommand, WorkflowEvent,
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, DefinitionHash,
-    DoStep, Edit, Input, Limits, OnExpiry, Overlap, RunEvent, RunId, SequenceRef, Slot, Step,
-    StepId, StepState, Template, Value, Who, WorkflowId, WorkflowStore, builtin_actions,
+    DoStep, Edit, Input, Limits, OnExpiry, Overlap, RunId, SequenceRef, Slot, Step, StepId,
+    StepState, Template, Value, Who, WorkflowId, WorkflowStore, builtin_actions,
 };
 use sovra_core::{AgentConfig, Command, Event, MemoryStore};
 use sovra_runtime::workflows::DriverSettings;
@@ -32,7 +32,7 @@ use sovra_runtime::{
     WorkflowStoreTaker, workflow_store_handoff,
 };
 
-use crate::workflow_desk::{DiskStore, Events, recv, stop, wait_ready};
+use crate::workflow_desk::{DiskStore, Events, pause, recv, stop, wait_ready};
 use crate::workflows::support::{Disk, Life, Store};
 
 // ---------------------------------------------------------------------------
@@ -2275,7 +2275,7 @@ fn wait_for(what: &str, ready: impl Fn() -> bool) {
     let given_up = std::time::Instant::now() + Duration::from_secs(30);
     while !ready() {
         assert!(std::time::Instant::now() < given_up, "gave up on: {what}");
-        std::thread::sleep(Duration::from_millis(5));
+        pause(Duration::from_millis(5));
     }
 }
 
@@ -2518,7 +2518,7 @@ fn a_try_whose_store_failed_on_its_last_entry_is_heard_of_without_any_notice() {
     wait_for("the try to end", || {
         kinds(&computer.disk, &run).last() == Some(&"ended")
     });
-    std::thread::sleep(Duration::from_millis(300));
+    pause(Duration::from_millis(300));
     computer.disk.break_loads(false);
 
     let watched = ended_watch(&mut screen, &run);
@@ -2556,7 +2556,7 @@ fn a_try_that_ends_while_its_store_is_busy_is_shown_and_noted_once_it_is_not() {
     wait_for("the try to end", || {
         kinds(&computer.disk, &run).last() == Some(&"ended")
     });
-    std::thread::sleep(Duration::from_millis(500));
+    pause(Duration::from_millis(500));
     computer.disk.break_loads(false);
 
     // Nobody asks, and nothing else happens: both are made up for.
@@ -2739,7 +2739,7 @@ fn a_run_that_ends_while_its_store_is_busy_is_shown_as_ended_once_it_is_not() {
     wait_for("the run to end", || {
         kinds(&computer.disk, &run).last() == Some(&"ended")
     });
-    std::thread::sleep(Duration::from_millis(500));
+    pause(Duration::from_millis(500));
     computer.disk.break_loads(false);
     // No notice comes any more, and nobody asks.
     screen.ended(&run);
@@ -2806,7 +2806,10 @@ fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
     let computer = Computer::that_keeps_workflows();
     let gate = computer.script.hold_reads();
     let mut screen = computer.start();
-    let made = screen.build("Off, then closed", vec![read_a_file("read"), say("last", "Done")]);
+    let made = screen.build(
+        "Off, then closed",
+        vec![read_a_file("read"), say("last", "Done")],
+    );
     gate.notify_one();
     let on = screen.turn_on(&made);
     let run = screen.started(&on, "press-1");
@@ -2848,7 +2851,9 @@ fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
     });
     assert_eq!(
         kinds(&computer.disk, &run),
-        ["started", "planned", "resumed", "stopped", "resumed", "ended"]
+        [
+            "started", "planned", "resumed", "stopped", "resumed", "ended"
+        ]
     );
     assert_eq!(computer.script.calls(), calls, "no step was done again");
     assert_eq!(computer.script.said(), Vec::<String>::new());

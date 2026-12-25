@@ -28,11 +28,12 @@ use sovra_core::artifacts::{
     clean_title,
 };
 use sovra_core::workflow_desk::{
-    Asked, Authors, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, DeskCommand, DeskEvent, DeskRecord, DeskRefusal,
-    HelperAnswer, HelperRequest, KeptWhy, MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, OnWorkflow,
-    PersonAt, Proposal, ProposalId, Proposer, Settled, Tried, TurnOnFacts, UNTITLED, ViewParts,
-    WorkflowRow, WorkflowStanding, WorkflowView, decide, evaluate_proposal, order_rows, saved_text,
-    turn_on_blockers, version_in_use, version_with_hash, view_where, widened_words,
+    Asked, Authors, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, DeskCommand,
+    DeskEvent, DeskRecord, DeskRefusal, HelperAnswer, HelperRequest, KeptWhy,
+    MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, OnWorkflow, PersonAt, Proposal, ProposalId, Proposer,
+    Settled, Tried, TurnOnFacts, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding, WorkflowView,
+    decide, evaluate_proposal, order_rows, saved_text, turn_on_blockers, version_in_use,
+    version_with_hash, view_where, widened_words,
 };
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflows::{

@@ -39,13 +39,13 @@ use sovra_core::workflow_desk::{HelperAnswer, Tried, WorkflowStanding};
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
     MAX_NOT_RUN_SHOWN, MAX_QUESTIONS_SHOWN, MAX_RUNS_SHOWN, NotRunRow, QuestionRow, RunRow,
-    RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat, TryAnswer, WorkflowCommand,
-    TriesSoFar, WorkflowEvent, WorkflowRuns as ListedRuns, may_run_now, may_try_now,
+    RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat, TriesSoFar, TryAnswer,
+    WorkflowCommand, WorkflowEvent, WorkflowRuns as ListedRuns, may_run_now, may_try_now,
     press_is_sound, room_for_a_try,
 };
 use sovra_core::workflows::{
-    ActionCatalogue, ActionRunner, MAX_RUNS_LISTED, OpenWait, RunCursor, RunId, RunListing,
-    RunEvent, RunIndex, RunProgress, RunSummary, TriggerEventId, Who, WorkflowError, WorkflowId,
+    ActionCatalogue, ActionRunner, MAX_RUNS_LISTED, OpenWait, RunCursor, RunEvent, RunId, RunIndex,
+    RunListing, RunProgress, RunSummary, TriggerEventId, Who, WorkflowError, WorkflowId,
     WorkflowStore, builtin_actions, runner_gaps, trial_result,
 };
 use tokio::sync::oneshot;
@@ -398,7 +398,12 @@ async fn stop_what_is_off(
         .map_err(WorkflowError::Unavailable)?;
     let mut owner = None;
     for (run, workflow) in left.iter().filter(|(_, of)| off.contains(of)) {
-        let Ok(mut state) = store.load(run).await?.state() else {
+        let stored = match store.load(run).await {
+            Ok(stored) => stored,
+            Err(WorkflowError::NotFound(_)) => continue,
+            Err(error) => return Err(error),
+        };
+        let Ok(mut state) = stored.state() else {
             continue;
         };
         if state.is_trial() || !state.is_in_progress() || state.stopped().is_some() {
