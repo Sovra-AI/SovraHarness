@@ -245,9 +245,11 @@ somebody answers. So the file is looked at when the question is opened
   nothing: there is nothing left to lose.
 - **Try again is a yes to the file as it is then.** The question about a step
   that went wrong is given a look of its own when a person had said yes to the
-  step, and the last look counts. Where it found no file the question says so
-  (`FilesSeen::told`, at the end of `CoveredRow::words`), and the next try takes
-  the file that was put there since. What would be replaced is held to even then.
+  step, and the last look counts. Where it found no file the question says so, and
+  in which folder: `There was no file of that name in the folder "Invoices" when
+  this was asked.` (`FilesSeen::told`, at the end of `CoveredRow::words`). The next
+  try takes the file that was put there since. What would be replaced is held to
+  even then.
 - **A look may take as long as the step may**, because what cannot be read in
   that time cannot be moved in it either. Then the question is asked with "not
   read". It is worked out after the look, so a person has all of its time to

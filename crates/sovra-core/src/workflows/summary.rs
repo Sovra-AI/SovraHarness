@@ -860,6 +860,15 @@ impl<'a> Writer<'a> {
 }
 
 impl Covered {
+    /// The folder the input `name` holds, as [`Self::words`] says it:
+    /// `"Invoices"`. `None` when it holds none.
+    pub(crate) fn folder_called(&self, name: &str) -> Option<String> {
+        match self.inputs.get(name)? {
+            Value::Text(location) => Some(in_quotes(folder_name(location))),
+            Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_) => None,
+        }
+    }
+
     /// The action a yes covers, as a sentence with the real values in it:
     /// `send "Stay in" to "Family"`. It is written from the action by the same
     /// fixed rules as the workflow's own sentences, so what a question shows

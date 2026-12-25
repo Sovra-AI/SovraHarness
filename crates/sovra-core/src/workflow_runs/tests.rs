@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::workflow_desk::{HelperRequest, InUse, InUseVersion};
 use crate::workflows::{
-    ActedFrom, ActionName, Covered, Definition, DoStep, Edit, Expiry, FieldKind, FileSeen, Input,
-    Lost, Occurrence, Step, StepId, StepState, Value, WaitOpened, builtin_actions, check,
+    ActedFrom, ActionName, Covered, Definition, DoStep, Edit, Expiry, FieldKind, FileSeen,
+    FilesSeen, Input, Lost, Occurrence, Step, StepId, StepState, Value, WaitOpened,
+    builtin_actions, check,
 };
 use crate::{Command, Event, WorkspaceState};
 
@@ -387,11 +388,11 @@ fn a_question_says_so_when_there_was_no_file_to_look_at() {
     for (file, sentence) in [
         (
             FileSeen::NotThere,
-            "There was no file of that name there when this was asked.",
+            "There was no file of that name in the folder \"Inbox\" when this was asked.",
         ),
         (
             FileSeen::NotRead,
-            "Sovra could not read the file when this was asked.",
+            "Sovra could not read that file in the folder \"Inbox\" when this was asked.",
         ),
     ] {
         open.wait.files = found(file);

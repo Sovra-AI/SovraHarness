@@ -30,10 +30,11 @@ use serde::{Deserialize, Serialize};
 use crate::Timestamp;
 use crate::group::ContentHash;
 use crate::workflow_desk::{DeskFailure, PersonAt, StaysOff, WorkflowStanding};
+use crate::workflow_files::told_of_its_file;
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
-    EffectClass, FilesSeen, FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView,
-    TrialNote, TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words, that_fit,
+    EffectClass, FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView, TrialNote,
+    TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words, that_fit,
 };
 
 /// What a person is told when they ask for something before the part of
@@ -909,7 +910,12 @@ impl QuestionRow {
             words: asked.words(),
             kind,
             covers: open.wait.covers.as_ref().map(|covered| CoveredRow {
-                words: match open.wait.files.as_ref().and_then(FilesSeen::told) {
+                words: match open
+                    .wait
+                    .files
+                    .as_ref()
+                    .and_then(|files| told_of_its_file(covered, files))
+                {
                     Some(told) => format!("{}. {told}", covered.words(catalogue)),
                     None => covered.words(catalogue),
                 },

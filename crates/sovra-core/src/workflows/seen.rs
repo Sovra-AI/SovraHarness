@@ -51,11 +51,20 @@ impl FilesSeen {
 
     /// What a person is told beside the question when there was no file to
     /// look at. `None` when there was one: its name is in the question.
-    pub fn told(&self) -> Option<&'static str> {
+    ///
+    /// `folder` is where it was looked for, as the question's own sentence
+    /// names it, in quotes. That sentence can name two folders, so "there"
+    /// would be either.
+    pub fn told(&self, folder: Option<&str>) -> Option<String> {
+        let place = folder.map_or_else(String::new, |folder| format!(" in the folder {folder}"));
         match self.file.as_ref()? {
             FileSeen::There { .. } => None,
-            FileSeen::NotThere => Some("There was no file of that name there when this was asked."),
-            FileSeen::NotRead => Some("Sovra could not read the file when this was asked."),
+            FileSeen::NotThere => Some(format!(
+                "There was no file of that name{place} when this was asked."
+            )),
+            FileSeen::NotRead => Some(format!(
+                "Sovra could not read that file{place} when this was asked."
+            )),
         }
     }
 
@@ -221,19 +230,25 @@ mod tests {
             nothing.refuses_replacing(Some("anything"), "a.pdf", "Inbox"),
             None
         );
-        assert_eq!(nothing.told(), None);
+        assert_eq!(nothing.told(Some("\"Inbox\"")), None);
     }
 
     #[test]
     fn a_person_is_told_when_there_was_no_file_to_look_at() {
-        assert_eq!(file(there("the invoice")).told(), None);
+        let inbox = Some("\"Inbox\"");
+        assert_eq!(file(there("the invoice")).told(inbox), None);
         assert_eq!(
-            file(FileSeen::NotThere).told(),
-            Some("There was no file of that name there when this was asked.")
+            file(FileSeen::NotThere).told(inbox).as_deref(),
+            Some("There was no file of that name in the folder \"Inbox\" when this was asked.")
         );
         assert_eq!(
-            FilesSeen::NOT_READ.told(),
-            Some("Sovra could not read the file when this was asked.")
+            FilesSeen::NOT_READ.told(inbox).as_deref(),
+            Some("Sovra could not read that file in the folder \"Inbox\" when this was asked.")
+        );
+        // A step that names no folder leaves nothing to say it is in.
+        assert_eq!(
+            file(FileSeen::NotThere).told(None).as_deref(),
+            Some("There was no file of that name when this was asked.")
         );
     }
 

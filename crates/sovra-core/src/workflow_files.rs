@@ -96,11 +96,17 @@ pub const fn is_file_action(action: BuiltinAction) -> bool {
 /// that was there when they were asked: a copy and a move. Both take what is
 /// in a file somewhere else, and its name in the question does not say what
 /// that is. No other file action a yes lets through works on a file that was
-/// there before. A new built-in action must be sorted here before this
-/// compiles.
+/// there before.
 pub const fn is_held_to_its_file(action: BuiltinAction) -> bool {
+    folder_of_its_file(action).is_some()
+}
+
+/// The input that names the folder the file is in, for an action that
+/// [`is_held_to_its_file`]. A new built-in action must be sorted here before
+/// this compiles.
+const fn folder_of_its_file(action: BuiltinAction) -> Option<&'static str> {
     match action {
-        BuiltinAction::FilesCopy | BuiltinAction::FilesMove => true,
+        BuiltinAction::FilesCopy | BuiltinAction::FilesMove => Some("from"),
         // These two only put a step back, and know their file by its mark.
         BuiltinAction::FilesRemoveCopy
         | BuiltinAction::FilesMoveBack
@@ -110,8 +116,18 @@ pub const fn is_held_to_its_file(action: BuiltinAction) -> bool {
         | BuiltinAction::NotifyShow
         | BuiltinAction::ChatSay
         | BuiltinAction::NoteSave
-        | BuiltinAction::NoteRemove => false,
+        | BuiltinAction::NoteRemove => None,
     }
+}
+
+/// What a person is told beside a question about the step `covers`, when
+/// `files` says that there was no file to look at
+/// ([`FilesSeen::told`]).
+pub fn told_of_its_file(covers: &Covered, files: &FilesSeen) -> Option<String> {
+    let folder = BuiltinAction::named(&covers.action)
+        .and_then(folder_of_its_file)
+        .and_then(|input| covers.folder_called(input));
+    files.told(folder.as_deref())
 }
 
 /// What carries the file actions out on this computer.
