@@ -31,6 +31,12 @@ fn a_press_is_new_once_and_belongs_to_one_phone_and_one_request() {
         presses.take(phone(1), &press(1), &off("b")),
         Pressed::UsedForAnother
     ));
+    // Taken back, its name can be used again.
+    presses.forget(phone(1), &press(1));
+    assert!(matches!(
+        presses.take(phone(1), &press(1), &off("b")),
+        Pressed::New(..)
+    ));
     // Another phone's press of the same name is another press.
     assert!(matches!(
         presses.take(phone(2), &press(1), &off("a")),

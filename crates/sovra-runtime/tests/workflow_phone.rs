@@ -831,7 +831,7 @@ async fn a_plan_is_approved_from_a_phone_only_while_the_window_is_open() {
     let short = tokio::time::timeout(WAIT, async {
         loop {
             match phone
-                .send(press(2), approve(vec![PhoneAssumption::ItWas {}]))
+                .send(press(1), approve(vec![PhoneAssumption::ItWas {}]))
                 .await
             {
                 RemoteResponse::Error {

@@ -113,6 +113,14 @@ impl Presses {
         });
         Pressed::New(say, answer)
     }
+
+    /// Takes a press back that asked for something no request can ask, so its
+    /// name can still be used.
+    fn forget(&mut self, phone: DeviceId, press: &Press) {
+        if let Some(kept) = self.0.get_mut(&phone) {
+            kept.retain(|one| one.press != *press);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -282,6 +290,9 @@ impl PhoneWorkflows {
                     async move {
                         let by = PersonAt::Phone { device: phone_name };
                         let went = shared.carry_out(&press, asked, by).await;
+                        if let Went::Malformed(_) = &went {
+                            locked(&shared.presses).forget(phone, &press);
+                        }
                         let _ = say.send(Some(went.write(&press)));
                     },
                     &self.shared.handle,
