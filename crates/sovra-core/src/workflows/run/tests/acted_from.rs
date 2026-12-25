@@ -21,7 +21,7 @@ fn sam() -> Who {
 /// Reads a journal that was written before this Sovra: each line as it was
 /// saved, with the hash it had then. Every line must read back as the same
 /// letters under the same hash, and the whole must load.
-fn read_as_written(lines: &[(&str, &str)]) -> (Vec<JournalEntry>, RunState) {
+pub(super) fn read_as_written(lines: &[(&str, &str)]) -> (Vec<JournalEntry>, RunState) {
     let entries: Vec<JournalEntry> = lines
         .iter()
         .map(|(saved, hash)| {

@@ -114,10 +114,10 @@ pub use run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry,
     JournalEntry, JournalHead, LimitHit, Lost, NotDone, NotRunReason, Occurrence, Outcome,
     Rejected, RepeatKey, RunEvent, RunId, RunState, RunStatus, StandIn, StartDecision, StartLoad,
-    StartedBy, StepPlanned, StopReason, TimerRef, TimerSet, TrialAction, TrialFacts,
-    TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId, WaitOpened, WhenExpired, Would,
-    WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, load, may_start, next, repeat_key,
-    start, start_trial, undo_key, wake_at,
+    StartedBy, StepPlanned, StopReason, TRIAL_COPY_GONE, TimerRef, TimerSet, TrialAction,
+    TrialFacts, TriggerEventId, Undo, UndoEnd, UndoStarted, WaitAbout, WaitId, WaitOpened,
+    WhenExpired, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, load, may_start,
+    next, repeat_key, start, start_trial, undo_key, wake_at,
 };
 pub use start_time::{ClockTime, MAX_START_GAP_MS, StartDay, StartTime};
 pub use store::{

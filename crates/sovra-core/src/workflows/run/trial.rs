@@ -411,7 +411,8 @@ impl RunState {
             | Outcome::Refused { .. }
             | Outcome::NobodyAnswered { .. }
             | Outcome::RefusedByGate { .. }
-            | Outcome::Failed { .. } => !self.is_trial(),
+            | Outcome::Failed { .. }
+            | Outcome::WorkflowGone => !self.is_trial(),
         };
         if fits {
             Ok(outcome.without_trial())

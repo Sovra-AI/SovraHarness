@@ -55,6 +55,11 @@ pub fn trial_result(state: &RunState, definition: &Definition) -> Option<TrialRe
     let numbers = definition.numbers();
     let mut problems = Vec::new();
     match outcome.without_trial() {
+        gone if gone.is_workflow_gone() => problems.push(
+            "Sovra was closed before the try got to the end of the workflow, and the copy it was \
+             trying was not kept."
+                .to_owned(),
+        ),
         // The workflow's own ways of ending.
         Outcome::Done | Outcome::StoppedByStep { .. } => {}
         Outcome::Stopped { .. }
@@ -62,6 +67,7 @@ pub fn trial_result(state: &RunState, definition: &Definition) -> Option<TrialRe
         | Outcome::NobodyAnswered { .. }
         | Outcome::RefusedByGate { .. }
         | Outcome::Failed { .. }
+        | Outcome::WorkflowGone
         | Outcome::Trial { .. } => problems.push(format!(
             "The try did not get to the end of the workflow. {}",
             outcome.words()

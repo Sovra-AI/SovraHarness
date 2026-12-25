@@ -66,10 +66,17 @@ pub enum RunEnding {
     /// Only a trial: it was shown to its end, and a real run would stop at
     /// one of its steps.
     WouldNotWork,
+    /// Sovra no longer has the version of the workflow it keeps to. No step
+    /// is at fault.
+    WorkflowGone,
 }
 
 impl RunEnding {
     pub fn of(outcome: &Outcome) -> Self {
+        // Also the form an earlier Sovra wrote it in.
+        if outcome.is_workflow_gone() {
+            return Self::WorkflowGone;
+        }
         match outcome {
             Outcome::Done => Self::Done,
             Outcome::StoppedByStep { .. } => Self::SaidStop,
@@ -81,6 +88,7 @@ impl RunEnding {
             Outcome::NobodyAnswered { .. } => Self::NobodyAnswered,
             Outcome::RefusedByGate { .. } => Self::NotAllowed,
             Outcome::Failed { .. } => Self::Failed,
+            Outcome::WorkflowGone => Self::WorkflowGone,
             Outcome::Trial { end, would_stop_at } => {
                 let ending = Self::of(end);
                 let shown_to_its_end = matches!(ending, Self::Done | Self::SaidStop);

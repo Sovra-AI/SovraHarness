@@ -754,6 +754,12 @@ impl StopReason {
     }
 }
 
+/// Why a trial could not go on after Sovra was closed: the copy of the
+/// workflow it was run on is kept in memory and nowhere else. Two sentences,
+/// to stand after what became of the trial.
+pub const TRIAL_COPY_GONE: &str = "Sovra was closed while this was being tried, and the copy of \
+                                   the workflow it was trying was not kept. Try it again.";
+
 /// That a person said no, and that the run ended with it. `ended` starts the
 /// sentence about someone else: "It ended", or "Ended" for a trial.
 fn said_no_words(ended: &str, by: &Who, from: &ActedFrom) -> String {
@@ -806,6 +812,9 @@ pub enum Outcome {
         step: StepId,
         reason: String,
     },
+    /// Sovra no longer has the version of the workflow this run keeps to, so
+    /// it could not go on. No step is at fault.
+    WorkflowGone,
     /// How a trial run ended. A trial ends as this and as nothing else, and
     /// no real run ever does, so whoever reads an outcome cannot take a
     /// trial for a run that did something.
@@ -839,7 +848,28 @@ impl Outcome {
             | Self::Refused { .. }
             | Self::NobodyAnswered { .. }
             | Self::RefusedByGate { .. }
-            | Self::Failed { .. } => self,
+            | Self::Failed { .. }
+            | Self::WorkflowGone => self,
+        }
+    }
+
+    /// Whether the run ended because its workflow was gone.
+    ///
+    /// Before there was an ending for that, a trial whose copy was not kept
+    /// was written down as a step that could not be done, with no step named
+    /// and [`TRIAL_COPY_GONE`] as the reason. A history that holds that says
+    /// the same thing today.
+    pub(super) fn is_workflow_gone(&self) -> bool {
+        match self {
+            Self::WorkflowGone => true,
+            Self::Failed { step, reason } => step.as_str().is_empty() && reason == TRIAL_COPY_GONE,
+            Self::Trial { end, .. } => end.is_workflow_gone(),
+            Self::Done
+            | Self::StoppedByStep { .. }
+            | Self::Stopped { .. }
+            | Self::Refused { .. }
+            | Self::NobodyAnswered { .. }
+            | Self::RefusedByGate { .. } => false,
         }
     }
 
@@ -874,8 +904,11 @@ impl Outcome {
             Self::RefusedByGate { reason, .. } => {
                 format!("Ended because a step was not allowed. {reason} {nothing}")
             }
-            Self::Failed { reason, .. } => {
+            Self::Failed { reason, .. } if !end.is_workflow_gone() => {
                 format!("Ended because a step could not be done. {reason} {nothing}")
+            }
+            Self::Failed { .. } | Self::WorkflowGone => {
+                format!("Ended before it was finished. {TRIAL_COPY_GONE} {nothing}")
             }
             // The journal never takes one trial ending inside another.
             Self::Trial {
@@ -915,6 +948,10 @@ impl Outcome {
             }
             Self::Failed { reason, .. } => {
                 format!("It ended because a step could not be done. {reason}")
+            }
+            Self::WorkflowGone => {
+                "It ended because Sovra no longer has the version of the workflow it started with."
+                    .to_owned()
             }
         }
     }
@@ -2274,7 +2311,8 @@ impl RunState {
                     | Outcome::Refused { .. }
                     | Outcome::NobodyAnswered { .. }
                     | Outcome::RefusedByGate { .. }
-                    | Outcome::Failed { .. } => None,
+                    | Outcome::Failed { .. }
+                    | Outcome::WorkflowGone => None,
                     Outcome::Trial { .. } => return Err(WorkflowError::NotATrialEnding),
                 };
                 if said != self.halted.as_ref() {

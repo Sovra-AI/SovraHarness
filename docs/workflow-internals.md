@@ -1037,8 +1037,9 @@ A `RunSummary` is one of:
   ended (`Outcome::words`), cut to `MAX_LISTED_WORDS_BYTES` (300) and ending
   in "…" when it was cut. A `RunEnding` is one of `done`, `said_stop`,
   `stopped`, `reached_limit`, `said_no`, `nobody_answered`, `not_allowed`,
-  `failed` and, for a trial only, `would_not_work`: the trial was shown to
-  its end, and a real run would stop at one of its steps;
+  `failed`, `workflow_gone` (Sovra no longer has the version of the workflow
+  the run keeps to) and, for a trial only, `would_not_work`: the trial was
+  shown to its end, and a real run would stop at one of its steps;
 - `not_started` or `damaged`, which no driver writes for a run it carries.
 
 A `RunListing`, a `RunCursor` and a `RunSummary` can be saved and read back as
@@ -1346,19 +1347,17 @@ run. Then:
 | Its copy | The trial |
 | --- | --- |
 | Is a kept version, or anything else the `DefinitionSource` can find by its hash | Goes on from its journal, and still changes nothing |
-| Cannot be found | Is ended as a trial, with "Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again." It is never set aside, and a real run in the same place still is |
+| Cannot be found | Is ended as a trial, with `Outcome::WorkflowGone`: "Ended before it was finished. Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again. Nothing was changed." It is never set aside, and a real run in the same place still is |
 
-The core has no ending for "the workflow is gone". So the journal holds this
-one as a step that could not be done, with no step named, and two places
-word it differently:
+`WorkflowGone` blames no step, because none was at fault. A list of runs shows
+the same sentence under a word of its own (`RunEnding::WorkflowGone`), and
+`trial_result` gives it as the one reason the trial did not work. The journal
+takes it like any ending: only when nothing is running under the writer's own
+number, and not for a run that was stopped.
 
-| Where | The sentence |
-| --- | --- |
-| `RunSnapshot::status_words`, which knows this ending (`ended_without_its_copy`) | "Ended before it was finished. Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again. Nothing was changed." |
-| The core's own words for the outcome, which a list of runs keeps | "Ended because a step could not be done. Sovra was closed while this was being tried, … Nothing was changed." |
-
-No step was at fault, so the second is not quite true. It takes an ending
-of its own in the core to put that right.
+Before there was such an ending, the driver wrote a step that could not be
+done, with no step named. A journal that holds that still reads, and says the
+same sentence under the same word.
 
 ### What is refused before a gate exists
 
@@ -2284,6 +2283,7 @@ nothing was changed:
 | A no | "You said no, so it ended. Nothing was changed." |
 | Nobody answered | "Ended because nobody answered in time, and no answer counts as a no. Nothing was changed." |
 | A step could not be done | "Ended because a step could not be done. … Nothing was changed." |
+| The copy it was run on is gone | "Ended before it was finished. Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again. Nothing was changed." |
 
 "A real run would stop at 1 step." follows when a way the trial only
 assumed ends in a fault or a limit.

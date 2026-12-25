@@ -155,17 +155,6 @@ const TAKE_OVER_TRIES: u32 = 8;
 const TAKEN_OVER: &str = "Another copy of Sovra has taken over this run.";
 pub(super) const NO_DEFINITION: &str =
     "Sovra no longer has the version of the workflow this run started with.";
-/// Why a trial found unfinished ends, when the copy it was run on is gone.
-///
-/// The journal has no ending for "the workflow is gone", so this is written
-/// as the reason of a step that could not be done, with no step named. In
-/// the core's own sentence it reads after "Ended because a step could not be
-/// done." and before "Nothing was changed.", which is how a list of runs
-/// shows it. `RunSnapshot::status_words` knows this ending and blames no
-/// step.
-pub const TRIAL_COPY_GONE: &str = "Sovra was closed while this was being tried, and the \
-                                          copy of the workflow it was trying was not kept. Try it \
-                                          again.";
 
 /// Carries `run` forward until it has nothing to do, and says how that ended.
 pub(super) async fn carry(
@@ -403,11 +392,7 @@ impl Carrier {
             Some(why) => Outcome::Stopped { why },
             None if self.state.is_trial() => {
                 tracing::info!(run = %self.run, "workflow trial ended: the copy it was run on is gone");
-                Outcome::Failed {
-                    // No step is at fault, and no step has an empty name.
-                    step: StepId::new(""),
-                    reason: TRIAL_COPY_GONE.to_owned(),
-                }
+                Outcome::WorkflowGone
             }
             None => {
                 return Err(Halt::End(RunEnd::SetAside {

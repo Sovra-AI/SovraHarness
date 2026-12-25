@@ -31,14 +31,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sovra_core::workflows::{
-    ActedFrom, ActionCatalogue, ActionRunner, Definition, DefinitionHash, NotRunReason, Outcome,
-    RunId, RunState, RunView, TrialNote, TrialResult, TriggerEventId, Value, Who, WorkflowError,
-    WorkflowId, WorkflowStore,
+    ActedFrom, ActionCatalogue, ActionRunner, Definition, DefinitionHash, NotRunReason, RunId,
+    RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult, TriggerEventId, Value, Who,
+    WorkflowError, WorkflowId, WorkflowStore,
 };
 use sovra_core::{LocalZone, Timestamp};
 
 pub use driver::{Notices, Stopped, StoppedEverything, WorkflowDriver};
-pub use run::TRIAL_COPY_GONE;
 
 /// Where a driver finds the exact version of a workflow a run keeps to.
 ///
@@ -427,13 +426,6 @@ impl RunSnapshot {
         if self.waiting_its_turn {
             return WAITING_ITS_TURN.to_owned();
         }
-        // A trial the driver ended because its copy of the workflow was not
-        // kept. The journal has no ending of its own for that and holds it
-        // as a step that could not be done, with no step named, so the
-        // core's sentence would blame a step. No step was at fault.
-        if self.ended_without_its_copy() {
-            return format!("Ended before it was finished. {TRIAL_COPY_GONE} Nothing was changed.");
-        }
         if let Some(view) = &self.view {
             return view.status.clone();
         }
@@ -441,30 +433,10 @@ impl RunSnapshot {
         // ended is still in its journal.
         match self.state.outcome() {
             Some(outcome) => outcome.words(),
+            // About to be ended for that.
             None if self.trial => TRIAL_COPY_GONE.to_owned(),
             None => run::NO_DEFINITION.to_owned(),
         }
-    }
-
-    /// Whether this is a trial the driver ended because the copy of the
-    /// workflow it was run on could not be found after a restart.
-    pub fn ended_without_its_copy(&self) -> bool {
-        self.trial
-            && self
-                .state
-                .outcome()
-                .is_some_and(|outcome| match outcome.without_trial() {
-                    Outcome::Failed { step, reason } => {
-                        step.as_str().is_empty() && reason == TRIAL_COPY_GONE
-                    }
-                    Outcome::Done
-                    | Outcome::StoppedByStep { .. }
-                    | Outcome::Stopped { .. }
-                    | Outcome::Refused { .. }
-                    | Outcome::NobodyAnswered { .. }
-                    | Outcome::RefusedByGate { .. }
-                    | Outcome::Trial { .. } => false,
-                })
     }
 }
 
