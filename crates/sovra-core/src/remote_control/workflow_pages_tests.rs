@@ -5,7 +5,7 @@ use super::*;
 use crate::agui::{ChatMessage, MessageRole};
 use crate::workflow_builder::Plan;
 use crate::workflow_desk::{DeskRecord, InUse, Tried, ViewParts, view};
-use crate::workflow_runs::{CoveredRow, DecisionChoice, MAX_RUNS_SHOWN, NotRunRow, WhyNot};
+use crate::workflow_runs::{CoveredRow, DecisionChoice, EverythingStopped, MAX_RUNS_SHOWN};
 use crate::workflows::{
     ActionName, AskKind, AskStep, Choice, Comparison, DoStep, FormField, IfStep, Input, OnExpiry,
     Reference, StartedBy, Step, StepState, StopStep, Template, TrialNote, TrialNoteKind,
@@ -224,7 +224,7 @@ fn sovras_words(value: &Json, at: &str, found: &mut Vec<(String, String)>) {
 // The list
 // ---------------------------------------------------------------------------
 
-fn overview() -> RunsOverview {
+fn overview() -> RunsBeside {
     let waits = RunRow {
         status: "Waiting for an answer.".into(),
         ended_at: None,
@@ -232,7 +232,7 @@ fn overview() -> RunsOverview {
         needs_you: true,
         ..run_row_of("run-7c21", false)
     };
-    RunsOverview {
+    RunsBeside {
         latest: BTreeMap::from([
             (
                 id("b"),
@@ -254,9 +254,12 @@ fn overview() -> RunsOverview {
             ),
         ]),
         questions: vec![a_question("b", "run-7c21")],
-        more_questions: 0,
-        in_progress: 1,
-        stopped: None,
+        standing: RunsStanding {
+            in_progress: 1,
+            needs_you: 1,
+            questions: 1,
+            everything_stopped: None,
+        },
     }
 }
 
@@ -314,14 +317,12 @@ fn rows() -> (Vec<WorkflowRow>, BTreeMap<WorkflowId, NextStep>) {
 #[test]
 fn the_list_puts_what_needs_the_person_first_and_says_what_is_next() {
     let (rows, next) = rows();
-    let overview = RunsOverview {
-        stopped: Some(StoppedNow {
-            stop: RunId::from("run-stop-1"),
-            by: Who::Me,
-            from: Some(ActedFrom::phone("Sam's phone")),
-        }),
-        ..overview()
-    };
+    let mut overview = overview();
+    overview.standing.everything_stopped = Some(EverythingStopped {
+        stop: RunId::from("run-stop-1"),
+        by: Who::Me,
+        from: Some(ActedFrom::phone("Sam's phone")),
+    });
     let page = workflows(&rows, &next, RunsNow::Ready(&overview));
     let ids: Vec<&str> = page["workflows"]
         .as_array()
@@ -357,8 +358,7 @@ fn the_list_puts_what_needs_the_person_first_and_says_what_is_next() {
             "questions": 1,
             "stopped": {
                 "stop": "run-stop-1",
-                "words": "Every workflow is stopped until you let them run again. You stopped \
-                          them, from Sam's phone."
+                "words": "Every workflow is stopped. You stopped them, from Sam's phone."
             }
         })
     );
@@ -393,7 +393,6 @@ fn the_list_is_there_while_sovra_starts_and_where_nothing_can_run() {
 fn a_question_that_is_not_read_out_still_counts_as_one() {
     let mut overview = overview();
     overview.questions.clear();
-    overview.more_questions = 1;
     let (rows, next) = rows();
     let page = workflows(&rows, &next, RunsNow::Ready(&overview));
     assert_eq!(page["workflows"][0]["id"], "b");
@@ -514,6 +513,25 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
     );
     assert_eq!(fresh["turn_on"]["can"], false);
     assert_eq!(fresh["turn_on"]["reasons"][0]["kind"], "not_tried");
+
+    // Everything that stops it has a kind, a suggestion last.
+    let mut waiting = seen(&definition, &DeskRecord::default());
+    waiting.proposals = vec![crate::workflow_desk::Proposal {
+        id: crate::workflow_desk::ProposalId(1),
+        edits: Vec::new(),
+        widens: Vec::new(),
+        before: Vec::new(),
+        after: Vec::new(),
+        made_at: AT,
+    }];
+    waiting
+        .turn_on_blockers
+        .push("A suggestion is waiting for your answer.".into());
+    let kinds: Vec<WhyNot> = reasons_it_stays_off(&waiting)
+        .into_iter()
+        .map(|reason| reason.kind)
+        .collect();
+    assert_eq!(kinds, [WhyNot::NotTried, WhyNot::SuggestionWaiting]);
 
     // The helper made parts of it: the person is asked first.
     let mut record = tried(&definition);
@@ -639,37 +657,43 @@ fn a_page_of_runs_says_how_each_went_and_where_the_next_begins() {
         needs_you: true,
         ..run_row_of("run-7c21", false)
     };
-    let page = WorkflowRuns {
-        workflow: id("b"),
-        runs: vec![waits, run_row_of("run-2", true), run_row_of("run-1", false)],
+    let runs = [waits, run_row_of("run-2", true), run_row_of("run-1", false)];
+    let next = runs[2].cursor();
+    let not_run = [NotRunRow {
+        at: after(-1_000),
+        why: "This workflow has reached its limit on runs for today.".into(),
+    }];
+    let page = RunsShown {
+        workflow: &id("b"),
+        title: "File my invoices",
+        runs: &runs,
+        next: next.as_ref(),
         older: 240,
-        not_run: vec![NotRunRow {
-            at: after(-1_000),
-            why: "This workflow has reached its limit on runs for today.".into(),
-        }],
+        not_run: &not_run,
     };
     let questions = [a_question("b", "run-7c21")];
-    let first = workflow_runs("File my invoices", &page, &questions, true);
+    let first = workflow_runs(&page, &questions);
     assert_eq!(first["runs"][0]["questions"], 1);
     assert_eq!(first["runs"][1]["simulated"], true);
     assert_eq!(
         first["runs"][2]["started"],
         "You started it, from Sam's phone."
     );
-    let next = first["next"].as_str().unwrap();
-    assert_eq!(cursor_named(next), page.runs[2].cursor());
+    assert_eq!(cursor_named(first["next"].as_str().unwrap()), next);
     is_the_example(
         "workflow-runs-response.json",
         &with_view(first.clone(), None),
     );
 
-    let later = workflow_runs("File my invoices", &page, &questions, false);
-    assert_eq!(later["not_started"], json!([]));
-    let last = WorkflowRuns { older: 0, ..page };
-    assert_eq!(
-        workflow_runs("File my invoices", &last, &[], true)["next"],
-        Json::Null
-    );
+    let last = RunsShown {
+        next: None,
+        older: 0,
+        not_run: &[],
+        ..page
+    };
+    let last = workflow_runs(&last, &[]);
+    assert_eq!(last["next"], Json::Null);
+    assert_eq!(last["not_started"], json!([]));
     for bad in ["", "run-1", "x/run-1", "1/", "1/a\nb"] {
         assert_eq!(cursor_named(bad), None, "{bad:?}");
     }
@@ -1051,7 +1075,7 @@ fn an_act_is_answered_with_what_came_of_it() {
     is_the_example("workflow-done-response.json", &done);
     let refused = act_refused(
         press,
-        &json!(WhyNot::NotReady),
+        WhyNot::NotReady,
         "This workflow is not ready to be tried. Fix what is listed here first.",
         &[
             "Step 2.3 still has a blank: \"What should it say?\" Fill it in before this workflow \
@@ -1078,6 +1102,7 @@ fn the_kinds_of_refusal_are_spelled_as_the_page_spells_them() {
         (WhyNot::Limit, "limit"),
         (WhyNot::Gone, "gone"),
         (WhyNot::NotYours, "not_yours"),
+        (WhyNot::NotFitting, "not_fitting"),
         (WhyNot::PressUsed, "press_used"),
         (WhyNot::NotNow, "not_now"),
     ] {

@@ -775,9 +775,11 @@ fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
                 .children(one.on.then(|| {
                     design::button(("workflows-row-off", at), "Turn off", cx)
                         .accessibility_label(format!("Turn off {called}"))
-                        .on_click(move |_, _, cx| {
-                            send(DeskCommand::TurnOff { id: off.clone() }, cx);
-                        })
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            let by = crate::workflow_panel::person_at(shell.workspace(), cx);
+                            let id = off.clone();
+                            send(DeskCommand::TurnOff { id, by }, cx);
+                        }))
                 }))
                 .child(
                     design::button(

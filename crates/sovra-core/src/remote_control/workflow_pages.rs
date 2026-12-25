@@ -24,8 +24,8 @@ use crate::shown_words::visible;
 use crate::workflow_builder::{PlanCard, PlanFace, PlanId, PlanStanding};
 use crate::workflow_desk::{InUseVersion, PersonAt, WorkflowRow, WorkflowStanding, WorkflowView};
 use crate::workflow_runs::{
-    LatestRun, MadeFrom, QuestionKind, QuestionRow, RunRow, RunWatch, StopWhat, WorkflowRuns,
-    may_run_now, may_try_now,
+    LatestRun, MadeFrom, NotRunRow, QuestionKind, QuestionRow, Refused, RunRow, RunWatch,
+    RunsStanding, StopWhat, WhyNot, may_run_now, may_try_now,
 };
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Definition, FieldKind, Finding, FindingKind, Mark, RunCursor,
@@ -220,7 +220,7 @@ fn lines_of(
 /// The part of Sovra that runs workflows, as a page needs it.
 #[derive(Debug, Clone, Copy)]
 pub enum RunsNow<'a> {
-    Ready(&'a RunsOverview),
+    Ready(&'a RunsBeside),
     /// Sovra reads back what it was doing.
     Starting,
     /// This computer cannot run workflows, and why.
@@ -229,45 +229,18 @@ pub enum RunsNow<'a> {
 
 /// Everything about runs that is said beside workflows.
 #[derive(Debug, Clone, Default)]
-pub struct RunsOverview {
+pub struct RunsBeside {
     pub latest: BTreeMap<WorkflowId, LatestRun>,
-    /// The open questions that are read out, and how many more there are.
+    /// The open questions that are read out.
     pub questions: Vec<QuestionRow>,
-    pub more_questions: usize,
-    pub in_progress: usize,
-    pub stopped: Option<StoppedNow>,
-}
-
-/// The stop that holds everything still.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoppedNow {
-    /// Names this stop, so that letting workflows run again ends this one and
-    /// no later one.
-    pub stop: RunId,
-    pub by: Who,
-    pub from: Option<ActedFrom>,
-}
-
-impl StoppedNow {
-    fn words(&self) -> String {
-        let from = self
-            .from
-            .as_ref()
-            .and_then(ActedFrom::words)
-            .map_or_else(String::new, |from| format!(", {from}"));
-        let who = match &self.by {
-            Who::Me => format!("You stopped them{from}."),
-            Who::Person { name } => format!("They were stopped by {}{from}.", visible(name)),
-        };
-        format!("Every workflow is stopped until you let them run again. {who}")
-    }
+    pub standing: RunsStanding,
 }
 
 /// What a phone says while Sovra reads its runs back.
 pub const STILL_STARTING: &str = crate::workflow_runs::STARTING_UP;
 
 impl RunsNow<'_> {
-    fn overview(&self) -> Option<&RunsOverview> {
+    fn overview(&self) -> Option<&RunsBeside> {
         match self {
             Self::Ready(overview) => Some(overview),
             Self::Starting | Self::Unavailable(_) => None,
@@ -293,7 +266,7 @@ impl RunsNow<'_> {
     }
 }
 
-impl RunsOverview {
+impl RunsBeside {
     /// The names of the open questions of one workflow.
     fn questions_of(&self, workflow: &WorkflowId) -> Vec<String> {
         self.questions
@@ -406,12 +379,11 @@ pub fn workflows(
     json!({
         "workflows": listed,
         "overall": {
-            "running": overview.map_or(0, |overview| overview.in_progress),
-            "questions": overview
-                .map_or(0, |overview| overview.questions.len() + overview.more_questions),
-            "stopped": overview.and_then(|overview| overview.stopped.as_ref()).map(|stopped| {
-                json!({ "stop": stopped.stop, "words": stopped.words() })
-            }),
+            "running": overview.map_or(0, |overview| overview.standing.in_progress),
+            "questions": overview.map_or(0, |overview| overview.standing.questions),
+            "stopped": overview
+                .and_then(|overview| overview.standing.everything_stopped.as_ref())
+                .map(|stopped| json!({ "stop": stopped.stop, "words": stopped.words() })),
         },
         "runs": runs.state(),
     })
@@ -444,6 +416,33 @@ pub fn ask_before_turning_on(view: &WorkflowView) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Everything that stops `view` being turned on, each with its kind.
+///
+/// Temporary: the desk is about to give each reason a kind itself. Until then
+/// the kinds are read from what the reasons are made of, in the order the desk
+/// writes them ([`turn_on_blockers`](crate::workflow_desk::turn_on_blockers)):
+/// what is to fix, then that it has to be tried, then the suggestions. They are
+/// never read out of a sentence.
+pub fn reasons_it_stays_off(view: &WorkflowView) -> Vec<Refused> {
+    let ready = view.report.is_ready();
+    let suggestions = usize::from(!view.proposals.is_empty());
+    let about_the_steps = view.turn_on_blockers.len().saturating_sub(suggestions);
+    view.turn_on_blockers
+        .iter()
+        .enumerate()
+        .map(|(at, reason)| {
+            let kind = if at >= about_the_steps {
+                WhyNot::SuggestionWaiting
+            } else if ready {
+                WhyNot::NotTried
+            } else {
+                WhyNot::NotReady
+            };
+            Refused::new(kind, reason.as_str())
+        })
+        .collect()
 }
 
 /// Whether `view` is on exactly as it is shown.
@@ -483,9 +482,9 @@ fn may_be_pressed(view: &WorkflowView, runs: RunsNow<'_>) -> (Value, Value, Valu
     let reasons: Vec<Value> = if on_as_it_is(view) {
         vec![json!({ "kind": "already_on", "text": ON_ALREADY })]
     } else {
-        view.turn_on_blockers
+        reasons_it_stays_off(view)
             .iter()
-            .map(|blocker| json!({ "kind": blocker.kind, "text": blocker.text }))
+            .map(|reason| json!({ "kind": reason.kind, "text": reason.reason }))
             .collect()
     };
     let turn_on = json!({
@@ -612,32 +611,34 @@ fn run_row(row: &RunRow, questions: &[QuestionRow]) -> Value {
     })
 }
 
-/// One page of a workflow's runs. `first` says it is the newest page, which is
-/// the one that also says which starts did not happen.
-pub fn workflow_runs(
-    title: &str,
-    page: &WorkflowRuns,
-    questions: &[QuestionRow],
-    first: bool,
-) -> Value {
-    let not_started: Vec<Value> = if first {
-        page.not_run
-            .iter()
-            .map(|row| json!({ "at_ms": row.at.0, "why": row.why }))
-            .collect()
-    } else {
-        Vec::new()
-    };
+/// One page of a workflow's runs, the newest first.
+#[derive(Debug, Clone, Copy)]
+pub struct RunsShown<'a> {
+    pub workflow: &'a WorkflowId,
+    /// What the workflow is called now.
+    pub title: &'a str,
+    pub runs: &'a [RunRow],
+    /// Where the next page begins, when something is older.
+    pub next: Option<&'a RunCursor>,
+    /// How many runs come after this page.
+    pub older: u64,
+    /// Starts that did not happen. Only the first page has them.
+    pub not_run: &'a [NotRunRow],
+}
+
+/// [`RunsShown`], with the questions its runs have open.
+pub fn workflow_runs(page: &RunsShown<'_>, questions: &[QuestionRow]) -> Value {
     json!({
         "id": page.workflow,
-        "name": name(title),
+        "name": name(page.title),
         "runs": page.runs.iter().map(|row| run_row(row, questions)).collect::<Vec<_>>(),
-        "next": (page.older > 0)
-            .then(|| page.runs.last().and_then(RunRow::cursor))
-            .flatten()
-            .map(|cursor| cursor_name(&cursor)),
+        "next": page.next.map(cursor_name),
         "older": page.older,
-        "not_started": not_started,
+        "not_started": page
+            .not_run
+            .iter()
+            .map(|row| json!({ "at_ms": row.at.0, "why": row.why }))
+            .collect::<Vec<_>>(),
         "gone": null,
     })
 }
@@ -880,9 +881,6 @@ pub const QUESTION_GONE: &str =
 // What came of an act
 // ---------------------------------------------------------------------------
 
-/// The kind of refusal that only a phone can meet: what was typed into a form
-/// cannot be used.
-pub const NOT_FITTING: &str = "not_fitting";
 /// Said over the reasons a workflow cannot be turned on.
 pub const CANNOT_TURN_ON: &str =
     "This workflow cannot be turned on yet. Do what is listed here first.";
@@ -907,9 +905,8 @@ pub fn act_done(
     })
 }
 
-/// An act that was refused: nothing was done. `kind` is a
-/// [`WhyNot`](crate::workflow_runs::WhyNot) or [`NOT_FITTING`].
-pub fn act_refused(press: &str, kind: &Value, reason: &str, to_fix: &[String]) -> Value {
+/// An act that was refused: nothing was done.
+pub fn act_refused(press: &str, kind: WhyNot, reason: &str, to_fix: &[String]) -> Value {
     json!({
         "outcome": "refused",
         "press": press,

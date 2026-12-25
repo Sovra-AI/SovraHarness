@@ -143,9 +143,10 @@ phone with the name the person gave it.
 | You said no | "You said no, so it ended." | "You said no from Sam's phone, so it ended." |
 | Someone else did | "It ended because Sam said no." | "It ended because Sam said no, from Sam's phone." |
 
-**Not recorded: where a workflow was turned off.** Turning one off stops its
-runs, and the desk's command for it does not say where the person was. Those
-runs read "You stopped it.", also when it was turned off from a phone.
+**Turning a workflow off is recorded with it.** The desk writes down where a
+workflow was turned off (`DeskRecord::turned_off`), and the runs that stops
+say so: "You stopped it, from Sam's phone.", also when Sovra was closed before
+the stop could be saved.
 
 ## Everything in an entry is bounded
 
@@ -1706,6 +1707,7 @@ workflow, so both live here:
 | --- | --- |
 | `on` | Whether the workflow is on. Off until a person turns it on. |
 | `in_use` | The version last turned on: its hash, its number among the versions, who turned it on (at this computer, or on which phone, by the name the person gave it) and when. It stays after turning off. |
+| `turned_off` | Where and when it was turned off, while it is off: at this computer, or on which phone. |
 | `since_version` | Whether the person, the helper or both have changed the working copy since the last version. |
 | `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before, what it can do that the version before could not (as sentences), and why it was kept. |
 | `proposals` | The helper's suggestions that wait: the edits, and when. |
@@ -3334,9 +3336,11 @@ so a run that ended meanwhile is not shown as going for good.
 
 ### Turning off stops
 
-The desk names each workflow it turns off on a channel it was given, and
-knows nothing of what listens. The service stops that workflow's runs in
-progress and says so (`Stopped` with `StopWhat::TurnedOff`).
+The desk names each workflow it turns off, and where that was done, on a
+channel it was given, and knows nothing of what listens. The service stops
+that workflow's runs in progress and says so (`Stopped` with
+`StopWhat::TurnedOff`). Each run's history says where the workflow was turned
+off.
 
 - A press for a workflow that is off is refused by `may_run_now`.
 - A start that was on its way while the workflow was turned off is looked at

@@ -3,14 +3,18 @@
 //! step, and holds after a restart.
 
 use sovra_core::workflows::{
-    ActedFrom, Answer, Definition, Outcome, Overlap, RunId, StopReason, Who, WorkflowError,
+    ActedFrom, Answer, Definition, Outcome, Overlap, RunEvent, RunId, StopReason, Who,
+    WorkflowError,
 };
 use sovra_runtime::workflows::{DriverError, NotRunWhy, SetAsideWhy, StartOutcome};
 
 use super::support::{
-    CrashPoint, Cue, Life, Rig, all_waiting, ask, count, ended, kinds, question, say, tell, until,
-    workflow,
+    CrashPoint, Cue, Life, Rig, all_waiting, ask, count, ended, everything_stopped, kinds,
+    let_run_again, question, say, stop_in_force, tell, until, workflow,
 };
+
+/// The person stopped everything, at this computer.
+const BY_ME_HERE: Option<(Who, Option<ActedFrom>)> = Some((Who::Me, Some(ActedFrom::ThisComputer)));
 
 fn asks(id: &str) -> Definition {
     workflow(id, vec![ask("ask"), tell("tell")])
@@ -222,7 +226,7 @@ async fn stopping_everything_stops_every_run_and_refuses_starts_until_resumed() 
         let why = NotRunWhy::EverythingStopped;
         assert_eq!(refused, StartOutcome::NotRun { why });
         let report = driver.report().await.unwrap();
-        assert_eq!(report.everything_stopped, Some(Who::Me));
+        assert_eq!(everything_stopped(&driver).await, BY_ME_HERE);
         assert_eq!(report.not_run.len(), 1);
         assert_eq!(report.not_run[0].why, why);
         (first, second, other)
@@ -231,8 +235,7 @@ async fn stopping_everything_stops_every_run_and_refuses_starts_until_resumed() 
     // It is remembered across a restart.
     {
         let driver = rig.driver().await;
-        let report = driver.report().await.unwrap();
-        assert_eq!(report.everything_stopped, Some(Who::Me));
+        assert_eq!(everything_stopped(&driver).await, BY_ME_HERE);
         let refused = driver
             .start_run(rig.request("other", "press-3"))
             .await
@@ -240,7 +243,7 @@ async fn stopping_everything_stops_every_run_and_refuses_starts_until_resumed() 
         assert!(matches!(refused, StartOutcome::NotRun { .. }));
         assert_eq!(driver.runs_in_progress().await.unwrap(), []);
 
-        driver.resume_everything().await.unwrap();
+        let_run_again(&driver).await;
         assert_eq!(driver.report().await.unwrap().everything_stopped, None);
         let run = rig.press(&driver, "other", "press-4").await;
         question(&driver, &run).await;
@@ -281,10 +284,7 @@ async fn stopping_everything_is_finished_by_the_next_sovra_when_this_one_dies_ha
     }
 
     let driver = rig.driver().await;
-    assert_eq!(
-        driver.report().await.unwrap().everything_stopped,
-        Some(Who::Me)
-    );
+    assert_eq!(everything_stopped(&driver).await, BY_ME_HERE);
     for run in &runs {
         assert_eq!(ended(&driver, run).await, stopped_by_me());
         assert_eq!(
@@ -327,4 +327,108 @@ async fn a_run_whose_workflow_is_gone_is_set_aside_and_can_still_be_stopped() {
         .unwrap();
     assert_eq!(ended(&driver, &run).await, stopped_by_me());
     assert_eq!(rig.world.calls(), []);
+}
+
+#[tokio::test]
+async fn a_newer_stop_is_never_lifted_by_whoever_saw_the_one_before() {
+    let rig = Rig::with(asks("one"));
+    let phone = || ActedFrom::phone("Sam's phone");
+    let (first, second) = {
+        let driver = rig.driver().await;
+        driver
+            .stop_everything(Who::Me, ActedFrom::ThisComputer)
+            .await
+            .unwrap();
+        let first = stop_in_force(&driver).await;
+        rig.advance(1);
+        driver.stop_everything(Who::Me, phone()).await.unwrap();
+        let second = stop_in_force(&driver).await;
+        assert_ne!(first, second, "each stop has a name of its own");
+        assert_eq!(
+            everything_stopped(&driver).await,
+            Some((Who::Me, Some(phone())))
+        );
+
+        // Whoever was shown the first one has not seen the second.
+        let refused = driver
+            .resume_everything(&first, Who::Me, ActedFrom::ThisComputer)
+            .await;
+        assert_eq!(refused, Err(DriverError::AnotherStop));
+        assert_eq!(
+            DriverError::AnotherStop.to_string(),
+            "Everything was stopped again since you last looked, so workflows stay stopped. \
+             Look at that stop, then let them run again"
+        );
+        assert_eq!(stop_in_force(&driver).await, second);
+        (first, second)
+    };
+
+    // The name holds after a restart, and it is still the newer one that is
+    // in force.
+    {
+        let driver = rig.driver().await;
+        assert_eq!(stop_in_force(&driver).await, second);
+        assert_eq!(
+            everything_stopped(&driver).await,
+            Some((Who::Me, Some(phone())))
+        );
+        let refused = driver
+            .resume_everything(&first, Who::Me, ActedFrom::ThisComputer)
+            .await;
+        assert_eq!(refused, Err(DriverError::AnotherStop));
+
+        driver
+            .resume_everything(&second, Who::Me, phone())
+            .await
+            .unwrap();
+        assert_eq!(everything_stopped(&driver).await, None);
+        // Who let them run, and from where, is written into each stop.
+        for stop in [&first, &second] {
+            let lifted = RunEvent::Stopped {
+                by: Who::Me,
+                from: phone(),
+            };
+            let events = rig.disk.events(stop);
+            assert_eq!(kinds(&events), ["started", "stopped", "ended"]);
+            assert_eq!(events[1], lifted);
+        }
+        // Letting them run once more, by any name, is no fault.
+        driver
+            .resume_everything(&first, Who::Me, ActedFrom::ThisComputer)
+            .await
+            .unwrap();
+    }
+    let driver = rig.driver().await;
+    assert_eq!(everything_stopped(&driver).await, None);
+}
+
+#[tokio::test]
+async fn a_stop_that_can_no_longer_be_read_holds_and_says_only_what_is_known() {
+    let rig = Rig::with(asks("one"));
+    let stop = {
+        let driver = rig.driver().await;
+        driver
+            .stop_everything(Who::Me, ActedFrom::phone("Sam's phone"))
+            .await
+            .unwrap();
+        stop_in_force(&driver).await
+    };
+    rig.disk.lose_entry(&stop, 0);
+
+    let driver = rig.driver().await;
+    let stopped = driver.report().await.unwrap().everything_stopped.unwrap();
+    assert_eq!(stopped.stop, stop);
+    assert_eq!(stopped.from, None, "nobody can tell from where");
+    assert_eq!(
+        stopped.words(),
+        "Every workflow is stopped. Sovra can no longer read where that was done."
+    );
+    // It cannot be lifted without being read, and everything stays stopped.
+    let refused = driver
+        .resume_everything(&stop, Who::Me, ActedFrom::ThisComputer)
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(stop_in_force(&driver).await, stop);
+    let not_run = driver.start_run(rig.request("one", "press-1")).await;
+    assert!(matches!(not_run, Ok(StartOutcome::NotRun { .. })));
 }

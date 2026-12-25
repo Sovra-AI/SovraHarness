@@ -31,9 +31,9 @@ use sovra_core::workflow_desk::{
     Asked, Authors, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, DeskCommand,
     DeskEvent, DeskRecord, DeskRefusal, HelperAnswer, HelperRequest, KeptWhy,
     MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, OnWorkflow, PersonAt, Proposal, ProposalId, Proposer,
-    Settled, Tried, TurnOnFacts, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding, WorkflowView,
-    decide, evaluate_proposal, order_rows, saved_text, turn_on_blockers, version_in_use,
-    version_with_hash, view_where, widened_words,
+    Settled, Tried, TurnOnFacts, TurnedOff, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding,
+    WorkflowView, decide, evaluate_proposal, order_rows, saved_text, turn_on_blockers,
+    version_in_use, version_with_hash, view_where, widened_words,
 };
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflows::{
@@ -99,7 +99,7 @@ enum Message {
     /// Which of these workflows are off.
     OffAmong {
         ids: BTreeSet<WorkflowId>,
-        reply: oneshot::Sender<Result<BTreeSet<WorkflowId>, String>>,
+        reply: oneshot::Sender<Result<BTreeMap<WorkflowId, PersonAt>, String>>,
     },
     /// Every workflow that is on.
     OnList {
@@ -256,7 +256,7 @@ impl WorkflowDesk {
         files: Option<Arc<dyn WorkflowFiles>>,
         can_try: bool,
         events: Sender<Event>,
-        turned_off: Sender<WorkflowId>,
+        turned_off: Sender<(WorkflowId, PersonAt)>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
         let (messages, inbox) = async_channel::bounded(QUEUE);
@@ -465,14 +465,15 @@ impl DeskReader {
         .await?
     }
 
-    /// Which of these workflows are off. It needs only the desk's records, so
-    /// it answers for a workflow whose saved file cannot be read too. A
-    /// workflow the desk does not have is not among them. An error says the
-    /// desk could not read what it keeps, and so knows nothing of any.
+    /// Which of these workflows are off, and where each was turned off. It
+    /// needs only the desk's records, so it answers for a workflow whose saved
+    /// file cannot be read too. A workflow the desk does not have is not among
+    /// them. An error says the desk could not read what it keeps, and so knows
+    /// nothing of any.
     pub(crate) async fn off_among(
         &self,
         ids: BTreeSet<WorkflowId>,
-    ) -> Result<BTreeSet<WorkflowId>, String> {
+    ) -> Result<BTreeMap<WorkflowId, PersonAt>, String> {
         self.asked(|reply| Message::OffAmong { ids, reply }).await?
     }
 
@@ -560,7 +561,7 @@ fn named_in(command: &DeskCommand) -> (Option<WorkflowId>, Option<u64>) {
         | DeskCommand::KeepVersion { id }
         | DeskCommand::RestoreVersion { id, .. }
         | DeskCommand::TurnOn { id, .. }
-        | DeskCommand::TurnOff { id }
+        | DeskCommand::TurnOff { id, .. }
         | DeskCommand::Delete { id } => (Some(id.clone()), None),
     }
 }
@@ -666,9 +667,10 @@ struct Worker {
     /// Who inside Sovra is waiting to hear how the command being handled
     /// went. They are handed the first event it sends.
     asked: Mutex<Option<oneshot::Sender<DeskEvent>>>,
-    /// Told the name of each workflow that is turned off, so whatever runs
-    /// workflows stops its runs. The desk knows nothing of what listens.
-    turned_off: Sender<WorkflowId>,
+    /// Told each workflow that is turned off and where it was done, so
+    /// whatever runs workflows stops its runs. The desk knows nothing of what
+    /// listens.
+    turned_off: Sender<(WorkflowId, PersonAt)>,
     /// Each workflow's title, written whenever the desk reads the workflow.
     titles: WorkflowTitles,
     /// The list of actions in `catalogue`, where others read it.
@@ -797,6 +799,7 @@ impl Worker {
             id: id.clone(),
             title,
             on,
+            turned_off: record.turned_off,
             in_use,
         })
     }
@@ -818,11 +821,19 @@ impl Worker {
 
     async fn off_among(
         &mut self,
-        mut ids: BTreeSet<WorkflowId>,
-    ) -> Result<BTreeSet<WorkflowId>, String> {
+        ids: BTreeSet<WorkflowId>,
+    ) -> Result<BTreeMap<WorkflowId, PersonAt>, String> {
         self.load().await.map_err(Stop::words)?;
-        ids.retain(|id| self.entry(id).is_ok_and(|entry| !entry.record.on));
-        Ok(ids)
+        let mut off = BTreeMap::new();
+        for id in ids {
+            let Ok(entry) = self.entry(&id) else {
+                continue;
+            };
+            if !entry.record.on {
+                off.insert(id, turned_off_at(entry.record.turned_off.as_ref()));
+            }
+        }
+        Ok(off)
     }
 
     async fn on_workflows(&mut self) -> Result<Vec<OnWorkflow>, String> {
@@ -930,7 +941,7 @@ impl Worker {
             DeskCommand::KeepVersion { id } => self.keep_version(&id).await,
             DeskCommand::RestoreVersion { id, version } => self.restore(&id, version).await,
             DeskCommand::TurnOn { id, seen, by } => self.turn_on(&id, seen, by).await,
-            DeskCommand::TurnOff { id } => self.turn_off(&id).await,
+            DeskCommand::TurnOff { id, by } => self.turn_off(&id, by).await,
             DeskCommand::Delete { id } => self.delete(&id).await,
             // The handle answers this beside the queue. One that came
             // through the queue all the same is answered the same way.
@@ -1736,16 +1747,16 @@ impl Worker {
 
     /// Turning off needs only the record, so it works for a workflow whose
     /// saved file cannot be read.
-    async fn turn_off(&mut self, id: &WorkflowId) -> Result<(), Stop> {
+    async fn turn_off(&mut self, id: &WorkflowId, by: PersonAt) -> Result<(), Stop> {
         let mut record = self.entry(id)?.record.clone();
         if record.on {
-            record.turn_off();
+            record.turn_off(by.clone(), crate::now());
             self.write_record(id, record).await?;
             tracing::info!(workflow = %id, "workflow turned off");
         }
         // Said every time, also for one that was off already: a run that
         // slipped in must not outlive the person's "off".
-        let _ = self.turned_off.try_send(id.clone());
+        let _ = self.turned_off.try_send((id.clone(), by));
         if let Ok((artifact, working)) = self.working(id).await {
             let seen = self.view(&artifact, &working)?;
             self.emit(DeskEvent::TurnedOff { view: seen }).await;
@@ -1832,6 +1843,12 @@ impl Worker {
             .send(Event::Artifacts(ArtifactEvent::Error(words)))
             .await;
     }
+}
+
+/// Where a workflow was turned off, as its runs are told: at this computer
+/// when nobody wrote it down.
+pub(crate) fn turned_off_at(turned_off: Option<&TurnedOff>) -> PersonAt {
+    turned_off.map_or(PersonAt::ThisComputer, |turned_off| turned_off.by.clone())
 }
 
 /// The working copy a saved artifact holds, or why it cannot be opened.
@@ -2304,7 +2321,10 @@ mod tests {
         // Off: nothing is on, and the version last in use is still known.
         assert!(matches!(
             fixture
-                .person(DeskCommand::TurnOff { id: id.clone() })
+                .person(DeskCommand::TurnOff {
+                    id: id.clone(),
+                    by: PersonAt::ThisComputer,
+                })
                 .await,
             DeskEvent::TurnedOff { .. }
         ));

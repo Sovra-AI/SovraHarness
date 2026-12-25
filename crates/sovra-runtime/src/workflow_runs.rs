@@ -29,6 +29,8 @@
 //!   not told the desk of, and looks at them again after missed notices and
 //!   once a minute, so an end nobody announced is heard of all the same.
 
+mod reader;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,8 +42,8 @@ use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
     LatestRun, MAX_NOT_RUN_SHOWN, MAX_QUESTIONS_SHOWN, MAX_RUNS_SHOWN, MadeFrom, NotRunRow,
     QuestionRow, RunRow, RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat, TriesSoFar,
-    TryAnswer, WAITING_ITS_TURN, WorkflowCommand, WorkflowEvent, WorkflowRuns as ListedRuns,
-    may_run_now, may_try_now, press_is_sound, room_for_a_try,
+    TryAnswer, WAITING_ITS_TURN, WhyNot, WorkflowCommand, WorkflowEvent,
+    WorkflowRuns as ListedRuns, may_run_now, may_try_now, press_is_sound, room_for_a_try,
 };
 use sovra_core::workflows::{
     ActedFrom, ActionCatalogue, ActionRunner, MAX_RUNS_LISTED, OnExpiry, OpenWait, Outcome,
@@ -52,9 +54,11 @@ use sovra_core::workflows::{
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
-use crate::workflow_desk::{DeskDefinitions, DeskReader};
+use self::reader::{Message, Read, RunsOverview, RunsPage};
+pub(crate) use self::reader::{OpenQuestions, OpenedRun, RunsNotRead, RunsReader};
+use crate::workflow_desk::{DeskDefinitions, DeskReader, turned_off_at};
 use crate::workflows::{
-    DriverError, DriverPorts, DriverSettings, Notice, Notices, RunChange, RunSnapshot,
+    DriverError, DriverPorts, DriverSettings, NotRunWhy, Notice, Notices, RunChange, RunSnapshot,
     StartOutcome, StartRequest, StartTrigger, Stopped, TrialRequest, TrialStarted, WorkflowClock,
     WorkflowDriver,
 };
@@ -211,18 +215,19 @@ impl std::fmt::Debug for WorkflowServices {
 // ---------------------------------------------------------------------------
 
 pub(crate) struct WorkflowRuns {
-    messages: Sender<WorkflowCommand>,
+    messages: Sender<Message>,
     events: Sender<Event>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl WorkflowRuns {
     /// Starts the service. It answers commands at once, and the driver comes
-    /// up behind it. `turned_off` names each workflow the desk turns off.
+    /// up behind it. `turned_off` names each workflow the desk turns off, and
+    /// where that was done.
     pub(crate) fn start(
         services: Option<BringUp>,
         desk: DeskReader,
-        turned_off: Receiver<WorkflowId>,
+        turned_off: Receiver<(WorkflowId, PersonAt)>,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
@@ -257,7 +262,7 @@ impl WorkflowRuns {
             told_standing: None,
             told_latest: BTreeMap::new(),
             told_from: None,
-            turned_off_early: BTreeSet::new(),
+            turned_off_early: BTreeMap::new(),
             store: None,
             settings,
             asking: BTreeMap::new(),
@@ -265,6 +270,7 @@ impl WorkflowRuns {
             look_at: BTreeSet::new(),
             looking: JoinSet::new(),
             jobs: JoinSet::new(),
+            notices: None,
         };
         let task = handle.spawn(service.run(inbox, turned_off, started));
         Self {
@@ -275,12 +281,25 @@ impl WorkflowRuns {
     }
 
     pub(crate) fn send(&self, command: WorkflowCommand) {
-        if let Err(full) = self.messages.try_send(command) {
-            let refusal = full.into_inner().refused(BUSY);
+        let message = Message::Command {
+            command,
+            reply: None,
+        };
+        if let Err(full) = self.messages.try_send(message)
+            && let Message::Command { command, .. } = full.into_inner()
+        {
+            let refusal = command.refused(WhyNot::NotNow, BUSY);
             let _ = self
                 .events
                 .try_send(Event::Workflow(WorkflowEvent::Refused(refusal)));
         }
+    }
+
+    /// The door for whoever asks on the person's behalf and has to give the
+    /// answer back, such as a paired phone. It is a person's: never hand one
+    /// to anything of the helper's.
+    pub(crate) fn reader(&self) -> RunsReader {
+        RunsReader::new(self.messages.clone())
     }
 
     /// Ends the service and the driver. Nothing is written: a step in flight
@@ -398,7 +417,10 @@ async fn stop_what_is_off(
         .await
         .map_err(WorkflowError::Unavailable)?;
     let mut owner = None;
-    for (run, workflow) in left.iter().filter(|(_, of)| off.contains(of)) {
+    for (run, workflow) in left {
+        let Some(by) = off.get(workflow) else {
+            continue;
+        };
         let stored = match store.load(run).await {
             Ok(stored) => stored,
             Err(WorkflowError::NotFound(_)) => continue,
@@ -416,10 +438,9 @@ async fn stop_what_is_off(
         };
         // As a driver takes a run over: first that it is taken over, so a
         // step the last Sovra left open is known to be cut off, then the stop.
-        // The desk does not say where the workflow was turned off.
         let stop = RunEvent::Stopped {
             by: Who::Me,
-            from: ActedFrom::ThisComputer,
+            from: at(by),
         };
         for event in [RunEvent::Resumed, stop] {
             let entry = state.entry(owner, parts.clock.now(), event);
@@ -476,6 +497,14 @@ struct Parts {
 impl Parts {
     async fn tell(&self, event: WorkflowEvent) {
         let _ = self.events.send(Event::Workflow(event)).await;
+    }
+
+    /// Tells the screens, and first whoever waits for the same answer.
+    async fn answer(&self, reply: Option<oneshot::Sender<WorkflowEvent>>, event: WorkflowEvent) {
+        if let Some(reply) = reply {
+            let _ = reply.send(event.clone());
+        }
+        self.tell(event).await;
     }
 }
 
@@ -625,7 +654,7 @@ struct Service {
     told_from: Option<RunId>,
     /// Workflows turned off before the driver was up. Their runs are stopped
     /// once it is.
-    turned_off_early: BTreeSet<WorkflowId>,
+    turned_off_early: BTreeMap<WorkflowId, PersonAt>,
     /// Where runs are kept, once the driver is up.
     store: Option<Arc<dyn WorkflowStore>>,
     settings: DriverSettings,
@@ -642,35 +671,37 @@ struct Service {
     /// notices are one more look and not many.
     looking: JoinSet<Looked>,
     jobs: JoinSet<After>,
+    /// What the driver says has changed, once it is up.
+    notices: Option<Notices>,
 }
 
 impl Service {
     async fn run(
         mut self,
-        inbox: Receiver<WorkflowCommand>,
-        turned_off: Receiver<WorkflowId>,
+        inbox: Receiver<Message>,
+        turned_off: Receiver<(WorkflowId, PersonAt)>,
         mut started: oneshot::Receiver<Result<Up, &'static str>>,
     ) {
-        let mut notices: Option<Notices> = None;
         let mut tell_at: Option<tokio::time::Instant> = None;
         let mut look_over: Option<tokio::time::Instant> = None;
         let mut desk_open = true;
         loop {
             tokio::select! {
-                command = inbox.recv() => {
-                    let Ok(command) = command else { break };
-                    self.command(command).await;
-                }
+                message = inbox.recv() => match message {
+                    Ok(Message::Command { command, reply }) => self.command(command, reply).await,
+                    Ok(Message::Read(read)) => self.read(read).await,
+                    Err(_) => break,
+                },
                 id = turned_off.recv(), if desk_open => match id {
-                    Ok(id) => self.turned_off(id),
+                    Ok((id, by)) => self.turned_off(id, by),
                     Err(_) => desk_open = false,
                 },
                 driver = &mut started, if matches!(self.driver, Driver::Starting) => {
-                    notices = self.came_up(driver.unwrap_or(Err(SHUT_DOWN)));
+                    self.notices = self.came_up(driver.unwrap_or(Err(SHUT_DOWN)));
                 }
-                notice = next_notice(&mut notices) => match notice {
+                notice = next_notice(&mut self.notices) => match notice {
                     Some(notice) => self.noticed(notice),
-                    None => notices = None,
+                    None => self.notices = None,
                 },
                 () = wait_until(tell_at), if tell_at.is_some() => {
                     tell_at = None;
@@ -795,9 +826,9 @@ impl Service {
                 self.driver = Driver::Ready(driver.clone());
                 // One that was off already when the driver was started has no
                 // run left to stop. Another was turned off since.
-                for workflow in early {
+                for (workflow, by) in early {
                     if !stopped.contains_key(&workflow) {
-                        self.stop_runs_of(workflow);
+                        self.stop_runs_of(workflow, &by);
                     }
                 }
                 let parts = self.parts.clone();
@@ -858,30 +889,115 @@ impl Service {
     }
 
     /// The desk turned this workflow off: its runs in progress stop.
-    fn turned_off(&mut self, id: WorkflowId) {
+    fn turned_off(&mut self, id: WorkflowId, by: PersonAt) {
         match &self.driver {
-            Driver::Ready(_) => self.stop_runs_of(id),
+            Driver::Ready(_) => self.stop_runs_of(id, &by),
             Driver::Starting => {
-                self.turned_off_early.insert(id);
+                self.turned_off_early.insert(id, by);
             }
             Driver::Absent(_) => {}
         }
     }
 
     /// Stops every run in progress of a workflow that is off, on a task of
-    /// its own.
-    fn stop_runs_of(&mut self, workflow: WorkflowId) {
+    /// its own. `by` says where it was turned off, and each run's history
+    /// says that its stop came from there.
+    fn stop_runs_of(&mut self, workflow: WorkflowId, by: &PersonAt) {
         let Driver::Ready(driver) = &self.driver else {
             return;
         };
         let (parts, driver, settings) = (self.parts.clone(), driver.clone(), self.settings);
+        let from = at(by);
         self.jobs.spawn(async move {
-            stop_turned_off(&parts, &driver, &settings, workflow).await;
+            stop_turned_off(&parts, &driver, &settings, workflow, from).await;
             After::default()
         });
     }
 
-    async fn command(&mut self, command: WorkflowCommand) {
+    /// Answers whoever reads without a screen. What a screen watches and
+    /// lists is left as it is.
+    async fn read(&mut self, read: Read) {
+        let driver = match &self.driver {
+            Driver::Ready(driver) => driver.clone(),
+            Driver::Starting => return read.refuse(RunsNotRead::Starting),
+            Driver::Absent(why) => return read.refuse(RunsNotRead::Unavailable(why)),
+        };
+        let parts = self.parts.clone();
+        match read {
+            Read::Run { run, reply } => {
+                self.jobs.spawn(async move {
+                    let opened = watch(&parts, &driver, &run)
+                        .await
+                        .map(|(run, made_from)| OpenedRun { run, made_from })
+                        .map_err(|error| not_read(&error));
+                    let _ = reply.send(opened);
+                    After::nothing_changed()
+                });
+            }
+            Read::Runs {
+                workflow,
+                after,
+                limit,
+                reply,
+            } => {
+                let Some(store) = self.store.clone() else {
+                    let _ = reply.send(Err(RunsNotRead::Starting));
+                    return;
+                };
+                self.jobs.spawn(async move {
+                    let page = runs_page(&driver, store.as_ref(), workflow, after, limit)
+                        .await
+                        .map_err(|error| not_read(&error));
+                    let _ = reply.send(page);
+                    After::nothing_changed()
+                });
+            }
+            Read::Questions { reply } => {
+                let read = self.up_to_date().await;
+                let questions =
+                    self.told_questions
+                        .as_ref()
+                        .filter(|_| read)
+                        .map(|(questions, more)| OpenQuestions {
+                            questions: questions.clone(),
+                            more: *more,
+                        });
+                let _ = reply.send(questions.ok_or_else(could_not_read));
+            }
+            Read::Overview { reply } => {
+                let read = self.up_to_date().await;
+                let overview = self
+                    .told_standing
+                    .as_ref()
+                    .filter(|_| read)
+                    .map(|standing| RunsOverview {
+                        standing: standing.clone(),
+                        latest: self.told_latest.values().cloned().collect(),
+                    });
+                let _ = reply.send(overview.ok_or_else(could_not_read));
+            }
+        }
+    }
+
+    /// Takes in everything the driver has said has changed, and tells the
+    /// screens of it now and not in a moment. What was told last is then how
+    /// things are: whoever was just told that something is done reads it
+    /// done. False when something could not be read.
+    async fn up_to_date(&mut self) -> bool {
+        while let Some(notice) = self.notices.as_mut().and_then(Notices::next_already_here) {
+            self.noticed(notice);
+        }
+        if self.marked.any() {
+            self.tell_what_changed().await;
+        }
+        !self.marked.any()
+    }
+
+    async fn command(
+        &mut self,
+        command: WorkflowCommand,
+        reply: Option<oneshot::Sender<WorkflowEvent>>,
+    ) {
         let driver = match &self.driver {
             Driver::Ready(driver) => driver.clone(),
             Driver::Starting => {
@@ -898,20 +1014,22 @@ impl Service {
                     | WorkflowCommand::StopRun { .. }
                     | WorkflowCommand::StopWorkflow { .. }
                     | WorkflowCommand::StopEverything { .. }
-                    | WorkflowCommand::ResumeEverything
+                    | WorkflowCommand::ResumeEverything { .. }
                     | WorkflowCommand::Answer { .. }
                     | WorkflowCommand::FinishWaitNow { .. }
                     | WorkflowCommand::MoreRuns { .. }
                     | WorkflowCommand::ListQuestions => {}
                 }
+                let refusal = command.refused(WhyNot::NotNow, STARTING_UP);
                 self.parts
-                    .tell(WorkflowEvent::Refused(command.refused(STARTING_UP)))
+                    .answer(reply, WorkflowEvent::Refused(refusal))
                     .await;
                 return;
             }
             Driver::Absent(why) => {
+                let refusal = command.refused(WhyNot::NotNow, *why);
                 self.parts
-                    .tell(WorkflowEvent::Refused(command.refused(*why)))
+                    .answer(reply, WorkflowEvent::Refused(refusal))
                     .await;
                 return;
             }
@@ -951,7 +1069,7 @@ impl Service {
             | WorkflowCommand::StopRun { .. }
             | WorkflowCommand::StopWorkflow { .. }
             | WorkflowCommand::StopEverything { .. }
-            | WorkflowCommand::ResumeEverything
+            | WorkflowCommand::ResumeEverything { .. }
             | WorkflowCommand::Answer { .. }
             | WorkflowCommand::FinishWaitNow { .. }) => {
                 let Some(store) = self.store.clone() else {
@@ -959,7 +1077,7 @@ impl Service {
                 };
                 let parts = self.parts.clone();
                 self.jobs.spawn(async move {
-                    carry_out(&parts, &driver, store.as_ref(), command).await
+                    carry_out(&parts, &driver, store.as_ref(), command, reply).await
                 });
             }
         }
@@ -1261,7 +1379,20 @@ async fn listed(
     let all = store.count_runs(workflow).await?;
     let older = all.saturating_sub(u64::try_from(page.len()).unwrap_or(u64::MAX));
     let runs = rows(driver, page, needs_you).await;
-    let not_run = driver
+    Ok(ListedRuns {
+        workflow: workflow.clone(),
+        runs,
+        older,
+        not_run: did_not_start(driver, workflow).await?,
+    })
+}
+
+/// A workflow's starts that did not happen, the newest first.
+async fn did_not_start(
+    driver: &WorkflowDriver,
+    workflow: &WorkflowId,
+) -> Result<Vec<NotRunRow>, DriverError> {
+    Ok(driver
         .report()
         .await?
         .not_run
@@ -1273,10 +1404,39 @@ async fn listed(
             at: not_run.at,
             why: not_run.why.words().to_owned(),
         })
-        .collect();
-    Ok(ListedRuns {
-        workflow: workflow.clone(),
-        runs,
+        .collect())
+}
+
+/// One page of a workflow's runs for whoever reads without a screen.
+async fn runs_page(
+    driver: &WorkflowDriver,
+    store: &dyn WorkflowStore,
+    workflow: WorkflowId,
+    after: Option<RunCursor>,
+    limit: usize,
+) -> Result<RunsPage, DriverError> {
+    // One more than was asked for says whether anything older is left.
+    let mut page = store
+        .list_runs(&workflow, limit + 1, after.as_ref())
+        .await?;
+    let more = page.len() > limit;
+    page.truncate(limit);
+    let next = page.last().filter(|_| more).map(RunListing::cursor);
+    let older = match &next {
+        Some(last) => store.count_runs_after(&workflow, last).await?,
+        None => 0,
+    };
+    let open = driver.open_questions().await?;
+    let needs_you: BTreeSet<&RunId> = open.iter().map(|open| &open.run).collect();
+    let not_run = if after.is_none() {
+        did_not_start(driver, &workflow).await?
+    } else {
+        Vec::new()
+    };
+    Ok(RunsPage {
+        runs: rows(driver, page, &needs_you).await,
+        workflow,
+        next,
         older,
         not_run,
     })
@@ -1482,6 +1642,7 @@ async fn carry_out(
     driver: &WorkflowDriver,
     store: &dyn WorkflowStore,
     command: WorkflowCommand,
+    reply: Option<oneshot::Sender<WorkflowEvent>>,
 ) -> After {
     let mut after = After::default();
     let told = match &command {
@@ -1544,10 +1705,10 @@ async fn carry_out(
                 // The core's two reasons that are about what was asked for,
                 // said to a person.
                 Err(DriverError::Workflow(WorkflowError::OnlyInATrial)) => {
-                    WorkflowEvent::Refused(command.refused(ONLY_A_TRY))
+                    WorkflowEvent::Refused(command.refused(WhyNot::Changed, ONLY_A_TRY))
                 }
                 Err(DriverError::Workflow(WorkflowError::UnknownTimer)) => {
-                    WorkflowEvent::Refused(command.refused(WAITS_FOR_YOU))
+                    WorkflowEvent::Refused(command.refused(WhyNot::Changed, WAITS_FOR_YOU))
                 }
                 Err(error) => not_done(&command, &error, false),
             }
@@ -1579,10 +1740,12 @@ async fn carry_out(
                 Err(error) => not_done(&command, &error, false),
             }
         }
-        WorkflowCommand::ResumeEverything => match driver.resume_everything().await {
-            Ok(()) => WorkflowEvent::Resumed,
-            Err(error) => not_done(&command, &error, false),
-        },
+        WorkflowCommand::ResumeEverything { stop, by } => {
+            match driver.resume_everything(stop, Who::Me, at(by)).await {
+                Ok(()) => WorkflowEvent::Resumed,
+                Err(error) => not_done(&command, &error, false),
+            }
+        }
         WorkflowCommand::Answer {
             run,
             wait,
@@ -1606,7 +1769,7 @@ async fn carry_out(
         | WorkflowCommand::MoreRuns { .. }
         | WorkflowCommand::ListQuestions => return after,
     };
-    parts.tell(told).await;
+    parts.answer(reply, told).await;
     after
 }
 
@@ -1632,14 +1795,17 @@ async fn run_now(
     scheduled_too: bool,
 ) -> WorkflowEvent {
     if !press_is_sound(press) {
-        return WorkflowEvent::Refused(command.refused(BAD_PRESS));
+        return WorkflowEvent::Refused(command.refused(WhyNot::NotNow, BAD_PRESS));
     }
     let definition = match on_and_in_use(parts, workflow).await {
         Ok(standing) => match may_run_now(&standing, seen, scheduled_too) {
             Ok(definition) => definition,
-            Err(reason) => return WorkflowEvent::Refused(command.refused(reason)),
+            Err(no) => return WorkflowEvent::Refused(command.refused(no.kind, no.reason)),
         },
-        Err(reason) => return WorkflowEvent::Refused(command.refused(reason)),
+        Err(reason) => {
+            let kind = why_no_standing(parts, workflow).await;
+            return WorkflowEvent::Refused(command.refused(kind, reason));
+        }
     };
     let request = StartRequest {
         workflow: workflow.clone(),
@@ -1657,6 +1823,10 @@ async fn run_now(
         Ok(StartOutcome::AlreadyStarted { run }) => StartAnswer::AlreadyStarted { run },
         Ok(StartOutcome::Skipped) => StartAnswer::Skipped,
         Ok(StartOutcome::NotRun { why }) => StartAnswer::NotRun {
+            kind: match why {
+                NotRunWhy::EverythingStopped => WhyNot::Stopped,
+                NotRunWhy::Limit(_) => WhyNot::Limit,
+            },
             why: why.words().to_owned(),
         },
         Err(error) => return not_done(command, &error, true),
@@ -1664,12 +1834,11 @@ async fn run_now(
     // The workflow may have been turned off while this start was on its way.
     // Turning off stops the runs there were then; this one came after.
     if let StartAnswer::Started { run } | StartAnswer::Queued { run } = &answer
-        && on_and_in_use(parts, workflow)
-            .await
-            .is_ok_and(|standing| !standing.on)
+        && let Ok(standing) = on_and_in_use(parts, workflow).await
+        && !standing.on
     {
-        // The desk does not say where a workflow was turned off.
-        let stop = driver.stop_run(run, Who::Me, ActedFrom::ThisComputer).await;
+        let from = at(&turned_off_at(standing.turned_off.as_ref()));
+        let stop = driver.stop_run(run, Who::Me, from).await;
         // Every other answer to a stop says that the run is over, or is not
         // this Sovra's to carry on.
         let why = if stop == Err(DriverError::StopNotSaved) {
@@ -1677,7 +1846,7 @@ async fn run_now(
         } else {
             TURNED_OFF_MEANWHILE
         };
-        return WorkflowEvent::Refused(command.refused(why));
+        return WorkflowEvent::Refused(command.refused(WhyNot::Off, why));
     }
     WorkflowEvent::StartAnswered {
         workflow: workflow.clone(),
@@ -1704,22 +1873,22 @@ async fn try_now(
     from: ActedFrom,
 ) -> WorkflowEvent {
     if !press_is_sound(press) {
-        return WorkflowEvent::Refused(command.refused(BAD_TRY_PRESS));
+        return WorkflowEvent::Refused(command.refused(WhyNot::NotNow, BAD_TRY_PRESS));
     }
     // Read quietly: trying a workflow opens nothing on a screen.
     let view = match parts.desk.read(workflow).await {
         HelperAnswer::Opened { view } => *view,
         HelperAnswer::Refused(refusal) => {
-            return WorkflowEvent::Refused(command.refused(refusal.words()));
+            return WorkflowEvent::Refused(command.refused(WhyNot::Gone, refusal.words()));
         }
         HelperAnswer::Failed { message } => {
-            return WorkflowEvent::Refused(command.refused(message));
+            return WorkflowEvent::Refused(command.refused(WhyNot::NotNow, message));
         }
         HelperAnswer::Listed { .. }
         | HelperAnswer::Created { .. }
         | HelperAnswer::Changed { .. }
         | HelperAnswer::WaitingForPerson { .. } => {
-            return WorkflowEvent::Refused(command.refused(NOT_OPENED));
+            return WorkflowEvent::Refused(command.refused(WhyNot::NotNow, NOT_OPENED));
         }
     };
     if let Err(not_yet) = may_try_now(view.hash, seen, &view.report) {
@@ -1728,8 +1897,8 @@ async fn try_now(
     let _one = parts.one_try_at_a_time.lock().await;
     match tries_so_far(parts, driver, store, workflow, press).await {
         Ok(Some(so_far)) => {
-            if let Err(why) = room_for_a_try(so_far) {
-                return WorkflowEvent::Refused(command.refused(why));
+            if let Err(no) = room_for_a_try(so_far) {
+                return WorkflowEvent::Refused(command.refused(no.kind, no.reason));
             }
         }
         // This press has its try already, and is told which one it is.
@@ -1901,6 +2070,20 @@ async fn on_and_in_use(parts: &Parts, workflow: &WorkflowId) -> Result<WorkflowS
     parts.desk.standing(workflow).await
 }
 
+/// Whether a workflow whose standing the desk did not give is gone, or the
+/// desk could not read it just now.
+async fn why_no_standing(parts: &Parts, workflow: &WorkflowId) -> WhyNot {
+    match parts.desk.read(workflow).await {
+        HelperAnswer::Refused(_) => WhyNot::Gone,
+        HelperAnswer::Opened { .. }
+        | HelperAnswer::Listed { .. }
+        | HelperAnswer::Created { .. }
+        | HelperAnswer::Changed { .. }
+        | HelperAnswer::WaitingForPerson { .. }
+        | HelperAnswer::Failed { .. } => WhyNot::NotNow,
+    }
+}
+
 fn stopped(what: StopWhat, runs: Stopped, not_remembered: Option<String>) -> WorkflowEvent {
     let mut stopped = Vec::new();
     let mut not_stopped = Vec::new();
@@ -1927,6 +2110,7 @@ fn nothing_to_stop(error: &DriverError) -> bool {
         DriverError::Workflow(_)
         | DriverError::UnknownWorkflow
         | DriverError::EverythingStopped
+        | DriverError::AnotherStop
         | DriverError::StopNotSaved
         | DriverError::Busy
         | DriverError::Closed => false,
@@ -1948,13 +2132,11 @@ async fn stop_turned_off(
     driver: &WorkflowDriver,
     settings: &DriverSettings,
     workflow: WorkflowId,
+    from: ActedFrom,
 ) {
     let mut told = false;
     loop {
-        // The desk does not say where a workflow was turned off.
-        let stop = driver
-            .stop_workflow(&workflow, Who::Me, ActedFrom::ThisComputer)
-            .await;
+        let stop = driver.stop_workflow(&workflow, Who::Me, from.clone()).await;
         match stop {
             Ok(mut runs) => {
                 runs.retain(|(_, how)| !how.as_ref().is_err_and(nothing_to_stop));
@@ -2038,11 +2220,89 @@ async fn settle_what_was_left(
 fn not_done(command: &WorkflowCommand, error: &DriverError, starting: bool) -> WorkflowEvent {
     let (words, refused) = words_of(error, starting);
     if refused {
-        WorkflowEvent::Refused(command.refused(words))
+        WorkflowEvent::Refused(command.refused(kind_of(error), words))
     } else {
         tracing::warn!(%error, asked = ?command.asked(), "a workflow command could not be carried out");
         WorkflowEvent::Failed { message: words }
     }
+}
+
+/// Why nothing was read, for whoever reads without a screen.
+fn not_read(error: &DriverError) -> RunsNotRead {
+    let (words, _) = words_of(error, false);
+    match kind_of(error) {
+        WhyNot::Gone => RunsNotRead::Gone(words),
+        WhyNot::Changed
+        | WhyNot::NotReady
+        | WhyNot::NotTried
+        | WhyNot::SuggestionWaiting
+        | WhyNot::Off
+        | WhyNot::AlreadyOn
+        | WhyNot::Confirm
+        | WhyNot::Stopped
+        | WhyNot::Limit
+        | WhyNot::NotYours
+        | WhyNot::NotFitting
+        | WhyNot::PressUsed
+        | WhyNot::NotNow => {
+            tracing::warn!(%error, "workflow runs could not be read");
+            RunsNotRead::Failed(words)
+        }
+    }
+}
+
+fn could_not_read() -> RunsNotRead {
+    RunsNotRead::Failed(NOT_READ.to_owned())
+}
+
+/// The kind of a driver's refusal, for a screen or a phone to act on.
+fn kind_of(error: &DriverError) -> WhyNot {
+    let refusal = match error {
+        DriverError::Busy | DriverError::Closed | DriverError::StopNotSaved => {
+            return WhyNot::NotNow;
+        }
+        DriverError::EverythingStopped => return WhyNot::Stopped,
+        DriverError::AnotherStop => return WhyNot::Changed,
+        // Sovra does nothing more with the run, whoever asks again.
+        DriverError::UnknownWorkflow | DriverError::SetAside { .. } => return WhyNot::Gone,
+        DriverError::Workflow(refusal) => refusal,
+    };
+    if is_over(refusal) {
+        WhyNot::Gone
+    } else if matches!(refusal, WorkflowError::ContentChanged) {
+        WhyNot::Changed
+    } else if matches!(refusal, WorkflowError::AnswerDoesNotFit) {
+        WhyNot::NotFitting
+    } else if matches!(refusal, WorkflowError::NotAllowedToAnswer) {
+        WhyNot::NotYours
+    } else if matches!(
+        refusal,
+        WorkflowError::NotReady(_) | WorkflowError::Unreadable(_)
+    ) {
+        WhyNot::NotReady
+    } else {
+        // Everything else is a store that failed or an order of entries a
+        // person has no part in: pressing again is all there is to do.
+        WhyNot::NotNow
+    }
+}
+
+/// Whether what was asked about is not there, or is over.
+fn is_over(refusal: &WorkflowError) -> bool {
+    matches!(
+        refusal,
+        WorkflowError::NotFound(_)
+            | WorkflowError::NotStarted
+            | WorkflowError::RunFinished
+            | WorkflowError::Stopped
+            | WorkflowError::AlreadyStopping
+            | WorkflowError::UnknownStep
+            | WorkflowError::UnknownWait
+            | WorkflowError::AlreadyAnswered
+            | WorkflowError::QuestionExpired
+            | WorkflowError::NoLongerAsked
+            | WorkflowError::PersonDecided
+    )
 }
 
 /// What a person is told about a driver's refusal, and whether it is a
@@ -2056,7 +2316,8 @@ fn words_of(error: &DriverError, starting: bool) -> (String, bool) {
         DriverError::Closed => (SHUT_DOWN.to_owned(), false),
         DriverError::UnknownWorkflow
         | DriverError::SetAside { .. }
-        | DriverError::EverythingStopped => (as_sentence(&error.to_string()), true),
+        | DriverError::EverythingStopped
+        | DriverError::AnotherStop => (as_sentence(&error.to_string()), true),
         DriverError::StopNotSaved => (as_sentence(&error.to_string()), false),
         DriverError::Workflow(
             WorkflowError::Unavailable(_)

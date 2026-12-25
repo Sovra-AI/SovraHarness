@@ -292,7 +292,7 @@ mod tests {
         );
 
         // Turned off again: it is "Off", not a draft, whatever is missing.
-        on.turn_off();
+        on.turn_off(PersonAt::ThisComputer, Timestamp(3));
         assert_eq!(status_line(&seen(1, &on)), "Off");
         assert_eq!(status_line(&seen(0, &on)), "Off: 1 thing to fill in");
 

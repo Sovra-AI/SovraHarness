@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use sovra_core::Timestamp;
 use sovra_core::group::ContentHash;
+use sovra_core::workflow_runs::EverythingStopped;
 use sovra_core::workflows::{
     ActedFrom, DefinitionHash, Outcome, RunEvent, RunId, RunIndex, RunState, StartClaim, StartedBy,
     TriggerEventId, Who, WorkflowError, WorkflowId, WorkflowStore,
@@ -72,46 +73,87 @@ pub(super) async fn remember_stop(
     }
 }
 
-/// Who stopped everything and from where, when a marker run is among the runs
-/// in progress.
+/// One stop of everything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct EveryStop {
+    /// Its name: the marker run it is kept as, or will be once it is written.
+    pub(super) stop: RunId,
+    /// Who did it, and from where: what each run it stops is told.
+    pub(super) by: StoppedBy,
+    /// What its marker says could be read. When not, `by` is what is known
+    /// without it: only the person this Sovra belongs to can stop everything.
+    pub(super) readable: bool,
+}
+
+impl EveryStop {
+    /// The stop as a screen is told of it.
+    pub(super) fn told(&self) -> EverythingStopped {
+        EverythingStopped {
+            stop: self.stop.clone(),
+            by: self.by.who.clone(),
+            from: self.readable.then(|| self.by.from.clone()),
+        }
+    }
+}
+
+/// The stop that is in force, when a marker run is among the runs in
+/// progress: the newest when there is more than one.
 ///
-/// A marker that cannot be read still counts: everything stays stopped, and
-/// the person who lets workflows run again is told why that did not work.
-pub(super) async fn stopped_by(
+/// A marker that cannot be read still counts, and counts as the newest:
+/// everything stays stopped, and the person who lets workflows run again is
+/// told that this did not work.
+pub(super) async fn stop_in_force(
     store: &dyn WorkflowStore,
     in_progress: &[(RunId, WorkflowId)],
-) -> Option<StoppedBy> {
-    // What is said of a marker nobody can read.
-    let by_me = || StoppedBy {
-        who: Who::Me,
-        from: ActedFrom::ThisComputer,
-    };
-    let mut stopped = None;
+) -> Option<EveryStop> {
+    let mut newest: Option<(i64, EveryStop)> = None;
     for (run, workflow) in in_progress {
         if !is_marker(workflow) {
             continue;
         }
-        let by = match store.load(run).await.and_then(|stored| stored.state()) {
-            Ok(state) => match state.started_by() {
-                Some(StartedBy::ByHand { by, from }) => StoppedBy {
+        let read = store.load(run).await.and_then(|stored| stored.state()).ok();
+        let read = read.as_ref().and_then(|state| {
+            let by = match state.started_by()? {
+                StartedBy::ByHand { by, from } => StoppedBy {
                     who: by.clone(),
                     from: from.clone(),
                 },
-                Some(StartedBy::AtATime { .. }) | None => by_me(),
+                StartedBy::AtATime { .. } => return None,
+            };
+            Some((state.started_at()?.0, by))
+        });
+        let readable = read.is_some();
+        let (at, by) = read.unwrap_or((
+            i64::MAX,
+            StoppedBy {
+                who: Who::Me,
+                from: ActedFrom::ThisComputer,
             },
-            Err(_) => by_me(),
+        ));
+        let stop = EveryStop {
+            stop: run.clone(),
+            by,
+            readable,
         };
-        stopped.get_or_insert(by);
+        let is_newer = newest
+            .as_ref()
+            .is_none_or(|(when, other)| (at, run) > (*when, &other.stop));
+        if is_newer {
+            newest = Some((at, stop));
+        }
     }
-    stopped
+    newest.map(|(_, stop)| stop)
 }
 
-/// Ends every marker run, so that workflows may run again. Refused, with
-/// everything still stopped, when a marker cannot be read or written.
+/// Ends every marker run, so that workflows may run again, and writes into
+/// each that `by` let them, and from where: the marker is a run they stopped.
+/// Refused, with everything still stopped, when a marker cannot be read or
+/// written.
 pub(super) async fn forget_stop(
     store: &dyn WorkflowStore,
     owner: u64,
     at: Timestamp,
+    by: &StoppedBy,
 ) -> Result<(), WorkflowError> {
     for (run, workflow) in store.runs_in_progress().await? {
         if !is_marker(&workflow) {
@@ -123,7 +165,21 @@ pub(super) async fn forget_stop(
         }
         // A marker written by a newer Sovra is refused by the store here, as
         // any entry from a driver that was replaced is.
-        let end = state.entry(owner, at, state.ending(Outcome::Done));
+        // An earlier attempt may have got as far as this first entry.
+        if state.stopped().is_none() {
+            let lifted = RunEvent::Stopped {
+                by: by.who.clone(),
+                from: by.from.clone(),
+            };
+            let lifted = state.entry(owner, at, lifted);
+            state.apply(&lifted)?;
+            store.append(&run, lifted, RunIndex::of(&state)).await?;
+        }
+        let end = match state.stopped().cloned() {
+            Some(why) => Outcome::Stopped { why },
+            None => Outcome::Done,
+        };
+        let end = state.entry(owner, at, state.ending(end));
         state.apply(&end)?;
         store.append(&run, end, RunIndex::of(&state)).await?;
     }

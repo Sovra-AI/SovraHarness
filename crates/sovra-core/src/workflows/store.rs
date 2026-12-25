@@ -427,6 +427,30 @@ pub trait WorkflowStore: Send + Sync {
     /// included. For "and 240 older runs".
     async fn count_runs(&self, workflow: &WorkflowId) -> Result<u64, WorkflowError>;
 
+    /// How many runs of `workflow` come after `after` in its list: how many
+    /// more there are behind a page that ends there. Every run
+    /// [`Self::list_runs`] would list with that cursor over all its pages.
+    ///
+    /// A store that can count without listing does so.
+    async fn count_runs_after(
+        &self,
+        workflow: &WorkflowId,
+        after: &RunCursor,
+    ) -> Result<u64, WorkflowError> {
+        let mut counted = 0_u64;
+        let mut after = after.clone();
+        loop {
+            let page = self
+                .list_runs(workflow, MAX_RUNS_LISTED, Some(&after))
+                .await?;
+            counted = counted.saturating_add(u64::try_from(page.len()).unwrap_or(u64::MAX));
+            match page.last() {
+                Some(last) if page.len() == MAX_RUNS_LISTED => after = last.cursor(),
+                Some(_) | None => return Ok(counted),
+            }
+        }
+    }
+
     /// Every question waiting for an answer.
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError>;
 

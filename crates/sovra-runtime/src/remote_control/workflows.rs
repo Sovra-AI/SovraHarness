@@ -20,7 +20,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 use sovra_core::group::DeviceId;
-use sovra_core::remote_control::workflow_pages::{self as pages, NextStep, RunsNow, RunsOverview};
+use sovra_core::remote_control::workflow_pages::{
+    self as pages, NextStep, RunsBeside, RunsNow, RunsShown,
+};
 use sovra_core::remote_control::workflows::Unfit;
 use sovra_core::remote_control::{
     DataQuery, ErrorCode, ErrorDetail, Press, RemoteResponse, WINDOW_CLOSED_WORDS,
@@ -28,7 +30,7 @@ use sovra_core::remote_control::{
 };
 use sovra_core::workflow_builder::{PlanId, PlanStanding};
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, HelperAnswer, PersonAt, WorkflowView};
-use sovra_core::workflow_runs::{QuestionRow, StartAnswer, WhyNot, WorkflowCommand, WorkflowEvent};
+use sovra_core::workflow_runs::{QuestionRow, WhyNot, WorkflowCommand, WorkflowEvent};
 use sovra_core::workflows::{DefinitionHash, RunId, Who, WorkflowId};
 use sovra_core::{LocalZone, chat_history::ChatThread};
 use tokio::runtime::Handle;
@@ -38,7 +40,7 @@ use tokio::task::JoinSet;
 use super::failure;
 use crate::workflow_builder::ChatBuilders;
 use crate::workflow_desk::{DeskReader, PersonDesk};
-use crate::workflow_runs::{RunsNotRead, RunsReader};
+use crate::workflow_runs::{OpenQuestions, OpenedRun, RunsNotRead, RunsReader};
 
 /// How many presses of one phone are remembered. The oldest is forgotten
 /// first, long after the phone has had its answer or has asked again.
@@ -59,6 +61,8 @@ const PRESS_USED: &str = "Sovra has already used this press for something else. 
 const NO_ANSWER: &str =
     "Sovra did not answer in time. It may have been done. Look before you press again.";
 const NOT_THIS_KIND: &str = "That is not an answer to this question.";
+const LIFT_AT_THE_COMPUTER: &str = "Sovra can no longer read where everything was stopped. Let \
+                                    workflows run again on your computer.";
 const ONLY_A_TRY: &str = "This is a real run, and a real run gives every question its full time. \
                           Only a try can be moved on.";
 
@@ -124,7 +128,7 @@ enum Went {
         not_stopped: Vec<(RunId, String)>,
     },
     Refused {
-        kind: Value,
+        kind: WhyNot,
         reason: String,
         to_fix: Vec<String>,
     },
@@ -143,7 +147,7 @@ impl Went {
 
     fn refused(kind: WhyNot, reason: impl Into<String>) -> Self {
         Self::Refused {
-            kind: serde_json::json!(kind),
+            kind,
             reason: reason.into(),
             to_fix: Vec::new(),
         }
@@ -160,7 +164,7 @@ impl Went {
                 kind,
                 reason,
                 to_fix,
-            } => pages::act_refused(press.as_str(), &kind, &reason, &to_fix),
+            } => pages::act_refused(press.as_str(), kind, &reason, &to_fix),
             Self::Malformed(why) => return failure(ErrorCode::InvalidRequest, why),
         };
         RemoteResponse::Result { value }
@@ -372,9 +376,9 @@ fn not_read(message: &str) -> Box<RemoteResponse> {
 
 /// Everything about runs a page is written beside, owned.
 enum Runs {
-    Ready(RunsOverview),
+    Ready(RunsBeside),
     Starting,
-    Unavailable(String),
+    Unavailable(&'static str),
 }
 
 impl Runs {
@@ -389,15 +393,33 @@ impl Runs {
 
 impl Shared {
     async fn runs_now(&self) -> Result<Runs, Box<RemoteResponse>> {
-        match self.runs.overview().await {
-            Ok(overview) => Ok(Runs::Ready(overview)),
+        let read = match self.runs.overview().await {
+            Ok(overview) => self
+                .runs
+                .questions()
+                .await
+                .map(|open| (overview, open.questions)),
+            Err(why) => Err(why),
+        };
+        match read {
+            Ok((overview, questions)) => Ok(Runs::Ready(RunsBeside {
+                latest: overview
+                    .latest
+                    .into_iter()
+                    .map(|latest| (latest.workflow.clone(), latest))
+                    .collect(),
+                questions,
+                standing: overview.standing,
+            })),
             Err(RunsNotRead::Starting) => Ok(Runs::Starting),
             Err(RunsNotRead::Unavailable(why)) => Ok(Runs::Unavailable(why)),
-            Err(RunsNotRead::Gone(why) | RunsNotRead::Failed(why)) => Err(not_read(&why)),
+            Err(why @ (RunsNotRead::Gone(_) | RunsNotRead::Failed(_))) => {
+                Err(not_read(why.words()))
+            }
         }
     }
 
-    async fn questions(&self) -> Result<(Vec<QuestionRow>, usize), RunsNotRead> {
+    async fn questions(&self) -> Result<OpenQuestions, RunsNotRead> {
         self.runs.questions().await
     }
 
@@ -481,26 +503,33 @@ impl Shared {
         let Some(view) = self.view(&id).await.map_err(|why| not_read(&why))? else {
             return Ok(pages::gone("runs", WORKFLOW_GONE));
         };
-        let first = after.is_none();
         let page = match self.runs.runs(&id, after, limit).await {
             Ok(page) => page,
             Err(RunsNotRead::Gone(why)) => return Ok(pages::gone("runs", &why)),
-            Err(other) => return Err(runs_error(other)),
+            Err(other) => return Err(runs_error(&other)),
         };
-        let (questions, _) = self.questions().await.map_err(runs_error)?;
+        let open = self.questions().await.map_err(|why| runs_error(&why))?;
         Ok(pages::workflow_runs(
-            &view.definition.title,
-            &page,
-            &questions,
-            first,
+            &RunsShown {
+                workflow: &page.workflow,
+                title: &view.definition.title,
+                runs: &page.runs,
+                next: page.next.as_ref(),
+                older: page.older,
+                not_run: &page.not_run,
+            },
+            &open.questions,
         ))
     }
 
     async fn run(&self, run: &str) -> Page {
-        let (watch, made_from) = match self.runs.run(&RunId::from(run)).await {
+        let OpenedRun {
+            run: watch,
+            made_from,
+        } = match self.runs.run(&RunId::from(run)).await {
             Ok(read) => read,
             Err(RunsNotRead::Gone(_)) => return Ok(pages::gone("run", RUN_GONE)),
-            Err(other) => return Err(runs_error(other)),
+            Err(other) => return Err(runs_error(&other)),
         };
         // A workflow that is gone or cannot be read is not the same as the
         // one the run was made from. The run is shown all the same.
@@ -513,25 +542,25 @@ impl Shared {
                 .map(|view| view.hash),
             None => None,
         };
-        let (questions, _) = self.questions().await.map_err(runs_error)?;
+        let open = self.questions().await.map_err(|why| runs_error(&why))?;
         Ok(pages::workflow_run(
             &watch,
             &made_from,
             now,
-            &questions,
+            &open.questions,
             &self.desk.catalogue(),
             &zone(),
         ))
     }
 
     async fn questions_page(&self) -> Page {
-        let (rows, more) = self.questions().await.map_err(runs_error)?;
-        Ok(pages::workflow_questions(&rows, more))
+        let open = self.questions().await.map_err(|why| runs_error(&why))?;
+        Ok(pages::workflow_questions(&open.questions, open.more))
     }
 
     async fn question_page(&self, question: &str) -> Page {
-        let (rows, _) = self.questions().await.map_err(runs_error)?;
-        Ok(pages::workflow_question(&rows, question))
+        let open = self.questions().await.map_err(|why| runs_error(&why))?;
+        Ok(pages::workflow_question(&open.questions, question))
     }
 
     // -----------------------------------------------------------------------
@@ -573,11 +602,7 @@ impl Shared {
                 self.ask_runs(WorkflowCommand::StopEverything { by }).await
             }
             WorkflowOperation::LetRunAgain { stop } => {
-                self.ask_runs(WorkflowCommand::ResumeEverything {
-                    stop: RunId::from(stop.as_str()),
-                    by,
-                })
-                .await
+                self.let_run_again(RunId::from(stop.as_str()), by).await
             }
             WorkflowOperation::TurnOn {
                 id,
@@ -601,11 +626,7 @@ impl Shared {
                     Ok(answer) => answer,
                     Err(Unfit::NotThisKind) => return Went::Malformed(NOT_THIS_KIND),
                     Err(Unfit::Typed(reason)) => {
-                        return Went::Refused {
-                            kind: pages::NOT_FITTING.into(),
-                            reason,
-                            to_fix: Vec::new(),
-                        };
+                        return Went::refused(WhyNot::NotFitting, reason);
                     }
                 };
                 self.ask_runs(WorkflowCommand::Answer {
@@ -623,7 +644,7 @@ impl Shared {
                     Err(refused) => return refused,
                 };
                 if !row.trial {
-                    return Went::refused(WhyNot::NotNow, ONLY_A_TRY);
+                    return Went::refused(WhyNot::Changed, ONLY_A_TRY);
                 }
                 self.ask_runs(WorkflowCommand::FinishWaitNow {
                     run: row.run,
@@ -644,8 +665,12 @@ impl Shared {
         question: &str,
         content: sovra_core::group::ContentHash,
     ) -> Result<QuestionRow, Went> {
-        let (rows, _) = self.questions().await.map_err(cannot_now)?;
-        let row = rows
+        let open = self
+            .questions()
+            .await
+            .map_err(|why| Went::refused(WhyNot::NotNow, why.words()))?;
+        let row = open
+            .questions
             .into_iter()
             .find(|row| row.key() == question)
             .ok_or_else(|| Went::refused(WhyNot::Gone, pages::QUESTION_GONE))?;
@@ -656,6 +681,25 @@ impl Shared {
         }
     }
 
+    /// Ends the stop a phone was shown. One whose record can no longer be read
+    /// is ended at the computer only: nobody can say who made it or where.
+    async fn let_run_again(&self, stop: RunId, by: PersonAt) -> Went {
+        match self.runs.overview().await {
+            Ok(overview) => {
+                if overview
+                    .standing
+                    .everything_stopped
+                    .is_some_and(|stopped| stopped.stop == stop && stopped.from.is_none())
+                {
+                    return Went::refused(WhyNot::NotYours, LIFT_AT_THE_COMPUTER);
+                }
+            }
+            Err(why) => return Went::refused(WhyNot::NotNow, why.words()),
+        }
+        self.ask_runs(WorkflowCommand::ResumeEverything { stop, by })
+            .await
+    }
+
     async fn ask_runs(&self, command: WorkflowCommand) -> Went {
         match self.runs.carry_out(command).await {
             WorkflowEvent::StartAnswered { answer, .. } => match answer.run() {
@@ -664,16 +708,7 @@ impl Shared {
                     run: Some(run.clone()),
                     not_stopped: Vec::new(),
                 },
-                None => Went::refused(
-                    match &answer {
-                        StartAnswer::NotRun { kind, .. } => *kind,
-                        StartAnswer::Skipped
-                        | StartAnswer::Started { .. }
-                        | StartAnswer::Queued { .. }
-                        | StartAnswer::AlreadyStarted { .. } => WhyNot::Limit,
-                    },
-                    answer.words(),
-                ),
+                None => Went::refused(answer.why_not().unwrap_or(WhyNot::Limit), answer.words()),
             },
             WorkflowEvent::TryAnswered { answer, .. } => Went::Done {
                 words: answer.words(),
@@ -696,7 +731,7 @@ impl Shared {
                 Went::done("The try went on as if nobody had answered.")
             }
             WorkflowEvent::Refused(refusal) => Went::Refused {
-                kind: serde_json::json!(refusal.kind),
+                kind: refusal.kind,
                 reason: refusal.reason,
                 to_fix: refusal.to_fix,
             },
@@ -731,15 +766,12 @@ impl Shared {
         if pages::on_as_it_is(&view) {
             return Went::refused(WhyNot::AlreadyOn, pages::ON_ALREADY);
         }
-        if let Some(first) = view.turn_on_blockers.first() {
+        let reasons = pages::reasons_it_stays_off(&view);
+        if let Some(first) = reasons.first() {
             return Went::Refused {
-                kind: serde_json::json!(first.kind),
+                kind: first.kind,
                 reason: pages::CANNOT_TURN_ON.to_owned(),
-                to_fix: view
-                    .turn_on_blockers
-                    .iter()
-                    .map(|blocker| blocker.text.clone())
-                    .collect(),
+                to_fix: reasons.iter().map(|one| one.reason.clone()).collect(),
             };
         }
         // Asked only of a workflow that could be turned on, so a person is
@@ -797,20 +829,11 @@ impl Shared {
     }
 }
 
-fn runs_error(error: RunsNotRead) -> Box<RemoteResponse> {
+fn runs_error(error: &RunsNotRead) -> Box<RemoteResponse> {
     match error {
-        RunsNotRead::Starting => not_now(pages::STILL_STARTING),
-        RunsNotRead::Unavailable(why) | RunsNotRead::Gone(why) | RunsNotRead::Failed(why) => {
-            not_read(&why)
-        }
-    }
-}
-
-fn cannot_now(error: RunsNotRead) -> Went {
-    match error {
-        RunsNotRead::Starting => Went::refused(WhyNot::NotNow, pages::STILL_STARTING),
-        RunsNotRead::Unavailable(why) | RunsNotRead::Gone(why) | RunsNotRead::Failed(why) => {
-            Went::refused(WhyNot::NotNow, why)
+        RunsNotRead::Starting => not_now(error.words()),
+        RunsNotRead::Unavailable(_) | RunsNotRead::Gone(_) | RunsNotRead::Failed(_) => {
+            not_read(error.words())
         }
     }
 }

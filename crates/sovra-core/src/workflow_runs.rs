@@ -25,13 +25,15 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::Timestamp;
 use crate::group::ContentHash;
 use crate::workflow_desk::{PersonAt, WorkflowStanding};
 use crate::workflows::{
-    ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash, EffectClass,
-    FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView, TrialNote, TrialResult,
-    WaitId, When, WhenExpired, Who, WorkflowId, people_words,
+    ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
+    EffectClass, FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView, TrialNote,
+    TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words,
 };
 
 /// What a person is told when they ask for something before the part of
@@ -88,7 +90,13 @@ pub enum WorkflowCommand {
     /// Stop every run and refuse every start, until told otherwise.
     StopEverything { by: PersonAt },
     /// Let workflows start again. Runs that were stopped stay stopped.
-    ResumeEverything,
+    ResumeEverything {
+        /// The stop the person was shown ([`EverythingStopped::stop`]).
+        /// Refused when everything was stopped again since: that stop is not
+        /// one they decided about.
+        stop: RunId,
+        by: PersonAt,
+    },
     /// Answer an open question.
     Answer {
         run: RunId,
@@ -130,6 +138,63 @@ pub enum WorkflowCommand {
     ListQuestions,
 }
 
+/// Why something was not done, as a kind a screen or a phone can act on. The
+/// sentence beside it says the rest and is what a person reads.
+///
+/// They are written as the phone's page spells them (`not_ready`), and that
+/// page says what each asks of whoever shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyNot {
+    /// What the person was looking at is not what is there now.
+    Changed,
+    /// Something is still to be filled in or fixed.
+    NotReady,
+    /// It has to be tried first, or its last try did not work.
+    NotTried,
+    /// A change Sovra's helper suggests waits for an answer.
+    SuggestionWaiting,
+    Off,
+    /// It is on as it is.
+    AlreadyOn,
+    /// The person has to say yes to it first.
+    Confirm,
+    /// Everything is stopped.
+    Stopped,
+    /// Too many at once, or too many today.
+    Limit,
+    /// The workflow, the run or the question is not there any more, or is
+    /// over: ended, answered, out of time.
+    Gone,
+    /// Someone else has to answer it.
+    NotYours,
+    /// What was given cannot be used as the answer to this question, such as
+    /// letters where a number is wanted.
+    NotFitting,
+    /// The press was used for something else.
+    PressUsed,
+    /// Sovra is starting up or shutting down, or could not take, read or save
+    /// it just now. Pressing again may work.
+    NotNow,
+}
+
+/// Why something was not done, with nothing more to say about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub kind: WhyNot,
+    /// Why, in plain words.
+    pub reason: String,
+}
+
+impl Refused {
+    pub fn new(kind: WhyNot, reason: impl Into<String>) -> Self {
+        Self {
+            kind,
+            reason: reason.into(),
+        }
+    }
+}
+
 /// What was asked for, when it was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RunAsked {
@@ -154,7 +219,7 @@ impl WorkflowCommand {
             Self::StopRun { .. } => RunAsked::StopRun,
             Self::StopWorkflow { .. } => RunAsked::StopWorkflow,
             Self::StopEverything { .. } => RunAsked::StopEverything,
-            Self::ResumeEverything => RunAsked::ResumeEverything,
+            Self::ResumeEverything { .. } => RunAsked::ResumeEverything,
             Self::Answer { .. } => RunAsked::Answer,
             Self::TryNow { .. } => RunAsked::Try,
             Self::FinishWaitNow { .. } => RunAsked::FinishWait,
@@ -165,8 +230,8 @@ impl WorkflowCommand {
         }
     }
 
-    /// The refusal of this command for `reason`, naming what it was about.
-    pub fn refused(&self, reason: impl Into<String>) -> RunRefusal {
+    /// The refusal of this command, naming what it was about.
+    pub fn refused(&self, kind: WhyNot, reason: impl Into<String>) -> RunRefusal {
         let (workflow, run, press) = match self {
             Self::RunNow {
                 workflow, press, ..
@@ -181,12 +246,13 @@ impl WorkflowCommand {
             | Self::Answer { run, .. }
             | Self::FinishWaitNow { run, .. }
             | Self::OpenRun { run } => (None, Some(run.clone()), None),
-            Self::StopEverything { .. } | Self::ResumeEverything | Self::ListQuestions => {
+            Self::StopEverything { .. } | Self::ResumeEverything { .. } | Self::ListQuestions => {
                 (None, None, None)
             }
         };
         RunRefusal {
             asked: self.asked(),
+            kind,
             workflow,
             run,
             press,
@@ -200,7 +266,7 @@ impl WorkflowCommand {
     pub fn refused_until(&self, not_yet: NotTried) -> RunRefusal {
         RunRefusal {
             to_fix: not_yet.to_fix,
-            ..self.refused(not_yet.reason)
+            ..self.refused(not_yet.kind, not_yet.reason)
         }
     }
 }
@@ -209,6 +275,7 @@ impl WorkflowCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunRefusal {
     pub asked: RunAsked,
+    pub kind: WhyNot,
     pub workflow: Option<WorkflowId>,
     pub run: Option<RunId>,
     /// The press of **Run** or **Try it** it answers, when it answers one.
@@ -233,29 +300,35 @@ pub fn may_run_now(
     standing: &WorkflowStanding,
     seen: DefinitionHash,
     scheduled_too: bool,
-) -> Result<DefinitionHash, String> {
+) -> Result<DefinitionHash, Refused> {
     if !standing.on {
-        return Err("This workflow is off. Turn it on before you run it.".to_owned());
+        return Err(Refused::new(
+            WhyNot::Off,
+            "This workflow is off. Turn it on before you run it.",
+        ));
     }
     let Some(version) = &standing.in_use else {
-        return Err("This workflow has no version that can be run. Turn it on again.".to_owned());
+        return Err(Refused::new(
+            WhyNot::Off,
+            "This workflow has no version that can be run. Turn it on again.",
+        ));
     };
     if version.in_use.hash != seen {
-        return Err(
+        return Err(Refused::new(
+            WhyNot::Changed,
             "What you are looking at is not the version of this workflow that is in use. Turn \
-             it on as it is now, then run it."
-                .to_owned(),
-        );
+             it on as it is now, then run it.",
+        ));
     }
     match version.definition.when {
         When::ByHand => {}
         When::AtATime { .. } if scheduled_too => {}
         When::AtATime { .. } => {
-            return Err(
+            return Err(Refused::new(
+                WhyNot::Confirm,
                 "This workflow starts by itself at its time. To run it now as well, choose Run \
-                 now."
-                    .to_owned(),
-            );
+                 now.",
+            ));
         }
     }
     Ok(version.in_use.hash)
@@ -273,6 +346,7 @@ pub fn press_is_sound(press: &str) -> bool {
 /// Why a workflow was not tried, and what to put right first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotTried {
+    pub kind: WhyNot,
     /// Why, in plain words.
     pub reason: String,
     /// What to fix, in the checker's words, at most [`MAX_TO_FIX_SHOWN`] and
@@ -293,6 +367,7 @@ pub fn may_try_now(
 ) -> Result<(), NotTried> {
     if seen != working {
         return Err(NotTried {
+            kind: WhyNot::Changed,
             reason: "This workflow has changed since you last looked at it. Look at it again, \
                      then try it."
                 .to_owned(),
@@ -317,6 +392,7 @@ pub fn may_try_now(
         more => to_fix.push(format!("There are {more} more things to fix.")),
     }
     Err(NotTried {
+        kind: WhyNot::NotReady,
         reason: "This workflow is not ready to be tried. Fix what is listed here first.".to_owned(),
         to_fix,
     })
@@ -336,17 +412,23 @@ pub struct TriesSoFar {
 /// A try counts toward none of the workflow's own limits, so it has these of
 /// its own: a button that is stuck, or a phone that sends the same thing over
 /// and over, does not start them without end.
-pub fn room_for_a_try(so_far: TriesSoFar) -> Result<(), String> {
+pub fn room_for_a_try(so_far: TriesSoFar) -> Result<(), Refused> {
     if so_far.going >= MAX_TRIES_AT_ONCE {
-        return Err(format!(
-            "{MAX_TRIES_AT_ONCE} tries of this workflow are still going. Finish or stop one of \
-             them first."
+        return Err(Refused::new(
+            WhyNot::Limit,
+            format!(
+                "{MAX_TRIES_AT_ONCE} tries of this workflow are still going. Finish or stop one \
+                 of them first."
+            ),
         ));
     }
     if so_far.today >= MAX_TRIES_A_DAY {
-        return Err(format!(
-            "This workflow has been tried {MAX_TRIES_A_DAY} times today, and that is the most in \
-             one day. Try it again tomorrow."
+        return Err(Refused::new(
+            WhyNot::Limit,
+            format!(
+                "This workflow has been tried {MAX_TRIES_A_DAY} times today, and that is the \
+                 most in one day. Try it again tomorrow."
+            ),
         ));
     }
     Ok(())
@@ -368,7 +450,11 @@ pub enum StartAnswer {
     /// A run is going and the workflow skips a new one meanwhile.
     Skipped,
     /// It did not start, and is on the list of starts that did not happen.
-    NotRun { why: String },
+    NotRun {
+        kind: WhyNot,
+        /// Why, in plain words.
+        why: String,
+    },
 }
 
 impl StartAnswer {
@@ -382,6 +468,15 @@ impl StartAnswer {
         }
     }
 
+    /// Why no run belongs to this press, as a kind. `None` when one does.
+    pub const fn why_not(&self) -> Option<WhyNot> {
+        match self {
+            Self::Started { .. } | Self::Queued { .. } | Self::AlreadyStarted { .. } => None,
+            Self::Skipped => Some(WhyNot::Limit),
+            Self::NotRun { kind, .. } => Some(*kind),
+        }
+    }
+
     /// What happened, as the sentence a screen shows.
     pub fn words(&self) -> String {
         match self {
@@ -391,7 +486,7 @@ impl StartAnswer {
             Self::Skipped => {
                 "A run of this workflow is still going, so this one was skipped.".to_owned()
             }
-            Self::NotRun { why } => why.clone(),
+            Self::NotRun { why, .. } => why.clone(),
         }
     }
 }
@@ -841,6 +936,38 @@ impl QuestionRow {
     }
 }
 
+/// One time a person stopped everything, while it is in force.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EverythingStopped {
+    /// This stop's own name. It holds after a restart, and no other stop
+    /// ever has it, so letting workflows run again names the stop it lifts
+    /// ([`WorkflowCommand::ResumeEverything`]).
+    pub stop: RunId,
+    /// Who stopped everything. Only the person this Sovra belongs to can.
+    pub by: Who,
+    /// Where they were. `None` when what Sovra kept of this stop can no
+    /// longer be read. It is in force all the same.
+    pub from: Option<ActedFrom>,
+}
+
+impl EverythingStopped {
+    /// Who stopped everything, and from where, in two sentences on one line.
+    pub fn words(&self) -> String {
+        let stopped = "Every workflow is stopped.";
+        let Some(from) = &self.from else {
+            return format!("{stopped} Sovra can no longer read where that was done.");
+        };
+        let who = match &self.by {
+            Who::Me => "You".to_owned(),
+            by @ Who::Person { .. } => people_words(std::slice::from_ref(by)),
+        };
+        let from = from
+            .words()
+            .map_or_else(String::new, |from| format!(", {from}"));
+        format!("{stopped} {who} stopped them{from}.")
+    }
+}
+
 /// How things stand overall.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunsStanding {
@@ -850,8 +977,9 @@ pub struct RunsStanding {
     pub needs_you: usize,
     /// Questions waiting for an answer.
     pub questions: usize,
-    /// Who stopped everything, while everything is stopped.
-    pub everything_stopped: Option<Who>,
+    /// The stop that is in force, while everything is stopped: the last one
+    /// when it was done more than once.
+    pub everything_stopped: Option<EverythingStopped>,
 }
 
 /// What happened about running workflows.

@@ -393,8 +393,9 @@ and off, answer a question and approve a plan. It cannot change or delete a work
 message. Each press on the phone is done once, names what was on the phone's screen, and is
 refused when that is no longer what is there. A question is sent with the exact thing a yes
 lets through, or without what an answer needs. Anyone holding your unlocked phone can do
-all of this; remove a lost phone under **Remote control**. Sovra writes down which phone turned a workflow on. It does not write down
-where a change, turning off, a yes to a suggestion or a delete was made.
+all of this; remove a lost phone under **Remote control**. Sovra writes down which phone
+turned a workflow on or off, started or stopped a run, or answered a question. It does not
+write down where a change, a yes to a suggestion or a delete was made.
 
 **What is kept.** Every run, a try too, keeps a history in Sovra's data folder. It holds what each
 step was given and gave back: file names, up to 128 KB of text from each file read, the

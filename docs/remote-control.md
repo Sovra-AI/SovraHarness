@@ -856,7 +856,7 @@ are in the one answer. Sovra keeps at most 500.
 | `running` | Runs and tries that have started and not ended. Above 0: "Running" |
 | `last_run` | The newest run or try, or null. `words` says how it ended or where it stands. When `simulated`, put "Simulated" beside it |
 | `problem` | Why it cannot be opened, or null. When there is one, show it, and offer only `turn_off` |
-| `overall.stopped` | Null, or `{"stop": "…", "words": "Every workflow is stopped until you let them run again. You stopped them, from Sam's phone."}`. Keep `stop` for `let_run_again` |
+| `overall.stopped` | Null, or `{"stop": "…", "words": "Every workflow is stopped. You stopped them, from Sam's phone."}`. Keep `stop` for `let_run_again` |
 | `runs.state` | `ready`. `starting` while Sovra reads back what it was doing. `unavailable` when this computer cannot run workflows. In the last two, `words` says so, `last_run` is null and the counts are 0. Treat another value as `unavailable` |
 
 #### `workflow`
@@ -1202,7 +1202,7 @@ request, a `press`, and one `request`:
 | `turn_on` | `id`, `seen`, `confirmed` | **Turn on**, as it is |
 | `turn_off` | `id` | **Turn off.** Its runs in progress stop, so say that before |
 | `stop_everything` | | Stops every run of every workflow. Nothing starts until workflows are let run again |
-| `let_run_again` | `stop` | Lets workflows start again. What was stopped stays stopped |
+| `let_run_again` | `stop` | Lets workflows start again. What was stopped stays stopped. When Sovra can no longer read where a stop was made, a phone cannot end it: it is refused with the kind `not_yours`, and `reason` says to do it on the computer |
 | `answer` | `question`, `content`, `answer` | Answers an open question |
 | `move_on` | `question`, `content` | Only in a try. Goes on now as if nobody had answered, so the person sees what silence does |
 | `approve_plan` | `chat`, `plan`, `assumptions` | **Build it.** Needs the window. See [The plan](#the-plan-on-a-phone) |
@@ -1281,7 +1281,7 @@ closed.
 
 | `kind` | Why | What the phone does |
 | --- | --- | --- |
-| `changed` | What was on screen is not what is there now | Reads it again |
+| `changed` | What was on screen is not what is there now, or `move_on` for a real run | Reads it again |
 | `not_ready` | Something is still to fill in or fix | Shows `to_fix`, and says it is done on the computer |
 | `not_tried` | It has to be tried first, or the last try did not work | Offers **Try it** |
 | `suggestion_waiting` | A change Sovra's helper suggests waits for an answer | Says to answer it on the computer |
@@ -1289,9 +1289,9 @@ closed.
 | `already_on` | It is on as it is | Reads it again |
 | `confirm` | `confirmed` is needed | Asks with `reason` |
 | `stopped` | Everything is stopped | Offers to let workflows run again |
-| `limit` | Too many at once, or too many today | |
+| `limit` | Too many at once, or too many today. Also when a run is still going and the workflow skips another | |
 | `gone` | The workflow, run, question or plan is not there any more, or was answered | Goes back to the list and reads it again |
-| `not_yours` | Someone else has to answer it | |
+| `not_yours` | Someone else has to answer it, or it can only be done on the computer | |
 | `not_fitting` | What was typed cannot be used, such as letters where a number is wanted | Keeps what was typed and lets the person correct it, with a new `press` |
 | `press_used` | This `press` was used for another request | |
 | `not_now` | Sovra is starting up, or could not read or save | Lets the person press again, with a new `press` |
