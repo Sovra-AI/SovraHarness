@@ -384,6 +384,9 @@ pub struct RunSnapshot {
     /// The run step by step. `None` when Sovra no longer has the version of
     /// the workflow the run keeps to.
     pub view: Option<RunView>,
+    /// The version of the workflow the run keeps to, or for a trial the copy
+    /// it is run on. `None` when Sovra no longer has it.
+    pub definition: Option<Arc<Definition>>,
     /// Why the journal cannot be trusted, when it cannot, as a sentence.
     pub damage: Option<String>,
     /// The run is recorded and waits behind another run of its workflow. It

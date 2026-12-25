@@ -810,6 +810,8 @@ fn workflow_question(run: &str, title: &str, words: &str) -> QuestionRow {
         covers: None,
         expires_at: None,
         when_expired: None,
+        who: vec![crate::workflows::Who::Me],
+        asked_next: Vec::new(),
         content: crate::group::ContentHash([7; 32]),
         trial: false,
     }

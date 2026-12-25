@@ -30,6 +30,9 @@ pub const MAX_WOULD_TEXT_BYTES: usize = 2_000;
 pub const MAX_WOULD_VALUE_BYTES: usize = 500;
 /// The most inputs of one step a run read back lists.
 pub const MAX_WOULD_INPUTS: usize = 16;
+/// The longest a run read back says why a step did not work, in bytes. A
+/// longer reason is cut here and ends in "…".
+pub const MAX_WHY_BYTES: usize = 500;
 
 /// Where one step of a run stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -98,6 +101,12 @@ pub struct StepView {
     /// When the journal last heard how it ended.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<Timestamp>,
+    /// Why the step did not work, was refused or cannot be told, in a
+    /// sentence or two on one line, at most [`MAX_WHY_BYTES`]. There only for
+    /// a step that ended so or waits for a person to decide about it, and for
+    /// one that is about to be tried again because of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
     /// What the step would do, when a trial run showed it and did not do it:
     /// there exactly when `state` is [`StepState::WouldDo`].
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -238,6 +247,7 @@ pub fn run_view(state: &RunState, definition: &Definition) -> RunView {
                 tries: seen.tries,
                 started_at: seen.started_at,
                 ended_at: seen.ended_at,
+                why: why(state, row.step, seen.state),
                 would,
             }
         })
@@ -246,6 +256,95 @@ pub fn run_view(state: &RunState, definition: &Definition) -> RunView {
         status: status_words(state),
         trial: state.is_trial(),
         steps,
+    }
+}
+
+/// Why `step` stands where it does, when that is not where it should.
+fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
+    match stands {
+        StepState::Failed
+        | StepState::Refused
+        | StepState::CannotTell
+        | StepState::NeedsYou
+        | StepState::Waiting => {}
+        StepState::NotReached
+        | StepState::Running
+        | StepState::Done
+        | StepState::PutBack
+        | StepState::Skipped
+        | StepState::WouldDo => return None,
+    }
+    let id = step.id();
+    let said = match step {
+        Step::Do(_) => tried_in_vain(state, id),
+        Step::AskMeFirst(_) => not_let_through(state, id, stands),
+        Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+    }
+    // A step that could not even be started, and a wait that would last too
+    // long, are only in how the run ended.
+    .or_else(|| match state.outcome().map(Outcome::without_trial)? {
+        Outcome::Failed { step, reason } | Outcome::RefusedByGate { step, reason }
+            if step == id =>
+        {
+            Some(reason.clone())
+        }
+        Outcome::Done
+        | Outcome::StoppedByStep { .. }
+        | Outcome::Stopped { .. }
+        | Outcome::Refused { .. }
+        | Outcome::NobodyAnswered { .. }
+        | Outcome::RefusedByGate { .. }
+        | Outcome::Failed { .. }
+        | Outcome::WorkflowGone
+        | Outcome::Trial { .. } => None,
+    })?;
+    let said = on_one_line(said.trim());
+    (!said.is_empty()).then(|| cut_to(said, MAX_WHY_BYTES))
+}
+
+/// What the latest try of the **Do** step `id` came to, when it did not work.
+fn tried_in_vain(state: &RunState, id: &StepId) -> Option<String> {
+    let last = state.attempts(id).last()?;
+    match &last.outcome {
+        Some(
+            AttemptOutcome::Failed { reason }
+            | AttemptOutcome::Refused { reason }
+            | AttemptOutcome::Unknown { reason },
+        ) => Some(reason.clone()),
+        Some(AttemptOutcome::Finished { .. }) => None,
+        // Still running for the driver that planned it. For a later one it
+        // was cut off.
+        None => (last.owner < state.owner())
+            .then(|| "It was started, and Sovra stopped before it heard back.".to_owned()),
+    }
+}
+
+/// Why the question `id` let nothing through: the no, or the silence.
+fn not_let_through(state: &RunState, id: &StepId, stands: StepState) -> Option<String> {
+    if stands != StepState::Refused {
+        return None;
+    }
+    let latest = (1..)
+        .map_while(|round| state.wait(&WaitId::question(id, round)))
+        .last()?;
+    match latest.end.as_ref()? {
+        WaitEnd::Answered { by, from, .. } => {
+            let from = from.words();
+            Some(match by {
+                Who::Me => format!(
+                    "You said no{}.",
+                    from.map_or_else(String::new, |from| format!(" {from}"))
+                ),
+                Who::Person { name } => format!(
+                    "{name} said no{}.",
+                    from.map_or_else(String::new, |from| format!(", {from}"))
+                ),
+            })
+        }
+        WaitEnd::Expired => {
+            Some("Nobody answered in time, and no answer counts as a no.".to_owned())
+        }
+        WaitEnd::Settled { .. } => None,
     }
 }
 
