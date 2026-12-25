@@ -1,9 +1,10 @@
 //! The first actions a **Do** step can use, declared as data.
 //!
 //! The set is small on purpose. Every action here stays on this computer and
-//! none can do lasting harm: nothing is sent to anyone, no program is run and
-//! nothing is deleted for good. The gate that judges sending and content from
-//! outside is a later piece, and actions that need it wait for it.
+//! none can do lasting harm: nothing is sent to anyone, no program is run, and
+//! nothing is deleted for good except a copy the same run made, and only while
+//! it is still exactly that copy. The gate that judges sending and content
+//! from outside is a later piece, and actions that need it wait for it.
 //!
 //! This file only says what each action is. Carrying one out is the work of
 //! an [`ActionRunner`](super::ActionRunner) in the runtime, and three rules
@@ -388,8 +389,9 @@ impl BuiltinAction {
             // Removes the file only while its fingerprint is still the one
             // the copy was given: a file someone has changed since, or
             // another file that now has the name, is left alone and the undo
-            // says so. It goes to the computer's bin where there is one. A
-            // copy that is already gone counts as removed.
+            // says so. The copy is deleted and not put in the computer's bin,
+            // because nothing in the workspace reaches a bin yet. A copy that
+            // is already gone counts as removed.
             Self::FilesRemoveCopy => ActionSpec {
                 inputs: inputs([
                     ("file", one_name("Copy", "The name of the copy to remove.")),

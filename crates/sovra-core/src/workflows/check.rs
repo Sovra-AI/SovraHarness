@@ -132,33 +132,92 @@ impl Report {
 
 /// Checks `definition` against the actions this Sovra has.
 pub fn check(definition: &Definition, catalogue: &ActionCatalogue) -> Report {
-    let mut branches = BTreeMap::new();
-    branches_into(&definition.steps, &mut Vec::new(), &mut branches);
-    let mut checker = Checker {
-        definition,
-        catalogue,
-        findings: Vec::new(),
-        everywhere: definition
-            .outline()
-            .into_iter()
-            .map(|row| (row.step.id(), row.number))
-            .rev()
-            .collect(),
-        branches,
-        seen: BTreeSet::new(),
-        a_wait_is_too_long: false,
-    };
+    let mut checker = Checker::new(definition, catalogue);
     checker.format_and_names();
     checker.secrets();
     checker.limits();
     checker.start_time();
     checker.size();
-    let mut scope = Scope::default();
-    checker.sequence(&definition.steps, None, 0, 0, &mut scope, true);
+    checker.walk();
     checker.fits_its_own_limits();
     Report {
         findings: checker.findings,
     }
+}
+
+/// What is true where one step stands, read off the walk that checks the
+/// workflow. A picker offers what this lets the step use, so it offers what
+/// the checker accepts.
+pub(super) struct Standing<'a> {
+    pub(super) step: &'a Step,
+    /// The step directly before it in its own list.
+    pub(super) previous: Option<&'a Step>,
+    /// Steps that have certainly run by then, with what each gives back.
+    sure: BTreeMap<&'a StepId, Gives>,
+}
+
+impl Standing<'_> {
+    /// Everything `step` gives back, when it has certainly run by here.
+    pub(super) fn gives(&self, step: &StepId) -> Option<&Shape> {
+        match self.sure.get(step)? {
+            Gives::Nothing => None,
+            Gives::Result(shape) | Gives::Answer { shape, .. } => Some(shape),
+        }
+    }
+
+    /// The kind of value `reference` is, when a step that stands here may use
+    /// it.
+    pub(super) fn may_use(&self, reference: &Reference) -> Option<&Shape> {
+        match self.sure.get(&reference.step)?.part(&reference.field) {
+            Looked::There {
+                shape,
+                gone_when_unanswered: false,
+            } => Some(shape),
+            Looked::There {
+                gone_when_unanswered: true,
+                ..
+            }
+            | Looked::GivesNothing
+            | Looked::NoSuchPart => None,
+        }
+    }
+}
+
+/// What is true where the step called `user` stands. `None` when `definition`
+/// has no such step.
+pub(super) fn standing_at<'a>(
+    definition: &'a Definition,
+    catalogue: &'a ActionCatalogue,
+    user: &StepId,
+) -> Option<Standing<'a>> {
+    let mut checker = Checker::new(definition, catalogue);
+    checker.looked_for = Some(user.clone());
+    checker.walk();
+    checker.standing
+}
+
+/// The question directly before a step that asks for a yes or a no: the one
+/// whose yes covers the step, when the step changes something. That step may
+/// not use the answer.
+pub(super) fn own_question(previous: Option<&Step>) -> Option<&AskStep> {
+    match previous {
+        Some(Step::AskMeFirst(asked)) => match asked.answer {
+            AskKind::Approval => Some(asked),
+            AskKind::Choice { .. } | AskKind::Form { .. } => None,
+        },
+        Some(Step::Do(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => None,
+    }
+}
+
+/// How far a step reaches as it is written: the most it could do. An action
+/// nobody knows is judged as the strictest case.
+pub(super) fn class_as_written(
+    spec: Option<&ActionSpec>,
+    inputs: &BTreeMap<String, Input>,
+) -> EffectClass {
+    spec.map_or(EffectClass::Final, |spec| {
+        spec.facts().strictest_class(inputs)
+    })
 }
 
 /// Which branch of which **If** each step sits in, outermost first. `true` is
@@ -196,6 +255,36 @@ enum Gives {
         shape: Shape,
         unanswered: Option<Shape>,
     },
+}
+
+/// One part of what a step gives back, looked up.
+enum Looked<'g> {
+    /// The step gives nothing back at all.
+    GivesNothing,
+    NoSuchPart,
+    There {
+        shape: &'g Shape,
+        /// The run may have carried on with no answer, and then it is not.
+        gone_when_unanswered: bool,
+    },
+}
+
+impl Gives {
+    fn part(&self, field: &[String]) -> Looked<'_> {
+        let (whole, unanswered) = match self {
+            Self::Nothing => return Looked::GivesNothing,
+            Self::Result(shape) => (shape, None),
+            Self::Answer { shape, unanswered } => (shape, unanswered.as_ref()),
+        };
+        let Some(shape) = whole.at(field) else {
+            return Looked::NoSuchPart;
+        };
+        Looked::There {
+            shape,
+            gone_when_unanswered: unanswered
+                .is_some_and(|left| field.is_empty() || left.at(field).is_none()),
+        }
+    }
 }
 
 /// What is true at one point of the walk.
@@ -272,9 +361,45 @@ struct Checker<'a> {
     seen: BTreeSet<&'a StepId>,
     /// One wait alone outlasts the run, and has been reported.
     a_wait_is_too_long: bool,
+    /// The step whose standing is wanted, when the walk is made for that.
+    looked_for: Option<StepId>,
+    standing: Option<Standing<'a>>,
 }
 
 impl<'a> Checker<'a> {
+    fn new(definition: &'a Definition, catalogue: &'a ActionCatalogue) -> Self {
+        let mut branches = BTreeMap::new();
+        branches_into(&definition.steps, &mut Vec::new(), &mut branches);
+        Self {
+            definition,
+            catalogue,
+            findings: Vec::new(),
+            everywhere: definition
+                .outline()
+                .into_iter()
+                .map(|row| (row.step.id(), row.number))
+                .rev()
+                .collect(),
+            branches,
+            seen: BTreeSet::new(),
+            a_wait_is_too_long: false,
+            looked_for: None,
+            standing: None,
+        }
+    }
+
+    /// Checks every step in order.
+    fn walk(&mut self) {
+        self.sequence(
+            &self.definition.steps,
+            None,
+            0,
+            0,
+            &mut Scope::default(),
+            true,
+        );
+    }
+
     fn find(
         &mut self,
         severity: Severity,
@@ -646,6 +771,14 @@ impl<'a> Checker<'a> {
             }
             self.step_name(step.id(), &number);
             let previous = index.checked_sub(1).and_then(|before| steps.get(before));
+            // The first step keeps a name that is used twice.
+            if self.looked_for.as_ref() == Some(step.id()) && self.standing.is_none() {
+                self.standing = Some(Standing {
+                    step,
+                    previous,
+                    sure: scope.sure.clone(),
+                });
+            }
             let nothing_follows = last && index + 1 == steps.len();
             let (ends, gives) = match step {
                 Step::Do(inner) => (false, self.do_step(inner, step, &number, previous, scope)),
@@ -806,10 +939,7 @@ impl<'a> Checker<'a> {
         }
         self.inputs(step, spec, number, scope);
 
-        // An action nobody knows is judged as the strictest case.
-        let class = spec.map_or(EffectClass::Final, |spec| {
-            spec.facts().strictest_class(&step.inputs)
-        });
+        let class = class_as_written(spec, &step.inputs);
         if !class.may_repeat()
             && let Some((earlier_id, earlier)) = &scope.after_final
         {
@@ -853,12 +983,8 @@ impl<'a> Checker<'a> {
     /// A step that takes one of its inputs from that same yes would make what
     /// was approved depend on the approval.
     fn covered_by_its_own_answer(&mut self, step: &Step, number: &str, previous: Option<&Step>) {
-        let asked = match previous {
-            Some(Step::AskMeFirst(asked)) => match asked.answer {
-                AskKind::Approval => asked,
-                AskKind::Choice { .. } | AskKind::Form { .. } => return,
-            },
-            Some(Step::Do(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => return,
+        let Some(asked) = own_question(previous) else {
+            return;
         };
         if references_of(step)
             .iter()
@@ -1123,8 +1249,8 @@ impl<'a> Checker<'a> {
             .everywhere
             .get(from)
             .map_or_else(|| format!("\"{from}\""), |theirs| format!("step {theirs}"));
-        let (shape, unanswered) = match gives {
-            Gives::Nothing => {
+        let (found, gone_when_unanswered) = match gives.part(&reference.field) {
+            Looked::GivesNothing => {
                 self.error(
                     FindingKind::Reference,
                     Some(id),
@@ -1135,22 +1261,23 @@ impl<'a> Checker<'a> {
                 );
                 return None;
             }
-            Gives::Result(shape) => (shape, None),
-            Gives::Answer { shape, unanswered } => (shape, unanswered.as_ref()),
+            Looked::NoSuchPart => {
+                self.error(
+                    FindingKind::Reference,
+                    Some(id),
+                    format!(
+                        "Step {number} uses {} from {theirs}, and {theirs} does not give that \
+                         back.",
+                        field_words(&reference.field)
+                    ),
+                );
+                return None;
+            }
+            Looked::There {
+                shape,
+                gone_when_unanswered,
+            } => (shape, gone_when_unanswered),
         };
-        let Some(found) = shape.at(&reference.field) else {
-            self.error(
-                FindingKind::Reference,
-                Some(id),
-                format!(
-                    "Step {number} uses {} from {theirs}, and {theirs} does not give that back.",
-                    field_words(&reference.field)
-                ),
-            );
-            return None;
-        };
-        let gone_when_unanswered = unanswered
-            .is_some_and(|left| reference.field.is_empty() || left.at(&reference.field).is_none());
         if gone_when_unanswered {
             self.error(
                 FindingKind::Reference,

@@ -240,6 +240,34 @@ pub(super) fn field_words(field: &[String]) -> String {
     format!("the {}", names.join(" "))
 }
 
+/// What every sentence about `definition` calls an earlier result: "the total
+/// from step 1". What an **Ask me first** gives back is named for what it is:
+/// the answer, the choice. A step's sentence puts the same words in square
+/// brackets, so a picker that shows these shows what the sentence will say.
+pub fn result_words(definition: &Definition, reference: &Reference) -> String {
+    let asked = matches!(definition.find(&reference.step), Some(Step::AskMeFirst(_)));
+    reference_words(&definition.numbers(), asked, reference)
+}
+
+/// [`result_words`], for whoever has the numbers already. `asked` says
+/// whether the step is an **Ask me first**.
+pub(super) fn reference_words(
+    numbers: &BTreeMap<StepId, String>,
+    asked: bool,
+    reference: &Reference,
+) -> String {
+    let from = numbers.get(&reference.step).map_or_else(
+        || format!("\"{}\"", reference.step),
+        |number| format!("step {number}"),
+    );
+    match reference.field.as_slice() {
+        [field] if asked && field == APPROVED => format!("the answer from {from}"),
+        [field] if asked && field == CHOICE => format!("the choice from {from}"),
+        [field] if asked && field == ANSWERED => format!("whether {from} was answered"),
+        field => format!("{} from {from}", field_words(field)),
+    }
+}
+
 /// "1 day", "2 hours and 30 minutes": a length of time in at most two units.
 pub(super) fn span_words(ms: u64) -> String {
     const UNITS: [(u64, &str, &str); 4] = [
@@ -545,20 +573,9 @@ impl<'a> Writer<'a> {
         text
     }
 
-    /// "the total from step 1". What an **Ask me first** gives back is named
-    /// for what it is: the answer, the choice.
     fn reference(&self, reference: &Reference) -> String {
-        let from = self.numbers.get(&reference.step).map_or_else(
-            || format!("\"{}\"", reference.step),
-            |number| format!("step {number}"),
-        );
         let asked = matches!(self.steps.get(&reference.step), Some(Step::AskMeFirst(_)));
-        match reference.field.as_slice() {
-            [field] if asked && field == APPROVED => format!("the answer from {from}"),
-            [field] if asked && field == CHOICE => format!("the choice from {from}"),
-            [field] if asked && field == ANSWERED => format!("whether {from} was answered"),
-            field => format!("{} from {from}", field_words(field)),
-        }
+        reference_words(&self.numbers, asked, reference)
     }
 }
 

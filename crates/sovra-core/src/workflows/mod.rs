@@ -21,6 +21,8 @@
 //!   ([`builtin_actions`]), and which of them a person may pick;
 //! - `check.rs`: the checker that decides whether a workflow may be turned on
 //!   ([`check`]);
+//! - `earlier.rs`: what a step may use from the steps before it, for a picker
+//!   ([`earlier_results`]), read off the checker's own walk;
 //! - `run.rs`: a run as a journal of entries, the fold that turns a journal
 //!   into a [`RunState`], [`next`], which says what a driver must do now, and
 //!   the bounds on everything an entry holds;
@@ -63,6 +65,7 @@ mod address;
 mod builtin;
 mod check;
 mod definition;
+mod earlier;
 mod edit;
 mod effects;
 mod flow;
@@ -96,6 +99,7 @@ pub use definition::{
     OnExpiry, OutlineRow, Overlap, Part, Place, Reference, SCHEMA_VERSION, Shape, Step, StepId,
     StepPath, StopStep, Template, Value, WaitFor, WaitStep, When, Who, WorkflowId,
 };
+pub use earlier::{EarlierResult, EarlierStep, Wanted, earlier_results};
 pub use edit::{
     Applied, Edit, EditHistory, Refusal, RefusalKind, Reverse, Widening, WideningKind, apply_edit,
     apply_edits, apply_reverse, edit_widens, widenings,
@@ -124,7 +128,7 @@ pub use store::{
     DueTimer, MAX_LISTED_WORDS_BYTES, MAX_RUNS_LISTED, OpenWait, RunCursor, RunEnding, RunIndex,
     RunListing, RunProgress, RunSummary, StartClaim, StoredJournal, WorkflowStore,
 };
-pub use summary::{CanDoCard, Sentence, can_do_card, sentences};
+pub use summary::{CanDoCard, Sentence, can_do_card, result_words, sentences};
 pub use trial_report::{TrialNote, TrialNoteKind, TrialResult, trial_notes, trial_result};
 pub use view::{
     MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, RunView, StepState, StepView,

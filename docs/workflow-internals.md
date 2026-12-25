@@ -45,6 +45,7 @@ Every file in the module, and what it owns.
 | `effects.rs` | What an action declares: its sentence, its inputs and which of them are places, its result, its class, its undo. What text with a meaning must be. How an undo is filled in. The catalogue of actions |
 | `builtin.rs` | The first actions a **Do** step can use, declared as data, and which of them a person may pick |
 | `check.rs` | The checker: whether a workflow may be turned on, and why not, in plain words |
+| `earlier.rs` | What a step may use from the steps before it, for a picker (`earlier_results`) |
 | `run.rs` | A run as a journal, the fold that reads it, `next`, which says what to do, and the bounds on what an entry holds |
 | `run/trial.rs` | What only a trial run has: what a step would do, stand-ins, and the walk that follows an **If** both ways |
 | `actions.rs` | `ActionRunner`, the port a driver asks through to have one action carried out |
@@ -296,6 +297,19 @@ A finding that lies between two steps names both: the later step and the step
 that cannot be put back, or the step and the question it must not depend on
 (`Finding::other`). Whoever words a finding again reads the steps from the
 finding and never from its sentence.
+
+**What a step may use can be asked for.** `earlier_results(definition,
+catalogue, step, input, wanted)` lists the results of earlier steps that fit
+an input, a piece of text or an **If**, in reading order, each with its kind
+and its words ("the text from step 2"). It has the checker walk the workflow
+and stops where the step stands, so what a picker offers is what the checker
+accepts: only steps that have certainly run, only what is certainly there,
+nothing for a place, and never the answer to the question that covers the
+step. A group of details is offered part by part and not as a whole.
+`result_words(definition, reference)` gives the words for any earlier result,
+usable or not: the same ones the step's sentence puts in square brackets. A
+test compares both with the checker and with the sentences, for every result
+of every step, in the sample workflows and in random ones.
 
 The checker's work grows in step with the file. The largest file Sovra reads is
 checked in a fraction of a second in a debug build.
