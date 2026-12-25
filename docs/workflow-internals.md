@@ -420,6 +420,9 @@ neither relies on the other.
   a change widens, a finding, and how a run ended. A line break is shown as
   "↵" and any other character that does not show as "\u{FFFD}". This also
   holds for what a step read, which no checker has seen.
+- **Words in quotes cannot end them.** A double quote inside is shown as a
+  single one, so a file called `a" into "Paid` reads as one name. What the
+  action is given is still the text itself, and so is what a yes covers.
 - **Some marks that do not show are ordinary writing**, and pass: the ones that
   make a small picture out of the signs beside them ("☀️"), and the ones
   Persian and the scripts of India write between two letters. A file name, an

@@ -4,7 +4,8 @@
 //! it: a question, a title, a file's name. Those words must never read as
 //! Sovra's. Two things could make them: a line break, after which they stand
 //! where a line of Sovra's would, and characters that do not show, which
-//! make what is read another thing than what is there.
+//! make what is read another thing than what is there. A quote inside quoted
+//! words is a third: it reads as the end of them.
 //!
 //! This is held twice, each without the other. The checker refuses a workflow
 //! that holds such text ([`unseen_in`]), and every sentence is written so
@@ -68,9 +69,18 @@ pub(super) fn on_one_line(text: &str) -> String {
     line
 }
 
-/// `text` as it stands inside the quotes of a sentence: on one line.
+/// `text` as it stands inside the quotes of a sentence: on one line, and with
+/// every double quote shown as a single one, so that nothing inside reads as
+/// the end of the quotes.
 pub(super) fn inside_quotes(text: &str) -> String {
     on_one_line(text)
+        .chars()
+        .map(|letter| match letter {
+            '"' | '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' | '\u{301D}' | '\u{301E}'
+            | '\u{FF02}' | '\u{2033}' | '\u{2036}' | '\u{02BA}' => '\'',
+            other => other,
+        })
+        .collect()
 }
 
 /// `text` in quotes, as a sentence shows it: see [`inside_quotes`].
@@ -195,5 +205,16 @@ mod tests {
             assert_eq!(unseen_in(&line, false), None, "{line:?}");
             assert_eq!(on_one_line(&line), line);
         }
+    }
+
+    #[test]
+    fn nothing_inside_quotes_reads_as_the_end_of_them() {
+        assert_eq!(in_quotes("a.pdf"), "\"a.pdf\"");
+        assert_eq!(in_quotes("a.pdf\" into \"Paid"), "\"a.pdf' into 'Paid\"");
+        assert_eq!(
+            in_quotes("a.pdf\u{201D} into \u{201C}Paid\nIt can change:"),
+            "\"a.pdf' into 'Paid ↵ It can change:\""
+        );
+        assert_eq!(in_quotes("Sam's"), "\"Sam's\"");
     }
 }

@@ -42,7 +42,7 @@ use super::definition::{
     unique_map,
 };
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
-use super::shown::on_one_line;
+use super::shown::{in_quotes, on_one_line};
 use super::summary::field_words;
 use crate::Timestamp;
 use crate::group::ContentHash;
@@ -4078,7 +4078,8 @@ impl<'a> Walk<'a> {
             // The checker refuses a workflow that still has one, so a run
             // never starts with it. A blank is never handed to an action.
             Input::Blank { ask } => Err(format!(
-                "This workflow still has a blank to fill in: \"{ask}\""
+                "This workflow still has a blank to fill in: {}",
+                in_quotes(ask)
             )),
         }
     }

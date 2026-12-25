@@ -153,17 +153,17 @@ pub fn can_do_card(
                     add(
                         &mut card.changes,
                         format!(
-                            "Whatever \"{}\" changes. Sovra does not know what it does, so it \
+                            "Whatever {} changes. Sovra does not know what it does, so it \
                              treats it as something that cannot be put back",
-                            step.action
+                            in_quotes(step.action.as_str())
                         ),
                     );
                     add(
                         &mut card.sends,
                         format!(
-                            "Wherever \"{}\" sends. Sovra does not know what it does, so it \
+                            "Wherever {} sends. Sovra does not know what it does, so it \
                              treats it as sending information out",
-                            step.action
+                            in_quotes(step.action.as_str())
                         ),
                     );
                     continue;

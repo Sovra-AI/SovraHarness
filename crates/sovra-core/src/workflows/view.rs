@@ -341,7 +341,7 @@ fn would_view(
                     .trial_facts()
                     .and_then(|trial| trial.actions.get(&covers.action))
                     .map_or_else(
-                        || format!("use \"{}\"", covers.action),
+                        || format!("use {}", in_quotes(covers.action.as_str())),
                         |action| {
                             call_words(
                                 &action.sentence,

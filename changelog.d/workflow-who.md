@@ -24,3 +24,5 @@
 - **A question about a step that went wrong says what the step was.** You see
   the action, the file and the folders before you choose **Try again**, each
   folder with the part it plays, and whether trying again may do it twice.
+- **A file's name cannot pretend to be a folder.** A quotation mark inside a
+  name is shown as a single one, so the name never seems to end early.

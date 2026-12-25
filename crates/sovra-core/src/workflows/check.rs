@@ -21,7 +21,7 @@ use super::definition::{
     When, Who, references_of,
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, TextRule};
-use super::shown::{Unseen, on_one_line, unseen_in};
+use super::shown::{Unseen, in_quotes, on_one_line, unseen_in};
 use super::summary::{field_words, span_words};
 use texts::{Place, Places, Reader};
 
@@ -1183,8 +1183,9 @@ impl<'a> Checker<'a> {
                         )
                     } else {
                         format!(
-                            "Step {number} still has a blank: \"{ask}\" Fill it in before this \
-                             workflow is turned on."
+                            "Step {number} still has a blank: {} Fill it in before this \
+                             workflow is turned on.",
+                            in_quotes(ask)
                         )
                     },
                 );
@@ -1341,7 +1342,8 @@ impl<'a> Checker<'a> {
                 }
                 if let Some(twice) = first_repeat(options.iter().map(String::as_str)) {
                     wrong.push(format!(
-                        "Step {number} offers the same choice twice (\"{twice}\")."
+                        "Step {number} offers the same choice twice ({}).",
+                        in_quotes(twice)
                     ));
                 }
             }
@@ -1702,7 +1704,8 @@ fn who_faults(who: &[Who], number: &str) -> Vec<String> {
     }
     if let Some(twice) = first_repeat(who.iter().map(Who::words)) {
         wrong.push(format!(
-            "Step {number} names the same person twice (\"{twice}\")."
+            "Step {number} names the same person twice ({}).",
+            in_quotes(twice)
         ));
     }
     wrong

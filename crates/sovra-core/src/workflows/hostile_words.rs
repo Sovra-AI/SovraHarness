@@ -604,3 +604,46 @@ fn an_edit_that_brings_such_text_in_is_refused_and_not_repeated() {
     };
     assert!(apply_edit(&old, &label, &catalogue()).is_ok());
 }
+
+/// A file's name that would end its quotes and name another folder.
+const NOT_THE_NAME: &str = "a.pdf\" from \"Inbox\" into \"Paid";
+
+/// The words that stand between double quotes in `line`.
+fn quoted(line: &str) -> Vec<&str> {
+    assert_eq!(line.matches('"').count() % 2, 0, "{line}");
+    line.split('"').skip(1).step_by(2).collect()
+}
+
+#[test]
+fn a_quote_inside_a_value_never_reads_as_the_end_of_it() {
+    let mut definition = one_step("files.move");
+    let Step::Do(moving) = &mut definition.steps[0] else {
+        panic!("expected a Do step");
+    };
+    moving.inputs = BTreeMap::from([
+        ("name".to_owned(), Input::Value(Value::text(NOT_THE_NAME))),
+        ("folder".to_owned(), Input::Value(Value::text("Archive"))),
+        ("replace".to_owned(), Input::Value(Value::YesNo(false))),
+    ]);
+    let shown = "a.pdf' from 'Inbox' into 'Paid";
+    let said = &sentences(&definition, &catalogue(), &LocalZone::utc())[1].text;
+    assert_eq!(quoted(said), [shown, "Archive"], "{said}");
+    // The same words in text with an earlier result in it, and in the
+    // question that asks for a yes to them.
+    let Step::Do(moving) = &mut definition.steps[0] else {
+        panic!("expected a Do step");
+    };
+    moving.inputs.insert(
+        "name".to_owned(),
+        Input::Template(Template::plain(NOT_THE_NAME)),
+    );
+    let said = &sentences(&definition, &catalogue(), &LocalZone::utc())[1].text;
+    assert_eq!(quoted(said), [shown, "Archive"], "{said}");
+    definition.steps.insert(0, approval("ask"));
+    let mut run = Trial::new(definition);
+    let covers = run.open_wait().covers.expect("it stands before a move");
+    let words = covers.words(&catalogue());
+    assert_eq!(quoted(&words), [shown, "Archive"], "{words}");
+    // What the yes covers, and what the action is given, is the name itself.
+    assert_eq!(covers.inputs["name"], Value::text(NOT_THE_NAME));
+}

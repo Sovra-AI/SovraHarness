@@ -1015,7 +1015,8 @@ Three of these only put another back and cannot be steps.
   on, and an edit that brings either in is refused
   ([`check/texts.rs`](../crates/sovra-core/src/workflows/check/texts.rs)). Apart from
   that, every sentence, every line of the **What this can do** card and every line about
-  what a yes covers is written on one line, with a mark where a line break was
+  what a yes covers is written on one line, with a mark where a line break was and with
+  no double quote inside quoted words
   ([`shown.rs`](../crates/sovra-core/src/workflows/shown.rs)). Tests:
   `no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences`,
   `no_word_of_a_workflow_starts_a_line_in_its_picture_or_its_undo_lane`,
