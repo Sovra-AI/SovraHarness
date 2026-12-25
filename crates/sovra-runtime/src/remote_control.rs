@@ -3,6 +3,7 @@ pub(crate) mod connectors;
 mod folders;
 mod storage;
 mod worker;
+pub(crate) mod workflows;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::{
@@ -10,9 +11,10 @@ use sovra_core::{
     group::{DeviceId, PeerAddress},
     remote_control::{
         AccessError, DataQuery, ErrorCode, InvitationSecret, MAX_PAGE, MAX_REQUEST_BYTES,
-        MAX_RESPONSE_BYTES, PAIRING_LIFETIME_MS, PROTOCOL_VERSION, PairingTicket, RemoteAccess,
-        RemoteCommand, RemoteConnection, RemoteEndpoint, RemoteEvent, RemoteOperation,
-        RemoteRequest, RemoteResponse, RemoteState, SessionGuard, data,
+        MAX_RESPONSE_BYTES, PAIRING_LIFETIME_MS, PROTOCOL_VERSION, PairingTicket, Press,
+        RemoteAccess, RemoteCommand, RemoteConnection, RemoteEndpoint, RemoteEvent,
+        RemoteOperation, RemoteRequest, RemoteResponse, RemoteState, SessionGuard,
+        WORKFLOWS_FEATURE, WorkflowOperation, data,
     },
     skills::SkillCatalog,
 };
@@ -129,6 +131,9 @@ type AgentRequest = (
     Sender<sovra_core::code::CodeCommand>,
 );
 
+/// An admitted request about workflows: who does it, for which phone, and what.
+type WorkflowRequest = (workflows::PhoneWorkflows, String, Press, WorkflowOperation);
+
 /// Reads the current schedule book and the person's zone from the schedules runtime.
 pub(crate) type ScheduleReader = Arc<
     dyn Fn() -> Pin<Box<dyn Future<Output = Result<(ScheduleBook, LocalZone), String>> + Send>>
@@ -166,6 +171,9 @@ pub(crate) struct RemoteData {
     /// Waiting terminal cards. `None` when this session has no terminal.
     pub(crate) approvals: Option<crate::terminal::PhoneBridge>,
     pub(crate) connectors: Option<connectors::ConnectorHub>,
+    /// Workflows, their runs and their questions. While this is there a phone is told
+    /// so when it says Hello.
+    pub(crate) workflows: Option<workflows::PhoneWorkflows>,
 }
 
 impl RemoteData {
@@ -189,10 +197,16 @@ impl RemoteData {
             approvals: None,
             messaging: None,
             connectors: None,
+            workflows: None,
         }
     }
 
     async fn answer(self, query: DataQuery) -> RemoteResponse {
+        if let Some(workflows) = &self.workflows
+            && let Some(answered) = workflows.read(&query).await
+        {
+            return answered;
+        }
         let memory = self.memory.as_ref();
         let threads = |limit: usize| async move {
             match memory {
@@ -295,6 +309,9 @@ impl RemoteData {
                             .map(crate::terminal::PhoneBridge::waiting)
                             .unwrap_or_default();
                         let mut page = data::messages(&thread, before, limit, &calls);
+                        if let Some(workflows) = &self.workflows {
+                            workflows.add_plans(&mut page, &thread);
+                        }
                         if let Some(messaging) = self.messaging
                             && let Some(cards) = page["approvals"].as_array_mut()
                         {
@@ -513,6 +530,18 @@ impl RemoteData {
                     .unwrap_or_default();
                 let updates = self.updates.as_ref().map(|reader| reader.borrow().clone());
                 Ok(data::notifications(&inbox, updates.as_ref(), limit))
+            }
+            // Answered above wherever there are workflows to read.
+            DataQuery::Workflows { .. }
+            | DataQuery::Workflow { .. }
+            | DataQuery::WorkflowRuns { .. }
+            | DataQuery::WorkflowRun { .. }
+            | DataQuery::WorkflowQuestions { .. }
+            | DataQuery::WorkflowQuestion { .. } => {
+                return failure(
+                    ErrorCode::StorageUnavailable,
+                    "Workflows are unavailable on this connection.",
+                );
             }
         };
         match value {
@@ -1382,6 +1411,10 @@ impl Actor {
                 self.workspace(id, peer, &request, reply);
                 return;
             }
+            RemoteOperation::Workflow { .. } => {
+                self.workflow(id, peer, &request, reply);
+                return;
+            }
         };
         let _ = reply.send(response);
     }
@@ -1653,7 +1686,87 @@ impl Actor {
             max_request_bytes: MAX_REQUEST_BYTES,
             max_response_bytes: MAX_RESPONSE_BYTES,
             address: Self::current_address(endpoint.as_ref()),
+            features: self
+                .data
+                .workflows
+                .iter()
+                .map(|_| WORKFLOWS_FEATURE.to_owned())
+                .collect(),
         }
+    }
+
+    /// Something a phone does with workflows: the same phone, session and sequence
+    /// checks as a control, then handed to the workflows' own service, which does each
+    /// press once. It needs no window, but it waits while a new phone is being paired.
+    fn workflow(
+        &mut self,
+        id: u64,
+        peer: DeviceId,
+        envelope: &RemoteRequest,
+        reply: oneshot::Sender<RemoteResponse>,
+    ) {
+        let (workflows, name, press, asked) = match self.admit_workflow(id, peer, envelope) {
+            Ok(admitted) => admitted,
+            Err(refused) => {
+                let _ = reply.send(*refused);
+                return;
+            }
+        };
+        self.queries.spawn(async move {
+            let _ = reply.send(workflows.act(peer, name, press, asked).await);
+        });
+    }
+
+    fn admit_workflow(
+        &mut self,
+        id: u64,
+        peer: DeviceId,
+        envelope: &RemoteRequest,
+    ) -> Result<WorkflowRequest, Box<RemoteResponse>> {
+        let RemoteOperation::Workflow { generation, .. } = &envelope.operation else {
+            return Err(refusal(
+                ErrorCode::InvalidRequest,
+                "Not a request about workflows.",
+            ));
+        };
+        self.policy
+            .authorize(envelope.version, peer, &generation.0)
+            .map_err(|error| Box::new(access_failure(error)))?;
+        let owner = self
+            .controller
+            .as_mut()
+            .filter(|owner| owner.connection == id && owner.phone == peer)
+            .ok_or_else(|| {
+                refusal(
+                    ErrorCode::StaleSession,
+                    "Connect with Hello before opening a workflow.",
+                )
+            })?;
+        let (press, asked) = owner
+            .guard
+            .admit_workflow(envelope)
+            .map_err(|code| refusal(code, "Refresh your workflows, then retry."))?;
+        if self.state.invitation.is_some() || self.queries.len() >= MAX_QUERIES {
+            return Err(refusal(
+                ErrorCode::Busy,
+                "Sovra is busy. Nothing was done. Try again shortly.",
+            ));
+        }
+        let workflows = self.data.workflows.clone().ok_or_else(|| {
+            refusal(
+                ErrorCode::StorageUnavailable,
+                "Workflows are unavailable on this connection.",
+            )
+        })?;
+        // The name the person gave this phone, never one it claims.
+        let name = self
+            .policy
+            .phones()
+            .iter()
+            .find(|phone| phone.device == peer)
+            .map(|phone| phone.name.clone())
+            .unwrap_or_default();
+        Ok((workflows, name, press.clone(), asked.clone()))
     }
 
     async fn control(

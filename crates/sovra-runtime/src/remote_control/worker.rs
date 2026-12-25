@@ -49,7 +49,9 @@ pub(super) async fn serve(
         // check before starting an agent. An early timeout can hide an accepted action.
         let grace = Duration::from_secs(2);
         let deadline = match &incoming.request.operation {
-            RemoteOperation::Data { .. } | RemoteOperation::Agent { .. } => DATA_TIMEOUT + grace,
+            RemoteOperation::Data { .. }
+            | RemoteOperation::Agent { .. }
+            | RemoteOperation::Workflow { .. } => DATA_TIMEOUT + grace,
             RemoteOperation::Workspace { .. } => WORKSPACE_TIMEOUT + grace,
             RemoteOperation::Control { .. } => UI_TIMEOUT + grace,
             RemoteOperation::Pair { .. }

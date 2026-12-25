@@ -24,8 +24,8 @@ use crate::shown_words::visible;
 use crate::workflow_builder::{PlanCard, PlanFace, PlanId, PlanStanding};
 use crate::workflow_desk::{InUseVersion, PersonAt, WorkflowRow, WorkflowStanding, WorkflowView};
 use crate::workflow_runs::{
-    LatestRun, MadeFrom, QuestionKind, QuestionRow, RunRow, RunWatch, WorkflowRuns, may_run_now,
-    may_try_now,
+    LatestRun, MadeFrom, QuestionKind, QuestionRow, RunRow, RunWatch, StopWhat, WorkflowRuns,
+    may_run_now, may_try_now,
 };
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Definition, FieldKind, Finding, FindingKind, Mark, RunCursor,
@@ -875,6 +875,62 @@ pub fn workflow_question(rows: &[QuestionRow], asked_for: &str) -> Value {
 /// Said of a question that is not open any more.
 pub const QUESTION_GONE: &str =
     "This question is not open any more. It was answered, it ran out of time, or its run ended.";
+
+// ---------------------------------------------------------------------------
+// What came of an act
+// ---------------------------------------------------------------------------
+
+/// The kind of refusal that only a phone can meet: what was typed into a form
+/// cannot be used.
+pub const NOT_FITTING: &str = "not_fitting";
+/// Said over the reasons a workflow cannot be turned on.
+pub const CANNOT_TURN_ON: &str =
+    "This workflow cannot be turned on yet. Do what is listed here first.";
+
+/// An act that was done.
+pub fn act_done(
+    press: &str,
+    words: &str,
+    run: Option<&RunId>,
+    not_stopped: &[(RunId, String)],
+) -> Value {
+    json!({
+        "outcome": "done",
+        "press": press,
+        "again": false,
+        "words": words,
+        "run": run,
+        "not_stopped": not_stopped
+            .iter()
+            .map(|(run, why)| json!({ "run": run, "why": why }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// An act that was refused: nothing was done. `kind` is a
+/// [`WhyNot`](crate::workflow_runs::WhyNot) or [`NOT_FITTING`].
+pub fn act_refused(press: &str, kind: &Value, reason: &str, to_fix: &[String]) -> Value {
+    json!({
+        "outcome": "refused",
+        "press": press,
+        "again": false,
+        "kind": kind,
+        "reason": reason,
+        "to_fix": to_fix,
+    })
+}
+
+/// What a stop did, as a sentence.
+pub const fn stopped_words(what: &StopWhat) -> &'static str {
+    match what {
+        StopWhat::Run(_) => "It was stopped.",
+        StopWhat::Workflow(_) => "Its runs were stopped.",
+        StopWhat::Everything => {
+            "Every workflow is stopped. None starts until you let them run again."
+        }
+        StopWhat::TurnedOff(_) => "It is off, and its runs were stopped.",
+    }
+}
 
 // ---------------------------------------------------------------------------
 // The plan for a new workflow

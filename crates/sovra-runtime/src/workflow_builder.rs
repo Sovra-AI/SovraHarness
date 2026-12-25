@@ -280,7 +280,14 @@ impl ChatBuilders {
     /// The person answered a plan on its card. This is the only way a plan is
     /// approved. Every screen is told where the plan then stands, which is
     /// also how one that was too late, or was never this chat's, is answered.
-    pub(crate) async fn answer(&self, command: PlanCommand) {
+    ///
+    /// `Ok` says this answer did it, and where the plan now stands. `Err` is
+    /// where it stood already, and nothing was done.
+    pub(crate) async fn answer(&self, command: PlanCommand) -> Result<PlanStanding, PlanStanding> {
+        let declines = match &command {
+            PlanCommand::NotNow { .. } => true,
+            PlanCommand::Build { .. } => false,
+        };
         let (session, plan, standing, left) = match command {
             PlanCommand::Build {
                 session_id,
@@ -312,7 +319,20 @@ impl ChatBuilders {
                 (session_id, plan, standing, None)
             }
         };
-        self.shared.tell(&session, plan, standing, left).await;
+        let done = left.is_some() || (declines && standing == PlanStanding::Declined);
+        self.shared
+            .tell(&session, plan, standing.clone(), left)
+            .await;
+        if done { Ok(standing) } else { Err(standing) }
+    }
+
+    /// Where `plan` stands, when it is the latest of this chat. Of an older
+    /// one only its saved card says what became of it.
+    pub(crate) fn known(&self, session_id: &str, plan: &PlanId) -> Option<PlanStanding> {
+        let plans = self.shared.plans();
+        let planning = plans.get(session_id)?;
+        let (_, latest) = planning.latest()?;
+        (latest == Some(plan)).then(|| planning.standing(plan))
     }
 
     /// The person deleted this chat, and its plan goes with it.

@@ -74,7 +74,7 @@ impl Fixture {
     /// it stands.
     async fn answer(&self, command: PlanCommand) -> PlanStanding {
         let _ = self.plans_told();
-        self.builders.answer(command).await;
+        let _ = self.builders.answer(command).await;
         let told = self.plans_told();
         let [(_, standing)] = told.as_slice() else {
             panic!("one answer: {told:?}");

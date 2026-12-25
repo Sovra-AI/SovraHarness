@@ -1141,6 +1141,17 @@ async fn serve(
             }
         })
     };
+    // What a phone does with workflows works while the window is closed, and
+    // building one by chat does not: the window tells the runtime which it is.
+    let window_open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let phone_workflows = remote_control::workflows::PhoneWorkflows::new(
+        workflow_desk.reader(),
+        workflow_desk.person(),
+        workflow_runs.reader(),
+        workflow_builders.clone(),
+        Arc::clone(&window_open),
+        handle.clone(),
+    );
     let remote_control = remote_control::RemoteRuntime::start(
         remote_control,
         events.clone(),
@@ -1162,6 +1173,7 @@ async fn serve(
             approvals: terminal.phone_bridge(),
             messaging: Some(connections.clone()),
             connectors: Some(connector_hub.clone()),
+            workflows: Some(phone_workflows.clone()),
         },
     );
     while let Ok(command) = commands.recv().await {
@@ -1317,7 +1329,10 @@ async fn serve(
             Command::Microsoft(command) => microsoft.send(command),
             Command::Schedule(command) => schedules.send(command),
             Command::WorkflowDesk(command) => workflow_desk.send(command),
-            Command::WorkflowPlan(command) => workflow_builders.answer(command).await,
+            Command::WorkflowPlan(command) => {
+                // The screens are told where the plan stands, whoever asked.
+                let _ = workflow_builders.answer(command).await;
+            }
             Command::Workflow(command) => workflow_runs.send(command),
             Command::Group(command) => {
                 if let Err(reply) = groups.send(command) {
@@ -1506,6 +1521,12 @@ async fn serve(
                 use sovra_core::residency::{PresenceCommand, WindowState};
                 if command == PresenceCommand::Window(WindowState::Closed) {
                     projects.window_closed();
+                }
+                if let PresenceCommand::Window(state) = &command {
+                    window_open.store(
+                        *state == WindowState::Open,
+                        std::sync::atomic::Ordering::SeqCst,
+                    );
                 }
                 if let Some(presence) = &presence {
                     presence.send(command);
@@ -2041,7 +2062,9 @@ async fn serve(
     code.stop().await;
     training.stop().await;
     screens.stop();
-    // The runs first: a run asks the desk for its version of the workflow.
+    // What a phone asked for first: it asks the runs, the desk and the plans.
+    phone_workflows.stop().await;
+    // Then the runs: a run asks the desk for its version of the workflow.
     workflow_runs.stop().await;
     // A draft that is being made still asks the desk.
     workflow_builders.stop().await;
