@@ -16,7 +16,7 @@ use sovra_core::teams::{
 };
 use sovra_core::{
     AgUiEvent, AgUiWidget, Command, Event, LiveActivity, NavTab, ParsedResearchGoal, ResearchBoard,
-    ResearchGoalState, Speaker, SubagentOutcome, Timestamp, parse_research_plan,
+    ResearchGoalState, ResearchSource, Speaker, SubagentOutcome, Timestamp, parse_research_plan,
 };
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
@@ -1033,6 +1033,49 @@ fn deep_research_board_and_document_card_stay_in_chat(cx: &mut TestAppContext) {
             .unwrap();
     }
     settle(cx);
+    let board_id = shell.read_with(cx, |shell, _| {
+        shell
+            .workspace()
+            .messages
+            .iter()
+            .position(|m| m.id == "research-1-board")
+            .unwrap()
+            * 10
+    });
+    let step = gpui_kit::SharedString::from(format!("research-step-{board_id}-0"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(owned_label(window, step.clone()).contains("Working"));
+        assert!(window.try_find(("research-sources", board_id)).is_none());
+        window.click(step.clone(), cx);
+        window.render_frame(cx);
+        assert!(owned_label(window, step.clone()).contains("Hide"));
+    })
+    .unwrap();
+    board.goals[0].sources = vec![
+        ResearchSource {
+            title: "Heat pump efficiency".into(),
+            url: "https://example.org/pumps".into(),
+            read: true,
+        },
+        ResearchSource {
+            title: "Unsafe".into(),
+            url: "file:///private".into(),
+            read: false,
+        },
+    ];
+    board.goals[1].sources = vec![
+        ResearchSource {
+            title: "Efficiency".into(),
+            url: "https://example.org/pumps".into(),
+            read: false,
+        },
+        ResearchSource {
+            title: "Gas prices".into(),
+            url: "https://example.org/prices".into(),
+            read: false,
+        },
+    ];
     board.set("goal-0", ResearchGoalState::Done);
     board.set_note(
         "goal-0",
@@ -1041,6 +1084,51 @@ fn deep_research_board_and_document_card_stay_in_chat(cx: &mut TestAppContext) {
     board.set("goal-1", ResearchGoalState::Done);
     board.begin_writing();
     board.set("goal-2", ResearchGoalState::Done);
+    board.report_writing(None, 912);
+    events
+        .send_blocking(Event::AgUi {
+            session_id: session.clone(),
+            event: AgUiEvent::ActivitySnapshot {
+                message_id: "research-1-board".into(),
+                activity: LiveActivity::Research(board.clone()),
+            },
+        })
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(owned_label(window, ("research-board-status", board_id)).contains("912"));
+        assert!(
+            owned_label(window, step.clone()).contains("Hide"),
+            "keep the reader’s choice as the snapshot changes"
+        );
+        let source = gpui_kit::SharedString::from(format!("research-source-{board_id}-0-0"));
+        assert!(owned_label(window, source.clone()).contains("Page read"));
+        assert!(
+            window
+                .try_find(gpui_kit::SharedString::from(format!(
+                    "research-source-{board_id}-0-1"
+                )))
+                .is_none()
+        );
+        window.click(source, cx);
+        assert!(owned_label(window, ("research-sources", board_id)).contains("2 sources"));
+        window.click(("research-sources", board_id), cx);
+        window.render_frame(cx);
+        assert!(
+            owned_label(
+                window,
+                gpui_kit::SharedString::from(format!("research-source-{board_id}-all-1"))
+            )
+            .contains("Search result")
+        );
+        window.click(("research-sources", board_id), cx);
+    })
+    .unwrap();
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://example.org/pumps")
+    );
     board.finish("Your research report is saved");
     let board_title = board.title.clone();
     for event in [
@@ -1101,9 +1189,9 @@ fn deep_research_board_and_document_card_stay_in_chat(cx: &mut TestAppContext) {
         );
         assert!(
             window
-                .find(("research-board-lanes", board_msg * 10))
+                .find(("research-board-steps", board_msg * 10))
                 .visible(),
-            "kanban lanes should be visible"
+            "steps should be visible"
         );
         assert!(
             window
@@ -1130,7 +1218,7 @@ fn deep_research_board_and_document_card_stay_in_chat(cx: &mut TestAppContext) {
         assert!(status.contains("saved"), "{status}");
         let note = owned_label(
             window,
-            gpui_kit::SharedString::from(format!("research-goal-note-done-{}-0", board_msg * 10)),
+            gpui_kit::SharedString::from(format!("research-step-note-{}-0", board_msg * 10)),
         );
         assert!(
             note.contains("COP of 2.4"),

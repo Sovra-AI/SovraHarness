@@ -11,10 +11,51 @@ For a report that uses your files, ask a separate question about the files.
 Choose a length on the computer. A paired phone defaults to a detailed report.
 Include “short overview” or “very detailed report” in the question to choose a different length.
 
-The board shows each finished step as results come back. The full report appears
-in chat, including the sources found, and Sovra saves a copy in Artifacts.
-If saving fails, the answer stays in chat. If every research step fails,
-Sovra shows the reason and saves no report. Check the connection and try again.
+Open a step in **Deep research** to read its full question, current activity,
+finding and web links. The source count opens a single list across steps.
+**Page read** means the web tool returned some page text, which may be just
+the opening paragraphs. **Search result** means it found a listing. Open
+a link to check the original. Neither label guarantees that a claim is correct.
+Citations in the report link to web addresses the tools actually returned.
+A section with references at the end gets numbered links to its sources.
+The short overview can also list pages consulted or search results.
+
+**Very detailed** asks for five or six distinct chapters of 750–1,100 words,
+plus a comparison and practical recommendations. The target is about 5,000
+words. Length depends on what the model can find and support. **Detailed**
+asks for three or four sections of 350–600 words. Both ask for links beside
+the claims they support. The source list at the end combines repeated links.
+
+For a very detailed report, Sovra asks for search terms and optional official
+documentation links before drafting each chapter. For shorter reports it does
+this if the model skips the web tools or cannot call them directly. When web search is enabled, Sovra
+runs that search and opens public pages before asking for a fresh answer.
+An answer written without sources is discarded.
+
+When a chapter is too short, repetitive or missing citations, Sovra can
+ask the model once to improve it using excerpts from that step. This may
+take longer and use more model credit. A detailed report leaves out sections
+that repeat earlier answers, repeat the same passage after revision, or have no
+matching source. A write-up that mostly copies the chapters is left out of a
+very detailed report. A very detailed chapter needs a matching link beside
+a claim even after revision. The comparison also needs an inline citation.
+Links in a bibliography alone do not qualify.
+**Partial report**
+means some requested depth or evidence is missing. Look for the gaps listed
+in the report and ask a follow-up about those questions.
+
+Up to four steps work at once. Others wait their turn. The report can still be
+writing or saving after the searches finish. After 30 seconds of silence the
+step shows that it is waiting. A step can take hours as long as it continues
+to make progress. Press **Stop** to cancel. The steps and sources already
+shown stay in chat. Send the question again to start a fresh run.
+
+The report appears in chat and Sovra saves a copy in **Artifacts**. If saving
+fails, read it in chat. If a helper returns no usable web links, fails, or goes
+silent for an hour, the report keeps the completed findings and lists unfinished
+steps. A failed final write-up also leaves the findings available. If no step
+returns findings with web sources, Sovra explains why it could not save a
+report. Check web search and choose a model that can use tools before retrying.
 
 ## What the loop is
 
@@ -72,7 +113,8 @@ breaker and the repeat guard are the same on each of them.
 | Step-limit message | plain words, not a crash | A chat turn shows `STEP_LIMIT_MESSAGE`: Sovra stopped to save credit, and how to continue. The Code-tab helper then takes one step with its tools removed and says what is left. A chat request that was writing files keeps what it saved and says it may be unfinished. |
 | Closing words | one chat follow-up; Code may nudge | Some models finish a turn of tool calls without saying anything. When a chat turn used tools and wrote nothing after them, Sovra asks once (`WRAP_UP_PROMPT`), in the same reply, what happened and what to do next. That prompt says not to call tools; the tools stay available. On the Code tab, an empty reply or an open plan is asked to carry on, up to three times. |
 | Tool timeouts | one timeout for every tool on that agent | ADK's default is 300 seconds. When the parent includes the terminal tool, that shared timeout is long enough for an approval card and the longest command. The Code-tab helper always uses that longer timeout. Other helpers keep 300 seconds. |
-| Quiet deadline | chat, deep research and teams | Those turns stop only after no progress for the whole connection timeout (`quiet_deadline`). On a chat turn the clock pauses while a terminal approval card is waiting (`ApprovalWatch`). A team turn does not pause it. A chat request that writes files uses the connection timeout as a limit on the whole run, then interrupts. |
+| Deep research | one hour of inactivity per helper | Each event restarts that helper’s clock. Planning, research and writing have independent waits, with no time limit on the whole report. Web requests and tool calls have their own limits. |
+| Quiet deadline | chat and teams | Those turns stop only after no progress for the whole connection timeout (`quiet_deadline`). On a chat turn the clock pauses while a terminal approval card is waiting (`ApprovalWatch`). A team turn does not pause it. A chat request that writes files can also continue while it makes progress. |
 | Cancellation | **Stop** → `InterruptSession` | Stopping calls `Runner::interrupt` and aborts the turn task. Running and queued helper work is dropped (`concurrency_tests`). |
 
 Tool errors are returned to the model as observations (ADK `{"error": …}`),

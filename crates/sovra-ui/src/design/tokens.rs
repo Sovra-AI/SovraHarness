@@ -130,7 +130,7 @@ pub struct LayoutTokens {
     /// Side panes yield (undock, rail) before the main pane drops below this.
     pub content_min_width: Rems,
     pub card_min_width: Rems,
-    /// Preferred width of one kanban lane (team and research boards, helper lanes):
+    /// Preferred width of one kanban lane (team boards, helper lanes):
     /// three fit side by side in a chat card; narrower panes wrap them into a stack.
     pub kanban_lane_width: Rems,
     /// Tallest the live team board above the chat box gets before it scrolls,

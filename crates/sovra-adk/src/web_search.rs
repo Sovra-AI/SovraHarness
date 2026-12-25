@@ -173,6 +173,28 @@ impl SearchClient {
         }
     }
 
+    /// The same public-page reader as the model tool. Recovery for helpers
+    /// without function calls still observes redirects and the fetch policy.
+    pub(crate) async fn research_pages(&self, urls: Vec<String>) -> Vec<WebPage> {
+        let Some(read) = &self.pages else {
+            return Vec::new();
+        };
+        let reads = urls
+            .into_iter()
+            .filter(|url| {
+                url.starts_with("https://")
+                    && !url.contains(['?', '#'])
+                    && sovra_core::research::safe_source_url(url)
+            })
+            .take(AUTO_READ_PAGES)
+            .map(|url| read(url));
+        futures::future::join_all(reads)
+            .await
+            .into_iter()
+            .filter_map(Result::ok)
+            .collect()
+    }
+
     /// Opens the top [`AUTO_READ_PAGES`] hits together and keeps the opening
     /// text of those that load. Small models often skip `read_web_page`; with
     /// this, every answer can rest on current page text. A page that fails is

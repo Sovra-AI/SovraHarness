@@ -62,6 +62,11 @@ impl TurnRecovery {
         self.waiting.any()
     }
 
+    // The research runner owns an idle timer for each independent stream.
+    pub(crate) fn wrap_research(&self, inner: Arc<dyn Llm>) -> RetryingLlm {
+        RetryingLlm::new(inner, self.hooks.clone())
+    }
+
     pub(crate) fn wrap(&self, inner: Arc<dyn Llm>) -> RetryingLlm {
         let mut llm = RetryingLlm::new(inner, self.hooks.clone());
         llm.before_output = Some(self.waiting.clone());

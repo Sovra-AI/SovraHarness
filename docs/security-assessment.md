@@ -856,6 +856,17 @@ In desktop chat, dropping files or pasting copied files or pictures stages them
 for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
+With web search enabled, deep research can also run model-suggested
+queries and open up to two suggested public HTTPS documentation links per
+step before drafting a very detailed chapter or when a shorter answer lacks
+sources. The same public-page checks
+apply. The selected model can receive web excerpts again to improve a draft.
+
+Paired phones can read research progress and the titles and web addresses
+returned by research tools, including before the report is ready. Cards omit
+raw search responses and page text. Opening a source contacts that website
+from the device where the person chose the link. Treat web content as untrusted.
+
 Phone inspection includes sidebar names, activity badges, the current page
 and the active plugin workspace ID. Labels can include signed-in account names
 and project details, including items outside the visible scroll area.

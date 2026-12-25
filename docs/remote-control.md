@@ -805,11 +805,21 @@ helper’s name and role. Each card fits the phone’s chat width with a row for
 each visible step or helper.
 
 Chat observations can include `message_id`, `speaker` and `activity_cards`
-on message elements. `live_team` carries the running team card when its
+on message elements. `live_team` carries the running team or research card when its
 message scrolls out of the desktop window. Saved message records carry the same optional speaker
 and card fields. Cards contain a title, status and bounded rows of visible
-labels. The phone treats them as read-only content. Computers running an
+labels. Computers running an
 older version omit the fields and the phone still displays the conversation.
+
+In **Deep research**, tap a step for the question, its progress and sources.
+Tap a source to open it on the phone. The computer keeps working if the
+phone disconnects. Reopen the conversation to see the report.
+
+Research cards include `kind` set to `research`, `phase`, and `finished`. Each
+row can include `sources` with a title, web address and `read` flag. A page
+read can be an excerpt. A search result can be just a listing. The phone
+receives up to 4 KiB of source entries per step within the shared 64 KiB
+card budget. The report in chat includes the full saved source list.
 
 A long reply is drawn on the computer in parts, split at its code blocks, and
 only the first part is the message element. When that part has scrolled out of

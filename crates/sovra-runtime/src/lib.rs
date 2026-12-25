@@ -2140,15 +2140,21 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         };
         let recovery = quiet_deadline::recovery(&events, &session_id);
         let waiting = || asking() || recovery.waiting();
-        let harness = match harness.map(|base| base.with_turn_retries(&recovery)).transpose() {
-            Ok(harness) => harness.map(equip),
+        let (skill, prompt) = match if private_access { skills::resolve(&skills, &prompt) } else { Ok((None, prompt.clone())) } {
+            Ok(resolved) => resolved,
             Err(error) => {
                 let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
                 return;
             }
         };
-        let (skill, prompt) = match if private_access { skills::resolve(&skills, &prompt) } else { Ok((None, prompt.clone())) } {
-            Ok(resolved) => resolved,
+        let deep_research = skill.as_ref().is_some_and(|skill| {
+            sovra_core::is_deep_research_skill(&skill.name)
+                || sovra_core::skill_requests_deep_research(&skill.tools)
+        });
+        let harness = match harness.map(|base| {
+            if deep_research { base.for_research(&recovery) } else { base.with_turn_retries(&recovery) }
+        }).transpose() {
+            Ok(harness) => harness.map(equip),
             Err(error) => {
                 let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
                 return;
@@ -2173,10 +2179,6 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 .code
                 .note_instruction(&session_id, plugin_id, &skill.name);
         }
-        let deep_research = skill.as_ref().is_some_and(|skill| {
-            sovra_core::is_deep_research_skill(&skill.name)
-                || sovra_core::skill_requests_deep_research(&skill.tools)
-        });
         // A coding shortcut, or a private chat that asks to build or change
         // something, writes files. Explanations stay on the chat path.
         let coding_enabled = skills
@@ -2310,23 +2312,9 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 prompt,
                 unattended,
             };
-            if let Some(timeout) = timeout {
-                let (relay, relayed) = quiet_deadline::relay();
-                let run = adk.run_deep_research(&turn, &relay);
-                if Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &waiting)).await.is_err() {
-                    adk.interrupt(&session_id);
-                    let _ = events
-                        .send(Event::AgUi {
-                            session_id,
-                            event: sovra_core::AgUiEvent::RunError {
-                                message: "Deep research stopped making progress. Increase the connection timeout or try a shorter question.".into(),
-                            },
-                        })
-                        .await;
-                }
-            } else {
-                adk.run_deep_research(&turn, &events).await;
-            }
+            // A quiet helper must never discard another helper's completed work.
+            let sleep: sovra_adk::RetrySleep = Arc::new(|delay| Box::pin(tokio::time::sleep(delay)));
+            adk.run_deep_research(&turn, &events, &sleep).await;
             return;
         }
         if coding {

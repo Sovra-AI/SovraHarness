@@ -284,6 +284,8 @@ pub struct AdkHarness {
     /// The model as the Code helper calls it, when Sovra set its transport limits:
     /// the same model with a shorter idle limit than chat's.
     code_model: Option<CodeModel>,
+    /// Build the long-idle transport only for a research turn, before adding context.
+    research_model: Option<ResearchModel>,
 }
 
 /// The selected model's client for Code turns, and the idle limit on its transport.
@@ -293,6 +295,15 @@ pub(crate) struct CodeModel {
     /// How long the connection may send nothing before a request fails; the Code
     /// helper names it in the message it shows and does not retry such a request.
     pub(crate) idle: std::time::Duration,
+}
+
+type ResearchModel = Arc<dyn Fn() -> Result<Arc<dyn Llm>, Error> + Send + Sync>;
+
+fn research_timeouts() -> adk_model::HttpTimeouts {
+    adk_model::HttpTimeouts::new(
+        std::time::Duration::from_secs(30),
+        deep_research::RESEARCH_IDLE,
+    )
 }
 
 impl std::fmt::Debug for AdkHarness {
@@ -589,7 +600,11 @@ impl AdkHarness {
             readiness.clone(),
             interactive_timeouts,
         )?;
-        let code_llm = build(adk_model::RetryConfig::disabled(), readiness, code_timeouts)?;
+        let code_llm = build(
+            adk_model::RetryConfig::disabled(),
+            readiness.clone(),
+            code_timeouts,
+        )?;
         let tools = web_search::chat_tools(model.supports("tools"), None);
         let mut harness = Self::assemble(
             config,
@@ -619,6 +634,18 @@ impl AdkHarness {
             llm: code_llm,
             idle: code_timeouts.idle,
         });
+        let (connection, model, secret) = (connection.clone(), model.clone(), secret.clone());
+        harness.research_model = Some(Arc::new(move || {
+            Self::selected_llm(
+                &connection,
+                &model,
+                &secret,
+                thinking,
+                readiness.clone(),
+                adk_model::RetryConfig::disabled(),
+                research_timeouts(),
+            )
+        }));
         Ok(harness)
     }
 
@@ -769,6 +796,20 @@ impl AdkHarness {
         self.code_model.as_ref().map(|code| code.idle)
     }
 
+    /// Research bounds each helper independently, including the first response.
+    pub fn for_research(mut self, recovery: &TurnRecovery) -> Result<Self, Error> {
+        let Some(build) = self.research_model.take() else {
+            return Ok(self);
+        };
+        let model = build()?;
+        self.llm = if self.interactive_llm.take().is_some() {
+            Arc::new(recovery.wrap_research(model))
+        } else {
+            model
+        };
+        self.rebuild(self.base_instruction.clone(), self.base_tools.clone())
+    }
+
     /// Labels this harness's replies with why it was chosen (shown beside the model name).
     #[must_use]
     pub fn with_route_note(mut self, note: String) -> Self {
@@ -785,6 +826,19 @@ impl AdkHarness {
         let api_key = config.api_key.as_deref().ok_or(Error::MissingApiKey)?;
         let model = GeminiModel::new(api_key, &config.model).map_err(Error::ModelInit)?;
         let mut harness = Self::with_llm_and_tools(config, Arc::new(model), native_ui::tools())?;
+        let key = ModelSecret(api_key.to_owned());
+        let model = config.model.clone();
+        harness.research_model = Some(Arc::new(move || {
+            Ok(Arc::new(
+                GeminiModel::new_with_base_url_and_timeouts(
+                    &key.0,
+                    &model,
+                    "https://generativelanguage.googleapis.com/v1beta/",
+                    research_timeouts(),
+                )
+                .map_err(Error::ModelInit)?,
+            ))
+        }));
         harness.response_model = ResponseModel {
             route: None,
             model_id: config.model.clone(),
@@ -1081,6 +1135,7 @@ impl AdkHarness {
             artifact_saver: None,
             skill_guide: None,
             context_window: parent.and_then(|parent| parent.context_window),
+            research_model: parent.and_then(|parent| parent.research_model.clone()),
             interactive_llm: parent.and_then(|parent| parent.interactive_llm.clone()),
             code_model: parent.and_then(|parent| parent.code_model.clone()),
             root,

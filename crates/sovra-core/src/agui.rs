@@ -71,7 +71,7 @@ pub enum AgUiWidget {
     },
     /// Live team card: AG-UI `ACTIVITY_SNAPSHOT` content for a team run.
     TeamActivity(crate::teams::TeamActivity),
-    /// In-chat research kanban: waiting / working / done lanes for deep research.
+    /// In-chat research steps, progress and sources.
     ResearchBoard(crate::research::ResearchBoard),
     /// Source preview while code is being written; never executed in the app.
     CodeWriting {

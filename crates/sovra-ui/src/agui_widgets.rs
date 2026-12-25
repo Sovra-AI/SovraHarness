@@ -37,11 +37,14 @@ pub(crate) fn spoken_markdown(text: &str) -> String {
 
 pub(crate) fn render_agui_widget(
     widget: &AgUiWidget,
-    index: usize,
+    message: usize,
+    widget_index: usize,
     deployments: &std::collections::BTreeMap<String, String>,
-    pi: &crate::raspberry_pi_gpio_view::PiChatPresentation,
+    chat: &crate::chat_view::ChatPresentation,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    let index = message * 10 + widget_index;
+    let pi = &chat.pi;
     match widget {
         AgUiWidget::GpioDiagram { board_id } => {
             crate::raspberry_pi_gpio_view::render_chat_diagram(board_id, index, pi, cx)
@@ -74,7 +77,7 @@ pub(crate) fn render_agui_widget(
             render_team_activity(activity, index, cx).into_any_element()
         }
         AgUiWidget::ResearchBoard(board) => {
-            render_research_board(board, index, cx).into_any_element()
+            crate::research_view::render(board, index, message, chat, cx).into_any_element()
         }
         // The chat draws the log at the top of its reply; this is only a fallback.
         AgUiWidget::WorkLog(work) => {
@@ -396,171 +399,7 @@ pub(crate) fn stopped_board(widget: &AgUiWidget) -> Option<AgUiWidget> {
     }
 }
 
-/// In-chat research kanban (waiting / working / done) for a deep-research run.
-fn render_research_board(
-    board: &sovra_core::ResearchBoard,
-    index: usize,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
-    use sovra_core::{ResearchGoalState, ResearchPhase};
-    let t = design::tokens(cx);
-    let theme = cx.theme();
-    let (primary, success, muted, danger) = (
-        theme.primary,
-        theme.success,
-        theme.muted_foreground,
-        theme.danger,
-    );
-    let lanes = board.lanes();
-    let heading = match board.phase {
-        ResearchPhase::Planning => "Research · planning".to_owned(),
-        ResearchPhase::Researching => "Research · working".to_owned(),
-        ResearchPhase::Writing => "Research · writing document".to_owned(),
-        ResearchPhase::Done => "Research · done".to_owned(),
-    };
-    let goal_count = board.goals.len();
-    let has_failed = board
-        .goals
-        .iter()
-        .any(|goal| goal.state == ResearchGoalState::Failed);
-    let mut card = v_flex()
-        .id(("research-board", index))
-        .test_support()
-        .w_full()
-        .min_w_0()
-        .max_w(t.layout.card_max_width)
-        .sovra_surface(Surface::Matte, cx)
-        .p(t.space.medium)
-        .gap(t.space.small)
-        .child(
-            h_flex()
-                .gap(t.space.small)
-                .items_center()
-                .child(Icon::new(IconName::Search).small().text_color(primary))
-                .child(
-                    div()
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .min_w_0()
-                        .text_ellipsis()
-                        .child(heading),
-                ),
-        )
-        .child(
-            div()
-                .id(("research-board-title", index))
-                .test_support()
-                .sovra_text(TextRole::Body, cx)
-                .min_w_0()
-                .child(board.title.clone()),
-        )
-        .child(
-            div()
-                .id(("research-board-status", index))
-                .test_support()
-                .aria_label(board.status.clone())
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(board.status.clone()),
-        )
-        .child(
-            h_flex()
-                .id(("research-board-lanes", index))
-                .test_support()
-                .w_full()
-                .flex_wrap()
-                .gap(t.space.small)
-                .items_start()
-                .children([
-                    render_research_lane("waiting", "Waiting", &lanes.waiting, muted, index, cx),
-                    render_research_lane("working", "Working", &lanes.working, primary, index, cx),
-                    render_research_lane("done", "Done", &lanes.done, success, index, cx),
-                ]),
-        );
-    if goal_count > 0 {
-        card = card.child(
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(format!("{goal_count} goals · helpers work side by side")),
-        );
-    }
-    if has_failed {
-        card = card.child(
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(danger)
-                .child("Some goals could not finish — the document uses what was found."),
-        );
-    }
-    card
-}
-
-fn render_research_lane(
-    lane_id: &'static str,
-    label: &'static str,
-    goals: &[&sovra_core::ResearchGoal],
-    accent: gpui_kit::Hsla,
-    board_index: usize,
-    cx: &Context<Shell>,
-) -> impl IntoElement + use<> {
-    use sovra_core::ResearchGoalState;
-    let cards: Vec<gpui_kit::AnyElement> = goals
-        .iter()
-        .enumerate()
-        .map(|(goal_index, goal)| {
-            let state_label = match goal.state {
-                ResearchGoalState::Waiting => "Waiting",
-                ResearchGoalState::Working => "Looking into…",
-                ResearchGoalState::Done => "Done",
-                ResearchGoalState::Failed => "Couldn't finish",
-            };
-            {
-                let mut card = kanban_card(
-                    gpui_kit::SharedString::from(format!(
-                        "research-goal-{lane_id}-{board_index}-{goal_index}"
-                    )),
-                    cx,
-                )
-                .child(
-                    div()
-                        .sovra_text(TextRole::Caption, cx)
-                        .min_w_0()
-                        .child(goal.text.clone()),
-                )
-                .child(
-                    div()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(accent)
-                        .child(state_label),
-                );
-                if !goal.note.is_empty() {
-                    card = card.child(
-                        div()
-                            .id(gpui_kit::SharedString::from(format!(
-                                "research-goal-note-{lane_id}-{board_index}-{goal_index}"
-                            )))
-                            .test_support()
-                            .aria_label(goal.note.clone())
-                            .min_w_0()
-                            .sovra_text(TextRole::Caption, cx)
-                            .child(goal.note.clone()),
-                    );
-                }
-                card.test_support().into_any_element()
-            }
-        })
-        .collect();
-    kanban_lane(
-        gpui_kit::SharedString::from(format!("research-lane-{lane_id}-{board_index}")),
-        label,
-        goals.len(),
-        accent,
-        cards,
-        cx,
-    )
-}
-
-/// One column of an in-chat kanban board (research goals, team members): a
+/// One column of the team board: a
 /// coloured heading with a count, then its cards. Lanes prefer
 /// `kanban_lane_width` and wrap into a stack when the pane is narrower.
 fn kanban_lane(

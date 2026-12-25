@@ -593,12 +593,12 @@ pub(crate) fn execute(
                                 });
                             }
                         }
-                        // Keep the same card available when the desktop docks it
-                        // above the composer and the original message scrolls away.
+                        // Keep live activity available when its message scrolls away.
                         let dock = state.messages.iter().rev()
                             .take_while(|message| message.role != sovra_core::MessageRole::User)
                             .find(|message| message.widgets.iter().any(|widget| {
                                 matches!(widget, sovra_core::AgUiWidget::TeamActivity(team) if !team.finished)
+                                    || matches!(widget, sovra_core::AgUiWidget::ResearchBoard(board) if !board.finished)
                             }));
                         if state.is_generating
                             && let Some(message) = dock
