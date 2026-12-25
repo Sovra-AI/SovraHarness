@@ -740,7 +740,7 @@ checked on the desktop by `crates/sovra-ui/tests/styling/workflow_building.rs`.
 | The everyday example | `Note` | `For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”` |
 | Start describing a task | `Button` | `Describe a task in chat`. It opens Chat with `/workflows ` in the message box; a phone follows to its Chat screen. Sent with words after it, the shortcut asks Sovra's helper, who answers with a [plan](#the-plan-for-a-workflow) |
 | Start an empty workflow | `Button` | `Start an empty workflow`. It opens a `Group` named `A new workflow` in place: a `TextInput` named `Name for the new workflow`, and the buttons `Create the workflow and open it` and `Cancel`. A refusal is an `Alert` under the box |
-| What the two ways to begin do, and what this version cannot | `Note` | `Describe a task and Sovra's helper shows you a short plan. … Workflows cannot run yet.`, always on the page |
+| What the two ways to begin do, and what this version cannot | `Note` | `Describe a task and Sovra's helper shows you a short plan. … Workflows cannot be run from the screen yet.`, always on the page |
 | The list | `Group`, `Heading` | `Your workflows` names both |
 | The list is on its way, or empty | `Status`, `Note` | `Looking for your workflows…`, then `You have no workflows yet. …` when there are none |
 | The list could not be read | `Alert`, `Button` | The reason, and `Look for your workflows again` |
@@ -797,13 +797,18 @@ a workflow yet; this is what the desktop reports.
 | Undo and Redo | `Button` | `Undo`, `Redo`; `disabled` when there is nothing to undo or redo |
 | The card and the versions | `Button` | `What this can do`, `Versions`; `selected` while their sheet is open |
 | More | `Button`, `Group` | `More things you can do with this workflow`, then a group `More` with `Keep this version` and `Delete this workflow` |
-| A refusal | `Alert` | The reason and the fix, in the desk's words |
-| The picture | `ListBox` | `Workflow picture`. A phone reads the workflow from the list of steps below, not from the picture |
-| The step that is picked | `Group`, `Status`, `Note` | `The step you picked`; the status is `Picked: <number>. <sentence>`, and each thing it still needs is a note |
-| The workflow as steps | `Button`, `List`, `ListItem` | `Read it as steps. Showing. Press to hide` or `… Hidden. Press to show`; the list is `This workflow, step by step`, and each line is `<number>. <sentence>` with `To fill in: …`, `To fix: …` and `Worth knowing: …` notes under it |
+| A refusal | `Alert` | The reason and the fix, in the desk's words: under the picture or the list for a change made there, and under its field for a change made in the step editor |
+| The two tabs | `TabList`, `Button` | `Ways to look at this workflow`, with `Flow: the workflow as a picture` and `Steps: the workflow as a list`. The one that is showing ends in `. Showing`. A phone's narrow pane opens on Steps |
+| The picture | `ListBox` | `Workflow picture`, under Flow. A phone reads and changes the workflow from Steps |
+| The step list | `ListBox`, `ListBoxOption`, `Status` | `Workflow steps`, under Steps. The first option is when the workflow starts; each other is `Step <number>. <sentence>`, with its marks, `Still to fill in: <question>` and `Needs fixing: …` or `Worth knowing: …` in its description. Pressing a step opens it and shows the buttons `Open step <number>`, `Move up. It will go here: <place>`, `Move down. …`, `Move step <number> to another place. …` and `Remove step <number>`. A gap is a button `Add a step: <place>`. The status under the list says what to do next |
+| The step editor | `Group`, `ScrollView`, `Label`, `Heading`, `Button` | `Step editor`, in place of the picture or the list in a narrow pane, under a button `Back to the steps` or `Back to the picture`. Its fields scroll in `This step, top to bottom`. The label is `Step <number>`, `What starts this workflow` or `New step. <place>`, the heading is the step's sentence, and `Close this step` closes it |
+| A field of a step | `Group`, `RadioGroup`, `TextInput`, `Switch`, `Note`, `Alert` | Each thing a step needs is a group named `<label> (needed)` or `<label> (optional)`, with `How to give it` (`Type it`, `Use something from an earlier step`, `Write text with earlier results in it`, `Leave it for later`). A box that is typed in and not saved has the note `Not saved yet. Press Enter or leave this box to save it.` Why text cannot be used, and `Not changed. <reason>` when a change is refused, are alerts under the field |
+| A folder | `Note`, `Button`, `Alert`, `TextInput` | `Not chosen yet.` or `Chosen: <location>`, with `Choose a folder…` and `Leave it for later`. Pressed from a phone, `Choose a folder…` opens no window on the computer: the alert `The folder window opens on the computer itself, where a phone cannot see it. Type where the folder is instead.` appears with a `TextInput` named `Where the folder is` |
+| A new step | `Group`, `ListBox`, `Button` | `Choose what the new step does`, holding `What the step can do`: one button for each action, named `<title>. <what it does>`, then `Ask me first. …`, `If. …`, `Wait. …` and `Stop. …` |
+| Leaving text that is not saved | `Alert`, `Button` | `You have not saved what you typed in “<box>” (step <number>).`, with `Keep editing` and `Leave it. What you typed is not saved` |
 | Changes not in use | `Group`, `Heading`, `Note`, `Button` | `Changes not in use yet`; each thing the version can now do is `Lets it do more: <sentence>`; `Use this version` |
 | A suggestion | `Group`, `Heading`, `Note`, `ListItem`, `Button` | `A change Sovra's helper suggests`; `Lets it do more: <sentence>` for what it widens; the groups `Now` and `With this change` list the steps, a changed line starting `New: `, `Changed: ` or `Taken out: `; `Accept` and `Decline` |
-| A sheet | `Group`, `Heading`, `Button` | Named for what it is: `What this can do`, `Versions`, `Step <number>`, `When`, `Add a step`, `Delete this workflow?`, `This version can do more than the one in use`. Each has `Close` |
+| A sheet | `Group`, `Heading`, `Button` | Named for what it is: `What this can do`, `Versions`, `Delete this workflow?`, `This version can do more than the one in use`. Each has `Close` |
 
 ## Runnable reference phone client
 

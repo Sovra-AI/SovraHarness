@@ -24,10 +24,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use sovra_core::artifacts::{Artifact, ArtifactCommand, ArtifactEvent};
 use sovra_core::workflow_chat::workflow_chat_id;
-use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowView};
+use sovra_core::workflow_desk::{
+    DeskCommand, DeskEvent, PersonAt, Proposer, TRY_IT_FIRST, WorkflowView,
+};
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
-    QuestionKind, QuestionRow, RunWatch, RunsState, StartAnswer, WorkflowCommand, WorkflowEvent,
+    MAX_RUNS_SHOWN, QuestionKind, QuestionRow, RunRow, RunWatch, RunsState, StartAnswer,
+    WorkflowCommand, WorkflowEvent,
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Choice, DoStep,
@@ -523,8 +526,26 @@ impl Sovra {
     }
 
     /// Makes a workflow as a person would, a draft and then its steps as
-    /// checked edits, and turns it on.
+    /// checked edits, tries it, and turns it on.
     fn build_of(&mut self, title: &str, steps: Vec<Step>) -> Box<WorkflowView> {
+        let view = self.make(title, steps);
+        let view = self.try_it(&view);
+        assert_eq!(view.turn_on_blockers, Vec::<String>::new());
+        assert!(view.tried.as_ref().is_some_and(|tried| tried.worked));
+        let turned_on = self.desk(DeskCommand::TurnOn {
+            id: view.id.clone(),
+            seen: view.hash,
+            by: PersonAt::ThisComputer,
+        });
+        let DeskEvent::TurnedOn { view } = turned_on else {
+            panic!("the workflow is turned on: {turned_on:?}");
+        };
+        view
+    }
+
+    /// Makes a workflow as a person would, a draft and then its steps as
+    /// checked edits. It is off, and has not been tried.
+    fn make(&mut self, title: &str, steps: Vec<Step>) -> Box<WorkflowView> {
         let DeskEvent::Created { view, .. } = self.desk(DeskCommand::CreateDraft {
             request_id: 1,
             title: title.into(),
@@ -549,16 +570,55 @@ impl Sovra {
         let DeskEvent::Changed { view, .. } = changed else {
             panic!("the steps are added: {changed:?}");
         };
-        assert_eq!(view.turn_on_blockers, Vec::<String>::new());
-        let turned_on = self.desk(DeskCommand::TurnOn {
-            id: view.id.clone(),
-            seen: view.hash,
-            by: PersonAt::ThisComputer,
-        });
-        let DeskEvent::TurnedOn { view } = turned_on else {
-            panic!("the workflow is turned on: {turned_on:?}");
-        };
+        // It is finished, and a workflow is tried before it is turned on.
+        assert_eq!(view.turn_on_blockers, [TRY_IT_FIRST]);
         view
+    }
+
+    /// Presses **Try it**, says yes to whatever the try asks, and gives back
+    /// the workflow as the desk shows it once the try has ended and been
+    /// noted. A Sovra that has just started says so, and the same press is
+    /// made again.
+    fn try_it(&mut self, view: &WorkflowView) -> Box<WorkflowView> {
+        let press = format!("try-{}", view.hash);
+        let pressed = |sovra: &Self| {
+            sovra.send(WorkflowCommand::TryNow {
+                workflow: view.id.clone(),
+                seen: view.hash,
+                press: press.clone(),
+                by: PersonAt::ThisComputer,
+            });
+        };
+        pressed(self);
+        let mut refusals = self.refused.len();
+        let mut answered: Vec<String> = Vec::new();
+        loop {
+            let event = self
+                .take(EVENT_WAIT)
+                .unwrap_or_else(|| panic!("gave up waiting for the try to end"));
+            if let Event::WorkflowDesk(DeskEvent::Tried { view: tried }) = event
+                && tried.id == view.id
+            {
+                return tried;
+            }
+            if self.refused.len() > refusals {
+                refusals = self.refused.len();
+                assert_eq!(
+                    self.refused.last().map(String::as_str),
+                    Some(sovra_core::workflow_runs::STARTING_UP)
+                );
+                pressed(self);
+            }
+            for question in self.runs.questions.clone() {
+                if question.trial
+                    && question.workflow == view.id
+                    && !answered.contains(&question.key())
+                {
+                    answered.push(question.key());
+                    self.go_on(&question);
+                }
+            }
+        }
     }
 
     /// What is under Artifacts now.
@@ -625,6 +685,84 @@ impl Sovra {
                     self.take(Duration::from_millis(100));
                 }
             }
+        }
+    }
+
+    /// Presses **Try it** and gives back the trial run that started.
+    fn trying(&mut self, view: &WorkflowView, press: &str) -> RunId {
+        self.send(WorkflowCommand::TryNow {
+            workflow: view.id.clone(),
+            seen: view.hash,
+            press: press.into(),
+            by: PersonAt::ThisComputer,
+        });
+        let press = press.to_owned();
+        self.until("the try to start", move |event, _| match event {
+            Event::Workflow(WorkflowEvent::TryAnswered {
+                press: answered,
+                answer,
+                ..
+            }) if *answered == press => Some(answer.run().clone()),
+            _ => None,
+        })
+    }
+
+    /// Answers `question` with a yes that was given to `other`, and says why
+    /// it was refused.
+    fn yes_meant_for(&mut self, question: &QuestionRow, other: &QuestionRow) -> String {
+        let refused = self.refused.len();
+        self.send(WorkflowCommand::Answer {
+            run: question.run.clone(),
+            wait: question.wait.clone(),
+            answer: Answer::Yes,
+            content: other.content,
+            by: PersonAt::ThisComputer,
+        });
+        self.until("the answer to be refused", |_, sovra| {
+            sovra.refused.get(refused).cloned()
+        })
+    }
+
+    /// Every run of a workflow, asked for page by page, once none is going.
+    fn every_run(&mut self, view: &WorkflowView, all: usize) -> Vec<RunRow> {
+        self.runs.close_runs();
+        self.send(WorkflowCommand::ListRuns {
+            workflow: view.id.clone(),
+        });
+        loop {
+            let id = view.id.clone();
+            let listed = self.until("the runs to be listed", move |_, sovra| {
+                sovra
+                    .runs
+                    .listed
+                    .as_ref()
+                    .filter(|listed| {
+                        listed.workflow == id && listed.runs.iter().all(|row| !row.in_progress)
+                    })
+                    .map(|listed| (**listed).clone())
+            });
+            let shown = u64::try_from(listed.runs.len()).unwrap();
+            assert_eq!(shown + listed.older, u64::try_from(all).unwrap());
+            let Some(after) = listed.cursor() else {
+                return listed.runs;
+            };
+            self.send(WorkflowCommand::MoreRuns {
+                workflow: view.id.clone(),
+                after,
+            });
+            let had = listed.runs.len();
+            self.until("the next page", move |_, sovra| {
+                sovra
+                    .runs
+                    .listed
+                    .as_ref()
+                    .is_some_and(|listed| listed.runs.len() > had)
+                    .then_some(())
+            });
+            // Read again whole, in case the page came with the last event.
+            self.send(WorkflowCommand::ListRuns {
+                workflow: view.id.clone(),
+            });
         }
     }
 
@@ -779,9 +917,17 @@ fn a_run_finishes_after_sovra_stops_dead_at_any_entry_and_nothing_is_saved_twice
     // two for the save, two for the last line, ended.
     for entry in 1..=10 {
         let computer = Computer::new(&format!("dead-at-{entry}"));
+        // The workflow is built, tried and turned on by a Sovra that lasts.
+        // The try wrote a run of its own, and the entries counted here are
+        // those of the real run alone.
+        let mut sovra = computer.start();
+        let on = sovra.build();
+        sovra.close();
+        let done_by_the_try = computer.world.calls("chat.say") + computer.world.calls("note.save");
+        assert_eq!(done_by_the_try, 0, "a try carries out nothing that changes");
+
         let life = Life::until_entry(entry);
         let mut sovra = computer.start_for(&life);
-        let on = sovra.build();
         sovra.press(&on, "press-1");
         // This Sovra lives until the entry is on the disk. Whatever it asks
         // before then is answered.
@@ -1154,5 +1300,186 @@ fn a_picked_folder_is_found_on_the_real_disk_and_sovras_own_is_refused() {
     let mut left = everything_in(&documents);
     left.retain(|name| name != "Shortcut to invoices");
     assert_eq!(left, ["Invoices", "a.txt"]);
+    sovra.close();
+}
+
+#[test]
+fn trying_a_workflow_that_changes_files_changes_nothing_on_the_real_disk() {
+    let computer = Computer::new("try-real");
+    let documents = computer.documents();
+    let folder = documents.to_str().unwrap().to_owned();
+    let mut sovra = computer.start_as_the_app_does();
+    // The same workflow the real runner carries out in the test above, here
+    // only made: it is off, and was never turned on.
+    let made = sovra.make(
+        "Tidy the invoices",
+        vec![
+            act(
+                "folder",
+                "files.make_folder",
+                &[("name", "Paid"), ("folder", &folder)],
+            ),
+            act(
+                "note",
+                "note.save",
+                &[("title", "Invoices"), ("text", "The Paid folder is ready.")],
+            ),
+            act("line", "chat.say", &[("text", "All tidy.")]),
+        ],
+    );
+    assert!(!made.on);
+
+    // Try it, with the runner the app uses and the real disk behind it.
+    let tried = sovra.try_it(&made);
+    let (_, _, answer) = sovra.runs.last_try.clone().expect("the press was answered");
+    let run = answer.run().clone();
+    let watched = sovra.until("the try to be shown as ended", |_, sovra| {
+        sovra
+            .runs
+            .watched
+            .as_ref()
+            .filter(|watched| watched.run == run && !watched.in_progress)
+            .map(|watched| (**watched).clone())
+    });
+
+    // It is a try from top to bottom: every step is what it would do.
+    assert!(watched.trial);
+    assert_eq!(watched.title, "Tidy the invoices");
+    assert!(
+        watched.status.contains("Nothing was changed"),
+        "{}",
+        watched.status
+    );
+    let states: Vec<StepState> = watched.steps.iter().map(|step| step.state).collect();
+    assert_eq!(states, [StepState::WouldDo; 3]);
+    // What the first step would do names the folder it would make, and
+    // where, in full.
+    let would = watched.steps[0].would.as_ref().expect("what it would do");
+    assert!(would.sentence.contains("Paid"), "{}", would.sentence);
+    let given: Vec<(&str, &str)> = would
+        .given
+        .iter()
+        .map(|input| (input.name.as_str(), input.shown.as_str()))
+        .collect();
+    assert!(
+        given.iter().any(|(_, shown)| shown.contains("Paid"))
+            && given.iter().any(|(_, shown)| shown.contains(&folder)),
+        "{given:?}"
+    );
+    let result = watched.trial_result.clone().expect("how the try went");
+    assert!(result.worked, "{:?}", result.problems);
+    assert_eq!(result.definition, made.hash);
+    assert!(
+        watched
+            .trial_notes
+            .iter()
+            .any(|note| note.text.contains("Nothing was changed")
+                || note.text.contains("nothing was changed")
+                || note.text.contains("not checked")),
+        "the try says what it did not check: {:?}",
+        watched.trial_notes
+    );
+
+    // Nothing was made, saved or said.
+    assert!(!documents.join("Paid").exists());
+    assert_eq!(everything_in(&documents), Vec::<String>::new());
+    let notes = sovra
+        .library()
+        .into_iter()
+        .filter(|artifact| artifact.title == "Invoices")
+        .count();
+    assert_eq!(notes, 0, "no note was saved");
+    assert_eq!(sovra.said, Vec::<(String, String)>::new());
+
+    // The desk has noted the try: the workflow may be turned on now.
+    assert_eq!(tried.turn_on_blockers, Vec::<String>::new());
+    assert!(tried.tried.as_ref().is_some_and(|tried| tried.worked));
+    sovra.close();
+}
+
+#[test]
+fn a_yes_given_to_a_try_lets_nothing_through_in_a_real_run_on_the_real_database() {
+    let computer = Computer::new("two-yeses");
+    let mut sovra = computer.start();
+    let on = sovra.build();
+    let StartAnswer::Started { run: real } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    let real_question = sovra.until("the run to ask", |_, sovra| sovra.question(&real));
+    let run = sovra.trying(&on, "try-beside");
+    let question = sovra.until("the try to ask", |_, sovra| sovra.question(&run));
+    assert!(question.trial && !real_question.trial);
+    // The same workflow asks the same thing, and it is not the same question.
+    assert_eq!(question.words, real_question.words);
+    assert_eq!(question.covers, real_question.covers);
+
+    sovra.yes_meant_for(&real_question, &question);
+    sovra.yes_meant_for(&question, &real_question);
+    assert_eq!(computer.world.calls("note.save"), 0, "neither yes counted");
+
+    // The try's own yes shows the save and does not make it.
+    let watched = sovra.see_through(&run);
+    assert!(watched.trial);
+    assert!(watched.trial_result.is_some_and(|result| result.worked));
+    assert_eq!(computer.world.calls("note.save"), 0);
+    // The real run is still asking, and its own yes makes the save.
+    all_done(&sovra.see_through(&real));
+    assert_eq!(computer.world.calls("note.save"), 1);
+    sovra.close();
+}
+
+#[test]
+fn tries_and_runs_are_listed_page_by_page_on_the_real_database_and_after_a_restart() {
+    let computer = Computer::new("pages");
+    let mut sovra = computer.start();
+    // Tried once and turned on, run once, and tried until there is more than
+    // a page of them.
+    let on = sovra.build_of(
+        "Say hello",
+        vec![act("hello", "chat.say", &[("text", "Hello")])],
+    );
+    let StartAnswer::Started { run: real } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    sovra.see_through(&real);
+    let tries: Vec<RunId> = (0..MAX_RUNS_SHOWN + 2)
+        .map(|index| {
+            let run = sovra.trying(&on, &format!("try-{index}"));
+            sovra.see_through(&run);
+            run
+        })
+        .collect();
+    let all = tries.len() + 2;
+    let rows = sovra.every_run(&on, all);
+    assert_eq!(rows.len(), all);
+    let marked: Vec<&RunId> = rows
+        .iter()
+        .filter(|row| !row.trial)
+        .map(|row| &row.run)
+        .collect();
+    assert_eq!(marked, [&real], "every run but the real one is a try");
+    for run in &tries {
+        assert_eq!(rows.iter().filter(|row| row.run == *run).count(), 1);
+    }
+    assert!(
+        rows.iter().all(|row| row.ended_at.is_some())
+            && rows
+                .windows(2)
+                .all(|pair| pair[0].started_at >= pair[1].started_at),
+        "each ended, and the newest is first"
+    );
+    sovra.close();
+
+    // The database gives the same list to the next Sovra.
+    let mut sovra = computer.start();
+    sovra.until("the driver to be up", |event, _| {
+        matches!(event, Event::Workflow(WorkflowEvent::Standing(_))).then_some(())
+    });
+    assert_eq!(sovra.every_run(&on, all), rows);
+    assert_eq!(
+        computer.world.done("chat.say"),
+        1,
+        "only the real run spoke"
+    );
     sovra.close();
 }

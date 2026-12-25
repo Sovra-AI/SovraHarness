@@ -270,9 +270,9 @@ fn the_card_fits_shows_hostile_text_plainly_and_is_answered_by_keyboard(cx: &mut
                     "What I assumed",
                     "{where_}"
                 );
-                // As it was written, with what hides written out.
+                // As it was written, with a mark for each character that hides.
                 let shown = "**Bold** [a link](https://example.com) <b>tag</b> `code` \
-                             right\\u{202E}left \\u{200B}end";
+                             right[hidden character]left [hidden character]end";
                 assert_eq!(
                     label(window, part("line", 0)),
                     format!("1. {shown}"),

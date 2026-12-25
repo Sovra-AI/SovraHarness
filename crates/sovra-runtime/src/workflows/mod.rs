@@ -31,14 +31,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sovra_core::workflows::{
-    ActionCatalogue, ActionRunner, Definition, DefinitionHash, NotRunReason, Outcome, RunId,
-    RunState, RunView, TrialNote, TrialResult, TriggerEventId, Value, Who, WorkflowError,
-    WorkflowId, WorkflowStore,
+    ActedFrom, ActionCatalogue, ActionRunner, Definition, DefinitionHash, NotRunReason, RunId,
+    RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult, TriggerEventId, Value, Who,
+    WorkflowError, WorkflowId, WorkflowStore,
 };
 use sovra_core::{LocalZone, Timestamp};
 
 pub use driver::{Notices, Stopped, StoppedEverything, WorkflowDriver};
-pub use run::TRIAL_COPY_GONE;
 
 /// Where a driver finds the exact version of a workflow a run keeps to.
 ///
@@ -221,7 +220,12 @@ pub enum StartTrigger {
     /// One press of **Run**. `press` is minted once, where the button is
     /// pressed, and carried unchanged through every hop: the same press
     /// delivered twice is then still one run.
-    ByHand { press: String, by: Who },
+    ByHand {
+        press: String,
+        by: Who,
+        /// Where they pressed it.
+        from: ActedFrom,
+    },
     /// The moment a scheduled run was due.
     AtATime { due_at: Timestamp },
 }
@@ -273,6 +277,8 @@ pub struct TrialRequest {
     /// one press id are two things: each claims a name of its own.
     pub press: String,
     pub by: Who,
+    /// Where they pressed it.
+    pub from: ActedFrom,
     pub input: BTreeMap<String, Value>,
 }
 
@@ -420,13 +426,6 @@ impl RunSnapshot {
         if self.waiting_its_turn {
             return WAITING_ITS_TURN.to_owned();
         }
-        // A trial the driver ended because its copy of the workflow was not
-        // kept. The journal has no ending of its own for that and holds it
-        // as a step that could not be done, with no step named, so the
-        // core's sentence would blame a step. No step was at fault.
-        if self.ended_without_its_copy() {
-            return format!("Ended before it was finished. {TRIAL_COPY_GONE} Nothing was changed.");
-        }
         if let Some(view) = &self.view {
             return view.status.clone();
         }
@@ -434,30 +433,10 @@ impl RunSnapshot {
         // ended is still in its journal.
         match self.state.outcome() {
             Some(outcome) => outcome.words(),
+            // About to be ended for that.
             None if self.trial => TRIAL_COPY_GONE.to_owned(),
             None => run::NO_DEFINITION.to_owned(),
         }
-    }
-
-    /// Whether this is a trial the driver ended because the copy of the
-    /// workflow it was run on could not be found after a restart.
-    pub fn ended_without_its_copy(&self) -> bool {
-        self.trial
-            && self
-                .state
-                .outcome()
-                .is_some_and(|outcome| match outcome.without_trial() {
-                    Outcome::Failed { step, reason } => {
-                        step.as_str().is_empty() && reason == TRIAL_COPY_GONE
-                    }
-                    Outcome::Done
-                    | Outcome::StoppedByStep { .. }
-                    | Outcome::Stopped { .. }
-                    | Outcome::Refused { .. }
-                    | Outcome::NobodyAnswered { .. }
-                    | Outcome::RefusedByGate { .. }
-                    | Outcome::Trial { .. } => false,
-                })
     }
 }
 
@@ -471,6 +450,11 @@ pub struct DriverReport {
     pub owner: u64,
     /// Who stopped everything, while everything is stopped.
     pub everything_stopped: Option<Who>,
+    /// Where they were when they did, while everything is stopped.
+    pub everything_stopped_from: Option<ActedFrom>,
+    /// Runs that were told to stop and whose journal is not known to say so
+    /// yet, as when the store does not take it. None of them goes on.
+    pub stops_not_saved: Vec<RunId>,
     /// Tasks carrying a run right now. A waiting run has none.
     pub run_tasks: usize,
     /// Runs in progress the driver knows of, waiting ones included. Each
@@ -504,6 +488,15 @@ pub enum DriverError {
     EverythingStopped,
     #[error("Sovra is doing nothing more with this run. {reason}")]
     SetAside { why: SetAsideWhy, reason: String },
+    /// The store did not take the stop. It is in force all the same: the
+    /// driver keeps it and tries again until the run's journal has it, and
+    /// the run starts nothing meanwhile. Only a Sovra that closes before then
+    /// forgets it.
+    #[error(
+        "Sovra could not write this stop down yet. The run starts nothing more while Sovra is \
+         open, and Sovra keeps trying to write it down"
+    )]
+    StopNotSaved,
     /// Try again in a moment. From a start, it means Sovra is still reading
     /// back the runs an earlier Sovra left, and has started nothing. From an
     /// answer or a stop, too much is already waiting for that run.

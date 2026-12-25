@@ -13,20 +13,35 @@ use gpui_kit::{
 use sovra_core::Timestamp;
 use sovra_core::workflows::{
     AskKind, AskStep, CallTest, Comparison, DoStep, EffectClass, FieldKind, IfStep, Input,
-    InputSpec, OnExpiry, Shape, Step, StopStep, TextRule, Value, WaitFor, WaitStep, Who,
+    InputSpec, OnExpiry, Shape, Step, StopStep, TextRule, Value, WaitFor, WaitStep, Wanted, Who,
+    result_words,
 };
 
 use super::super::step_words::{
-    SpanUnit, Wanted, action_words, blank_question, guards_final, input_order, label_of,
-    reference_words,
+    SpanUnit, action_words, blank_question, guards_final, input_order, label_of,
 };
-use super::edits::{compared_shape, instant_text, new_detail, value_text};
+use super::edits::{compared_shape, instant_text, new_detail, text_given, value_text};
 use super::parts::{Option2, Owner, pick};
 use super::{FieldId, How, Picker, StepEditor, StepEditorEvent};
 use crate::design;
 
 const ONLY_WRITTEN_HERE: &str =
     "A folder has to be chosen here, so you can see exactly where this workflow reaches.";
+/// What a whole folder location looks like on this kind of computer.
+const TYPED_FOLDER_HELP: &str = if cfg!(target_os = "windows") {
+    "Type the whole location of the folder, such as C:\\Users\\Sam\\Documents\\Invoices, then \
+     press Enter."
+} else if cfg!(target_os = "macos") {
+    "Type the whole location of the folder, such as /Users/sam/Documents/Invoices, then press \
+     Enter."
+} else {
+    "Type the whole location of the folder, such as /home/sam/Documents/Invoices, then press \
+     Enter."
+};
+const VALUE_FIRST: &str =
+    "One of the other values cannot be used yet. Put it right, or take it out first.";
+const FOLDER_WINDOW_OPEN: &str =
+    "The folder window is open. Choose the folder there, or close it first.";
 const NOT_CHECKED_YET: &str = "Sovra goes by the name written here. It does not yet check that \
      the person answering is really them.";
 
@@ -413,6 +428,46 @@ impl StepEditor {
                     ONLY_WRITTEN_HERE,
                     cx,
                 ));
+            if self.folder_window_open() {
+                block = block.child(Self::line(
+                    format!("workflow-step-folder-{name}-window"),
+                    IconName::FolderOpen,
+                    None,
+                    FOLDER_WINDOW_OPEN.to_owned(),
+                    Role::Status,
+                    cx,
+                ));
+            }
+            if self.looks_at_folder(name) {
+                block = block.child(Self::line(
+                    format!("workflow-step-folder-{name}-looking"),
+                    IconName::LoaderCircle,
+                    None,
+                    "Looking at that folder…".to_owned(),
+                    Role::Status,
+                    cx,
+                ));
+            }
+            if self.types_folder(name) {
+                // Only once the folder window could not open: the location
+                // is typed in full, and checked the way a chosen one is.
+                let accepted = match given {
+                    Some(Input::Value(Value::Text(location))) => location.clone(),
+                    Some(
+                        Input::Value(_) | Input::From(_) | Input::Template(_) | Input::Blank { .. },
+                    )
+                    | None => String::new(),
+                };
+                block = block.child(self.text_field(
+                    &FieldId::Folder(name.to_owned()),
+                    "Where the folder is",
+                    TYPED_FOLDER_HELP,
+                    &accepted,
+                    "",
+                    window,
+                    cx,
+                ));
+            }
         } else {
             let options: Vec<Option2> = ways
                 .iter()
@@ -531,7 +586,7 @@ impl StepEditor {
             How::Earlier => {
                 let said = match given {
                     Some(Input::From(reference)) => {
-                        format!("Uses {}.", reference_words(&self.definition, reference))
+                        format!("Uses {}.", result_words(&self.definition, reference))
                     }
                     Some(Input::Value(_) | Input::Template(_) | Input::Blank { .. }) | None => {
                         "Nothing chosen yet.".to_owned()
@@ -581,7 +636,7 @@ impl StepEditor {
             }
             How::Text => {
                 let owner = Owner::Input(name.to_owned());
-                let template = self.template_at(&owner).unwrap_or_default();
+                let template = text_given(given);
                 block = block.child(self.text_with_results(&owner, &label, &template, window, cx));
             }
         }
@@ -679,25 +734,27 @@ impl StepEditor {
                 ],
                 Some(chosen),
                 &pick(move |this, at, _, cx| {
-                    let built = this.with_ask(|ask| {
-                        ask.answer = match (at, &ask.answer) {
-                            (0, _) => AskKind::Approval,
-                            (1, AskKind::Choice { .. }) | (2, AskKind::Form { .. }) => {
-                                return Ok(());
-                            }
-                            (1, _) => AskKind::Choice {
-                                options: vec![
-                                    "First choice".to_owned(),
-                                    "Second choice".to_owned(),
-                                ],
-                            },
-                            _ => AskKind::Form {
-                                fields: vec![new_detail(&[])],
-                            },
-                        };
-                        Ok(())
-                    });
-                    this.send_or_say(&FieldId::AnswerKind, built, cx);
+                    let build = |this: &Self| {
+                        this.with_ask(|ask| {
+                            ask.answer = match (at, &ask.answer) {
+                                (0, _) => AskKind::Approval,
+                                (1, AskKind::Choice { .. }) | (2, AskKind::Form { .. }) => {
+                                    return Ok(());
+                                }
+                                (1, _) => AskKind::Choice {
+                                    options: vec![
+                                        "First choice".to_owned(),
+                                        "Second choice".to_owned(),
+                                    ],
+                                },
+                                _ => AskKind::Form {
+                                    fields: vec![new_detail(&[])],
+                                },
+                            };
+                            Ok(())
+                        })
+                    };
+                    this.send_reshaping(&FieldId::AnswerKind, None, build, cx);
                 }),
                 cx,
             ));
@@ -731,16 +788,23 @@ impl StepEditor {
                                     .tooltip("Remove this choice")
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
-                                            let built = this.with_ask(|ask| {
-                                                if let AskKind::Choice { options } = &mut ask.answer
-                                                    && at < options.len()
-                                                {
-                                                    options.remove(at);
-                                                }
-                                                Ok(())
-                                            });
-                                            this.fields.retain(|field, _| !field.is_numbered());
-                                            this.send_or_say(&FieldId::AnswerKind, built, cx);
+                                            let build = |this: &Self| {
+                                                this.with_ask(|ask| {
+                                                    if let AskKind::Choice { options } =
+                                                        &mut ask.answer
+                                                        && at < options.len()
+                                                    {
+                                                        options.remove(at);
+                                                    }
+                                                    Ok(())
+                                                })
+                                            };
+                                            this.send_reshaping(
+                                                &FieldId::AnswerKind,
+                                                Some(&FieldId::Choice(at)),
+                                                build,
+                                                cx,
+                                            );
                                         },
                                     )),
                                 ),
@@ -753,6 +817,7 @@ impl StepEditor {
                             .ghost()
                             .icon(IconName::Plus)
                             .on_click(cx.listener(|this, _, _, cx| {
+                                this.save_rows(None, cx);
                                 let built = this.with_ask(|ask| {
                                     if let AskKind::Choice { options } = &mut ask.answer {
                                         options.push(format!("Choice {}", options.len() + 1));
@@ -819,16 +884,17 @@ impl StepEditor {
                             .icon(IconName::X)
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    let built = this.with_ask(|ask| {
-                                        if let AskKind::Form { fields } = &mut ask.answer
-                                            && at < fields.len()
-                                        {
-                                            fields.remove(at);
-                                        }
-                                        Ok(())
-                                    });
-                                    this.fields.retain(|field, _| !field.is_numbered());
-                                    this.send_or_say(&FieldId::AnswerKind, built, cx);
+                                    let build = |this: &Self| {
+                                        this.with_ask(|ask| {
+                                            if let AskKind::Form { fields } = &mut ask.answer
+                                                && at < fields.len()
+                                            {
+                                                fields.remove(at);
+                                            }
+                                            Ok(())
+                                        })
+                                    };
+                                    this.send_reshaping(&FieldId::AnswerKind, None, build, cx);
                                 },
                             )),
                         ),
@@ -840,6 +906,7 @@ impl StepEditor {
                             .ghost()
                             .icon(IconName::Plus)
                             .on_click(cx.listener(|this, _, _, cx| {
+                                this.save_rows(None, cx);
                                 let built = this.with_ask(|ask| {
                                     if let AskKind::Form { fields } = &mut ask.answer {
                                         let next = new_detail(fields);
@@ -1022,7 +1089,7 @@ impl StepEditor {
                     None,
                     format!(
                         "It looks at {}.",
-                        reference_words(&self.definition, &step.left)
+                        result_words(&self.definition, &step.left)
                     ),
                     Role::Note,
                     cx,
@@ -1087,37 +1154,38 @@ impl StepEditor {
                 codes.iter().position(|code| *code == now),
                 &pick(move |this, at, _, cx| {
                     let code = codes.get(at).copied().unwrap_or(3);
-                    let built = this.with_if(|step| {
-                        let kept = match &step.test {
-                            Comparison::Equals { value }
-                            | Comparison::Contains { value }
-                            | Comparison::IsMoreThan { value } => value.clone(),
-                            Comparison::IsEmpty | Comparison::IsOneOf { .. } => Input::Blank {
-                                ask: "Compare it with what?".to_owned(),
-                            },
-                        };
-                        step.test = match (code, &step.test) {
-                            (0, Comparison::Equals { .. })
-                            | (1, Comparison::Contains { .. })
-                            | (2, Comparison::IsMoreThan { .. })
-                            | (4, Comparison::IsOneOf { .. }) => return Ok(()),
-                            (0, _) => Comparison::Equals { value: kept },
-                            (1, _) => Comparison::Contains { value: kept },
-                            (2, _) => Comparison::IsMoreThan { value: kept },
-                            (4, _) => Comparison::IsOneOf {
-                                values: match kept {
-                                    Input::Value(value) => vec![value],
-                                    Input::From(_) | Input::Template(_) | Input::Blank { .. } => {
-                                        Vec::new()
-                                    }
+                    let build = |this: &Self| {
+                        this.with_if(|step| {
+                            let kept = match &step.test {
+                                Comparison::Equals { value }
+                                | Comparison::Contains { value }
+                                | Comparison::IsMoreThan { value } => value.clone(),
+                                Comparison::IsEmpty | Comparison::IsOneOf { .. } => Input::Blank {
+                                    ask: "Compare it with what?".to_owned(),
                                 },
-                            },
-                            _ => Comparison::IsEmpty,
-                        };
-                        Ok(())
-                    });
-                    this.fields.retain(|field, _| !field.is_numbered());
-                    this.send_or_say(&FieldId::Compare, built, cx);
+                            };
+                            step.test = match (code, &step.test) {
+                                (0, Comparison::Equals { .. })
+                                | (1, Comparison::Contains { .. })
+                                | (2, Comparison::IsMoreThan { .. })
+                                | (4, Comparison::IsOneOf { .. }) => return Ok(()),
+                                (0, _) => Comparison::Equals { value: kept },
+                                (1, _) => Comparison::Contains { value: kept },
+                                (2, _) => Comparison::IsMoreThan { value: kept },
+                                (4, _) => Comparison::IsOneOf {
+                                    values: match kept {
+                                        Input::Value(value) => vec![value],
+                                        Input::From(_)
+                                        | Input::Template(_)
+                                        | Input::Blank { .. } => Vec::new(),
+                                    },
+                                },
+                                _ => Comparison::IsEmpty,
+                            };
+                            Ok(())
+                        })
+                    };
+                    this.send_reshaping(&FieldId::Compare, None, build, cx);
                 }),
                 cx,
             ));
@@ -1135,7 +1203,7 @@ impl StepEditor {
                     Input::Value(_) => None,
                     Input::From(reference) => Some(format!(
                         "Now it is compared with {}. Type a value to replace that.",
-                        reference_words(&self.definition, reference)
+                        result_words(&self.definition, reference)
                     )),
                     Input::Template(_) => Some(
                         "Now it is compared with text that holds earlier results. Type a value \
@@ -1225,17 +1293,31 @@ impl StepEditor {
                                     .tooltip("Remove this value")
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
-                                            let built = this.with_if(|step| {
-                                                if let Comparison::IsOneOf { values } =
-                                                    &mut step.test
-                                                    && at < values.len()
-                                                {
-                                                    values.remove(at);
-                                                }
-                                                Ok(())
-                                            });
-                                            this.fields.retain(|field, _| !field.is_numbered());
-                                            this.send_or_say(&FieldId::Compare, built, cx);
+                                            let gone = FieldId::OneOf(at);
+                                            if !this.save_rows(Some(&gone), cx) {
+                                                // Taking this one out would move
+                                                // the words that cannot be used.
+                                                let why = Err(VALUE_FIRST.to_owned());
+                                                this.send_or_say(&FieldId::Compare, why, cx);
+                                                return;
+                                            }
+                                            let build = |this: &Self| {
+                                                this.with_if(|step| {
+                                                    if let Comparison::IsOneOf { values } =
+                                                        &mut step.test
+                                                        && at < values.len()
+                                                    {
+                                                        values.remove(at);
+                                                    }
+                                                    Ok(())
+                                                })
+                                            };
+                                            this.send_reshaping(
+                                                &FieldId::Compare,
+                                                Some(&gone),
+                                                build,
+                                                cx,
+                                            );
                                         },
                                     )),
                                 ),
@@ -1249,6 +1331,7 @@ impl StepEditor {
                             .ghost()
                             .icon(IconName::Plus)
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                this.save_rows(None, cx);
                                 let built = this.with_if(|step| {
                                     if let Comparison::IsOneOf { values } = &mut step.test {
                                         values.push(match adds {

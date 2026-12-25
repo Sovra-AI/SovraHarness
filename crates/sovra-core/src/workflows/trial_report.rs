@@ -15,6 +15,7 @@ use super::run::{
     Assumption, AttemptOutcome, NotDone, Outcome, RunState, WaitEnd, WaitId, Would, WouldDo,
     WouldEnd, WouldStep, cut_to,
 };
+use super::shown::in_quotes;
 use super::summary::{all_of_words, span_words, when_phrase};
 use super::view::assumption_words;
 
@@ -55,6 +56,11 @@ pub fn trial_result(state: &RunState, definition: &Definition) -> Option<TrialRe
     let numbers = definition.numbers();
     let mut problems = Vec::new();
     match outcome.without_trial() {
+        gone if gone.is_workflow_gone() => problems.push(
+            "Sovra was closed before the try got to the end of the workflow, and the copy it was \
+             trying was not kept."
+                .to_owned(),
+        ),
         // The workflow's own ways of ending.
         Outcome::Done | Outcome::StoppedByStep { .. } => {}
         Outcome::Stopped { .. }
@@ -62,6 +68,7 @@ pub fn trial_result(state: &RunState, definition: &Definition) -> Option<TrialRe
         | Outcome::NobodyAnswered { .. }
         | Outcome::RefusedByGate { .. }
         | Outcome::Failed { .. }
+        | Outcome::WorkflowGone
         | Outcome::Trial { .. } => problems.push(format!(
             "The try did not get to the end of the workflow. {}",
             outcome.words()
@@ -343,7 +350,7 @@ impl Found {
             let Some(super::definition::Value::Text(place)) = call.inputs.get(name) else {
                 continue;
             };
-            let place = format!("\"{}\"", cut_to(place.clone(), MAX_PLACE_BYTES));
+            let place = in_quotes(&cut_to(place.clone(), MAX_PLACE_BYTES));
             if !self.places.contains(&place) {
                 self.places.push(place);
             }

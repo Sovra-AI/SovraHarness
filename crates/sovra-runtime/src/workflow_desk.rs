@@ -17,7 +17,7 @@
 //! - **Undo is for this run.** The way back from a change is kept in memory
 //!   and is never saved.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -28,11 +28,12 @@ use sovra_core::artifacts::{
     clean_title,
 };
 use sovra_core::workflow_desk::{
-    Asked, ChangeKind, DESK_RECORD, Decision, DeskCommand, DeskEvent, DeskRecord, DeskRefusal,
-    HelperAnswer, HelperRequest, KeptWhy, MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, OnWorkflow,
-    PersonAt, Proposal, ProposalId, Proposer, Settled, TurnOnFacts, UNTITLED, ViewParts,
-    WorkflowRow, WorkflowStanding, WorkflowView, decide, evaluate_proposal, order_rows, saved_text,
-    turn_on_blockers, version_in_use, version_with_hash, view, widened_words,
+    Asked, Authors, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, DeskCommand,
+    DeskEvent, DeskRecord, DeskRefusal, HelperAnswer, HelperRequest, KeptWhy,
+    MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, OnWorkflow, PersonAt, Proposal, ProposalId, Proposer,
+    Settled, Tried, TurnOnFacts, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding, WorkflowView,
+    decide, evaluate_proposal, order_rows, saved_text, turn_on_blockers, version_in_use,
+    version_with_hash, view_where, widened_words,
 };
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflows::{
@@ -95,9 +96,21 @@ enum Message {
         hash: DefinitionHash,
         reply: oneshot::Sender<Result<Option<Definition>, String>>,
     },
+    /// Which of these workflows are off.
+    OffAmong {
+        ids: BTreeSet<WorkflowId>,
+        reply: oneshot::Sender<Result<BTreeSet<WorkflowId>, String>>,
+    },
     /// Every workflow that is on.
     OnList {
         reply: oneshot::Sender<Result<Vec<OnWorkflow>, String>>,
+    },
+    /// A try of a workflow ended, and whatever runs workflows says how. The
+    /// desk knows nothing more of who sent it.
+    Tried {
+        id: WorkflowId,
+        tried: Tried,
+        reply: oneshot::Sender<Result<(), String>>,
     },
     /// **Delete** was pressed on the Artifacts page. A workflow is deleted by
     /// the desk's rules wherever the request comes from.
@@ -234,10 +247,14 @@ impl WorkflowTitles {
 impl WorkflowDesk {
     /// `files` looks at this computer's folders for a person who picks one.
     /// It is the same port the runner of the built-in actions is built with.
+    /// `can_try` says whether this Sovra was started with something that runs
+    /// workflows: where it was not, nothing can be tried, and a workflow that
+    /// has to be tried before it is turned on says so.
     pub(crate) fn start(
         store: Option<Arc<dyn MemoryStore>>,
         artifacts: ArtifactRuntime,
         files: Option<Arc<dyn WorkflowFiles>>,
+        can_try: bool,
         events: Sender<Event>,
         turned_off: Sender<WorkflowId>,
         handle: &tokio::runtime::Handle,
@@ -264,6 +281,7 @@ impl WorkflowDesk {
             asked: Mutex::new(None),
             quiet: false,
             folders: folders.clone(),
+            can_try,
         };
         let task = handle.spawn(worker.run(inbox));
         Self {
@@ -428,6 +446,34 @@ impl DeskReader {
             reply,
         })
         .await?
+    }
+
+    /// Tells the desk that a try of a workflow ended, and how. The desk
+    /// notes it when the workflow is still exactly what was tried, and tells
+    /// the screens.
+    ///
+    /// `Ok` says the desk has dealt with it, whatever it made of it: a try
+    /// of a workflow that has changed or been deleted since needs no note.
+    /// An error says the note could not be read or saved, so it is worth
+    /// telling the desk again.
+    pub(crate) async fn tried(&self, id: &WorkflowId, tried: Tried) -> Result<(), String> {
+        self.asked(|reply| Message::Tried {
+            id: id.clone(),
+            tried,
+            reply,
+        })
+        .await?
+    }
+
+    /// Which of these workflows are off. It needs only the desk's records, so
+    /// it answers for a workflow whose saved file cannot be read too. A
+    /// workflow the desk does not have is not among them. An error says the
+    /// desk could not read what it keeps, and so knows nothing of any.
+    pub(crate) async fn off_among(
+        &self,
+        ids: BTreeSet<WorkflowId>,
+    ) -> Result<BTreeSet<WorkflowId>, String> {
+        self.asked(|reply| Message::OffAmong { ids, reply }).await?
     }
 
     /// Every workflow that is on, with the version in use and what starts it.
@@ -631,6 +677,8 @@ struct Worker {
     /// screens are not told.
     quiet: bool,
     folders: Folders,
+    /// Whether this Sovra can try a workflow at all.
+    can_try: bool,
 }
 
 impl Worker {
@@ -667,8 +715,14 @@ impl Worker {
                 Message::Version { id, hash, reply } => {
                     let _ = reply.send(self.version(&id, hash).await);
                 }
+                Message::OffAmong { ids, reply } => {
+                    let _ = reply.send(self.off_among(ids).await);
+                }
                 Message::OnList { reply } => {
                     let _ = reply.send(self.on_workflows().await);
+                }
+                Message::Tried { id, tried, reply } => {
+                    let _ = reply.send(self.tried(&id, tried).await.map_err(Stop::words));
                 }
             }
         }
@@ -692,6 +746,29 @@ impl Worker {
             })
             .await;
         }
+    }
+
+    /// Notes a try that ended, when the workflow is still what was tried,
+    /// and tells the screens. A try of a workflow that has changed since
+    /// says nothing about the workflow as it is now, and is not noted.
+    async fn tried(&mut self, id: &WorkflowId, tried: Tried) -> Result<(), Stop> {
+        self.load().await?;
+        // Deleted while it was being tried: there is nothing to note.
+        if self.entry(id).is_err() {
+            return Ok(());
+        }
+        let (artifact, working) = self.working(id).await?;
+        if working.hash() != tried.hash {
+            return Ok(());
+        }
+        let mut record = self.entry(id)?.record.clone();
+        if !record.note_try(tried) {
+            return Ok(());
+        }
+        self.write_record(id, record).await?;
+        let seen = self.view(&artifact, &working)?;
+        self.emit(DeskEvent::Tried { view: seen }).await;
+        Ok(())
     }
 
     /// Whether a workflow is on, and the version runs start with. For a
@@ -737,6 +814,15 @@ impl Worker {
             return Ok(None);
         };
         Ok(version_with_hash(id, &artifact.versions, hash))
+    }
+
+    async fn off_among(
+        &mut self,
+        mut ids: BTreeSet<WorkflowId>,
+    ) -> Result<BTreeSet<WorkflowId>, String> {
+        self.load().await.map_err(Stop::words)?;
+        ids.retain(|id| self.entry(id).is_ok_and(|entry| !entry.record.on));
+        Ok(ids)
     }
 
     async fn on_workflows(&mut self) -> Result<Vec<OnWorkflow>, String> {
@@ -835,7 +921,9 @@ impl Worker {
                 by,
             } => self.create(request_id, &title, &description, by).await,
             DeskCommand::ApplyEdits { id, edits, by } => self.edit(&id, edits, by).await,
-            DeskCommand::AcceptProposal { id, proposal } => self.accept(&id, proposal).await,
+            DeskCommand::AcceptProposal { id, proposal, seen } => {
+                self.accept(&id, proposal, seen).await
+            }
             DeskCommand::DeclineProposal { id, proposal } => self.decline(&id, proposal).await,
             DeskCommand::Undo { id } => self.undo(&id).await,
             DeskCommand::Redo { id } => self.redo(&id).await,
@@ -964,7 +1052,7 @@ impl Worker {
             .as_mut()
             .and_then(|entries| entries.get_mut(&working.id))
             .ok_or_else(|| Stop::failed(GONE))?;
-        let seen = view(
+        let seen = view_where(
             &ViewParts {
                 definition: working,
                 record: &entry.record,
@@ -977,6 +1065,7 @@ impl Worker {
             },
             &self.catalogue,
             &zone,
+            self.can_try,
         );
         entry.row = WorkflowRow::of(&seen);
         self.titles.keep(&seen.id, &seen.definition.title);
@@ -1046,7 +1135,11 @@ impl Worker {
         // the two, a kept version names someone who changed nothing, which is
         // better than leaving out someone who did.
         let mut record = self.entry(id)?.record.clone();
-        if record.note_change(by) {
+        // A try of the workflow as it was says nothing about what it is
+        // about to become, so it goes with the change.
+        let another = record.keep_try_only_of(definition.hash());
+        let changed = record.note_change(by);
+        if changed || another {
             self.write_record(id, record).await?;
         }
         let at = crate::now();
@@ -1190,6 +1283,30 @@ impl Worker {
         Ok((saved, version))
     }
 
+    /// Keeps what a person made as a version when `by` is the helper and is
+    /// about to change it ([`DeskRecord::keeps_before`]). Gives back the
+    /// artifact as it is saved. When it cannot be kept the change is not made.
+    async fn keep_before(
+        &mut self,
+        id: &WorkflowId,
+        artifact: Artifact,
+        working: &Definition,
+        by: Proposer,
+    ) -> Result<Artifact, Stop> {
+        let mut record = self.entry(id)?.record.clone();
+        if !record.keeps_before(by, working) {
+            return Ok(artifact);
+        }
+        let (artifact, _) = self
+            .keep(id, artifact, working, &mut record, KeptWhy::BeforeHelper)
+            .await?;
+        // Also when a version held exactly this already and none was added:
+        // what the person made is kept, and what comes next is the helper's.
+        record.since_version = Authors::default();
+        self.write_record(id, record).await?;
+        Ok(artifact)
+    }
+
     // -----------------------------------------------------------------------
     // The commands
     // -----------------------------------------------------------------------
@@ -1290,6 +1407,7 @@ impl Worker {
         match decide(&working, &edits, by, used, waiting, &self.catalogue) {
             Decision::Refuse(refusal) => Err(Stop::Refused(refusal)),
             Decision::Apply(applied) => {
+                let artifact = self.keep_before(id, artifact, &working, by).await?;
                 let done = self
                     .commit(id, &artifact, *applied, by, Some(edits), None)
                     .await?;
@@ -1313,7 +1431,12 @@ impl Worker {
         }
     }
 
-    async fn accept(&mut self, id: &WorkflowId, proposal: ProposalId) -> Result<(), Stop> {
+    async fn accept(
+        &mut self,
+        id: &WorkflowId,
+        proposal: ProposalId,
+        seen: DefinitionHash,
+    ) -> Result<(), Stop> {
         let (artifact, working) = self.working(id).await?;
         let stored = self
             .entry(id)?
@@ -1328,6 +1451,11 @@ impl Worker {
                     "That suggestion is no longer waiting.",
                 )
             })?;
+        // What a suggestion does is what it does to the workflow it was read
+        // beside. On another one it may do more, or something else.
+        if working.hash() != seen {
+            return Err(Stop::refused(Asked::AcceptProposal, CHANGED_WHILE_READING));
+        }
         let applied = apply_edits(&working, &stored.edits, &self.catalogue).map_err(|refusal| {
             Stop::Refused(DeskRefusal::from_core(
                 Asked::AcceptProposal,
@@ -1337,6 +1465,9 @@ impl Worker {
         })?;
         // The helper proposed it and the person said yes, so the version it
         // ends up in names the helper.
+        let artifact = self
+            .keep_before(id, artifact, &working, Proposer::Helper)
+            .await?;
         let done = self
             .commit(
                 id,
@@ -1523,6 +1654,7 @@ impl Worker {
             );
         }
         record.note_change(Proposer::Person);
+        record.keep_try_only_of(restored.hash());
         let noted = self.write_record(id, record).await;
         let gone = self.sync_proposals(id, &restored).await;
         let widened = widenings(&working, &restored, &self.catalogue);
@@ -1548,11 +1680,20 @@ impl Worker {
         let (artifact, working) = self.working(id).await?;
         let hash = working.hash();
         let report = check(&working, &self.catalogue);
+        let entry = self.entry(id)?;
+        let (tried, in_use, proposals_waiting) = (
+            entry.record.tried.clone(),
+            entry.record.in_use.as_ref().map(|in_use| in_use.hash),
+            entry.proposals.len(),
+        );
         let blockers = turn_on_blockers(&TurnOnFacts {
             report: &report,
-            proposals_waiting: self.entry(id)?.proposals.len(),
+            proposals_waiting,
             working: hash,
             seen: Some(seen),
+            tried: tried.as_ref(),
+            in_use,
+            can_try: self.can_try,
         });
         if !blockers.is_empty() {
             let mut steps: Vec<StepId> = Vec::new();
@@ -1767,6 +1908,7 @@ mod tests {
                 None,
                 artifacts.clone(),
                 None,
+                true,
                 sender,
                 turned_off,
                 &tokio::runtime::Handle::current(),
@@ -1798,7 +1940,29 @@ mod tests {
             self.told().await
         }
 
+        /// A try of the workflow as it is ended and worked, as whatever runs
+        /// workflows would tell the desk.
+        async fn tried(&self, view: &WorkflowView) -> Box<WorkflowView> {
+            self.desk
+                .reader()
+                .tried(&view.id, Tried::new(view.hash, Timestamp(7), true, None))
+                .await
+                .expect("the desk takes the news of a try");
+            match self.told().await {
+                DeskEvent::Tried { view } => view,
+                other => panic!("the try is noted: {other:?}"),
+            }
+        }
+
+        /// Tries the workflow first when it still has to be, then turns it on.
         async fn turn_on(&self, view: &WorkflowView) -> Box<WorkflowView> {
+            if view
+                .turn_on_blockers
+                .iter()
+                .any(|blocker| blocker == sovra_core::workflow_desk::TRY_IT_FIRST)
+            {
+                self.tried(view).await;
+            }
             match self
                 .person(DeskCommand::TurnOn {
                     id: view.id.clone(),
@@ -2273,6 +2437,7 @@ mod tests {
                 handle: idle.handle().clone(),
                 at_once: Arc::new(tokio::sync::Semaphore::new(FOLDERS_AT_ONCE)),
             },
+            can_try: true,
             entries: Some(BTreeMap::from([(
                 id.clone(),
                 Entry {

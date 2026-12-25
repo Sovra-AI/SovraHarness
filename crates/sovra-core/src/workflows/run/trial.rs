@@ -38,7 +38,9 @@ use crate::workflows::effects::{
     UndoSource,
 };
 use crate::workflows::run::LimitHit;
-use crate::workflows::summary::{Said, action_words, call_words, field_words, not_known, value_in};
+use crate::workflows::summary::{
+    Said, action_words, call_words, field_words, not_known, value_in, way_back_words,
+};
 
 /// What a trial run records about one action when it starts: what it needs
 /// to say what a step would do and to stand in for what the step would give
@@ -175,9 +177,9 @@ pub struct WouldDo {
     /// "Paid"`. Written by the writer of every other sentence about an
     /// action, from what the trial recorded when it started.
     pub sentence: String,
-    /// What putting the step back would do, in the words the picture's undo
-    /// lane uses: `Put it back: move "a.pdf" back out of "Paid" into
-    /// "Inbox".` It is shown and never done.
+    /// What would put the step back, in the words the picture's undo lane
+    /// uses: `The way back: move "a.pdf" back out of "Paid" into "Inbox".` It
+    /// is shown and never done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub put_back: Option<String>,
     /// The question a person really said yes to for this step, in this
@@ -411,7 +413,8 @@ impl RunState {
             | Outcome::Refused { .. }
             | Outcome::NobodyAnswered { .. }
             | Outcome::RefusedByGate { .. }
-            | Outcome::Failed { .. } => !self.is_trial(),
+            | Outcome::Failed { .. }
+            | Outcome::WorkflowGone => !self.is_trial(),
         };
         if fits {
             Ok(outcome.without_trial())
@@ -1029,7 +1032,7 @@ impl Walk<'_> {
                 })
             },
         );
-        cut_to(format!("Put it back: {phrase}."), MAX_SAID_BYTES)
+        cut_to(way_back_words(&phrase), MAX_SAID_BYTES)
     }
 
     fn trial_ask(&self, step: &AskStep, after: Option<&Step>, route: &mut Route) -> Way {

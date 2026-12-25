@@ -32,6 +32,7 @@ pub use trial::{
 };
 
 use super::WorkflowError;
+use super::acted_from::ActedFrom;
 use super::check::{check, place_noun};
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, CHOICE, Comparison, ConnectionKind, Definition,
@@ -41,6 +42,7 @@ use super::definition::{
     unique_map,
 };
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
+use super::shown::{in_quotes, on_one_line};
 use super::summary::field_words;
 use crate::Timestamp;
 use crate::group::ContentHash;
@@ -228,8 +230,15 @@ fn length(count: usize) -> [u8; 8] {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartedBy {
-    ByHand { by: Who },
-    AtATime { due_at: Timestamp },
+    ByHand {
+        by: Who,
+        /// Where they pressed it. Left out of the saved form at this computer.
+        #[serde(default, skip_serializing_if = "ActedFrom::is_this_computer")]
+        from: ActedFrom,
+    },
+    AtATime {
+        due_at: Timestamp,
+    },
 }
 
 /// What a question is about.
@@ -326,8 +335,9 @@ pub enum Lost {
     EarlierTry { reason: String },
 }
 
-/// The exact action a yes covers: everything about the step the question
-/// stands directly before, with every input already looked up.
+/// The exact action a question is about, with every input already looked up:
+/// what a yes to it lets through, or, for a step that went wrong, what that
+/// step was going to do and what trying again does.
 ///
 /// It is written into the question, so a screen can show the person the real
 /// thing (this message, to this person) beside the question's own words. It is
@@ -404,17 +414,20 @@ impl Asked {
         match self {
             Self::Question { text, .. } => text.clone(),
             Self::CannotTell { why, .. } => {
+                // Only a step that is not safe to do twice is asked about so.
                 let cannot_tell = "Sovra cannot tell whether this happened.";
+                let twice = "Trying again may do it twice.";
                 match why {
                     Lost::NoAnswer => {
-                        format!("{cannot_tell} It was started, and no answer came back.")
+                        format!("{cannot_tell} It was started, and no answer came back. {twice}")
                     }
                     Lost::CutOff => format!(
-                        "{cannot_tell} It was started, and Sovra stopped before it heard back."
+                        "{cannot_tell} It was started, and Sovra stopped before it heard back. \
+                         {twice}"
                     ),
                     Lost::EarlierTry { reason } => format!(
-                        "{cannot_tell} An earlier try may have gone through. The last try did \
-                         not work. {reason}"
+                        "{cannot_tell} An earlier try may have gone through. {twice} The last \
+                         try did not work. {reason}"
                     ),
                 }
             }
@@ -493,8 +506,11 @@ pub struct WaitOpened {
     pub wait: WaitId,
     pub asked: Asked,
     /// The action a yes to this question lets through, when the question
-    /// stands directly before a step that changes something. Show it to the
-    /// person as it is: it is the real thing, not a description of it.
+    /// stands directly before a step that changes something. For a step that
+    /// went wrong, the action that was tried, which is what **Try again** does
+    /// once more. Show it to the person as it is: it is the real thing, not a
+    /// description of it. A question about such a step that was asked before
+    /// this was recorded has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub covers: Option<Covered>,
     /// The hash of everything else in this entry, of the run it was asked in
@@ -720,6 +736,9 @@ pub enum StopReason {
     /// A person pressed **Stop**.
     ByPerson {
         by: Who,
+        /// Where they pressed it.
+        #[serde(default, skip_serializing_if = "ActedFrom::is_this_computer")]
+        from: ActedFrom,
     },
     Limit {
         limit: LimitHit,
@@ -727,10 +746,45 @@ pub enum StopReason {
 }
 
 impl StopReason {
+    /// Why it was stopped, in a sentence on one line.
     pub fn words(&self) -> String {
+        on_one_line(&self.said())
+    }
+
+    fn said(&self) -> String {
         match self {
-            Self::ByPerson { by } => format!("It was stopped by {}.", by.words()),
+            Self::ByPerson { by, from } => {
+                let from = from
+                    .words()
+                    .map_or_else(String::new, |from| format!(", {from}"));
+                match by {
+                    Who::Me => format!("You stopped it{from}."),
+                    Who::Person { name } => format!("It was stopped by {name}{from}."),
+                }
+            }
             Self::Limit { limit } => limit.words(),
+        }
+    }
+}
+
+/// Why a trial could not go on after Sovra was closed: the copy of the
+/// workflow it was run on is kept in memory and nowhere else. Two sentences,
+/// to stand after what became of the trial.
+pub const TRIAL_COPY_GONE: &str = "Sovra was closed while this was being tried, and the copy of \
+                                   the workflow it was trying was not kept. Try it again.";
+
+/// That a person said no, and that the run ended with it. `ended` starts the
+/// sentence about someone else: "It ended", or "Ended" for a trial.
+fn said_no_words(ended: &str, by: &Who, from: &ActedFrom) -> String {
+    let from = from.words();
+    match by {
+        Who::Me => {
+            let from = from.map_or_else(String::new, |from| format!(" {from}"));
+            format!("You said no{from}, so it ended.")
+        }
+        Who::Person { name } => {
+            let from = from.map_or_else(String::new, |from| format!(", {from}"));
+            format!("{ended} because {name} said no{from}.")
         }
     }
 }
@@ -754,6 +808,9 @@ pub enum Outcome {
     Refused {
         step: StepId,
         by: Who,
+        /// Where they answered.
+        #[serde(default, skip_serializing_if = "ActedFrom::is_this_computer")]
+        from: ActedFrom,
     },
     /// Nobody answered in time, and silence counts as no.
     NobodyAnswered {
@@ -768,6 +825,9 @@ pub enum Outcome {
         step: StepId,
         reason: String,
     },
+    /// Sovra no longer has the version of the workflow this run keeps to, so
+    /// it could not go on. No step is at fault.
+    WorkflowGone,
     /// How a trial run ended. A trial ends as this and as nothing else, and
     /// no real run ever does, so whoever reads an outcome cannot take a
     /// trial for a run that did something.
@@ -801,7 +861,28 @@ impl Outcome {
             | Self::Refused { .. }
             | Self::NobodyAnswered { .. }
             | Self::RefusedByGate { .. }
-            | Self::Failed { .. } => self,
+            | Self::Failed { .. }
+            | Self::WorkflowGone => self,
+        }
+    }
+
+    /// Whether the run ended because its workflow was gone.
+    ///
+    /// Before there was an ending for that, a trial whose copy was not kept
+    /// was written down as a step that could not be done, with no step named
+    /// and [`TRIAL_COPY_GONE`] as the reason. A history that holds that says
+    /// the same thing today.
+    pub(super) fn is_workflow_gone(&self) -> bool {
+        match self {
+            Self::WorkflowGone => true,
+            Self::Failed { step, reason } => step.as_str().is_empty() && reason == TRIAL_COPY_GONE,
+            Self::Trial { end, .. } => end.is_workflow_gone(),
+            Self::Done
+            | Self::StoppedByStep { .. }
+            | Self::Stopped { .. }
+            | Self::Refused { .. }
+            | Self::NobodyAnswered { .. }
+            | Self::RefusedByGate { .. } => false,
         }
     }
 
@@ -827,18 +908,20 @@ impl Outcome {
                     limit.words()
                 ),
             },
-            Self::Refused { by, .. } => match by {
-                Who::Me => format!("Ended because you said no. {nothing}"),
-                Who::Person { name } => format!("Ended because {name} said no. {nothing}"),
-            },
+            Self::Refused { by, from, .. } => {
+                format!("{} {nothing}", said_no_words("Ended", by, from))
+            }
             Self::NobodyAnswered { .. } => format!(
                 "Ended because nobody answered in time, and no answer counts as a no. {nothing}"
             ),
             Self::RefusedByGate { reason, .. } => {
                 format!("Ended because a step was not allowed. {reason} {nothing}")
             }
-            Self::Failed { reason, .. } => {
+            Self::Failed { reason, .. } if !end.is_workflow_gone() => {
                 format!("Ended because a step could not be done. {reason} {nothing}")
+            }
+            Self::Failed { .. } | Self::WorkflowGone => {
+                format!("Ended before it was finished. {TRIAL_COPY_GONE} {nothing}")
             }
             // The journal never takes one trial ending inside another.
             Self::Trial {
@@ -858,17 +941,24 @@ impl Outcome {
         words
     }
 
-    /// How the run ended, in one or two sentences a person can read.
+    /// How the run ended, in one or two sentences a person can read, on one
+    /// line. The message of a **Stop** and the reason a step gave can hold
+    /// what a step read; the whole of either is in the outcome itself.
     pub fn words(&self) -> String {
+        on_one_line(&self.said())
+    }
+
+    fn said(&self) -> String {
         match self {
             Self::Trial { end, would_stop_at } => Self::trial_words(end, *would_stop_at),
             Self::Done => "It finished. Every step that should run has run.".to_owned(),
             Self::StoppedByStep { message, .. } => format!("It finished and said: {message}"),
-            Self::Stopped { why } => format!("It was stopped. {}", why.words()),
-            Self::Refused { by, .. } => match by {
-                Who::Me => "It ended because you said no.".to_owned(),
-                Who::Person { name } => format!("It ended because {name} said no."),
+            Self::Stopped { why } => match why {
+                // Who stopped it already says that it was stopped.
+                StopReason::ByPerson { .. } => why.words(),
+                StopReason::Limit { .. } => format!("It was stopped. {}", why.words()),
             },
+            Self::Refused { by, from, .. } => said_no_words("It ended", by, from),
             Self::NobodyAnswered { .. } => {
                 "It ended because nobody answered in time, and no answer counts as a no.".to_owned()
             }
@@ -877,6 +967,10 @@ impl Outcome {
             }
             Self::Failed { reason, .. } => {
                 format!("It ended because a step could not be done. {reason}")
+            }
+            Self::WorkflowGone => {
+                "It ended because Sovra no longer has the version of the workflow it started with."
+                    .to_owned()
             }
         }
     }
@@ -957,6 +1051,10 @@ pub enum RunEvent {
     WaitAnswered {
         wait: WaitId,
         by: Who,
+        /// Where they answered: at this computer, or on a paired phone.
+        /// Who may answer is a matter of `by` alone.
+        #[serde(default, skip_serializing_if = "ActedFrom::is_this_computer")]
+        from: ActedFrom,
         answer: Answer,
         /// The [`WaitOpened::content`] the person was shown.
         content: ContentHash,
@@ -993,6 +1091,9 @@ pub enum RunEvent {
     /// A person pressed **Stop** and the run starts nothing more.
     Stopped {
         by: Who,
+        /// Where they pressed it.
+        #[serde(default, skip_serializing_if = "ActedFrom::is_this_computer")]
+        from: ActedFrom,
     },
     Finished {
         outcome: Outcome,
@@ -1298,6 +1399,7 @@ pub struct Undo {
 pub(super) enum WaitEnd {
     Answered {
         by: Who,
+        from: ActedFrom,
         answer: Answer,
     },
     Expired,
@@ -2131,9 +2233,10 @@ impl RunState {
             RunEvent::WaitAnswered {
                 wait,
                 by,
+                from,
                 answer,
                 content,
-            } => self.on_answered(wait, by, answer, content, entry.at)?,
+            } => self.on_answered(wait, by, from, answer, content, entry.at)?,
             RunEvent::WaitExpired { wait } => self.on_wait_expired(wait, entry.at, false)?,
             RunEvent::WaitCutShort { wait } => {
                 if !self.is_trial() {
@@ -2204,8 +2307,11 @@ impl RunState {
                     limit: limit.clone(),
                 });
             }
-            RunEvent::Stopped { by } => {
-                self.halted = Some(StopReason::ByPerson { by: by.clone() });
+            RunEvent::Stopped { by, from } => {
+                self.halted = Some(StopReason::ByPerson {
+                    by: by.clone(),
+                    from: from.clone(),
+                });
             }
             RunEvent::Finished { outcome } => {
                 // A run does not end while its own driver is in the middle of
@@ -2224,7 +2330,8 @@ impl RunState {
                     | Outcome::Refused { .. }
                     | Outcome::NobodyAnswered { .. }
                     | Outcome::RefusedByGate { .. }
-                    | Outcome::Failed { .. } => None,
+                    | Outcome::Failed { .. }
+                    | Outcome::WorkflowGone => None,
                     Outcome::Trial { .. } => return Err(WorkflowError::NotATrialEnding),
                 };
                 if said != self.halted.as_ref() {
@@ -2357,11 +2464,18 @@ impl RunState {
         approved_by: Option<&WaitId>,
         call: &Covered,
     ) -> Result<(), WorkflowError> {
-        // The latest round of the question that stands before this step.
+        // The latest round of the question that stands before this step. A
+        // question about a try of this very step that went wrong names it
+        // too, and is no approval of it.
         let covering = self.waits.values().rfind(|wait| {
-            wait.opened.covers.as_ref().is_some_and(|covers| {
-                covers.step == call.step && covers.occurrence == call.occurrence
-            })
+            let asks_first = match wait.opened.wait.about {
+                WaitAbout::Question { .. } => true,
+                WaitAbout::Trouble { .. } => false,
+            };
+            asks_first
+                && wait.opened.covers.as_ref().is_some_and(|covers| {
+                    covers.step == call.step && covers.occurrence == call.occurrence
+                })
         });
         match (approved_by, covering) {
             (Some(named), Some(wait)) if *named == wait.opened.wait => {
@@ -2515,8 +2629,8 @@ impl RunState {
             }
             (WaitAbout::Trouble { attempt }, Asked::CannotTell { .. } | Asked::Failed { .. }) => {
                 // Only a person can say what happened: this one never times
-                // out, and it stands before no step.
-                if opened.expiry.is_some() || opened.covers.is_some() {
+                // out.
+                if opened.expiry.is_some() {
                     return Err(WorkflowError::OutOfTurn);
                 }
                 let last = self
@@ -2528,7 +2642,13 @@ impl RunState {
                     Some(AttemptOutcome::Failed { .. } | AttemptOutcome::Unknown { .. }) => true,
                     Some(AttemptOutcome::Finished { .. } | AttemptOutcome::Refused { .. }) => false,
                 };
-                if last.planned.attempt != attempt || !went_wrong {
+                // What it shows is what was tried, and nothing else. An
+                // earlier Sovra showed nothing.
+                let shows_another = opened
+                    .covers
+                    .as_ref()
+                    .is_some_and(|covers| *covers != Covered::of(&last.planned));
+                if last.planned.attempt != attempt || !went_wrong || shows_another {
                     return Err(WorkflowError::OutOfTurn);
                 }
             }
@@ -2554,6 +2674,7 @@ impl RunState {
         &mut self,
         wait: &WaitId,
         by: &Who,
+        from: &ActedFrom,
         answer: &Answer,
         content: &ContentHash,
         at: Timestamp,
@@ -2572,6 +2693,7 @@ impl RunState {
         if *content != opened.content {
             return Err(WorkflowError::ContentChanged);
         }
+        // The person decides this, and never where they were.
         if !opened.who.contains(by) {
             return Err(WorkflowError::NotAllowedToAnswer);
         }
@@ -2582,6 +2704,7 @@ impl RunState {
         }
         state.end = Some(WaitEnd::Answered {
             by: by.clone(),
+            from: from.clone(),
             answer: answer.clone(),
         });
         state.ended_at = Some(at);
@@ -2944,7 +3067,7 @@ pub fn start(
 ///
 /// `press` is the id of one press of **Try it**, minted where the button is
 /// pressed, as for [`TriggerEventId::by_hand`]. A trial is always started by
-/// hand, whatever the workflow's own **When** is.
+/// hand, whatever the workflow's own **When** is: `by` whom, and `from` where.
 ///
 /// Refused exactly when [`start`] would refuse: a workflow that may not be
 /// turned on cannot be tried either.
@@ -2955,6 +3078,7 @@ pub fn start_trial(
     press: &str,
     input: BTreeMap<String, Value>,
     by: Who,
+    from: ActedFrom,
 ) -> Result<RunEvent, WorkflowError> {
     first_entry(
         definition,
@@ -2962,7 +3086,7 @@ pub fn start_trial(
         run,
         TriggerEventId::trying(press),
         input,
-        StartedBy::ByHand { by },
+        StartedBy::ByHand { by, from },
         Some(TrialFacts::of(definition, catalogue)),
     )
 }
@@ -3408,8 +3532,7 @@ impl<'a> Walk<'a> {
                 WentWrong::Failed(reason) => {
                     return Flow::Halt(vec![Effect::OpenWait {
                         wait: self.trouble_question(
-                            step,
-                            last.planned.attempt,
+                            &last.planned,
                             Asked::Failed {
                                 action,
                                 reason,
@@ -3435,19 +3558,21 @@ impl<'a> Walk<'a> {
             }
         };
         Flow::Halt(vec![Effect::OpenWait {
-            wait: self.trouble_question(step, last.planned.attempt, asked),
+            wait: self.trouble_question(&last.planned, asked),
         }])
     }
 
-    /// The question about a try that went wrong. Only the person this Sovra
-    /// belongs to answers it, and it waits however long that takes.
-    fn trouble_question(&self, step: &DoStep, attempt: u32, asked: Asked) -> WaitOpened {
+    /// The question about the try `tried`, which went wrong. It shows what
+    /// that try was going to do, as an approval does: a person who decides
+    /// whether to try again sees the file and the folders. Only the person
+    /// this Sovra belongs to answers it, and it waits however long that takes.
+    fn trouble_question(&self, tried: &StepPlanned, asked: Asked) -> WaitOpened {
         self.question(
-            WaitId::trouble(&step.id, attempt),
+            WaitId::trouble(&tried.step, tried.attempt),
             asked,
             vec![Who::Me],
             None,
-            None,
+            Some(Covered::of(tried)),
         )
     }
 
@@ -3710,9 +3835,11 @@ impl<'a> Walk<'a> {
             Some(WaitEnd::Answered {
                 answer: Answer::No,
                 by,
+                from,
             }) => finish(Outcome::Refused {
                 step: step.id.clone(),
                 by: by.clone(),
+                from: from.clone(),
             }),
             // A workflow's own question is never settled by a driver; if a
             // journal says so, the step is treated as answered.
@@ -3951,7 +4078,8 @@ impl<'a> Walk<'a> {
             // The checker refuses a workflow that still has one, so a run
             // never starts with it. A blank is never handed to an action.
             Input::Blank { ask } => Err(format!(
-                "This workflow still has a blank to fill in: \"{ask}\""
+                "This workflow still has a blank to fill in: {}",
+                in_quotes(ask)
             )),
         }
     }

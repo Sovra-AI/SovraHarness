@@ -103,6 +103,11 @@ impl TextRule {
                 if !plain || separators || only_dots {
                     return Err("a file name may not be empty or name a folder");
                 }
+                // Ordinary letters on a Mac and on Linux. Windows has no
+                // file of such a name, and reads some of them as a pattern.
+                if text.contains(['*', '?', '"', '<', '>', '|']) {
+                    return Err(NOT_ON_EVERY_COMPUTER);
+                }
                 if text.ends_with('.') || text.ends_with(char::is_whitespace) {
                     return Err("a file name may not end with a dot or a space");
                 }
@@ -147,6 +152,9 @@ impl TextRule {
         }
     }
 }
+
+const NOT_ON_EVERY_COMPUTER: &str =
+    "a file name may not hold * ? \" < > or |, which some computers cannot use";
 
 const NOT_PLAIN_PARTS: &str = "a folder's location may not hold \".\", \"..\" or an empty part";
 
@@ -230,7 +238,7 @@ pub(super) fn folder_name(location: &str) -> &str {
 ///
 /// Core carries no Unicode tables, so these are the ranges themselves. A
 /// character that is added to Unicode later is not here until it is added.
-fn does_not_show(letter: char) -> bool {
+pub(super) fn does_not_show(letter: char) -> bool {
     matches!(
         u32::from(letter),
         0x00AD
@@ -316,6 +324,11 @@ pub struct InputSpec {
     /// it before they turn it on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<PlaceKind>,
+    /// A person really writes several lines here: the text of a note, a line
+    /// in a chat. The words of every other input stand on one line, and the
+    /// checker refuses a line break in them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub several_lines: bool,
     /// A few words for a picker: "Folder to move into".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
@@ -332,6 +345,7 @@ impl InputSpec {
             required: true,
             rule: None,
             place: None,
+            several_lines: false,
             label: String::new(),
             help: String::new(),
         }
@@ -343,6 +357,7 @@ impl InputSpec {
             required: false,
             rule: None,
             place: None,
+            several_lines: false,
             label: String::new(),
             help: String::new(),
         }
@@ -361,6 +376,13 @@ impl InputSpec {
         self
     }
 
+    /// Says that a person really writes several lines here.
+    #[must_use]
+    pub const fn with_several_lines(mut self) -> Self {
+        self.several_lines = true;
+        self
+    }
+
     /// Gives the input its label and its one line of help.
     #[must_use]
     pub fn described(mut self, label: &str, help: &str) -> Self {
@@ -370,14 +392,16 @@ impl InputSpec {
     }
 
     /// This input as a run records it: what it must be and whether it is a
-    /// place, without the words a picker shows. Those are no part of what a
-    /// run keeps to, so rewording one never changes a journal.
+    /// place, without the words a picker shows and without what only the
+    /// checker asks of the words in a workflow. Those are no part of what a
+    /// run keeps to, so changing one never changes a journal.
     fn as_recorded(&self) -> Self {
         Self {
             shape: self.shape.clone(),
             required: self.required,
             rule: self.rule,
             place: self.place,
+            several_lines: false,
             label: String::new(),
             help: String::new(),
         }
@@ -1014,7 +1038,16 @@ mod tests {
         let ending = "a file name may not end with a dot or a space";
         let kept = "that name is kept by the computer for itself";
         let hidden = "it holds characters that do not show";
+        let not_everywhere =
+            "a file name may not hold * ? \" < > or |, which some computers cannot use";
         let cases = [
+            ("*.pdf", not_everywhere),
+            ("invoice?.pdf", not_everywhere),
+            ("the \"final\" one.pdf", not_everywhere),
+            ("<new>.txt", not_everywhere),
+            ("a>b.txt", not_everywhere),
+            ("in|out.csv", not_everywhere),
+            ("*", not_everywhere),
             ("C:evil.txt", folder),
             ("notes.txt:hidden", folder),
             ("a:b", folder),
@@ -1051,6 +1084,9 @@ mod tests {
             "\u{8ACB}\u{6C42}\u{66F8}.pdf",
             "a b.txt",
             ".hidden",
+            // Marks every computer takes.
+            "Sam's notes (2), final & signed; 100% + #1 @home = {ok} [new]!.txt",
+            "\u{201C}quoted\u{201D}.txt",
         ] {
             assert_eq!(TextRule::FileName.check(good), Ok(()), "{good:?}");
         }

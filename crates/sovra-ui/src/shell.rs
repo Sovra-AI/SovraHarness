@@ -2504,6 +2504,7 @@ impl Shell {
         self.workflows.forget();
         self.chat.plan_edits.clear();
         self.close_workflow(cx);
+        self.workflow_pane.update(cx, |pane, _| pane.forget_typed());
         self.refresh(cx);
     }
 

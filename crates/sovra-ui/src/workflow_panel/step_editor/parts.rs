@@ -14,11 +14,12 @@ use gpui_kit::{
     AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
-use sovra_core::workflows::{Part, Reference, Template, pickable_actions};
-
-use super::super::step_words::{
-    NewStep, SourceStep, Wanted, reference_words, sources_for, wrapping_button,
+use sovra_core::workflows::{
+    EarlierStep, Part, Reference, Template, Wanted, earlier_results, pickable_actions, result_words,
 };
+
+use super::super::parts::shown;
+use super::super::step_words::{NewStep, wrapping_button};
 use super::{FieldId, Picker, StepEditor};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 
@@ -144,7 +145,7 @@ impl StepEditor {
         cx: &App,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let text = SharedString::from(text);
+        let text = shown(text);
         let line = h_flex()
             .id(SharedString::from(id))
             .test_support()
@@ -179,7 +180,7 @@ impl StepEditor {
         cx: &App,
     ) -> impl IntoElement + ParentElement + use<> {
         let t = design::tokens(cx);
-        let title = SharedString::from(title.to_owned());
+        let title = shown(title.to_owned());
         v_flex()
             .id(SharedString::from(id.to_owned()))
             .test_support()
@@ -209,14 +210,14 @@ impl StepEditor {
             .whitespace_normal()
             .sovra_text(TextRole::Body, cx)
             .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .child(SharedString::from(text.to_owned()))
+            .child(shown(text.to_owned()))
             .into_any_element()
     }
 
     /// One line on what to give, under a field's label.
     pub(super) fn help(id: String, text: &str, cx: &App) -> AnyElement {
         let t = design::tokens(cx);
-        let text = SharedString::from(text.to_owned());
+        let text = shown(text.to_owned());
         div()
             .id(SharedString::from(id))
             .test_support()
@@ -242,6 +243,7 @@ impl StepEditor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let input = self.field(field, accepted, placeholder, window, cx);
+        self.names.insert(self.key(field), name.to_owned());
         Input::new(&input)
             .id(SharedString::from(field.dom()))
             .aria_label(SharedString::from(name.to_owned()))
@@ -374,7 +376,7 @@ impl StepEditor {
                     box_at += 1;
                 }
                 Piece::From(reference) => {
-                    let words = SharedString::from(reference_words(&definition, reference));
+                    let words = shown(result_words(&definition, reference));
                     let dom = format!("workflow-step-{}-piece-{chip_at}", owner.dom());
                     let at = chip_at;
                     let mover = |earlier: bool| {
@@ -383,8 +385,9 @@ impl StepEditor {
                               _: &gpui_kit::ClickEvent,
                               _: &mut Window,
                               cx: &mut Context<Self>| {
-                            let built = this.piece_moved(&owner, at, earlier);
-                            this.send_or_say(&FieldId::Pieces(owner.clone()), built, cx);
+                            let build = |this: &Self| this.piece_moved(&owner, at, earlier);
+                            let field = FieldId::Pieces(owner.clone());
+                            this.send_reshaping(&field, None, build, cx);
                         }
                     };
                     let remove_from = owner.clone();
@@ -460,12 +463,10 @@ impl StepEditor {
                                 .tooltip("Take out of the text")
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
-                                        let built = this.piece_removed(&remove_from, at);
-                                        this.send_or_say(
-                                            &FieldId::Pieces(remove_from.clone()),
-                                            built,
-                                            cx,
-                                        );
+                                        let build =
+                                            |this: &Self| this.piece_removed(&remove_from, at);
+                                        let field = FieldId::Pieces(remove_from.clone());
+                                        this.send_reshaping(&field, None, build, cx);
                                     },
                                 )),
                             )
@@ -525,8 +526,8 @@ impl StepEditor {
         let Some(user) = self.step_id().cloned() else {
             return div().into_any_element();
         };
-        let steps: Vec<SourceStep> =
-            sources_for(&self.definition, &self.catalogue, &user, input, wanted);
+        let steps: Vec<EarlierStep> =
+            earlier_results(&self.definition, &self.catalogue, &user, input, wanted);
         let count: usize = steps.iter().map(|step| step.fields.len()).sum();
         let list = v_flex()
             .id("workflow-step-sources")
@@ -590,7 +591,7 @@ impl StepEditor {
                 cx,
             ));
             for source in fields {
-                let words = SharedString::from(source.words.clone());
+                let words = shown(source.words.clone());
                 let reference = source.reference.clone();
                 rows.push(
                     design::button(
@@ -636,6 +637,8 @@ impl StepEditor {
         let Some(picker) = self.picker.take() else {
             return;
         };
+        // The words typed so far come first: the result goes in after them.
+        self.save_rows(None, cx);
         let (field, built) = match &picker {
             Picker::Fill(input) => (
                 FieldId::How(input.clone()),
@@ -798,6 +801,7 @@ impl StepEditor {
         }
         self.choosing_action = false;
         if let NewStep::Do(action) = picked {
+            self.save_rows(None, cx);
             let (built, notice) = self.action_changed(action);
             self.send_or_say(&FieldId::Action, built, cx);
             self.notice = notice.map(SharedString::from);

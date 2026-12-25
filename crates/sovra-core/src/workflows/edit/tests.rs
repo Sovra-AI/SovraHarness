@@ -2773,7 +2773,7 @@ fn a_step_that_can_do_more_or_can_no_longer_be_undone_is_a_widening() {
         [one(
             LooserClass,
             &["only"],
-            "Step 2 could make a change that can be undone before. Now it can do something that \
+            "Step 2 could make a change that has a way back before. Now it can do something that \
              cannot be undone."
         )]
     );
@@ -2809,7 +2809,7 @@ fn a_step_that_can_do_more_or_can_no_longer_be_undone_is_a_widening() {
             one(
                 UndoChanged,
                 &["only"],
-                "Undoing step 1 now does something else than it did before."
+                "The way back from step 1 is another one than it was before."
             ),
         ]
     );
@@ -2828,7 +2828,7 @@ fn a_step_that_can_do_more_or_can_no_longer_be_undone_is_a_widening() {
             one(
                 UndoChanged,
                 &["only"],
-                "Step 1 could be undone before. Now it cannot."
+                "There was a way back from step 1 before. Now there is none."
             ),
         ]
     );
@@ -3365,3 +3365,6 @@ fn the_largest_workflow_takes_an_edit_quickly() {
     assert!(started.elapsed() < Duration::from_secs(1));
     assert_eq!(refusal.kind, RefusalKind::TooManySteps);
 }
+
+// What a step can come to run ahead of.
+mod order;

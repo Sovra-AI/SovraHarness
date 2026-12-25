@@ -677,10 +677,14 @@ impl Deriver {
         // Posting the same words again changes nothing, so a list read twice
         // neither adds an item nor raises the computer's notification again.
         derived.extend(questions.iter().map(|question| {
-            let title = if question.title.trim().is_empty() {
-                "A workflow needs you".to_owned()
-            } else {
-                format!("{} needs you", question.title)
+            // A question asked while a workflow is being tried says so: its
+            // answer counts only for the try, and nothing is changed by it.
+            let named = !question.title.trim().is_empty();
+            let title = match (question.trial, named) {
+                (true, true) => format!("Trying {}", question.title),
+                (true, false) => "Trying a workflow".to_owned(),
+                (false, true) => format!("{} needs you", question.title),
+                (false, false) => "A workflow needs you".to_owned(),
             };
             Derived::Post(Notification::new(
                 workflow_question_key(&question.key()),

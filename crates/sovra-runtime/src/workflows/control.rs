@@ -12,9 +12,11 @@ use std::collections::BTreeMap;
 use sovra_core::Timestamp;
 use sovra_core::group::ContentHash;
 use sovra_core::workflows::{
-    DefinitionHash, Outcome, RunEvent, RunId, RunIndex, RunState, StartClaim, StartedBy,
+    ActedFrom, DefinitionHash, Outcome, RunEvent, RunId, RunIndex, RunState, StartClaim, StartedBy,
     TriggerEventId, Who, WorkflowError, WorkflowId, WorkflowStore,
 };
+
+use super::signals::StoppedBy;
 
 /// The workflow a marker run belongs to. A workflow a person makes can only
 /// use small letters, digits, "-" and "_" in its short name, so the dot keeps
@@ -30,13 +32,14 @@ pub(super) fn is_marker(workflow: &WorkflowId) -> bool {
     workflow.as_str() == MARKER_WORKFLOW
 }
 
-/// Records that `by` stopped everything. `run` must never have been used.
+/// Records that `by` stopped everything, and from where: the marker is a run
+/// they started. `run` must never have been used.
 pub(super) async fn remember_stop(
     store: &dyn WorkflowStore,
     run: RunId,
     owner: u64,
     at: Timestamp,
-    by: Who,
+    by: StoppedBy,
 ) -> Result<(), WorkflowError> {
     let workflow = WorkflowId::new(MARKER_WORKFLOW);
     let trigger = TriggerEventId::by_hand(run.as_str());
@@ -50,7 +53,10 @@ pub(super) async fn remember_stop(
             definition: DefinitionHash(ContentHash::of(MARKER_WORKFLOW.as_bytes())),
             trigger: trigger.clone(),
             input: BTreeMap::new(),
-            started_by: StartedBy::ByHand { by },
+            started_by: StartedBy::ByHand {
+                by: by.who,
+                from: by.from,
+            },
             run_time_ms: MARKER_KEPT_MS,
             actions: BTreeMap::new(),
             // A marker is a real run in the journal's eyes, never a trial.
@@ -66,14 +72,20 @@ pub(super) async fn remember_stop(
     }
 }
 
-/// Who stopped everything, when a marker run is among the runs in progress.
+/// Who stopped everything and from where, when a marker run is among the runs
+/// in progress.
 ///
 /// A marker that cannot be read still counts: everything stays stopped, and
 /// the person who lets workflows run again is told why that did not work.
 pub(super) async fn stopped_by(
     store: &dyn WorkflowStore,
     in_progress: &[(RunId, WorkflowId)],
-) -> Option<Who> {
+) -> Option<StoppedBy> {
+    // What is said of a marker nobody can read.
+    let by_me = || StoppedBy {
+        who: Who::Me,
+        from: ActedFrom::ThisComputer,
+    };
     let mut stopped = None;
     for (run, workflow) in in_progress {
         if !is_marker(workflow) {
@@ -81,10 +93,13 @@ pub(super) async fn stopped_by(
         }
         let by = match store.load(run).await.and_then(|stored| stored.state()) {
             Ok(state) => match state.started_by() {
-                Some(StartedBy::ByHand { by }) => by.clone(),
-                Some(StartedBy::AtATime { .. }) | None => Who::Me,
+                Some(StartedBy::ByHand { by, from }) => StoppedBy {
+                    who: by.clone(),
+                    from: from.clone(),
+                },
+                Some(StartedBy::AtATime { .. }) | None => by_me(),
             },
-            Err(_) => Who::Me,
+            Err(_) => by_me(),
         };
         stopped.get_or_insert(by);
     }

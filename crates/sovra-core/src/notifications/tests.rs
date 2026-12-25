@@ -811,7 +811,40 @@ fn workflow_question(run: &str, title: &str, words: &str) -> QuestionRow {
         expires_at: None,
         when_expired: None,
         content: crate::group::ContentHash([7; 32]),
+        trial: false,
     }
+}
+
+#[test]
+fn a_question_asked_while_a_workflow_is_tried_says_so_behind_the_bell() {
+    let mut deriver = Deriver::default();
+    let titles = |deriver: &mut Deriver, rows: &[QuestionRow]| -> Vec<String> {
+        deriver
+            .observe(&questions(rows), Timestamp(1))
+            .into_iter()
+            .filter_map(|derived| match derived {
+                Derived::Post(item) => Some(item.title),
+                Derived::Retract(_) | Derived::Read(_) => None,
+            })
+            .collect()
+    };
+    let trying = QuestionRow {
+        trial: true,
+        ..workflow_question("t1", "Morning summary", "Send it now?")
+    };
+    let unnamed = QuestionRow {
+        trial: true,
+        ..workflow_question("t2", "", "Send it now?")
+    };
+    let real = workflow_question("r1", "Morning summary", "Send it now?");
+    assert_eq!(
+        titles(&mut deriver, &[real, trying, unnamed]),
+        [
+            "Morning summary needs you",
+            "Trying Morning summary",
+            "Trying a workflow"
+        ]
+    );
 }
 
 fn questions(rows: &[QuestionRow]) -> Event {

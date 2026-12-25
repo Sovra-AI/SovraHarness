@@ -48,7 +48,7 @@ pub use parse::{PlaceCheck, parse_edits, place_faults};
 pub use plan::{
     ASK_AGAIN, ApprovedPlan, AssumptionAnswer, BUILD_IT, CHANGE_THE_PLAN, ChangedAssumption,
     MAX_LEFT_ASSUMPTION_CHARS, NamedWorkflow, Plan, PlanCard, PlanCommand, PlanEvent, PlanFace,
-    PlanFact, PlanId, PlanStanding, Planning, PlansState, TurnFacts, shown,
+    PlanFact, PlanId, PlanStanding, Planning, PlansState, TurnFacts, within_bounds,
 };
 pub use reading::{ReadAsk, listing, reading};
 

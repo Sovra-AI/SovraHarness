@@ -14,11 +14,11 @@ use std::sync::atomic::AtomicI64;
 use std::time::Duration;
 
 use sovra_core::workflows::{
-    Answer, Choice, Definition, Effect, JournalEntry, MAX_LISTED_WORDS_BYTES, MAX_RUNS_LISTED,
-    Outcome, RunCursor, RunEnding, RunEvent, RunId, RunIndex, RunListing, RunProgress, RunState,
-    RunSummary, StartClaim, StartedBy, Step, StepId, StepPlanned, TriggerEventId, Value, WaitFor,
-    WaitOpened, WaitStep, Who, WorkflowError, WorkflowId, WorkflowStore, fold, next, run_view,
-    start, start_trial,
+    ActedFrom, Answer, Choice, Definition, Effect, JournalEntry, MAX_LISTED_WORDS_BYTES,
+    MAX_RUNS_LISTED, Outcome, RunCursor, RunEnding, RunEvent, RunId, RunIndex, RunListing,
+    RunProgress, RunState, RunSummary, StartClaim, StartedBy, Step, StepId, StepPlanned,
+    TriggerEventId, Value, WaitFor, WaitOpened, WaitStep, Who, WorkflowError, WorkflowId,
+    WorkflowStore, fold, next, run_view, start, start_trial,
 };
 use sovra_core::{MemoryError, Timestamp};
 use surrealdb::types::SurrealValue;
@@ -70,6 +70,7 @@ impl Journal {
                 press,
                 BTreeMap::new(),
                 Who::Me,
+                ActedFrom::ThisComputer,
             )
         } else {
             start(
@@ -78,7 +79,10 @@ impl Journal {
                 RunId::from(run),
                 TriggerEventId::by_hand(press),
                 BTreeMap::new(),
-                StartedBy::ByHand { by: Who::Me },
+                StartedBy::ByHand {
+                    by: Who::Me,
+                    from: ActedFrom::ThisComputer,
+                },
             )
         }
         .expect("the checker lets this workflow start");
@@ -143,6 +147,7 @@ impl Journal {
         self.write(RunEvent::WaitAnswered {
             wait: wait.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer,
             content: wait.content,
         });
@@ -374,7 +379,10 @@ async fn a_listed_run_says_what_the_run_read_back_says() {
     let trouble = stuck.open_wait();
     journals.push((stuck, Some(RunProgress::NeedsPerson)));
     let mut stopping = Journal::started(one_step("notify.show"), "stopping", "p5", 1_000, false);
-    stopping.write(RunEvent::Stopped { by: Who::Me });
+    stopping.write(RunEvent::Stopped {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+    });
     journals.push((stopping, Some(RunProgress::Stopping)));
 
     // Ended, each way.
@@ -388,7 +396,10 @@ async fn a_listed_run_says_what_the_run_read_back_says() {
     refused.run_to_its_end();
     journals.push((refused, None));
     let mut stopped = Journal::started(one_step("notify.show"), "stopped", "p8", 1_000, false);
-    stopped.write(RunEvent::Stopped { by: Who::Me });
+    stopped.write(RunEvent::Stopped {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+    });
     stopped.run_to_its_end();
     journals.push((stopped, None));
     let mut failed = Journal::started(one_try, "failed", "p9", 1_000, false);
@@ -1468,6 +1479,7 @@ async fn a_folder_written_before_the_list_existed_is_brought_up_to_date_when_ope
         RunEvent::WaitAnswered {
             wait: open_wait.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer: Answer::No,
             content: open_wait.content,
         },

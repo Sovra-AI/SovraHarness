@@ -656,7 +656,9 @@ const fn class_words(class: EffectClass) -> &'static str {
     match class {
         EffectClass::Reads => "Only reads. It changes nothing.",
         EffectClass::RepeatSafe => "Changes something, and doing it twice is the same as once.",
-        EffectClass::CanBeUndone => "Changes something, and Sovra can put it back.",
+        EffectClass::CanBeUndone => {
+            "Changes something. There is a way back, but Sovra cannot do it for the person yet."
+        }
         EffectClass::Final => {
             "Cannot be undone. It needs a yes-or-no Ask me first directly before it, one that \
              stops the workflow when nobody answers."
@@ -668,7 +670,7 @@ const fn stricter_words(class: EffectClass) -> &'static str {
     match class {
         EffectClass::Reads => "it only reads",
         EffectClass::RepeatSafe => "it changes something and is safe to repeat",
-        EffectClass::CanBeUndone => "it changes something and can be put back",
+        EffectClass::CanBeUndone => "it changes something and has a way back",
         EffectClass::Final => {
             "it cannot be undone, and needs a yes-or-no Ask me first directly before it"
         }

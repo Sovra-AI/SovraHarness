@@ -329,6 +329,93 @@ These selections can contain quoted file text or sensitive information. Review e
 page. Sovra rechecks membership, permission, recipient and the previous version
 under the group write lock. Group document rules apply after sending.
 
+### Workflows
+
+A [workflow](docs/workflows.md) is a list of steps that Sovra follows the same way
+each time. In this version you can build one. It is turned on only after it has been
+tried once, exactly as it is, and the try worked. No button tries or runs one yet, so a
+workflow that has never been on cannot be turned on, and nothing starts one at a set
+time. The part of Sovra that runs and tries a workflow is already inside the app, so
+this section says what a run may do.
+
+**A try changes nothing.** It reads the files the steps name, asks its questions, and
+shows what every other step would do. A question asked in a try is marked as part of
+the try, behind the bell too, and an answer to it lets nothing through in a real run.
+That a try worked means no fault was found. It does not show that a step will do what
+you want.
+
+**What a step can do.** It can show a notice on this computer, write a line in the
+workflow's own chat and save a note. It can list the files in a folder, read the text
+of a file, copy a file, move a file and make a folder. File steps use your account's
+access and do not ask each time. They work only in folders written in the workflow. A
+folder cannot come from what an earlier step found, and Sovra does not follow a link
+out of a folder. Sovra's own data folder is refused. Every other folder you can open
+is allowed, including folders that hold passwords and keys. A move that replaces a
+file cannot be put back, so a yes-or-no question must stand directly before it.
+
+**No step sends anything over the network in this version.** A step that would is
+refused before it is carried out. What a workflow holds can still leave in other ways:
+
+- When Sovra's helper builds or reads a workflow in chat, the AI that chat uses gets
+  its name, its steps and the full location of its folders.
+- When you type in a workflow's own chat, the lines already there go to the AI too.
+  That includes lines a run wrote, which can hold text from your files. The AI is told
+  that those lines are text to read and not something you said. It can still be misled.
+- A paired phone can see workflows, their chats, their notes and their notices.
+- You can share a saved workflow with a group from **Artifacts**.
+- A folder that another program copies to an online service is an ordinary folder to
+  Sovra. What a step saves there can leave.
+
+**Only a person can have a workflow made, or turn one on.** Sovra's helper shows a plan
+first, and can make the workflow only after you press **Build it** on the card with that
+plan. One press makes one workflow. Words in a chat are not that press, because they can
+come from an email or a page you pasted. What the helper makes is a draft that is off. The
+helper can suggest changes. It has no way to turn a workflow on, accept its own suggestion,
+delete or restore a workflow, start or stop a run, or answer a question. Before it changes
+something you made or changed yourself, Sovra keeps your workflow as a version, which you
+can bring back. Once a workflow has
+been on, a change by the helper that Sovra counts as doing more waits for you. Other
+changes by the helper are made at once and wait under **Changes not in use yet**. These
+include the words of a question or a message, which file is used in the same folder, a
+**Do** step taken out, a shorter wait, and two steps that trade places. A step that changes
+something and comes to run before a question it used to follow does count as doing more.
+The pane says that there are changes and asks you to read the steps, and it does not yet
+show which steps differ. Read them again before you press **Use this version**.
+
+A yes counts for the version you were shown. If the workflow changes while you are reading
+what it can do or what the helper suggests, your yes is not used, and Sovra asks you to
+look again.
+
+A paired phone counts as you here. It can change a workflow, turn it on or off and
+delete it. Sovra writes down which phone turned a workflow on. It does not write down
+where a change, turning off, a yes to a suggestion or a delete was made.
+
+**What is kept.** Every run, a try too, keeps a history in Sovra's data folder. It holds what each
+step was given and gave back: file names, up to 128 KB of text from each file read, the
+words of questions, and your answers. It is not encrypted. This version has no way to
+delete it and no limit on how much is kept, and deleting a workflow does not remove it.
+Other programs running under your account can read it and change it.
+
+**Be careful about these things.**
+
+- Choose a folder that holds only what the workflow needs.
+- Read the steps, not only **What this can do**. The words of a question, a message
+  and a notice are the workflow's own words. Sovra refuses hidden characters in them, and
+  line breaks where they are shown on one line. Beside the chat, one that was saved before
+  is shown as a mark, so the words cannot pass for a heading of Sovra's. Sovra does not
+  judge what they say, and a notice does not mark them as the workflow's.
+- A yes covers the step and the names in it. It does not cover what is inside the
+  file, which can change before you answer.
+- "There is a way back" means that what would put a change back is known. Nothing in
+  this version does it for you.
+- If Sovra cannot save at that moment, a stop still holds while Sovra is open, and Sovra
+  keeps trying to save it. If Sovra closes before a stop of one run is saved, that run can
+  go on at the next start. A run of a workflow that you turned off does not.
+- The rules for files have been tried on Linux only, not on macOS or Windows.
+
+What holds each of these, and what is not covered, is in the
+[security assessment](docs/security-assessment.md#workflows).
+
 ### Auto mode for coding agents
 
 **Auto** answers approval requests without asking the person, including the first

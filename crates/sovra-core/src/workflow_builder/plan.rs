@@ -130,13 +130,18 @@ fn one_line_each(entries: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Text a model wrote, as a person is shown it: plain, with every character
-/// that hides written out, and cut when it is longer than a plan allows. A
-/// card read back from a saved chat goes through here like any other.
-pub fn shown(text: &str) -> String {
+/// Text a model wrote, cut when it is longer than a plan allows. A card read
+/// back from a saved chat goes through here like any other.
+pub fn within_bounds(text: &str) -> String {
     let start: String = text.chars().take(MAX_LEFT_ASSUMPTION_CHARS).collect();
     let more = if start.len() < text.len() { "…" } else { "" };
-    format!("{}{more}", visible(&start))
+    format!("{start}{more}")
+}
+
+/// Text a model wrote, as [`PlanCard::in_words`] writes it for a phone: plain,
+/// with every character that hides written out.
+fn shown(text: &str) -> String {
+    visible(&within_bounds(text)).into_owned()
 }
 
 // ---------------------------------------------------------------------------
@@ -569,7 +574,7 @@ impl PlanCard {
 }
 
 const PLAN_BUILT: &str =
-    "You pressed Build it, and the workflow was made. Open it to see its steps and turn it on.";
+    "You pressed Build it, and the workflow was made. It is off. Open it to see its steps.";
 
 /// What a card says under its plan, and so what it offers.
 #[derive(Debug, Clone, PartialEq, Eq)]

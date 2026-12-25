@@ -42,9 +42,9 @@ const SKILL: &str = "workflows";
 const WHAT: &str = "A workflow is a task Sovra does the same way every time. You describe it in your own words, the way you would tell a person.";
 const EXAMPLE: &str =
     "For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”";
-// Temporary (plan wave 2): remove the last sentence once a workflow can run
-// from this page.
-const HOW: &str = "Describe a task and Sovra's helper shows you a short plan. Press Build it on the plan and it makes a draft for you, or build one here by hand, step by step. Workflows cannot run yet.";
+// Temporary (plan wave 2): remove the last sentence once a workflow can be run
+// from the screen.
+const HOW: &str = "Describe a task and Sovra's helper shows you a short plan. Press Build it on the plan and it makes a draft for you, or build one here by hand: its steps, what each one says and when it starts. Workflows cannot be run from the screen yet.";
 const SKILL_OFF: &str = "The “Automate a task” skill is switched off, so there is nothing to start here. Turn it on in Skills to describe a task.";
 const NOT_READY: &str = "Sovra is not ready yet. Try again shortly.";
 const LOADING: &str = "Looking for your workflows…";
@@ -347,6 +347,7 @@ impl Shell {
             | DeskEvent::ProposalSettled { .. }
             | DeskEvent::TurnedOn { .. }
             | DeskEvent::TurnedOff { .. }
+            | DeskEvent::Tried { .. }
             | DeskEvent::Deleted { .. }
             | DeskEvent::FolderResolved { .. }
             | DeskEvent::Failed { .. } => {}
@@ -681,6 +682,9 @@ fn list(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     let marks = words::row_marks(one);
+    // A name can hold a line break or characters that do not show. What goes
+    // through `parts` is made fit to read there; the rest is made so here.
+    let called = words::visible(&one.shown_as);
     let about = h_flex()
         .w_full()
         .min_w_0()
@@ -710,7 +714,7 @@ fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
         .text_left()
         .whitespace_normal()
         .sovra_text(TextRole::SectionTitle, cx)
-        .child(one.shown_as.clone());
+        .child(called.to_string());
     let Some(problem) = &one.problem else {
         let id = one.id.clone();
         return design::button(("workflows-row", at), "", cx)
@@ -770,7 +774,7 @@ fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
                 .gap(t.space.small)
                 .children(one.on.then(|| {
                     design::button(("workflows-row-off", at), "Turn off", cx)
-                        .accessibility_label(format!("Turn off {}", one.shown_as))
+                        .accessibility_label(format!("Turn off {called}"))
                         .on_click(move |_, _, cx| {
                             send(DeskCommand::TurnOff { id: off.clone() }, cx);
                         })
@@ -786,9 +790,9 @@ fn row(at: usize, one: &WorkflowRow, cx: &mut Context<Shell>) -> AnyElement {
                         cx,
                     )
                     .accessibility_label(if armed {
-                        format!("Click again to delete {}", one.shown_as)
+                        format!("Click again to delete {called}")
                     } else {
-                        format!("Delete {}", one.shown_as)
+                        format!("Delete {called}")
                     })
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.delete_unreadable_workflow(&gone, cx);

@@ -564,6 +564,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
 | Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
 | Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
+| Turn a workflow on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own. No step sends anything over the network, and no screen starts a run yet ([Workflows](#workflows)) |
 
 **Review coverage and evidence limits.**
 The source review covered credential selection/storage, native OAuth, native
@@ -910,4 +911,242 @@ A paired phone can answer a terminal card that is already waiting in a chat, and
 Evidence: [screen rules](../crates/sovra-core/src/screens.rs),
 [screen runtime](../crates/sovra-runtime/src/screens.rs),
 [library downloads](../crates/sovra-runtime/src/screens/packages.rs).
+
+### Workflows
+
+This entry comes from reading the source of the workflow code on 25 December 2026. The
+tests named here were read and not run for it. No attack was tried on a running copy.
+Tests that need a link or a pipe run only where they are marked. The file rules have
+not been exercised on macOS or Windows.
+
+**The boundary.** A workflow is a saved list of steps. A person turns it on, and from
+then on its steps act with the person's own file access, without a card for each step.
+Its words may be written by a model, and its steps may read files that someone else
+wrote. In this version a person can build a workflow. Turning one on waits for a trial of
+exactly that version that worked. No screen sends the command that starts a run or the
+one that starts a trial, and nothing starts a run at a set time. The app does start the
+service that carries both out, so the rest of this entry is about what that service would
+do.
+
+**What a step can do.** Eleven actions exist and none leaves this computer: show a
+notice, write a line in the workflow's chat, save a note and remove it, list files, read
+text, copy a file and remove the copy, move a file and move it back, and make a folder.
+Three of these only put another back and cannot be steps.
+
+**Enforced in code:**
+
+- **Nothing leaves.** Every action says it stays on this computer
+  ([`builtin.rs`](../crates/sovra-core/src/workflows/builtin.rs)), and the driver refuses a
+  call that would leave, or one it does not know, before any runner is asked
+  ([`gate.rs`](../crates/sovra-runtime/src/workflows/gate.rs)). Tests:
+  `nothing_leaves_this_computer_or_needs_a_connection`,
+  `a_step_that_leaves_this_computer_is_refused_and_no_runner_is_called`. This is a
+  refusal of everything, not a judgment of what may go where.
+- **The helper cannot decide for the person.** Its requests have no form for turning on,
+  accepting, restoring, deleting, running, stopping or answering
+  ([`workflow_desk.rs`](../crates/sovra-core/src/workflow_desk.rs),
+  [`workflow_builder.rs`](../crates/sovra-runtime/src/workflow_builder.rs)). Its six tools
+  are offered only in the person's own chat while the person is there. Tests:
+  `nothing_the_helper_can_send_turns_a_workflow_on_or_changes_what_is_in_use`,
+  `nothing_the_helper_can_send_starts_stops_or_answers_a_run`,
+  `a_model_that_tries_everything_changes_nothing_it_may_not`,
+  `a_chat_that_comes_over_a_phone_service_is_not_given_the_tools`,
+  `the_tools_go_with_the_skill_in_the_persons_own_attended_chat`.
+- **A workflow is made only after a press.** The helper's request to make one is refused
+  unless the person pressed **Build it** on the latest plan in the same chat, and one press
+  makes one workflow. The approval is a command that only a screen sends; the helper has no
+  tool for it, and what is typed in a chat never counts as one
+  ([`plan.rs`](../crates/sovra-core/src/workflow_builder/plan.rs)). It is kept in memory, so
+  closing Sovra forgets it. It covers the plan, not each step built from it: the steps the
+  helper then adds are its own reading of the plan, on a draft that is off. Tests:
+  `only_an_approved_plan_makes_a_workflow_and_only_once`,
+  `a_workflow_is_made_only_from_a_plan_approved_in_the_same_chat_and_once`,
+  `two_calls_at_once_on_one_approval_make_one_workflow`,
+  `a_model_that_wants_to_build_without_the_press_never_does`.
+- **A change that is counted as doing more waits.** Once a workflow has been on, such a
+  change by the helper becomes a suggestion that only the person accepts
+  ([`edit.rs`](../crates/sovra-core/src/workflows/edit.rs)). Tests:
+  `a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted`,
+  `a_suggestion_is_accepted_only_for_the_workflow_it_was_read_beside`,
+  `a_question_that_is_removed_moved_or_weakened_is_a_widening`. A changing step that comes
+  to run before a question, a wait or a stop it used to come after is counted, whichever
+  edit does it: `every_way_ahead_of_a_question_a_wait_or_a_stop_is_said`,
+  `whatever_the_edits_a_step_that_gets_ahead_of_a_gate_is_always_said`.
+- **What a person made is kept before the helper changes it**, also in a workflow that has
+  never been on, where the helper's changes are made at once. Tests:
+  `what_a_person_made_is_kept_before_the_helper_changes_it_and_outlives_a_restart`,
+  `the_helper_changes_nothing_it_could_not_keep_first`.
+- **A run keeps to the version that was turned on.** The desk hands out that version by
+  its hash and never the copy being edited. Tests:
+  `a_press_is_refused_unless_the_workflow_is_on_and_is_what_the_person_sees`,
+  `a_run_finishes_on_the_version_it_started_with_when_a_new_one_is_turned_on`.
+- **A yes counts for what was read.** The sheets shown before a workflow is turned on, the
+  band of changes not in use and the band of a suggestion each keep the hash of the
+  version they were shown with. A yes for another version does nothing and says to look
+  again, and the desk compares the hash once more when a workflow is turned on
+  ([`pane.rs`](../crates/sovra-ui/src/workflow_panel/pane.rs)). Tests:
+  `a_yes_counts_only_for_the_version_that_was_read`,
+  `a_suggestion_is_answered_only_as_it_was_read`.
+- **A workflow's own words cannot pass for the pane's.** The card is drawn from its own
+  fields under four fixed headings, and every line of the pane, the picture, the step
+  list and the step editor shows a line break and a character that does not show as a
+  mark ([`words.rs`](../crates/sovra-ui/src/workflow_panel/words.rs)). Tests:
+  `a_workflows_own_words_never_pass_for_a_heading_of_the_card`,
+  `nothing_in_a_workflows_own_words_is_hidden_and_ordinary_words_are_left_alone`.
+- **A folder is written in the workflow.** The checker, the edits and the run each refuse
+  a folder that comes from an earlier step. Tests:
+  `a_folder_is_written_in_the_workflow_and_never_handed_on_by_a_step`,
+  `a_run_started_some_other_way_never_takes_a_folder_from_a_step`.
+- **File steps stay in their folder.** Each part of the location is opened without
+  following links, a name with a path in it is refused, only an ordinary file is read,
+  and nothing is replaced unless the step says so
+  ([`workflow_files`](../crates/sovra-files/src/workflow_files/mod.rs)). Tests:
+  `a_name_that_climbs_or_names_a_place_is_refused_before_anything_is_opened`; on Linux
+  and macOS builds, `a_name_that_is_a_link_out_of_the_folder_is_never_followed`,
+  `a_link_swapped_in_between_the_look_and_the_use_is_not_followed` and
+  `a_folder_swapped_for_a_link_while_it_is_open_changes_nothing_outside`; on Linux only,
+  `a_pipe_is_never_read_and_never_waited_on`.
+- **Sovra's own data folder is refused**, with every folder in it or around it
+  ([`own.rs`](../crates/sovra-files/src/workflow_files/own.rs)). Tests:
+  `sovras_own_folder_and_every_folder_in_it_or_around_it_is_refused`,
+  `a_workflow_pointed_at_sovras_own_folder_is_refused_and_changes_nothing`; on Linux and
+  macOS builds, `a_link_that_points_into_sovras_folder_does_not_get_round_it`.
+- **A step that counts as final needs a yes directly before it.** Today that is only a
+  move that replaces a file. A notice and a line in the chat cannot be taken back either,
+  and need no yes. The checker refuses the workflow without the question, and the run
+  refuses the step without the yes ([`check.rs`](../crates/sovra-core/src/workflows/check.rs),
+  [`run.rs`](../crates/sovra-core/src/workflows/run.rs)). An answer names one question of
+  one run by a hash of what was asked, counts once, and is refused when it is late.
+  Tests: `a_move_that_replaces_is_final_and_needs_a_yes_first`,
+  `a_yes_covers_exactly_the_step_that_is_started`,
+  `silence_lets_through_only_a_step_that_needed_no_yes`,
+  `an_answer_cannot_be_carried_to_another_run`, `an_answer_to_another_question_is_refused`,
+  `a_late_answer_is_refused_and_silence_stays_a_no`.
+- **One event starts one run**, and each workflow has limits on steps, time and runs in
+  a day. Tests: `the_same_event_delivered_twenty_times_at_once_starts_one_run`,
+  `the_daily_limit_puts_a_run_on_the_not_run_list_until_the_next_day`. A trial counts
+  toward none of these and has limits of its own: three of one workflow at once and a
+  hundred in a day. Tests:
+  `only_so_many_tries_of_a_workflow_go_at_once_and_a_press_sent_twice_is_not_one_more`,
+  `only_so_many_tries_of_a_workflow_start_in_one_day`.
+- **A stop holds from the moment it is asked for**, also while it cannot be saved: the
+  run starts nothing, and saving is tried until it works. Tests:
+  `a_stop_the_store_does_not_take_is_kept_and_the_run_never_goes_on`,
+  `everything_stays_stopped_while_the_store_takes_nothing`,
+  `runs_are_stopped_when_the_store_cannot_say_which_there_are`,
+  `turning_a_workflow_off_stops_its_runs_and_no_new_one_starts`,
+  `stopping_everything_stops_every_run_and_refuses_starts_until_resumed`,
+  `stopping_everything_holds_after_sovra_is_closed_and_opened_again`,
+  `a_stop_that_sovra_died_on_still_holds_after_the_restart`.
+- **Off holds after a restart.** Nothing carries runs on until every run of a workflow that
+  is off has its stop saved. Tests:
+  `a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart`,
+  `turning_off_goes_on_stopping_a_run_until_the_stop_is_saved`.
+- **A trial changes nothing.** The journal, the driver, the runner and the file actions
+  each refuse everything but a read. Tests:
+  `the_journal_of_a_trial_takes_the_start_of_nothing_but_a_read_for_every_action_and_class`,
+  `a_trial_run_has_nothing_but_a_read_carried_out`,
+  `a_trial_run_changes_no_file_and_no_folder_and_only_the_reads_answer`,
+  `trying_a_workflow_that_changes_files_changes_nothing_on_the_real_disk`.
+- **A question of a trial is told apart from a real one.** It is marked in the event a
+  card reads and in the title behind the bell, and it is hashed apart, so a yes to one is
+  refused by the other. Tests:
+  `a_question_asked_while_a_workflow_is_tried_says_so_behind_the_bell`,
+  `a_yes_given_to_a_try_is_no_yes_to_a_real_run_and_the_other_way_round`,
+  `a_yes_given_to_a_try_lets_nothing_through_in_a_real_run_on_the_real_database`.
+- **A workflow is turned on only after a trial of exactly that version worked**
+  ([`turn_on_blockers`](../crates/sovra-core/src/workflow_desk.rs)). Any change needs a new
+  trial. The version last turned on needs none. This holds a person to one look at what the
+  steps would do. It is no judgment of whether that is safe. Tests:
+  `a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked`,
+  `a_try_that_ends_after_the_workflow_was_changed_says_nothing_about_what_it_is_now`,
+  `a_try_that_a_restart_cut_short_never_counts_as_one_that_worked`.
+- **Text that looks like a key or a password is refused in a workflow**, and logs hold no
+  content of a run. Tests:
+  `text_that_looks_like_a_key_is_refused_and_never_reaches_the_disk`,
+  `the_log_names_the_action_and_how_it_ended_and_nothing_a_person_wrote`,
+  `what_an_entry_holds_is_never_written_to_the_log`. The check knows the forms of common
+  keys, and a password that follows the word that names it. It does not find every
+  password ([what passes](workflow-internals.md#passwords-in-a-sentence)), and it does not
+  look at what a run reads.
+- **A workflow's words cannot draw a line of Sovra's.** A workflow that holds characters
+  that do not show, or a line break in words that are shown on one line, cannot be turned
+  on, and an edit that brings either in is refused
+  ([`check/texts.rs`](../crates/sovra-core/src/workflows/check/texts.rs)). Apart from
+  that, every sentence, every line of the **What this can do** card and every line about
+  what a yes covers is written on one line, with a mark where a line break was and with
+  no double quote inside quoted words
+  ([`shown.rs`](../crates/sovra-core/src/workflows/shown.rs)). Tests:
+  `no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences`,
+  `no_word_of_a_workflow_starts_a_line_in_its_picture_or_its_undo_lane`,
+  `what_a_yes_covers_is_one_line_whatever_a_step_read`,
+  `the_checker_refuses_what_does_not_show_wherever_it_is`,
+  `an_edit_that_brings_such_text_in_is_refused_and_not_repeated`. The marks that emoji,
+  Persian and the scripts of India need are let through.
+- **Damaged history is found.** A run whose history lost or changed an entry is set aside
+  and does nothing more. Tests:
+  `a_journal_that_lost_an_entry_is_listed_as_damaged_and_not_driven`,
+  `a_journal_with_a_changed_entry_is_listed_as_damaged_and_not_driven`.
+
+**What is kept.** The database in Sovra's data folder holds the history of every run
+([store](../crates/sovra-store-surreal/src/workflows.rs)): what each step was given and
+gave back, up to 128 KB of text from each file read, file names, a fingerprint of each
+file moved or copied, the words of questions, and answers. It is not encrypted. No code
+deletes it, there is no limit on its total size, and deleting a workflow marks the saved
+workflow as deleted and leaves its history. The chain that finds damage has no secret in
+it. A program running under the same account can write a new history that passes.
+
+**What leaves by another way.** The AI a chat uses gets a workflow's names, steps and full
+folder locations when the helper reads or builds it. In a workflow's own chat, the AI
+gets the lines a run wrote there marked as a workflow's own words, to be read and not
+followed. That is a label a model reads, not an enforced barrier. A paired phone can read workflows, their chats, notes
+and notices. **Artifacts** can share a saved workflow with a group. An online or shared
+folder is treated as an ordinary folder.
+
+**Not protected in this version:**
+
+- The words of a question, a message and a notice are the workflow's own, and nothing
+  judges what they say. They are not marked as the workflow's own words in a question or
+  in a notice, and a notice does not name the workflow that showed it. The pane shows a
+  line break or a character that does not show as a mark, and so do the Workflows page and
+  the card with a plan. A notice and a line in the chat are drawn as they are.
+- Not every change by the helper that matters is counted as doing more. The words of a
+  question, a file name inside the same folder, a second use of an action that names no
+  folder, a shorter wait, and two changing steps that trade places are made at once. The
+  pane then says that nothing there lets the workflow do more and asks the person to read
+  the steps. It does not show which steps differ from the version in use.
+- Only Sovra's own data folder is refused. A workflow can be given a folder of keys,
+  browser data or programs that start with the computer. The
+  [Auto](../SECURITY.md#auto-mode-for-coding-agents) list of refused places is not used
+  here. A second development profile's folder is not refused either.
+- A yes covers the step, its folders and its names, and not what is in the file.
+- A stop that the store cannot take is in memory only until the store works again. If
+  Sovra closes before then, a stop of one run is lost, and that run goes on at the next
+  start. A run of a workflow that is off is stopped before anything takes it up again.
+- A paired phone can do what the pane offers, turning on and deleting included. Turning a
+  workflow on is recorded with the phone's name (test:
+  `a_workflow_turned_on_from_a_phone_is_recorded_as_turned_on_there`). Where a change,
+  turning off, a yes to a suggestion or a delete was made is not recorded.
+- A copy has the default permissions for new files until those of the original are set on
+  it. On Linux and macOS it can then still be run as a program if the original could.
+- The records of file actions have owner-only permissions on Linux and macOS, not on
+  Windows. Files joined by a hard link are not looked for.
+
+**Accepted and written down.** Putting the whole database back to an older copy, a power
+cut in the middle of a write, and a folder shared from another computer are listed in
+[Workflow internals](workflow-internals.md) as not detected or not judged.
+
+**Not built.** Connected services, web requests, model steps, code steps and devices in a
+workflow; the check that would decide what may leave and to where; marks that follow
+text from outside; putting a step back; starting at a set time; deleting run history; and
+the screens for running, trying, watching and answering. The card says "There is a way
+back, but Sovra cannot do it for you yet" of a change whose way back is known. None of
+those later parts is assessed here.
+
+Evidence: [desk](../crates/sovra-runtime/src/workflow_desk.rs),
+[driver](../crates/sovra-runtime/src/workflows/driver.rs),
+[run service](../crates/sovra-runtime/src/workflow_runs.rs),
+[action runner](../crates/sovra-runtime/src/workflow_actions/mod.rs),
+[helper tools](../crates/sovra-adk/src/workflows.rs),
+[pane](../crates/sovra-ui/src/workflow_panel/pane.rs).
 

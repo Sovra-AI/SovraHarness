@@ -8,8 +8,8 @@
 //! kept by the plan's own name, so they are still there after another chat.
 //!
 //! The lines and the assumptions were written by a model. They are drawn as
-//! plain text through [`shown`], each in a line of its own, and never inside a
-//! sentence or a button of Sovra's.
+//! plain text through [`parts::words`], which marks what does not show, each in
+//! a line of its own, and never inside a sentence or a button of Sovra's.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -23,10 +23,9 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
     canvas, div,
 };
-use sovra_core::code::visible::hides_something;
 use sovra_core::workflow_builder::{
     ASK_AGAIN, AssumptionAnswer, BUILD_IT, CHANGE_THE_PLAN, PlanCard, PlanCommand, PlanFace,
-    PlanId, PlanStanding, shown,
+    PlanId, PlanStanding, within_bounds,
 };
 use sovra_core::{Command, WorkspaceState};
 
@@ -35,10 +34,11 @@ use crate::chat_view::ChatPresentation;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 use crate::workflow_panel::parts::{self, Tone};
+use crate::workflow_panel::words;
 
 const NOT_READY: &str = "Sovra is not ready yet. Try again shortly.";
 /// Said once on a card that has something hidden in it.
-const HIDDEN: &str = "This plan has hidden characters, written here as \\u{…}. Make sure you know \
+const HIDDEN: &str = "This plan has hidden characters, marked where they are. Make sure you know \
      why before you press Build it.";
 
 /// What the person has made of one plan so far.
@@ -470,7 +470,7 @@ pub(crate) fn render(
                 .children(card.lines.iter().enumerate().map(|(at, line)| {
                     parts::words(
                         id("line", place, at),
-                        format!("{}. {}", at + 1, shown(line)),
+                        format!("{}. {}", at + 1, within_bounds(line)),
                         Role::ListItem,
                         TextRole::Body,
                         Tone::Plain,
@@ -513,7 +513,7 @@ pub(crate) fn render(
         .lines
         .iter()
         .chain(&card.assumptions)
-        .any(|text| hides_something(text))
+        .any(|text| words::has_hidden(text))
     {
         body = body.child(parts::words(
             ("workflow-plan-hidden", place.widget),
@@ -699,7 +699,7 @@ fn assumed(card: &PlanCard, at: usize, place: Place, cx: &mut Context<Shell>) ->
     let text = card.assumptions.get(at).map_or("", String::as_str);
     parts::words(
         id("assumption", place, at),
-        shown(text),
+        within_bounds(text),
         Role::Note,
         TextRole::Body,
         Tone::Plain,
@@ -748,7 +748,7 @@ fn assumption(
     }
     let mut line = parts::words(
         id("assumption", place, at),
-        shown(text),
+        within_bounds(text),
         Role::Note,
         TextRole::Body,
         if taken_out { Tone::Quiet } else { Tone::Plain },
