@@ -779,7 +779,10 @@ fn a_press_is_refused_unless_the_workflow_is_on_and_is_what_the_person_sees() {
 
     // Turned off again.
     assert!(matches!(
-        screen.desk(DeskCommand::TurnOff { id: on.id.clone() }),
+        screen.desk(DeskCommand::TurnOff {
+            id: on.id.clone(),
+            by: PersonAt::ThisComputer
+        }),
         DeskEvent::TurnedOff { .. }
     ));
     screen.press(&on, "press-4");
@@ -1127,7 +1130,10 @@ fn turning_a_workflow_off_stops_its_runs_and_no_new_one_starts() {
     screen.question(&run);
 
     assert!(matches!(
-        screen.desk(DeskCommand::TurnOff { id: on.id.clone() }),
+        screen.desk(DeskCommand::TurnOff {
+            id: on.id.clone(),
+            by: PersonAt::ThisComputer
+        }),
         DeskEvent::TurnedOff { .. }
     ));
     let (what, stopped) = screen.next(|event| match event {
@@ -1529,7 +1535,10 @@ fn a_workflow_turned_off_before_the_driver_was_up_has_its_runs_stopped_once_it_i
 
     let (mut screen, giver) = computer.start_before_the_store();
     assert!(matches!(
-        screen.desk(DeskCommand::TurnOff { id: on.id.clone() }),
+        screen.desk(DeskCommand::TurnOff {
+            id: on.id.clone(),
+            by: PersonAt::ThisComputer
+        }),
         DeskEvent::TurnedOff { .. }
     ));
     giver.give(computer.store());
@@ -2772,7 +2781,10 @@ fn turning_off_goes_on_stopping_a_run_until_the_stop_is_saved() {
 
     computer.disk.break_appends(true);
     assert!(matches!(
-        screen.desk(DeskCommand::TurnOff { id: on.id.clone() }),
+        screen.desk(DeskCommand::TurnOff {
+            id: on.id.clone(),
+            by: PersonAt::ThisComputer
+        }),
         DeskEvent::TurnedOff { .. }
     ));
     // The person is told that it has not held yet, and that Sovra goes on.
@@ -2784,25 +2796,57 @@ fn turning_off_goes_on_stopping_a_run_until_the_stop_is_saved() {
     assert_eq!(*which, run);
     assert_eq!(
         why,
-        "Sovra could not write down that this run is stopped, so it may still go on. Sovra goes \
-         on trying to stop it."
+        "Sovra could not write this stop down yet. The run starts nothing more while Sovra is \
+         open, and Sovra keeps trying to write it down."
     );
     assert_eq!(kinds(&computer.disk, &run).last(), Some(&"asked"));
 
-    // Nobody presses anything again. Once the disk takes it, the run stops.
+    // Nobody presses anything again. Once the disk takes it, the run stops,
+    // and the screen that watches it is shown that it has.
     computer.disk.break_appends(false);
-    let (stopped, not_yet) = stopped_for(&mut screen, &on.id);
-    assert_eq!(stopped, std::slice::from_ref(&run));
-    assert_eq!(not_yet, Vec::new());
-    wait_for("the run to end", || {
-        kinds(&computer.disk, &run).last() == Some(&"ended")
-    });
+    assert_eq!(screen.ended(&run), "You stopped it.");
+    assert_eq!(kinds(&computer.disk, &run).last(), Some(&"ended"));
     assert_eq!(computer.script.said(), ["Starting"]);
     screen.close();
 }
 
 #[test]
-fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
+fn turning_off_asks_again_when_the_store_cannot_say_which_runs_there_are() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("Off with no list");
+    computer.disk.break_lists(true);
+    screen.desk(DeskCommand::TurnOff {
+        id: on.id.clone(),
+        by: PersonAt::ThisComputer,
+    });
+    // Nothing is known to have been stopped, so that is not what is said.
+    let told = screen.next(|event| match event {
+        WorkflowEvent::Failed { message } => Some(message.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        told,
+        "A workflow was turned off, and Sovra could not find its runs to stop them yet. It goes \
+         on trying."
+    );
+    // Turned on again meanwhile, its runs are wanted, and none is stopped.
+    computer.disk.break_lists(false);
+    let now = opened(&mut screen, &on.id);
+    let on = screen.turn_on(&now);
+    let run = screen.started(&on, "press-1");
+    let question = screen.question(&run);
+    pause(Duration::from_millis(200));
+    screen.answer(&question, Answer::Yes);
+    screen.ended(&run);
+    assert_eq!(computer.script.said(), ["Starting", "Done"]);
+    screen.close();
+}
+
+/// A computer on which Sovra was closed in the middle of a run's first step,
+/// just after the workflow was turned off on a phone, and before the stop
+/// could be saved. Gives back the workflow and the run.
+fn closed_while_turning_off() -> (Computer, WorkflowId, RunId) {
     let computer = Computer::that_keeps_workflows();
     let gate = computer.script.hold_reads();
     let mut screen = computer.start();
@@ -2810,6 +2854,7 @@ fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
         "Off, then closed",
         vec![read_a_file("read"), say("last", "Done")],
     );
+    // The try before it is turned on reads too, and is let go at once.
     gate.notify_one();
     let on = screen.turn_on(&made);
     let run = screen.started(&on, "press-1");
@@ -2821,13 +2866,52 @@ fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
             .filter(|watched| watched.run == run && watched.steps[0].state == StepState::Running)
             .map(|_| ())
     });
-    // In the middle of its first step the workflow is turned off, the stop
-    // cannot be saved, and Sovra is closed.
     computer.disk.break_appends(true);
-    screen.desk(DeskCommand::TurnOff { id: on.id.clone() });
-    stopped_for(&mut screen, &on.id);
+    screen.desk(DeskCommand::TurnOff {
+        id: on.id.clone(),
+        by: PersonAt::Phone {
+            device: "Sam's phone".into(),
+        },
+    });
+    let (_, not_yet) = stopped_for(&mut screen, &on.id);
+    assert_eq!(not_yet.len(), 1, "the stop is not saved");
     screen.close();
     computer.script.hold_nothing();
+    assert_eq!(kinds(&computer.disk, &run), ["started", "planned"]);
+    (computer, on.id, run)
+}
+
+#[test]
+fn a_run_of_a_workflow_that_is_off_waits_for_a_store_that_cannot_list_runs_after_a_restart() {
+    let (computer, id, run) = closed_while_turning_off();
+    let calls = computer.script.calls();
+    // Everything can be written again, and nobody can be told which runs
+    // there are: Sovra cannot know that one has to be stopped.
+    computer.disk.break_appends(false);
+    computer.disk.break_lists(true);
+    let mut screen = computer.start_with(WorkflowStoreTaker::ready(computer.store()));
+    pause(Duration::from_millis(400));
+    assert_eq!(
+        kinds(&computer.disk, &run),
+        ["started", "planned"],
+        "nothing takes the run up"
+    );
+    assert_eq!(computer.script.calls(), calls);
+
+    // Once it can, the run is stopped before it is taken up.
+    computer.disk.break_lists(false);
+    let (stopped, _) = stopped_for(&mut screen, &id);
+    assert_eq!(stopped, std::slice::from_ref(&run));
+    wait_for("the driver to end the run", || {
+        kinds(&computer.disk, &run).last() == Some(&"ended")
+    });
+    assert_eq!(computer.script.calls(), calls, "no step was done again");
+    screen.close();
+}
+
+#[test]
+fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
+    let (computer, id, run) = closed_while_turning_off();
     let calls = computer.script.calls();
 
     // Sovra starts, and still cannot save. It runs nothing, and says why.
@@ -2843,7 +2927,7 @@ fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
     );
     // Once it can, the run is stopped before anything takes it up.
     computer.disk.break_appends(false);
-    let (stopped, not_yet) = stopped_for(&mut screen, &on.id);
+    let (stopped, not_yet) = stopped_for(&mut screen, &id);
     assert_eq!(stopped, std::slice::from_ref(&run));
     assert_eq!(not_yet, Vec::new());
     wait_for("the driver to end the run", || {
@@ -2857,9 +2941,13 @@ fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
     );
     assert_eq!(computer.script.calls(), calls, "no step was done again");
     assert_eq!(computer.script.said(), Vec::<String>::new());
+    // Its history says where the workflow was turned off, also across the
+    // restart.
+    screen.send(WorkflowCommand::OpenRun { run: run.clone() });
+    assert_eq!(screen.ended(&run), "You stopped it, from Sam's phone.");
 
     // Everything else works: turned on again, it runs from the start.
-    let now = opened(&mut screen, &on.id);
+    let now = opened(&mut screen, &id);
     assert!(!now.on);
     let on = screen.turn_on(&now);
     let run = screen.started(&on, "press-2");

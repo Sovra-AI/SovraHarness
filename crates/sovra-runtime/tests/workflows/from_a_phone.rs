@@ -22,7 +22,7 @@ use sovra_runtime::{
 use super::support::{
     CrashPoint, Disk, Life, Rig, Store, all_waiting, ask, ended, question, tell, until, workflow,
 };
-use crate::workflow_desk::{Events, recv, stop, wait_ready};
+use crate::workflow_desk::{Events, recv, stop, try_it, wait_ready};
 
 const PHONE: &str = "Sam's phone";
 
@@ -303,6 +303,8 @@ impl Sovra {
             edits,
             by: Proposer::Person,
         });
+        // A workflow is tried once before it is turned on.
+        let built = try_it(&self.client, &self.events, &built).expect("the try is noted");
         self.desk(DeskCommand::TurnOn {
             id: built.id.clone(),
             seen: built.hash,
@@ -412,6 +414,26 @@ fn a_command_given_on_a_phone_is_written_down_as_given_there() {
             "stop {index}"
         );
     }
+    stop(&sovra.client, &sovra.events);
+}
+
+#[test]
+fn a_workflow_turned_off_on_a_phone_says_so_in_the_runs_it_stops() {
+    let sovra = Sovra::start();
+    let on = sovra.turned_on(vec![ask("ask")]);
+    let (run, _) = sovra.started_on_the_phone(&on, "press-1");
+    sovra
+        .client
+        .send(Command::WorkflowDesk(DeskCommand::TurnOff {
+            id: on.id.clone(),
+            by: on_the_phone(),
+        }))
+        .expect("the runtime takes desk commands");
+    sovra.stopped();
+    assert_eq!(
+        places(&sovra.disk, &run),
+        [("started", phone()), ("stopped", phone())]
+    );
     stop(&sovra.client, &sovra.events);
 }
 

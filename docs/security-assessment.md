@@ -1030,6 +1030,7 @@ Three of these only put another back and cannot be steps.
 - **Off holds after a restart.** Nothing carries runs on until every run of a workflow that
   is off has its stop saved. Tests:
   `a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart`,
+  `a_run_of_a_workflow_that_is_off_waits_for_a_store_that_cannot_list_runs_after_a_restart`,
   `turning_off_goes_on_stopping_a_run_until_the_stop_is_saved`.
 - **A trial changes nothing.** The journal, the driver, the runner and the file actions
   each refuse everything but a read. Tests:
@@ -1114,8 +1115,10 @@ folder is treated as an ordinary folder.
   start. A run of a workflow that is off is stopped before anything takes it up again.
 - A paired phone can do what the pane offers, turning on and deleting included. Turning a
   workflow on is recorded with the phone's name (test:
-  `a_workflow_turned_on_from_a_phone_is_recorded_as_turned_on_there`). Where a change,
-  turning off, a yes to a suggestion or a delete was made is not recorded.
+  `a_workflow_turned_on_from_a_phone_is_recorded_as_turned_on_there`), and so is turning
+  one off, in the runs it stops as well (test:
+  `a_workflow_turned_off_on_a_phone_says_so_in_the_runs_it_stops`). Where a change, a yes
+  to a suggestion or a delete was made is not recorded.
 - A copy has the default permissions for new files until those of the original are set on
   it. On Linux and macOS it can then still be run as a program if the original could.
 - The records of file actions have owner-only permissions on Linux and macOS, not on

@@ -32,6 +32,7 @@ fn standing(on: bool, in_use: Option<&Definition>) -> WorkflowStanding {
         id: workflow(),
         title: "Say hello".into(),
         on,
+        turned_off: None,
         in_use: in_use.map(|definition| InUseVersion {
             in_use: InUse {
                 hash: definition.hash(),

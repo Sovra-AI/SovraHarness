@@ -179,6 +179,7 @@ pub enum DeskCommand {
     },
     TurnOff {
         id: WorkflowId,
+        by: PersonAt,
     },
     /// Move the workflow out of sight. It must be off.
     Delete {
@@ -643,6 +644,13 @@ pub struct InUse {
     pub at: Timestamp,
 }
 
+/// Where and when a workflow was last turned off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnedOff {
+    pub by: PersonAt,
+    pub at: Timestamp,
+}
+
 /// Why a version was kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -702,6 +710,10 @@ pub struct DeskRecord {
     /// can still say what has changed since.
     #[serde(default)]
     pub in_use: Option<InUse>,
+    /// Where it was turned off, while it is off. `None` for a workflow that
+    /// was never on, and for one turned off before this was written down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turned_off: Option<TurnedOff>,
     /// Who has changed the working copy since the last kept version.
     #[serde(default)]
     pub since_version: Authors,
@@ -820,6 +832,7 @@ impl DeskRecord {
     /// Puts kept version `version` into use.
     pub fn turn_on(&mut self, hash: DefinitionHash, version: u32, by: PersonAt, at: Timestamp) {
         self.on = true;
+        self.turned_off = None;
         self.in_use = Some(InUse {
             hash,
             version,
@@ -828,8 +841,9 @@ impl DeskRecord {
         });
     }
 
-    pub fn turn_off(&mut self) {
+    pub fn turn_off(&mut self, by: PersonAt, at: Timestamp) {
         self.on = false;
+        self.turned_off = Some(TurnedOff { by, at });
     }
 
     /// Keeps a suggestion for the person and gives it its name.
@@ -981,6 +995,8 @@ pub struct WorkflowView {
     pub on: bool,
     /// The version last turned on. Still there when the workflow is off.
     pub in_use: Option<InUse>,
+    /// Where and when it was turned off, while it is off.
+    pub turned_off: Option<TurnedOff>,
     /// On, and the working copy is not the version in use.
     pub changes_not_in_use: bool,
     /// What the working copy can do that the version last turned on could not.
@@ -1094,6 +1110,7 @@ pub fn view_where(
         report,
         on: record.on,
         in_use: record.in_use.clone(),
+        turned_off: record.turned_off.clone(),
         changes_not_in_use: record.on
             && record
                 .in_use
@@ -1566,6 +1583,8 @@ pub struct WorkflowStanding {
     /// The working copy's title, for a sentence about this workflow.
     pub title: String,
     pub on: bool,
+    /// Where it was turned off, while it is off.
+    pub turned_off: Option<TurnedOff>,
     /// The version last turned on. `None` when it never was.
     pub in_use: Option<InUseVersion>,
 }
