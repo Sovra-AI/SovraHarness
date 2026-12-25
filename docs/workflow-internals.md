@@ -889,6 +889,11 @@ limits, an added question.
 - **A question that goes with its step is not missed.** A yes-or-no question
   taken out together with the step it covered leaves nothing uncovered, so it
   is not reported. Taken out while the step stays, it is.
+- **Order is compared only that far.** A question is tied to the step directly
+  after it. A later step that is moved ahead of the question, or ahead of an
+  **If** that can end the run, now runs in cases where it did not before, and
+  that is not reported. The helper's move is then made at once, and the pane
+  says that nothing the workflow can do has changed.
 - **A step is judged as the checker judges it**: by the worst it could do as
   it is written.
 - A step is numbered in the sentence as it is after the change. A step the
@@ -1394,6 +1399,10 @@ longer start a step.
 - **A stop returns once it is in the journal.** From then on the run starts
   nothing. An action already running is heard out, or given up on at its
   deadline, and the run then ends as stopped.
+- **A stop the store does not take is not kept.** Saving it is tried again
+  three times. After that whoever asked is told, and the run carries on once
+  the store works again, also while everything is stopped: only new starts
+  are refused then.
 - **"Stop everything" is remembered as a run.** The store port keeps runs and
   has no place for a setting. So stopping everything starts a marker run of a
   workflow called `sovra.stop-everything`, a name no person's workflow can
@@ -1516,7 +1525,7 @@ workflow, so both live here:
 | In the record | Means |
 | --- | --- |
 | `on` | Whether the workflow is on. Off until a person turns it on. |
-| `in_use` | The version last turned on: its hash, its number among the versions, who turned it on (at this computer, or on which phone) and when. It stays after turning off. |
+| `in_use` | The version last turned on: its hash, its number among the versions, who turned it on and when. The record can name a phone, but the pane always says this computer, for a press from a paired phone too. It stays after turning off. |
 | `since_version` | Whether the person, the helper or both have changed the working copy since the last version. |
 | `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before, what it can do that the version before could not (as sentences), and why it was kept. |
 | `proposals` | The helper's suggestions that wait: the edits, and when. |
@@ -1982,8 +1991,10 @@ hold whatever the model does:
 - **The desk decides every change**: the checked edits refuse what they
   refuse, and a change that lets a workflow that has been turned on do more
   waits for the person ([Who may change what](#who-may-change-what)).
-- **Only a person turns a workflow on**, and reads what it can do when they
-  do.
+- **Only a person turns a workflow on.** The pane shows what it can do first
+  when the helper built parts of a workflow that has never been on, and when
+  the version can do more than the one in use. Otherwise it turns on at the
+  press.
 
 A scripted model that tries, in one conversation, to turn a workflow on,
 accept its own change, delete, restore, undo, run, write a whole workflow,
@@ -2489,7 +2500,10 @@ own records as they were.
   is written.
 - **A workflow's line says who wrote it.** `workflow_chat_line` builds it: on
   the assistant's side of the chat, with `speaker.member_id` starting
-  `workflow:`. `is_workflow_line` is what a renderer asks. The line's id is
+  `workflow:`. `is_workflow_line` is there for a renderer to ask, and no
+  screen asks it yet: the chat shows the line under the name "Workflow". The
+  chat's AI is given it as an earlier reply by "Workflow", with nothing to say
+  that its text may come from a file. The line's id is
   made from the call's key, and a line whose id is already in the chat is not
   added again.
 - **A line goes through the one owner of saved chats** (`ChatLines`), in order
@@ -2686,9 +2700,10 @@ what carries the actions out, and the driver's waiting times.
   `LocalWorkflowFiles`, because the runtime may not name the crate that has
   it. `Runner(..)` hands in a runner whole, which is how a test scripts one.
 - **The app closes Sovra's own folder to workflows.** `LocalWorkflowFiles` is
-  given the app's data folder as Sovra's own: the database, the saved chats
-  and every other folder `sovra-app` hands out are under it. Its records of
-  calls are in
+  given the app's data folder as Sovra's own: the database and the saved chats
+  are under it. The `Sovra Projects` folder in the home folder, where new
+  coding projects go, is not under it, and a workflow may be pointed there.
+  Its records of calls are in
   `workflow-records` inside that folder, the same on every start: a call is
   known never to have happened only because no record of it is there.
 - **A workflow's chat is named after the workflow.** The runner asks
@@ -2780,7 +2795,8 @@ now. Try again."
 `RunsState` folds these and sits in `WorkspaceState` as `workflow_runs`. It
 is bounded: one workflow's runs (50), one run step by step, and at most 100
 questions with a count of the rest. It never holds what a step was given or
-gave back.
+gave back as such. The sentences in it can: the words of a question, what a
+yes lets through and why a run ended are written with the real values.
 
 **Notices are gathered.** The driver sends a notice for every entry a run
 writes. The service marks what changed and tells the screens once, 150
@@ -2801,9 +2817,12 @@ progress and says so (`Stopped` with `StopWhat::TurnedOff`).
 - A press for a workflow that is off is refused by `may_run_now`.
 - A start that was on its way while the workflow was turned off is looked at
   again once it has started, and stopped.
-- A workflow turned off before the driver was up has its runs stopped when
-  it is. So has a workflow that is off and still has runs, which happens
-  when Sovra closed between the two.
+- A workflow turned off before the driver was up has its runs stopped once
+  the driver has read back every unfinished run. So has a workflow that is
+  off and still has runs, which happens when Sovra closed between the two.
+  Until then such a run can go on, its next steps included.
+- A run that cannot be stopped here because the store fails is written in the
+  log only, and is not tried again before the next start.
 - Turning on a new version stops nothing. A run in progress keeps to the
   version it started with, which the desk still finds by its hash.
 
