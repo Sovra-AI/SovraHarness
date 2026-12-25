@@ -669,6 +669,34 @@ impl ArtifactRuntime {
             .collect()
     }
 
+    pub(crate) async fn phone_library(
+        &self,
+        book: &sovra_core::projects::ProjectBook,
+        recordings: &[sovra_core::projects::SavedRecording],
+        page: sovra_core::remote_control::data::library::Page<'_>,
+    ) -> Result<serde_json::Value, String> {
+        let held = self.library().await;
+        let library = held.as_ref().ok_or(COULD_NOT_OPEN)?;
+        Ok(page.list(book, library.values(), recordings, &crate::user_zone()))
+    }
+
+    pub(crate) async fn phone_saved_text(
+        &self,
+        project: Option<&sovra_core::projects::Project>,
+        id: &str,
+        updated: i64,
+        offset: usize,
+    ) -> Result<serde_json::Value, String> {
+        let held = self.library().await;
+        let item = held
+            .as_ref()
+            .ok_or(COULD_NOT_OPEN)?
+            .get(id)
+            .filter(|a| a.updated_at.0 == updated && project.is_none_or(|p| p.includes_artifact(a)))
+            .ok_or(crate::projects::phone::STALE)?;
+        sovra_core::remote_control::data::library::saved_text(item, offset)
+    }
+
     pub(crate) async fn phone_outputs(&self, chat: &str) -> Result<serde_json::Value, String> {
         let held = self.library().await;
         let library = held.as_ref().ok_or(COULD_NOT_OPEN)?;

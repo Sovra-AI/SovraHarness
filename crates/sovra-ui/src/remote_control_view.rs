@@ -494,8 +494,21 @@ pub(crate) fn execute(
             "Could not inspect this window.",
         ));
     };
+    let composer_visible = snapshot["elements"].as_array().is_some_and(|elements| {
+        elements
+            .iter()
+            .any(|e| e["composer_action"] == "send" && e["visible"] == true)
+    });
     if let Some(shell) = &shell {
-        snapshot["chat_session"] = shell.read(cx).state.session_id.clone().into();
+        let state = &shell.read(cx).state;
+        snapshot["chat_session"] = state.session_id.clone().into();
+        if composer_visible
+            && state.showing_chat()
+            && let Some(project) = state.chat_project().filter(|p| p.is_active())
+        {
+            snapshot["chat_project"] = project.id.clone().into();
+            snapshot["chat_project_name"] = project.name.clone().into();
+        }
     }
     // Include the active chat so identical-looking composers cannot share a revision.
     let current = sovra_core::remote_control::observation_revision(
@@ -527,7 +540,7 @@ pub(crate) fn execute(
                 }
                 let chat = state.session_id.clone();
                 let code = state.code.active_session().map(|s| s.id.clone());
-                if state.showing_chat() {
+                if state.showing_chat() && (state.active_tab == NavTab::Chat || composer_visible) {
                     snapshot["photo_input"] = true.into();
                     if let Some(elements) = snapshot["elements"].as_array_mut() {
                         let mut activity =
@@ -649,6 +662,7 @@ pub(crate) fn execute(
             return Ok(Output::Data(snapshot));
         }
         UiRequest::AttachPhoto { .. }
+        | UiRequest::OpenProjectChat { .. }
         | UiRequest::SendChat { .. }
         | UiRequest::SendCode { .. }
         | UiRequest::Click { .. }
@@ -659,12 +673,36 @@ pub(crate) fn execute(
         {
             return Err(stale());
         }
+        UiRequest::OpenProjectChat { project, chat } => {
+            let shell = shell.ok_or_else(stale)?;
+            return with_remote_input(cx, |cx| {
+                let chat_session = shell
+                    .update(cx, |shell, cx| {
+                        shell.open_phone_project_chat(&project, chat.as_deref(), window, cx)
+                    })
+                    .map_err(|message| failure(ErrorCode::InvalidRequest, message))?;
+                Ok(Output::Data(
+                    serde_json::json!({ "chat_session": chat_session, "project": project }),
+                ))
+            });
+        }
         UiRequest::SendChat {
             chat,
             text,
             expect_attachments,
         } => {
             let shell = shell.ok_or_else(stale)?;
+            // Navigating to Chat from Projects restores the regular chat.
+            // Never switch away from a project to send a message on its behalf.
+            let state = &shell.read(cx).state;
+            if state.chat_project().is_some()
+                && (chat.is_none() || snapshot.get("chat_project").is_none())
+            {
+                return Err(failure(
+                    ErrorCode::InvalidRequest,
+                    "Open the original project chat before sending this message.",
+                ));
+            }
             return execute_send_chat(
                 &shell,
                 chat.as_deref(),
@@ -680,11 +718,8 @@ pub(crate) fn execute(
         }
         UiRequest::AttachPhoto { chat, jpeg } => {
             let shell = shell.ok_or_else(stale)?;
-            if !snapshot["elements"].as_array().is_some_and(|elements| {
-                elements
-                    .iter()
-                    .any(|e| e["composer_action"] == "send" && e["visible"] == true)
-            }) || shell.read(cx).state.session_id != chat
+            if !composer_visible
+                || shell.read(cx).state.session_id != chat
                 || !shell.read(cx).state.showing_chat()
             {
                 return Err(failure(
@@ -780,7 +815,7 @@ fn execute_send_chat(
                 ));
             }
             if expect_attachments {
-                if state.active_tab != NavTab::Chat || chat.is_none() {
+                if !state.showing_chat() || chat.is_none() {
                     return Err(failure(
                         ErrorCode::InvalidRequest,
                         "Open the original chat before sending attachments.",
@@ -818,7 +853,7 @@ fn execute_send_chat(
                 }
             }
         }
-        if shell.read(cx).state.active_tab != NavTab::Chat {
+        if !shell.read(cx).state.showing_chat() {
             shell.update(cx, |shell, cx| {
                 shell.navigate_to_tab(NavTab::Chat, window, cx);
             });

@@ -135,9 +135,15 @@ pub enum UiRequest {
         chat: String,
         jpeg: PhonePhoto,
     },
+    /// A paired phone can resume a chat in its own project or start one there.
+    OpenProjectChat {
+        project: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat: Option<String>,
+    },
     /// Atomically populate and submit the active Chat composer in one round-trip.
     SendChat {
-        /// Optional expected chat session id (required when `expect_attachments` is true).
+        /// Expected chat session id, required for project chats and attachments.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chat: Option<String>,
         text: String,
@@ -189,6 +195,12 @@ impl UiRequest {
                     return Err("Choose a smaller photo and reopen the chat.");
                 }
                 Ok(())
+            }
+            Self::OpenProjectChat { project, chat } => {
+                if !crate::projects::valid_id(project) {
+                    return Err("Choose a project from Projects.");
+                }
+                validate_optional_id(chat.as_deref())
             }
             Self::SendChat {
                 chat,
@@ -268,6 +280,40 @@ impl DevelopmentState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_chat_requires_bounded_identifiers() {
+        for invalid in ["", " ", "a\nb", &"a".repeat(257)] {
+            for (project, chat) in [(invalid, None), ("one", Some(invalid.to_owned()))] {
+                assert!(
+                    UiRequest::OpenProjectChat {
+                        project: project.into(),
+                        chat,
+                    }
+                    .validate()
+                    .is_err()
+                );
+            }
+        }
+        assert!(
+            UiRequest::OpenProjectChat {
+                project: "../one".into(),
+                chat: None,
+            }
+            .validate()
+            .is_err()
+        );
+        let new: UiRequest =
+            serde_json::from_str(r#"{"action":"open_project_chat","project":"one"}"#).unwrap();
+        assert_eq!(
+            new,
+            UiRequest::OpenProjectChat {
+                project: "one".into(),
+                chat: None
+            }
+        );
+        assert!(new.validate().is_ok());
+    }
 
     #[test]
     fn access_requires_enabled_and_current_generation() {

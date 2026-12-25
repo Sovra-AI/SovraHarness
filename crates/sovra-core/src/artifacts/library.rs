@@ -65,7 +65,7 @@ pub struct Entry<'a> {
     pub projects: Vec<&'a Project>,
     pub destination: Destination<'a>,
     created: Timestamp,
-    updated: Timestamp,
+    pub(crate) updated: Timestamp,
 }
 
 impl Entry<'_> {
@@ -111,6 +111,26 @@ impl ArtifactLibrary {
         filter: &ArtifactFilter,
         zone: &LocalZone,
     ) -> Results<'a> {
+        Self::browse_items(
+            &self.artifacts,
+            &state.book,
+            &state.recordings,
+            scope,
+            section,
+            filter,
+            zone,
+        )
+    }
+
+    pub(crate) fn browse_items<'a>(
+        artifacts: impl IntoIterator<Item = &'a Artifact>,
+        book: &'a crate::projects::ProjectBook,
+        recordings: &'a [SavedRecording],
+        scope: Option<&str>,
+        section: Option<Section>,
+        filter: &ArtifactFilter,
+        zone: &LocalZone,
+    ) -> Results<'a> {
         let mut results = Results::default();
         let needle = Needle::new(&filter.query);
         let mut include = |entry: Entry<'a>, other: &[&str]| {
@@ -148,7 +168,7 @@ impl ArtifactLibrary {
         };
         let mut by_chat = BTreeMap::new();
         let mut linked: BTreeMap<&str, Vec<&Project>> = BTreeMap::new();
-        for project in state.book.active() {
+        for project in book.active() {
             for id in &project.chats {
                 by_chat.insert(id.as_str(), project);
             }
@@ -182,12 +202,8 @@ impl ArtifactLibrary {
                 );
             }
         }
-        for recording in &state.recordings {
-            if let Some(project) = state
-                .book
-                .get(&recording.project_id)
-                .filter(|p| p.is_active())
-            {
+        for recording in recordings {
+            if let Some(project) = book.get(&recording.project_id).filter(|p| p.is_active()) {
                 include(
                     Entry {
                         title: recording.title_in(zone).into(),
@@ -200,7 +216,7 @@ impl ArtifactLibrary {
                 );
             }
         }
-        for a in &self.artifacts {
+        for a in artifacts {
             let mut projects = linked.remove(a.id.as_str()).unwrap_or_default();
             if let Some(&origin) = by_chat.get(a.source.session_id.as_str()) {
                 projects.retain(|p| p.id != origin.id);

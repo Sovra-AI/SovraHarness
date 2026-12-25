@@ -114,6 +114,63 @@ impl Shell {
         }
     }
 
+    /// Use the same draft handoff as history and New chat. A phone names a
+    /// specific project and never falls back to the last chat in that project.
+    pub(crate) fn open_phone_project_chat(
+        &mut self,
+        id: &str,
+        chat: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, &'static str> {
+        if self.state.route != ScreenRoute::MainWorkspace || window.has_active_dialog(cx) {
+            return Err("Finish the open step on your computer before switching chats.");
+        }
+        if self.projects_view.read(cx).filing_chat() {
+            return Err("Finish choosing a project on your computer before switching chats.");
+        }
+        let Some(project) = self.state.projects.book.get(id).filter(|p| p.is_active()) else {
+            return Err("This project is no longer available. Refresh Projects and try again.");
+        };
+        if let Some(chat) = chat {
+            if self
+                .state
+                .projects
+                .book
+                .of_chat(chat)
+                .is_none_or(|owner| owner.id != id)
+            {
+                return Err(
+                    "This chat is no longer in that project. Refresh Projects and try again.",
+                );
+            }
+            let Some(thread) = self.state.threads.iter().find(|t| t.id == chat) else {
+                self.project_command(ProjectCommand::LoadChats { id: id.to_owned() }, cx);
+                return Err("That chat isn’t loaded yet. Try opening it again in a moment.");
+            };
+            if !thread.is_active() {
+                return Err("This chat is no longer available. Refresh Projects and try again.");
+            }
+            self.remember_regular_chat();
+            self.select_thread(chat, cx);
+            self.select_tab(NavTab::Projects, cx);
+        } else {
+            if project.chats.len() >= sovra_core::projects::MAX_PROJECT_CHATS {
+                return Err("This project is full. Open an existing chat instead.");
+            }
+            if !self.start_project_chat(id, window, cx) {
+                return Err("Couldn’t start a project chat. Check the project on your computer.");
+            }
+        }
+        self.studio.reset_panel();
+        self.composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+        cx.notify();
+        Ok(self.state.session_id.clone())
+    }
+
     pub(super) fn link_project_draft(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(project) = self.state.chat_project() else {
             return true;

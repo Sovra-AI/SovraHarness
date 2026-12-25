@@ -298,7 +298,7 @@ input or pairing.
 | Attach photo | Generation, session, sequence, observed revision, chat ID and bounded JPEG | Queued for preparation in the open draft. Inspect for readiness or a reading error before sending. |
 | Send chat | Generation, session, sequence, observed revision, optional chat ID (required when `expect_attachments` is true), text (up to 32 KiB) and `expect_attachments` | `{delivered: true, chat_session, notice?}` after submitting through the real Chat composer in one round-trip |
 | Send code | Generation, session, sequence, observed revision, optional code session ID and non-blank text (up to 32 KiB) | `{delivered: true, code_session, notice?}` after submitting through the active Code session in one round-trip |
-| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `connector_status`, `install_connector`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card, and `install_connector` only starts allowlisted built-in connectors or official plugins (see *Record reads*) |
+| Data | Generation, session, sequence and a query: `chats`, `project_chats`, `library`, `library_item`, `library_link`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `connector_status`, `install_connector`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card, and `install_connector` only starts allowlisted built-in connectors or official plugins (see *Record reads*) |
 | Agent | Generation, session, sequence and one action on a coding session | `{accepted: true}`, or a typed refusal (see *Coding sessions*) |
 
 The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
@@ -472,6 +472,10 @@ new phone is being paired. `query.kind` is one of:
 | `chats` | `limit` (1–200, default 50) | `chats`: `[{id, title, kind: "chat"\|"scheduled", pinned, updated_at_ms, preview, messages}]` pinned first then newest first, without untouched drafts; `total` counts them all; `open`: the id of the conversation the window shows, where typed text goes, or null before there is one (it may be a new, empty chat not in the list) |
 | `messages` | `chat` (its id), `before`, `limit` (1–200, default 50) | `chat`, `title`, `messages`: `[{id, from: "you"\|"sovra", author, text, timestamp, at_ms}]` oldest first within the page, the newest page when `before` is absent; `total`; `before`: the position to ask for next for older ones, absent at the beginning; `approvals`: `[{id, command, reason, choices: [{id, label}]}]` for terminal and message cards that chat is still waiting on (empty when none are waiting; the same list on an older page). The choices are the ones the desktop card shows, so **Always allow** is absent when that card has no rule to save. An older computer omits `approvals`; treat that as no cards. |
 | `approval` | `chat`, `id` (the card's id), `choice` (`allow_once`, `always_allow` or `deny`) | `{applied: true}` only when that card is still waiting in that chat and it offers `choice`. The decision is the same one the desktop card's buttons use. `{applied: false}` does not run a command and does not change another card. |
+| `project_chats` | `project` | As for `chats`, scoped to the 200 most recently attached conversations. Both lists include a `project` ID on project rows. |
+| `library` | Optional `project`, `filter`, `query` and `offset` | Active projects with IDs, names and revisions. Up to 40 items with ID, title, kind, detail, project IDs, origin and `updated_at_ms`. Filter by `saved`, `meeting`, `file`, `folder`, `note` or `recording`. Search up to 128 characters across titles, project names and details. |
+| `library_item` | `id`, `item_kind`, `updated_at_ms`, `project` (optional for saved work), `offset` | Up to 32 KiB of text. A folder returns indexed names. Recording media stays on the computer. Both library reads use opaque `next_offset` values. Start at zero and stop at null. |
+| `library_link` | `project`, `revision`, `id`, `updated_at_ms`, `linked` | Confirm access to the current document and future edits first. Returns project, saved ID, link state and new revision after saving. Refresh after a conflict. |
 | `meeting_projects` | none | Active `projects` with `id`, `name` and `meeting_count` |
 | `meetings` | `project` | Project ID and name, then `meetings` ordered by most recent edit. Each has an ID, title, revision, creation and update times in milliseconds, and an action count. |
 | `meeting` | `project`, `id` | One meeting with its notes, linked cards, live status and optional local `reminder` in `YYYY-MM-DDTHH:MM` form |
@@ -502,6 +506,13 @@ contains static HTML and a `preview_website` body contains its bundled files.
 A successful update replaces the current frame. A client fetching an older
 version can refresh the list and read the latest one. Clients present the frame
 at the matching preview notice in the Code transcript.
+
+To start a project conversation, use the control request `open_project_chat` with
+`project` and the observed revision. Include `chat` to resume an existing one.
+Inspect again, verify `chat_project` and `chat_session` against the response and
+use this session ID for `send_chat`. The composer remains in Projects and
+`chat_project_name` identifies it. When a desktop lacks these actions, keep
+the draft and ask the person to update. Never redirect it to a regular chat.
 
 The current inspect reply can include `chat_session` and `code_session`, the opaque ids of the current chat and Code project conversation. An older computer can omit it. Treat it as a record id. The computer decides which saved files it can return.
 

@@ -3205,17 +3205,17 @@ impl Shell {
         project_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
         self.remember_regular_chat();
         let previous = self.state.session_id.clone();
         let Some(thread) = self.state.start_project_chat(project_id) else {
-            return;
+            return false;
         };
         // The runtime must know the chat is in the project before its first
         // message arrives, and commands are handled in the order they are sent.
-        self.project_command(
+        let sent = self.project_command(
             sovra_core::projects::ProjectCommand::AddChat {
                 id: project_id.to_owned(),
                 session_id: thread.id.clone(),
@@ -3230,7 +3230,7 @@ impl Shell {
                 .focus_handle(cx)
                 .focus(window, cx);
             self.refresh(cx);
-            return;
+            return sent;
         }
         self.keep_text_draft(&previous, cx);
         let draft = self.text_drafts.remove(&thread.id).unwrap_or_default();
@@ -3247,6 +3247,7 @@ impl Shell {
             .focus_handle(cx)
             .focus(window, cx);
         self.refresh(cx);
+        sent
     }
 
     fn project_command(

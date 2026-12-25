@@ -196,6 +196,16 @@ the project's searchable files and group copies. Recordings are separate
 from written notes. They are not transcribed or removed when you put a
 project away. Delete unwanted files in the folder.
 
+## Projects on a paired phone
+
+In a compatible iOS or Android app, choose a project to open its conversations
+or start a new one. Check the project name above the chat before sending.
+Open Artifacts to search by project or type. You can read saved work,
+project notes, meetings and indexed file text. A folder lists indexed names.
+The recording card tells you which computer project holds the clip. Play it
+on that computer. To reuse a saved document, choose the destination project
+and confirm. Removing a link keeps the original.
+
 ## Take meeting notes
 
 1. Open **Projects**, choose a project and press **Meetings → New meeting**.

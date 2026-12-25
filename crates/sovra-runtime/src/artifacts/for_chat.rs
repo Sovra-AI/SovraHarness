@@ -17,9 +17,10 @@ impl ArtifactRuntime {
         project: &str,
         id: &str,
         linked: bool,
+        expected: Option<i64>,
         now: Timestamp,
     ) -> Result<Project, ProjectError> {
-        if !linked {
+        if !linked && expected.is_none() {
             return book.set_artifact_link(project, id, false, now, |_| false);
         }
         let library = self.inner.library.try_lock().map_err(|_| {
@@ -31,6 +32,11 @@ impl ArtifactRuntime {
         let item = library.get(id).ok_or_else(|| {
             ProjectError("This item is no longer in Artifacts. Choose another one.".into())
         })?;
+        if expected.is_some_and(|stamp| stamp != item.updated_at.0) {
+            return Err(ProjectError(
+                "The document changed. Refresh the library before confirming.".into(),
+            ));
+        }
         if book.get(project).is_some_and(|p| {
             p.chats.contains(&item.source.session_id) && !p.artifact_ids.contains(&item.id)
         }) {
@@ -38,7 +44,7 @@ impl ArtifactRuntime {
                 "This item already belongs to the project through its chat.".into(),
             ));
         }
-        book.set_artifact_link(project, id, true, now, |key| library.contains_key(key))
+        book.set_artifact_link(project, id, linked, now, |key| library.contains_key(key))
     }
 
     pub(crate) async fn project_items(
@@ -131,17 +137,17 @@ mod tests {
         let initial = book.create("p", "Review", Timestamp(1)).unwrap();
         assert!(library.project_text(&initial, &item.id, 0).await.is_err());
         let linked = library
-            .set_project_link(&mut book, "p", &item.id, true, Timestamp(2))
+            .set_project_link(&mut book, "p", &item.id, true, None, Timestamp(2))
             .unwrap();
         let page = library.project_text(&linked, &item.id, 0).await.unwrap();
         assert_eq!(page["text"], item.content);
         let removed = library
-            .set_project_link(&mut book, "p", &item.id, false, Timestamp(3))
+            .set_project_link(&mut book, "p", &item.id, false, None, Timestamp(3))
             .unwrap();
         assert!(library.project_text(&removed, &item.id, 0).await.is_err());
 
         library
-            .set_project_link(&mut book, "p", &item.id, true, Timestamp(4))
+            .set_project_link(&mut book, "p", &item.id, true, None, Timestamp(4))
             .unwrap();
         book.add_chat("p", "original", Timestamp(5)).unwrap();
         let both = book.get("p").unwrap();
@@ -149,11 +155,11 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["id"], item.id);
         library
-            .set_project_link(&mut book, "p", &item.id, false, Timestamp(6))
+            .set_project_link(&mut book, "p", &item.id, false, None, Timestamp(6))
             .unwrap();
         assert!(
             library
-                .set_project_link(&mut book, "p", &item.id, true, Timestamp(7))
+                .set_project_link(&mut book, "p", &item.id, true, None, Timestamp(7))
                 .is_err()
         );
         let both = book.get("p").unwrap();

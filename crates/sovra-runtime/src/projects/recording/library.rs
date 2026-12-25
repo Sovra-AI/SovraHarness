@@ -43,7 +43,10 @@ pub(super) async fn watch(shared: Arc<Shared>, mut requests: mpsc::Receiver<()>)
     }
 }
 
-fn scan(root: &Path, book: &ProjectBook) -> (Vec<SavedRecording>, Option<String>) {
+pub(in crate::projects) fn scan(
+    root: &Path,
+    book: &ProjectBook,
+) -> (Vec<SavedRecording>, Option<String>) {
     let mut items = Vec::new();
     let mut notice = None;
     for project in book.active() {

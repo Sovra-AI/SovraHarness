@@ -1,7 +1,7 @@
 //! Own one foreground capture. The capture thread writes into private staging
 //! space. Only a finished recording is published, never as a project source.
 mod external;
-mod library;
+pub(super) mod library;
 
 use super::{ProjectsRuntime, Shared};
 use sovra_core::projects::{
