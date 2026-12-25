@@ -35,9 +35,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
-    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
-    Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, WeakEntity, Window, div,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    WeakEntity, Window, div,
 };
 use sovra_core::Command;
 use sovra_core::group::ContentHash;
@@ -191,14 +191,6 @@ fn only_stops(answer: &Answer) -> bool {
     }
 }
 
-/// The parts of a card the keyboard moves between.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Part {
-    /// What is asked and what an answer does.
-    Text,
-    Answers,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum End {
     First,
@@ -214,6 +206,8 @@ struct Kept {
     /// `None` until it was drawn once.
     read: Option<Reading>,
     text: FocusHandle,
+    /// The keyboard is on the text, to read on in it.
+    reads_on: bool,
     answers: FocusHandle,
 }
 
@@ -247,12 +241,6 @@ pub(crate) struct Questions {
     chat_scroll: ScrollHandle,
     /// Scrolls the cards where they are now: the pane, or the chat.
     around: ScrollHandle,
-    /// The part of a card that had the keyboard when it was last drawn.
-    keyboard: Option<(String, Part)>,
-    /// The card that had the keyboard is gone.
-    keyboard_left: bool,
-    /// The message box gets the keyboard on the next frame.
-    to_message_box: bool,
     /// The end of a question to bring into view when it is next drawn.
     go_to: Option<(String, End)>,
 }
@@ -297,9 +285,6 @@ impl Questions {
             kept: HashMap::new(),
             chat_scroll: ScrollHandle::new(),
             around: ScrollHandle::new(),
-            keyboard: None,
-            keyboard_left: false,
-            to_message_box: false,
             go_to: None,
         }
     }
@@ -323,11 +308,6 @@ impl Questions {
     pub(crate) fn opened(&mut self, workflow: &WorkflowId) {
         self.settled
             .take_if(|settled| settled.workflow == *workflow);
-    }
-
-    /// Whether the card that had the keyboard is gone. Says so once.
-    fn take_keyboard_left(&mut self) -> bool {
-        std::mem::take(&mut self.keyboard_left)
     }
 
     /// Takes in one thing that happened about running workflows. `runs` is
@@ -355,10 +335,6 @@ impl Questions {
                     self.went(question, of);
                 }
                 self.kept.retain(|question, _| open.contains(question));
-                self.keyboard_left |= self
-                    .keyboard
-                    .take_if(|(question, _)| !open.contains(question))
-                    .is_some();
             }
             WorkflowEvent::Answered { run, wait } | WorkflowEvent::FinishedNow { run, wait } => {
                 let question = format!("{run}:{}", wait.key());
@@ -613,7 +589,7 @@ impl Questions {
 
     /// Has something kept for every question on screen, and starts again with
     /// one that has changed.
-    fn keep(&mut self, questions: &[Rc<QuestionRow>], cx: &mut Context<Self>) {
+    fn keep(&mut self, questions: &[Rc<QuestionRow>], window: &Window, cx: &mut Context<Self>) {
         for question in questions {
             let kept = self.kept.entry(question.key()).or_insert_with(|| Kept {
                 of: (
@@ -624,8 +600,10 @@ impl Questions {
                 content: question.content,
                 read: None,
                 text: cx.focus_handle().tab_stop(true),
+                reads_on: false,
                 answers: cx.focus_handle().tab_stop(false),
             });
+            kept.reads_on = kept.text.is_focused(window);
             if kept.content != question.content {
                 kept.content = question.content;
                 kept.read = None;
@@ -633,13 +611,13 @@ impl Questions {
         }
     }
 
-    /// Tells the view what of a part of a card is in sight, each time it is
+    /// Tells the view what of the text of a card is in sight, each time it is
     /// painted.
-    fn probe(key: String, part: Part, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn probe(key: String, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.weak_entity();
         design::sight_probe(move |sight, window, cx| {
             let again = view
-                .update(cx, |view, cx| view.drawn(&key, part, sight, window, cx))
+                .update(cx, |view, cx| view.drawn(&key, sight, cx))
                 .unwrap_or(false);
             if again {
                 // A notify while drawing marks the view and asks for no frame.
@@ -650,53 +628,24 @@ impl Questions {
         })
     }
 
-    /// Takes in where a part of a card was painted. Says whether it has to be
+    /// Takes in where the text of a card was painted. Says whether it has to be
     /// drawn again.
-    fn drawn(
-        &mut self,
-        key: &str,
-        part: Part,
-        sight: Sight,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn drawn(&mut self, key: &str, sight: Sight, cx: &mut Context<Self>) -> bool {
         let Some(kept) = self.kept.get_mut(key) else {
             return false;
         };
-        let mut again = false;
-        let mut move_by = Pixels::ZERO;
-        let focus = match part {
-            Part::Text => {
-                let reading = kept.read.unwrap_or_default().and(sight);
-                again = kept.read != Some(reading);
-                kept.read = Some(reading);
-                if let Some((_, end)) = self.go_to.take_if(|(at, _)| at == key) {
-                    move_by = match end {
-                        End::First => sight.to_start(),
-                        End::Last => sight.to_end(),
-                    };
-                }
-                &kept.text
+        let reading = kept.read.unwrap_or_default().and(sight);
+        let mut again = kept.read != Some(reading);
+        kept.read = Some(reading);
+        if let Some((_, end)) = self.go_to.take_if(|(at, _)| at == key) {
+            let move_by = match end {
+                End::First => sight.to_start(),
+                End::Last => sight.to_end(),
+            };
+            if move_by != Pixels::ZERO {
+                design::scroll_by(&self.around, move_by);
+                again = true;
             }
-            Part::Answers => &kept.answers,
-        };
-        // Tab goes to what is out of sight as well, so what it goes to is
-        // brought into view. A press with the mouse moves nothing: it would
-        // take the button away from under the pointer.
-        let here = Some((key.to_owned(), part));
-        if focus.contains_focused(window, cx) {
-            if self.keyboard != here {
-                self.keyboard = here;
-                if window.last_input_was_keyboard() {
-                    move_by = sight.into_view();
-                }
-            }
-        } else if self.keyboard == here {
-            self.keyboard = None;
-        }
-        if move_by != Pixels::ZERO {
-            design::scroll_by(&self.around, move_by);
-            again = true;
         }
         if again {
             cx.notify();
@@ -761,7 +710,12 @@ impl Questions {
                     }))
             })
             .children(lines)
-            .child(Self::probe(key.to_owned(), Part::Text, cx))
+            .child(Self::probe(key.to_owned(), cx))
+            .child(design::mark_in_sight(
+                id_of(at, "read-sight"),
+                kept.reads_on.then_some(0),
+                |text, _| Some(text),
+            ))
             .into_any_element()
     }
 
@@ -867,9 +821,11 @@ impl Questions {
                     .relative()
                     .w_full()
                     .min_w_0()
+                    .id(id_of(at, "answers"))
+                    .role(Role::Group)
+                    .aria_label("Your answer")
                     .track_focus(&kept.answers)
-                    .child(self.answers(at, question, waiting, kept.is_read(), cx))
-                    .child(Self::probe(key.clone(), Part::Answers, cx)),
+                    .child(self.answers(at, question, waiting, kept.is_read(), cx)),
             )
             // Under the buttons, so that they stay where they are when it goes.
             .children(kept.left_to_do().map(|first| {
@@ -892,26 +848,36 @@ impl Questions {
                 cx,
             ))
         };
-        card.children(waiting.then(|| {
-            parts::said(
-                id_of(at, "sending"),
-                "Sending your answer…",
-                Role::Status,
-                Tone::Quiet,
-                cx,
-            )
-        }))
-        .children(refused.map(|refused| {
-            parts::said(
-                id_of(at, "refused"),
-                refused.why.clone(),
-                Role::Alert,
-                Tone::Plain,
-                cx,
-            )
-        }))
-        .children(self.beside_the_answers(at, question, waiting, run_is_shown, cx))
-        .into_any_element()
+        let card = card
+            .children(waiting.then(|| {
+                parts::said(
+                    id_of(at, "sending"),
+                    "Sending your answer…",
+                    Role::Status,
+                    Tone::Quiet,
+                    cx,
+                )
+            }))
+            .children(refused.map(|refused| {
+                parts::said(
+                    id_of(at, "refused"),
+                    refused.why.clone(),
+                    Role::Alert,
+                    Tone::Plain,
+                    cx,
+                )
+            }))
+            .children(self.beside_the_answers(at, question, waiting, run_is_shown, cx));
+        // The next question comes to the place of the one that was answered. Its
+        // buttons are others: the keyboard must not be on its Yes already, where a
+        // second Enter would answer what nobody has read.
+        div()
+            .id(SharedString::from(format!("question {key}")))
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .child(card)
+            .into_any_element()
     }
 
     /// What is asked, then what the answer is about.
@@ -988,8 +954,13 @@ impl Questions {
         let stacked = || v_flex().w_full().min_w_0().gap(t.space.compact);
         match &question.kind {
             QuestionKind::YesOrNo => side_by_side(cx)
-                .child(button("yes".into(), "Yes".into(), Answer::Yes).flex_1())
-                .child(button("no".into(), "No".into(), Answer::No).flex_1())
+                .children([("yes", "Yes", Answer::Yes), ("no", "No", Answer::No)].map(
+                    |(part, word, answer)| {
+                        button(part.into(), word.into(), answer)
+                            .flex_1()
+                            .map(design::in_sight)
+                    },
+                ))
                 .into_any_element(),
             QuestionKind::Choice { options } => stacked()
                 .children(options.iter().enumerate().map(|(n, option)| {
@@ -1001,8 +972,13 @@ impl Questions {
                         },
                     )
                     .w_full()
+                    .map(design::in_sight)
                 }))
-                .child(button("no".into(), "None of these: stop".into(), Answer::No).w_full())
+                .child(
+                    button("no".into(), "None of these: stop".into(), Answer::No)
+                        .w_full()
+                        .map(design::in_sight),
+                )
                 .into_any_element(),
             QuestionKind::Decision { choices } => stacked()
                 .children(choices.iter().map(|one| {
@@ -1017,6 +993,7 @@ impl Questions {
                         Answer::Decision { choice: one.choice },
                     )
                     .w_full()
+                    .map(design::in_sight)
                 }))
                 .into_any_element(),
             QuestionKind::Form { fields } => {
@@ -1042,17 +1019,17 @@ impl Questions {
                                 )
                                 .flex_1()
                                 .disabled(waiting || !read)
-                                .on_click(cx.listener(
-                                    move |view, event: &ClickEvent, _, cx| {
-                                        if event.click_count() == 1 {
-                                            view.answer_form(&asked, &asks, cx);
-                                        }
-                                    },
-                                )),
+                                .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+                                    if event.click_count() == 1 {
+                                        view.answer_form(&asked, &asks, cx);
+                                    }
+                                }))
+                                .map(design::in_sight),
                             )
                             .child(
                                 button("no".into(), "Do not answer: stop".into(), Answer::No)
-                                    .flex_1(),
+                                    .flex_1()
+                                    .map(design::in_sight),
                             ),
                     )
                     .into_any_element()
@@ -1104,6 +1081,7 @@ impl Questions {
                             .on_click(
                                 cx.listener(move |view, _, _, cx| view.pick(slot.clone(), yes, cx)),
                             )
+                            .map(design::in_sight)
                         },
                     ))
                     .into_any_element(),
@@ -1120,6 +1098,7 @@ impl Questions {
                 cx,
             ))
             .children(control)
+            .child(design::label_in_sight())
             .children(self.wrong.get(&slot).map(|why| {
                 parts::said(
                     id_of(at, &format!("field-{n}-problem")),
@@ -1168,6 +1147,7 @@ impl Questions {
                             let words = "You let the time to answer run out.".to_owned();
                             view.send(&skipped, command, words, false, cx);
                         }))
+                        .map(design::in_sight)
                 }))
                 .children((!run_is_shown).then(|| {
                     design::button(
@@ -1187,6 +1167,7 @@ impl Questions {
                             .update(cx, |shell, cx| shell.open_question(&question, cx))
                             .ok();
                     })
+                    .map(design::in_sight)
                 }))
                 .into_any_element(),
         )
@@ -1255,6 +1236,7 @@ impl Questions {
                         .update(cx, |shell, cx| shell.open_run(workflow, run, trial, cx))
                         .ok();
                 })
+                .map(design::in_sight)
             }))
             .children((place == Place::Chat).then(|| {
                 design::button("workflow-answered-close", "Close", cx)
@@ -1264,6 +1246,7 @@ impl Questions {
                         view.settled = None;
                         cx.notify();
                     }))
+                    .map(design::in_sight)
             }))
             .into_any_element()
     }
@@ -1428,7 +1411,6 @@ impl Render for Questions {
         };
         let in_pane = shell.workflow_pane_on_screen(cx).is_some();
         let on_screen = shell.workflow_run_on_screen(cx);
-        let message_box = shell.composer_input.read(cx).focus_handle(cx);
         let around = shell
             .workflow_pane_on_screen(cx)
             .map_or_else(|| self.chat_scroll.clone(), |pane| pane.scroll().clone());
@@ -1444,11 +1426,8 @@ impl Render for Questions {
         questions.sort_by_key(|question| Some(&question.run) != on_screen.as_ref());
         self.around = around;
         self.beside.clone_from(&on_screen);
-        self.keep(&questions, cx);
+        self.keep(&questions, window, cx);
         self.make_fields(&questions, window, cx);
-        if std::mem::take(&mut self.to_message_box) {
-            message_box.focus(window, cx);
-        }
         // An answer to a question that is not there any more has no card to
         // say so on.
         let late = self
@@ -1549,25 +1528,6 @@ impl Shell {
         self.workflow_pane
             .update(cx, |pane, cx| pane.show_question(run, trial, cx));
         cx.notify();
-    }
-
-    /// The card that had the keyboard is gone, so what it stood in gets it.
-    /// Otherwise the next Tab would start from the top of the window.
-    pub(crate) fn keep_keyboard_near_questions(&mut self, cx: &mut Context<Self>) {
-        let left = self
-            .workflow_questions
-            .update(cx, |questions, _| questions.take_keyboard_left());
-        if !left {
-            return;
-        }
-        if self.workflow_pane_on_screen(cx).is_some() {
-            self.workflow_pane.update(cx, WorkflowPane::take_keyboard);
-        } else if self.chat_questions(cx).is_some() {
-            self.workflow_questions.update(cx, |questions, cx| {
-                questions.to_message_box = true;
-                cx.notify();
-            });
-        }
     }
 
     /// The questions of the workflow whose chat is on screen, over the message

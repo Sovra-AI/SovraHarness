@@ -1215,22 +1215,24 @@ impl WorkflowPane {
                 cx,
             ))
             .when(failed, |column| {
-                column.child(div().child(
-                    design::button("workflow-open-again", "Try again", cx).on_click(cx.listener(
-                        |pane, _, _, cx| {
-                            let Some(id) = pane.wanted.clone() else {
-                                return;
-                            };
-                            pane.stage = if pane.send(DeskCommand::Open { id }, cx) {
-                                Stage::Opening
-                            } else {
-                                Stage::Failed(NOT_READY.to_owned())
-                            };
-                            // The line above already says it could not be sent.
-                            pane.problem = None;
-                        },
-                    )),
-                ))
+                column.child(
+                    div().child(
+                        design::button("workflow-open-again", "Try again", cx)
+                            .on_click(cx.listener(|pane, _, _, cx| {
+                                let Some(id) = pane.wanted.clone() else {
+                                    return;
+                                };
+                                pane.stage = if pane.send(DeskCommand::Open { id }, cx) {
+                                    Stage::Opening
+                                } else {
+                                    Stage::Failed(NOT_READY.to_owned())
+                                };
+                                // The line above already says it could not be sent.
+                                pane.problem = None;
+                            }))
+                            .map(design::in_sight),
+                    ),
+                )
             })
             .into_any_element()
     }
@@ -1342,7 +1344,6 @@ impl Render for WorkflowPane {
             .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
-            .track_scroll(&this.scroll)
             .sovra_surface(Surface::Canvas, cx)
             .p(t.space.small)
             .gap(t.space.small)
@@ -1382,7 +1383,8 @@ impl Render for WorkflowPane {
             // later does not take them away from it.
             .on_scroll(cx.listener(|pane, _: &gpui_kit::ScrollEvent, _, _| {
                 pane.running.read_on();
-            }));
+            }))
+            .map(|pane| design::follows_keyboard(&this.scroll, pane));
         v_flex()
             .size_full()
             .min_w_0()

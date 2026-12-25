@@ -41,3 +41,7 @@
   does its chat.
 - **A long step can be closed from its end.** **Done** is beside **Remove this
   step**, and a question about unsaved text is brought into view.
+- **A workflow can be built, tried, run and answered with the keyboard alone.**
+  The workflow, its steps and its questions scroll to what the Tab key is on, in
+  the smallest window and with the largest text. Pressing Enter twice on an
+  answer never answers the next question.

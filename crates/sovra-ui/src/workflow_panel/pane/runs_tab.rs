@@ -6,6 +6,7 @@
 //! opened in the picture and the list as it was (`run_view.rs`).
 
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
@@ -216,6 +217,7 @@ impl WorkflowPane {
                     ),
             )
             .on_click(cx.listener(move |pane, _, _, cx| pane.open_past_run(opens.clone(), cx)))
+            .map(design::in_sight)
             .into_any_element()
     }
 
@@ -262,6 +264,7 @@ impl WorkflowPane {
                     )
                     .disabled(asked)
                     .on_click(cx.listener(move |pane, _, _, cx| pane.older_runs(after.clone(), cx)))
+                    .map(design::in_sight)
                 }))
                 .into_any_element(),
         )

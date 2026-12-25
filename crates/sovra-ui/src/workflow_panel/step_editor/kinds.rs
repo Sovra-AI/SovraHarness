@@ -5,8 +5,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::ButtonVariants as _, h_flex, switch::Switch, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, IntoElement, ParentElement as _, Role, SharedString, Styled as _, Window,
-    div,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, Styled as _, Window, div,
 };
 use sovra_core::Timestamp;
 use sovra_core::workflows::{
@@ -19,7 +19,7 @@ use super::super::step_words::{
     SpanUnit, action_words, blank_question, guards_final, input_order, label_of,
 };
 use super::edits::{compared_shape, instant_text, new_detail, text_given, value_text};
-use super::parts::{Option2, Owner, pick};
+use super::parts::{Option2, Owner, own_ids, pick};
 use super::{FieldId, FieldNames, How, Picker, StepEditor, StepEditorEvent};
 use crate::design;
 
@@ -120,6 +120,7 @@ impl StepEditor {
                     )
                     .child(div().flex_1().min_w_0().child(units)),
             )
+            .child(design::label_in_sight())
             .children(self.field_notes(field, cx))
             .into_any_element()
     }
@@ -209,7 +210,8 @@ impl StepEditor {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.choosing_action = !this.choosing_action;
                             cx.notify();
-                        })),
+                        }))
+                        .map(design::in_sight),
                     ),
                 )
                 .when(choosing, |section| {
@@ -271,12 +273,11 @@ impl StepEditor {
                                 cx,
                             )
                             .ghost()
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    let built = this.clear_input(&of);
-                                    this.send_or_say(&FieldId::How(of.clone()), built, cx);
-                                },
-                            )),
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let built = this.clear_input(&of);
+                                this.send_or_say(&FieldId::How(of.clone()), built, cx);
+                            }))
+                            .map(design::in_sight),
                         ),
                 )
                 .children(self.field_notes(&field, cx))
@@ -397,14 +398,13 @@ impl StepEditor {
                                 cx,
                             )
                             .icon(IconName::FolderOpen)
-                            .on_click(cx.listener(
-                                move |_, _, _, cx| {
-                                    cx.emit(StepEditorEvent::PickFolder {
-                                        step: of_step.clone(),
-                                        input: of_input.clone(),
-                                    });
-                                },
-                            )),
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(StepEditorEvent::PickFolder {
+                                    step: of_step.clone(),
+                                    input: of_input.clone(),
+                                });
+                            }))
+                            .map(design::in_sight),
                         )
                         .when(!is_blank, |row| {
                             row.child(
@@ -414,13 +414,12 @@ impl StepEditor {
                                     cx,
                                 )
                                 .ghost()
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        let built = this
-                                            .set_input(&later, Input::Blank { ask: ask.clone() });
-                                        this.send_or_say(&FieldId::How(later.clone()), built, cx);
-                                    },
-                                )),
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let built =
+                                        this.set_input(&later, Input::Blank { ask: ask.clone() });
+                                    this.send_or_say(&FieldId::How(later.clone()), built, cx);
+                                }))
+                                .map(design::in_sight),
                             )
                         }),
                 )
@@ -584,15 +583,24 @@ impl StepEditor {
                     } else {
                         let on = matches!(given, Some(Input::Value(Value::YesNo(true))));
                         block.child(
-                            Switch::new(SharedString::from(format!("workflow-step-switch-{name}")))
-                                .checked(on)
-                                .label(if on { "Yes" } else { "No" })
-                                .accessibility_label(SharedString::from(label.clone()))
-                                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                                    let built =
-                                        this.set_input(&of, Input::Value(Value::YesNo(*checked)));
-                                    this.send_or_say(&FieldId::How(of.clone()), built, cx);
-                                })),
+                            div()
+                                .id(SharedString::from(format!(
+                                    "workflow-step-switch-{name}-row"
+                                )))
+                                .child(
+                                    Switch::new(SharedString::from(format!(
+                                        "workflow-step-switch-{name}"
+                                    )))
+                                    .checked(on)
+                                    .label(if on { "Yes" } else { "No" })
+                                    .accessibility_label(SharedString::from(label.clone()))
+                                    .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                        let built = this
+                                            .set_input(&of, Input::Value(Value::YesNo(*checked)));
+                                        this.send_or_say(&FieldId::How(of.clone()), built, cx);
+                                    })),
+                                )
+                                .map(design::group_in_sight),
                         )
                     };
                     if stricter {
@@ -654,14 +662,13 @@ impl StepEditor {
                                 cx,
                             )
                             .ghost()
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    let picker = Picker::Fill(toggle.clone());
-                                    this.picker =
-                                        (this.picker.as_ref() != Some(&picker)).then_some(picker);
-                                    cx.notify();
-                                },
-                            )),
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let picker = Picker::Fill(toggle.clone());
+                                this.picker =
+                                    (this.picker.as_ref() != Some(&picker)).then_some(picker);
+                                cx.notify();
+                            }))
+                            .map(design::in_sight),
                         ),
                     );
                 if open {
@@ -695,7 +702,8 @@ impl StepEditor {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let built = this.clear_input(&of);
                         this.send_or_say(&FieldId::How(of.clone()), built, cx);
-                    })),
+                    }))
+                    .map(design::in_sight),
                 ),
             );
         }
@@ -714,6 +722,7 @@ impl StepEditor {
         block
             .children(beside)
             .children(self.field_notes(&field, cx))
+            .child(design::label_in_sight())
             .into_any_element()
     }
 
@@ -801,6 +810,7 @@ impl StepEditor {
         match &step.answer {
             AskKind::Approval => {}
             AskKind::Choice { options } => {
+                let rows = own_ids("choice", options);
                 for (at, option) in options.iter().enumerate() {
                     let field = FieldId::Choice(at);
                     let name = format!("Choice {}", at + 1);
@@ -814,19 +824,19 @@ impl StepEditor {
                                 .gap(t.space.compact)
                                 .child(div().flex_1().min_w_0().child(input))
                                 .child(
-                                    design::round_icon_button(
-                                        ("workflow-step-choice-remove", at),
-                                        t.workflow.plus,
-                                    )
-                                    .icon(IconName::X)
-                                    .ghost()
-                                    .accessibility_label(SharedString::from(format!(
-                                        "Remove choice {}",
-                                        at + 1
-                                    )))
-                                    .tooltip("Remove this choice")
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
+                                    div().id(rows[at].clone()).flex_shrink_0().child(
+                                        design::round_icon_button(
+                                            ("workflow-step-choice-remove", at),
+                                            t.workflow.plus,
+                                        )
+                                        .icon(IconName::X)
+                                        .ghost()
+                                        .accessibility_label(SharedString::from(format!(
+                                            "Remove choice {}",
+                                            at + 1
+                                        )))
+                                        .tooltip("Remove this choice")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
                                             let build = |this: &Self| {
                                                 this.with_ask(|ask| {
                                                     if let AskKind::Choice { options } =
@@ -844,8 +854,9 @@ impl StepEditor {
                                                 build,
                                                 cx,
                                             );
-                                        },
-                                    )),
+                                        }))
+                                        .map(design::in_sight),
+                                    ),
                                 ),
                         )
                         .children(self.field_notes(&field, cx));
@@ -864,11 +875,13 @@ impl StepEditor {
                                     Ok(())
                                 });
                                 this.send_or_say(&FieldId::AnswerKind, built, cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     ),
                 );
             }
             AskKind::Form { fields } => {
+                let rows = own_ids("detail", fields.iter().map(|field| &field.name));
                 for (at, detail) in fields.iter().enumerate() {
                     let asked = self.text_field(
                         &FieldId::FormLabel(at),
@@ -914,15 +927,15 @@ impl StepEditor {
                     );
                     answer = answer.child(asked).child(named).child(kind).child(
                         h_flex().w_full().min_w_0().flex_wrap().child(
-                            design::button(
-                                ("workflow-step-detail-remove", at),
-                                format!("Remove detail {}", at + 1),
-                                cx,
-                            )
-                            .ghost()
-                            .icon(IconName::X)
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
+                            div().id(rows[at].clone()).flex_shrink_0().child(
+                                design::button(
+                                    ("workflow-step-detail-remove", at),
+                                    format!("Remove detail {}", at + 1),
+                                    cx,
+                                )
+                                .ghost()
+                                .icon(IconName::X)
+                                .on_click(cx.listener(move |this, _, _, cx| {
                                     let build = |this: &Self| {
                                         this.with_ask(|ask| {
                                             if let AskKind::Form { fields } = &mut ask.answer
@@ -934,8 +947,9 @@ impl StepEditor {
                                         })
                                     };
                                     this.send_reshaping(&FieldId::AnswerKind, None, build, cx);
-                                },
-                            )),
+                                }))
+                                .map(design::in_sight),
+                            ),
                         ),
                     );
                 }
@@ -954,7 +968,8 @@ impl StepEditor {
                                     Ok(())
                                 });
                                 this.send_or_say(&FieldId::AnswerKind, built, cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     ),
                 );
             }
@@ -1149,7 +1164,8 @@ impl StepEditor {
                             this.picker =
                                 (this.picker != Some(Picker::LookAt)).then_some(Picker::LookAt);
                             cx.notify();
-                        })),
+                        }))
+                        .map(design::in_sight),
                     ),
                 )
                 .children(list)
@@ -1300,6 +1316,7 @@ impl StepEditor {
                 }
             }
             Comparison::IsOneOf { values } => {
+                let rows = own_ids("value", values.iter().map(value_text));
                 for (at, value) in values.iter().enumerate() {
                     let field = FieldId::OneOf(at);
                     let input = self.text_box(
@@ -1319,19 +1336,19 @@ impl StepEditor {
                                 .gap(t.space.compact)
                                 .child(div().flex_1().min_w_0().child(input))
                                 .child(
-                                    design::round_icon_button(
-                                        ("workflow-step-one-of-remove", at),
-                                        t.workflow.plus,
-                                    )
-                                    .icon(IconName::X)
-                                    .ghost()
-                                    .accessibility_label(SharedString::from(format!(
-                                        "Remove value {}",
-                                        at + 1
-                                    )))
-                                    .tooltip("Remove this value")
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
+                                    div().id(rows[at].clone()).flex_shrink_0().child(
+                                        design::round_icon_button(
+                                            ("workflow-step-one-of-remove", at),
+                                            t.workflow.plus,
+                                        )
+                                        .icon(IconName::X)
+                                        .ghost()
+                                        .accessibility_label(SharedString::from(format!(
+                                            "Remove value {}",
+                                            at + 1
+                                        )))
+                                        .tooltip("Remove this value")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
                                             let gone = FieldId::OneOf(at);
                                             if !this.save_rows(Some(&gone), cx) {
                                                 // Taking this one out would move
@@ -1357,8 +1374,9 @@ impl StepEditor {
                                                 build,
                                                 cx,
                                             );
-                                        },
-                                    )),
+                                        }))
+                                        .map(design::in_sight),
+                                    ),
                                 ),
                         )
                         .children(self.field_notes(&field, cx));
@@ -1384,7 +1402,8 @@ impl StepEditor {
                                     Ok(())
                                 });
                                 this.send_or_say(&FieldId::Compare, built, cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     ),
                 );
             }

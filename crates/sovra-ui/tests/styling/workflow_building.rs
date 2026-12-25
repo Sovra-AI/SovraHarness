@@ -11,6 +11,8 @@
     reason = "headless UI fixtures fail loudly when the scripted runtime is gone"
 )]
 
+use std::collections::HashSet;
+
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
@@ -617,6 +619,43 @@ pub(super) fn tab_reaches(
         }
     }
     reached
+}
+
+/// Goes through `area` with `key` and says what had the keyboard while it was
+/// not wholly in sight there. What is taller than the area starts in sight.
+pub(super) fn out_of_sight(
+    window: &mut Window,
+    area: &'static str,
+    key: &str,
+    presses: usize,
+    cx: &mut App,
+) -> (usize, Vec<String>) {
+    let (mut seen, mut hidden) = (HashSet::new(), Vec::new());
+    for _ in 0..presses {
+        window.press(key, cx);
+        frames(window, cx);
+        let open = window.find(area).bounds();
+        let inside = window.within(area);
+        // What holds the keyboard is in what holds it: the innermost is meant.
+        let Some(one) = inside
+            .elements()
+            .into_iter()
+            .filter(|one| one.focused() == Some(true))
+            .max_by_key(|one| one.path().len())
+        else {
+            continue;
+        };
+        let (name, place) = (format!("{:?}", one.path().last()), one.bounds());
+        let fits = place.size.height <= open.size.height;
+        if place.top() < open.top() - px(1.)
+            || place.top() >= open.bottom()
+            || (fits && place.bottom() > open.bottom() + px(1.))
+        {
+            hidden.push(format!("{key}: {name} at {place:?} in {open:?}"));
+        }
+        seen.insert(name);
+    }
+    (seen.len(), hidden)
 }
 
 fn units(value: i32) -> f32 {

@@ -18,6 +18,7 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, FollowMode, InteractiveElement as _,
     IntoElement, ListAlignment, ListState, ParentElement as _, Rems, Render, Role,
@@ -673,11 +674,11 @@ pub(crate) fn render_chat_column(
                 .min_h(t.layout.compact_control_height)
                 .max_h(relative(0.6))
                 .overflow_y_scroll()
-                .track_scroll(&scroll)
                 .items_start()
                 .justify_center()
                 .py(t.space.compact)
                 .child(column(cx).child(questions))
+                .map(|area| design::follows_keyboard(&scroll, area))
         }))
         .children(crate::project_prep::render(shell, cx).map(|card| {
             h_flex()

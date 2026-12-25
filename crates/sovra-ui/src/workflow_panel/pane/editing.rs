@@ -9,6 +9,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, button::ButtonVariants as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     PathPromptOptions, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
@@ -420,7 +421,8 @@ impl WorkflowPane {
                     wrapping_button("workflow-editor-back", IconName::ArrowLeft, back, cx)
                         .on_click(cx.listener(|pane, _, _, cx| {
                             pane.editor.update(cx, StepEditor::request_close);
-                        })),
+                        }))
+                        .map(design::in_sight),
                 )
                 .into_any_element();
         }
@@ -458,7 +460,8 @@ impl WorkflowPane {
                             })
                             .on_click(cx.listener(move |pane, _, _, cx| {
                                 pane.choose_tab(tab, cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     )
             }))
             .into_any_element()

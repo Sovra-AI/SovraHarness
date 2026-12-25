@@ -41,6 +41,7 @@ impl WorkflowPane {
                         );
                     }
                 }))
+                .map(design::in_sight)
         };
         Some(
             v_flex()
@@ -293,7 +294,8 @@ impl WorkflowPane {
                             // the way to it stands out in the row above.
                             .when(!self.looking_at_a_run(), ButtonVariants::primary)
                             .disabled(blocked)
-                            .on_click(cx.listener(|pane, _, _, cx| pane.use_this_version(cx))),
+                            .on_click(cx.listener(|pane, _, _, cx| pane.use_this_version(cx)))
+                            .map(design::in_sight),
                     ),
                 )
                 .children(blocked.then(|| {

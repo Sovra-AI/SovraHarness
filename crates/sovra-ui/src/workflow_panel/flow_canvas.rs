@@ -834,7 +834,8 @@ impl FlowCanvas {
                     cx,
                 )
                 .ghost()
-                .on_click(cx.listener(move |this, _, _, cx| this.zoom_by(1. / step, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.zoom_by(1. / step, cx)))
+                .map(design::in_sight),
             )
             .child(
                 design::bar_button(
@@ -845,13 +846,15 @@ impl FlowCanvas {
                     cx,
                 )
                 .ghost()
-                .on_click(cx.listener(move |this, _, _, cx| this.zoom_by(step, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.zoom_by(step, cx)))
+                .map(design::in_sight),
             )
             .child(
                 design::bar_button("workflow-flow-fit", "Fit", IconName::Maximize, short, cx)
                     .ghost()
                     .tooltip("Show the whole workflow")
-                    .on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.fit(cx)))
+                    .map(design::in_sight),
             )
             .when(self.editable && self.index.any_moved, |bar| {
                 bar.child(
@@ -864,7 +867,8 @@ impl FlowCanvas {
                     )
                     .ghost()
                     .tooltip("Put every step back in its tidy place")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FlowCanvasEvent::Tidy))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FlowCanvasEvent::Tidy)))
+                    .map(design::in_sight),
                 )
             })
     }
@@ -1088,6 +1092,26 @@ impl FlowCanvas {
                 area.children(self.target_name_chip(frame, cx))
             })
             .children(self.reading(frame, focused, cx))
+            .child(self.box_in_sight(focused, cx))
+    }
+
+    /// The box the keyboard is on is in sight in the picture. It is to be in
+    /// sight in what scrolls around the picture as well.
+    fn box_in_sight(&self, focused: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let picture = cx.weak_entity();
+        design::mark_in_sight(
+            "workflow-flow-sight",
+            focused.then(|| self.cursor.map_or(0, |at| at + 1)),
+            move |drawn, cx| {
+                let picture = picture.upgrade()?;
+                let this = picture.read(cx);
+                let Some(at) = this.cursor else {
+                    return Some(drawn);
+                };
+                let one = this.scene.boxes.get(at)?;
+                Some(this.pane?.rect(this.view?, one.rect).intersect(&drawn))
+            },
+        )
     }
 
     /// What putting each step back would do, in the lane on the right.

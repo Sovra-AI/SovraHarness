@@ -27,6 +27,7 @@ use sovra_core::workflows::{
 use sovra_core::{Command, Event, Timestamp};
 use sovra_ui::design;
 
+use super::notifications::hold_enter;
 use super::workflow_building::{
     Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, notify, press, second_press,
     settle, step, stop, tab_reaches, there, unfinished, wait, wheel,
@@ -385,6 +386,48 @@ fn a_workflow_is_tried_then_turned_on_then_run_each_with_one_press(cx: &mut Test
     click(&desk, cx, "workflow-run-close");
     desk.with(cx, |window, _| {
         assert!(there(window, "workflow-saved-as-you-go"));
+    });
+}
+
+#[gpui_kit::test]
+fn enter_held_or_pressed_twice_on_turn_on_does_only_that(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1100., 760., 100), ThemeMode::Light);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    open(&desk, cx, &model);
+    desk.tell(cx, tried(&mut model, true));
+    everything(&desk);
+    let to_turn_on = |desk: &Desk, cx: &mut TestAppContext| {
+        for _ in 0..80 {
+            let there = desk.with(cx, |window, cx| {
+                window.press("tab", cx);
+                frames(window, cx);
+                window.find("workflow-turn-on").focused() == Some(true)
+            });
+            if there {
+                return;
+            }
+        }
+        panic!("Tab reaches Turn on");
+    };
+    to_turn_on(&desk, cx);
+    desk.sent();
+    desk.with(cx, hold_enter);
+    assert_eq!(desk.sent(), [turn_on(&model)]);
+    desk.tell(cx, model.turned_on());
+    everything(&desk);
+    desk.with(cx, |window, cx| {
+        frames(window, cx);
+        assert!(!there(window, "workflow-turn-on"));
+        // Not on the switch, which turns it off, and not on Run.
+        assert_eq!(window.find("workflow-pane").focused(), Some(true));
+        hold_enter(window, cx);
+    });
+    assert_eq!(everything(&desk), []);
+    // Tab goes on from there: to the next button, not to the top of the pane.
+    desk.with(cx, |window, cx| {
+        window.press("tab", cx);
+        frames(window, cx);
+        assert_eq!(window.find("workflow-run").focused(), Some(true));
     });
 }
 
@@ -1196,11 +1239,11 @@ fn no_step_is_cut_off_when_a_run_opens_beside_the_picture(cx: &mut TestAppContex
     };
     hear(&desk, cx, page(&model, vec![ended]));
     let places = |desk: &Desk, cx: &mut TestAppContext| {
-        desk.with(cx, |window, cx| frames(window, cx));
+        desk.with(cx, frames);
         desk.with(cx, |window, _| {
             let canvas = window.find("workflow-flow-canvas").bounds();
-            let boxes: Vec<_> = (0..)
-                .map_while(|at| window.try_find(("workflow-flow-box", at as usize)))
+            let boxes: Vec<_> = (0_usize..)
+                .map_while(|at| window.try_find(("workflow-flow-box", at)))
                 .map(|one| one.bounds())
                 .collect();
             assert!(boxes.len() > 2, "{boxes:?}");

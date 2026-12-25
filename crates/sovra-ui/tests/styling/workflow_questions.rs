@@ -27,6 +27,7 @@ use sovra_core::workflows::{
 use sovra_core::{Event, NavTab, Timestamp};
 use sovra_ui::design;
 
+use super::notifications::hold_enter;
 use super::workflow_building::{
     Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, press, reveal, second_press,
     step, there, wait, wheel,
@@ -950,6 +951,80 @@ fn the_second_press_of_a_double_click_answers_nothing(cx: &mut TestAppContext) {
     assert_eq!(asked(&desk), [answer(&second, Answer::Yes)]);
 }
 
+/// The Tab key until `name` of the first card has the keyboard.
+fn tab_to(window: &mut Window, name: &str, cx: &mut App) {
+    for _ in 0..80 {
+        window.press("tab", cx);
+        window.render_frame(cx);
+        if window.find(part(0, name)).focused() == Some(true) {
+            return;
+        }
+    }
+    panic!("Tab reaches {name}");
+}
+
+#[gpui_kit::test]
+fn enter_held_or_pressed_twice_answers_one_question(cx: &mut TestAppContext) {
+    for in_the_pane in [true, false] {
+        let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
+        let model = morning();
+        open(&desk, cx, &model);
+        if !in_the_pane {
+            desk.with(cx, |window, cx| window.click("workflow-close", cx));
+            hear(&desk, cx, stands(&model, row("r1", 100)));
+            chat_alone(&desk, cx, &model);
+            // A message is half written, which a second Enter must not send.
+            desk.with(cx, |window, cx| {
+                window.click("sovra-composer-container", cx);
+                window.input("Half written", cx);
+            });
+        }
+        let (first, second) = (
+            short(&model, "r1", "sure"),
+            short(&model, "r2", "really-sure"),
+        );
+        ask(&desk, cx, &[first.clone(), second.clone()]);
+        desk.with(cx, |window, cx| {
+            tab_to(window, "yes", cx);
+            hold_enter(window, cx);
+        });
+        assert_eq!(asked(&desk), [answer(&first, Answer::Yes)]);
+        hear(&desk, cx, taken(&first));
+        ask(&desk, cx, std::slice::from_ref(&second));
+        while desk.commands.try_recv().is_ok() {}
+        desk.with(cx, |window, cx| {
+            // The next question is where that one was, and waits to be read.
+            assert!(there(window, part(0, "yes")) && !there(window, part(1, "yes")));
+            assert_eq!(window.find(part(0, "yes")).focused(), Some(false));
+            if in_the_pane {
+                let pane = window.find("workflow-pane");
+                assert_eq!(
+                    (pane.focused(), pane.label()),
+                    (Some(true), Some("Workflow"))
+                );
+            }
+            hold_enter(window, cx);
+        });
+        assert!(
+            desk.commands.try_recv().is_err(),
+            "in the pane: {in_the_pane}"
+        );
+        // Tab goes on there: past what is said of the answer, to the next question.
+        desk.with(cx, |window, cx| {
+            let mut stops = 0;
+            while window.find(part(0, "yes")).focused() != Some(true) {
+                stops += 1;
+                assert!(stops <= 3, "in the pane: {in_the_pane}");
+                window.press("tab", cx);
+                frames(window, cx);
+            }
+            window.press("space", cx);
+        });
+        assert_eq!(asked(&desk), [answer(&second, Answer::Yes)]);
+        desk.with(cx, |window, _| window.remove_window());
+    }
+}
+
 #[gpui_kit::test]
 fn the_keyboard_stays_where_the_card_was(cx: &mut TestAppContext) {
     // In the pane, the next Tab goes on in the pane.
@@ -979,7 +1054,8 @@ fn the_keyboard_stays_where_the_card_was(cx: &mut TestAppContext) {
         assert_eq!(window.find("workflow-pane").focused(), Some(true));
     });
 
-    // In the chat, it is in the message box.
+    // In the chat, it is on the page. In the message box a second Enter would
+    // send what is half written there.
     let more = short(&model, "r2", "sure");
     hear(&desk, cx, stands(&model, row("r2", 100)));
     desk.with(cx, |window, cx| window.click("workflow-close", cx));
@@ -991,13 +1067,15 @@ fn the_keyboard_stays_where_the_card_was(cx: &mut TestAppContext) {
     ask(&desk, cx, &[]);
     desk.with(cx, |window, cx| {
         frames(window, cx);
-        assert!(!there(window, "skill-command-menu"));
-        // What is typed next goes there.
         window.input("/", cx);
     });
     desk.with(cx, |window, cx| {
         frames(window, cx);
-        assert!(there(window, "skill-command-menu"));
+        assert!(!there(window, "skill-command-menu"));
+        // Tab goes on where the card was.
+        window.press("tab", cx);
+        frames(window, cx);
+        assert_eq!(window.find("workflow-answered-show").focused(), Some(true));
     });
 }
 

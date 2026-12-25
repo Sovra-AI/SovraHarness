@@ -13,8 +13,8 @@ use std::rc::Rc;
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _, Pixels,
-    TestAppContext, Window, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity, Focusable as _,
+    Pixels, TestAppContext, Window, point, px, size,
 };
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::{Asked, DeskRefusal, Proposer};
@@ -29,6 +29,7 @@ use sovra_runtime::Client;
 use sovra_ui::design;
 use sovra_ui::workflow_panel::{EditorSubject, StepEditor, StepEditorEvent};
 
+use super::notifications::hold_enter;
 use super::workflow_sample::{self as sample, INBOX, PAID, blank, step, text};
 
 /// The runtime the views were given. Kept so that nothing sent to it fails.
@@ -648,6 +649,93 @@ fn a_change_made_before_the_last_one_is_answered_keeps_the_last_one(cx: &mut Tes
         !stage
             .editor
             .read_with(cx, |editor, _| editor.has_unsaved_text())
+    );
+}
+
+/// Goes to a button that takes a row out, and holds Enter on it. Makes the change,
+/// then holds Enter again where the next row came to.
+fn takes_out_one(stage: &Stage, cx: &mut TestAppContext, button: impl Into<ElementId>) {
+    let button = button.into();
+    changes(stage);
+    // There is no shell here that keeps the keyboard when a button goes.
+    stage.with(cx, |window, cx| {
+        stage.editor.read(cx).focus_handle(cx).focus(window, cx);
+        frames(window, cx);
+    });
+    let mut stops = 0;
+    while stage.with(cx, |window, _| window.find(button.clone()).focused()) != Some(true) {
+        stops += 1;
+        assert!(stops < 80, "Tab reaches {button:?}");
+        stage.with(cx, |window, cx| {
+            window.press("tab", cx);
+            frames(window, cx);
+        });
+    }
+    assert_eq!(changes(stage), Vec::<Vec<Edit>>::new());
+    stage.with(cx, hold_enter);
+    let sent = changes(stage);
+    assert_eq!(sent.len(), 1, "{button:?}: held is one press");
+    made(stage, cx, &sent[0]);
+    stage.with(cx, |window, cx| {
+        let next = window.find(button.clone());
+        assert_eq!(next.focused(), Some(false), "{button:?} is another row now");
+        hold_enter(window, cx);
+    });
+    assert!(
+        changes(stage).is_empty(),
+        "{button:?}: two presses take out one"
+    );
+}
+
+#[gpui_kit::test]
+fn enter_pressed_twice_takes_out_one_row(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let answered = |answer| replaced(Step::AskMeFirst(question(|asked| asked.answer = answer)));
+    // Choices, two of them the same, and the details of a form.
+    let stage = Stage::tall(cx, &sample::with_a_question(), of("quest"));
+    let options = ["Paid", "Later", "Later", "Never"]
+        .map(str::to_owned)
+        .to_vec();
+    helper_makes(&stage, cx, &answered(AskKind::Choice { options }));
+    takes_out_one(&stage, cx, ("workflow-step-choice-remove", 0usize));
+    takes_out_one(&stage, cx, ("workflow-step-choice-remove", 0usize));
+    stage.with(cx, |window, cx| {
+        press(window, cx, "workflow-step-answer-details");
+    });
+    let sent = changes(&stage);
+    made(&stage, cx, &sent[0]);
+    for _ in 0..2 {
+        stage.with(cx, |window, cx| {
+            press(window, cx, "workflow-step-detail-add");
+        });
+        let sent = changes(&stage);
+        made(&stage, cx, &sent[0]);
+    }
+    takes_out_one(&stage, cx, ("workflow-step-detail-remove", 0usize));
+
+    // The values an If compares with.
+    let stage = Stage::tall(cx, &sample::pipeline(), of("check"));
+    stage.change(cx, |window, cx| {
+        press(window, cx, "workflow-step-compare-one-of");
+    });
+    for _ in 0..2 {
+        stage.change(cx, |window, cx| {
+            press(window, cx, "workflow-step-one-of-add");
+        });
+    }
+    takes_out_one(&stage, cx, ("workflow-step-one-of-remove", 0usize));
+
+    // Earlier results in a text, the same one three times.
+    let stage = Stage::tall(cx, &sample::pipeline(), of("say"));
+    let found = || Part::From(from("read", "text"));
+    let space = || Part::Text(" ".to_owned());
+    let parts = vec![found(), space(), found(), space(), found()];
+    let text = Input::Template(Template(parts));
+    helper_makes(&stage, cx, &given("say", "text", text));
+    takes_out_one(
+        &stage,
+        cx,
+        ElementId::Name("workflow-step-text-text-piece-0-remove".into()),
     );
 }
 

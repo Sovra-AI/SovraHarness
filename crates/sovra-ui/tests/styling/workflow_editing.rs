@@ -33,8 +33,8 @@ use sovra_core::{Command, Event};
 use sovra_ui::design;
 
 use super::workflow_building::{
-    Desk, MODES, Model, SIZES, add, box_of, check_fits, desk, frames, label, press, press_box,
-    reveal, settle, show_flow, step, stop, tab_reaches, there, unfinished, wait, wheel,
+    Desk, MODES, Model, SIZES, add, box_of, check_fits, desk, frames, label, out_of_sight, press,
+    press_box, reveal, settle, show_flow, step, stop, tab_reaches, there, unfinished, wait, wheel,
 };
 use super::workflow_sample::{act, ask, blank, branch, say, text};
 
@@ -928,6 +928,66 @@ fn a_step_is_added_from_the_list_and_from_the_picture_through_one_chooser(cx: &m
 // ---------------------------------------------------------------------------
 // Leaving the editor
 // ---------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn the_keyboard_never_goes_out_of_sight_in_the_smallest_window(cx: &mut TestAppContext) {
+    // Each part with its fields and lists: a file and two folders, a question
+    // and what is still blank.
+    let mv = act(
+        "mv",
+        BuiltinAction::FilesMove,
+        &[
+            ("file", text("invoice.pdf")),
+            ("from", blank("Which folder?")),
+            ("into", blank("Where to?")),
+        ],
+    );
+    let parts = [
+        ("note", note("note")),
+        ("sure", ask("sure", "Carry on?")),
+        ("mv", mv),
+        ("pause", wait("pause")),
+    ];
+    let round = |desk: &Desk, what: &str, at_least: usize, cx: &mut TestAppContext| {
+        for key in ["tab", "shift-tab"] {
+            let (came_to, hidden) = desk.with(cx, |window, cx| {
+                out_of_sight(window, "workflow-pane", key, 70, cx)
+            });
+            assert!(hidden.is_empty(), "{what}: {hidden:#?}");
+            assert!(
+                came_to >= at_least,
+                "{what}: {key} came to {came_to} controls"
+            );
+        }
+    };
+    let small = (640., 420., 200);
+    for (name, one) in parts {
+        let desk = desk(cx, small, ThemeMode::Light);
+        desk.open(cx, &Model::new("w1", "Morning summary", &[add(0, one)]));
+        show_flow(&desk, cx);
+        round(&desk, "the picture", 8, cx);
+        show_steps(&desk, cx);
+        round(&desk, "the steps", 8, cx);
+        desk.with(cx, |window, cx| {
+            press(window, format!("workflow-steps-sentence-{name}"), cx);
+        });
+        desk.with(cx, |window, _| {
+            assert!(there(window, "workflow-step-editor"), "{name} opens");
+        });
+        round(&desk, name, 12, cx);
+        desk.with(cx, |window, _| window.remove_window());
+    }
+
+    // What a new step can do is a list that scrolls inside the pane.
+    let desk = desk(cx, small, ThemeMode::Dark);
+    desk.open(cx, &Model::new("w1", "Morning summary", &[]));
+    show_steps(&desk, cx);
+    desk.with(cx, |window, cx| {
+        press(window, ("workflow-steps-add", 0usize), cx);
+    });
+    round(&desk, "a new step", 20, cx);
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+}
 
 #[gpui_kit::test]
 fn another_step_asks_nothing_and_close_asks_once_about_text_that_cannot_be_saved(

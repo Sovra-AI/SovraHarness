@@ -106,7 +106,8 @@ impl WorkflowPane {
                 .child(
                     design::button("workflow-name-save", "Save", cx)
                         .accessibility_label("Save the new name")
-                        .on_click(cx.listener(|pane, _, _, cx| pane.commit_name(cx))),
+                        .on_click(cx.listener(|pane, _, _, cx| pane.commit_name(cx)))
+                        .map(design::in_sight),
                 )
                 .into_any_element(),
             Some(view) => {
@@ -130,6 +131,7 @@ impl WorkflowPane {
                             .child(title),
                     )
                     .on_click(cx.listener(|pane, _, window, cx| pane.begin_rename(window, cx)))
+                    .map(design::in_sight)
                     .into_any_element()
             }
             None => div()
@@ -168,7 +170,8 @@ impl WorkflowPane {
                     })
                     .on_click(slot(|shell, cx| {
                         shell.toggle_side_pane_full(SidePane::Workflow, cx);
-                    })),
+                    }))
+                    .map(design::in_sight),
                 )
             })
             .child(
@@ -185,7 +188,8 @@ impl WorkflowPane {
                     "Back to chat"
                 })
                 .tooltip("Every change is saved. Open it again from Workflows.")
-                .on_click(slot(crate::shell::Shell::leave_workflow)),
+                .on_click(slot(crate::shell::Shell::leave_workflow))
+                .map(design::in_sight),
             )
             .into_any_element()
     }
@@ -255,21 +259,29 @@ impl WorkflowPane {
             .flex_wrap()
             .items_center()
             .gap(t.space.small)
-            .child(div().flex_shrink_0().child(switch))
+            .child(
+                div()
+                    .id("workflow-on-place")
+                    .flex_shrink_0()
+                    .child(switch)
+                    .map(design::group_in_sight),
+            )
             .children(self.run_buttons(view, cx))
             .child(
                 design::bar_button("workflow-undo", "Undo", IconName::Undo2, short, cx)
                     .disabled(!view.can_undo || self.looking_at_a_run())
                     .on_click(cx.listener(|pane, _, _, cx| {
                         pane.ask(|id| DeskCommand::Undo { id }, cx);
-                    })),
+                    }))
+                    .map(design::in_sight),
             )
             .child(
                 design::bar_button("workflow-redo", "Redo", IconName::Redo2, short, cx)
                     .disabled(!view.can_redo || self.looking_at_a_run())
                     .on_click(cx.listener(|pane, _, _, cx| {
                         pane.ask(|id| DeskCommand::Redo { id }, cx);
-                    })),
+                    }))
+                    .map(design::in_sight),
             )
             .child(
                 design::button("workflow-can-do", "What this can do", cx)
@@ -285,7 +297,8 @@ impl WorkflowPane {
                         } else {
                             pane.open_sheet(Sheet::CanDo, cx);
                         }
-                    })),
+                    }))
+                    .map(design::in_sight),
             )
             .child(
                 design::button("workflow-versions", "Versions", cx)
@@ -296,7 +309,8 @@ impl WorkflowPane {
                         } else {
                             pane.open_sheet(Sheet::Versions { restore: None }, cx);
                         }
-                    })),
+                    }))
+                    .map(design::in_sight),
             )
             .child(
                 design::button("workflow-more", "More", cx)
@@ -310,7 +324,8 @@ impl WorkflowPane {
                         pane.running.stay();
                         pane.more_open = !pane.more_open;
                         cx.notify();
-                    })),
+                    }))
+                    .map(design::in_sight),
             );
         if !self.more_open {
             return row.into_any_element();
@@ -338,7 +353,8 @@ impl WorkflowPane {
                             .on_click(cx.listener(|pane, _, _, cx| {
                                 pane.more_open = false;
                                 pane.ask(|id| DeskCommand::KeepVersion { id }, cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button("workflow-delete", "Delete", cx)
@@ -346,7 +362,8 @@ impl WorkflowPane {
                             .accessibility_label("Delete this workflow")
                             .on_click(cx.listener(|pane, _, _, cx| {
                                 pane.open_sheet(Sheet::Delete { sure: false }, cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     ),
             )
             .into_any_element()
@@ -432,14 +449,19 @@ impl WorkflowPane {
             StaysOff::MoreToFix => Some(
                 div()
                     .child(
-                        design::button("workflow-blockers-all", "See all of them", cx).on_click(
-                            cx.listener(|pane, _, _, cx| pane.open_sheet(Sheet::CanDo, cx)),
-                        ),
+                        design::button("workflow-blockers-all", "See all of them", cx)
+                            .on_click(
+                                cx.listener(|pane, _, _, cx| pane.open_sheet(Sheet::CanDo, cx)),
+                            )
+                            .map(design::in_sight),
                     )
                     .into_any_element(),
             ),
-            StaysOff::SuggestionWaiting => (next != Next::Answer)
-                .then(|| div().child(Self::see_the_change(cx)).into_any_element()),
+            StaysOff::SuggestionWaiting => (next != Next::Answer).then(|| {
+                div()
+                    .child(design::in_sight(Self::see_the_change(cx)))
+                    .into_any_element()
+            }),
             StaysOff::Changed | StaysOff::NotTried | StaysOff::TryFailed | StaysOff::CannotTry => {
                 None
             }

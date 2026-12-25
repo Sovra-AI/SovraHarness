@@ -338,6 +338,20 @@ impl StepsList {
         }
     }
 
+    /// The list shows the row the keyboard is on. It is to be in sight in what
+    /// scrolls around the list as well.
+    fn row_in_sight(&self, focused: bool) -> impl IntoElement + use<> {
+        let (list, row) = (self.list.clone(), self.cursor_row());
+        design::mark_in_sight(
+            "workflow-steps-sight",
+            focused.then(|| row.map_or(0, |row| row + 1)),
+            move |drawn, _| {
+                let Some(row) = row else { return Some(drawn) };
+                Some(list.bounds_for_item(row)?.intersect(&drawn))
+            },
+        )
+    }
+
     fn cursor_row(&self) -> Option<usize> {
         match self.cursor.as_ref()? {
             Cursor::When => self.rows.stops.first().copied(),
@@ -1125,7 +1139,8 @@ impl StepsList {
                 design::button(named("workflow-steps-edit", id), "Open", cx)
                     .icon(IconName::PenLine)
                     .accessibility_label(SharedString::from(format!("Open {}", row.short)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open(at, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.open(at, cx)))
+                    .map(design::in_sight),
             )
             .when(self.editable, |actions| {
                 actions
@@ -1136,7 +1151,8 @@ impl StepsList {
                             .disabled(up.is_none())
                             .accessibility_label(lands(up, "up"))
                             .tooltip(lands(up, "up"))
-                            .on_click(cx.listener(mover(up))),
+                            .on_click(cx.listener(mover(up)))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button(named("workflow-steps-down", id), "Move down", cx)
@@ -1145,7 +1161,8 @@ impl StepsList {
                             .disabled(down.is_none())
                             .accessibility_label(lands(down, "down"))
                             .tooltip(lands(down, "down"))
-                            .on_click(cx.listener(mover(down))),
+                            .on_click(cx.listener(mover(down)))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button(named("workflow-steps-move", id), "Move to…", cx)
@@ -1161,7 +1178,8 @@ impl StepsList {
                                 // The arrow keys belong to the list itself.
                                 window.focus(&this.focus, cx);
                                 this.start_moving(at, cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button(named("workflow-steps-remove", id), "Remove", cx)
@@ -1173,7 +1191,8 @@ impl StepsList {
                             )))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.remove(at, false, cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     )
             })
             .into_any_element()
@@ -1227,7 +1246,8 @@ impl StepsList {
                         .danger()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.remove(at, true, cx);
-                        })),
+                        }))
+                        .map(design::in_sight),
                     )
                     .child(
                         design::button(named("workflow-steps-remove-no", id), "Keep them", cx)
@@ -1235,7 +1255,8 @@ impl StepsList {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.removing = None;
                                 cx.notify();
-                            })),
+                            }))
+                            .map(design::in_sight),
                     ),
             )
             .into_any_element()
@@ -1569,8 +1590,10 @@ impl StepsList {
                     self.list.clone(),
                     cx.processor(|this, at: usize, window, cx| this.row(at, window, cx)),
                 )
-                .size_full(),
+                .size_full()
+                .map(design::list_beside_others),
             )
+            .child(self.row_in_sight(focused))
     }
 }
 

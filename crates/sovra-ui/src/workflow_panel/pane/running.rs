@@ -19,7 +19,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, div,
 };
@@ -563,12 +563,6 @@ impl WorkflowPane {
         self.asked_for(Waits::Resume, sent);
     }
 
-    /// Holds the keyboard for the pane as a whole.
-    pub(crate) fn take_keyboard(&mut self, cx: &mut Context<Self>) {
-        self.keyboard = Some(Keyboard::Pane);
-        cx.notify();
-    }
-
     /// Shows the run that asks a question, with the question in sight.
     pub(crate) fn show_question(&mut self, run: RunId, trial: bool, cx: &mut Context<Self>) {
         if self.run_on_screen().as_ref() != Some(&run) {
@@ -904,6 +898,7 @@ impl WorkflowPane {
                     pane.press(Start::Try, read, cx);
                 }
             }))
+            .map(design::in_sight)
             .into_any_element(),
         ];
         if next == Next::TurnOn {
@@ -913,6 +908,7 @@ impl WorkflowPane {
                     .disabled(busy)
                     .accessibility_label("Turn on this workflow")
                     .on_click(cx.listener(move |pane, _, _, cx| pane.turn_on(read, false, cx)))
+                    .map(design::in_sight)
                     .into_any_element(),
             );
         }
@@ -921,6 +917,7 @@ impl WorkflowPane {
                 Self::see_the_change(cx)
                     .primary()
                     .disabled(busy)
+                    .map(design::in_sight)
                     .into_any_element(),
             );
         }
@@ -936,6 +933,7 @@ impl WorkflowPane {
                         pane.leave_run(cx);
                         pane.reveal.set(Some(Reveal::Changes));
                     }))
+                    .map(design::in_sight)
                     .into_any_element(),
             );
         }
@@ -967,6 +965,7 @@ impl WorkflowPane {
                         pane.press(start, read, cx);
                     }
                 }))
+                .map(design::in_sight)
                 .into_any_element(),
             );
         }
@@ -1035,7 +1034,8 @@ impl WorkflowPane {
                                 parts::run_without_the_stop("workflow-run-again-anyway", cx)
                                     .on_click(cx.listener(move |pane, _, _, cx| {
                                         pane.resume(stop.clone(), true, cx);
-                                    })),
+                                    }))
+                                    .map(design::in_sight),
                             )
                         }),
                 )
@@ -1070,7 +1070,8 @@ impl WorkflowPane {
             // How many runs there may be at once and in a day is up to the
             // person.
             WhyNot::Limit => design::button("workflow-run-limits", "Open its limits", cx)
-                .on_click(cx.listener(|pane, _, _, cx| pane.go_to(EditorSubject::Limits, cx))),
+                .on_click(cx.listener(|pane, _, _, cx| pane.go_to(EditorSubject::Limits, cx)))
+                .map(design::in_sight),
             WhyNot::Changed
             | WhyNot::NotReady
             | WhyNot::NotTried
@@ -1109,7 +1110,7 @@ impl WorkflowPane {
         label: String,
         name: String,
         cx: &Context<Self>,
-    ) -> Button {
+    ) -> impl IntoElement + use<> {
         let label = if self.running.waits == Waits::Stop {
             "Stopping…".to_owned()
         } else {
@@ -1119,6 +1120,7 @@ impl WorkflowPane {
             .icon(IconName::Square)
             .accessibility_label(name)
             .on_click(cx.listener(move |pane, _, _, cx| pane.stop(what.clone(), cx)))
+            .map(design::in_sight)
     }
 
     /// For the card of the run on screen while it is going: how many others
@@ -1211,7 +1213,8 @@ impl WorkflowPane {
                         if let Some(stop) = stop.clone() {
                             pane.resume(stop, false, cx);
                         }
-                    })),
+                    }))
+                    .map(design::in_sight),
                 )
                 .child(
                     div()
@@ -1340,6 +1343,7 @@ impl WorkflowPane {
                         .on_click(cx.listener(move |pane, _, _, cx| {
                             pane.show_run(shown.clone(), cx);
                         }))
+                        .map(design::in_sight)
                 }))
                 .children(looked_at.is_some().then(|| {
                     design::button(
@@ -1355,6 +1359,7 @@ impl WorkflowPane {
                     .accessibility_label("Back to editing")
                     .tooltip("A run that is going goes on")
                     .on_click(cx.listener(|pane, _, _, cx| pane.leave_run(cx)))
+                    .map(design::in_sight)
                 }))
                 .into_any_element(),
         )
@@ -1391,7 +1396,6 @@ impl Shell {
             .update(cx, |pane, cx| pane.run_event(event, runs, cx));
         self.workflow_questions
             .update(cx, |questions, cx| questions.run_event(event, runs, cx));
-        self.keep_keyboard_near_questions(cx);
         self.workflows.run_event(event);
         cx.notify();
     }

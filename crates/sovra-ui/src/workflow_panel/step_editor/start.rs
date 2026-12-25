@@ -3,6 +3,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::ButtonVariants as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, Role, Styled as _, Window};
 use sovra_core::Timestamp;
 use sovra_core::workflows::{Edit, Limits, Overlap, StartDay, StartTime, When};
@@ -459,7 +460,8 @@ impl StepEditor {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.more = !this.more;
                         cx.notify();
-                    })),
+                    }))
+                    .map(design::in_sight),
                 )
                 .into_any_element(),
         );

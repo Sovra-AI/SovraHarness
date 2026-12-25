@@ -379,6 +379,9 @@ pub struct StepEditor {
     subject: Option<EditorSubject>,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    /// The list of actions and the list of earlier results scroll inside it.
+    actions_scroll: ScrollHandle,
+    sources_scroll: ScrollHandle,
     width_class: WidthClass,
     /// The text boxes of what is shown now.
     fields: HashMap<FieldId, Field>,
@@ -467,6 +470,8 @@ impl StepEditor {
             subject: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            actions_scroll: ScrollHandle::new(),
+            sources_scroll: ScrollHandle::new(),
             width_class: WidthClass::Expanded,
             fields: HashMap::new(),
             drafts: HashMap::new(),
@@ -1549,12 +1554,14 @@ impl StepEditor {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.stay();
                                 cx.notify();
-                            })),
+                            }))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button("workflow-step-leave-yes", "Leave it", cx)
                             .accessibility_label("Leave it. What you typed is not saved")
-                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                            .map(design::in_sight),
                     ),
             )
             .into_any_element(),
@@ -1653,6 +1660,7 @@ impl StepEditor {
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(StepEditorEvent::GoTo(subject.clone()));
                 }))
+                .map(design::in_sight)
             }))
             .into_any_element()
     }
@@ -1735,7 +1743,8 @@ impl StepEditor {
                     .ghost()
                     .flex_shrink_0()
                     .accessibility_label("Close this step")
-                    .on_click(cx.listener(|this, _, _, cx| this.request_close(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.request_close(cx)))
+                    .map(design::in_sight),
             )
             .into_any_element()
     }
@@ -1981,7 +1990,8 @@ impl StepEditor {
                     .child(
                         design::button("workflow-step-done", "Done", cx)
                             .accessibility_label("Done with this step")
-                            .on_click(cx.listener(|this, _, _, cx| this.request_close(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.request_close(cx)))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button("workflow-step-remove", "Remove this step", cx)
@@ -1995,7 +2005,8 @@ impl StepEditor {
                                 }
                                 let step = remove_id.clone();
                                 this.send(&FieldId::Remove, vec![Edit::RemoveStep { step }], cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     ),
             )
             .when(self.removing && inside > 0, |section| {
@@ -2037,17 +2048,16 @@ impl StepEditor {
                                         cx,
                                     )
                                     .danger()
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            let step = confirm.clone();
-                                            this.removing = false;
-                                            this.send(
-                                                &FieldId::Remove,
-                                                vec![Edit::RemoveStep { step }],
-                                                cx,
-                                            );
-                                        },
-                                    )),
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let step = confirm.clone();
+                                        this.removing = false;
+                                        this.send(
+                                            &FieldId::Remove,
+                                            vec![Edit::RemoveStep { step }],
+                                            cx,
+                                        );
+                                    }))
+                                    .map(design::in_sight),
                                 )
                                 .child(
                                     design::button("workflow-step-remove-no", "Keep them", cx)
@@ -2055,7 +2065,8 @@ impl StepEditor {
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.removing = false;
                                             cx.notify();
-                                        })),
+                                        }))
+                                        .map(design::in_sight),
                                 ),
                         ),
                 )
@@ -2145,8 +2156,8 @@ impl Render for StepEditor {
                     .min_w_0()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(form),
+                    .child(form)
+                    .map(|area| design::follows_keyboard(&self.scroll, area)),
             ),
         }
     }
