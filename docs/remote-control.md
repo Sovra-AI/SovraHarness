@@ -762,7 +762,7 @@ Text comes in two shapes. Never draw one as the other.
 
 | In the message | Whose words | How to show it |
 | --- | --- | --- |
-| A string, `"Move \"a.pdf\" from \"Invoices\" into \"Paid\"."` | Sovra's. The workflow's own words stand in it only between double quotes, and nothing inside can end the quotes | As Sovra's own text |
+| A string, `"Move \"a.pdf\" from \"Invoices\" into \"Paid\"."` | Sovra's. The workflow's own words stand in it only between double quotes, and nothing inside can end the quotes. The name of a person or of a phone can stand in it without quotes | As Sovra's own text |
 | An object, `{"quoted": "File my invoices"}` | Somebody else's: whoever wrote the workflow, an AI model, a file, a person | Set apart from Sovra's words, in a line or a block of its own. Never inside a sentence of the phone's, and never as the only words on a button that acts |
 
 - Both are one line of plain text. Where a line ended there is a mark, and where a
@@ -848,9 +848,9 @@ are in the one answer. Sovra keeps at most 500.
 | --- | --- |
 | `name` | Two workflows with one name are told apart by a number after it |
 | `on` | "On" or "Off", as a word |
-| `ready` | Nothing is left to fill in or fix. When false: "Not ready yet" |
+| `ready` | It could be turned on as it is: nothing is left to fill in or fix, it was tried, and no suggestion waits. When false: "Not ready yet" |
 | `changes_not_in_use` | On, and changed since. "Changes not in use yet" |
-| `suggestions` | Changes Sovra's helper suggests that wait for an answer. Above 0: "A change is waiting for you on your computer" |
+| `suggestions` | 0, or 1 when any change Sovra's helper suggests waits for an answer: "A change is waiting for you on your computer". The answer about one workflow has their number |
 | `questions` | Open questions, those of tries included. Above 0: "Needs you" |
 | `running` | Runs and tries that have started and not ended. Above 0: "Running" |
 | `last_run` | The newest run or try, or null. `words` says how it ended or where it stands. When `simulated`, put "Simulated" beside it |
@@ -878,7 +878,7 @@ are in the one answer. Sovra keeps at most 500.
     "changes_not_in_use": false,
     "helper_built": false,
     "suggestions": 0,
-    "when": {"text": "When: I press Run.", "at_a_time": false, "cut": false, "notes": []},
+    "when": {"text": "When: I press Run.", "at_a_time": false, "cut": false},
     "steps": [
       {
         "step": "s2",
@@ -914,7 +914,7 @@ are in the one answer. Sovra keeps at most 500.
       "asks": []
     },
     "can_now_do_more": [],
-    "tried": {"this_version": true, "worked": true, "problem": null, "at_ms": 1765340900000},
+    "tried": {"worked": true, "problem": null, "at_ms": 1765340900000},
     "try": {"can": true, "reason": null, "to_fix": []},
     "run": {"can": true, "reason": null, "to_fix": [], "ask": null},
     "turn_on": {
@@ -938,11 +938,11 @@ are in the one answer. Sovra keeps at most 500.
 | `under` | Null, or the **If** a step stands in and which of its two lists. `part` is `then` or `otherwise`. Write `words` once above the first step of each list, for another value too |
 | `text` | The step as a sentence. One over 2,000 characters ends in `…` and `cut` is true |
 | `marks` | `cannot_be_undone`, `leaves_this_computer` or `asks_you_first`. Show `words` beside the step, for another value too. Never a colour alone |
-| `notes` | What is to be known about that step. `kind` is `fill_in` ("To fill in"), `fix` ("To fix") or `worth_knowing` ("Worth knowing"); for another value show the text alone. The first two stop the workflow being tried and turned on. The outer `notes` are about no one step |
+| `notes` | What is to be known about that step. `kind` is `fill_in` ("To fill in"), `fix` ("To fix") or `worth_knowing` ("Worth knowing"); for another value show the text alone. The first two stop the workflow being tried and turned on. The outer `notes` are about no one step: the start, a limit, the workflow as a whole |
 | `can_do` | **What this can do.** Show all four lists under "It reads", "It can change", "It can send to" and "It will ask", and write "Nothing", "Nothing", "Nowhere" and "Never" for an empty one. It is never cut |
 | `can_now_do_more` | What it can do now that the version in use could not. Empty when that is nothing |
 | `helper_built` | It was never on, and Sovra's helper made or changed parts of it |
-| `tried` | Null when it was never tried. `this_version` says whether the try was of the workflow as it is in this answer. `problem` is the first thing that went wrong |
+| `tried` | Null when no try of the workflow exactly as it is in this answer has ended. A try of an earlier version does not count and is only in its runs. `problem` is the first thing that went wrong |
 | `try`, `run`, `turn_on` | Whether each may be pressed now. When not, show the button as unavailable with the reasons under it |
 | `turn_on.reasons` | Everything that stops it. `kind` is one of [the kinds of refusal](#workflow-refusals). For another value show `text` alone |
 | `run.ask`, `turn_on.ask` | Null, or a question to put to the person before sending. Send `confirmed: true` only after their yes. Beside the one for `turn_on` show all of `can_do` and `can_now_do_more` |
@@ -1115,7 +1115,7 @@ that runs out of time first at the top, and how many are not in the list.
   "run": "run-7c21",
   "workflow": "art-1765350000000-4",
   "name": {"quoted": "File my invoices"},
-  "number": "2",
+  "step": "s2",
   "simulated": false,
   "asks": {"quoted": "Is this invoice paid?"},
   "trouble": null,
@@ -1130,15 +1130,15 @@ that runs out of time first at the top, and how many are not in the list.
   },
   "answer": {"kind": "yes_or_no"},
   "you_may_answer": true,
-  "who_may_answer": "You.",
+  "who_may_answer": "You can answer.",
   "expires_at_ms": 1765436400000,
-  "then": {"kind": "refuse", "words": "If nobody answers by then, the workflow stops."},
-  "asked_next": null
+  "then": {"kind": "refuse", "words": "If nobody answers in time, the workflow stops."}
 }
 ```
 
 | Field | Meaning, and what to show |
 | --- | --- |
+| `step` | The step that asks, as in the run's `steps` |
 | `asks` | The workflow's own question. Null when a step went wrong |
 | `trouble` | What went wrong, in Sovra's words. Null for a question of the workflow's own. Exactly one of `asks` and `trouble` is there |
 | `about` | Sovra's own description of the action the question is about, written from what is really there: the real file, the real words, the real person. With `asks`, it is what a yes lets Sovra do. With `trouble`, it is what the step was going to do, and what **Try again** does. Null when there is no such action |
@@ -1148,8 +1148,7 @@ that runs out of time first at the top, and how many are not in the list.
 | `about.leaves_this_computer` | "Leaves this computer" |
 | `simulated` | A try asks it. Head it "Simulated". The answer counts only for the try and changes nothing |
 | `you_may_answer` | When false, show `who_may_answer` and no buttons |
-| `expires_at_ms`, `then` | When it runs out of time, and what happens then: `refuse`, `carry_on` or `ask_someone_else`. Show `then.words`, for another value too. Both are null for a step that went wrong, which waits as long as it takes |
-| `asked_next` | Who is asked next if nobody answers, as a sentence, or null |
+| `expires_at_ms`, `then` | When it runs out of time, and what happens then: `refuse`, `carry_on` or `ask_someone_else`. Show `then.words`, for another value too: it also says who is asked next. Both are null for a step that went wrong, which waits as long as it takes |
 
 **Show all of `about` above the buttons.** Head it "If you say yes" beside `asks`, and
 "What this step does" beside `trouble`. The workflow's own question can say anything;
@@ -1237,8 +1236,8 @@ the kind `changed`. Read it again, show it, and let the person decide anew. Neve
 the newer hash in and send it for them. Stopping and turning off carry no hash: they
 are never refused because something changed.
 
-**One press is done once.** `press` is 32 hexadecimal digits: 16 random bytes, made
-when the person presses.
+**One press is done once.** `press` is 32 hexadecimal digits in lower case: 16 random
+bytes, made when the person presses.
 
 - Send it once. Never send it again by itself, whether after a timeout, after
   connecting again or from a queue.
@@ -1292,6 +1291,7 @@ closed.
 | `limit` | Too many at once, or too many today | |
 | `gone` | The workflow, run, question or plan is not there any more, or was answered | Goes back to the list and reads it again |
 | `not_yours` | Someone else has to answer it | |
+| `not_fitting` | What was typed cannot be used, such as letters where a number is wanted | Keeps what was typed and lets the person correct it, with a new `press` |
 | `press_used` | This `press` was used for another request | |
 | `not_now` | Sovra is starting up, or could not read or save | Lets the person press again, with a new `press` |
 
@@ -1345,7 +1345,7 @@ with a plan. In the [`messages`](#record-reads-data) read, that message has a fi
 | `standing.kind` | Meaning |
 | --- | --- |
 | `waiting` | It waits for the person |
-| `approved` | **Build it** was pressed |
+| `approved` | **Build it** was pressed, and the workflow is not made yet |
 | `built` | Its workflow was made. `workflow` is its `id`: offer **Open the workflow** |
 | `declined` | **Not now** was pressed |
 | `replaced` | A newer plan in this chat took its place |

@@ -117,6 +117,46 @@ pub enum DataQuery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<usize>,
     },
+    /// Every workflow as a row, and how their runs stand overall. In each of these,
+    /// `view` names the answer the phone holds already.
+    Workflows {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// One workflow as it is now.
+    Workflow {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// One page of a workflow's runs and tries, the newest first.
+    WorkflowRuns {
+        id: String,
+        /// The `next` of the page before this one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// One run or try, step by step.
+    WorkflowRun {
+        run: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// Every open question of every workflow.
+    WorkflowQuestions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// One open question, whole.
+    WorkflowQuestion {
+        question: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
 }
 
 impl DataQuery {
@@ -139,8 +179,16 @@ impl DataQuery {
             | Self::Output { .. }
             | Self::Attachment { .. }
             | Self::Folders { .. }
-            | Self::Approval { .. } => None,
+            | Self::Approval { .. }
+            // A page of runs has a bound of its own, below.
+            | Self::Workflows { .. }
+            | Self::Workflow { .. }
+            | Self::WorkflowRuns { .. }
+            | Self::WorkflowRun { .. }
+            | Self::WorkflowQuestions { .. }
+            | Self::WorkflowQuestion { .. } => None,
         };
+        self.names_workflows_soundly()?;
         if let Self::Meetings { project }
         | Self::Meeting { project, .. }
         | Self::SaveMeeting { project, .. } = self
@@ -210,6 +258,54 @@ impl DataQuery {
             return Err(WireError);
         }
         Ok(())
+    }
+
+    /// Whether what a workflow read names, and holds already, can be names at all.
+    fn names_workflows_soundly(&self) -> Result<(), WireError> {
+        let named = super::workflows::is_name;
+        let sound = match self {
+            Self::Workflows { view } | Self::WorkflowQuestions { view } => {
+                view.as_deref().is_none_or(named)
+            }
+            Self::Workflow { id: name, view }
+            | Self::WorkflowRun { run: name, view }
+            | Self::WorkflowQuestion {
+                question: name,
+                view,
+            } => named(name) && view.as_deref().is_none_or(named),
+            Self::WorkflowRuns {
+                id,
+                after,
+                limit,
+                view,
+            } => {
+                named(id)
+                    && view.as_deref().is_none_or(named)
+                    && after.as_deref().is_none_or(named)
+                    && limit.is_none_or(|limit| {
+                        (1..=crate::workflow_runs::MAX_RUNS_SHOWN).contains(&limit)
+                    })
+            }
+            Self::Chats { .. }
+            | Self::Messages { .. }
+            | Self::Approval { .. }
+            | Self::Outputs { .. }
+            | Self::Output { .. }
+            | Self::Attachment { .. }
+            | Self::MeetingProjects {}
+            | Self::Meetings { .. }
+            | Self::Meeting { .. }
+            | Self::SaveMeeting { .. }
+            | Self::Schedules {}
+            | Self::Skills {}
+            | Self::Groups {}
+            | Self::ConnectorStatus { .. }
+            | Self::InstallConnector { .. }
+            | Self::Agents { .. }
+            | Self::Folders { .. }
+            | Self::Notifications { .. } => true,
+        };
+        if sound { Ok(()) } else { Err(WireError) }
     }
 
     fn page(limit: Option<usize>) -> usize {
@@ -374,7 +470,7 @@ pub fn notifications(
         .iter()
         .take(DataQuery::page(limit))
         .map(|item| {
-            json!({
+            let mut row = json!({
                 "key": item.key,
                 "kind": item.kind,
                 "priority": item.priority,
@@ -387,7 +483,11 @@ pub fn notifications(
                     "label": action.label(),
                     "detail": action,
                 })),
-            })
+            });
+            if let Some(question) = crate::notifications::workflow_question_of(&item.key) {
+                row["question"] = question.into();
+            }
+            row
         })
         .collect();
     json!({

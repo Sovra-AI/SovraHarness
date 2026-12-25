@@ -429,8 +429,15 @@ pub struct Deriver {
 /// [`QuestionRow::key`](crate::workflow_runs::QuestionRow::key), so the same
 /// question read again is the same item.
 pub fn workflow_question_key(question: &str) -> String {
-    format!("workflow-question:{question}")
+    format!("{WORKFLOW_QUESTION}{question}")
 }
+
+/// The question the item under `key` is about, when it is about one.
+pub fn workflow_question_of(key: &str) -> Option<&str> {
+    key.strip_prefix(WORKFLOW_QUESTION)
+}
+
+const WORKFLOW_QUESTION: &str = "workflow-question:";
 
 /// The key of the one item a coding agent has at a time: what it needs now replaces
 /// what it said before.

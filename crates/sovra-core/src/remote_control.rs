@@ -19,6 +19,8 @@ mod agents;
 pub mod folders;
 mod transport;
 mod wire;
+pub mod workflow_pages;
+pub mod workflows;
 mod workspace;
 pub use session::{MAX_SESSION_REQUESTS, SessionGuard};
 pub use transport::{
@@ -28,6 +30,7 @@ pub use wire::{
     ErrorCode, ErrorDetail, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, PairingTicket, RemoteOperation,
     RemoteRequest, RemoteResponse, WireError,
 };
+pub use workflows::{Press, WORKFLOWS_FEATURE, WorkflowOperation};
 pub use workspace::WorkspaceOperation;
 
 /// Said to a phone whose request needs the window while it is closed. The words
