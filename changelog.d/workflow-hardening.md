@@ -2,3 +2,7 @@
   can read a file while a workflow is writing it, and a copy in another folder
   cannot be run as a program. When Sovra cannot set who may use the copy, it
   does not make it.
+- **A workflow's notification says which workflow it is from.** Its title is now
+  Sovra's, such as: From your workflow "Morning note". What the workflow wrote
+  stands under it. One workflow keeps at most five notifications, so it cannot
+  push out others.

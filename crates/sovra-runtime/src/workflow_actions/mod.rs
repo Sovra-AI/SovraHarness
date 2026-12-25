@@ -29,7 +29,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sovra_core::Timestamp;
 use sovra_core::artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource};
-use sovra_core::notifications::{Notification, NotificationKind, Posted, Priority};
+use sovra_core::notifications::{Posted, workflow_notice};
 use sovra_core::workflow_chat::{
     WORKFLOW_WRITER, workflow_chat_id, workflow_chat_line, workflow_chat_thread,
 };
@@ -74,7 +74,8 @@ const fn only_reads_here(action: BuiltinAction) -> bool {
     }
 }
 
-/// Finds what a workflow is called, for the title of its own chat.
+/// Finds what a workflow is called, for the title of its own chat and of the
+/// notices it posts.
 type Titles = Arc<dyn Fn(&WorkflowId) -> Option<String> + Send + Sync>;
 
 /// The runner of every built-in action.
@@ -121,8 +122,9 @@ impl BuiltinActionRunner {
         }
     }
 
-    /// Lets a workflow's own chat be called what the workflow is called.
-    /// Without this every such chat is called "Workflow".
+    /// Lets a workflow's own chat, and the notices it posts, be called what
+    /// the workflow is called. Without this every such chat is called
+    /// "Workflow", and a notice says it is from one of the workflows.
     #[must_use]
     pub(crate) fn with_titles(
         mut self,
@@ -142,12 +144,6 @@ fn note_id(key: &RepeatKey) -> String {
 /// The id of the line a `chat.say` adds, made from the call's key.
 fn line_id(key: &RepeatKey) -> String {
     format!("workflow-line-{key}")
-}
-
-/// The key of the notification a `notify.show` posts, made from the call's
-/// key: the same call again replaces its own item and never adds a second.
-fn notification_key(key: &RepeatKey) -> String {
-    format!("workflow:{key}")
 }
 
 /// What a note's record holds to say which run saved it.
@@ -233,12 +229,12 @@ impl BuiltinActionRunner {
         spec: &ActionSpec,
         time_left: Duration,
     ) -> ActionOutcome {
-        let notification = Notification::new(
-            notification_key(&call.key),
-            NotificationKind::Workflow,
-            // A person asked for this one by name, so it is shown outside
-            // Sovra's window too.
-            Priority::High,
+        // Which workflow says it is Sovra's to say, and not the step's.
+        let name = (self.titles)(&call.workflow).unwrap_or_default();
+        let notification = workflow_notice(
+            &call.workflow,
+            &call.key,
+            &name,
             text(call, "title"),
             text(call, "text"),
             (self.now)(),

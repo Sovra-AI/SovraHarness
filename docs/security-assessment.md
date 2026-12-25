@@ -1083,6 +1083,13 @@ Three of these only put another back and cannot be steps.
   `the_checker_refuses_what_does_not_show_wherever_it_is`,
   `an_edit_that_brings_such_text_in_is_refused_and_not_repeated`. The marks that emoji,
   Persian and the scripts of India need are let through.
+- **A notice says which workflow it is from**, in a title Sovra writes, behind the bell, on
+  a phone and in the computer's own notice. One workflow keeps at most five, and none can
+  push out what a coding agent waits for
+  ([`notifications.rs`](../crates/sovra-core/src/notifications.rs)). Tests:
+  `a_workflows_notice_is_titled_by_sovra_whatever_the_workflow_calls_it`,
+  `one_workflow_keeps_a_few_notices_and_only_its_own_make_room`,
+  `many_workflows_together_never_push_out_what_an_agent_waits_for`.
 - **Damaged history is found.** A run whose history lost or changed an entry is set aside
   and does nothing more. Tests:
   `a_journal_that_lost_an_entry_is_listed_as_damaged_and_not_driven`,
@@ -1106,10 +1113,10 @@ folder is treated as an ordinary folder.
 **Not protected in this version:**
 
 - The words of a question, a message and a notice are the workflow's own, and nothing
-  judges what they say. They are not marked as the workflow's own words in a question or
-  in a notice, and a notice does not name the workflow that showed it. The pane shows a
-  line break or a character that does not show as a mark. A notice, a line in the chat and
-  a workflow's name on the Workflows page are drawn as they are.
+  judges what they say. Sovra says which workflow a notice or a question is from. The pane
+  shows a line break or a character that does not show as a mark. What stands under a
+  notice's title, a line in the chat and a workflow's name on the Workflows page are drawn
+  as they are.
 - Not every change by the helper that matters is counted as doing more. The words of a
   question, a file name inside the same folder, a second use of an action that names no
   folder, a shorter wait, and two changing steps that trade places are made at once. The

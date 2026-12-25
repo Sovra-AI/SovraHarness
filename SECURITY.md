@@ -399,7 +399,7 @@ Other programs running under your account can read it and change it.
   and a notice are the workflow's own words. Sovra refuses hidden characters in them, and
   line breaks where they are shown on one line. Beside the chat, one that was saved before
   is shown as a mark, so the words cannot pass for a heading of Sovra's. Sovra does not
-  judge what they say, and a notice does not mark them as the workflow's.
+  judge what they say. A notice from a workflow is titled with that workflow's name.
 - A yes covers the step and the names in it. It does not cover what is inside the
   file, which can change before you answer.
 - "There is a way back" means that what would put a change back is known. Nothing in

@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender};
 use sovra_core::artifacts::{ArtifactCommand, ArtifactEvent};
 use sovra_core::group::ContentHash;
-use sovra_core::notifications::{Inbox, NotificationCommand, NotificationEvent};
+use sovra_core::notifications::{
+    Inbox, NotificationCommand, NotificationEvent, NotificationKind, Priority, workflow_notice_key,
+};
 use sovra_core::workflow_chat::{is_workflow_chat, is_workflow_line};
 use sovra_core::workflows::{EffectClass, builtin_actions, runner_gaps};
 use sovra_core::{
@@ -629,11 +631,12 @@ async fn a_notification_is_shown_once_under_its_key() {
     let inbox = bench.inbox();
     assert_eq!(inbox.items().len(), 1);
     let item = &inbox.items()[0];
-    assert_eq!(item.key, format!("workflow:{}", key(1)));
+    assert_eq!(item.key, workflow_notice_key(&first.workflow, &key(1)));
     assert_eq!(item.kind, NotificationKind::Workflow);
     assert_eq!(item.priority, Priority::High);
-    assert_eq!(item.title, "Invoices");
-    assert_eq!(item.body, "Three new files");
+    // Sovra says whose words these are, and the step's stand under that.
+    assert_eq!(item.title, "From your workflow \"Tidy invoices\"");
+    assert_eq!(item.body, "Invoices\nThree new files");
     assert_eq!((item.count, item.news, item.read), (1, 1, false));
     assert_eq!(inbox.unread(), 1);
     // The window is sent the list, and the item to show outside Sovra too.
@@ -649,7 +652,7 @@ async fn a_notification_is_shown_once_under_its_key() {
             _ => None,
         })
         .collect();
-    assert_eq!(alerts, ["Invoices"]);
+    assert_eq!(alerts, ["From your workflow \"Tidy invoices\""]);
 
     // The same call again: still one item, and it is not announced again.
     assert_eq!(happened(bench.runner.carry_out(&first).await), nothing());
@@ -662,7 +665,7 @@ async fn a_notification_is_shown_once_under_its_key() {
     assert_eq!(happened(bench.runner.carry_out(&reworded).await), nothing());
     let inbox = bench.inbox();
     assert_eq!(inbox.items().len(), 1);
-    assert_eq!(inbox.items()[0].body, "Four new files");
+    assert_eq!(inbox.items()[0].body, "Invoices\nFour new files");
 
     // Another key is another notification.
     let second = notify(2, "Backups", "Done");
@@ -672,7 +675,7 @@ async fn a_notification_is_shown_once_under_its_key() {
     // One the person has dismissed does not come back with the same words,
     // and the step still counts as done.
     bench.inbox.send(NotificationCommand::Dismiss {
-        key: format!("workflow:{}", key(2)),
+        key: workflow_notice_key(&second.workflow, &key(2)),
     });
     for _ in 0..400 {
         if bench.inbox().items().len() == 1 {

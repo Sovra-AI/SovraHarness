@@ -664,7 +664,7 @@ fn a_workflow_is_run_by_hand_watched_answered_and_finishes() {
     let item = screen.until("the bell to say a workflow needs the person", |screen| {
         screen.bell.first().cloned()
     });
-    assert_eq!(item.title, "Morning note needs you");
+    assert_eq!(item.title, "Your workflow \"Morning note\" needs you");
     assert_eq!(item.body, "Go ahead?");
     assert_eq!(item.kind, NotificationKind::Workflow);
     assert!(!item.read);
@@ -1735,7 +1735,7 @@ fn a_workflow_that_is_off_is_tried_watched_answered_and_changes_nothing() {
             .find(|item| item.kind == NotificationKind::Workflow)
             .cloned()
     });
-    assert_eq!(item.title, "Trying Morning note");
+    assert_eq!(item.title, "Trying your workflow \"Morning note\"");
     assert_eq!(item.body, "Go ahead?");
 
     // The run is shown as a try from its first step: what the first step

@@ -2775,7 +2775,13 @@ own records as they were.
 
 - **`notify.show` posts through the inbox** (`NotificationPoster`), as kind
   `NotificationKind::Workflow` and at high priority, so it is also shown by the
-  computer's own notifications. Its key is made from the call's key. The same
+  computer's own notifications. **Sovra writes the title**, `From your workflow
+  "Tidy invoices"`, and the step's own title and text stand under it
+  (`workflow_notice`). The bell, a phone and the computer's own notice all show
+  that title. The inbox keeps the newest five of one workflow
+  (`MAX_KEPT_OF_A_WORKFLOW`), and when it is full a workflow's notice goes before
+  anything about a coding agent, read or not. Its key is made from the workflow and the call's
+  key. The same
   call again changes nothing; the same key with other words replaces its item.
   One the person dismissed does not come back, and the step still counts as
   done.
@@ -3141,7 +3147,8 @@ off, one that was never on and one that is on are all tried the same way.
   problems, one note of each kind.
 - **A try's question is an ordinary question row, marked.** `QuestionRow`
   has `trial`. A card says so, and the item behind the bell is titled
-  "Trying <the workflow's title>" where a real run's is "<title> needs you".
+  `Trying your workflow "<title>"` where a real run's is `Your workflow
+  "<title>" needs you`.
   It is answered with the same `Answer` command. The core hashes a try's
   question apart from a real run's, so an answer that names one is refused
   by the other.
@@ -3327,7 +3334,7 @@ off.
 ### The bell, and staying when the window closes
 
 - **An open question is one item behind the bell.** `Deriver::observe` reads
-  `Questions`: each open question is posted as "<workflow title> needs you"
+  `Questions`: each open question is posted as `Your workflow "<title>" needs you`
   with the question cut short, under a key made from the run and the
   question. Read again, it is the same item and raises nothing. An item
   whose question is no longer in the list is taken away: it was answered, it
@@ -3382,7 +3389,7 @@ off.
   their own. That the app's data folder really holds everything Sovra keeps
   is read from the code, not proven.
 - **Trying, through `Client`** (`tests/workflow_runs.rs`): a workflow that is
-  off is tried, its question is marked and is "Trying <title>" behind the
+  off is tried, its question is marked and is `Trying your workflow "<title>"` behind the
   bell, every step shows what it would do, the runner is asked for nothing,
   and the desk notes that the try worked. Every refusal of a press of **Try
   it**. A workflow that is on is tried beside a real run of it. A try's

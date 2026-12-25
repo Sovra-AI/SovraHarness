@@ -14,6 +14,11 @@
 //!   when news arrives, even from an agent that already had an item.
 //! - **Bounded.** At most [`MAX_KEPT`] items, read ones fade after
 //!   [`READ_KEPT_MS`], so the list never grows without end.
+//! - **What a workflow says is said to be a workflow's.** Sovra names the
+//!   workflow in the title, in words of its own, and what the workflow wrote is
+//!   under it. One workflow holds at most [`MAX_KEPT_OF_A_WORKFLOW`] items, and
+//!   when the list is full a workflow's item goes before anyone else's, so no
+//!   workflow can push out what a coding agent is waiting for.
 //!
 //! Pure: the runtime owns the inbox, saves it and passes the clock in.
 
@@ -29,14 +34,21 @@ use crate::protocol::Event;
 use crate::schedules::{RunOutcome, ScheduleEvent};
 use crate::updates::{UpdateEvent, UpdateStatus};
 use crate::workflow_runs::{QuestionRow, WorkflowEvent};
+use crate::workflows::{RepeatKey, WorkflowId, inside_quotes};
 
 /// Most items the inbox keeps.
 pub const MAX_KEPT: usize = 100;
+/// Most items the inbox keeps of what one workflow's own steps said. The
+/// oldest of them goes when it says something more.
+pub const MAX_KEPT_OF_A_WORKFLOW: usize = 5;
 /// How long a read item stays: 30 days.
 pub const READ_KEPT_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// Dismissed words remembered so they do not return.
 const MAX_DISMISSED: usize = 200;
 const MAX_TITLE_CHARS: usize = 120;
+/// How much of a workflow's name a title shows. Sovra's own words around it
+/// always fit in what is left of [`MAX_TITLE_CHARS`].
+const MAX_NAME_CHARS: usize = 80;
 const MAX_BODY_CHARS: usize = 600;
 const MAX_KEY_BYTES: usize = 256;
 
@@ -183,6 +195,86 @@ impl Notification {
     }
 }
 
+/// Starts the key of what a workflow's own **Show a notification** step
+/// posted. The workflow and the call follow.
+const WORKFLOW_NOTICE: &str = "workflow:";
+
+/// The key of the one item the call `call` of `workflow` posts: the same call
+/// again replaces its own item and never adds a second.
+pub fn workflow_notice_key(workflow: &WorkflowId, call: &RepeatKey) -> String {
+    format!("{WORKFLOW_NOTICE}{workflow}:{call}")
+}
+
+/// What a workflow's **Show a notification** step says, as an item.
+///
+/// The title is Sovra's: it says that this comes from a workflow, and which.
+/// `title` and `text` are the step's, and stand under it. So a workflow that
+/// calls its notice "Sovra update" or "Claude needs your OK" is still read as
+/// a workflow, behind the bell, on a phone and in the computer's own notice,
+/// which all show the same title. `name` is what the workflow is called, or
+/// nothing when nobody can say.
+pub fn workflow_notice(
+    workflow: &WorkflowId,
+    call: &RepeatKey,
+    name: &str,
+    title: &str,
+    text: &str,
+    now: Timestamp,
+) -> Notification {
+    let body: Vec<&str> = [title.trim(), text.trim()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    Notification::new(
+        workflow_notice_key(workflow, call),
+        NotificationKind::Workflow,
+        // A person asked for this one by name, so it is shown outside Sovra's
+        // window too.
+        Priority::High,
+        match named_workflow(name) {
+            Some(workflow) => format!("From your {workflow}"),
+            None => "From one of your workflows".to_owned(),
+        },
+        body.join("\n"),
+        now,
+    )
+}
+
+/// `workflow "Morning note"`: the workflow's name in quotes it cannot end. `None`
+/// for a workflow with no name.
+fn named_workflow(name: &str) -> Option<String> {
+    let name = name.trim();
+    // Cut short as it is shown, so that the closing quote always fits.
+    (!name.is_empty()).then(|| {
+        format!(
+            "workflow \"{}\"",
+            truncate_chars(&inside_quotes(name), MAX_NAME_CHARS)
+        )
+    })
+}
+
+/// The workflow whose own step posted the item under `key`.
+fn noticed_by(key: &str) -> Option<&str> {
+    key.strip_prefix(WORKFLOW_NOTICE)?
+        .rsplit_once(':')
+        .map(|(workflow, _)| workflow)
+}
+
+/// The order in which items leave a full list, the lowest first. What a
+/// workflow posted goes before anything about a coding agent, even when the
+/// person has looked at that and not answered it yet.
+fn goes_before(item: &Notification) -> u8 {
+    if noticed_by(&item.key).is_some() {
+        return u8::from(!item.read);
+    }
+    match (item.kind, item.read) {
+        (NotificationKind::Agent, true) => 3,
+        (_, true) => 0,
+        (NotificationKind::Workflow, false) => 2,
+        (_, false) => 4,
+    }
+}
+
 /// What a post did, so the runtime knows whether to tell the computer too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Posted {
@@ -292,9 +384,27 @@ impl Inbox {
                 notification.news = existing.news.max(1).saturating_add(1);
             }
         }
+        let workflow = noticed_by(&notification.key).map(str::to_owned);
         self.items.insert(0, notification);
+        if let Some(workflow) = workflow {
+            self.keep_few_of(&workflow);
+        }
         self.prune(now);
         Posted::Fresh
+    }
+
+    /// Lets the oldest of what `workflow` said go, beyond
+    /// [`MAX_KEPT_OF_A_WORKFLOW`]. Its open questions are not counted: each is
+    /// there because Sovra waits for an answer.
+    fn keep_few_of(&mut self, workflow: &str) {
+        let mut kept = 0;
+        // The newest come first.
+        self.items.retain(|item| {
+            if noticed_by(&item.key) == Some(workflow) {
+                kept += 1;
+            }
+            kept <= MAX_KEPT_OF_A_WORKFLOW || noticed_by(&item.key) != Some(workflow)
+        });
     }
 
     /// Removes an item that is no longer true (an update that was installed).
@@ -361,18 +471,23 @@ impl Inbox {
         }
     }
 
-    /// Drops read items older than [`READ_KEPT_MS`] and the oldest beyond
-    /// [`MAX_KEPT`] (read ones first). Returns whether anything went.
+    /// Drops read items older than [`READ_KEPT_MS`] and, beyond [`MAX_KEPT`],
+    /// the oldest of what [`goes_before`] puts first. Returns whether anything
+    /// went.
     pub fn prune(&mut self, now: Timestamp) -> bool {
         let before = self.items.len();
         self.items
             .retain(|item| !item.read || now.0.saturating_sub(item.at.0) < READ_KEPT_MS);
         while self.items.len() > MAX_KEPT {
-            let victim = self
+            // The newest come first, so the last of the lowest is the oldest.
+            let first = self.items.iter().map(goes_before).min();
+            let Some(victim) = self
                 .items
                 .iter()
-                .rposition(|item| item.read)
-                .unwrap_or(self.items.len() - 1);
+                .rposition(|item| Some(goes_before(item)) == first)
+            else {
+                break;
+            };
             self.items.remove(victim);
         }
         self.items.sort_by_key(|item| std::cmp::Reverse(item.at));
@@ -659,10 +774,10 @@ impl Deriver {
         Vec::new()
     }
 
-    /// One item for each open question: "Morning note needs you", with the
-    /// question cut short under it. The list is every question that is open,
-    /// so an item whose question is no longer in it is taken away: it was
-    /// answered, it ran out of time, or its run ended.
+    /// One item for each open question: `Your workflow "Morning note" needs
+    /// you`, with the question cut short under it. The list is every question
+    /// that is open, so an item whose question is no longer in it is taken
+    /// away: it was answered, it ran out of time, or its run ended.
     fn workflow_questions(&mut self, questions: &[QuestionRow], now: Timestamp) -> Vec<Derived> {
         let open: BTreeSet<String> = questions
             .iter()
@@ -679,12 +794,12 @@ impl Deriver {
         derived.extend(questions.iter().map(|question| {
             // A question asked while a workflow is being tried says so: its
             // answer counts only for the try, and nothing is changed by it.
-            let named = !question.title.trim().is_empty();
-            let title = match (question.trial, named) {
-                (true, true) => format!("Trying {}", question.title),
-                (true, false) => "Trying a workflow".to_owned(),
-                (false, true) => format!("{} needs you", question.title),
-                (false, false) => "A workflow needs you".to_owned(),
+            // The name is the workflow's own, so it stands in quotes.
+            let title = match (question.trial, named_workflow(&question.title)) {
+                (true, Some(workflow)) => format!("Trying your {workflow}"),
+                (true, None) => "Trying a workflow".to_owned(),
+                (false, Some(workflow)) => format!("Your {workflow} needs you"),
+                (false, None) => "A workflow needs you".to_owned(),
             };
             Derived::Post(Notification::new(
                 workflow_question_key(&question.key()),
