@@ -17,6 +17,8 @@ pub use observation::observation_revision;
 pub use state::{RemoteCommand, RemoteEvent, RemoteFailure, RemoteState};
 mod agents;
 pub mod folders;
+#[cfg(test)]
+mod phone_fixtures;
 mod transport;
 mod wire;
 pub mod workflow_pages;
