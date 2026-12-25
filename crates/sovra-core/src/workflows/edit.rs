@@ -28,7 +28,8 @@
 //!   change lets the workflow do that it could not do before, in plain words,
 //!   so a screen can show those first and by themselves.
 //!
-//! Pure: no clock and no IO. Nothing here is wired into the app yet.
+//! Pure: no clock and no IO. The helper in chat proposes these edits, and the
+//! step editor and the picture on the Workflows page make them.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;

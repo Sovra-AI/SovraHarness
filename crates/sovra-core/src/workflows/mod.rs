@@ -48,13 +48,12 @@
 //! - `testing.rs` and `regressions.rs`: workflows and made-up actions the
 //!   tests share, and one test for each fault a review found. Tests only.
 //!
-//! Nothing in Sovra runs this module yet. A storage adapter for runs exists
-//! in `sovra-store-surreal` and nothing uses it, and a Workflows page and a
-//! view that draws the picture exist in `sovra-ui` and are wired to nothing.
-//! A driver exists in `sovra-runtime` and nothing starts it. There is no `Command`
-//! and no `Event`, and nothing carries a built-in action out: this is library
-//! code with tests.
-//! `docs/workflow-internals.md` describes how the pieces fit.
+//! `sovra-app` puts the parts together: the driver in `sovra-runtime` walks
+//! runs through [`next`], the adapter in `sovra-store-surreal` keeps their
+//! journals, and the Workflows page in `sovra-ui` shows and edits workflows.
+//! Not everything here has a button on a screen yet.
+//! `docs/workflow-internals.md` describes how the pieces fit and what is
+//! still missing.
 //!
 //! Pure: every function takes the instant it needs. There is no clock, no IO and
 //! no expression language. A step uses an earlier result through a stored
