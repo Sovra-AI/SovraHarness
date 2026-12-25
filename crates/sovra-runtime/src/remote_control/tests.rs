@@ -2163,6 +2163,9 @@ async fn restarted_computer_reuses_the_port_without_restoring_a_relay_or_network
 
 #[tokio::test]
 async fn paired_phone_meetings_respect_revisions_and_link_to_the_desktop_board() {
+    use sovra_core::artifacts::{
+        ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
+    };
     use sovra_core::projects::{ProjectCommand, ProjectEvent};
     let fixture = Fixture::new();
     let (client, endpoints) = fixture.start();
@@ -2307,13 +2310,12 @@ async fn paired_phone_meetings_respect_revisions_and_link_to_the_desktop_board()
         panic!("meeting preview")
     };
     assert_eq!(value["text"], "Action: Call Malik");
-    use sovra_core::artifacts::{ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind};
     client
         .send(Command::Artifacts(ArtifactCommand::Save(ArtifactDraft {
             title: "Plan".into(),
             content: "Budget".into(),
             language: String::new(),
-            source: Default::default(),
+            source: ArtifactSource::default(),
             kind: ArtifactKind::Document,
         })))
         .unwrap();
