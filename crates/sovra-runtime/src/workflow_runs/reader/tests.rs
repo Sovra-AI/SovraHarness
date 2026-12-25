@@ -26,6 +26,7 @@ use crate::workflow_runs::{
 };
 use crate::workflows::DriverSettings;
 
+mod stopping;
 mod watching;
 
 // ---------------------------------------------------------------------------
@@ -95,6 +96,10 @@ struct InMemory {
     /// While it is shut the end of a run waits here. That end is then
     /// written, the store says that it was not, and no run can be read.
     ends: Gate,
+    /// While it is shut no run is started: whoever starts one waits here.
+    starts: Gate,
+    /// While it is shut no question is asked: the run waits here with it.
+    asks: Gate,
 }
 
 impl InMemory {
@@ -146,6 +151,7 @@ impl WorkflowStore for InMemory {
         first: JournalEntry,
         index: RunIndex,
     ) -> Result<StartClaim, WorkflowError> {
+        self.starts.pass().await;
         let mut rows = self.rows();
         let claim = (workflow.clone(), trigger.clone());
         if let Some(run) = rows.used.get(&claim) {
@@ -172,6 +178,9 @@ impl WorkflowStore for InMemory {
         entry: JournalEntry,
         index: RunIndex,
     ) -> Result<(), WorkflowError> {
+        if matches!(entry.event, RunEvent::WaitOpened(_)) {
+            self.asks.pass().await;
+        }
         let loses_it = *self.ends.0.borrow() && matches!(entry.event, RunEvent::Finished { .. });
         if loses_it {
             self.ends.pass().await;
@@ -311,7 +320,9 @@ struct Sovra {
     runs: WorkflowRuns,
     /// What the screens are told, and the way it goes to them.
     events: Receiver<Event>,
-    sender: Sender<Event>,
+    /// While it is shut nobody hears what the desk says to the screens, so
+    /// the desk gets no further than saying it.
+    desk_is_heard: Arc<Gate>,
     _folder: tempfile::TempDir,
 }
 
@@ -338,18 +349,19 @@ impl Sovra {
     fn start(store: Option<WorkflowStoreTaker>) -> Self {
         let handle = tokio::runtime::Handle::current();
         let folder = tempfile::tempdir().unwrap();
-        let (sender, events) = async_channel::bounded(1_024);
+        let (sender, events) = async_channel::unbounded();
         let artifacts = ArtifactRuntime::new(None, sender.clone(), folder.path().into(), None);
         let (turned_off, told_off) = async_channel::unbounded();
-        let desk = WorkflowDesk::start(
-            None,
-            artifacts,
-            None,
-            true,
-            sender.clone(),
-            turned_off,
-            &handle,
-        );
+        let desk_is_heard = Arc::<Gate>::default();
+        let (desk_says, said) = async_channel::bounded(1);
+        let (gate, screens) = (Arc::clone(&desk_is_heard), sender.clone());
+        handle.spawn(async move {
+            while let Ok(event) = said.recv().await {
+                gate.pass().await;
+                let _ = screens.send(event).await;
+            }
+        });
+        let desk = WorkflowDesk::start(None, artifacts, None, true, desk_says, turned_off, &handle);
         let services = store.map(|store| BringUp {
             store,
             runner: Arc::new(SaysYes),
@@ -360,12 +372,12 @@ impl Sovra {
                 ..DriverSettings::default()
             },
         });
-        let runs = WorkflowRuns::start(services, desk.reader(), told_off, sender.clone(), &handle);
+        let runs = WorkflowRuns::start(services, desk.reader(), told_off, sender, &handle);
         Self {
             desk,
             runs,
             events,
-            sender,
+            desk_is_heard,
             _folder: folder,
         }
     }
@@ -384,6 +396,20 @@ impl Sovra {
             })
             .await;
         sovra
+    }
+
+    /// From now on the desk answers nobody, until [`Self::desk_answers`].
+    fn desk_is_late(&self) {
+        self.desk_is_heard.shut();
+        // One is on its way to the screens, one waits behind it, and the desk
+        // stands there with the third.
+        for _ in 0..3 {
+            self.desk.send(DeskCommand::List);
+        }
+    }
+
+    fn desk_answers(&self) {
+        self.desk_is_heard.open();
     }
 
     async fn told<T>(&self, pick: impl Fn(&Event) -> Option<T>) -> T {

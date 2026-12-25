@@ -3335,6 +3335,18 @@ lists. A press that starts nothing changes nothing. Only what is done at this
 computer takes a turn: the command says who gave it, so a start on a phone never
 moves the window.
 
+**A stop pressed after a start wins, whichever gets to the driver first**
+(`workflow_runs/on_their_way.rs`). Every press has a task of its own, and a start
+asks the desk for its workflow first, so a slow desk can let a later stop
+overtake it. A start therefore hears of every stop that is pressed while it is
+on its way: of its workflow, of its run, of everything, or by turning the
+workflow off, at the window or on a phone. It then never begins, or its run is
+stopped at once. Whoever pressed **Run** or **Try it** is told "Stopped." and not
+that it started or was skipped. The kind is `changed`, `stopped` when everything was
+stopped, and `off` when the workflow was turned off. A start waits until the
+driver has taken up the stops that were pressed before it, so none of those takes
+away the new run.
+
 **Every refusal has a kind beside its sentence** (`WhyNot`), for a screen or a
 phone to act on. A person reads the sentence.
 
@@ -3562,8 +3574,8 @@ that workflow's runs in progress and says so (`Stopped` with
 off.
 
 - A press for a workflow that is off is refused by `may_run_now`.
-- A start that was on its way while the workflow was turned off is looked at
-  again once it has started, and stopped.
+- A start that was on its way while the workflow was turned off never begins,
+  or is stopped once it has started, also when the workflow is on again by then.
 - **A stop the store does not take holds all the same.** The driver keeps it,
   the run starts nothing more, and the driver goes on writing it down
   ([Stopping](#stopping)). That it is not written yet is said with the runs

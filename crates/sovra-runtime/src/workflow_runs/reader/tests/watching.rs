@@ -6,15 +6,15 @@
 use super::*;
 
 /// A Sovra with two workflows that are on, and a window.
-struct Window {
-    sovra: Sovra,
-    store: Arc<InMemory>,
-    first: Box<WorkflowView>,
+pub(super) struct Window {
+    pub(super) sovra: Sovra,
+    pub(super) store: Arc<InMemory>,
+    pub(super) first: Box<WorkflowView>,
     second: Box<WorkflowView>,
 }
 
 impl Window {
-    async fn open() -> Self {
+    pub(super) async fn open() -> Self {
         let store = Arc::<InMemory>::default();
         let sovra = Sovra::ready_with(Arc::clone(&store)).await;
         let first = sovra.asking().await;
@@ -27,26 +27,28 @@ impl Window {
         }
     }
 
-    fn sends(&self, command: WorkflowCommand) {
+    pub(super) fn sends(&self, command: WorkflowCommand) {
         self.sovra.runs.send(command);
     }
 
-    fn presses_run(&self, view: &WorkflowView, press: &str) {
+    pub(super) fn presses_run(&self, view: &WorkflowView, press: &str) {
         self.sends(run_now(view, press, PersonAt::ThisComputer));
     }
 
-    /// Leaves the window so far behind that nothing more can be told to it,
-    /// and does `act`. When this returns, the service has taken up every
-    /// command of it, and no answer to any has gone out: a task that has one
-    /// to give has not ended yet.
-    async fn while_it_is_behind(&self, act: impl FnOnce()) {
-        while self
-            .sovra
-            .sender
-            .try_send(Event::Workflow(WorkflowEvent::Resumed))
-            .is_ok()
-        {}
+    /// Does `act` while the desk answers nobody, so that no start is answered
+    /// before the service has taken up all of it.
+    async fn while_the_desk_is_late(&self, act: impl FnOnce()) {
+        // What is still to be told is told first: the service then waits for
+        // nothing but commands.
+        tokio::time::sleep(GATHER * 2).await;
+        self.sovra.desk_is_late();
         act();
+        self.takes_everything_up().await;
+        self.sovra.desk_answers();
+    }
+
+    /// Returns once the service has taken up every command sent to it.
+    pub(super) async fn takes_everything_up(&self) {
         while !self.sovra.runs.messages.is_empty() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
@@ -64,7 +66,7 @@ impl Window {
             .await
     }
 
-    async fn starts(&self, press: &str) -> RunId {
+    pub(super) async fn starts(&self, press: &str) -> RunId {
         match self.answered(press).await {
             StartAnswer::Started { run } => run,
             other => panic!("the run starts: {other:?}"),
@@ -116,7 +118,7 @@ impl Window {
     }
 }
 
-fn run_now(view: &WorkflowView, press: &str, by: PersonAt) -> WorkflowCommand {
+pub(super) fn run_now(view: &WorkflowView, press: &str, by: PersonAt) -> WorkflowCommand {
     WorkflowCommand::RunNow {
         workflow: view.id.clone(),
         seen: view.hash,
@@ -139,7 +141,7 @@ async fn a_run_opened_while_another_was_starting_stays_the_one_that_is_watched()
     // The person presses Run, and opens the other run before they have heard
     // that it started.
     window
-        .while_it_is_behind(|| {
+        .while_the_desk_is_late(|| {
             window.presses_run(&window.second, "press-2");
             window.sends(open(&opened));
         })
@@ -153,7 +155,7 @@ async fn a_run_opened_while_another_was_starting_stays_the_one_that_is_watched()
 async fn a_run_that_was_started_last_is_watched_when_nothing_else_was_opened() {
     let window = Window::open().await;
     window
-        .while_it_is_behind(|| {
+        .while_the_desk_is_late(|| {
             window.presses_run(&window.first, "press-1");
             window.presses_run(&window.second, "press-2");
         })

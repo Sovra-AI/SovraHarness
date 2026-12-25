@@ -1312,7 +1312,7 @@ closed.
 
 | `kind` | Why | What the phone does |
 | --- | --- | --- |
-| `changed` | What was on screen is not what is there now, or `move_on` for a real run | Reads it again |
+| `changed` | What was on screen is not what is there now, or `move_on` for a real run. Also when a stop was pressed right after `run` or `try`: nothing goes on, and `reason` is "Stopped." | Reads it again |
 | `not_ready` | Something is still to fill in or fix | Shows `to_fix`, and says it is done on the computer |
 | `not_tried` | It has to be tried first, or the last try did not work | Offers **Try it** |
 | `suggestion_waiting` | A change Sovra's helper suggests waits for an answer | Says to answer it on the computer |
