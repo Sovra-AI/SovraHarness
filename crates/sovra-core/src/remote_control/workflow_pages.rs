@@ -109,10 +109,30 @@ fn as_sentence(say: &str) -> String {
     format!("{first}{}.", letters.as_str())
 }
 
+/// `value` with the keys of every object in the order of the alphabet.
+///
+/// Whether `serde_json` keeps them as they were written is decided by what
+/// else is built into the program, so the same answer can read in two ways.
+fn with_keys_in_order(value: &Value) -> Value {
+    match value {
+        Value::Object(fields) => {
+            let fields: BTreeMap<&String, &Value> = fields.iter().collect();
+            Value::Object(
+                fields
+                    .into_iter()
+                    .map(|(name, value)| (name.clone(), with_keys_in_order(value)))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.iter().map(with_keys_in_order).collect()),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.clone(),
+    }
+}
+
 /// The answer with its `view`, or only that nothing changed when the phone
 /// holds it already.
 pub fn with_view(mut page: Value, held: Option<&str>) -> Value {
-    let view: String = ContentHash::of(page.to_string().as_bytes())
+    let view: String = ContentHash::of(with_keys_in_order(&page).to_string().as_bytes())
         .to_hex()
         .chars()
         .take(VIEW_DIGITS)

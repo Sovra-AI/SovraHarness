@@ -4,5 +4,6 @@
   approve a plan. It works while Sovra's window is closed, except building by
   chat. Each press is done once, and what you did says that it was done from
   your phone. A workflow with very much to fill in shows fifty of those things
-  there, and how many more there are. The phone apps do not show this yet. See
+  there, and how many more there are. What a phone holds already is not sent
+  again. The phone apps do not show this yet. See
   [Workflows by message](docs/remote-control.md#workflows-by-message).

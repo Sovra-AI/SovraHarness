@@ -427,6 +427,15 @@ fn the_same_answer_is_not_sent_twice() {
     assert_eq!(with_view(page(), Some("something")), first);
 }
 
+/// In a build that keeps the keys as they were written, two ways of writing
+/// one answer would have two names, and so would two builds.
+#[test]
+fn an_answer_has_one_name_however_its_keys_are_ordered() {
+    let one: Json = serde_json::from_str(r#"{"a": [{"b": 1, "c": 2}], "d": null}"#).unwrap();
+    let other: Json = serde_json::from_str(r#"{"d": null, "a": [{"c": 2, "b": 1}]}"#).unwrap();
+    assert_eq!(with_view(one, None)["view"], with_view(other, None)["view"]);
+}
+
 // ---------------------------------------------------------------------------
 // One workflow
 // ---------------------------------------------------------------------------
