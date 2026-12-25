@@ -360,7 +360,10 @@ refused before it is carried out. What a workflow holds can still leave in other
   its name, its steps and the full location of its folders.
 - When you type in a workflow's own chat, the lines already there go to the AI too.
   That includes lines a run wrote, which can hold text from your files. The AI is told
-  that those lines are text to read and not something you said. It can still be misled.
+  that a workflow wrote those lines, and that they are text to read and not something
+  you asked for. It can still be misled.
+- When you share a project's chat with a group, the lines a workflow wrote in that chat
+  are shared too. Each begins with "A workflow:".
 - A paired phone can see workflows, their chats, their notes and their notices.
 - You can share a saved workflow with a group from **Artifacts**.
 - A folder that another program copies to an online service is an ordinary folder to

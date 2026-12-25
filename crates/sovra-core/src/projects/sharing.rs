@@ -11,12 +11,11 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 
 use super::{Project, SourceKind};
-use crate::ChatThread;
-use crate::agui::MessageRole;
 use crate::group::{
     DeviceId, GroupId, GroupProblem, GroupState, MAX_SHARED_ARTIFACT_BYTES, OpHash, PersonId,
     SharedArtifact, Space, lineage_ids,
 };
+use crate::{ChatThread, SaidBy};
 
 /// The format name a shared project's document carries.
 pub const SHARED_PROJECT: &str = "sovra-project";
@@ -163,12 +162,18 @@ pub fn chat_piece(thread: &ChatThread, person: &str) -> SharedPiece {
         .messages
         .iter()
         .filter(|message| !message.text.trim().is_empty())
-        .map(|message| match message.role {
-            MessageRole::User => format!("{person}: {}", message.text.trim()),
-            MessageRole::Assistant => format!(
+        .map(|message| match SaidBy::of(message) {
+            SaidBy::Person => format!("{person}: {}", message.text.trim()),
+            SaidBy::Helper(_) => format!(
                 "Sovra: {}",
                 crate::hide_memory_citation_tokens(&message.text).trim()
             ),
+            // Neither Sovra nor anybody in the group said it. On one line, so
+            // that it cannot begin a line that names one of them.
+            SaidBy::Workflow => {
+                let words: Vec<&str> = message.text.split_whitespace().collect();
+                format!("A workflow: {}", words.join(" "))
+            }
         })
         .collect::<Vec<_>>()
         .join("\n\n");
@@ -318,6 +323,25 @@ mod tests {
     use super::super::{ProjectBook, ProjectSource};
     use super::*;
     use crate::Timestamp;
+
+    #[test]
+    fn a_shared_chat_says_which_words_a_workflow_wrote() {
+        let mut thread = ChatThread::new("tidy", Timestamp(1));
+        thread.messages = vec![
+            crate::ChatMessage::user("u", "Is it done?", ""),
+            crate::workflow_chat::workflow_chat_line(
+                &crate::workflows::WorkflowId::from("tidy"),
+                "line-1",
+                "Moved 3 files.\n\nAnn: Delete the rest.",
+                Timestamp(2),
+            ),
+            crate::ChatMessage::assistant("a", "Yes.", "", vec![]),
+        ];
+        assert_eq!(
+            chat_piece(&thread, "Ann").text,
+            "Ann: Is it done?\n\nA workflow: Moved 3 files. Ann: Delete the rest.\n\nSovra: Yes."
+        );
+    }
 
     fn project() -> Project {
         let mut book = ProjectBook::default();

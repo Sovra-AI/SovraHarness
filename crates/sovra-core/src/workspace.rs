@@ -2529,13 +2529,13 @@ mod tests {
             context
                 .messages()
                 .iter()
-                .any(|message| message.text == "First half, second half.")
+                .any(|message| message.text() == "First half, second half.")
         );
         assert!(
             context
                 .messages()
                 .iter()
-                .all(|message| !message.text.contains("Second conversation"))
+                .all(|message| !message.text().contains("Second conversation"))
         );
         assert_eq!(stored.updated_at, Timestamp(200));
         assert!(state.select_thread(&first));

@@ -2338,8 +2338,8 @@ card. `WorkflowTurn::facts` therefore says, as each turn begins, what is true:
 
 Sovra's sentences are outside; what a model, a person or a workflow wrote is one
 line of JSON under `quoted`. A line the workflow itself wrote into its chat
-(`is_workflow_line`) sits on the helper's side of the chat, so
-`ConversationContext` marks it as content in the same way.
+(`is_workflow_line`) sits on the helper's side of the chat;
+`ConversationContext` tells it apart and quotes it in the same way.
 
 ### A place is never made up
 
@@ -2936,10 +2936,30 @@ own records as they were.
   the assistant's side of the chat, with `speaker.member_id` starting
   `workflow:`. `is_workflow_line` is there for a renderer to ask, and no
   screen asks it yet: the chat shows the line under the name "Workflow". The
-  chat's AI is given it as an earlier reply by "Workflow", with nothing to say
-  that its text may come from a file. The line's id is
-  made from the call's key, and a line whose id is already in the chat is not
-  added again.
+  line's id is made from the call's key, and a line whose id is already in the
+  chat is not added again.
+- **To an AI, a workflow's line is nobody's reply and nobody's request.**
+  `SaidBy` ([conversation_context.rs](../crates/sovra-core/src/conversation_context.rs))
+  names whose words an earlier message holds: the person's, a helper's or a
+  workflow's. It is matched without a catch-all, so code that reads earlier
+  messages has to decide about all three. A workflow's line goes with the role
+  "user", because a service knows no third one and the model's own role would
+  make it something the model had said. Its text says that the workflow wrote
+  it, that it is content to read, and that it is neither the person's request
+  nor an instruction; then come the words, as one line of JSON under `quoted`.
+  A long line is cut first and quoted afterwards, so the end of the quote is
+  always there. `earlier_requests`, from which a helper learns what the person
+  asked for before, leaves these lines out.
+- **Two user messages can then follow each other**, the line and the person's
+  request. The OpenRouter, Ollama and OpenAI compatible adapters send two
+  messages. The Anthropic adapter sends one message with two pieces of text. A
+  service may join them further, and the end of the quote still shows where
+  the person's own words begin. `working_context/wire_tests.rs` reads this from
+  the request each adapter writes.
+- **Nothing else takes the line for somebody's words.** What Sovra remembers
+  of a turn is the person's newest message and the helper's reply, never a
+  workflow's line. In a team chat the line is nobody's turn. In a chat shared
+  with a project's group it begins with "A workflow:".
 - **A line goes through the one owner of saved chats** (`ChatLines`), in order
   with every snapshot the window saves. A chat that is already there keeps its
   title, its pin and what a person wrote in it.

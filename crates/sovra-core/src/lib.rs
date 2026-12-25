@@ -130,7 +130,7 @@ pub use context_budget::{
 };
 pub use conversation_context::{
     ContextMessage, ConversationContext, ConversationInput, MAX_CONTEXT_MESSAGES,
-    MAX_CONTEXT_TEXT_BYTES,
+    MAX_CONTEXT_TEXT_BYTES, SaidBy,
 };
 pub use knowledge::{
     BeliefPicture, BeliefStanding, MemoryExplanation, SearchPicture, StoryBeat, StoryStep,

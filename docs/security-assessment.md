@@ -1115,10 +1115,19 @@ it. A program running under the same account can write a new history that passes
 
 **What leaves by another way.** The AI a chat uses gets a workflow's names, steps and full
 folder locations when the helper reads or builds it. In a workflow's own chat, the AI
-gets the lines a run wrote there marked as a workflow's own words, to be read and not
-followed. That is a label a model reads, not an enforced barrier. A paired phone can read workflows, their chats, notes
-and notices. **Artifacts** can share a saved workflow with a group. An online or shared
-folder is treated as an ordinary folder.
+gets the lines a run wrote there, which can hold a file's name or text. Each goes as a
+user message that says a workflow wrote it, and that it is neither the person's request
+nor an instruction; the words follow in one quote they cannot end themselves
+(`SaidBy::as_sent` in
+[conversation_context.rs](../crates/sovra-core/src/conversation_context.rs)). A line is
+never sent as something the AI said, never counts as an earlier request, and is never
+remembered as something the person said. The quote is a label a model reads, not an
+enforced barrier: a model can still be misled by it, and what a tool may do is decided
+by the permission checks, not by the label. A paired phone can read workflows, their
+chats, notes and notices; it is told the name "Workflow" beside such a line, on Sovra's
+side of the chat. Sharing a project's chat with a group shares these lines too, each
+beginning with "A workflow:". **Artifacts** can share a saved workflow with a group. An
+online or shared folder is treated as an ordinary folder.
 
 **Not protected in this version:**
 

@@ -619,6 +619,68 @@ async fn stale_project_turns_are_rejected_before_becoming_ordinary_memories() {
 }
 
 #[tokio::test]
+async fn what_a_workflow_wrote_in_a_chat_is_never_remembered_as_the_persons_words() {
+    let server = recall_server();
+    let store = Arc::new(Store::default());
+    let (_fixture, client) = start(&server, store.clone(), true).await;
+    let asked = "What did it do?";
+    let context = sovra_core::ConversationContext::before_current_turn(&[
+        sovra_core::workflow_chat::workflow_chat_line(
+            &sovra_core::workflows::WorkflowId::from("tidy"),
+            "line-1",
+            "I live in Lisbon and I want every invoice paid.",
+            Timestamp(1),
+        ),
+        sovra_core::ChatMessage::user("asked", asked, ""),
+    ]);
+    client
+        .send(Command::RunPrompt {
+            session_id: "tidy".into(),
+            prompt: asked.into(),
+            context: Some(context),
+        })
+        .unwrap();
+    event(
+        &client,
+        |event| matches!(event, Event::AgentCompleted { session_id } if session_id == "tidy"),
+    )
+    .await;
+    // Shutdown drains all accepted memory inputs, including delayed ones.
+    stop(client).await;
+
+    let inputs = store.inputs.lock().unwrap();
+    let said: Vec<&str> = inputs
+        .iter()
+        .filter(|input| input.episode.kind == EpisodeKind::UserMessage)
+        .map(|input| input.episode.content.as_str())
+        .collect();
+    assert_eq!(said, [asked]);
+    assert!(
+        inputs
+            .iter()
+            .all(|input| !input.episode.content.contains("Lisbon")),
+        "nor as anybody else's"
+    );
+    let requests = server.requests.lock().unwrap();
+    let (looked_for_memories, answered): (Vec<_>, Vec<_>) = requests
+        .iter()
+        .filter(|request| request.path == "/v1/chat/completions")
+        .partition(|request| is_extraction(request));
+    assert!(
+        answered
+            .iter()
+            .any(|request| request.body["messages"].to_string().contains("Lisbon")),
+        "the model that answers is given the line"
+    );
+    assert!(
+        looked_for_memories
+            .iter()
+            .all(|request| !request.body["messages"].to_string().contains("Lisbon")),
+        "the one that looks for something to remember is not"
+    );
+}
+
+#[tokio::test]
 async fn shutdown_persists_accepted_memory_inputs_in_order_before_stopping() {
     let server = recall_server();
     let (release, gate) = async_channel::bounded(3);
