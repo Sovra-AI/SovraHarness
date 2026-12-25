@@ -559,7 +559,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Call a connected tool | App → external service or local process | Its credentials and implementation define additional access |
 | Enable plugin network access | WebAssembly → approved destinations | Sandboxing does not prevent disclosure to a destination deliberately allowed |
 | Ask for mined patterns | Plugin → local activity recorded for that plugin | The answer is measures and status for that plugin's own in-scope activity, including groups, unusual steps, recurrence, change, out-of-date steps, and flow. Raw records, other plugins, and excluded activity are not returned. Discovery stays on this computer |
-| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, and answering waiting terminal and messaging cards, only with a choice that card offers |
+| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, answering waiting terminal and messaging cards, only with a choice that card offers, and trying, running, stopping, turning on and off and answering workflows, and approving a plan for one |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
 | Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
@@ -976,6 +976,22 @@ Three of these only put another back and cannot be steps.
   never been on, where the helper's changes are made at once. Tests:
   `what_a_person_made_is_kept_before_the_helper_changes_it_and_outlives_a_restart`,
   `the_helper_changes_nothing_it_could_not_keep_first`.
+- **A phone acts on what it was shown, once, and cannot edit.** The workflow requests of the
+  phone protocol have no act that makes, changes, accepts a suggestion for or deletes a
+  workflow ([`workflows.rs`](../crates/sovra-core/src/remote_control/workflows.rs)). Trying,
+  running and turning on name the workflow's hash, an answer names the question's, and
+  letting workflows run again names the stop. One press has one name and is carried out
+  once ([`workflows.rs`](../crates/sovra-runtime/src/remote_control/workflows.rs)). It is
+  recorded under the name in the list of paired phones, and a request that names a phone
+  cannot be read. Words of a workflow's own are marked in the message. Tests:
+  `one_press_is_done_once_however_often_it_is_sent`,
+  `what_a_phone_was_not_looking_at_is_not_acted_on`,
+  `a_stranger_and_an_old_request_reach_nothing`,
+  `a_question_that_was_not_sent_whole_cannot_be_answered`,
+  `a_workflows_own_words_are_marked_as_such_wherever_they_are`. Presses are remembered
+  while Sovra is open. After a restart, only a run and a try still know theirs; every other
+  act is judged by what is there then. The phone app has to show what it is sent: the
+  computer cannot check that it did.
 - **A run keeps to the version that was turned on.** The desk hands out that version by
   its hash and never the copy being edited. Tests:
   `a_press_is_refused_unless_the_workflow_is_on_and_is_what_the_person_sees`,

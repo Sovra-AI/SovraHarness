@@ -277,11 +277,12 @@ input or pairing.
 | Screenshot | Generation, session and sequence | Bounded image of the current Sovra window |
 | Click, type, key, scroll | Generation, session, sequence, observed revision and validated action arguments | Delivered acknowledgment or typed refusal |
 | Attach photo | Generation, session, sequence, observed revision, chat ID and bounded JPEG | Queued for preparation in the open draft. Inspect for readiness or a reading error before sending. |
-| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `connector_status`, `install_connector`, `notifications`, `agents`, `outputs` or `output` | The records themselves, not the window. `approval` answers a waiting terminal or messaging card, and `install_connector` only starts allowlisted built-in connectors or official plugins (see *Record reads*) |
+| Data | Generation, session, sequence and a query: `chats`, `messages`, `approval`, `meeting_projects`, `meetings`, `meeting`, `save_meeting`, `schedules`, `skills`, `groups`, `connector_status`, `install_connector`, `notifications`, `agents`, `outputs`, `output` or one of the [workflow reads](#asking) | The records themselves, not the window. `approval` answers a waiting terminal or messaging card, and `install_connector` only starts allowlisted built-in connectors or official plugins (see *Record reads*) |
 | Agent | Generation, session, sequence and one action on a coding session | `{accepted: true}`, or a typed refusal (see *Coding sessions*) |
+| Workflow | Generation, session, sequence, the name of one press and one act | What came of it, or why it was refused (see [Workflows by message](#workflows-by-message)) |
 
 The outer request has `version` and `operation`; `operation.op` is `pair`, `hello`,
-`control`, `data`, `agent` or `workspace`. Control embeds the validated native `request`, whose `action` is
+`control`, `data`, `agent`, `workflow` or `workspace`. Control embeds the validated native `request`, whose `action` is
 `inspect`, `screenshot`, `click`, `type`, `key`, `scroll` or `attach_photo`. Fixed 32-byte values
 are represented by 64 hexadecimal characters. Requests cannot supply a claimed
 phone identity. Replies use the `status` tag: `paired`, `ready`, `result` or
@@ -337,7 +338,7 @@ up to 3 minutes in total, including the phone's acknowledgment. This gives a
 100 KiB window snapshot about 25 seconds to cross a slow relay. Error replies get
 5 seconds. The phone may give up earlier if it stops receiving data.
 
-After 4096 requests on the shared sequence (control, record reads, agent actions and workspace),
+After 4096 requests on the shared sequence (control, record reads, agent actions, workflow acts and workspace),
 require a fresh Hello session with a new
 random nonce; never reuse previous session IDs. Rate-limit handshake
 and pairing attempts globally so new keys cannot bypass limits: the runtime

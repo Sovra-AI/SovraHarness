@@ -480,6 +480,12 @@ a workflow needs no plan.
 On a paired phone the plan is written out in the chat. **Build it** is pressed
 on the computer.
 
+The computer can already be asked about workflows by a phone without its window:
+to list them, try, run and stop one, turn it on or off, answer its questions, and
+approve a plan. The phone apps do not show this yet. The one thing that needs
+Sovra's window open is building by chat. See
+[Workflows by message](remote-control.md#workflows-by-message).
+
 ## Related
 
 - [Schedules](schedules.md): run one prompt once or repeatedly.

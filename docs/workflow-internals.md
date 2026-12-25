@@ -2259,10 +2259,42 @@ plan.
   workflow's words are drawn. Buttons are named by an assumption's number, never
   by its words.
 - **A paired phone reads the plan as words** (`PlanCard::in_words`), with where
-  to press **Build it**. The phone protocol has no answer to a plan yet.
+  to press **Build it**, and beside them as a card it can answer
+  ([A paired phone](#a-paired-phone)).
 - **The draft opens beside the chat it was asked for in** (`Shell::show_draft`)
   when there is room, without changing the page, the chat or the keyboard. A
   workflow open beside another chat on screen is left alone.
+
+### A paired phone
+
+A phone reads workflows and acts on them by message. What it sends and is sent is
+written out in
+[Workflows by message](remote-control.md#workflows-by-message), and this is where
+each part of it lives.
+
+| Part | Owns |
+| --- | --- |
+| `sovra-core/src/remote_control/workflows.rs` | `WorkflowOperation`, every act with its bounds. `Press`. `PhoneAnswer::given_to`, which sets an answer against its question |
+| `sovra-core/src/remote_control/workflow_pages.rs` | Every answer's shape, from the desk's and the runs' own types. `quoted` is the only place that marks somebody else's words |
+| `sovra-core/src/shown_words.rs` | `visible`, the one rule for what does not show, for the window and a phone |
+| `sovra-runtime/src/remote_control/workflows.rs` | `PhoneWorkflows`: reads, acts, and the memory of presses |
+
+- **Two doors to the desk.** It reads through `DeskReader`, quietly, so a phone
+  that opens a workflow does not change what the window shows. It turns one on
+  and off through `PersonDesk`. The helper's tools are never given that one.
+- **It asks the runs through `RunsReader`**, which hands the answer to the asker
+  and tells the screens as well. An answer in the events alone could be to
+  somebody else's press.
+- **An act outlives its connection.** It runs on a task of its own, and what came
+  of it is kept under the name of the press. The same press later waits for that
+  or is given it, with `again` set.
+- **Approving needs the window**, because the window's state sends the helper on
+  (`WorkspaceState::settle_plan`). The runtime knows whether it is open from
+  `PresenceCommand::Window`. A press refused for that is not remembered, so the
+  same press counts once the window is open.
+- **The examples the phone apps are tested with are made by the core's tests**
+  (`remote_control/phone_fixtures.rs`). Run them with
+  `SOVRA_WRITE_PHONE_FIXTURES` set to write them, without it to compare.
 
 ### What the helper knows of a chat
 

@@ -386,8 +386,14 @@ A yes counts for the version you were shown. If the workflow changes while you a
 what it can do or what the helper suggests, your yes is not used, and Sovra asks you to
 look again.
 
-A paired phone counts as you here. It can change a workflow, turn it on or off and
-delete it. Sovra writes down which phone turned a workflow on. It does not write down
+A paired phone counts as you here. Through the window it can change a workflow, turn it on
+or off and delete it. By message, also while Sovra's window is closed, it can read your
+workflows, their runs and their questions, and it can try, run and stop them, turn them on
+and off, answer a question and approve a plan. It cannot change or delete a workflow by
+message. Each press on the phone is done once, names what was on the phone's screen, and is
+refused when that is no longer what is there. A question is sent with the exact thing a yes
+lets through, or without what an answer needs. Anyone holding your unlocked phone can do
+all of this; remove a lost phone under **Remote control**. Sovra writes down which phone turned a workflow on. It does not write down
 where a change, turning off, a yes to a suggestion or a delete was made.
 
 **What is kept.** Every run, a try too, keeps a history in Sovra's data folder. It holds what each
