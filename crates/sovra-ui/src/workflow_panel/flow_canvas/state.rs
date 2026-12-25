@@ -29,15 +29,19 @@ pub enum StepState {
     PutBack,
     /// Sovra cannot tell whether this happened.
     CannotTell,
-    /// The person said no, or nobody answered in time.
+    /// Sovra did not allow it.
     Refused,
+    /// A person said no.
+    SaidNo,
+    /// Nobody answered in time.
+    NobodyAnswered,
     /// The run went another way and passed this step by.
     Skipped,
 }
 
 impl StepState {
     /// Every state, in the order a run usually meets them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::NotYet,
         Self::NotReached,
         Self::Waiting,
@@ -49,6 +53,8 @@ impl StepState {
         Self::PutBack,
         Self::CannotTell,
         Self::Refused,
+        Self::SaidNo,
+        Self::NobodyAnswered,
         Self::Skipped,
     ];
 
@@ -75,6 +81,8 @@ impl StepState {
             Self::PutBack => RunStepState::PutBack,
             Self::CannotTell => RunStepState::CannotTell,
             Self::Refused => RunStepState::Refused,
+            Self::SaidNo => RunStepState::SaidNo,
+            Self::NobodyAnswered => RunStepState::NobodyAnswered,
             Self::Skipped => RunStepState::Skipped,
         }
     }
@@ -92,6 +100,8 @@ impl StepState {
             Self::PutBack => IconName::Undo2,
             Self::CannotTell => IconName::CircleQuestionMark,
             Self::Refused => IconName::Ban,
+            Self::SaidNo => IconName::ThumbsDown,
+            Self::NobodyAnswered => IconName::MessageCircleOff,
             Self::Skipped => IconName::SkipForward,
         }
     }
@@ -100,13 +110,17 @@ impl StepState {
     /// beside it always says the same thing in plain text.
     pub(super) const fn tone(self) -> Tone {
         match self {
-            Self::NotYet | Self::NotReached | Self::Skipped | Self::WouldDo | Self::PutBack => {
-                Tone::Quiet
-            }
+            // A person's own no is their choice and no fault.
+            Self::NotYet
+            | Self::NotReached
+            | Self::Skipped
+            | Self::WouldDo
+            | Self::PutBack
+            | Self::SaidNo => Tone::Quiet,
             Self::Waiting | Self::Running => Tone::Active,
             Self::Done => Tone::Good,
             Self::Failed | Self::Refused => Tone::Bad,
-            Self::NeedsYou | Self::CannotTell => Tone::Attention,
+            Self::NeedsYou | Self::CannotTell | Self::NobodyAnswered => Tone::Attention,
         }
     }
 }
@@ -127,6 +141,8 @@ impl From<RunStepState> for StepState {
             RunStepState::PutBack => Self::PutBack,
             RunStepState::CannotTell => Self::CannotTell,
             RunStepState::Refused => Self::Refused,
+            RunStepState::SaidNo => Self::SaidNo,
+            RunStepState::NobodyAnswered => Self::NobodyAnswered,
             RunStepState::Skipped => Self::Skipped,
         }
     }
@@ -198,6 +214,8 @@ mod tests {
             RunStepState::PutBack,
             RunStepState::CannotTell,
             RunStepState::Refused,
+            RunStepState::SaidNo,
+            RunStepState::NobodyAnswered,
             RunStepState::Skipped,
         ];
         let mut shown = HashSet::new();

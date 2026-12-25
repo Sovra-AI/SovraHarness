@@ -58,8 +58,12 @@ pub enum StepState {
     PutBack,
     /// Sovra does not know whether it happened.
     CannotTell,
-    /// A person said no, nobody answered in time, or it was not allowed.
+    /// Sovra did not allow it.
     Refused,
+    /// A person said no to its question.
+    SaidNo,
+    /// Nobody answered its question in time, and no answer counts as a no.
+    NobodyAnswered,
     /// It sits in a branch the run did not take.
     Skipped,
     /// Only in a trial run: the step was not done, and the run says what it
@@ -82,6 +86,8 @@ impl StepState {
             Self::PutBack => "Put back",
             Self::CannotTell => "Cannot tell",
             Self::Refused => "Refused",
+            Self::SaidNo => "Said no",
+            Self::NobodyAnswered => "Nobody answered",
             Self::Skipped => "Skipped",
         }
     }
@@ -243,6 +249,8 @@ pub fn run_view(state: &RunState, definition: &Definition) -> RunView {
                 | StepState::PutBack
                 | StepState::CannotTell
                 | StepState::Refused
+                | StepState::SaidNo
+                | StepState::NobodyAnswered
                 | StepState::Skipped => None,
             };
             StepView {
@@ -284,6 +292,8 @@ fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
     match stands {
         StepState::Failed
         | StepState::Refused
+        | StepState::SaidNo
+        | StepState::NobodyAnswered
         | StepState::CannotTell
         | StepState::NeedsYou
         | StepState::Waiting => {}
@@ -298,8 +308,10 @@ fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
     let id = step.id();
     let said = match step {
         Step::Do(_) => tried_in_vain(state, id),
-        Step::AskMeFirst(_) => not_let_through(state, id, stands),
-        Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+        Step::AskMeFirst(_) if matches!(stands, StepState::SaidNo | StepState::NobodyAnswered) => {
+            not_let_through(state, id)
+        }
+        Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
     }
     // A step that could not even be started, and a wait that would last too
     // long, are only in how the run ended.
@@ -355,10 +367,7 @@ fn tried_in_vain(state: &RunState, id: &StepId) -> Option<String> {
 }
 
 /// Why the question `id` let nothing through: the no, or the silence.
-fn not_let_through(state: &RunState, id: &StepId, stands: StepState) -> Option<String> {
-    if stands != StepState::Refused {
-        return None;
-    }
+fn not_let_through(state: &RunState, id: &StepId) -> Option<String> {
     let latest = (1..)
         .map_while(|round| state.wait(&WaitId::question(id, round)))
         .last()?;
@@ -861,7 +870,7 @@ impl<'a> Reader<'a> {
             // The run is over and the question was still open.
             None => (StepState::NotReached, false),
             Some(WaitEnd::Answered { answer, .. }) => match answer {
-                Answer::No => (StepState::Refused, false),
+                Answer::No => (StepState::SaidNo, false),
                 Answer::Yes
                 | Answer::Choice { .. }
                 | Answer::Form { .. }
@@ -874,7 +883,7 @@ impl<'a> Reader<'a> {
                 // The next person is about to be asked.
                 Some(WhenExpired::AskSomeoneElse) if self.goes_on => (StepState::Waiting, false),
                 Some(WhenExpired::Refuse | WhenExpired::AskSomeoneElse) | None => {
-                    (StepState::Refused, false)
+                    (StepState::NobodyAnswered, false)
                 }
             },
         };
@@ -999,8 +1008,10 @@ mod tests {
         );
     }
 
+    /// Regression: the person's own no was shown as "Refused", as if Sovra
+    /// had turned them down.
     #[test]
-    fn a_no_shows_as_refused_and_the_rest_as_not_reached() {
+    fn a_no_shows_as_a_no_and_the_rest_as_not_reached() {
         let mut trial = Trial::new(asked_first("message.send"));
         let wait = trial.open_wait();
         trial.answer(&wait, Answer::No);
@@ -1008,7 +1019,7 @@ mod tests {
         assert_eq!(
             states(&trial),
             [
-                row("1", StepState::Refused, 1),
+                row("1", StepState::SaidNo, 1),
                 row("2", StepState::NotReached, 0)
             ]
         );
@@ -1273,6 +1284,8 @@ mod tests {
             StepState::PutBack,
             StepState::CannotTell,
             StepState::Refused,
+            StepState::SaidNo,
+            StepState::NobodyAnswered,
             StepState::Skipped,
         ]
         .into_iter()
@@ -1291,6 +1304,8 @@ mod tests {
                 "Put back",
                 "Cannot tell",
                 "Refused",
+                "Said no",
+                "Nobody answered",
                 "Skipped"
             ]
         );
@@ -1371,6 +1386,7 @@ mod tests {
                 content: wait.content,
             };
             trial.write(event);
+            assert_eq!(states(&trial)[0].1, StepState::SaidNo);
             whys(&trial)
         };
         assert_eq!(
@@ -1387,10 +1403,52 @@ mod tests {
         assert_eq!(whys(&trial), [None, None], "it is waiting for an answer");
         trial.now += 700_000;
         trial.act();
-        assert_eq!(states(&trial)[0].1, StepState::Refused);
+        assert_eq!(states(&trial)[0].1, StepState::NobodyAnswered);
         assert_eq!(
             whys(&trial)[0].as_deref(),
             Some("Nobody answered in time, and no answer counts as a no.")
+        );
+    }
+
+    /// Regression: a question that is passed on to someone else when nobody
+    /// answers, and the no of a person other than the one whose Sovra it is.
+    #[test]
+    fn a_question_that_was_passed_on_says_who_said_no_in_the_end() {
+        use crate::workflows::definition::OnExpiry;
+
+        let sam = Who::Person {
+            name: "Sam".to_owned(),
+        };
+        let mut definition = asked_first("notify.show");
+        let Step::AskMeFirst(ask) = &mut definition.steps[0] else {
+            panic!("expected the question first");
+        };
+        ask.on_expiry = OnExpiry::AskSomeoneElse {
+            who: vec![sam.clone()],
+            expires_after_ms: 600_000,
+        };
+        let mut trial = Trial::new(definition);
+        trial.open_wait();
+        trial.now += 700_000;
+        assert!(matches!(
+            trial.act().as_slice(),
+            [Effect::ExpireWait { .. }]
+        ));
+        // Sam is about to be asked, so silence does not count as a no yet.
+        assert_eq!(states(&trial)[0].1, StepState::Waiting);
+        assert_eq!(whys(&trial), [None, None]);
+        let second = trial.open_wait();
+        trial.write(RunEvent::WaitAnswered {
+            wait: second.wait,
+            by: sam,
+            from: ActedFrom::phone("Sam's phone"),
+            answer: Answer::No,
+            content: second.content,
+        });
+        assert_eq!(states(&trial)[0], row("1", StepState::SaidNo, 2));
+        assert_eq!(
+            whys(&trial)[0].as_deref(),
+            Some("\"Sam\" said no, from \"Sam's phone\".")
         );
     }
 

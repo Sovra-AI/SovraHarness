@@ -575,12 +575,15 @@ when it holds its default, for the same reason.
 
 `run_view` sets a run's journal against its workflow and gives, for every step
 in reading order, where it stands: not yet, not reached, waiting, running, done,
-did not work, needs you, put back, cannot tell, refused, skipped because its
-branch was not taken, or, only in a trial run, would do. A step still ahead says
-"Not yet" while the run is going and "Not reached" once it is over. Each step
-also has its number of tries and its times, and the run has its status in a
-sentence. [Reading a trial back](#reading-a-trial-back) says what a "would do"
-step holds.
+did not work, needs you, put back, cannot tell, refused, said no, nobody
+answered, skipped because its branch was not taken, or, only in a trial run,
+would do. A step still ahead says "Not yet" while the run is going and "Not
+reached" once it is over. "Refused" is only for what Sovra did not allow. A
+person's no is "Said no", with who said it and from where under the step, and
+silence that counts as a no is "Nobody answered". Each step also has its number
+of tries and its times, and the run has its status in a sentence.
+[Reading a trial back](#reading-a-trial-back) says what a "would do" step
+holds.
 
 **No step of a run that is over waits or asks.** A run is over once it has
 ended, was stopped, or has a damaged history. A **Wait** whose time had not come
