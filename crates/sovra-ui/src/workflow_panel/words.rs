@@ -91,6 +91,7 @@ pub(crate) const fn kept_why(why: Option<KeptWhy>) -> &'static str {
         Some(KeptWhy::Asked) => "You asked Sovra to keep it.",
         Some(KeptWhy::TurnedOn) => "Kept when the workflow was turned on.",
         Some(KeptWhy::BeforeRestore) => "Kept before an earlier version was brought back.",
+        Some(KeptWhy::BeforeHelper) => "Kept before Sovra's helper changed it.",
         None => "Sovra has no note of why it was kept.",
     }
 }

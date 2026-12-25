@@ -653,6 +653,8 @@ pub enum KeptWhy {
     TurnedOn,
     /// An earlier version was about to take its place as the working copy.
     BeforeRestore,
+    /// Sovra's helper was about to change what a person had made or changed.
+    BeforeHelper,
 }
 
 /// What the desk remembers about one kept version. The version's text is kept
@@ -772,6 +774,27 @@ impl DeskRecord {
         let before = self.since_version;
         self.since_version = before.with(by);
         self.since_version != before
+    }
+
+    /// Whether `working` has to be kept as a version before `by` changes it.
+    ///
+    /// It has when the helper is about to change a workflow a person has made
+    /// or changed since the last version. A helper may take steps out of a
+    /// workflow that has never been on without asking, and **Undo** does not
+    /// outlive Sovra, so without a version nothing would hold what the person
+    /// made. The version starts "who changed it since" afresh, so the changes
+    /// a helper makes one after the other bring one version and not one each.
+    ///
+    /// A workflow that has nothing in it but its name is not kept.
+    pub fn keeps_before(&self, by: Proposer, working: &Definition) -> bool {
+        match by {
+            Proposer::Person => false,
+            Proposer::Helper => {
+                self.since_version.person
+                    && working.hash()
+                        != Definition::draft(working.id.clone(), working.title.clone()).hash()
+            }
+        }
     }
 
     /// Notes a version that was just kept as number `version`.

@@ -28,7 +28,7 @@ use sovra_core::artifacts::{
     clean_title,
 };
 use sovra_core::workflow_desk::{
-    Asked, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, DeskCommand, DeskEvent, DeskRecord, DeskRefusal,
+    Asked, Authors, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, DeskCommand, DeskEvent, DeskRecord, DeskRefusal,
     HelperAnswer, HelperRequest, KeptWhy, MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, OnWorkflow,
     PersonAt, Proposal, ProposalId, Proposer, Settled, Tried, TurnOnFacts, UNTITLED, ViewParts,
     WorkflowRow, WorkflowStanding, WorkflowView, decide, evaluate_proposal, order_rows, saved_text,
@@ -1254,6 +1254,30 @@ impl Worker {
         Ok((saved, version))
     }
 
+    /// Keeps what a person made as a version when `by` is the helper and is
+    /// about to change it ([`DeskRecord::keeps_before`]). Gives back the
+    /// artifact as it is saved. When it cannot be kept the change is not made.
+    async fn keep_before(
+        &mut self,
+        id: &WorkflowId,
+        artifact: Artifact,
+        working: &Definition,
+        by: Proposer,
+    ) -> Result<Artifact, Stop> {
+        let mut record = self.entry(id)?.record.clone();
+        if !record.keeps_before(by, working) {
+            return Ok(artifact);
+        }
+        let (artifact, _) = self
+            .keep(id, artifact, working, &mut record, KeptWhy::BeforeHelper)
+            .await?;
+        // Also when a version held exactly this already and none was added:
+        // what the person made is kept, and what comes next is the helper's.
+        record.since_version = Authors::default();
+        self.write_record(id, record).await?;
+        Ok(artifact)
+    }
+
     // -----------------------------------------------------------------------
     // The commands
     // -----------------------------------------------------------------------
@@ -1354,6 +1378,7 @@ impl Worker {
         match decide(&working, &edits, by, used, waiting, &self.catalogue) {
             Decision::Refuse(refusal) => Err(Stop::Refused(refusal)),
             Decision::Apply(applied) => {
+                let artifact = self.keep_before(id, artifact, &working, by).await?;
                 let done = self
                     .commit(id, &artifact, *applied, by, Some(edits), None)
                     .await?;
@@ -1411,6 +1436,9 @@ impl Worker {
         })?;
         // The helper proposed it and the person said yes, so the version it
         // ends up in names the helper.
+        let artifact = self
+            .keep_before(id, artifact, &working, Proposer::Helper)
+            .await?;
         let done = self
             .commit(
                 id,

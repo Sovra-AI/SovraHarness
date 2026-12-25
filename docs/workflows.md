@@ -222,6 +222,10 @@ already has that names no folder, and some changes to the order of the steps.
 The band can then say that nothing the workflow can do has changed, so read
 the steps before you press **Use this version**.
 
+Before Sovra's helper changes something you made or changed yourself, Sovra
+keeps your workflow as a version, so you can bring it back. The version says
+"Kept before Sovra's helper changed it."
+
 While a workflow has never been on, the helper's changes are made at once,
 because nothing is in use yet. The pane then says "Sovra's helper built parts
 of this. Read what it can do before you turn it on." Turning such a workflow
@@ -234,7 +238,8 @@ it was kept, who changed the workflow before it, why it was kept, and what it
 could do that the version before could not. The one in use is marked **In
 use**.
 
-- A version is kept each time you turn the workflow on.
+- A version is kept each time you turn the workflow on, and before Sovra's helper
+  changes something you made or changed yourself.
 - **More → Keep this version** keeps the workflow as it is now.
 - **Restore this version** asks once, then makes that version the workflow
   you are working on. The workflow as it was is kept as a version first, and

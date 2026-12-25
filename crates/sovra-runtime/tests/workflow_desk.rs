@@ -923,6 +923,111 @@ fn a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted() {
 }
 
 #[test]
+fn what_a_person_made_is_kept_before_the_helper_changes_it_and_outlives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DiskStore::at(dir.path());
+    let (client, events) = started_on(&store);
+    // The person's own draft, which was never on.
+    let made = hello(&client, &events);
+    let made = change(
+        &client,
+        &events,
+        &made.id,
+        vec![add(1, say("more", "And more"))],
+    );
+    let id = made.id.clone();
+    assert_eq!(made.versions, Vec::new());
+
+    // The helper empties it, one step at a time. Nothing is in use, so it is
+    // not asked to wait.
+    let mut last = made.clone();
+    for step in ["hello", "more"] {
+        let DeskEvent::Changed { view, .. } = edit_as(
+            &client,
+            &events,
+            &id,
+            Proposer::Helper,
+            vec![Edit::RemoveStep {
+                step: StepId::from(step),
+            }],
+        ) else {
+            panic!("the helper takes a step out");
+        };
+        last = view;
+    }
+    assert_eq!(step_names(&last), Vec::<&str>::new());
+
+    // What the person made was kept, once for both changes.
+    let [kept] = last.versions.as_slice() else {
+        panic!("one version: {:?}", last.versions);
+    };
+    assert_eq!(kept.why, Some(KeptWhy::BeforeHelper));
+    assert_eq!(kept.hash, Some(made.hash));
+    assert!(
+        kept.proposed_by
+            .is_some_and(|by| by.person && !by.helper),
+        "it is the person's work: {kept:?}"
+    );
+
+    // Undo is gone with a restart. The version is not.
+    stop(&client, &events);
+    let (client, events) = started_on(&store);
+    let found = open(&client, &events, &id);
+    assert!(!found.can_undo);
+    send(
+        &client,
+        DeskCommand::RestoreVersion {
+            id: id.clone(),
+            version: found.versions[0].version,
+        },
+    );
+    let DeskEvent::Changed { view: back, .. } = next_desk(&events) else {
+        panic!("brought back");
+    };
+    assert_eq!(back.definition.steps, made.definition.steps);
+
+    // The person changes it again, so the helper's next change keeps it
+    // again. What the restore put away is a version of its own.
+    let versions = back.versions.len();
+    change(&client, &events, &id, vec![rename("Mine again")]);
+    let DeskEvent::Changed { view: after, .. } = edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![add(2, notify("tell"))],
+    ) else {
+        panic!("the helper adds a step");
+    };
+    assert_eq!(after.versions.len(), versions + 1);
+    assert_eq!(after.versions[0].why, Some(KeptWhy::BeforeHelper));
+    stop(&client, &events);
+}
+
+#[test]
+fn the_helper_changes_nothing_it_could_not_keep_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DiskStore::at(dir.path());
+    let (client, events) = started_on(&store);
+    let made = hello(&client, &events);
+    store.break_writes(true);
+    let answer = edit_as(
+        &client,
+        &events,
+        &made.id,
+        Proposer::Helper,
+        vec![Edit::RemoveStep {
+            step: StepId::from("hello"),
+        }],
+    );
+    assert!(matches!(answer, DeskEvent::Failed { .. }), "{answer:?}");
+    store.break_writes(false);
+    let now = open(&client, &events, &made.id);
+    assert_eq!(now.definition, made.definition);
+    stop(&client, &events);
+}
+
+#[test]
 fn a_suggestion_is_accepted_only_for_the_workflow_it_was_read_beside() {
     let (client, events) = started();
     let base = hello_on(&client, &events);

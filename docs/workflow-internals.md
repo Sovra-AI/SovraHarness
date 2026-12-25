@@ -1513,10 +1513,11 @@ A workflow is an artifact of the kind **Workflow** (`ArtifactKind::Workflow`).
   reads is saved without the line breaks, because the spacing would take it
   past that size.
 - **Its versions are the artifact's versions**, oldest first. A version is
-  added when the workflow is turned on, when the person asks to keep one, and
+  added when the workflow is turned on, when the person asks to keep one,
   before an earlier version is brought back over a working copy that no
-  version holds. An ordinary edit adds none. A version whose text is already
-  kept is not kept twice.
+  version holds, and before the helper changes what a person made. An
+  ordinary edit adds none. A version whose text is already kept is not kept
+  twice.
 - **Deleting** is the artifact's soft delete.
 
 On the Artifacts page a workflow is listed under **Workflows** and opens as
@@ -1589,6 +1590,13 @@ says who proposes it (`Proposer`), and `decide` is the whole rule:
   every step of a new workflow is something it could not do before, so a
   helper that waited each time could build nothing. The person reads all of
   it when they first turn it on.
+- **What a person made is kept before the helper changes it**
+  (`DeskRecord::keeps_before`). When a person has made or changed the workflow
+  since its last version, the helper's change is made only after the workflow
+  has been kept as a version (`KeptWhy::BeforeHelper`), and is not made when
+  that cannot be saved. The helper's changes after it bring no more versions
+  until the person has changed the workflow again. A workflow with nothing in
+  it but a name is not kept.
 - **That first turn-on says so.** `WorkflowView::helper_built` is true for a
   workflow that was never turned on and that the helper made or changed,
   since its last kept version or in a version kept before. A screen then

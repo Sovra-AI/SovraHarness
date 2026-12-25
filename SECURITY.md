@@ -367,7 +367,9 @@ refused before it is carried out. What a workflow holds can still leave in other
 
 **Only a person can turn a workflow on.** Sovra's helper can build a draft and suggest
 changes. It has no way to turn a workflow on, accept its own suggestion, delete or
-restore a workflow, start or stop a run, or answer a question. Once a workflow has
+restore a workflow, start or stop a run, or answer a question. Before it changes
+something you made or changed yourself, Sovra keeps your workflow as a version, which you
+can bring back. Once a workflow has
 been on, a change by the helper that Sovra counts as doing more waits for you. Other
 changes by the helper are made at once and wait under **Changes not in use yet**. These
 include the words of a question or a message, which file is used in the same folder, a

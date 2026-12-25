@@ -1,0 +1,1 @@
+- **What you made is kept before Sovra's helper changes it.** When you have made or changed a workflow yourself and Sovra's helper is about to change it, Sovra first keeps it as it is as a version, which says "Kept before Sovra's helper changed it." You can bring it back, also after Sovra was closed. See [Workflows](docs/workflows.md#a-change-sovras-helper-suggests).

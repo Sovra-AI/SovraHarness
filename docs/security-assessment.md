@@ -958,6 +958,10 @@ Three of these only put another back and cannot be steps.
   `a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted`,
   `a_suggestion_is_accepted_only_for_the_workflow_it_was_read_beside`,
   `a_question_that_is_removed_moved_or_weakened_is_a_widening`.
+- **What a person made is kept before the helper changes it**, also in a workflow that has
+  never been on, where the helper's changes are made at once. Tests:
+  `what_a_person_made_is_kept_before_the_helper_changes_it_and_outlives_a_restart`,
+  `the_helper_changes_nothing_it_could_not_keep_first`.
 - **A run keeps to the version that was turned on.** The desk hands out that version by
   its hash and never the copy being edited. Tests:
   `a_press_is_refused_unless_the_workflow_is_on_and_is_what_the_person_sees`,

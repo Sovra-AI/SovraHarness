@@ -554,6 +554,43 @@ fn being_on_is_no_part_of_a_workflow_so_no_edit_can_set_it() {
     assert_eq!(saved_text(&working).unwrap(), saved);
 }
 
+#[test]
+fn what_a_person_made_is_kept_once_before_a_run_of_the_helpers_changes() {
+    let working = says_hello();
+    let mut record = DeskRecord::default();
+    // Nobody has changed it since the last version: there is one already.
+    assert!(!record.keeps_before(Proposer::Helper, &working));
+    // The person's own change never needs one.
+    record.note_change(Proposer::Person);
+    assert!(!record.keeps_before(Proposer::Person, &working));
+    assert!(record.keeps_before(Proposer::Helper, &working));
+
+    // Once it is kept, the helper's changes bring no more versions.
+    record.note_version(
+        0,
+        Timestamp(5),
+        working.hash(),
+        Vec::new(),
+        KeptWhy::BeforeHelper,
+    );
+    for _ in 0..3 {
+        assert!(!record.keeps_before(Proposer::Helper, &working));
+        record.note_change(Proposer::Helper);
+    }
+    // Until the person has changed it again.
+    record.note_change(Proposer::Person);
+    assert!(record.keeps_before(Proposer::Helper, &working));
+
+    // There is nothing to keep of a workflow with only a name.
+    let named = Definition::draft(WorkflowId::from("w"), "Only a name");
+    assert!(!record.keeps_before(Proposer::Helper, &named));
+    let described = Definition {
+        description: "What I want it to do".into(),
+        ..named
+    };
+    assert!(record.keeps_before(Proposer::Helper, &described));
+}
+
 // ---------------------------------------------------------------------------
 // Turning on
 // ---------------------------------------------------------------------------
