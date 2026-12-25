@@ -24,7 +24,10 @@ use sovra_core::{MemoryError, Timestamp};
 use surrealdb::types::SurrealValue;
 use tokio::time::Instant;
 
-use super::workflows::{COUNT_RUNS, LIST_RUNS, LIST_RUNS_AFTER, RUNS_STARTED_SINCE, order_key};
+use super::workflows::{
+    COUNT_RUNS, COUNT_RUNS_AFTER, INDEX_FORM, LIST_RUNS, LIST_RUNS_AFTER, RUNS_STARTED_SINCE,
+    latest_run, order_key,
+};
 use super::workflows_tests::{
     Folder, asked_first, catalogue, listed, open, remove_entry, state_of, stored_index,
 };
@@ -1018,6 +1021,19 @@ async fn runs_are_ordered_as_the_port_orders_them_whatever_their_names_hold() {
                 RunListing::page(all.clone(), 4, Some(&cursor)),
                 "after {cursor:?}"
             );
+            // How many are behind a page that ends there, by the same rule.
+            let behind = all
+                .iter()
+                .filter(|run| cursor.is_before(run.started_at, &run.run))
+                .count();
+            assert_eq!(
+                store
+                    .count_runs_after(&definition.id, &cursor)
+                    .await
+                    .unwrap(),
+                u64::try_from(behind).unwrap(),
+                "behind {cursor:?}"
+            );
         }
     }
 }
@@ -1132,6 +1148,7 @@ async fn the_list_is_answered_from_its_index() {
         (LIST_RUNS, "workflow_run_listed"),
         (LIST_RUNS_AFTER, "workflow_run_listed"),
         (COUNT_RUNS, "workflow_run"),
+        (COUNT_RUNS_AFTER, "workflow_run_listed"),
         (RUNS_STARTED_SINCE, "workflow_run"),
     ] {
         let explained = format!("{} EXPLAIN;", statement.trim_end_matches(';'));
@@ -1424,7 +1441,7 @@ async fn a_folder_written_before_the_list_existed_is_brought_up_to_date_when_ope
     assert_eq!(
         standing(&store).await,
         Standing {
-            index_form: Some(2),
+            index_form: Some(INDEX_FORM),
             current: journals.len(),
             stale: 0,
         }
@@ -1552,7 +1569,7 @@ async fn an_earlier_run_whose_journal_is_damaged_is_listed_as_damaged() {
     assert_eq!(
         standing(&store).await,
         Standing {
-            index_form: Some(2),
+            index_form: Some(INDEX_FORM),
             current: journals.len(),
             stale: 0,
         }
@@ -1686,7 +1703,7 @@ async fn a_folder_left_half_brought_up_to_date_is_finished_at_the_next_opening()
     assert_eq!(
         standing(&store).await,
         Standing {
-            index_form: Some(2),
+            index_form: Some(INDEX_FORM),
             current: journals.len(),
             stale: 0,
         }
@@ -1743,7 +1760,7 @@ async fn rows_an_earlier_sovra_wrote_since_are_brought_up_to_date_too() {
     assert_eq!(
         standing(&earlier).await,
         Standing {
-            index_form: Some(2),
+            index_form: Some(INDEX_FORM),
             current: 0,
             stale: 2,
         }
@@ -1754,7 +1771,7 @@ async fn rows_an_earlier_sovra_wrote_since_are_brought_up_to_date_too() {
     assert_eq!(
         standing(&store).await,
         Standing {
-            index_form: Some(2),
+            index_form: Some(INDEX_FORM),
             current: 2,
             stale: 0,
         }
@@ -1808,7 +1825,7 @@ async fn rows_in_an_earlier_form_are_worked_out_again_when_the_form_changes() {
     assert_eq!(
         standing(&store).await,
         Standing {
-            index_form: Some(2),
+            index_form: Some(INDEX_FORM),
             current: 2,
             stale: 0,
         }
@@ -1823,4 +1840,203 @@ async fn rows_in_an_earlier_form_are_worked_out_again_when_the_form_changes() {
     // The row already in this form was left alone: only rows that need it
     // are read back.
     assert_eq!(listed[0].summary, RunSummary::Damaged);
+}
+
+/// `workflow` under another name, one of many.
+fn one_of_many(index: usize) -> Definition {
+    let mut definition = one_step("notify.show");
+    definition.id = WorkflowId::from(format!("many-{index:03}").as_str());
+    definition
+}
+
+/// The newest run of every workflow is the first of its list, whoever wrote
+/// the rows: a folder in the form before this one, opened by this Sovra,
+/// gives the same as one that was always in this form.
+#[tokio::test]
+async fn the_latest_run_of_every_workflow_is_the_first_of_its_list_in_a_folder_of_any_age() {
+    // More than are looked up in one request.
+    const MANY: usize = 120;
+    let folder = Folder::new("list-latest");
+    let directory = folder.store();
+    let store = open(&directory).await;
+    let mut workflows = Vec::new();
+    for index in 0..MANY {
+        let definition = one_of_many(index);
+        workflows.push(definition.id.clone());
+        // One in ten never ran. Of the others, some ended, some are going,
+        // and the newest run of every third one is a try.
+        if index % 10 == 9 {
+            continue;
+        }
+        let at = i64::try_from(index).unwrap() * 10;
+        let mut older = Journal::started(
+            definition.clone(),
+            &format!("old-{index}"),
+            "p1",
+            1_000 + at,
+            false,
+        );
+        older.run_to_its_end();
+        keep(&store, &older).await;
+        let newer = Journal::started(
+            definition,
+            &format!("new-{index}"),
+            "p2",
+            5_000 + at,
+            index % 3 == 0,
+        );
+        keep(&store, &newer).await;
+    }
+    let fresh = store.latest_runs(&workflows).await.unwrap();
+    assert_eq!(fresh.len(), MANY - MANY / 10);
+    // It is what each list starts with, in the order that was asked for.
+    let mut first_of_each = Vec::new();
+    for workflow in &workflows {
+        let first = store.list_runs(workflow, 1, None).await.unwrap();
+        first_of_each.extend(first.into_iter().map(|run| (workflow.clone(), run)));
+    }
+    assert_eq!(fresh, first_of_each);
+    assert!(fresh.iter().all(|(_, run)| run.started_by.is_some()));
+    assert!(fresh.iter().any(|(_, run)| run.trial));
+    assert_eq!(store.latest_runs(&[]).await.unwrap(), []);
+
+    // As the form before this one left the folder: no row says who started
+    // its run, and the folder says which form its rows are in.
+    for statement in [
+        "UPDATE workflow_run SET started_by = NONE, index_form = 2;",
+        "UPDATE meta:workflow_schema SET index_form = 2;",
+    ] {
+        store.db.query(statement).await.unwrap().check().unwrap();
+    }
+    assert!(
+        store
+            .latest_runs(&workflows)
+            .await
+            .unwrap()
+            .iter()
+            .all(|(_, run)| run.started_by.is_none())
+    );
+    drop(store);
+
+    let store = open(&directory).await;
+    assert_eq!(store.latest_runs(&workflows).await.unwrap(), fresh);
+    // And still after it was closed and opened once more.
+    drop(store);
+    let store = open(&directory).await;
+    assert_eq!(store.latest_runs(&workflows).await.unwrap(), fresh);
+}
+
+/// The look-up of many workflows' latest runs reads the index a list is read
+/// from, and no journal.
+#[tokio::test]
+async fn the_latest_runs_are_answered_from_the_lists_index() {
+    let store = SurrealStore::open(StoreConfig::in_memory()).await.unwrap();
+    let statement = latest_run(7);
+    assert!(!statement.contains("workflow_entry"));
+    let explained = format!("{} EXPLAIN;", statement.trim().trim_end_matches(';'));
+    let response = store
+        .db
+        .query(explained)
+        .bind(("workflow_7", "one-step"))
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    let plan = format!("{response:?}");
+    assert!(plan.contains("workflow_run_listed"), "{plan}");
+    assert!(!plan.contains("TableScan"), "{plan}");
+}
+
+/// How long a folder with as many workflows as there can be takes to open,
+/// and how long every workflow's latest run takes to find. Run it by name:
+/// it says what it measured and holds nobody to a number.
+#[tokio::test]
+#[ignore = "a measurement, to be run by name"]
+async fn opening_a_folder_with_many_workflows_is_measured() {
+    const WORKFLOWS: usize = 500;
+    const RUNS: usize = 40;
+    const WITH_HISTORY: usize = 2_000;
+    let folder = Folder::new("list-measured");
+    let directory = folder.store();
+    let store = open(&directory).await;
+    let template = {
+        let mut journal = Journal::started(one_of_many(0), "template", "p", 1_000, false);
+        journal.run_to_its_end();
+        journal
+    };
+    // Runs with their whole history, spread over the workflows.
+    for index in 0..WITH_HISTORY {
+        let mut journal = Journal::started(
+            one_of_many(index % WORKFLOWS),
+            &format!("run-{index}"),
+            &format!("p{index}"),
+            1_000 + i64::try_from(index).unwrap(),
+            false,
+        );
+        journal.run_to_its_end();
+        keep(&store, &journal).await;
+    }
+    // Many more rows beside them, as years of runs would leave: a list and a
+    // latest run are answered from rows alone.
+    let listing = template.listing();
+    store
+        .db
+        .query(
+            "FOR $w IN $workflows { FOR $r IN $runs { CREATE workflow_run CONTENT { run: string::concat('row-', $w, '-', <string> $r), run_key: string::concat('00', <string> $r), workflow: $w, count: 1, in_progress: false, trial: false, index_trigger: 'by-hand:p', started_by: $started_by, started_at: $r, ended_at: $r, summary: $summary, listed: true, index_form: $form, indexed_count: 1 } RETURN NONE; }; };",
+        )
+        .bind((
+            "workflows",
+            (0..WORKFLOWS)
+                .map(|index| one_of_many(index).id.as_str().to_owned())
+                .collect::<Vec<_>>(),
+        ))
+        .bind((
+            "runs",
+            (0..RUNS)
+                .map(|place| i64::try_from(place).unwrap())
+                .collect::<Vec<_>>(),
+        ))
+        .bind((
+            "started_by",
+            serde_json::to_string(listing.started_by.as_ref().unwrap()).unwrap(),
+        ))
+        .bind(("summary", serde_json::to_string(&listing.summary).unwrap()))
+        .bind(("form", INDEX_FORM))
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    drop(store);
+
+    let ids: Vec<WorkflowId> = (0..WORKFLOWS).map(|index| one_of_many(index).id).collect();
+    let started = Instant::now();
+    let store = open(&directory).await;
+    let opened = started.elapsed();
+    let started = Instant::now();
+    let latest = store.latest_runs(&ids).await.unwrap();
+    let found = started.elapsed();
+    assert_eq!(latest.len(), WORKFLOWS);
+    let started = Instant::now();
+    let going = store.runs_in_progress().await.unwrap();
+    let counted = started.elapsed();
+    assert_eq!(going, []);
+
+    // The same folder as the form before this one left it.
+    for statement in [
+        "UPDATE workflow_run SET started_by = NONE, index_form = 2 WHERE string::starts_with(run, 'run-');",
+        "UPDATE meta:workflow_schema SET index_form = 2;",
+    ] {
+        store.db.query(statement).await.unwrap().check().unwrap();
+    }
+    drop(store);
+    let started = Instant::now();
+    let store = open(&directory).await;
+    let brought_up_to_date = started.elapsed();
+    assert_eq!(store.latest_runs(&ids).await.unwrap(), latest);
+    println!(
+        "{WORKFLOWS} workflows, {} rows: opened in {opened:?}, the latest run of each found in \
+         {found:?}, runs in progress in {counted:?}; opened with {WITH_HISTORY} runs in the form \
+         before in {brought_up_to_date:?}",
+        WORKFLOWS * RUNS + WITH_HISTORY
+    );
 }

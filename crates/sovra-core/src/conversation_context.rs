@@ -2,7 +2,6 @@
 
 use std::borrow::Cow;
 
-
 use crate::workflow_chat::{WORKFLOW_WRITER, is_workflow_line};
 use crate::{ChatMessage, MessageRole, teams::TranscriptLine};
 

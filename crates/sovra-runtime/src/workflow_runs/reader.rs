@@ -267,3 +267,6 @@ impl RunsReader {
         answer.await.map_err(|_| shut_down())?
     }
 }
+
+#[cfg(test)]
+mod tests;

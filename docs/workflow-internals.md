@@ -1148,6 +1148,11 @@ memory in the core's own tests.
   the same page.
 - **No journal is read.** Everything in a `RunListing` is in the run's
   `RunIndex`, which a store is handed with every entry and keeps whole.
+- **`latest_runs(workflows)` gives the newest run of each**, what each list
+  would start with, and leaves out a workflow that never ran.
+- **`count_runs_after(workflow, cursor)` counts what is behind a page** that
+  ends at that cursor. The port has a way to answer both from `list_runs`, so a
+  store need not write either; the adapter answers each in its own query.
 
 `RunIndex::of(&state)` fills in what a list needs, beside what it already
 held:
@@ -1156,6 +1161,7 @@ held:
 | --- | --- |
 | `trial` | The run is a trial run. A list marks it, and `runs_started_since` leaves it out |
 | `trigger`, `started_at` | The event that started the run, and when. Both are missing only for a journal that never started, which is no run to list |
+| `started_by` | Who or what started it, and from where |
 | `ended_at` | When the run ended, once it has |
 | `summary` | `RunSummary`: where the run stands, or how it ended |
 
@@ -1203,19 +1209,23 @@ How the adapter keeps and answers it:
   is kept so that the list does not rest on it staying so.
 - **A page is read from the index in order, newest first**, and a later page
   starts reading at its cursor's instant, not at the newest run.
+- **The newest runs of many workflows are found fifty at a time**, one small
+  read of the same index for each, sent together.
 - **`runs_started_since` leaves trial runs out**, by the index's own `trial`.
   A trial's event is named `try:<press>` and a real run's `hand:<press>`, so
   the two claim different rows and neither is in the other's way.
 
 | Index on `workflow_run` | Answers |
 | --- | --- |
-| `workflow_run_listed (workflow, listed, started_at, run_key)` | `list_runs`, `count_runs` |
+| `workflow_run_listed (workflow, listed, started_at, run_key)` | `list_runs`, `latest_runs`, `count_runs`, `count_runs_after` |
 | `workflow_run_started (workflow, trial, started_at)` | `runs_started_since` |
 
 ### A folder whose runs were written before the list existed
 
-A run's row written before this had no trial mark, no end, no summary and no
-key. When a folder is opened, every such row is brought up to date once:
+A row says which form its index was written in. The first form had no trial
+mark, no end, no summary and no key. The second did not say who or what
+started the run. This is the third. When a folder is opened, every row in an
+earlier form is brought up to date once:
 
 - The adapter reads the run's journal back and stores the index the core's
   own `RunIndex::of` gives for it, exactly as a driver would have handed it
@@ -1585,12 +1595,21 @@ longer start a step.
   has no place for a setting. So stopping everything starts a marker run of a
   workflow called `sovra.stop-everything`, a name no person's workflow can
   have, and letting workflows run again ends it. The marker's first entry says
-  who stopped everything and where they were, as any run started by hand does,
-  and `report()` gives both. While a marker run is in progress, every start is
-  refused. A driver that starts and finds one stops
-  each run it takes over, which finishes a stop that a crash cut short.
-- **A marker that cannot be read keeps everything stopped.** Letting
-  workflows run again is then refused with the reason.
+  who stopped everything and where they were, as any run started by hand does.
+  Its last ones say who let workflows run again, and from where. While a marker
+  run is in progress, every start is refused. A driver that starts and finds one
+  stops each run it takes over, which finishes a stop that a crash cut short.
+- **Each stop has a name, and only that one is lifted.** The name is the
+  marker's run id, made when everything is stopped and the same after a restart.
+  `report()` gives the stop that is in force: its name, who did it and from
+  where. When everything is stopped again, the newest is in force.
+  `resume_everything(stop, by, from)` names the stop it lifts. When that is not
+  the one in force it is refused (`AnotherStop`) and nothing starts, so nobody
+  lifts a stop they have not seen. Lifting the one in force ends every marker.
+- **A marker that cannot be read keeps everything stopped**, and counts as the
+  newest. It still has its name, and `from` is then missing, so what is said is
+  "Every workflow is stopped. Sovra can no longer read where that was done."
+  Letting workflows run again is refused with the reason.
 
 ### What is logged
 
@@ -3204,7 +3223,7 @@ phone, and the run's history keeps it
 | `StopRun { run, by }` | Stops one run | `Stopped` |
 | `StopWorkflow { workflow, by }` | Stops every run of one workflow | `Stopped` |
 | `StopEverything { by }` | Stops every run and refuses every start | `Stopped`, then `Standing` |
-| `ResumeEverything` | Lets workflows start again | `Resumed`, then `Standing` |
+| `ResumeEverything { stop, by }` | Lets workflows start again, by the stop the person was shown | `Resumed`, then `Standing`, or `Refused` |
 | `TryNow { workflow, seen, press, by }` | One press of **Try it**: a trial run of the workflow as it is now | `TryAnswered`, or `Refused` |
 | `Answer { run, wait, answer, content, by }` | Answers an open question, of a real run or of a try | `Answered` |
 | `FinishWaitNow { run, wait }` | Treats an open question of a try as unanswered now | `FinishedNow`, or `Refused` |
@@ -3231,11 +3250,28 @@ sentence (`StartAnswer::words`):
 | Queued | `Queued { run }` | "Waiting for its turn." |
 | Already started by this press | `AlreadyStarted { run }` | "This run had already started." |
 | Skipped | `Skipped` | "A run of this workflow is still going, so this one was skipped." |
-| Not run | `NotRun { why }` | The limit that was reached, or "Every workflow is stopped until you let them run again." |
+| Not run | `NotRun { kind, why }` | The limit that was reached, or "Every workflow is stopped until you let them run again." |
 
 A press that starts a run also watches it. `press` is made up once where
 **Run** is pressed, so the same press delivered twice is one run, also after
 a restart.
+
+**Every refusal has a kind beside its sentence** (`WhyNot`), for a screen or a
+phone to act on. A person reads the sentence.
+
+| `WhyNot` | When |
+| --- | --- |
+| `changed` | What the person was looking at is not what is there now: another version, another question, another stop |
+| `not_ready` | Something is still to fill in or fix, listed in `to_fix` |
+| `off` | The workflow is off, or was turned off meanwhile |
+| `confirm` | It starts by itself at a time, and the person has not said to run it now as well |
+| `stopped` | Everything is stopped |
+| `limit` | A limit on runs or tries is reached, or a run is still going and this one was skipped (`StartAnswer::why_not`) |
+| `gone` | The workflow, the run or the question is not there, or is over, or Sovra does nothing more with the run |
+| `not_yours` | Someone else has to answer |
+| `not_fitting` | What was given cannot be the answer to this question |
+| `not_now` | Sovra is starting up or shutting down, or could not take, read or save it |
+| `not_tried`, `suggestion_waiting`, `already_on`, `press_used` | Not given here. They are for turning a workflow on, and for a phone's presses |
 
 **What the driver refuses is said in a sentence.** The core's own words are
 given a capital and a full stop ("What was asked is not what this answer was
@@ -3336,7 +3372,8 @@ of the workflow, tries included, ended ones too, the newest first.
   page that comes twice, or late, leaves no gap and no double. A later page is
   read once and is not told again when something changes; only the newest page
   is.
-- **A row** (`RunRow`) has the run, one sentence, when it started and ended,
+- **A row** (`RunRow`) has the run, one sentence, who or what started it and
+  from where (`StartedBy::words`), when it started and ended,
   whether it is in progress, whether it is a try (`trial`), whether it waits
   its turn, and whether it needs the person. For an ended run the sentence is
   the one the store keeps beside the run, so no history is read for the
@@ -3353,17 +3390,37 @@ of the workflow, tries included, ended ones too, the newest first.
 
 | `WorkflowEvent` | Holds |
 | --- | --- |
-| `Run { run }` | `RunWatch`: the run's title, the version it keeps to, where it stands in one sentence (`RunSnapshot::status_words`), every step with its state, how many entries its history holds, whether it waits its turn, and why it was set aside or its history cannot be trusted. For a try: `trial`, what each step would do, and once it has ended `trial_result` and `trial_notes` |
+| `Run { run, made_from }` | `RunWatch`: who or what started it and from where, when it ended, the run's title, the version it keeps to, where it stands in one sentence (`RunSnapshot::status_words`), every step with its state, how many entries its history holds, whether it waits its turn, and why it was set aside or its history cannot be trusted. For a try: `trial`, what each step would do, and once it has ended `trial_result` and `trial_notes`. `made_from` is the workflow it was made from |
+| `Latest { rows, all }` | How the runs of each workflow stand, one `LatestRun` for each that ever ran |
 | `Runs { runs }` | `WorkflowRuns`: the newest page of one workflow's runs as rows, how many are older, and its starts that did not happen with why |
 | `MoreRuns { workflow, after, runs, last }` | The page of that list that comes after `after` |
-| `Questions { questions, more }` | Every open question as a `QuestionRow`: the workflow's title, the question in words, what kind of answer it takes and the choices, what a yes lets through (`Covered::words` and `Covered::places` with the built-in catalogue), when it runs out of time, the hash an answer must name, and whether it was asked in a try |
-| `Standing(RunsStanding)` | How many runs are in progress, how many wait for the person, how many questions are open, and who stopped everything. A try in progress is counted among the runs in progress |
+| `Questions { questions, more }` | Every open question as a `QuestionRow`: the workflow's title, the question in words, what kind of answer it takes and the choices, what a yes lets through (`Covered::words` and `Covered::places` with the built-in catalogue), when it runs out of time, who may answer and who is asked next (`who_words`, `if_nobody_words`), the hash an answer must name, and whether it was asked in a try |
+| `Standing(RunsStanding)` | How many runs are in progress, how many wait for the person, how many questions are open, and the stop that is in force while everything is stopped: its name, who did it and from where. A try in progress is counted among the runs in progress |
 | `Stopped`, `Resumed`, `Answered`, `FinishedNow`, `StartAnswered`, `TryAnswered` | That the command was carried out |
-| `Refused(RunRefusal)`, `Failed { message }` | Why not, in plain words. A refusal a person can put right lists what to fix (`to_fix`) |
+| `Refused(RunRefusal)`, `Failed { message }` | Why not, as a kind and in plain words. A refusal a person can put right lists what to fix (`to_fix`) |
+
+- **A run is drawn from the version it was made from**, never from the
+  workflow as it is now (`MadeFrom`). For a try that is the copy it was run on.
+  It never changes, so it comes with the answer to `OpenRun`, or with the first
+  news of a run that a press opened, and not again. `RunsState::made_from` gives
+  it while that run is watched. When Sovra no longer has it, `NotKept` says so in
+  a sentence, and the run has no steps to show.
+- **A step says why it did not work** (`StepView::why`): the action's own
+  reason, that it was cut off, who said no, or that nobody answered. It is one
+  line of at most 500 bytes, and is there for a step that did not work, was
+  refused, cannot be told, or is about to be tried again.
+- **Who is asked next is read from the run's own workflow**, once for each run
+  that asks, with whether it is a try. Nothing about it is in the journal.
+- **One small row for every workflow** (`LatestRun`): its newest run as a row, a
+  try included and marked, how many of its runs are going, and whether one of
+  them needs the person. It is worked out from what the store keeps beside each
+  run and what the driver knows, and no run's history is read for it. Every row
+  is told once when the service is up (`all`), and after that only the rows that
+  changed. A workflow that never ran has none.
 
 `RunsState` folds these and sits in `WorkspaceState` as `workflow_runs`. It
-is bounded: one workflow's runs (200), one run step by step, and at most 100
-questions with a count of the rest. It keeps how the last press of **Run**
+is bounded: one workflow's runs (200), one run step by step, one row for each
+of at most 500 workflows, and at most 100 questions with a count of the rest. It keeps how the last press of **Run**
 and of **Try it** went (`last_start`, `last_try`). It never holds what a step
 was given or gave back as such. The sentences in it can: the words of a
 question, what a yes lets through, why a run ended and what a step of a try
@@ -3380,6 +3437,28 @@ notices were dropped, and the service reads everything it shows again
 instead of guessing. What changed and could not be read is read again after
 the driver's own pause for a store that is busy (`retry_nap`, five seconds),
 so a run that ended meanwhile is not shown as going for good.
+
+### For whoever asks without a window
+
+`WorkflowRuns::reader()` gives a `RunsReader`: the same service, for whoever
+asks on the person's behalf and has to give the answer back, such as a paired
+phone.
+
+- **`carry_out(command)` does one command and gives back how it went.** The
+  screens are told the same. A run started this way is not opened at the window.
+- **`run`, `runs`, `questions` and `overview` read** and change nothing a screen
+  watches or lists. An opened run comes with its workflow every time it is
+  asked for. A page of runs has at most 50, a cursor for the next one and a
+  count of what is behind it.
+- **What was just done reads as done.** Before it answers `questions` or
+  `overview`, the service takes in everything the driver has already said has
+  changed.
+- **When nothing was read it says which it is** (`RunsNotRead`): still starting,
+  cannot run workflows at all, not there any more, or could not be read just
+  now.
+- **It is a person's door.** Nothing of the helper's may hold one. The type is
+  private to `sovra-runtime`, and a test reads the helper's files there for its
+  name.
 
 ### Turning off stops
 
@@ -3443,6 +3522,12 @@ off.
   off, a new version turned on during a run, the bell item appearing and
   going, many entries told as a few events, missed notices, commands that
   arrive while Sovra starts up, and a restart.
+- The same file shows that an opened run keeps the version it started with
+  while the workflow is changed, that a run that writes many entries is a few
+  `Latest` events, and that every row is the same after a restart. The reader's
+  own tests are beside it, in `workflow_runs/reader/tests.rs`.
+- The database crate's tests open a folder whose rows are in the form before
+  this one and get the same latest runs as from a fresh one.
 - `crates/sovra-app/tests/workflow_runs.rs` does the same on the real
   database, opened once and handed out as both stores. A workflow is built
   by edits, turned on, run and answered. Then Sovra is stopped dead after

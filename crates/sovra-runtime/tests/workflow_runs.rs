@@ -11,20 +11,22 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use sovra_core::group::ContentHash;
 use sovra_core::notifications::{Notification, NotificationEvent, NotificationKind};
 use sovra_core::workflow_desk::{
     DeskCommand, DeskEvent, DeskState, HelperRequest, NextStep, PersonAt, Proposer, TRY_IT_FIRST,
     WorkflowView,
 };
 use sovra_core::workflow_runs::{
-    MAX_RUNS_SHOWN, MAX_TRIES_A_DAY, MAX_TRIES_AT_ONCE, QuestionKind, QuestionRow, RunAsked,
-    RunRefusal, RunsState, StartAnswer, StopWhat, TryAnswer, WhyNot, WorkflowCommand,
+    MAX_RUNS_SHOWN, MAX_TRIES_A_DAY, MAX_TRIES_AT_ONCE, MadeFrom, QuestionKind, QuestionRow,
+    RunAsked, RunRefusal, RunsState, StartAnswer, StopWhat, TryAnswer, WhyNot, WorkflowCommand,
     WorkflowEvent,
 };
 use sovra_core::workflows::{
-    ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, DefinitionHash,
-    DoStep, Edit, Input, Limits, OnExpiry, Overlap, RunId, SequenceRef, Slot, Step, StepId,
-    StepState, Template, Value, Who, WorkflowId, WorkflowStore, builtin_actions,
+    ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Definition,
+    DefinitionHash, DoStep, Edit, Input, Limits, OnExpiry, Overlap, RunId, SequenceRef, Slot,
+    StartedBy, Step, StepId, StepState, Template, Value, Who, WorkflowId, WorkflowStore,
+    builtin_actions,
 };
 use sovra_core::{AgentConfig, Command, Event, MemoryStore};
 use sovra_runtime::workflows::DriverSettings;
@@ -515,7 +517,6 @@ impl Screen {
         }
     }
 
-    /// The question `run` is waiting on, once the screen shows it.
     /// Lets workflows run again, by the stop this screen was shown.
     fn let_run_again(&mut self) {
         let stopped = self.runs.standing.everything_stopped.clone();
@@ -526,6 +527,7 @@ impl Screen {
         });
     }
 
+    /// The question `run` is waiting on, once the screen shows it.
     fn question(&mut self, run: &RunId) -> QuestionRow {
         let run = run.clone();
         self.until("the run to ask", move |screen| {
@@ -1091,7 +1093,7 @@ fn an_answer_to_another_question_or_a_second_answer_is_refused_and_runs_nothing(
         run: run.clone(),
         wait: question.wait.clone(),
         answer: Answer::Yes,
-        content: sovra_core::group::ContentHash([9; 32]),
+        content: ContentHash([9; 32]),
         by: PersonAt::ThisComputer,
     });
     let refused = screen.refusal();
@@ -2993,5 +2995,368 @@ fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
     let run = screen.started(&on, "press-2");
     screen.ended(&run);
     assert_eq!(computer.script.said(), ["Done"]);
+    screen.close();
+}
+
+// ---------------------------------------------------------------------------
+// What a screen is told of a run, and one row for every workflow
+// ---------------------------------------------------------------------------
+
+/// How the workflows' runs were told to this screen so far.
+fn latest_told(screen: &Screen) -> usize {
+    screen
+        .told
+        .iter()
+        .filter(|event| matches!(event, WorkflowEvent::Latest { .. }))
+        .count()
+}
+
+#[test]
+fn an_opened_run_comes_once_with_the_workflow_it_was_made_from() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("Morning note");
+    let from = screen.told.len();
+    let run = screen.started(&on, "press-1");
+    screen.question(&run);
+    screen.until("the run to be shown", |screen| {
+        screen.runs.made_from().map(|_| ())
+    });
+
+    // The workflow is changed while the run goes on.
+    let changed = screen.change(
+        &on.id,
+        vec![Edit::Rename {
+            title: Some("Evening note".into()),
+            description: None,
+        }],
+    );
+    assert_ne!(changed.hash, on.hash);
+    let question = screen.question(&run);
+    screen.answer(&question, Answer::Yes);
+    screen.ended(&run);
+
+    // The run is still drawn from the version it started with.
+    let watched = screen.runs.watched.clone().unwrap();
+    assert_eq!(watched.definition, Some(on.hash));
+    assert_eq!(watched.title, "Morning note");
+    let made_from = screen.runs.made_from().and_then(MadeFrom::definition);
+    assert_eq!(made_from.map(Definition::hash), Some(on.hash));
+    // It came with the first of all the news of the run, and never again.
+    let told: Vec<bool> = screen.told[from..]
+        .iter()
+        .filter_map(|event| match event {
+            WorkflowEvent::Run {
+                run: told,
+                made_from,
+            } if told.run == run => Some(made_from.is_some()),
+            _ => None,
+        })
+        .collect();
+    assert!(told.len() > 1, "{told:?}");
+    assert!(told[0]);
+    assert!(!told[1..].contains(&true), "{told:?}");
+
+    // Opened once more, it comes once more.
+    let from = screen.told.len();
+    screen.send(WorkflowCommand::OpenRun { run: run.clone() });
+    screen.until("the run to be opened again", move |screen| {
+        screen.told[from..]
+            .iter()
+            .any(|event| {
+                matches!(
+                    event,
+                    WorkflowEvent::Run {
+                        made_from: Some(_),
+                        ..
+                    }
+                )
+            })
+            .then_some(())
+    });
+    screen.close();
+}
+
+#[test]
+fn a_row_and_an_opened_run_say_who_started_it_from_where_and_when_it_ended() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("Morning note");
+    screen.send(WorkflowCommand::RunNow {
+        workflow: on.id.clone(),
+        seen: on.hash,
+        press: "press-1".into(),
+        by: PersonAt::Phone {
+            device: "Sam's phone".into(),
+        },
+        scheduled_too: false,
+    });
+    let StartAnswer::Started { run } = screen.start_answer() else {
+        panic!("the run starts");
+    };
+    let question = screen.question(&run);
+    assert_eq!(question.who_words(), "You can answer.");
+    assert_eq!(
+        question.if_nobody_words().as_deref(),
+        Some("If nobody answers in time, the workflow stops.")
+    );
+    screen.answer(&question, Answer::No);
+    screen.ended(&run);
+
+    let watched = screen.runs.watched.clone().unwrap();
+    let words = watched.started_by.as_ref().map(StartedBy::words);
+    assert_eq!(words.as_deref(), Some("You started it, from Sam's phone."));
+    assert!(watched.ended_at >= watched.started_at && watched.ended_at.is_some());
+    // The step says why nothing came after it.
+    let whys: Vec<Option<&str>> = watched
+        .steps
+        .iter()
+        .map(|step| step.why.as_deref())
+        .collect();
+    assert_eq!(whys, [None, Some("You said no."), None]);
+
+    screen.send(WorkflowCommand::ListRuns {
+        workflow: on.id.clone(),
+    });
+    let row = {
+        let run = run.clone();
+        screen.until("the run to be listed", move |screen| {
+            let listed = screen.runs.listed.as_ref()?;
+            listed.runs.iter().find(|row| row.run == run).cloned()
+        })
+    };
+    assert_eq!(row.started_by, watched.started_by);
+    assert_eq!(row.ended_at, watched.ended_at);
+    screen.close();
+}
+
+#[test]
+fn a_question_says_who_is_asked_next_when_nobody_answers() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let Step::AskMeFirst(first) = ask("ask") else {
+        panic!("a question");
+    };
+    let passed_on = Step::AskMeFirst(AskStep {
+        on_expiry: OnExpiry::AskSomeoneElse {
+            who: vec![Who::Person { name: "Kim".into() }],
+            expires_after_ms: 60_000,
+        },
+        ..first
+    });
+    let made = screen.build("Ask around", vec![passed_on]);
+    let on = screen.turn_on(&made);
+    let run = screen.started(&on, "press-1");
+    let question = screen.question(&run);
+    assert_eq!(question.asked_next, [Who::Person { name: "Kim".into() }]);
+    assert_eq!(
+        question.if_nobody_words().as_deref(),
+        Some(
+            "If nobody answers in time, it asks Kim. If there is still no answer, the workflow \
+             stops."
+        )
+    );
+    screen.close();
+}
+
+#[test]
+fn every_workflow_has_one_row_that_follows_its_runs_and_is_the_same_after_a_restart() {
+    let computer = Computer::that_keeps_workflows();
+    let mut screen = computer.start();
+    let one = screen.asking_workflow("One");
+    let two = screen.asking_workflow("Two");
+    // Each was tried before it was turned on, and that try is its latest run.
+    for view in [&one, &two] {
+        let id = view.id.clone();
+        let row = screen.until("the try to be the latest run", move |screen| {
+            screen
+                .runs
+                .latest
+                .get(&id)
+                .filter(|row| row.going == 0)
+                .cloned()
+        });
+        assert!(row.last.trial);
+        assert!(row.last.ended_at.is_some());
+    }
+
+    let run = screen.started(&one, "press-1");
+    screen.question(&run);
+    let row = {
+        let (id, run) = (one.id.clone(), run.clone());
+        screen.until("the row to need the person", move |screen| {
+            screen
+                .runs
+                .latest
+                .get(&id)
+                .filter(|row| row.last.run == run && row.needs_you)
+                .cloned()
+        })
+    };
+    assert_eq!(row.going, 1);
+    assert!(row.last.in_progress && !row.last.trial);
+    assert_eq!(row.last.status, "Waiting for an answer.");
+    let question = screen.question(&run);
+    screen.answer(&question, Answer::Yes);
+    screen.ended(&run);
+    {
+        let id = one.id.clone();
+        screen.until("the row to say how it ended", move |screen| {
+            screen
+                .runs
+                .latest
+                .get(&id)
+                .is_some_and(|row| {
+                    row.going == 0
+                        && !row.needs_you
+                        && row.last.status == "It finished. Every step that should run has run."
+                })
+                .then_some(())
+        });
+    }
+    let before = screen.runs.latest.clone();
+    assert_eq!(before.len(), 2);
+    screen.close();
+
+    let mut screen = computer.start();
+    screen.until("every row to be there again", |screen| {
+        (screen.runs.latest.len() == 2).then_some(())
+    });
+    assert_eq!(screen.runs.latest, before);
+    // Told once for all of them.
+    assert_eq!(latest_told(&screen), 1);
+    screen.close();
+}
+
+/// A run that writes entry after entry is told a few times and not once for
+/// each, and a row that says the same thing is not told at all.
+#[test]
+fn the_rows_do_not_flood_a_screen() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    // As many as one run may use of one action.
+    let steps = (0..9)
+        .map(|index| say(&format!("say-{index}"), "Hello"))
+        .collect();
+    let made = screen.build("Talks a lot", steps);
+    let on = screen.turn_on(&made);
+    let before = latest_told(&screen);
+    let run = screen.started(&on, "press-1");
+    screen.ended(&run);
+    let id = on.id.clone();
+    screen.until("the row to say it ended", move |screen| {
+        let row = screen.runs.latest.get(&id)?;
+        (row.last.run == run && row.last.ended_at.is_some()).then_some(())
+    });
+    let told = latest_told(&screen) - before;
+    let entries = usize::try_from(screen.runs.watched.as_ref().unwrap().entries).unwrap();
+    assert_eq!(entries, 20, "a start, two for each step, and an end");
+    assert!(told <= entries / 3, "{told} times for {entries} entries");
+    screen.close();
+}
+
+#[test]
+fn workflows_run_again_only_for_whoever_saw_the_stop_that_is_in_force() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let stop = |device: Option<&str>| WorkflowCommand::StopEverything {
+        by: device.map_or(PersonAt::ThisComputer, |device| PersonAt::Phone {
+            device: device.into(),
+        }),
+    };
+    screen.send(stop(None));
+    let first = screen.until("everything to be stopped", |screen| {
+        screen.runs.standing.everything_stopped.clone()
+    });
+    assert_eq!(
+        first.words(),
+        "Every workflow is stopped. You stopped them."
+    );
+    screen.send(stop(Some("Sam's phone")));
+    let second = {
+        let first = first.stop.clone();
+        screen.until("the newer stop to be shown", move |screen| {
+            let stopped = screen.runs.standing.everything_stopped.clone()?;
+            (stopped.stop != first).then_some(stopped)
+        })
+    };
+    assert_eq!(
+        second.words(),
+        "Every workflow is stopped. You stopped them, from Sam's phone."
+    );
+
+    screen.read = screen.told.len();
+    screen.send(WorkflowCommand::ResumeEverything {
+        stop: first.stop,
+        by: PersonAt::ThisComputer,
+    });
+    let refusal = screen.refusal();
+    assert_eq!(refusal.kind, WhyNot::Changed);
+    assert_eq!(
+        refusal.reason,
+        "Everything was stopped again since you last looked, so workflows stay stopped. Look at \
+         that stop, then let them run again."
+    );
+    screen.let_run_again();
+    screen.next(|event| matches!(event, WorkflowEvent::Resumed).then_some(()));
+    screen.close();
+}
+
+#[test]
+fn a_refusal_says_what_kind_it_is() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("Morning note");
+    let press = |seen: DefinitionHash, press: &str| WorkflowCommand::RunNow {
+        workflow: on.id.clone(),
+        seen,
+        press: press.into(),
+        by: PersonAt::ThisComputer,
+        scheduled_too: false,
+    };
+    // Another version than the one in use.
+    let other = screen.build("Another", vec![say("only", "Hello")]);
+    screen.send(press(other.hash, "press-1"));
+    assert_eq!(screen.refusal().kind, WhyNot::Changed);
+    // One that was never turned on.
+    screen.send(WorkflowCommand::RunNow {
+        workflow: other.id.clone(),
+        seen: other.hash,
+        press: "press-2".into(),
+        by: PersonAt::ThisComputer,
+        scheduled_too: false,
+    });
+    assert_eq!(screen.refusal().kind, WhyNot::Off);
+    // One that is not there.
+    screen.send(WorkflowCommand::RunNow {
+        workflow: WorkflowId::from("art-9-9"),
+        seen: other.hash,
+        press: "press-3".into(),
+        by: PersonAt::ThisComputer,
+        scheduled_too: false,
+    });
+    assert_eq!(screen.refusal().kind, WhyNot::Gone);
+
+    let run = screen.started(&on, "press-4");
+    let question = screen.question(&run);
+    // An answer of another kind than was asked for, and one to a question
+    // that is not the one that was shown.
+    screen.answer(
+        &question,
+        Answer::Choice {
+            option: "Blue".into(),
+        },
+    );
+    assert_eq!(screen.refusal().kind, WhyNot::NotFitting);
+    let stale = QuestionRow {
+        content: ContentHash::of(b"something else"),
+        ..question.clone()
+    };
+    screen.answer(&stale, Answer::Yes);
+    assert_eq!(screen.refusal().kind, WhyNot::Changed);
+    screen.answer(&question, Answer::Yes);
+    screen.ended(&run);
+    screen.answer(&question, Answer::Yes);
+    assert_eq!(screen.refusal().kind, WhyNot::Gone);
     screen.close();
 }

@@ -868,6 +868,7 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workflows::acted_from::ActedFrom;
     use crate::workflows::definition::Value;
     use crate::workflows::run::{Effect, RunEvent};
     use crate::workflows::testing::{Trial, asked_first, invoices, morning_with_a_yes, one_step};
@@ -1133,5 +1134,122 @@ mod tests {
                 "Skipped"
             ]
         );
+    }
+
+    /// Why each step stands where it does, when it says so.
+    fn whys(trial: &Trial) -> Vec<Option<String>> {
+        run_view(&trial.state(), &trial.definition)
+            .steps
+            .into_iter()
+            .map(|step| step.why)
+            .collect()
+    }
+
+    #[test]
+    fn a_step_that_did_not_work_says_why_until_it_does() {
+        // One that may be tried again by itself, and is about to be.
+        let mut trial = Trial::new(one_step("notify.show"));
+        assert_eq!(whys(&trial), [None]);
+        let planned = trial.run_step();
+        assert_eq!(whys(&trial), [None], "it is running");
+        trial.write(RunEvent::failed(&planned, "The screen is locked."));
+        assert_eq!(states(&trial), [row("1", StepState::Waiting, 1)]);
+        assert_eq!(whys(&trial), [Some("The screen is locked.".to_owned())]);
+        let planned = trial.run_step();
+        trial.write(RunEvent::finished(&planned, Value::record([])));
+        assert_eq!(whys(&trial), [None], "it worked in the end");
+
+        // One a person has to decide about says it before and after.
+        let mut trial = Trial::new(one_step("mail.move"));
+        let planned = trial.run_step();
+        trial.write(RunEvent::failed(&planned, "There is no such label."));
+        let wait = trial.open_wait();
+        let because = [Some("There is no such label.".to_owned())];
+        assert_eq!(states(&trial)[0].1, StepState::NeedsYou);
+        assert_eq!(whys(&trial), because);
+        trial.answer(
+            &wait,
+            Answer::Decision {
+                choice: Choice::LeaveIt,
+            },
+        );
+        assert_eq!(states(&trial)[0].1, StepState::Failed);
+        assert_eq!(whys(&trial), because);
+    }
+
+    #[test]
+    fn a_step_sovra_was_cut_off_in_and_one_it_did_not_allow_say_so() {
+        let mut trial = Trial::new(one_step("mail.move"));
+        trial.run_step();
+        trial.crash();
+        trial.open_wait();
+        assert_eq!(states(&trial)[0].1, StepState::CannotTell);
+        assert_eq!(
+            whys(&trial),
+            [Some(
+                "It was started, and Sovra stopped before it heard back.".to_owned()
+            )]
+        );
+
+        let mut trial = Trial::new(one_step("notify.show"));
+        let planned = trial.run_step();
+        trial.write(RunEvent::refused_by_gate(&planned, "It may not leave."));
+        assert_eq!(states(&trial)[0].1, StepState::Refused);
+        assert_eq!(whys(&trial), [Some("It may not leave.".to_owned())]);
+    }
+
+    #[test]
+    fn a_question_that_let_nothing_through_says_who_said_no_or_that_nobody_answered() {
+        let no_from = |by: Who, from: ActedFrom| {
+            let mut trial = Trial::new(asked_first("notify.show"));
+            let wait = trial.open_wait();
+            let event = RunEvent::WaitAnswered {
+                wait: wait.wait.clone(),
+                by,
+                from,
+                answer: Answer::No,
+                content: wait.content,
+            };
+            trial.write(event);
+            whys(&trial)
+        };
+        assert_eq!(
+            no_from(Who::Me, ActedFrom::ThisComputer),
+            [Some("You said no.".to_owned()), None]
+        );
+        assert_eq!(
+            no_from(Who::Me, ActedFrom::phone("Sam's phone")),
+            [Some("You said no from Sam's phone.".to_owned()), None]
+        );
+
+        let mut trial = Trial::new(asked_first("notify.show"));
+        trial.open_wait();
+        assert_eq!(whys(&trial), [None, None], "it is waiting for an answer");
+        trial.now += 700_000;
+        trial.act();
+        assert_eq!(states(&trial)[0].1, StepState::Refused);
+        assert_eq!(
+            whys(&trial)[0].as_deref(),
+            Some("Nobody answered in time, and no answer counts as a no.")
+        );
+    }
+
+    #[test]
+    fn why_a_step_did_not_work_is_one_bounded_line_whatever_was_answered() {
+        let mut trial = Trial::new(one_step("notify.show"));
+        let planned = trial.run_step();
+        let long = format!("No.\nIt can change:\u{202E} {}", "é".repeat(2_000));
+        trial.write(RunEvent::failed(&planned, long));
+        let why = whys(&trial)[0].clone().expect("it says why");
+        assert!(why.len() <= MAX_WHY_BYTES, "{}", why.len());
+        assert!(why.starts_with("No. ↵ It can change:"), "{why}");
+        assert!(why.ends_with('…'));
+        assert_eq!(why.lines().count(), 1);
+
+        // An action that gave no reason leaves nothing to say.
+        let mut trial = Trial::new(one_step("notify.show"));
+        let planned = trial.run_step();
+        trial.write(RunEvent::failed(&planned, "  "));
+        assert_eq!(whys(&trial), [None]);
     }
 }
