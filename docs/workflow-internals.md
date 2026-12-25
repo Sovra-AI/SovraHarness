@@ -1968,7 +1968,8 @@ person picks one:
   `Arc<dyn WorkflowFiles>` the runner of the built-in actions is built with
   ([What the app hands over](#what-the-app-hands-over)) and calls
   `real_folder`. A folder that is not there, is not a folder, cannot be
-  looked into or is one of Sovra's own is refused in the port's own words.
+  looked into or is [one no workflow may be pointed at](#the-file-actions) is
+  refused in the port's own words.
   A runtime started without a file port answers "This copy of Sovra cannot
   look at folders."
 - **It waits beside the desk's queue, and not for long.** The port blocks,
@@ -2708,7 +2709,7 @@ runner around them at start-up (`serve` in `sovra-runtime/src/lib.rs`):
 ```rust
 // In sovra-app:
 let files: Arc<dyn WorkflowFiles> =
-    Arc::new(LocalWorkflowFiles::new(records_folder, sovra_folders, now));
+    Arc::new(LocalWorkflowFiles::new(records_folder, sovra_folders, home, now));
 // In the runtime, inside its tokio runtime:
 let runner: Arc<dyn ActionRunner> = Arc::new(
     BuiltinActionRunner::new(notifications.poster(), chats.lines(), artifacts.clone(), files)
@@ -2718,9 +2719,11 @@ let runner: Arc<dyn ActionRunner> = Arc::new(
 
 - `records_folder` is a private folder of Sovra's own, the same one every
   time Sovra starts. The app uses `workflow-records` in its data folder.
-- `sovra_folders` are the folders Sovra keeps its own files in. The caller
-  says where they are; nothing in the runner looks them up. The app gives its
-  data folder.
+- `sovra_folders` are the folders Sovra keeps its own files in. The app gives
+  its data folder, the usual one, and the one of the second development copy:
+  whichever copy runs, it keeps out of the others.
+- `home` is the person's home folder. The caller says where these are; nothing
+  in the runner looks them up.
 - `titles` is the desk's `WorkflowTitles`: what each workflow is called, as
   the desk last read it.
 - `now` is the moment Sovra starts. Old records are cleared against it, once,
@@ -2876,20 +2879,35 @@ own records as they were.
 - **A screen asks for the real place when a person picks a folder.**
   `WorkflowFiles::real_folder(location)` gives back where the folder really
   is, with every link resolved, or a plain reason it cannot be used: it is
-  not there, it is not a folder, it cannot be looked into, or it is one of
-  Sovra's own. The screen stores what it gets back, so a home folder that is
+  not there, it is not a folder, it cannot be looked into, or it is closed to
+  workflows. The screen stores what it gets back, so a home folder that is
   itself a link works and the card shows where the files really are. A
   screen reaches it through the desk
   ([Finding where a picked folder really is](#finding-where-a-picked-folder-really-is)).
-- **Sovra's own folders are off limits.** A folder is refused when it is one
-  of the folders the runner was built with, lies inside one, or holds one:
-  `Sovra keeps its own files there, so a workflow cannot use that folder.` The
-  record folder is one of them without being listed. Which folder is which is
-  judged by what the disk says each folder is, not by the text of its
-  location, so a link into one of them gets the same answer. A folder of
-  Sovra's that has not been made yet closes the folders above it already.
-  This closes the home folder itself when Sovra's data is somewhere under it:
-  a folder beside Sovra's, such as Documents, is open.
+- **Some folders are closed to every workflow.** What they are and what is
+  said is in `sovra_core::workflow_files::closed`; `own.rs` finds out where a
+  folder really is and asks there. Closed are Sovra's own folders, the ones that
+  hold passwords and keys, a browser's profile, the ones whose programs start
+  by themselves, and the ones the computer keeps its own settings in. A folder
+  inside one of them is closed too, and says what is kept there: `Passwords and
+  keys are kept there, so a workflow cannot use that folder.`
+- **A folder that holds a closed one is closed too**, and says to pick one
+  inside it: `Passwords and keys are kept in a folder inside that one, so a
+  workflow cannot use it. Pick a different folder inside it.` The home folder
+  has a sentence of its own, which names Documents. Only what is there counts,
+  with one exception: a folder of Sovra's that has not been made yet closes the
+  folders above it already.
+- **A closed folder is found in two ways.** By what the disk says each folder
+  is, so that a link into one gets the same answer; and by the names on the way
+  to where it really is, so that the ones in another person's home folder, or in
+  a copy of one, are known too. Folders that hold a home folder Sovra was not
+  told of are noticed one level up, by names found only in a home folder such as
+  `.ssh`. The names `secret_name` in `code/catastrophe.rs` refuses for auto
+  mode are used here as they are: add a name there for both, and a place such
+  as `.config/autostart` in `closed.rs`.
+- **It is asked twice**: when a person picks the folder, and by every file
+  action before it does anything. A folder that was open when it was picked can
+  be closed when the step runs.
 - **A file is opened by its one name from the open folder**, never through a
   link and never waiting on a pipe. The open file itself is then asked what it
   is. A folder, a link, a pipe or a device is refused in plain words.
@@ -3036,10 +3054,12 @@ what carries the actions out, and the driver's waiting times.
   `files` carries out the file actions. `sovra-app` makes `files` as
   `LocalWorkflowFiles`, because the runtime may not name the crate that has
   it. `Runner(..)` hands in a runner whole, which is how a test scripts one.
-- **The app closes Sovra's own folder to workflows.** `LocalWorkflowFiles` is
-  given the app's data folder as Sovra's own: the database and the saved chats
-  are under it. The `Sovra Projects` folder in the home folder, where new
-  coding projects go, is not under it, and a workflow may be pointed there.
+- **The app closes Sovra's own folders to workflows.** `LocalWorkflowFiles` is
+  given the app's data folder as Sovra's own, with those of its other profiles
+  (`data_of_every_profile` in `main.rs`): the database and the saved chats are
+  under them. It is given the home folder as well. The `Sovra Projects` folder
+  in the home folder, where new coding projects go, is an ordinary folder, and a
+  workflow may be pointed there.
   Its records of calls are in
   `workflow-records` inside that folder, the same on every start: a call is
   known never to have happened only because no record of it is there.

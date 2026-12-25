@@ -564,7 +564,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
 | Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
 | Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
-| Turn a workflow on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own. No step sends anything over the network, and no screen starts a run yet ([Workflows](#workflows)) |
+| Turn a workflow on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own and the ones that hold passwords, sign-ins or programs that start by themselves. No step sends anything over the network, and no screen starts a run yet ([Workflows](#workflows)) |
 
 **Review coverage and evidence limits.**
 The source review covered credential selection/storage, native OAuth, native
@@ -1005,11 +1005,22 @@ Three of these only put another back and cannot be steps.
   `a_copy_may_be_read_by_whoever_may_read_the_file_and_is_no_program_elsewhere`,
   `a_copy_nobody_can_say_who_may_use_is_not_put_there`,
   `the_records_are_private_to_the_person`.
-- **Sovra's own data folder is refused**, with every folder in it or around it
-  ([`own.rs`](../crates/sovra-files/src/workflow_files/own.rs)). Tests:
+- **Some folders are refused**, with every folder in them or around them: Sovra's own
+  data folders, the ones that hold passwords, keys, a browser's sign-ins or programs that
+  start by themselves, the ones the computer runs by, and the home folder as a whole. This
+  is judged when a person picks the folder and again each time a step opens it, by where
+  the folder really is
+  ([`closed.rs`](../crates/sovra-core/src/workflow_files/closed.rs) has the list and the
+  words, [`own.rs`](../crates/sovra-files/src/workflow_files/own.rs) looks). The names auto
+  mode refuses are part of the list. Tests:
   `sovras_own_folder_and_every_folder_in_it_or_around_it_is_refused`,
+  `folders_of_keys_sign_ins_and_programs_that_start_are_closed`,
+  `the_home_folder_and_what_holds_a_closed_folder_say_to_pick_one_inside`,
+  `a_folder_that_was_picked_and_closed_since_is_refused_when_the_step_runs`,
+  `the_data_of_every_profile_is_known_to_each`,
   `a_workflow_pointed_at_sovras_own_folder_is_refused_and_changes_nothing`; on Linux and
-  macOS builds, `a_link_that_points_into_sovras_folder_does_not_get_round_it`.
+  macOS builds, `a_link_that_points_into_sovras_folder_does_not_get_round_it` and
+  `a_link_does_not_get_round_a_closed_folder_and_an_ordinary_name_does_not_open_one`.
 - **A step that counts as final needs a yes directly before it.** Today that is only a
   move that replaces a file. A notice and a line in the chat cannot be taken back either,
   and need no yes. The checker refuses the workflow without the question, and the run
@@ -1136,10 +1147,14 @@ folder is treated as an ordinary folder.
   folder, a shorter wait, and two changing steps that trade places are made at once. The
   pane then says that nothing there lets the workflow do more and asks the person to read
   the steps. It does not show which steps differ from the version in use.
-- Only Sovra's own data folder is refused. A workflow can be given a folder of keys,
-  browser data or programs that start with the computer. The
-  [Auto](../SECURITY.md#auto-mode-for-coding-agents) list of refused places is not used
-  here. A second development profile's folder is not refused either.
+- The folders that are refused are a list. A program that keeps its keys, sign-ins or
+  start-up entries in a place that is not on it is not noticed, and neither is a settings
+  folder that was moved with `XDG_CONFIG_HOME`, or a data folder another copy of Sovra was
+  given with `SOVRA_DATA_DIR`. A file of keys in an ordinary folder can be read, copied and
+  moved. A folder that has a home folder more than one level inside it is allowed unless it
+  is the person's own home folder that is in it: a step reaches only what is directly in its
+  folder. The places on macOS and Windows are from their documentation and were not tried on
+  those systems.
 - A yes covers the step, its folders and its names, and not what is in the file.
 - A stop that the store cannot take is in memory only until the store works again. If
   Sovra closes before then, a stop of one run is lost, and that run goes on at the next

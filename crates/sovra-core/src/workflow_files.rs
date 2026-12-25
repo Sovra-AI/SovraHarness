@@ -8,7 +8,11 @@
 //! [`WorkflowFiles`] on a thread that may block, and waits for it no longer
 //! than the call's deadline.
 //!
+//! Which folders no workflow may be pointed at is in [`closed`].
+//!
 //! Nothing here opens anything.
+
+pub mod closed;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -93,9 +97,9 @@ pub const fn is_file_action(action: BuiltinAction) -> bool {
 ///
 /// An implementation holds every rule the built-in actions are declared
 /// with (the module that declares [`BuiltinAction`] spells them out): a
-/// folder is opened by its full location and followed through no link, a file
-/// is one name opened from the folder that is open, and nothing is written
-/// over.
+/// folder is opened by its full location, followed through no link and never
+/// one that is [`closed`], a file is one name opened from the folder that is
+/// open, and nothing is written over.
 pub trait WorkflowFiles: Send + Sync {
     /// Carries out one file action and says how it ended, in one of the three
     /// ways an [`ActionRunner`](crate::workflows::ActionRunner) answers.
@@ -116,7 +120,8 @@ pub trait WorkflowFiles: Send + Sync {
     /// Where the folder at `location` really is on this computer, with every
     /// link on the way to it resolved, or why a workflow cannot be pointed at
     /// it, in words for a person: it is not there, it is not a folder, it
-    /// cannot be looked into, or it is one of Sovra's own.
+    /// cannot be looked into, or it is one no workflow may be pointed at
+    /// ([`closed`]).
     ///
     /// A screen calls this when a person picks a folder for a step, and
     /// stores what it gives back. A step is then carried out against a

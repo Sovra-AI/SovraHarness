@@ -345,6 +345,7 @@ impl Computer {
         let files: Arc<dyn WorkflowFiles> = Arc::new(LocalWorkflowFiles::new(
             data.join("workflow-records"),
             vec![data.clone()],
+            None,
             now,
         ));
         let client = sovra_runtime::start_with_services(

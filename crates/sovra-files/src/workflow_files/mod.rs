@@ -15,7 +15,8 @@
 //! - [`fingerprint`] is the mark by which an undo knows the file its own step
 //!   made.
 //! - [`own`] keeps every action out of the folders Sovra keeps its own files
-//!   in, and says where a folder a person picked really is.
+//!   in and the ones that hold passwords, sign-ins and programs that start by
+//!   themselves, and says where a folder a person picked really is.
 //!
 //! Every answer is one of three: it happened, it did not happen, or nobody
 //! can tell. Nothing here logs a name, a location or what a file holds. A name
@@ -44,7 +45,7 @@ use sovra_core::workflows::{
 
 use self::faults::Faults;
 use self::fingerprint::Fingerprint;
-use self::own::SovrasOwn;
+use self::own::ClosedFolders;
 use self::record::{Record, Records, Stage};
 
 /// How a part of a call ended early.
@@ -207,7 +208,7 @@ impl Drop for Running<'_> {
 pub struct LocalWorkflowFiles {
     records: Records,
     /// The folders no workflow may be pointed at.
-    own: SovrasOwn,
+    closed: ClosedFolders,
     /// The keys being carried out right now, so one key is never worked on
     /// twice at once and a call that is still going is never called finished.
     running: Mutex<BTreeSet<RepeatKey>>,
@@ -220,15 +221,26 @@ impl LocalWorkflowFiles {
     /// Sovra starts: a call is known never to have happened only because no
     /// note of it is there.
     ///
-    /// `sovra_folders` are the folders Sovra keeps its own files in. No
-    /// workflow may be pointed at one of them, at a folder inside one, or at
-    /// a folder that holds one. `records` is treated the same without being
-    /// listed. The caller says where they are: nothing here looks them up.
+    /// `sovra_folders` are the folders Sovra keeps its own files in, those of
+    /// its other profiles too. No workflow may be pointed at one of them, at
+    /// a folder inside one, or at a folder that holds one. `records` is
+    /// treated the same without being listed.
+    ///
+    /// `home` is the person's home folder. It is closed as a whole, and so
+    /// are the folders in it that hold passwords, keys and sign-ins and the
+    /// programs that start by themselves. Without it, those folders are still
+    /// known by their names. The caller says where all of these are: nothing
+    /// here looks them up.
     ///
     /// The notes of calls that finished long ago are cleared away here, once,
     /// measured against `now`. This reads `records`, so it belongs where
     /// Sovra starts and not on a thread that must not wait.
-    pub fn new(records: PathBuf, sovra_folders: Vec<PathBuf>, now: Timestamp) -> Self {
+    pub fn new(
+        records: PathBuf,
+        sovra_folders: Vec<PathBuf>,
+        home: Option<PathBuf>,
+        now: Timestamp,
+    ) -> Self {
         let mut own = sovra_folders;
         own.push(records.clone());
         let records = Records::new(records);
@@ -242,7 +254,7 @@ impl LocalWorkflowFiles {
         }
         Self {
             records,
-            own: SovrasOwn::new(own),
+            closed: ClosedFolders::new(own, home),
             running: Mutex::new(BTreeSet::new()),
             faults: Faults::default(),
         }

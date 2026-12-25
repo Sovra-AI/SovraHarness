@@ -349,9 +349,26 @@ workflow's own chat and save a note. It can list the files in a folder, read the
 of a file, copy a file, move a file and make a folder. File steps use your account's
 access and do not ask each time. They work only in folders written in the workflow. A
 folder cannot come from what an earlier step found, and Sovra does not follow a link
-out of a folder. Sovra's own data folder is refused. Every other folder you can open
-is allowed, including folders that hold passwords and keys. A move that replaces a
-file cannot be put back, so a yes-or-no question must stand directly before it.
+out of a folder. A move that replaces a file cannot be put back, so a yes-or-no
+question must stand directly before it.
+
+**Folders a workflow cannot use.** Sovra refuses these when you pick a folder, and again
+each time a step runs, by where the folder really is:
+
+- Sovra's own data folder, and that of its second development copy.
+- Folders that hold passwords and keys, such as `.ssh`, `.aws` and the system's
+  keyrings. The names are the ones [Auto](#auto-mode-for-coding-agents) refuses, and more.
+- The profiles of common browsers, which hold your sign-ins.
+- Folders whose programs start by themselves, such as `.config/autostart` and
+  `Library/LaunchAgents`.
+- Folders the computer keeps its own settings in, such as `/etc` and `C:\Windows`.
+- Your home folder as a whole, and any folder that has one of these inside it.
+
+Every other folder you can open is allowed. Sovra knows these places by a list, so a
+program that keeps its keys somewhere else is not noticed, and neither is a file of keys
+in an ordinary folder. A folder that holds a copy of a home folder deep inside it is
+allowed, because a step reaches only what is directly in its folder. The copy itself is
+refused.
 
 **No step sends anything over the network in this version.** A step that would is
 refused before it is carried out. What a workflow holds can still leave in other ways:

@@ -16,3 +16,9 @@
   about a workflow, so they cannot read as Sovra's own. The name of a file, a
   folder or a note stands in the same quotes when a step says why it did not
   work.
+- **A workflow cannot use the folders that hold your passwords.** Folders of
+  passwords and keys, browser profiles, folders whose programs start by
+  themselves, the computer's own settings and the data of Sovra's other copies
+  are now refused, when you pick one and again each time a step runs. So is your
+  home folder as a whole: pick a folder inside it, such as Documents. A step
+  that already uses such a folder stops there and asks you what to do.
