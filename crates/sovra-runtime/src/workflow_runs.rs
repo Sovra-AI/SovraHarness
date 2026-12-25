@@ -67,8 +67,8 @@ const BUSY: &str = "Too many requests are waiting. Wait a moment and try again."
 const BAD_PRESS: &str = "Sovra could not tell this press of Run from another. Press Run again.";
 const TURNED_OFF_MEANWHILE: &str =
     "This workflow was turned off as the run started, so the run was stopped.";
-const NOT_WRITTEN_DOWN: &str = "Sovra could not write this down, so everything stays stopped \
-                                only until Sovra is closed.";
+const NOT_WRITTEN_DOWN: &str = "Sovra could not write this down yet. Everything is stopped while \
+                                Sovra is open, and Sovra keeps trying to write it down.";
 
 // ---------------------------------------------------------------------------
 // What the composition root hands over
@@ -1070,6 +1070,7 @@ fn words_of(error: &DriverError, starting: bool) -> (String, bool) {
         DriverError::UnknownWorkflow
         | DriverError::SetAside { .. }
         | DriverError::EverythingStopped => (as_sentence(&error.to_string()), true),
+        DriverError::StopNotSaved => (as_sentence(&error.to_string()), false),
         DriverError::Workflow(
             WorkflowError::Unavailable(_)
             | WorkflowError::Backend(_)

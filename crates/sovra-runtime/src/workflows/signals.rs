@@ -34,6 +34,15 @@ pub(super) struct StopAsk {
     pub(super) replies: Vec<Reply>,
 }
 
+impl StopAsk {
+    /// Tells everyone who asked how it went.
+    pub(super) fn tell(self, how: &Result<(), DriverError>) {
+        for reply in self.replies {
+            let _ = reply.send(how.clone());
+        }
+    }
+}
+
 /// What is said about one open question.
 pub(super) enum Said {
     /// A person's answer.
@@ -125,10 +134,13 @@ impl Pending {
 
     /// Tells every caller still waiting that nothing was done, and why.
     pub(super) fn refuse(self, why: &DriverError) {
+        self.refuse_each(why, why);
+    }
+
+    /// [`Self::refuse`], with another reason for whoever asked for a stop.
+    pub(super) fn refuse_each(self, stop_why: &DriverError, why: &DriverError) {
         if let Some(stop) = self.stop {
-            for reply in stop.replies {
-                let _ = reply.send(Err(why.clone()));
-            }
+            stop.tell(&Err(stop_why.clone()));
         }
         for ask in self.answers {
             let _ = ask.reply.send(Err(why.clone()));

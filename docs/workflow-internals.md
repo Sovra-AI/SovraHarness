@@ -1553,10 +1553,26 @@ longer start a step.
 - **A stop returns once it is in the journal.** From then on the run starts
   nothing. An action already running is heard out, or given up on at its
   deadline, and the run then ends as stopped.
-- **A stop the store does not take is not kept.** Saving it is tried again
-  three times. After that whoever asked is told, and the run carries on once
-  the store works again, also while everything is stopped: only new starts
-  are refused then.
+- **A stop the store does not take holds all the same.** The driver keeps it
+  in memory from the moment it is asked for until the run's journal has it,
+  and every task the run is given starts with it. So the run starts nothing,
+  whatever answers or times come first, and the stop is written down as soon
+  as the store works again. Whoever asked is told `StopNotSaved`: "Sovra could
+  not write this stop down yet. The run starts nothing more while Sovra is
+  open, and Sovra keeps trying to write it down." `report()` lists such runs
+  (`stops_not_saved`). Closing Sovra before then forgets the stop.
+- **A stop is looked for before every call.** One that arrives while a step is
+  being written down is taken before the runner is asked, and the step is then
+  known not to have happened.
+- **An action that is running when its stop cannot be saved is not heard out.**
+  The task ends with the store's fault, as for any entry, and the step reads as
+  one nobody can vouch for.
+- **A list the store cannot give stops nothing from being stopped.** The driver
+  stops the runs it carries itself. For one workflow it says that the store
+  failed only when it carries no run of it.
+- **While everything is stopped no run goes on**, whatever it is looked at for.
+  When that itself could not be written down, whoever asked is told so and the
+  driver keeps trying.
 - **"Stop everything" is remembered as a run.** The store port keeps runs and
   has no place for a setting. So stopping everything starts a marker run of a
   workflow called `sovra.stop-everything`, a name no person's workflow can
@@ -2981,8 +2997,9 @@ progress and says so (`Stopped` with `StopWhat::TurnedOff`).
   the driver has read back every unfinished run. So has a workflow that is
   off and still has runs, which happens when Sovra closed between the two.
   Until then such a run can go on, its next steps included.
-- A run that cannot be stopped here because the store fails is written in the
-  log only, and is not tried again before the next start.
+- A run whose stop the store does not take here starts nothing more, and the
+  driver keeps trying to write the stop down. That it is not written yet is
+  said with the runs that were stopped.
 - Turning on a new version stops nothing. A run in progress keeps to the
   version it started with, which the desk still finds by its hash.
 

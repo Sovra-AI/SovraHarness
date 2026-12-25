@@ -110,6 +110,26 @@ pub(super) enum RunEnd {
     Faulted(WorkflowError),
 }
 
+impl RunEnd {
+    /// What whoever asked for a stop is told when a task ended so and had
+    /// not written the stop down.
+    pub(super) fn why_not_stopped(&self) -> DriverError {
+        match self {
+            Self::Ended => DriverError::Workflow(WorkflowError::RunFinished),
+            Self::SetAside { why, reason } => DriverError::SetAside {
+                why: *why,
+                reason: reason.clone(),
+            },
+            // There is no such run, so there is nothing to keep a stop for.
+            Self::Faulted(error @ WorkflowError::NotFound(_)) => {
+                DriverError::Workflow(error.clone())
+            }
+            // The driver has it, and gives it to the run's next task.
+            Self::Faulted(_) | Self::Waiting => DriverError::StopNotSaved,
+        }
+    }
+}
+
 pub(super) struct RunExit {
     pub(super) run: RunId,
     pub(super) end: RunEnd,
@@ -153,6 +173,7 @@ impl Halt {
 const TAKE_OVER_TRIES: u32 = 8;
 
 const TAKEN_OVER: &str = "Another copy of Sovra has taken over this run.";
+const STOPPED_BEFORE_THE_CALL: &str = "The run was stopped before this step was started.";
 pub(super) const NO_DEFINITION: &str =
     "Sovra no longer has the version of the workflow this run started with.";
 
@@ -173,8 +194,12 @@ pub(super) async fn carry(
         held: turn != Turn::Go,
         asked_runner: BTreeSet::new(),
         facts: None,
+        stop: None,
     };
     let end = carrier.work(seed, turn).await;
+    if let Some(stop) = carrier.stop.take() {
+        stop.tell(&Err(end.why_not_stopped()));
+    }
     let facts = carrier.facts();
     RunExit {
         run,
@@ -197,6 +222,10 @@ struct Carrier {
     asked_runner: BTreeSet<(StepId, u32)>,
     /// What a journal that could not be folded still shows.
     facts: Option<RunFacts>,
+    /// A stop that was asked for and is not in the journal yet. It is tried
+    /// before anything else the run does, and again each time the run is
+    /// read back, until the journal has it.
+    stop: Option<StopAsk>,
 }
 
 impl Carrier {
@@ -451,6 +480,15 @@ impl Carrier {
     /// then written down again.
     async fn run_step(&mut self, planned: StepPlanned) -> Result<(), Halt> {
         self.write(RunEvent::StepPlanned(planned.clone())).await?;
+        // A stop that arrived while that was written comes before the call.
+        if self.mail.has_any() {
+            self.take_mail().await?;
+        }
+        if self.state.stopped().is_some() {
+            return self
+                .write(RunEvent::failed(&planned, STOPPED_BEFORE_THE_CALL))
+                .await;
+        }
         let call = ActionCall::for_step(&self.state, &planned).map_err(Halt::fault)?;
         if let Some(reason) = self.refusal(&call) {
             tracing::info!(run = %self.run, step = %planned.step, attempt = planned.attempt, trial = call.trial, "workflow step refused before any runner was called");
@@ -571,32 +609,15 @@ impl Carrier {
             wake: _,
             mut answers,
         } = self.mail.take();
-        if let Some(StopAsk { by, replies }) = stop {
-            let done = if !self.state.is_in_progress() {
-                Err(DriverError::Workflow(WorkflowError::RunFinished))
-            } else if self.state.stopped().is_some() {
-                // Already stopped: a second stop has nothing to add.
-                Ok(())
-            } else {
-                let event = RunEvent::Stopped {
-                    by: by.who,
-                    from: by.from,
-                };
-                match self.write(event).await {
-                    Ok(()) => Ok(()),
-                    Err(halt) => {
-                        let why = halt.for_caller();
-                        for reply in replies {
-                            let _ = reply.send(Err(why.clone()));
-                        }
-                        refuse(answers, &why);
-                        return Err(halt);
-                    }
-                }
-            };
-            for reply in replies {
-                let _ = reply.send(done.clone());
+        if let Some(asked) = stop {
+            match &mut self.stop {
+                None => self.stop = Some(asked),
+                Some(held) => held.replies.extend(asked.replies),
             }
+        }
+        if let Err(halt) = self.write_the_stop().await {
+            refuse(answers, &halt.for_caller());
+            return Err(halt);
         }
         while let Some(ask) = answers.pop_front() {
             let AnswerAsk { wait, said, reply } = ask;
@@ -650,6 +671,32 @@ impl Carrier {
                     return Err(halt);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Writes down the stop that was asked for, when there is one, and tells
+    /// whoever asked. One the store does not take is kept: whoever asked
+    /// hears so when this task ends, and the run's next task has it again.
+    async fn write_the_stop(&mut self) -> Result<(), Halt> {
+        let Some(asked) = &self.stop else {
+            return Ok(());
+        };
+        let done = if !self.state.is_in_progress() {
+            Err(DriverError::Workflow(WorkflowError::RunFinished))
+        } else if self.state.stopped().is_some() {
+            // Already stopped: a second stop has nothing to add.
+            Ok(())
+        } else {
+            let event = RunEvent::Stopped {
+                by: asked.by.who.clone(),
+                from: asked.by.from.clone(),
+            };
+            self.write(event).await?;
+            Ok(())
+        };
+        if let Some(asked) = self.stop.take() {
+            asked.tell(&done);
         }
         Ok(())
     }

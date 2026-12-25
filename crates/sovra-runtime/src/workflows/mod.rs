@@ -452,6 +452,9 @@ pub struct DriverReport {
     pub everything_stopped: Option<Who>,
     /// Where they were when they did, while everything is stopped.
     pub everything_stopped_from: Option<ActedFrom>,
+    /// Runs that were told to stop and whose journal is not known to say so
+    /// yet, as when the store does not take it. None of them goes on.
+    pub stops_not_saved: Vec<RunId>,
     /// Tasks carrying a run right now. A waiting run has none.
     pub run_tasks: usize,
     /// Runs in progress the driver knows of, waiting ones included. Each
@@ -485,6 +488,15 @@ pub enum DriverError {
     EverythingStopped,
     #[error("Sovra is doing nothing more with this run. {reason}")]
     SetAside { why: SetAsideWhy, reason: String },
+    /// The store did not take the stop. It is in force all the same: the
+    /// driver keeps it and tries again until the run's journal has it, and
+    /// the run starts nothing meanwhile. Only a Sovra that closes before then
+    /// forgets it.
+    #[error(
+        "Sovra could not write this stop down yet. The run starts nothing more while Sovra is \
+         open, and Sovra keeps trying to write it down"
+    )]
+    StopNotSaved,
     /// Try again in a moment. From a start, it means Sovra is still reading
     /// back the runs an earlier Sovra left, and has started nothing. From an
     /// answer or a stop, too much is already waiting for that run.

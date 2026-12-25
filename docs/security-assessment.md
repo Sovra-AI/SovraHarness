@@ -995,7 +995,11 @@ Three of these only put another back and cannot be steps.
 - **One event starts one run**, and each workflow has limits on steps, time and runs in
   a day. Tests: `the_same_event_delivered_twenty_times_at_once_starts_one_run`,
   `the_daily_limit_puts_a_run_on_the_not_run_list_until_the_next_day`.
-- **A stop that is saved holds.** Tests:
+- **A stop holds from the moment it is asked for**, also while it cannot be saved: the
+  run starts nothing, and saving is tried until it works. Tests:
+  `a_stop_the_store_does_not_take_is_kept_and_the_run_never_goes_on`,
+  `everything_stays_stopped_while_the_store_takes_nothing`,
+  `runs_are_stopped_when_the_store_cannot_say_which_there_are`,
   `turning_a_workflow_off_stops_its_runs_and_no_new_one_starts`,
   `stopping_everything_stops_every_run_and_refuses_starts_until_resumed`,
   `stopping_everything_holds_after_sovra_is_closed_and_opened_again`,
@@ -1058,9 +1062,10 @@ folder is treated as an ordinary folder.
   [Auto](../SECURITY.md#auto-mode-for-coding-agents) list of refused places is not used
   here. A second development profile's folder is not refused either.
 - A yes covers the step, its folders and its names, and not what is in the file.
-- A stop that the store cannot take is not tried again, and the run can go on. A failure
-  to stop the runs of a workflow that was turned off is only written in the log. After a
-  restart, a run of a workflow that is off can go on until Sovra has read its runs back.
+- A stop that the store cannot take is in memory only until the store works again. If
+  Sovra closes before then the stop is lost, and the run goes on at the next start. After
+  a restart, a run of a workflow that is off can go on until Sovra has read its runs back,
+  and it goes on after that when the store cannot list the runs at that moment.
 - A paired phone can do what the pane offers, turning on and deleting included, and it
   is recorded as this computer.
 - A copy has the default permissions for new files until those of the original are set on

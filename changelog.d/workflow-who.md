@@ -26,3 +26,6 @@
   folder with the part it plays, and whether trying again may do it twice.
 - **A file's name cannot pretend to be a folder.** A quotation mark inside a
   name is shown as a single one, so the name never seems to end early.
+- **A stop holds even when Sovra cannot save it.** The run starts nothing more
+  while Sovra is open, Sovra keeps trying to save the stop, and it says so. If
+  Sovra closes before then, the run can go on at the next start.
