@@ -19,7 +19,7 @@ mod header;
 mod sheets;
 
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::v_flex;
@@ -44,7 +44,7 @@ use sovra_core::{Command, LocalZone};
 use super::parts::{self, Tone};
 use super::{
     EditorSubject, FlowCanvas, FlowCanvasEvent, StepEditor, StepEditorEvent, StepsList,
-    StepsListEvent,
+    StepsListEvent, Unfinished,
 };
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
@@ -102,6 +102,30 @@ struct FolderLookup {
     step: StepId,
     input: String,
 }
+
+/// A change that was sent to the desk and is not answered yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InFlight {
+    /// Whether it was made in the step editor, which then hears the answer.
+    from_editor: bool,
+    /// The step it adds, when it adds one from the editor's list.
+    adds: Option<StepId>,
+}
+
+/// What the pane has just heard about the workflow it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum News {
+    /// It is as it was: its switch was turned, or a change was refused.
+    Same,
+    /// It may have changed.
+    Changed,
+    /// The oldest change the step editor sent was made.
+    EditorsChange,
+}
+
+/// How a change ends when it took away what the step editor was showing.
+const STEP_GONE: &str = "The step you had open is no longer in it.";
+const PLACE_GONE: &str = "The place you were adding a step to is no longer in it.";
 
 /// The two ways to look at a workflow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,15 +189,20 @@ pub(crate) struct WorkflowPane {
     /// for as long as Sovra is open, whichever workflow is shown.
     tab: Option<Tab>,
     selected: Option<StepId>,
-    /// The step a new step is being added as, until the answer comes.
-    adding: Option<StepId>,
-    /// Each change sent and not answered yet, oldest first: whether it came
-    /// from the step editor. A refusal is shown where its change was made.
-    in_flight: VecDeque<bool>,
+    /// Each change sent and not answered yet, oldest first. The desk answers
+    /// them in that order, and a refusal is shown where its change was made.
+    in_flight: VecDeque<InFlight>,
     /// Where the last refusal is shown, so that it is said once.
     refused: Refused,
-    /// The folder being looked for on the disk, until the desk answers.
-    looking: Option<FolderLookup>,
+    /// The part the step editor was showing went with the last change, and
+    /// this says so.
+    part_gone: Option<&'static str>,
+    /// What was typed and not saved in a workflow another one took the place
+    /// of. It is there again when that workflow is opened again.
+    unfinished: HashMap<WorkflowId, Unfinished>,
+    /// The folders being looked for on the disk, until the desk answers: at
+    /// most one for each input of each step.
+    looking: Vec<FolderLookup>,
     /// How many folders this pane has asked the desk to look for.
     lookups: u64,
     /// Whether the computer's folder window is open.
@@ -242,10 +271,11 @@ impl WorkflowPane {
             sheet: Sheet::None,
             tab: None,
             selected: None,
-            adding: None,
             in_flight: VecDeque::new(),
             refused: Refused::UnderTheTab,
-            looking: None,
+            part_gone: None,
+            unfinished: HashMap::new(),
+            looking: Vec::new(),
             lookups: 0,
             picking: false,
             picker: None,
@@ -301,6 +331,12 @@ impl WorkflowPane {
         self.beside = beside;
         let another = self.wanted.as_ref() != Some(&id);
         if another {
+            // What was typed about another workflow is not about this one. It
+            // is kept for when that one is opened again.
+            let typed = self.editor.update(cx, StepEditor::set_aside);
+            if let (Some(before), Some(typed)) = (self.wanted.take(), typed) {
+                self.unfinished.insert(before, typed);
+            }
             // A new picture starts from the top, at a size its words read at.
             let empty = Definition::draft(id.clone(), "");
             let scene = layout(&empty, &self.catalogue, zone);
@@ -311,22 +347,20 @@ impl WorkflowPane {
             self.canvas = canvas;
             self.sheet = Sheet::None;
             self.selected = None;
-            self.adding = None;
             self.in_flight.clear();
             self.refused = Refused::UnderTheTab;
-            self.looking = None;
+            self.part_gone = None;
+            self.looking.clear();
             self.more_open = false;
             self.renaming = false;
             self.happened = None;
             self.title.clear();
-            // What was typed about another workflow is not about this one.
-            self.editor.update(cx, StepEditor::shut);
             self.list.update(cx, |list, cx| list.set_selected(None, cx));
         }
         self.problem = None;
         self.wanted = Some(id);
         self.zone = zone.clone();
-        self.stage = if self.follow(desk, true, cx) {
+        self.stage = if self.follow(desk, News::Changed, cx) {
             Stage::Open
         } else if sent {
             Stage::Opening
@@ -341,10 +375,10 @@ impl WorkflowPane {
         self.wanted = None;
         self.sheet = Sheet::None;
         self.selected = None;
-        self.adding = None;
         self.in_flight.clear();
         self.refused = Refused::UnderTheTab;
-        self.looking = None;
+        self.part_gone = None;
+        self.looking.clear();
         self.editor.update(cx, StepEditor::shut);
         self.more_open = false;
         self.renaming = false;
@@ -352,6 +386,12 @@ impl WorkflowPane {
         self.problem = None;
         self.keyboard = None;
         cx.notify();
+    }
+
+    /// Lets go of what was typed and not saved in every workflow. For when
+    /// the person signs out: the next one does not find their words.
+    pub(crate) fn forget_typed(&mut self) {
+        self.unfinished.clear();
     }
 
     /// Takes in one thing that happened at the desk. `desk` is the state with
@@ -363,6 +403,9 @@ impl WorkflowPane {
         zone: &LocalZone,
         cx: &mut Context<Self>,
     ) -> Seen {
+        if let DeskEvent::Deleted { id } = event {
+            self.unfinished.remove(id);
+        }
         let Some(wanted) = self.wanted.clone() else {
             return Seen::Nothing;
         };
@@ -372,7 +415,7 @@ impl WorkflowPane {
             DeskEvent::Opened { view } | DeskEvent::Created { view, .. } if about(&view.id) => {
                 self.stage = Stage::Open;
                 self.problem = None;
-                self.follow(desk, true, cx);
+                self.follow(desk, News::Changed, cx);
             }
             DeskEvent::Changed {
                 view,
@@ -381,11 +424,22 @@ impl WorkflowPane {
                 widened,
             } if about(&view.id) => {
                 self.problem = None;
-                if (*change, *by) == (ChangeKind::Edited, Proposer::Person) {
-                    self.in_flight.pop_front();
-                }
+                // The person's own change is the answer to the oldest one
+                // sent. One by Sovra's helper can arrive before it.
+                let own = (*change, *by) == (ChangeKind::Edited, Proposer::Person);
+                let answered = if own {
+                    self.in_flight.pop_front()
+                } else {
+                    None
+                };
                 self.refused = Refused::UnderTheTab;
-                self.follow(desk, true, cx);
+                let from_editor = answered.as_ref().is_some_and(|sent| sent.from_editor);
+                let news = if from_editor {
+                    News::EditorsChange
+                } else {
+                    News::Changed
+                };
+                self.follow(desk, news, cx);
                 let mut said = match (change, by) {
                     (ChangeKind::Edited, Proposer::Person) => "Saved.".to_owned(),
                     (ChangeKind::Edited, Proposer::Helper) => {
@@ -405,43 +459,53 @@ impl WorkflowPane {
                     said.push(' ');
                     said.push_str(&more.words);
                 }
+                // The person knows about the step they took out themselves.
+                if let Some(gone) = self.part_gone.take().filter(|_| !own) {
+                    said.push(' ');
+                    said.push_str(gone);
+                }
                 self.happened = Some(said);
-                if let Some(step) = self.adding.take()
-                    && view.definition.find(&step).is_some()
+                if let Some(step) = answered.and_then(|sent| sent.adds)
+                    && self.editor.read(cx).subject() == Some(&EditorSubject::Step(step.clone()))
                 {
                     // The new step is picked in the picture and the list. The
                     // editor already shows it, with what it still needs, and
-                    // keeps the keyboard: the list it was chosen from is gone.
+                    // keeps the keyboard: the list it was chosen from is
+                    // gone. A person who has gone on to another part since is
+                    // left where they are.
                     self.select(Some(step), cx);
-                    if self.editing(cx) {
-                        self.keyboard = Some(Keyboard::Editor);
-                        self.reveal.set(Some(Reveal::Editor));
-                    }
+                    self.keyboard = Some(Keyboard::Editor);
+                    self.reveal.set(Some(Reveal::Editor));
                 }
             }
             DeskEvent::ProposalWaiting { view, .. } if about(&view.id) => {
-                self.follow(desk, false, cx);
+                self.follow(desk, News::Same, cx);
             }
             DeskEvent::ProposalSettled { view, outcome, .. } if about(&view.id) => {
                 self.problem = None;
-                self.follow(desk, true, cx);
-                self.happened = Some(match outcome {
+                self.follow(desk, News::Changed, cx);
+                let mut said = match outcome {
                     Settled::Accepted => "Change accepted. Saved.".to_owned(),
                     Settled::Declined => "Change declined. Nothing was changed.".to_owned(),
                     Settled::NoLongerFits { reason } => format!(
                         "A change Sovra's helper suggested no longer fits this workflow, so it \
                          was taken away. {reason}"
                     ),
-                });
+                };
+                if let Some(gone) = self.part_gone.take() {
+                    said.push(' ');
+                    said.push_str(gone);
+                }
+                self.happened = Some(said);
             }
             DeskEvent::TurnedOn { view } if about(&view.id) => {
                 self.problem = None;
-                self.follow(desk, false, cx);
+                self.follow(desk, News::Same, cx);
                 self.happened = Some("On. This version is the one in use.".to_owned());
             }
             DeskEvent::TurnedOff { view } if about(&view.id) => {
                 self.problem = None;
-                self.follow(desk, false, cx);
+                self.follow(desk, News::Same, cx);
                 self.happened = Some("Off.".to_owned());
             }
             DeskEvent::Refused {
@@ -455,31 +519,32 @@ impl WorkflowPane {
                     self.sheet = Sheet::None;
                 }
                 let edit = refusal.asked == Asked::Edit && refusal.by == Proposer::Person;
-                let from_editor = edit && self.in_flight.pop_front().unwrap_or(false);
-                // The editor is not told the workflow again: that would count
-                // what it sent as saved.
-                self.follow(desk, false, cx);
-                self.refused = if from_editor && self.editing(cx) {
-                    Refused::InTheEditor
+                let answered = if edit {
+                    self.in_flight.pop_front()
                 } else {
-                    Refused::UnderTheTab
+                    None
                 };
-                if self.refused == Refused::InTheEditor {
+                if answered.is_some_and(|sent| sent.from_editor) {
                     // Why it was refused is beside the field it was made in,
-                    // and the field is put back.
+                    // and the field is put back. A step that was being added
+                    // is not coming, and is chosen again.
                     self.editor
                         .update(cx, |editor, cx| editor.show_refusal(refusal, cx));
+                    self.refused = if self.editing(cx) {
+                        Refused::InTheEditor
+                    } else {
+                        Refused::UnderTheTab
+                    };
+                } else {
+                    self.refused = Refused::UnderTheTab;
+                }
+                self.follow(desk, News::Same, cx);
+                if self.refused == Refused::InTheEditor {
                     self.reveal.set(Some(Reveal::Editor));
                 } else if edit {
                     // It is under the picture or the list, which a short pane
                     // has to scroll to.
                     self.reveal.set(Some(Reveal::Refusal));
-                }
-                // A step that was being added is not coming. The editor,
-                // told why, asks again what the step should do; one that was
-                // not told stops waiting for it.
-                if self.adding.take().is_some() && self.refused == Refused::UnderTheTab {
-                    self.editor.update(cx, StepEditor::not_sent);
                 }
             }
             DeskEvent::Failed {
@@ -487,14 +552,15 @@ impl WorkflowPane {
                 message,
                 ..
             } if about(id) => {
-                self.adding = None;
-                // Nothing that was sent will be answered now.
+                // Nothing that was sent will be answered now. What was typed
+                // stays in its box, for another try.
                 self.in_flight.clear();
+                self.editor.update(cx, StepEditor::unanswered);
                 if self.stage == Stage::Opening {
                     self.stage = Stage::Failed(message.clone());
                 } else {
                     self.problem = Some(message.clone());
-                    self.follow(desk, false, cx);
+                    self.follow(desk, News::Same, cx);
                 }
             }
             DeskEvent::FolderResolved { request_id, folder } => {
@@ -507,8 +573,8 @@ impl WorkflowPane {
                 ..
             } if self
                 .looking
-                .as_ref()
-                .is_some_and(|lookup| lookup.request_id == *request_id) =>
+                .iter()
+                .any(|lookup| lookup.request_id == *request_id) =>
             {
                 self.folder_found(*request_id, Err(message.as_str()), cx);
             }
@@ -543,10 +609,10 @@ impl WorkflowPane {
 
     /// Draws the open workflow as the desk has it, in the picture and in the
     /// list, and drops what the pane held about steps that are no longer
-    /// there. `changed` is whether the workflow itself may have changed: the
-    /// step editor is then given it again, and counts what it sent as saved.
-    /// Returns whether the desk has this pane's workflow open.
-    fn follow(&mut self, desk: &DeskState, changed: bool, cx: &mut Context<Self>) -> bool {
+    /// there. The step editor is given the workflow again when `news` says it
+    /// may have changed. Returns whether the desk has this pane's workflow
+    /// open.
+    fn follow(&mut self, desk: &DeskState, news: News, cx: &mut Context<Self>) -> bool {
         let Some(view) = desk
             .open
             .as_deref()
@@ -583,26 +649,49 @@ impl WorkflowPane {
             list.set_workflow(&view.definition, &view.sentences, &view.report, &scene, cx);
             list.set_selected(selected.clone(), cx);
         });
-        let (zone, adding) = (self.zone.clone(), self.adding.clone());
+        let zone = self.zone.clone();
+        let unfinished = self.unfinished.remove(&view.id);
+        let in_flight = &self.in_flight;
+        let on_its_way = |step: &StepId| {
+            in_flight
+                .iter()
+                .any(|sent| sent.adds.as_ref() == Some(step))
+        };
         let gone = self.editor.update(cx, |editor, cx| {
             editor.set_places(places, cx);
             editor.set_clock(zone, crate::shell::wall_time(), cx);
-            if changed {
-                editor.set_workflow(&view.definition, &view.report, cx);
+            match news {
+                News::Same => {}
+                News::Changed => editor.set_workflow(&view.definition, &view.report, cx),
+                News::EditorsChange => editor.change_made(&view.definition, &view.report, cx),
+            }
+            if let Some(unfinished) = unfinished {
+                editor.take_up(unfinished, cx);
             }
             // A step that was removed, or a gap that is no longer there, has
             // nothing left to fill in. A step that is on its way is waited for.
             let gone = match editor.subject() {
-                Some(EditorSubject::Step(step)) => !there(step) && adding.as_ref() != Some(step),
-                Some(EditorSubject::NewStep(slot)) => !view.definition.has_slot(slot),
-                Some(EditorSubject::When | EditorSubject::Limits) | None => false,
+                Some(EditorSubject::Step(step)) if !there(step) && !on_its_way(step) => {
+                    Some(STEP_GONE)
+                }
+                Some(EditorSubject::NewStep(slot)) if !view.definition.has_slot(slot) => {
+                    Some(PLACE_GONE)
+                }
+                Some(
+                    EditorSubject::Step(_)
+                    | EditorSubject::NewStep(_)
+                    | EditorSubject::When
+                    | EditorSubject::Limits,
+                )
+                | None => None,
             };
-            if gone {
-                editor.shut(cx);
+            if gone.is_some() {
+                editor.part_gone(cx);
             }
             gone
         });
-        if gone {
+        if gone.is_some() {
+            self.part_gone = gone;
             self.keyboard = Some(self.tab_keyboard(cx));
         }
         self.canvas.update(cx, |canvas, cx| {
@@ -667,7 +756,16 @@ impl WorkflowPane {
     /// asked, which is where a refusal is then shown.
     fn edit(&mut self, edits: Vec<Edit>, from_editor: bool, cx: &mut Context<Self>) {
         let Some(view) = self.open_view(cx) else {
+            if from_editor {
+                self.editor.update(cx, StepEditor::not_sent);
+            }
             return;
+        };
+        // A step chosen from the editor's list is picked in the picture and
+        // the list once the workflow holds it.
+        let adds = match edits.first() {
+            Some(Edit::AddStep { step, .. }) if from_editor => Some(step.id().clone()),
+            Some(_) | None => None,
         };
         let id = view.id.clone();
         let ahead = apply_edits(&view.definition, &edits, &self.catalogue)
@@ -694,7 +792,7 @@ impl WorkflowPane {
             }
             return;
         }
-        self.in_flight.push_back(from_editor);
+        self.in_flight.push_back(InFlight { from_editor, adds });
         if let Some((applied, lines, scene)) = ahead {
             self.list.update(cx, |list, cx| {
                 list.set_workflow(&applied.definition, &lines, &applied.report, &scene, cx);
@@ -1094,8 +1192,9 @@ impl Shell {
         self.select_thread(&chat, cx);
     }
 
-    /// Close and Back to chat: puts the workflow away. Nothing is lost, since
-    /// every change was saved when it was made.
+    /// Puts the workflow away at once. Every change was saved when it was
+    /// made; the pane's own Close asks about text that was not
+    /// ([`WorkflowPane::leave`]) and comes here after.
     pub(crate) fn close_workflow(&mut self, cx: &mut Context<Self>) {
         self.state.workflow_desk.close();
         self.side.close(SidePane::Workflow);

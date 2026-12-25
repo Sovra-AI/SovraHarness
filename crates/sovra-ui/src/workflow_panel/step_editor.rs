@@ -18,7 +18,7 @@ mod kinds;
 mod parts;
 mod start;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -38,7 +38,8 @@ use gpui_kit::{
 };
 use sovra_core::workflow_desk::DeskRefusal;
 use sovra_core::workflows::{
-    ActionCatalogue, Definition, Edit, Finding, FindingKind, Report, Slot, Step, StepId, sentences,
+    ActionCatalogue, Definition, Edit, Finding, FindingKind, Report, Slot, Step, StepId,
+    apply_edits, sentences,
 };
 use sovra_core::{LocalZone, Timestamp};
 
@@ -53,6 +54,9 @@ pub enum StepEditorEvent {
     Edits(Vec<Edit>),
     /// The person is done here.
     Close,
+    /// The person is done with the whole workflow, and nothing they typed is
+    /// waiting any more ([`StepEditor::request_leave`]).
+    Leave,
     /// Let the person choose a folder for this input of this step, then call
     /// [`StepEditor::folder_picked`] with where it is, or
     /// [`StepEditor::folder_window_failed`] when no folder window can open.
@@ -125,6 +129,8 @@ pub(super) enum FieldId {
     Every,
     OnceAt,
     Limit(start::Limit),
+    /// What happens when the workflow is due while it is still running.
+    Overlap,
     Label,
     Note,
     Remove,
@@ -166,6 +172,7 @@ impl FieldId {
             Self::Every => "workflow-step-every".to_owned(),
             Self::OnceAt => "workflow-step-once-at".to_owned(),
             Self::Limit(limit) => format!("workflow-step-limit-{}", limit.key()),
+            Self::Overlap => "workflow-step-overlap".to_owned(),
             Self::Label => "workflow-step-label".to_owned(),
             Self::Note => "workflow-step-note".to_owned(),
             Self::Remove => "workflow-step-remove".to_owned(),
@@ -246,6 +253,60 @@ struct Refused {
 
 type Key = (String, FieldId);
 
+/// The part a new step is chosen in, as a [`Key`] names it.
+const NEW: &str = "new";
+
+/// The key of the folder given to `input` of `step`.
+fn folder_key(step: &StepId, input: &str) -> Key {
+    (format!("step:{step}"), FieldId::How(input.to_owned()))
+}
+
+/// One change that was reported and is not answered yet.
+struct Sent {
+    /// The part of the workflow and the field it was made in.
+    from: Key,
+    /// What the text box held when it was sent, for a change that was typed.
+    text: Option<String>,
+    edits: Vec<Edit>,
+}
+
+/// Text that is typed and not saved.
+struct Draft {
+    text: String,
+    /// What the workflow held for this box when the text was typed. `None`
+    /// until the box is next drawn.
+    over: Option<String>,
+}
+
+/// What a person typed about a workflow and did not save, kept while another
+/// workflow is shown. See [`StepEditor::set_aside`].
+pub struct Unfinished {
+    subject: Option<EditorSubject>,
+    drafts: HashMap<Key, Draft>,
+    names: HashMap<Key, String>,
+    typed_folders: HashSet<Key>,
+}
+
+/// The start of `text`, for naming it inside a sentence.
+fn shortened(text: &str) -> String {
+    const MOST: usize = 60;
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= MOST {
+        return line;
+    }
+    let start: String = line.chars().take(MOST).collect();
+    format!("{}…", start.trim_end())
+}
+
+/// Where one folder input is with a folder that was chosen or typed.
+enum Look {
+    /// It is being looked for on the disk.
+    Looking { typed: Option<String> },
+    /// It cannot be used. The same typed location is not looked for again
+    /// just because the person leaves its box.
+    Refused { typed: Option<String> },
+}
+
 /// The editor of one step, of what starts a workflow, or of its limits. See
 /// the module documentation.
 pub struct StepEditor {
@@ -265,11 +326,15 @@ pub struct StepEditor {
     fields: HashMap<FieldId, Field>,
     /// Text typed and not saved, for every part the editor has shown since it
     /// was opened.
-    drafts: HashMap<Key, String>,
+    drafts: HashMap<Key, Draft>,
     /// Why a field's text could not be used, found before anything was sent.
     problems: HashMap<Key, SharedString>,
-    /// The fields whose change has been sent and not yet answered.
-    sent: Vec<Key>,
+    /// The changes reported and not answered yet, oldest first. The desk
+    /// answers them in the order they were sent.
+    sent: VecDeque<Sent>,
+    /// The workflow with every change in `sent` made to it. The next change
+    /// is built on this, so it never takes back one that is still on its way.
+    ahead: Rc<Definition>,
     /// The boxes to fill in again from the workflow when they are next drawn.
     resync: HashSet<Key>,
     refused: Option<Refused>,
@@ -293,10 +358,14 @@ pub struct StepEditor {
     /// The folders whose location is typed, because the folder window could
     /// not open for them.
     typed_folders: HashSet<Key>,
-    /// The folder being looked at, between choosing it and knowing where it
-    /// really is.
-    looking: Option<Key>,
+    /// Each folder input whose folder is being looked for, or could not be
+    /// used. Several can be looked for at once, each for its own input.
+    looks: HashMap<Key, Look>,
+    /// Whether the computer's folder window is open. There is one at a time.
+    folder_window: bool,
     closing: Closing,
+    /// Whether closing the editor also closes the workflow.
+    leaving: bool,
     height: EditorHeight,
 }
 
@@ -322,11 +391,13 @@ impl StepEditor {
     /// An editor that shows nothing yet. `catalogue` is the actions this
     /// Sovra has, the same one the workflow is checked against.
     pub fn new(catalogue: ActionCatalogue, cx: &mut Context<Self>) -> Self {
+        let nothing = Rc::new(Definition::draft(
+            sovra_core::workflows::WorkflowId::from("none"),
+            "",
+        ));
         Self {
-            definition: Rc::new(Definition::draft(
-                sovra_core::workflows::WorkflowId::from("none"),
-                "",
-            )),
+            definition: nothing.clone(),
+            ahead: nothing,
             report: Rc::new(Report::default()),
             catalogue: Rc::new(catalogue),
             zone: LocalZone::utc(),
@@ -340,7 +411,7 @@ impl StepEditor {
             fields: HashMap::new(),
             drafts: HashMap::new(),
             problems: HashMap::new(),
-            sent: Vec::new(),
+            sent: VecDeque::new(),
             resync: HashSet::new(),
             refused: None,
             notice: None,
@@ -354,8 +425,10 @@ impl StepEditor {
             places: Vec::new(),
             names: HashMap::new(),
             typed_folders: HashSet::new(),
-            looking: None,
+            looks: HashMap::new(),
+            folder_window: false,
             closing: Closing::No,
+            leaving: false,
             height: EditorHeight::Fills,
         }
     }
@@ -370,36 +443,102 @@ impl StepEditor {
     }
 
     /// Shows the workflow as it is now: its working copy and what the checker
-    /// says about it (`WorkflowView::definition` and `report`). Call this
-    /// after every accepted change. Text that was sent with that change counts
-    /// as saved; text typed in other fields stays as it is.
+    /// says about it (`WorkflowView::definition` and `report`). For every
+    /// change that is not the answer to one this editor reported; for those
+    /// there is [`Self::change_made`]. Text that is typed and not saved stays
+    /// as it is, and so does what was sent and is not answered yet.
     pub fn set_workflow(
         &mut self,
         definition: &Definition,
         report: &Report,
         cx: &mut Context<Self>,
     ) {
+        self.keep_typed(cx);
         self.definition = Rc::new(definition.clone());
         self.report = Rc::new(report.clone());
         self.read_words();
-        for key in std::mem::take(&mut self.sent) {
-            self.drafts.remove(&key);
-            self.how.remove(&key);
-            // Its box shows what the workflow holds now, as the workflow
-            // writes it.
-            self.resync.insert(key);
-        }
+        self.look_ahead();
         self.refused = None;
         if let Some((_, step)) = &self.adding
             && self.definition.find(step).is_some()
         {
             self.adding = None;
         }
-        // Close was pressed while this change was being saved.
-        if std::mem::replace(&mut self.closing, Closing::No) == Closing::Saving {
-            self.request_close(cx);
+        // Close was pressed while something was being saved.
+        if self.closing == Closing::Saving {
+            self.finish(cx);
         }
         cx.notify();
+    }
+
+    /// The oldest change this editor reported and had no answer to was made,
+    /// and this is the workflow with it. What was typed for that change counts
+    /// as saved.
+    pub fn change_made(
+        &mut self,
+        definition: &Definition,
+        report: &Report,
+        cx: &mut Context<Self>,
+    ) {
+        self.keep_typed(cx);
+        if let Some(sent) = self.sent.pop_front() {
+            self.answered(sent.from, sent.text.as_deref());
+        }
+        self.set_workflow(definition, report, cx);
+    }
+
+    /// The change made in `from` has its answer, so its box shows what the
+    /// workflow holds, as the workflow writes it. Text the person has typed
+    /// there since is newer than the answer, and is kept.
+    fn answered(&mut self, from: Key, text: Option<&str>) {
+        self.how.remove(&from);
+        match self.drafts.get_mut(&from) {
+            Some(draft) if text.is_some_and(|sent| sent != draft.text) => draft.over = None,
+            Some(_) | None => {
+                self.drafts.remove(&from);
+                self.resync.insert(from);
+            }
+        }
+    }
+
+    /// Works out the workflow with everything that is sent and not answered
+    /// made to it. A change that does not fit is left out: the desk will
+    /// refuse it.
+    fn look_ahead(&mut self) {
+        self.ahead = self.definition.clone();
+        for sent in &self.sent {
+            if let Ok(applied) = apply_edits(&self.ahead, &sent.edits, &self.catalogue) {
+                self.ahead = Rc::new(applied.definition);
+            }
+        }
+    }
+
+    /// Notes what every box on screen holds now. A box is also read when it
+    /// is drawn; this is for what happens between two frames.
+    fn keep_typed(&mut self, cx: &App) {
+        let subject = self.subject_key();
+        for (field, known) in &self.fields {
+            if matches!(field, FieldId::ActionSearch | FieldId::SourceSearch) {
+                continue;
+            }
+            let key = (subject.clone(), field.clone());
+            if self.resync.contains(&key) {
+                continue;
+            }
+            let text = known.input.read(cx).value().to_string();
+            if text == known.accepted {
+                self.drafts.remove(&key);
+            } else {
+                let over = known.accepted.clone();
+                self.drafts
+                    .entry(key)
+                    .and_modify(|draft| draft.text.clone_from(&text))
+                    .or_insert(Draft {
+                        text,
+                        over: Some(over),
+                    });
+            }
+        }
     }
 
     /// What each gap a step can go into is called, as the picture names it
@@ -441,18 +580,36 @@ impl StepEditor {
         if self.subject.as_ref() == Some(&subject) {
             return;
         }
-        self.more = subject == EditorSubject::Limits;
-        self.subject = Some(subject);
+        self.show_part(Some(subject), cx);
+    }
+
+    /// The part on screen is no longer in the workflow, so the editor stops
+    /// showing it. What was typed in other parts is kept, and Close still
+    /// asks about it.
+    pub fn part_gone(&mut self, cx: &mut Context<Self>) {
+        self.show_part(None, cx);
+    }
+
+    fn show_part(&mut self, subject: Option<EditorSubject>, cx: &mut Context<Self>) {
         // The boxes go with what was shown. What was typed in them stays in
         // `drafts`, and nothing is sent for a box that is taken away.
+        self.keep_typed(cx);
         self.fields.clear();
+        self.more = subject == Some(EditorSubject::Limits);
+        self.subject = subject;
         self.picker = None;
         self.choosing_action = false;
         self.removing = false;
         self.notice = None;
-        self.closing = Closing::No;
+        self.stay();
         self.scroll.set_offset(gpui_kit::Point::default());
         cx.notify();
+    }
+
+    /// The editor is not closing, or no longer is.
+    const fn stay(&mut self) {
+        self.closing = Closing::No;
+        self.leaving = false;
     }
 
     /// What the editor shows. `None` before [`Self::edit`] and after the
@@ -466,46 +623,56 @@ impl StepEditor {
     /// the editor has shown since it was opened.
     #[must_use]
     pub fn has_unsaved_text(&self) -> bool {
-        !self.drafts.is_empty()
+        !self.unsaved().is_empty()
     }
 
-    /// The last change this editor reported was refused: shows why beside the
-    /// field it was made in, and puts that field back to what the workflow
-    /// holds.
+    /// The oldest change this editor reported and had no answer to was
+    /// refused: shows why beside the field it was made in, and puts that
+    /// field back to what the workflow holds. When the person has moved on to
+    /// another part, the reason is shown over that part, saying what it is
+    /// about, and is beside its field when they go back.
     pub fn show_refusal(&mut self, refusal: &DeskRefusal, cx: &mut Context<Self>) {
         // The person has to see why: a Close that was waiting no longer is.
-        self.closing = Closing::No;
-        self.looking = None;
-        let from = std::mem::take(&mut self.sent);
-        for key in &from {
-            self.drafts.remove(key);
-            self.how.remove(key);
-            // The box is filled in again from the workflow on the next frame.
-            self.resync.insert(key.clone());
+        self.stay();
+        self.keep_typed(cx);
+        let refused = self.sent.pop_front();
+        self.look_ahead();
+        let (subject, field) = match refused {
+            Some(sent) => {
+                // A new step that was refused is not coming: ask again what
+                // it should do.
+                if let Some(Edit::AddStep { step, .. }) = sent.edits.first()
+                    && self.adding.as_ref().is_some_and(|(_, id)| id == step.id())
+                {
+                    self.choose_again();
+                }
+                self.answered(sent.from.clone(), sent.text.as_deref());
+                (sent.from.0, Some(sent.from.1))
+            }
+            None => (self.subject_key(), None),
+        };
+        if subject != self.subject_key() {
+            self.scroll.set_offset(gpui_kit::Point::default());
         }
-        let here = self.subject_key();
-        let field = from
-            .into_iter()
-            .find(|(subject, _)| *subject == here)
-            .map(|(_, field)| field);
         self.refused = Some(Refused {
-            subject: here,
+            subject,
             field,
             reason: SharedString::from(refusal.reasons.join(" ")),
             fix: refusal.fix.clone().map(SharedString::from),
         });
-        // A new step that was refused is not coming: ask again what it does.
-        if let Some((slot, _)) = self.adding.take() {
-            self.subject = Some(EditorSubject::NewStep(slot));
-            self.fields.clear();
-            let subject = self.subject_key();
-            if let Some(refused) = &mut self.refused {
-                refused.subject = subject;
-                refused.field = Some(FieldId::Action);
-            }
-        }
         self.notice = None;
         cx.notify();
+    }
+
+    /// A step that was being added is not coming. The editor asks again what
+    /// it should do, unless the person has gone on to another part.
+    fn choose_again(&mut self) {
+        if let Some((slot, step)) = self.adding.take()
+            && self.step_id() == Some(&step)
+        {
+            self.subject = Some(EditorSubject::NewStep(slot));
+            self.fields.clear();
+        }
     }
 
     /// The folder a person chose after [`StepEditorEvent::PickFolder`], by its
@@ -518,23 +685,53 @@ impl StepEditor {
         location: &str,
         cx: &mut Context<Self>,
     ) {
-        let field = FieldId::How(input.to_owned());
-        let key = (format!("step:{step}"), field);
-        self.looking = None;
-        match edits::folder(&self.definition, &self.catalogue, step, input, location) {
+        let key = folder_key(step, input);
+        let typed = match self.looks.remove(&key) {
+            Some(Look::Looking { typed } | Look::Refused { typed }) => typed,
+            None => None,
+        };
+        match edits::folder(&self.ahead, &self.catalogue, step, input, location) {
             Ok(edits) => {
-                self.problems.remove(&key);
                 // A box the location was typed in shows what the workflow
-                // holds from here on, which may be written another way.
-                let typed = (key.0.clone(), FieldId::Folder(input.to_owned()));
-                self.drafts.remove(&typed);
-                self.resync.insert(typed);
-                self.send_from(key, edits, cx);
+                // holds from here on, which may be written another way. One
+                // that holds something else by now is left as it is.
+                let typed_in = (key.0.clone(), FieldId::Folder(input.to_owned()));
+                self.keep_typed(cx);
+                self.answered(typed_in, typed.as_deref());
+                self.send_from(key, None, edits, cx);
             }
-            Err(why) => {
-                self.problems.insert(key, SharedString::from(why));
-                cx.notify();
+            Err(why) => self.folder_unusable(key, typed, why, cx),
+        }
+    }
+
+    /// The folder for `key` cannot be used, and `why` says so beside the
+    /// input. The person has to see it, so a Close that was waiting no longer
+    /// is. A step that is gone has no input to say anything beside.
+    fn folder_unusable(
+        &mut self,
+        key: Key,
+        typed: Option<String>,
+        why: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_there(&key.0) {
+            self.stay();
+            self.looks.insert(key.clone(), Look::Refused { typed });
+            self.problems.insert(key, why.into());
+        } else {
+            self.looks.remove(&key);
+            if self.closing == Closing::Saving {
+                self.finish(cx);
             }
+        }
+        cx.notify();
+    }
+
+    /// What was typed for the folder `key` is about, when it was typed.
+    fn typed_for(&self, key: &Key) -> Option<String> {
+        match self.looks.get(key) {
+            Some(Look::Looking { typed } | Look::Refused { typed }) => typed.clone(),
+            None => None,
         }
     }
 
@@ -548,13 +745,12 @@ impl StepEditor {
         location: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let key = (format!("step:{step}"), FieldId::How(input.to_owned()));
-        match edits::folder(&self.definition, &self.catalogue, step, input, location) {
+        let key = folder_key(step, input);
+        match edits::folder(&self.ahead, &self.catalogue, step, input, location) {
             Ok(_) => true,
             Err(why) => {
-                self.looking = None;
-                self.problems.insert(key, SharedString::from(why));
-                cx.notify();
+                let typed = self.typed_for(&key);
+                self.folder_unusable(key, typed, why, cx);
                 false
             }
         }
@@ -570,24 +766,44 @@ impl StepEditor {
         why: &str,
         cx: &mut Context<Self>,
     ) {
-        let subject = format!("step:{step}");
-        self.looking = None;
+        let key = folder_key(step, input);
         self.typed_folders
-            .insert((subject.clone(), FieldId::Folder(input.to_owned())));
-        self.problems.insert(
-            (subject, FieldId::How(input.to_owned())),
-            SharedString::from(why.to_owned()),
-        );
-        cx.notify();
+            .insert((key.0.clone(), FieldId::Folder(input.to_owned())));
+        self.folder_unusable(key, None, why.to_owned(), cx);
     }
 
     /// The folder for this input is being looked at, to find where it really
     /// is. It ends with [`Self::folder_picked`] or [`Self::folder_refused`].
+    /// Folders for other inputs can be looked at meanwhile.
     pub fn folder_looking(&mut self, step: &StepId, input: &str, cx: &mut Context<Self>) {
-        let key = (format!("step:{step}"), FieldId::How(input.to_owned()));
+        let key = folder_key(step, input);
+        let typed = match self.looks.get(&key) {
+            Some(Look::Looking { typed }) => typed.clone(),
+            Some(Look::Refused { .. }) | None => None,
+        };
         self.problems.remove(&key);
-        self.looking = Some(key);
+        self.looks.insert(key, Look::Looking { typed });
         cx.notify();
+    }
+
+    /// Whether the folder for this input is still wanted. It is not once the
+    /// person has given the input something else, changed what the step does,
+    /// or left the step without it.
+    #[must_use]
+    pub fn awaits_folder(&self, step: &StepId, input: &str) -> bool {
+        matches!(
+            self.looks.get(&folder_key(step, input)),
+            Some(Look::Looking { .. })
+        )
+    }
+
+    /// Whether the computer's folder window is open. There is one at a time,
+    /// so while it is, every folder input says where to choose.
+    pub fn set_folder_window(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.folder_window != open {
+            self.folder_window = open;
+            cx.notify();
+        }
     }
 
     /// The folder a person chose cannot be used, and `why` says so in plain
@@ -599,12 +815,9 @@ impl StepEditor {
         why: &str,
         cx: &mut Context<Self>,
     ) {
-        self.looking = None;
-        self.problems.insert(
-            (format!("step:{step}"), FieldId::How(input.to_owned())),
-            SharedString::from(why.to_owned()),
-        );
-        cx.notify();
+        let key = folder_key(step, input);
+        let typed = self.typed_for(&key);
+        self.folder_unusable(key, typed, why.to_owned(), cx);
     }
 
     /// Whether the location of this folder is typed, because the folder
@@ -616,20 +829,35 @@ impl StepEditor {
 
     /// Whether this folder is being looked at.
     pub(super) fn looks_at_folder(&self, input: &str) -> bool {
-        self.looking.as_ref() == Some(&self.key(&FieldId::How(input.to_owned())))
+        self.step_id()
+            .is_some_and(|step| self.awaits_folder(step, input))
     }
 
-    /// The change this editor last reported could not be sent at all. Nothing
-    /// is waiting for an answer, what was typed stays as typed, and a step
-    /// that was being added is chosen again.
+    pub(super) const fn folder_window_open(&self) -> bool {
+        self.folder_window
+    }
+
+    /// The change this editor last reported could not be sent at all. What
+    /// was typed for it stays as typed, and a step that was being added is
+    /// chosen again. Changes before it are still answered.
     pub fn not_sent(&mut self, cx: &mut Context<Self>) {
-        self.sent.clear();
-        self.closing = Closing::No;
-        self.looking = None;
-        if let Some((slot, _)) = self.adding.take() {
-            self.subject = Some(EditorSubject::NewStep(slot));
-            self.fields.clear();
+        if let Some(sent) = self.sent.pop_back()
+            && sent.from.0 == NEW
+        {
+            self.choose_again();
         }
+        self.stay();
+        self.look_ahead();
+        cx.notify();
+    }
+
+    /// Nothing this editor reported will be answered: it could not be saved.
+    /// What was typed stays as typed, for another try.
+    pub fn unanswered(&mut self, cx: &mut Context<Self>) {
+        self.sent.clear();
+        self.choose_again();
+        self.stay();
+        self.look_ahead();
         cx.notify();
     }
 
@@ -647,9 +875,16 @@ impl StepEditor {
         match &self.subject {
             Some(EditorSubject::Step(step)) => format!("step:{step}"),
             Some(EditorSubject::When | EditorSubject::Limits) => "when".to_owned(),
-            Some(EditorSubject::NewStep(_)) => "new".to_owned(),
+            Some(EditorSubject::NewStep(_)) => NEW.to_owned(),
             None => String::new(),
         }
+    }
+
+    /// Whether the part `subject` names is in the workflow.
+    fn is_there(&self, subject: &str) -> bool {
+        subject
+            .strip_prefix("step:")
+            .is_none_or(|step| self.definition.find(&StepId::from(step)).is_some())
     }
 
     pub(super) fn key(&self, field: &FieldId) -> Key {
@@ -682,8 +917,7 @@ impl StepEditor {
         let again = self.resync.remove(&key);
         let searching = matches!(field, FieldId::ActionSearch | FieldId::SourceSearch);
         if let Some(known) = self.fields.get_mut(field) {
-            let changed = known.accepted != accepted;
-            accepted.clone_into(&mut known.accepted);
+            let was = std::mem::replace(&mut known.accepted, accepted.to_owned());
             let input = known.input.clone();
             if searching {
                 return input;
@@ -694,8 +928,8 @@ impl StepEditor {
             // sent or refused, and when the workflow changed under a box
             // nobody had typed in.
             let shown = input.read(cx).value().to_string();
-            let untouched = !self.drafts.contains_key(&key);
-            if again || (changed && untouched) {
+            let untouched = shown == was && !self.drafts.contains_key(&key);
+            if again || untouched {
                 self.drafts.remove(&key);
                 if shown != accepted {
                     let accepted = accepted.to_owned();
@@ -704,17 +938,32 @@ impl StepEditor {
             } else if shown == accepted {
                 self.drafts.remove(&key);
             } else {
-                self.drafts.insert(key, shown);
+                // What the workflow held when it was typed is kept, so that
+                // a change made under it meanwhile can be told.
+                let draft = self.drafts.entry(key).or_insert(Draft {
+                    text: String::new(),
+                    over: Some(was),
+                });
+                draft.text = shown;
+                draft.over.get_or_insert_with(|| accepted.to_owned());
             }
             return input;
         }
-        if again || self.drafts.get(&key).is_some_and(|draft| draft == accepted) {
+        if again
+            || self
+                .drafts
+                .get(&key)
+                .is_some_and(|draft| draft.text == accepted)
+        {
             self.drafts.remove(&key);
         }
         let draft = if searching {
             None
         } else {
-            self.drafts.get(&key).cloned()
+            self.drafts.get_mut(&key).map(|draft| {
+                draft.over.get_or_insert_with(|| accepted.to_owned());
+                draft.text.clone()
+            })
         };
         let start = draft.unwrap_or_else(|| accepted.to_owned());
         let placeholder = placeholder.to_owned();
@@ -727,7 +976,20 @@ impl StepEditor {
             let field = field.clone();
             move |this, _, event: &InputEvent, _, cx| match event {
                 InputEvent::Change => this.typed(&field, cx),
-                InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit(&field, cx),
+                InputEvent::PressEnter { .. } => {
+                    // A folder that could not be used is looked for again:
+                    // the disk may be there now.
+                    if let FieldId::Folder(input) = &field {
+                        let of = this.key(&FieldId::How(input.clone()));
+                        if matches!(this.looks.get(&of), Some(Look::Refused { .. })) {
+                            this.looks.remove(&of);
+                        }
+                    }
+                    this.commit(&field, cx);
+                }
+                InputEvent::Blur => {
+                    this.commit(&field, cx);
+                }
                 InputEvent::Focus => {}
             }
         });
@@ -761,27 +1023,37 @@ impl StepEditor {
 
     /// The person left a text box or pressed Enter in it: what it holds is
     /// turned into edits and reported, or the reason it cannot be used is
-    /// shown beside it.
-    fn commit(&mut self, field: &FieldId, cx: &mut Context<Self>) {
+    /// shown beside it. Returns whether what it holds is saved or on its way.
+    fn commit(&mut self, field: &FieldId, cx: &mut Context<Self>) -> bool {
         let Some(known) = self.fields.get(field) else {
-            return;
+            return true;
         };
         let text = known.input.read(cx).value().to_string();
         let key = self.key(field);
-        if text == known.accepted || self.sent.contains(&key) {
-            return;
+        if text == known.accepted || self.is_on_its_way(&key, &text) {
+            return true;
         }
         if let FieldId::Folder(input) = field {
+            let of = self.key(&FieldId::How(input.clone()));
+            let refused = matches!(
+                self.looks.get(&of),
+                Some(Look::Refused { typed: Some(typed) }) if *typed == text
+            );
             // Where a folder is goes the way a chosen folder goes: the page
             // that owns the editor is told, and answers with the location.
-            if let (Some(step), false) = (self.step_id().cloned(), text.trim().is_empty()) {
+            if let (Some(step), false, false) =
+                (self.step_id().cloned(), text.trim().is_empty(), refused)
+            {
+                let location = text.trim().to_owned();
+                self.looks.insert(of, Look::Looking { typed: Some(text) });
                 cx.emit(StepEditorEvent::FolderTyped {
                     step,
                     input: input.clone(),
-                    location: text.trim().to_owned(),
+                    location,
                 });
+                return true;
             }
-            return;
+            return false;
         }
         match self.edits_for(field, &text) {
             Ok(edits) if edits.is_empty() => {
@@ -789,39 +1061,111 @@ impl StepEditor {
                 self.drafts.remove(&key);
                 self.resync.insert(key);
                 cx.notify();
+                true
             }
-            Ok(edits) => self.send_from(key, edits, cx),
+            Ok(edits) => {
+                self.send_from(key, Some(text), edits, cx);
+                true
+            }
             Err(why) => {
                 self.problems.insert(key, SharedString::from(why));
                 cx.notify();
+                false
             }
         }
+    }
+
+    /// Whether `text`, typed in `key`, was sent and is not answered yet.
+    fn is_on_its_way(&self, key: &Key, text: &str) -> bool {
+        if let FieldId::Folder(input) = &key.1 {
+            return matches!(
+                self.looks.get(&(key.0.clone(), FieldId::How(input.clone()))),
+                Some(Look::Looking { typed: Some(typed) }) if typed == text
+            );
+        }
+        self.sent
+            .iter()
+            .rfind(|sent| sent.from == *key)
+            .is_some_and(|sent| sent.text.as_deref() == Some(text))
+    }
+
+    /// Saves the boxes that are numbered by where they stand, as leaving them
+    /// would. For just before a change that adds, moves or takes away one of
+    /// them: afterwards each stands for something else. `except` is the one
+    /// that is being taken away. Returns whether all of them could be saved.
+    pub(super) fn save_rows(&mut self, except: Option<&FieldId>, cx: &mut Context<Self>) -> bool {
+        let mut rows: Vec<FieldId> = self
+            .fields
+            .keys()
+            .filter(|field| field.is_numbered() && Some(*field) != except)
+            .cloned()
+            .collect();
+        rows.sort_by_key(FieldId::dom);
+        let mut saved = true;
+        for row in rows {
+            saved &= self.commit(&row, cx);
+        }
+        saved
+    }
+
+    /// Reports a change after which the numbered boxes stand for other things:
+    /// one is moved or taken away, or they all are. What is typed in them is
+    /// saved first, except in the one being taken away, and they are then
+    /// filled in again from the workflow. `build` is run after that saving.
+    pub(super) fn send_reshaping(
+        &mut self,
+        field: &FieldId,
+        except: Option<&FieldId>,
+        build: impl FnOnce(&Self) -> Result<Vec<Edit>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_rows(except, cx);
+        let built = build(self);
+        if built.as_ref().is_ok_and(|edits| !edits.is_empty()) {
+            let subject = self.subject_key();
+            self.fields.retain(|field, _| !field.is_numbered());
+            self.drafts
+                .retain(|(of, field), _| *of != subject || !field.is_numbered());
+        }
+        self.send_or_say(field, built, cx);
     }
 
     /// Reports one deliberate change, and remembers which field it came from
     /// so that a refusal can be shown there.
     pub(super) fn send(&mut self, field: &FieldId, edits: Vec<Edit>, cx: &mut Context<Self>) {
         let key = self.key(field);
-        self.send_from(key, edits, cx);
+        self.send_from(key, None, edits, cx);
     }
 
-    fn send_from(&mut self, key: Key, edits: Vec<Edit>, cx: &mut Context<Self>) {
+    /// `text` is what the box held, for a change that was typed.
+    fn send_from(
+        &mut self,
+        key: Key,
+        text: Option<String>,
+        edits: Vec<Edit>,
+        cx: &mut Context<Self>,
+    ) {
         if edits.is_empty() {
             return;
         }
         self.problems.remove(&key);
         self.refused = None;
         self.notice = None;
-        // Boxes that are numbered by where they stand hold other text once
-        // one is added or taken away, so what was typed in them is let go.
-        if !key.1.is_numbered() {
-            let subject = key.0.clone();
-            self.drafts
-                .retain(|(of, field), _| *of != subject || !field.is_numbered());
+        // A folder that is still being looked for is not wanted any more once
+        // its input is given something else, or the step does something else.
+        if key.1 == FieldId::Action {
+            self.looks.retain(|(of, _), _| *of != key.0);
+        } else {
+            self.looks.remove(&key);
         }
-        if !self.sent.contains(&key) {
-            self.sent.push(key);
+        if let Ok(applied) = apply_edits(&self.ahead, &edits, &self.catalogue) {
+            self.ahead = Rc::new(applied.definition);
         }
+        self.sent.push_back(Sent {
+            from: key,
+            text,
+            edits: edits.clone(),
+        });
         cx.emit(StepEditorEvent::Edits(edits));
         cx.notify();
     }
@@ -863,7 +1207,7 @@ impl StepEditor {
         let Some(EditorSubject::NewStep(slot)) = self.subject.clone() else {
             return;
         };
-        let step = match new_step(&self.definition, &self.catalogue, &slot, picked) {
+        let step = match new_step(&self.ahead, &self.catalogue, &slot, picked) {
             Ok(step) => step,
             Err(why) => {
                 self.problems
@@ -901,29 +1245,76 @@ impl StepEditor {
         self.names.clear();
         self.typed_folders.clear();
         self.sent.clear();
-        self.looking = None;
+        self.ahead = self.definition.clone();
+        self.looks.clear();
+        self.resync.clear();
         self.refused = None;
         self.notice = None;
         self.picker = None;
         self.adding = None;
         self.removing = false;
         self.choosing_action = false;
-        self.closing = Closing::No;
+        self.stay();
         cx.notify();
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    /// Puts the editor away as [`Self::shut`] does, and hands back what the
+    /// person typed and did not save, to give to [`Self::take_up`] when the
+    /// same workflow is shown again. `None` when there is nothing of the kind.
+    pub fn set_aside(&mut self, cx: &mut Context<Self>) -> Option<Unfinished> {
+        self.keep_typed(cx);
+        let keys: Vec<Key> = self.unsaved().into_iter().cloned().collect();
+        let drafts: HashMap<Key, Draft> = keys
+            .into_iter()
+            .filter_map(|key| self.drafts.remove_entry(&key))
+            .collect();
+        let unfinished = (!drafts.is_empty()).then(|| Unfinished {
+            subject: self.subject.clone(),
+            drafts,
+            names: std::mem::take(&mut self.names),
+            typed_folders: std::mem::take(&mut self.typed_folders),
+        });
         self.shut(cx);
-        cx.emit(StepEditorEvent::Close);
+        unfinished
+    }
+
+    /// Shows again what [`Self::set_aside`] put away: the same part, with what
+    /// was typed in it and in the others. Call it once the editor has the
+    /// workflow it belongs to.
+    pub fn take_up(&mut self, unfinished: Unfinished, cx: &mut Context<Self>) {
+        self.shut(cx);
+        let Unfinished {
+            subject,
+            drafts,
+            names,
+            typed_folders,
+        } = unfinished;
+        self.show_part(subject, cx);
+        self.drafts = drafts;
+        self.names = names;
+        self.typed_folders = typed_folders;
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        let leaving = self.leaving;
+        self.shut(cx);
+        cx.emit(if leaving {
+            StepEditorEvent::Leave
+        } else {
+            StepEditorEvent::Close
+        });
     }
 
     /// Every box with text that is typed and not saved, and not on its way
-    /// to being saved, in a steady order.
+    /// to being saved, in a steady order. A step that is no longer there has
+    /// nowhere to save it to, so it is not asked about; what was typed in it
+    /// is there again if Undo brings the step back.
     fn unsaved(&self) -> Vec<&Key> {
         let mut keys: Vec<&Key> = self
             .drafts
-            .keys()
-            .filter(|key| !self.sent.contains(key))
+            .iter()
+            .filter(|(key, draft)| self.is_there(&key.0) && !self.is_on_its_way(key, &draft.text))
+            .map(|(key, _)| key)
             .collect();
         keys.sort_by_key(|(subject, field)| (subject.clone(), field.dom()));
         keys
@@ -936,20 +1327,59 @@ impl StepEditor {
         if self.subject.is_none() {
             return;
         }
-        let shown: Vec<FieldId> = self.fields.keys().cloned().collect();
+        self.leaving = false;
+        self.finish(cx);
+    }
+
+    /// The person asked to close the whole workflow. As
+    /// [`Self::request_close`], and it ends with [`StepEditorEvent::Leave`].
+    /// Text left unsaved in a part that is not on screen is shown first, so
+    /// that the question about it has a place.
+    pub fn request_leave(&mut self, cx: &mut Context<Self>) {
+        let unsaved = self.unsaved().first().map(|key| key.0.clone());
+        if self.subject.is_none()
+            && let Some(part) = unsaved
+        {
+            let part = part
+                .strip_prefix("step:")
+                .map_or(EditorSubject::When, |step| {
+                    EditorSubject::Step(StepId::from(step))
+                });
+            self.show_part(Some(part), cx);
+        }
+        self.leaving = true;
+        self.finish(cx);
+    }
+
+    /// Whether the person is being asked about text that is not saved.
+    #[must_use]
+    pub fn is_asking(&self) -> bool {
+        self.closing == Closing::Asking
+    }
+
+    /// Closes the editor as soon as nothing is lost by it.
+    fn finish(&mut self, cx: &mut Context<Self>) {
+        self.keep_typed(cx);
+        let mut shown: Vec<FieldId> = self.fields.keys().cloned().collect();
+        shown.sort_by_key(FieldId::dom);
         for field in shown {
             if !matches!(field, FieldId::ActionSearch | FieldId::SourceSearch) {
                 self.commit(&field, cx);
             }
         }
+        let looking = self
+            .looks
+            .values()
+            .any(|look| matches!(look, Look::Looking { .. }));
         if !self.unsaved().is_empty() {
             self.closing = Closing::Asking;
             self.scroll.set_offset(gpui_kit::Point::default());
             cx.notify();
-        } else if self.sent.is_empty() {
+        } else if self.sent.is_empty() && !looking {
             self.close(cx);
         } else {
-            // What was just sent is answered first: a refusal has to be seen.
+            // What was just sent, and a folder being looked for, are
+            // answered first: a refusal has to be seen.
             self.closing = Closing::Saving;
             cx.notify();
         }
@@ -959,7 +1389,7 @@ impl StepEditor {
     /// when nothing inside it is.
     pub fn back_out(&mut self, cx: &mut Context<Self>) {
         if self.closing == Closing::Asking {
-            self.closing = Closing::No;
+            self.stay();
         } else if self.picker.take().is_some() {
         } else if self.choosing_action {
             self.choosing_action = false;
@@ -1031,7 +1461,7 @@ impl StepEditor {
                     .child(
                         design::primary_button("workflow-step-leave-no", "Keep editing", cx)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.closing = Closing::No;
+                                this.stay();
                                 cx.notify();
                             })),
                     )
@@ -1198,6 +1628,7 @@ impl StepEditor {
         {
             notes.push(Self::refusal_card(
                 "workflow-step-refused".to_owned(),
+                "Not changed.",
                 refused,
                 cx,
             ));
@@ -1227,11 +1658,36 @@ impl StepEditor {
         notes
     }
 
-    fn refusal_card(id: String, refused: &Refused, cx: &App) -> AnyElement {
+    /// Why a change made in another part was refused, said over the part the
+    /// person has gone on to, with what it is about.
+    fn refused_elsewhere(&self, cx: &App) -> Option<AnyElement> {
+        let refused = self
+            .refused
+            .as_ref()
+            .filter(|refused| refused.subject != self.subject_key())?;
+        let step = refused.subject.strip_prefix("step:").map(StepId::from);
+        let lead = match step.and_then(|step| self.words.get(&step)) {
+            Some((number, _)) => format!("Your change to step {number} was not made."),
+            None if refused.subject == "when" => {
+                "Your change to what starts this workflow was not made.".to_owned()
+            }
+            None if refused.subject == NEW => "The new step was not added.".to_owned(),
+            None => "Your last change was not made.".to_owned(),
+        };
+        Some(Self::refusal_card(
+            "workflow-step-refused-elsewhere".to_owned(),
+            &lead,
+            refused,
+            cx,
+        ))
+    }
+
+    /// `lead` says what was not done, before the reason.
+    fn refusal_card(id: String, lead: &str, refused: &Refused, cx: &App) -> AnyElement {
         let t = design::tokens(cx);
         let said = match &refused.fix {
-            Some(fix) => format!("Not changed. {} {fix}", refused.reason),
-            None => format!("Not changed. {}", refused.reason),
+            Some(fix) => format!("{lead} {} {fix}", refused.reason),
+            None => format!("{lead} {}", refused.reason),
         };
         design::announced(
             h_flex()
@@ -1268,7 +1724,12 @@ impl StepEditor {
             && refused.subject == key.0
             && refused.field.as_ref() == Some(field)
         {
-            notes.push(Self::refusal_card(format!("{dom}-refused"), refused, cx));
+            notes.push(Self::refusal_card(
+                format!("{dom}-refused"),
+                "Not changed.",
+                refused,
+                cx,
+            ));
         }
         if let Some(why) = self.problems.get(&key) {
             notes.push(Self::line(
@@ -1280,12 +1741,32 @@ impl StepEditor {
                 cx,
             ));
         }
-        if self.drafts.contains_key(&key) {
+        if let Some(draft) = self.drafts.get(&key) {
+            // Sovra's helper, or Undo, may change the workflow under a box a
+            // person is typing in. Their words stay, and are said to replace
+            // what is there now.
+            let now = self.fields.get(field).map(|known| known.accepted.as_str());
+            let words = match (draft.over.as_deref(), now) {
+                (Some(over), Some("")) if !over.is_empty() => {
+                    "Not saved yet. This was emptied while you were typing. Press Enter or \
+                     leave this box to save what you typed."
+                        .to_owned()
+                }
+                (Some(over), Some(now)) if over != now => format!(
+                    "Not saved yet. This was changed to \u{201c}{}\u{201d} while you were \
+                     typing. What you typed replaces that when you press Enter or leave this \
+                     box.",
+                    shortened(now)
+                ),
+                (Some(_) | None, Some(_) | None) => {
+                    "Not saved yet. Press Enter or leave this box to save it.".to_owned()
+                }
+            };
             notes.push(Self::line(
                 format!("{dom}-unsaved"),
                 IconName::PenLine,
                 None,
-                "Not saved yet. Press Enter or leave this box to save it.".to_owned(),
+                words,
                 Role::Note,
                 cx,
             ));
@@ -1458,18 +1939,23 @@ impl Render for StepEditor {
         let leaving = self.leaving_question(cx);
         if leaving.is_none() && self.closing == Closing::Asking {
             // What was asked about has been saved, or typed back.
-            self.closing = Closing::No;
+            self.stay();
         }
         let closing = (self.closing == Closing::Saving).then(|| {
             Self::line(
                 "workflow-step-closing".to_owned(),
                 IconName::LoaderCircle,
                 None,
-                "Saving what you typed, then closing…".to_owned(),
+                if self.sent.is_empty() {
+                    "Looking at the folder you chose, then closing…".to_owned()
+                } else {
+                    "Saving what you typed, then closing…".to_owned()
+                },
                 Role::Status,
                 cx,
             )
         });
+        let elsewhere = self.refused_elsewhere(cx);
         let form = v_flex()
             .w_full()
             .min_w_0()
@@ -1480,6 +1966,7 @@ impl Render for StepEditor {
             .child(header)
             .children(leaving)
             .children(closing)
+            .children(elsewhere)
             .children(body);
         let editor = v_flex()
             .id("workflow-step-editor")

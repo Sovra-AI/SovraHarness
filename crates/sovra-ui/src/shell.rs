@@ -2497,6 +2497,7 @@ impl Shell {
         // or find this one's workflow open beside their chat.
         self.workflows.forget();
         self.close_workflow(cx);
+        self.workflow_pane.update(cx, |pane, _| pane.forget_typed());
         self.refresh(cx);
     }
 

@@ -15,10 +15,11 @@ use gpui_kit::{
     div,
 };
 use sovra_core::workflow_desk::DeskCommand;
-use sovra_core::workflows::{Edit, StepId};
+use sovra_core::workflows::StepId;
 
-use super::{FolderLookup, Keyboard, Reveal, Tab, WorkflowPane};
+use super::{FolderLookup, Keyboard, Reveal, Sheet, Tab, WorkflowPane};
 use crate::design::{self, SovraStyled as _, Surface, WidthClass};
+use crate::shell::Shell;
 use crate::workflow_panel::step_words::wrapping_button;
 use crate::workflow_panel::{
     EditorHeight, EditorSubject, StepEditor, StepEditorEvent, StepsListEvent,
@@ -169,17 +170,24 @@ impl WorkflowPane {
 
     pub(super) fn editor_event(&mut self, event: &StepEditorEvent, cx: &mut Context<Self>) {
         match event {
-            StepEditorEvent::Edits(edits) => {
-                // A step chosen from the editor's list is picked in the
-                // picture and the list once the workflow holds it.
-                if let Some(Edit::AddStep { step, .. }) = edits.first() {
-                    self.adding = Some(step.id().clone());
-                }
-                self.edit(edits.clone(), true, cx);
-            }
+            StepEditorEvent::Edits(edits) => self.edit(edits.clone(), true, cx),
             StepEditorEvent::Close => {
+                // An editor that was closed does not hear about what it sent
+                // before: a refusal is then shown under the tab.
+                for sent in &mut self.in_flight {
+                    sent.from_editor = false;
+                }
                 self.keyboard = Some(self.tab_keyboard(cx));
                 cx.notify();
+            }
+            StepEditorEvent::Leave => {
+                // The shell owns the slot this pane sits in, and changes the
+                // pane in turn, so this runs once the pane's own update is
+                // over.
+                let shell = self.shell.clone();
+                cx.defer(move |cx| {
+                    shell.update(cx, Shell::close_workflow).ok();
+                });
             }
             StepEditorEvent::PickFolder { step, input } => {
                 self.pick_folder(step.clone(), input.clone(), cx);
@@ -192,11 +200,22 @@ impl WorkflowPane {
         }
     }
 
+    /// Close and Back to chat: puts the workflow away once nothing the person
+    /// typed is lost by it. The step editor saves what can be saved, asks
+    /// once about what cannot, and says when it is done.
+    pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
+        self.editor.update(cx, StepEditor::request_leave);
+        if self.editor.read(cx).is_asking() {
+            // A sheet would stand in front of the question.
+            self.sheet = Sheet::None;
+            self.keyboard = Some(Keyboard::Editor);
+            self.reveal.set(Some(Reveal::Editor));
+        }
+        cx.notify();
+    }
+
     /// Opens the computer's own folder window for one input of one step.
     fn pick_folder(&mut self, step: StepId, input: String, cx: &mut Context<Self>) {
-        if self.picking {
-            return;
-        }
         if crate::remote_control_view::is_remote_input(cx) {
             // The folder window is a window of the computer's own: a phone
             // can neither see it nor close it. From a phone the location is
@@ -204,6 +223,10 @@ impl WorkflowPane {
             self.editor.update(cx, |editor, cx| {
                 editor.folder_window_failed(&step, &input, NOT_FROM_A_PHONE, cx);
             });
+            return;
+        }
+        if self.picking {
+            // The editor says the window is open, and to choose there.
             return;
         }
         let selection = cx.prompt_for_paths(PathPromptOptions {
@@ -214,10 +237,14 @@ impl WorkflowPane {
         });
         let wanted = self.wanted.clone();
         self.picking = true;
+        self.editor
+            .update(cx, |editor, cx| editor.set_folder_window(true, cx));
         self.picker = Some(cx.spawn(async move |pane, cx| {
             let result = selection.await;
             let _ = pane.update(cx, |pane, cx| {
                 pane.picking = false;
+                pane.editor
+                    .update(cx, |editor, cx| editor.set_folder_window(false, cx));
                 // The answer is about the workflow the window was opened for.
                 if pane.wanted != wanted {
                     return;
@@ -248,6 +275,10 @@ impl WorkflowPane {
     /// disk first, because a step is given the folder's real location: one
     /// reached through a shortcut is refused when the workflow runs.
     fn use_folder(&mut self, step: &StepId, input: &str, location: &str, cx: &mut Context<Self>) {
+        // A newer choice takes the place of one still being looked for, for
+        // the same input. Those for other inputs go on.
+        self.looking
+            .retain(|lookup| lookup.step != *step || lookup.input != input);
         let fits = self.editor.update(cx, |editor, cx| {
             editor.folder_fits(step, input, location, cx)
         });
@@ -264,8 +295,7 @@ impl WorkflowPane {
             cx,
         );
         if sent {
-            // A newer look-up takes the place of one still on its way.
-            self.looking = Some(FolderLookup {
+            self.looking.push(FolderLookup {
                 request_id,
                 step: step.clone(),
                 input: input.to_owned(),
@@ -282,26 +312,30 @@ impl WorkflowPane {
 
     /// The desk's answer about a folder: its real location, which is given
     /// to the step, or why a workflow cannot use it, shown beside the input.
-    /// An answer nobody is waiting for is let go.
+    /// An answer nobody is waiting for is let go: the workflow was closed, or
+    /// the person gave the input something else meanwhile.
     pub(super) fn folder_found(
         &mut self,
         request_id: u64,
         folder: Result<&String, &str>,
         cx: &mut Context<Self>,
     ) {
-        if self
+        let Some(at) = self
             .looking
-            .as_ref()
-            .is_none_or(|lookup| lookup.request_id != request_id)
-        {
-            return;
-        }
-        let Some(FolderLookup { step, input, .. }) = self.looking.take() else {
+            .iter()
+            .position(|lookup| lookup.request_id == request_id)
+        else {
             return;
         };
-        self.editor.update(cx, |editor, cx| match folder {
-            Ok(real) => editor.folder_picked(&step, &input, real, cx),
-            Err(why) => editor.folder_refused(&step, &input, why, cx),
+        let FolderLookup { step, input, .. } = self.looking.remove(at);
+        self.editor.update(cx, |editor, cx| {
+            if !editor.awaits_folder(&step, &input) {
+                return;
+            }
+            match folder {
+                Ok(real) => editor.folder_picked(&step, &input, real, cx),
+                Err(why) => editor.folder_refused(&step, &input, why, cx),
+            }
         });
     }
 

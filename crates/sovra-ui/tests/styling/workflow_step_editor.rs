@@ -161,6 +161,7 @@ impl Stage {
             .filter_map(|event| match event {
                 StepEditorEvent::Edits(edits) => Some(edits),
                 StepEditorEvent::Close
+                | StepEditorEvent::Leave
                 | StepEditorEvent::PickFolder { .. }
                 | StepEditorEvent::FolderTyped { .. } => None,
             })
@@ -182,7 +183,7 @@ impl Stage {
             .unwrap_or_else(|refusal| panic!("refused: {refusal} for {edits:?}"));
         *self.definition.borrow_mut() = applied.definition.clone();
         self.give(cx, |editor, cx| {
-            editor.set_workflow(&applied.definition, &applied.report, cx);
+            editor.change_made(&applied.definition, &applied.report, cx);
         });
         edits
     }

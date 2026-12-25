@@ -179,8 +179,8 @@ impl WorkflowPane {
                 } else {
                     "Back to chat"
                 })
-                .tooltip("Everything is saved. Open it again from Workflows.")
-                .on_click(slot(crate::shell::Shell::close_workflow)),
+                .tooltip("Every change is saved. Open it again from Workflows.")
+                .on_click(cx.listener(|pane, _, _, cx| pane.leave(cx))),
             )
             .into_any_element()
     }

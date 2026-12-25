@@ -28,5 +28,5 @@ pub mod steps_list;
 pub(crate) mod words;
 
 pub use flow_canvas::{FlowCanvas, FlowCanvasEvent, StepState};
-pub use step_editor::{EditorHeight, EditorSubject, StepEditor, StepEditorEvent};
+pub use step_editor::{EditorHeight, EditorSubject, StepEditor, StepEditorEvent, Unfinished};
 pub use steps_list::{StepsList, StepsListEvent};

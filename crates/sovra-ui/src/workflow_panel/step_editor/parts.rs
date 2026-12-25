@@ -384,8 +384,9 @@ impl StepEditor {
                               _: &gpui_kit::ClickEvent,
                               _: &mut Window,
                               cx: &mut Context<Self>| {
-                            let built = this.piece_moved(&owner, at, earlier);
-                            this.send_or_say(&FieldId::Pieces(owner.clone()), built, cx);
+                            let build = |this: &Self| this.piece_moved(&owner, at, earlier);
+                            let field = FieldId::Pieces(owner.clone());
+                            this.send_reshaping(&field, None, build, cx);
                         }
                     };
                     let remove_from = owner.clone();
@@ -461,12 +462,10 @@ impl StepEditor {
                                 .tooltip("Take out of the text")
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
-                                        let built = this.piece_removed(&remove_from, at);
-                                        this.send_or_say(
-                                            &FieldId::Pieces(remove_from.clone()),
-                                            built,
-                                            cx,
-                                        );
+                                        let build =
+                                            |this: &Self| this.piece_removed(&remove_from, at);
+                                        let field = FieldId::Pieces(remove_from.clone());
+                                        this.send_reshaping(&field, None, build, cx);
                                     },
                                 )),
                             )
@@ -637,6 +636,8 @@ impl StepEditor {
         let Some(picker) = self.picker.take() else {
             return;
         };
+        // The words typed so far come first: the result goes in after them.
+        self.save_rows(None, cx);
         let (field, built) = match &picker {
             Picker::Fill(input) => (
                 FieldId::How(input.clone()),
@@ -799,6 +800,7 @@ impl StepEditor {
         }
         self.choosing_action = false;
         if let NewStep::Do(action) = picked {
+            self.save_rows(None, cx);
             let (built, notice) = self.action_changed(action);
             self.send_or_say(&FieldId::Action, built, cx);
             self.notice = notice.map(SharedString::from);
