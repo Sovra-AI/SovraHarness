@@ -1,0 +1,484 @@
+{
+  "gone": null,
+  "view": "d83bfe234e3d9fc7",
+  "workflow": {
+    "can_do": {
+      "asks": [],
+      "changes": [
+        "Files in a folder you choose: not chosen yet. There is a way back, but Sovra cannot do it for you yet"
+      ],
+      "reads": [],
+      "sends": []
+    },
+    "can_now_do_more": [],
+    "changed_at_ms": 1765350000000,
+    "changes_not_in_use": false,
+    "description": null,
+    "hash": "6b975cee3884febd8760983c58f4fcaf159221210738f8d804937711baeeb1b7",
+    "helper_built": false,
+    "id": "art-1765350000000-6",
+    "in_use": null,
+    "more_notes": 4,
+    "name": {
+      "quoted": "Sort my papers"
+    },
+    "notes": [],
+    "on": false,
+    "questions": [],
+    "run": {
+      "ask": null,
+      "can": false,
+      "reason": "This workflow is off. Turn it on before you run it.",
+      "to_fix": []
+    },
+    "steps": [
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 1 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 1 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 1 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "1",
+        "step": "move-1",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 2 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 2 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 2 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "2",
+        "step": "move-2",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 3 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 3 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 3 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "3",
+        "step": "move-3",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 4 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 4 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 4 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "4",
+        "step": "move-4",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 5 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 5 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 5 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "5",
+        "step": "move-5",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 6 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 6 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 6 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "6",
+        "step": "move-6",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 7 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 7 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 7 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "7",
+        "step": "move-7",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 8 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 8 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 8 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "8",
+        "step": "move-8",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 9 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 9 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 9 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "9",
+        "step": "move-9",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 10 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 10 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 10 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "10",
+        "step": "move-10",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 11 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 11 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 11 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "11",
+        "step": "move-11",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 12 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 12 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 12 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "12",
+        "step": "move-12",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 13 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 13 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 13 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "13",
+        "step": "move-13",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 14 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 14 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 14 still has a blank: \"Where does it go?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "14",
+        "step": "move-14",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 15 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 15 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "15",
+        "step": "move-15",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 16 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 16 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "16",
+        "step": "move-16",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 17 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 17 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "17",
+        "step": "move-17",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 18 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+          },
+          {
+            "kind": "fill_in",
+            "text": "Step 18 still has a blank: \"Where are the papers?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "18",
+        "step": "move-18",
+        "text": "Do: move (to fill in: \"Which paper?\") from (to fill in: \"Where are the papers?\") into (to fill in: \"Where does it go?\").",
+        "under": null
+      }
+    ],
+    "suggestions": 0,
+    "tried": null,
+    "try": {
+      "can": false,
+      "reason": "This workflow is not ready to be tried. Fix what is listed here first.",
+      "to_fix": [
+        "Step 1 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on.",
+        "Step 2 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on.",
+        "Step 3 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on.",
+        "Step 4 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on.",
+        "Step 5 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on.",
+        "There are 49 more things to fix."
+      ]
+    },
+    "turn_on": {
+      "ask": null,
+      "can": false,
+      "reasons": [
+        {
+          "kind": "not_ready",
+          "text": "Step 1 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+        },
+        {
+          "kind": "not_ready",
+          "text": "Step 2 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+        },
+        {
+          "kind": "not_ready",
+          "text": "Step 3 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+        },
+        {
+          "kind": "not_ready",
+          "text": "Step 4 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+        },
+        {
+          "kind": "not_ready",
+          "text": "Step 5 still has a blank: \"Which paper?\" Fill it in before this workflow is turned on."
+        },
+        {
+          "kind": "not_ready",
+          "text": "There are 49 more things to fix."
+        }
+      ]
+    },
+    "when": {
+      "at_a_time": false,
+      "cut": false,
+      "text": "When: I press Run."
+    }
+  }
+}

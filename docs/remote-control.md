@@ -952,6 +952,7 @@ workflows yet. Make one on your computer, or describe a task in a chat."
       }
     ],
     "notes": [],
+    "more_notes": 0,
     "can_do": {
       "reads": ["Files in a folder you choose: \"/home/sam/Invoices\""],
       "changes": [],
@@ -981,13 +982,14 @@ workflows yet. Make one on your computer, or describe a task in a chat."
 | `in_use.lines` | How that version reads, when it is another one than the answer shows. Each line is `{"number": "2.1", "depth": 1, "text": "…", "cut": false}`, in reading order: first what starts it, then its steps. `number` is null for a line that is no step, such as "Otherwise:". Null when what is shown is that version |
 | `in_use.not_read` | Null, or why that version cannot be read. Show it. Sovra does not run it, and `can_now_do_more` is empty because nobody knows |
 | `when` | What starts it. Show it above the steps. `at_a_time` is true when it starts by itself |
-| `steps` | Every step in reading order, at most 200. Show `number` and `text`, moved in by `depth` |
+| `steps` | Every step in reading order, at most 200. Show `number` and `text`, moved in by `depth`. Sovra makes no workflow with more. A file that has more shows the first 200, and `notes` says how many it has |
 | `under` | Null, or the **If** a step stands in and which of its two lists. `part` is `then` or `otherwise`. Write `words` once above the first step of each list, for another value too |
 | `text` | The step as a sentence. One over 2,000 characters ends in `…` and `cut` is true |
 | `marks` | `cannot_be_undone`, `leaves_this_computer` or `asks_you_first`. Show `words` beside the step, for another value too. Never a colour alone |
-| `notes` | What is to be known about that step. `kind` is `fill_in` ("To fill in"), `fix` ("To fix") or `worth_knowing` ("Worth knowing"); for another value show the text alone. The first two stop the workflow being tried and turned on. The outer `notes` are about no one step: the start, a limit, the workflow as a whole. **Neither list has a fixed length**: a step can have several for each of its fields, and none is left out. `to_fix` and `turn_on.reasons` are short lists of the same: five at most, then one that says how many more there are |
-| `can_do` | **What this can do.** Show all four lists under "It reads", "It can change", "It can send to" and "It will ask", and write "Nothing", "Nothing", "Nowhere" and "Never" for an empty one. It is never cut |
-| `can_now_do_more` | What it can do now that the version in use could not. Empty when that is nothing, and when `in_use.not_read` says why nobody knows |
+| `notes` | What is to be known about that step. `kind` is `fill_in` ("To fill in"), `fix` ("To fix") or `worth_knowing` ("Worth knowing"); for another value show the text alone. The first two stop the workflow being tried and turned on. The outer `notes` are about no one step: the start, a limit, the workflow as a whole. All of them together are at most 50, so that every kind of thing is said before one is said again |
+| `more_notes` | How many more there are. Above 0, write "4 more on your computer" under the steps |
+| `can_do` | **What this can do.** Show all four lists under "It reads", "It can change", "It can send to" and "It will ask", and write "Nothing", "Nothing", "Nowhere" and "Never" for an empty one. It is never cut, because it is what the person allows. A step adds at most two lines to one list |
+| `can_now_do_more` | What it can do now that the version in use could not. Empty when that is nothing, and when `in_use.not_read` says why nobody knows. It is never cut either. It is a few lines for each step at most |
 | `helper_built` | It was never on, and Sovra's helper made or changed parts of it |
 | `tried` | Null when no try of the workflow exactly as it is in this answer has ended. A try of an earlier version does not count and is only in its runs. `problem` is the first thing that went wrong |
 | `try`, `run`, `turn_on` | Whether each may be pressed now. When not, show the button as unavailable with the reasons under it |
@@ -1131,7 +1133,8 @@ could not know) or `would_stop_here`. Show `text`, for another value too.
 `comes_from` says where the real value will come from when `value` only stands in for
 it. `covers` is what a yes to the question would let through: `"A yes would let Sovra
 move \"a.pdf\" from \"Invoices\" into \"Paid\"."`. `because`, `put_back` and `covers` can
-be null. At most 16 values are given, and `cut` says that something was left out.
+be null. At most 16 values are given. `assuming` has at most 10 lines, the ones nearest
+to the step. `cut` says that something was left out.
 
 `put_back` says what would put the change back. **Sovra cannot do that in this
 version**, after a real run either, so it is words to read and never a button.
@@ -1326,7 +1329,7 @@ pairing. A request cannot say which phone it is.
 The answer is a `result`. Its `value` is one of two:
 
 ```json
-{"outcome": "done", "press": "<the same>", "again": false, "words": "It has started.", "run": "run-7c21", "not_stopped": []}
+{"outcome": "done", "press": "<the same>", "again": false, "words": "It has started.", "run": "run-7c21", "not_stopped": [], "more_not_stopped": 0}
 ```
 
 ```json
@@ -1342,8 +1345,8 @@ The answer is a `result`. Its `value` is one of two:
 
 `words` and `reason` are Sovra's and are shown as they are. `run` is null unless a run
 or a try started. `not_stopped` lists `{"run", "why"}` for each run a stop could not
-reach. When a stop could not be saved, `words` says that it holds only until Sovra is
-closed.
+reach, at most 20, and `more_not_stopped` counts the rest. When a stop could not be
+saved, `words` says that it holds only until Sovra is closed.
 
 <a id="workflow-refusals"></a>
 
@@ -1510,7 +1513,35 @@ What was done from a phone says so, in Sovra's sentences:
 | A text in a form | 4,000 characters |
 | `to` of an assumption | 500 characters |
 | Tries of one workflow | 3 at once, 100 a day |
-| `notes` of a workflow | No fixed number. The largest workflow Sovra reads, full of them, is an answer of about 4 MB, under the 8 MiB of every answer |
+
+**Every list has an end.** The ones that are only read are cut. Where something is left
+out, the answer says how much:
+
+| List | At most | The rest |
+| --- | --- | --- |
+| `workflows` | 500 | Sovra keeps no more |
+| `steps` | 200 | A workflow has no more |
+| `in_use.lines` | The 200 steps, what starts it, and an "Otherwise:" for an **If** | |
+| `marks` | 3, each of them once | |
+| `notes`, of the steps and the whole together | 50 | `more_notes` |
+| `turn_on.reasons`, `to_fix` | 5 things to fix, and one more for each other reason | The last one says how many more there are to fix |
+| `runs` | 50 on a page | `older`, and `next` for the next page |
+| `not_started` | 50, the newest | Not counted. They are starts that did not happen |
+| `questions` of `workflow_questions` | 100 | `more` |
+| `questions` of a workflow or a run | Those among the same 100 | |
+| `options`, `fields` | 10 | A question has no more |
+| `choices` | 3, each of them once | |
+| `given`, `assuming` | 16 and 10 | `cut` |
+| `problems` | 12 | One more that says how many |
+| `not_checked` | 12, each `kind` once | |
+| `not_stopped` | 20 | `more_not_stopped` |
+| `plans` of one message | 5, the last ones | A plan before those was replaced by them |
+| `lines` and `assumptions` of a plan | 7 and 10 | A plan has no more |
+
+`can_do`, `can_now_do_more`, `about.places`, `options`, `fields` and `assumptions` are
+**never cut**, because the person allows something by them. They end with the workflow,
+the question or the plan they are about. A sentence in `notes`, `reasons` or `to_fix`
+has at most 2,000 characters.
 
 ### What a phone app has to get right
 

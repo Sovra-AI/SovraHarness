@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "e6cc39c2fb6e788e",
+  "view": "e1cb71feed0ffb0f",
   "workflow": {
     "can_do": {
       "asks": [
@@ -26,6 +26,7 @@
     "helper_built": true,
     "id": "art-1765350000000-4",
     "in_use": null,
+    "more_notes": 0,
     "name": {
       "quoted": "File my invoices"
     },

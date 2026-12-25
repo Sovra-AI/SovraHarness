@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "77130377ac60b28a",
+  "view": "df4f044c57dfe9b5",
   "workflow": {
     "can_do": {
       "asks": [
@@ -81,6 +81,7 @@
       "not_read": null,
       "words": "You turned it on, from \"Sam's phone\"."
     },
+    "more_notes": 0,
     "name": {
       "quoted": "File my invoices"
     },

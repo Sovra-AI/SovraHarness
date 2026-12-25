@@ -8,10 +8,13 @@
 //! - **Nothing a yes depends on is cut.** The exact content of a question and
 //!   what a workflow can do are sent whole or, for a question in a long list,
 //!   left out together with the hash an answer needs.
+//! - **Every list has an end.** One that is only read is cut, with a count of
+//!   the rest beside it. One that a person allows something by is whole, and
+//!   ends with the workflow or the question it is about.
 //!
 //! Pure: the runtime reads the desk and the runs and hands them over.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
@@ -29,9 +32,9 @@ use crate::workflow_runs::{
     RunsStanding, StopWhat, WhyNot, may_run_now, may_try_now,
 };
 use crate::workflows::{
-    ActedFrom, ActionCatalogue, Definition, FieldKind, Finding, FindingKind, Mark, RunCursor,
-    RunId, SequenceRef, Severity, StepId, StepView, WhenExpired, Who, WorkflowId, WouldView,
-    layout, sentences,
+    ActedFrom, ActionCatalogue, Definition, FieldKind, Finding, FindingKind, MAX_STEPS, Mark,
+    RunCursor, RunId, SequenceRef, Severity, StepId, StepView, WhenExpired, Who, WorkflowId,
+    WouldView, layout, sentences, that_fit,
 };
 use crate::{LocalZone, Timestamp};
 
@@ -39,6 +42,18 @@ use crate::{LocalZone, Timestamp};
 pub const MAX_TITLE_CHARS: usize = 200;
 /// The longest description, and the longest sentence of one step.
 pub const MAX_LINE_CHARS: usize = 2_000;
+/// How many things to be known about one workflow a phone is sent, those of
+/// its steps and those of the whole together. Nobody reads more, and a phone
+/// draws them again at each look.
+pub const MAX_NOTES_SHOWN: usize = 50;
+/// How many of the answers a step of a try rests on a phone is sent: the last
+/// ones, nearest to the step.
+pub const MAX_ASSUMING_SHOWN: usize = 10;
+/// How many of the runs a stop could not reach a phone is sent.
+pub const MAX_NOT_STOPPED_SHOWN: usize = 20;
+/// How many of the plans on one message a phone is sent: the last ones. A
+/// plan before those was replaced by them, and there is nothing to press.
+pub const MAX_PLANS_SHOWN: usize = 5;
 /// A question that holds more than this is left out of the list, to be read
 /// by itself.
 pub const MAX_LISTED_QUESTION_BYTES: usize = 16 * 1024;
@@ -152,7 +167,13 @@ fn note(finding: &Finding) -> Value {
         (Severity::Error, _) => "fix",
         (Severity::Warning, _) => "worth_knowing",
     };
-    json!({ "kind": kind, "text": finding.message })
+    json!({ "kind": kind, "text": line_of(&finding.message) })
+}
+
+/// A sentence of Sovra's that can hold a word of the workflow's, no longer
+/// than one step is. What was put into a workflow can be as long as the file.
+fn line_of(sentence: &str) -> String {
+    cut(sentence, MAX_LINE_CHARS).0
 }
 
 /// Everything a phone draws a step from that is the same in the workflow and
@@ -412,7 +433,10 @@ pub fn on_as_it_is(view: &WorkflowView) -> bool {
 /// Whether **Try it**, **Run** and **Turn on** may be pressed, each with why
 /// not.
 fn may_be_pressed(view: &WorkflowView, runs: RunsNow<'_>) -> (Value, Value, Value) {
-    let refused = |reason: &str, to_fix: &[String]| json!({ "can": false, "reason": reason, "to_fix": to_fix });
+    let refused = |reason: &str, to_fix: &[String]| {
+        let to_fix: Vec<String> = to_fix.iter().map(|one| line_of(one)).collect();
+        json!({ "can": false, "reason": reason, "to_fix": to_fix })
+    };
     let allowed = || json!({ "can": true, "reason": null, "to_fix": [] });
     let may = |judged: Result<(), Value>| match (judged, runs.nothing_starts()) {
         (Err(refused), _) => refused,
@@ -444,7 +468,7 @@ fn may_be_pressed(view: &WorkflowView, runs: RunsNow<'_>) -> (Value, Value, Valu
     } else {
         reasons_it_stays_off(view)
             .iter()
-            .map(|reason| json!({ "kind": reason.kind, "text": reason.reason }))
+            .map(|reason| json!({ "kind": reason.kind, "text": line_of(&reason.reason) }))
             .collect()
     };
     let turn_on = json!({
@@ -470,21 +494,39 @@ pub fn workflow(
     catalogue: &ActionCatalogue,
     zone: &LocalZone,
 ) -> Value {
-    let (when, steps) = lines_of(&view.definition, catalogue, zone);
-    let notes_of = |step: Option<&StepId>| -> Vec<Value> {
-        view.report
-            .findings
-            .iter()
-            .filter(|finding| finding.step.as_ref() == step)
-            .map(note)
-            .collect()
+    let (when, mut steps) = lines_of(&view.definition, catalogue, zone);
+    // Sovra makes no workflow with more, and a file that has more says how
+    // many in `notes`: it is a thing to fix.
+    steps.truncate(usize::try_from(MAX_STEPS).unwrap_or(usize::MAX));
+    let (notes, mut notes_of, more_notes) = {
+        let drawn: BTreeSet<&StepId> = steps.iter().map(|one| &one.step).collect();
+        let shown = view.report.findings.iter().filter(|finding| {
+            let step = finding.step.as_ref();
+            step.is_none_or(|step| drawn.contains(step))
+        });
+        let shown = that_fit(shown, MAX_NOTES_SHOWN);
+        let more = view.report.findings.len() - shown.len();
+        let mut whole = Vec::new();
+        let mut of_a_step: BTreeMap<StepId, Vec<Value>> = BTreeMap::new();
+        for finding in shown {
+            match &finding.step {
+                None => whole.push(note(finding)),
+                Some(step) => of_a_step
+                    .entry(step.clone())
+                    .or_default()
+                    .push(note(finding)),
+            }
+        }
+        (whole, of_a_step, more)
     };
     let steps: Vec<Value> = steps
         .into_iter()
         .map(|one| {
             let mut line = one.line;
             line["marks"] = one.marks.into();
-            line["notes"] = notes_of(Some(&one.step)).into();
+            // Two steps with one name are a fault of their own. What is said
+            // of the name is said once, at the first of them.
+            line["notes"] = notes_of.remove(&one.step).unwrap_or_default().into();
             line
         })
         .collect();
@@ -509,7 +551,8 @@ pub fn workflow(
                 "cut": when_cut,
             },
             "steps": steps,
-            "notes": notes_of(None),
+            "notes": notes,
+            "more_notes": more_notes,
             "can_do": {
                 "reads": view.card.reads,
                 "changes": view.card.changes,
@@ -631,11 +674,12 @@ pub fn workflow_runs(page: &RunsShown<'_>, questions: &[QuestionRow]) -> Value {
 }
 
 fn would(would: &WouldView) -> Value {
+    let assumed_before = would.assuming.len().saturating_sub(MAX_ASSUMING_SHOWN);
     json!({
         "kind": would.kind,
         "text": would.sentence,
         "because": (!would.because.is_empty()).then_some(&would.because),
-        "assuming": would.assuming,
+        "assuming": &would.assuming[assumed_before..],
         "given": would
             .given
             .iter()
@@ -648,7 +692,7 @@ fn would(would: &WouldView) -> Value {
         "put_back": would.put_back,
         "covers": would.covers,
         "marks": marks(&would.marks),
-        "cut": would.shortened,
+        "cut": would.shortened || assumed_before > 0,
     })
 }
 
@@ -887,13 +931,16 @@ pub fn act_done(
         "run": run,
         "not_stopped": not_stopped
             .iter()
+            .take(MAX_NOT_STOPPED_SHOWN)
             .map(|(run, why)| json!({ "run": run, "why": why }))
             .collect::<Vec<_>>(),
+        "more_not_stopped": not_stopped.len().saturating_sub(MAX_NOT_STOPPED_SHOWN),
     })
 }
 
 /// An act that was refused: nothing was done.
 pub fn act_refused(press: &str, kind: WhyNot, reason: &str, to_fix: &[String]) -> Value {
+    let to_fix: Vec<String> = to_fix.iter().map(|one| line_of(one)).collect();
     json!({
         "outcome": "refused",
         "press": press,
@@ -998,9 +1045,11 @@ pub fn add_plans(
                 }
             })
             .collect();
+        let replaced = cards.len().saturating_sub(MAX_PLANS_SHOWN);
+        let cards = &cards[replaced..];
         if !cards.is_empty() {
             let reply = crate::hide_memory_citation_tokens(&message.text);
-            row["workflow_plans"] = plans(&reply, cards.into_iter(), &known);
+            row["workflow_plans"] = plans(&reply, cards.iter().copied(), &known);
         }
     }
 }

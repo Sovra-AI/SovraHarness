@@ -693,11 +693,19 @@ fn a_workflows_own_words_are_marked_as_such_wherever_they_are() {
     );
 }
 
-/// `notes` holds every finding, and a workflow can have one for each field and
-/// each fault of it. The largest workflows Sovra reads, full of them, are
-/// still answers a phone can be sent, with room for the envelope around them.
+/// How many notes a page holds, those of the steps and those of the whole.
+fn notes_on(page: &Json) -> usize {
+    let one = &page["workflow"];
+    let of = |notes: &Json| notes.as_array().unwrap().len();
+    let steps = one["steps"].as_array().unwrap();
+    of(&one["notes"]) + steps.iter().map(|step| of(&step["notes"])).sum::<usize>()
+}
+
+/// A workflow can have a fault in each of its fields, thousands of them.
+/// Nobody reads those, and a phone would draw them again at each look. It gets
+/// fifty and how many more there are, in the largest workflow Sovra reads too.
 #[test]
-fn the_largest_workflows_full_of_faults_fit_in_one_answer() {
+fn the_largest_workflows_full_of_faults_are_a_short_answer() {
     let size = |definition: &Definition| serde_json::to_string(definition).unwrap().len();
     let of = |fields: &dyn Fn(usize) -> (String, Input), steps: usize| {
         let mut definition = Definition::draft(id("b"), "Full of faults");
@@ -725,6 +733,12 @@ fn the_largest_workflows_full_of_faults_fit_in_one_answer() {
         definition
     };
     let hidden = |many: usize| "\u{200b}".repeat(many);
+    // One name for every step, which is a fault itself.
+    let mut one_name = of(&|at| (format!("token{at}"), text(&hidden(1))), 200);
+    for step in &mut one_name.steps {
+        let Step::Do(step) = step else { panic!("a Do") };
+        step.id = StepId::from("same");
+    }
     let cases = [
         (
             "many small fields",
@@ -733,6 +747,11 @@ fn the_largest_workflows_full_of_faults_fit_in_one_answer() {
         (
             "many fields that sound like a secret",
             of(&|at| (format!("token{at}"), text(&hidden(1))), 200),
+        ),
+        ("many steps with one name", one_name),
+        (
+            "more steps than Sovra allows",
+            of(&|at| (format!("token{at}"), text("x")), 1_000),
         ),
         (
             "a few fields with names nobody can read",
@@ -745,28 +764,163 @@ fn the_largest_workflows_full_of_faults_fit_in_one_answer() {
                 1,
             ),
         ),
-        (
-            "one field with a name as long as a workflow",
-            of(&|at| (format!("token{at}{}", hidden(80_000)), text("x")), 1),
-        ),
     ];
     for (case, definition) in cases {
         let kept = size(&definition);
         assert!(kept <= crate::workflows::MAX_DEFINITION_BYTES, "{case}");
-        let page = with_view(shown(&seen(&definition, &DeskRecord::default())), None);
-        let notes: usize = page["workflow"]["steps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|step| step["notes"].as_array().unwrap().len())
-            .sum();
+        let view = seen(&definition, &DeskRecord::default());
+        let page = with_view(shown(&view), None);
+        let one = &page["workflow"];
+        let notes = notes_on(&page);
+        let found = view.report.findings.len();
+        assert_eq!(notes, found.min(MAX_NOTES_SHOWN), "{case}");
+        assert_eq!(one["more_notes"], found - notes, "{case}");
+        assert!(one["steps"].as_array().unwrap().len() <= 200, "{case}");
         let sent = page.to_string().len();
-        assert!(notes > 0, "{case}");
-        assert!(
-            sent < super::super::MAX_RESPONSE_BYTES - 64 * 1024,
-            "{case}: {sent} bytes with {notes} notes"
-        );
+        assert!(sent < 256 * 1024, "{case}: {sent} bytes, {notes} notes");
     }
+}
+
+/// A file with more steps than Sovra makes shows the first of them, and says
+/// how many it has among what is to be fixed.
+#[test]
+fn a_workflow_with_too_many_steps_says_how_many() {
+    let mut definition = Definition::draft(id("b"), "Too long");
+    definition.steps = (0..230)
+        .map(|step| act(&format!("s{step}"), "chat.say", &[]))
+        .collect();
+    let view = seen(&definition, &DeskRecord::default());
+    let page = shown(&view);
+    let one = &page["workflow"];
+    assert_eq!(one["steps"].as_array().unwrap().len(), 200);
+    assert_eq!(notes_on(&page), MAX_NOTES_SHOWN);
+    assert_eq!(
+        one["more_notes"],
+        view.report.findings.len() - MAX_NOTES_SHOWN,
+        "those of the steps that are not shown too"
+    );
+    assert!(one["notes"].as_array().unwrap().contains(&json!({
+        "kind": "fix",
+        "text": "This workflow has 230 steps. The most Sovra allows is 200.",
+    })));
+    assert_eq!(one["try"]["can"], false);
+    assert_eq!(one["turn_on"]["can"], false);
+}
+
+/// What a person allows is whole, however long. It ends with the workflow.
+#[test]
+fn what_a_workflow_can_do_is_never_cut() {
+    let folder = |kind: &str, at: usize| text(&format!("/home/sam/{kind}/{at}"));
+    let moves = |kind: &str| {
+        let mut definition = Definition::draft(id("b"), "Move everything");
+        definition.steps = (0..200)
+            .map(|at| {
+                act(
+                    &format!("s{at}"),
+                    "files.move",
+                    &[
+                        ("from", folder(&format!("{kind} from"), at)),
+                        ("file", text("a.pdf")),
+                        ("into", folder(&format!("{kind} into"), at)),
+                    ],
+                )
+            })
+            .collect();
+        definition
+    };
+    let before = moves("Old");
+    let now = moves("New");
+    let record = on(&before);
+    let kept = [ArtifactVersion {
+        content: crate::workflow_desk::saved_text(&before).unwrap(),
+        saved_at: AT,
+    }];
+    let page = with_view(
+        shown(&view(
+            &ViewParts {
+                versions: &kept,
+                ..parts(&now, &record)
+            },
+            &builtin_actions(),
+            &LocalZone::utc(),
+        )),
+        None,
+    );
+    let one = &page["workflow"];
+    let lines = |list: &Json| list.as_array().unwrap().len();
+    assert_eq!(lines(&one["can_do"]["changes"]), 400);
+    assert_eq!(lines(&one["can_now_do_more"]), 400);
+    assert!(page.to_string().len() < 512 * 1024);
+
+    // Two lines for one step are the most any action makes of one list.
+    for action in builtin_actions().names() {
+        let actions = builtin_actions();
+        let spec = actions.get(action).unwrap();
+        let mut of_a_kind: Vec<(crate::workflows::PlaceKind, usize)> = Vec::new();
+        for (_, kind) in spec.places() {
+            match of_a_kind.iter_mut().find(|(one, _)| *one == kind) {
+                Some((_, count)) => *count += 1,
+                None => of_a_kind.push((kind, 1)),
+            }
+        }
+        assert!(of_a_kind.iter().all(|(_, count)| *count <= 2), "{action}");
+    }
+}
+
+/// Fifty are shown, and the rest are counted.
+#[test]
+fn a_workflow_with_much_to_fill_in_says_how_much_more_there_is() {
+    let mut definition = Definition::draft(id("art-1765350000000-6"), "Sort my papers");
+    let blank = |ask: &str| Input::Blank { ask: ask.into() };
+    definition.steps = (1..=18)
+        .map(|at| {
+            act(
+                &format!("move-{at}"),
+                "files.move",
+                &[
+                    ("from", blank("Where are the papers?")),
+                    ("file", blank("Which paper?")),
+                    ("into", blank("Where does it go?")),
+                ],
+            )
+        })
+        .collect();
+    let page = with_view(shown(&seen(&definition, &DeskRecord::default())), None);
+    let one = &page["workflow"];
+    assert_eq!(notes_on(&page), 50);
+    assert_eq!(one["more_notes"], 4);
+    assert_eq!(one["notes"], json!([]));
+    // Every step says something before one says everything.
+    for step in one["steps"].as_array().unwrap() {
+        assert!(!step["notes"].as_array().unwrap().is_empty());
+    }
+    is_the_example("workflow-many-notes-response.json", &page);
+}
+
+/// What a step of a try rests on can be as long as the workflow. The answers
+/// nearest to the step are shown, and that some are not.
+#[test]
+fn the_answers_a_try_assumed_have_an_end() {
+    let shown = |assumed: usize| {
+        would(&WouldView {
+            kind: WouldKind::Do,
+            sentence: "Would move \"a.pdf\".".into(),
+            because: String::new(),
+            assuming: (1..=assumed).map(|at| format!("If {at}.")).collect(),
+            given: Vec::new(),
+            put_back: None,
+            covers: None,
+            marks: Vec::new(),
+            shortened: false,
+        })
+    };
+    let all = shown(MAX_ASSUMING_SHOWN);
+    assert_eq!(all["assuming"].as_array().unwrap().len(), 10);
+    assert_eq!(all["cut"], false);
+    let some = shown(MAX_ASSUMING_SHOWN + 2);
+    assert_eq!(some["assuming"].as_array().unwrap().len(), 10);
+    assert_eq!(some["assuming"][0], "If 3.");
+    assert_eq!(some["cut"], true);
 }
 
 #[test]
@@ -1263,6 +1417,12 @@ fn an_act_is_answered_with_what_came_of_it() {
     let run = RunId::from("run-7c21");
     let done = act_done(press, "It has started.", Some(&run), &[]);
     is_the_example("workflow-done-response.json", &done);
+    let runs: Vec<(RunId, String)> = (1..=23)
+        .map(|at| (RunId::from(format!("run-{at}").as_str()), "Why.".to_owned()))
+        .collect();
+    let stopped = act_done(press, "Its runs were stopped.", None, &runs);
+    assert_eq!(stopped["not_stopped"].as_array().unwrap().len(), 20);
+    assert_eq!(stopped["more_not_stopped"], 3);
     let refused = act_refused(
         press,
         WhyNot::NotReady,
@@ -1381,6 +1541,32 @@ fn a_plan_is_sent_as_a_card_with_where_it_stands_now() {
             .is_some_and(|text| text.contains("Here is the plan:"))
     );
     is_the_example("messages-plan-response.json", &page);
+}
+
+/// A message can hold plan after plan. Each took the place of the one before,
+/// so the last ones are enough.
+#[test]
+fn only_the_last_plans_on_a_message_are_sent() {
+    let lines: Vec<String> = ["Read it", "Ask you", "File it"].map(str::to_owned).into();
+    let mut reply = ChatMessage::user("m1", "Here is what I would build.", "10:01");
+    reply.role = MessageRole::Assistant;
+    reply.widgets = (1..=7)
+        .map(|at| {
+            let plan = Plan::checked(&lines, &[]).unwrap();
+            AgUiWidget::WorkflowPlan(PlanCard::new(PlanId::new(format!("plan-{at}")), plan))
+        })
+        .collect();
+    let mut thread = ChatThread::new("chat-1", AT);
+    thread.messages = vec![reply];
+    let mut page = super::super::data::messages(&thread, None, None, &[]);
+    add_plans(&mut page, &thread, |_| Some(PlanStanding::Waiting));
+    let plans: Vec<&str> = page["messages"][0]["workflow_plans"]["plans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|plan| plan["plan"].as_str())
+        .collect();
+    assert_eq!(plans, ["plan-3", "plan-4", "plan-5", "plan-6", "plan-7"]);
 }
 
 #[test]
