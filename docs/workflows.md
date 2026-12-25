@@ -199,9 +199,9 @@ written in full. Below that:
 
 ### A change Sovra's helper suggests
 
-Once a workflow has been turned on, a change by Sovra's helper that would let
-it do more is never made without you. It waits in a band at the top of the
-pane, which shows:
+Once a workflow has been turned on, a change by Sovra's helper that Sovra
+counts as letting it do more is never made without you. It waits in a band at
+the top of the pane, which shows:
 
 - what the change would let the workflow do;
 - the steps as they are now and as they would be, with **New**, **Changed**
@@ -212,6 +212,13 @@ When more than one waits, the band says "1 of 3" and shows the oldest. A
 workflow cannot be turned on while a change waits. If you change the
 workflow so that a waiting change no longer fits, the change is taken away
 and the pane says why.
+
+The helper's other changes are made at once and are shown under **Changes not
+in use yet**. These are new words in a question or a message, another file in
+the same folder, a **Do** step taken out, one more step of a kind the workflow
+already has that names no folder, and some changes to the order of the steps.
+The band can then say that nothing the workflow can do has changed, so read
+the steps before you press **Use this version**.
 
 While a workflow has never been on, the helper's changes are made at once,
 because nothing is in use yet. The pane then says "Sovra's helper built parts
@@ -238,6 +245,7 @@ turned off first, and the sheet offers **Turn it off**.
 
 Deleting takes the workflow off the Workflows page and out of
 [Artifacts](teams-and-artifacts.md). Sovra has no way to bring a deleted workflow back.
+What was saved of it stays in Sovra's data folder on this computer.
 The pane closes and the Workflows page says that it was deleted.
 
 ## Describe a task
