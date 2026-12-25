@@ -134,16 +134,11 @@ fn each_reason_alone_keeps_sovra_and_none_lets_it_quit() {
             "Training",
             false,
         ),
-        (
-            one(|r| r.phone_access = true),
-            "Phone access is on.",
-            "Phone access",
-            false,
-        ),
     ] {
         assert!(residency.stays(), "{residency:?}");
         assert_eq!(residency.sentence(), sentence);
         assert_eq!(residency.will_stop(), [stops]);
+        assert_eq!(residency.will_go_on(), [] as [String; 0]);
         assert_eq!(residency.interrupts_agents(), agents);
     }
     let several = Residency {
@@ -387,13 +382,17 @@ fn an_update_asks_about_work_but_not_about_phone_access_alone() {
         phone_access: true,
         ..Residency::default()
     };
-    assert_eq!(phone.update_stops(), [] as [String; 0]);
-    assert_eq!(phone.will_stop(), ["Phone access"]);
+    assert!(phone.stays());
+    assert_eq!(phone.sentence(), "Phone access is on.");
+    assert!(!phone.interrupts_agents());
+    assert_eq!(phone.will_stop(), [] as [String; 0]);
+    assert_eq!(phone.will_go_on(), ["Phone access"]);
     let both = Residency {
         working: 2,
         ..phone
     };
-    assert_eq!(both.update_stops(), ["2 sessions that are working"]);
+    assert_eq!(both.will_stop(), ["2 sessions that are working"]);
+    assert_eq!(both.will_go_on(), ["Phone access"]);
     assert_eq!(
         both.closed_notice(),
         "2 sessions are working and phone access is on. Open Sovra to see it or to stop it."
@@ -421,10 +420,9 @@ fn a_workflow_run_in_progress_or_waiting_for_an_answer_keeps_sovra() {
     assert!(running.stays());
     assert_eq!((running.workflows, running.workflow_questions), (1, 0));
     assert_eq!(running.sentence(), "1 workflow is running.");
-    assert_eq!(
-        running.will_stop(),
-        ["1 workflow run, until Sovra is opened again"]
-    );
+    // Quitting does not end it, and neither does an update.
+    assert_eq!(running.will_stop(), [] as [String; 0]);
+    assert_eq!(running.will_go_on(), ["1 workflow that is running"]);
     assert!(!running.interrupts_agents());
 
     // The same run now waits for the person: counted once, as a question.
@@ -443,14 +441,10 @@ fn a_workflow_run_in_progress_or_waiting_for_an_answer_keeps_sovra() {
         "3 workflows are running and 2 workflows need you."
     );
     assert_eq!(
-        many.will_stop(),
-        [
-            "3 workflow runs, until Sovra is opened again",
-            "2 workflows waiting for your answer, until Sovra is opened again"
-        ]
+        many.will_go_on(),
+        ["3 workflows that are running", "2 workflows that need you"]
     );
-    // A run carries on after an update, so an update does not ask about it.
-    assert_eq!(many.update_stops(), [] as [String; 0]);
+    assert_eq!(many.will_stop(), [] as [String; 0]);
 
     assert_eq!(
         workflows(&mut tracker, 5, 2),

@@ -44,4 +44,3 @@
 - **The mouse wheel no longer gets stuck over the picture.** In a short pane
   the wheel moves the picture while there is more of it to see, and then
   scrolls the pane.
-- **No button runs a workflow yet**, and the Workflows page says so.

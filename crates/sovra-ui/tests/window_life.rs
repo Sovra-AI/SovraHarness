@@ -320,7 +320,7 @@ fn cancel_changes_nothing_and_quit_always_lists_what_stops(cx: &mut TestAppConte
     life.sent();
     for leave in ["escape", "button"] {
         press("secondary-q", cx);
-        assert_eq!(label("leaving-heading", cx), "Stop everything and quit?");
+        assert_eq!(label("leaving-heading", cx), "Quit Sovra?");
         let stops = draw(cx, |window, _| {
             window
                 .find(("leaving-stops", 0_usize))
@@ -349,6 +349,54 @@ fn cancel_changes_nothing_and_quit_always_lists_what_stops(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn leaving_says_what_stops_and_what_goes_on_later(cx: &mut TestAppContext) {
+    let life = Life::working(cx);
+    let both = Residency {
+        workflow_questions: 1,
+        ..WORKING
+    };
+    life.runs(both, cx);
+    let line = |id: &'static str, cx: &mut TestAppContext| {
+        draw(cx, |window, _| {
+            window
+                .try_find((id, 0_usize))
+                .and_then(|line| line.label().map(str::to_owned))
+        })
+    };
+    press_close(cx);
+    assert_eq!(
+        line("leaving-stops", cx).as_deref(),
+        Some("2 sessions that are working")
+    );
+    assert_eq!(
+        line("leaving-goes-on", cx).as_deref(),
+        Some("1 workflow that needs you")
+    );
+    // A workflow alone is not said to stop: its question waits.
+    life.runs(
+        Residency {
+            workflow_questions: 1,
+            ..Residency::default()
+        },
+        cx,
+    );
+    assert!(!shows("leaving-stops-title", cx));
+    assert_eq!(line("leaving-stops", cx), None);
+    assert_eq!(
+        label("leaving-goes-on-title", cx),
+        "These go on when Sovra is opened again:"
+    );
+    assert_eq!(label("leaving-stop", cx), "Quit Sovra");
+    click("leaving-cancel", cx);
+    press("secondary-q", cx);
+    assert_eq!(label("leaving-heading", cx), "Quit Sovra?");
+    assert_eq!(
+        line("leaving-goes-on", cx).as_deref(),
+        Some("1 workflow that needs you")
+    );
+}
+
+#[gpui_kit::test]
 fn quit_with_nothing_running_does_not_ask(cx: &mut TestAppContext) {
     let life = Life::start(cx);
     press("secondary-q", cx);
@@ -367,10 +415,7 @@ fn settings_has_a_button_that_stops_everything(cx: &mut TestAppContext) {
     assert!(shows("chat-skill-help", cx));
     click("help-open-action", cx);
     assert!(shows("settings-closing", cx), "the skill opens it");
-    assert_eq!(
-        label("settings-stop-and-quit", cx),
-        "Stop everything and quit"
-    );
+    assert_eq!(label("settings-stop-and-quit", cx), "Quit Sovra");
     click("settings-stop-and-quit", cx);
     assert_eq!(life.shutdowns(), 0, "it lists what will stop first");
     click("leaving-stop", cx);
@@ -411,10 +456,7 @@ fn the_skills_page_leads_to_what_closing_does(cx: &mut TestAppContext) {
     assert!(shows("chat-skill-help", cx));
     click("help-open-action", cx);
     assert!(shows("settings-closing", cx));
-    assert_eq!(
-        label("settings-stop-and-quit", cx),
-        "Stop everything and quit"
-    );
+    assert_eq!(label("settings-stop-and-quit", cx), "Quit Sovra");
 }
 
 #[gpui_kit::test]
@@ -748,29 +790,32 @@ fn the_questions_fit_every_window_and_work_by_keyboard(cx: &mut TestAppContext) 
                         );
                     }
                 });
-                if !close {
-                    // Every line of what will stop, with keys only.
-                    tab_to("leaving-body", cx);
-                    let mut read = std::collections::BTreeSet::new();
-                    for key in ["home"].into_iter().chain(["down"; 40]) {
-                        press(key, cx);
-                        draw(cx, |window, _| {
-                            let shown = window.find("leaving-body").bounds();
-                            for line in 0..8_usize {
-                                let found = window.find(("leaving-stops", line)).bounds();
-                                if found.top() >= shown.top() && found.bottom() <= shown.bottom() {
-                                    read.insert(line);
-                                }
+                // Every line of what will stop and of what goes on later, with
+                // keys only.
+                let lines: Vec<(&'static str, usize)> = (0..7)
+                    .map(|line| ("leaving-stops", line))
+                    .chain((0..3).map(|line| ("leaving-goes-on", line)))
+                    .collect();
+                tab_to("leaving-body", cx);
+                let mut read = std::collections::BTreeSet::new();
+                for key in ["home"].into_iter().chain(["down"; 60]) {
+                    press(key, cx);
+                    draw(cx, |window, _| {
+                        let shown = window.find("leaving-body").bounds();
+                        for line in &lines {
+                            let found = window.find(*line).bounds();
+                            if found.top() >= shown.top() && found.bottom() <= shown.bottom() {
+                                read.insert(*line);
                             }
-                        });
-                    }
-                    assert_eq!(
-                        read.len(),
-                        8,
-                        "{read:?} {mode:?} {width}x{height} {scale}% {:?}",
-                        draw(cx, |window, _| window.find("leaving-body").bounds())
-                    );
+                        }
+                    });
                 }
+                assert_eq!(
+                    read.len(),
+                    lines.len(),
+                    "{read:?} close={close} {mode:?} {width}x{height} {scale}% {:?}",
+                    draw(cx, |window, _| window.find("leaving-body").bounds())
+                );
                 let mut reached = std::collections::BTreeSet::new();
                 for _ in 0..6 {
                     press("tab", cx);
@@ -989,7 +1034,7 @@ fn a_phone_cannot_quit_sovra(cx: &mut TestAppContext) {
     assert!(!shows("leaving-heading", cx));
     // The person has the question open; the phone presses its buttons.
     press_close(cx);
-    for label in ["Stop everything and quit", "Keep working"] {
+    for label in ["Quit Sovra", "Keep working"] {
         phone_presses(&life, Some(label), "", cx);
         assert_eq!(phase(cx), Phase::Open, "{label}");
         assert!(shows("leaving-heading", cx), "{label} waits for the person");

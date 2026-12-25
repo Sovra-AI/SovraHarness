@@ -138,11 +138,6 @@ impl ModelsView {
     /// What closing the window does, what is running now, and the way to end it all.
     fn render_closing_section(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let running = crate::window_host::residency(cx);
-        let label = if running.stays() {
-            "Stop everything and quit"
-        } else {
-            "Quit Sovra"
-        };
         settings_section(
             "settings-closing",
             "When you close Sovra",
@@ -161,7 +156,7 @@ impl ModelsView {
         )
         .child(
             h_flex().child(
-                design::button("settings-stop-and-quit", label, cx)
+                design::button("settings-stop-and-quit", "Quit Sovra", cx)
                     .small()
                     .on_click(|_, _, cx| crate::leaving::request_quit(cx)),
             ),

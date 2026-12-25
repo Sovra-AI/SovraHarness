@@ -3,27 +3,27 @@
 This page is for people working on Sovra's code. It describes the pure core of
 the workflow engine in `crates/sovra-core/src/workflows/`.
 
-**The app can run a workflow, and no screen asks it to yet.** Five parts are
-wired in. [The workflow desk](#the-workflow-desk) keeps workflows and changes
-them through `Command::WorkflowDesk`. The [Workflows page](workflows.md) and
-the Workflow pane beside the chat send those commands, so a person can make a
+**A person can build a workflow, try it, turn it on, run it and answer it from
+the app.** Nothing starts one at its time yet. Five parts are wired in.
+[The workflow desk](#the-workflow-desk) keeps workflows and changes them
+through `Command::WorkflowDesk`. The [Workflows page](workflows.md) and the
+Workflow pane beside the chat send those commands, so a person can make a
 workflow, see it as a picture or a list, and fill in every step by hand.
 Turning a new one on waits for a try that worked
-([One try that worked comes first](#one-try-that-worked-comes-first)), and
-no screen has a **Try it** button yet.
+([One try that worked comes first](#one-try-that-worked-comes-first)).
 [The service that runs them](#running-a-workflow-from-the-app) starts the
-driver and speaks `Command::Workflow`.
+driver and speaks `Command::Workflow`, which the pane, the workflow's chat and
+the page send ([What the screens do with it](#what-the-screens-do-with-it)).
 [The runner of the built-in actions](#carrying-the-built-in-actions-out)
 carries each step out. And Sovra's helper can build a draft with a person in
 chat, through tools that ask the desk
-([Building a workflow in chat](#building-a-workflow-in-chat)). No screen
-sends `Command::Workflow` yet, so a person cannot try or run a workflow. The design
+([Building a workflow in chat](#building-a-workflow-in-chat)). The design
 it follows is the
 [agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
 
 | Built | Not built |
 | --- | --- |
-| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | Any screen wired to runs: nothing on screen starts a run, shows one or asks its question |
+| This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | |
 | A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)). The app hands its one opened database to the runtime as the store for runs | Starting a workflow at its time |
 | A driver in the runtime that does what `next` says ([The driver](#the-driver)), started by the app | |
 | The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), built at start-up and handed to the driver | |
@@ -31,8 +31,9 @@ it follows is the
 | The helper's chat tools: Sovra's helper builds a draft with a person in chat, through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)) | |
 | The service that runs workflows: commands and events to run one by hand, watch a run, answer a question and stop ([Running a workflow from the app](#running-a-workflow-from-the-app)), tested with the real database and the real runner in `sovra-app` | |
 | The Workflows page and the Workflow pane, which list, open and change workflows through the desk, turn one on, and accept or decline a change the helper suggests ([Workflows](workflows.md)) | |
-| Trial runs in the core ([Trying a workflow](#trying-a-workflow-trial-runs)), carried by the driver ([Carrying a trial](#carrying-a-trial)), refused by the runner for everything but reading ([In a trial run](#in-a-trial-run)), and a state for "would do" in the picture's view. `Command::Workflow` starts one, watches it and moves it past a question ([Trying a workflow from the app](#trying-a-workflow-from-the-app)), and a workflow is turned on only after one that worked ([One try that worked comes first](#one-try-that-worked-comes-first)) | A **Try it** button: no screen starts a trial or shows one |
-| A list of a workflow's runs, trial runs included and marked, in the store port and in the storage adapter ([The list of a workflow's runs](#the-list-of-a-workflows-runs)), read a page at a time through `Command::Workflow` ([The list of a workflow's runs, a page at a time](#the-list-of-a-workflows-runs-a-page-at-a-time)) | A screen that shows a workflow's runs |
+| Trial runs in the core ([Trying a workflow](#trying-a-workflow-trial-runs)), carried by the driver ([Carrying a trial](#carrying-a-trial)), refused by the runner for everything but reading ([In a trial run](#in-a-trial-run)), and a state for "would do" in the picture's view. `Command::Workflow` starts one, watches it and moves it past a question ([Trying a workflow from the app](#trying-a-workflow-from-the-app)), and a workflow is turned on only after one that worked ([One try that worked comes first](#one-try-that-worked-comes-first)) | |
+| A list of a workflow's runs, trial runs included and marked, in the store port and in the storage adapter ([The list of a workflow's runs](#the-list-of-a-workflows-runs)), read a page at a time through `Command::Workflow` ([The list of a workflow's runs, a page at a time](#the-list-of-a-workflows-runs-a-page-at-a-time)) | |
+| The screens for runs: trying, running, stopping, answering and looking back ([What the screens do with it](#what-the-screens-do-with-it)) | |
 
 ## The parts
 
@@ -615,27 +616,12 @@ a later piece.
   and `UndoFailed`, `RunState::undo_for` fills the first of them in, and
   `ActionCall::for_undo` turns it into a call. `next` never asks for one: what
   puts a failed run back, and in which order, is still to come.
-- A **Try it** button, and a screen that shows a trial run. The core has
-  trial runs ([Trying a workflow](#trying-a-workflow-trial-runs)), the driver
-  starts and carries them ([Carrying a trial](#carrying-a-trial)), the
-  runner of the built-in actions holds a trial to reads, and
-  `Command::Workflow` starts and watches one
-  ([Trying a workflow from the app](#trying-a-workflow-from-the-app)). No
-  screen sends it yet. Until one does, a person cannot turn a new workflow
-  on from the app, because turning on waits for a try that worked
-  ([One try that worked comes first](#one-try-that-worked-comes-first)).
 - Standing permission, and what a stopped run may do next.
 - The gate that allows, asks about or refuses each call, and the labels on data.
 - The other kinds of step: Ask a helper, Decide, Team, Code, For each, At the
   same time, Run another workflow.
 - Starting a workflow at its time. A press of **Run** is the only start of a
-  real run, and no screen has that button yet.
-- Any screen wired to runs. The Workflows page and the Workflow pane are
-  wired to the desk: a draft Sovra's helper built in chat
-  ([Building a workflow in chat](#building-a-workflow-in-chat)) is listed
-  there, turned on there, and a change the helper suggests is accepted or
-  declined there. Nothing on screen starts a run, shows one or asks its
-  question.
+  real run, and the screens say so where a time is set (`NOT_BY_ITSELF`).
 
 ## The workflow as a picture
 
@@ -1445,8 +1431,8 @@ Sovra starts.
 
 **It is a service with a Rust API.** Commands and events reach it through
 [the service that runs workflows](#running-a-workflow-from-the-app), which
-starts it and owns it. No screen shows a run. It is given a runner and has
-none of its own: in the app that is
+starts it and owns it. It is given a runner and has none of its own: in the
+app that is
 [the runner of the built-in actions](#carrying-the-built-in-actions-out).
 
 | File | Holds |
@@ -2223,9 +2209,6 @@ working copy.
 
 - Only the screens send `DeskCommand`. The helper's chat tools ask through
   `DeskReader`, which takes only what a helper may ask.
-- No screen has a **Try it** button yet, so a person cannot turn a new
-  workflow on from the app until one does
-  ([One try that worked comes first](#one-try-that-worked-comes-first)).
 - A workflow someone shared cannot be kept as your own workflow. Taking one
   in whole needs the review a widening gets, for everything in it.
 - The checker's secret rule finds text shaped like a key, a token or a login
@@ -2924,8 +2907,7 @@ Left out of every real run's journal, and pinned by a test:
 
 The eleven built-in actions have a runner behind the `ActionRunner` port.
 The runtime builds it at start-up and hands it to the driver
-([What the app hands over](#what-the-app-hands-over)). No screen starts a
-workflow yet, so nothing reaches it from a window.
+([What the app hands over](#what-the-app-hands-over)).
 
 ### Where each piece is
 
@@ -3265,8 +3247,7 @@ driver and lets a person run a workflow by hand, watch it, answer it and stop
 it, through `Command::Workflow` and `Event::Workflow`. The contract and the
 state a screen folds are in `crates/sovra-core/src/workflow_runs.rs`.
 
-**The app starts the driver, and no screen sends these commands yet.** The
-runtime starts the driver when it is handed a store for runs and something
+The runtime starts the driver when it is handed a store for runs and something
 that carries actions out. The app hands over both. Nothing starts a workflow
 at its time.
 
@@ -3280,6 +3261,47 @@ flowchart LR
     E --> B["The bell"]
     E --> K["Staying when the window closes"]
 ```
+
+### What the screens do with it
+
+Every screen reads `RunsState` (`workspace().workflow_runs`). It keeps only what
+the person is looking at, and what they pressed that has no answer yet.
+
+| File in `crates/sovra-ui/src/` | What it does |
+| --- | --- |
+| `workflow_panel/pane/running.rs` | The buttons beside the switch, the bar with **Stop**, and what came of a press. `next` says which button stands out, from `WorkflowView::next`. A press is named once, here, from a number made up at each launch and a count |
+| `workflow_panel/pane/run_view.rs` | A run in place of the workflow: the picture and the list drawn on the version the run was made from (`MadeFrom`), and the card with how it stands or ended |
+| `workflow_panel/run_step.rs` | One step of a run in words, for the list and for the card beside the picture. The sentences are the core's and are shown whole |
+| `workflow_panel/pane/runs_tab.rs` | **Runs**: the list, a page at a time, and the starts that did not happen |
+| `workflow_panel/questions.rs` | The card of a question, drawn from `QuestionRow` alone. One view serves the pane and the chat, and never both at once |
+| `workflow_panel/fixes.rs` | Which part of the pane a finding is put right in, by its kind |
+| `workflows_view.rs` | The page: how each workflow last ran, and stopping them all |
+
+- **A press waits for what is still being saved.** What was typed is saved
+  first, and the press goes out with the version that came of it.
+- **A run that is going is shown when its workflow is opened**, one that waits
+  for the person before any other.
+- **While the pane shows a run, nothing in it can be edited.** The word
+  **Simulated** is in the bar from the moment a try is answered, before the
+  run itself has arrived.
+- **The card is in one place at a time.** The chat of a workflow shows it only
+  while the pane does not show that workflow.
+- **The pane goes to a run only where the last act of the person points.** Opening
+  a workflow points to a run of it that is going, and a press of **Try it** or
+  **Run** to what it starts (`Goes`). Whatever the person opens next takes that
+  back: another run, the list of runs, a step, a sheet. A run that started
+  meanwhile is then only in the lists. `show_run` is the one way to a run, and
+  it always asks for the run it shows (`WorkflowCommand::OpenRun`).
+- **An answer that lets the run go on waits until the question was read to its
+  end** (`Reading`, `only_stops`). The card is drawn at its full length and has
+  no scrolling area of its own; the pane or the box over the message box
+  scrolls. `design::sight_probe` compares, each time the card is painted, where
+  the text starts and ends with what those areas leave open. Both ends have to
+  have been in sight, in any order and not at once. What was read is kept by
+  the question and its `content`, in the one view that serves both places, so
+  moving the card forgets nothing. Text that does not fit is a stop for Tab,
+  and is brought into view when the keyboard gets there. The arrow keys, Page
+  Up, Page Down, Home and End move through it.
 
 ### What the app hands over
 
@@ -3745,8 +3767,9 @@ off.
   messaging are not counted there themselves; only what they start is, such
   as a reply being written. A workflow run is counted directly, because it
   can wait for days with nothing else running. A run does not end when Sovra
-  quits, so the list of what quitting stops says "until Sovra is opened
-  again", and an update does not ask about it.
+  quits, so it is not in the list of what quitting stops (`will_stop`). It is
+  in the second list, what goes on when Sovra is opened again (`will_go_on`),
+  and an update does not ask about it.
 
 ### What is proven, and what is not
 

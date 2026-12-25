@@ -50,7 +50,7 @@ pub(super) fn folder(
 }
 
 /// A typed value of the kind `shape` asks for.
-pub(super) fn typed_value(shape: &Shape, text: &str) -> Result<Value, String> {
+pub(in crate::workflow_panel) fn typed_value(shape: &Shape, text: &str) -> Result<Value, String> {
     match shape {
         Shape::Text => Ok(Value::text(text)),
         Shape::Number => Number::parse(text)

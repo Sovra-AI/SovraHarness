@@ -270,11 +270,13 @@ fn the_list_is_shown_first_where_the_picture_reads_badly_and_the_choice_is_kept(
                 // Which one is showing is said in words, not by colour alone.
                 assert!(label(window, shown).ends_with(". Showing"), "{where_}");
                 assert!(!label(window, other).ends_with(". Showing"), "{where_}");
-                // There is no tab for runs: nothing shows a run yet.
-                assert!(!there(window, "workflow-tab-runs"), "{where_}");
                 check_fits(
                     window,
-                    &["workflow-tab-flow", "workflow-tab-steps"],
+                    &[
+                        "workflow-tab-flow",
+                        "workflow-tab-steps",
+                        "workflow-tab-runs",
+                    ],
                     &where_,
                 );
                 // What is shown has room: it is never squeezed to a strip.
@@ -1605,13 +1607,13 @@ fn a_folder_found_after_the_workflow_was_closed_changes_nothing(cx: &mut TestApp
 const PHONE: DeviceId = DeviceId([9; 32]);
 
 /// One request from a paired phone, answered the way the phone receives it,
-/// and what the window sent to the desk before it answered.
+/// and what the window sent before it answered.
 fn phone(
     desk: &Desk,
     cx: &mut TestAppContext,
     revision: Option<&str>,
     request: UiRequest,
-) -> (Json, Vec<DeskCommand>) {
+) -> (Json, Vec<Command>) {
     desk.events
         .send_blocking(Event::RemoteControl(Box::new(RemoteEvent::UiRequest {
             generation: PHONE,
@@ -1632,8 +1634,7 @@ fn phone(
                     result.unwrap_or_else(|failure| panic!("the phone was refused: {failure:?}"));
                 return (reply, sent);
             }
-            Command::WorkflowDesk(command) => sent.push(command),
-            _ => {}
+            command => sent.push(command),
         }
     }
 }
@@ -1641,6 +1642,17 @@ fn phone(
 /// The phone presses the control with this name, against a fresh look.
 /// Returns what that sent to the desk.
 fn phone_presses(desk: &Desk, cx: &mut TestAppContext, name: &str) -> Vec<DeskCommand> {
+    phone_sends(desk, cx, name)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::WorkflowDesk(command) => Some(command),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The same, with everything that was sent.
+pub(super) fn phone_sends(desk: &Desk, cx: &mut TestAppContext, name: &str) -> Vec<Command> {
     let (look, _) = phone(desk, cx, None, UiRequest::Inspect {});
     let target = look["elements"]
         .as_array()
@@ -1657,12 +1669,12 @@ fn phone_presses(desk: &Desk, cx: &mut TestAppContext, name: &str) -> Vec<DeskCo
         look["revision"].as_str(),
         UiRequest::Click { target },
     );
-    sent.extend(desk.sent());
+    sent.extend(std::iter::from_fn(|| desk.commands.try_recv().ok()));
     sent
 }
 
 /// The phone called "Test phone" connects.
-fn connect_phone(desk: &Desk, cx: &mut TestAppContext) {
+pub(super) fn connect_phone(desk: &Desk, cx: &mut TestAppContext) {
     desk.events
         .send_blocking(Event::RemoteControl(Box::new(RemoteEvent::State(
             RemoteState {
@@ -1858,6 +1870,69 @@ fn what_just_appeared_is_brought_into_view_in_a_short_pane(cx: &mut TestAppConte
             );
             window.remove_window();
         });
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+/// The end of a long step has its own way back. When it has to ask first, the
+/// question is where the person can see it.
+#[gpui_kit::test]
+fn a_step_is_closed_from_its_end_too(cx: &mut TestAppContext) {
+    for size in SIZES {
+        let where_ = format!("{size:?}");
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let model = Model::new(
+            "w1",
+            "Morning summary",
+            &[add(0, wait("pause")), add(1, stop("end"))],
+        );
+        desk.open(cx, &model);
+        show_steps(&desk, cx);
+        desk.with(cx, |window, cx| {
+            reveal(window, "workflow-pane", "workflow-steps-sentence-pause", cx);
+            window.click("workflow-steps-sentence-pause", cx);
+        });
+        desk.with(cx, |window, cx| {
+            reveal_in_editor(window, "workflow-step-wait-for", cx);
+            type_into(window, cx, "workflow-step-wait-for", "soon");
+        });
+        desk.with(cx, |window, cx| {
+            reveal_in_editor(window, "workflow-step-done", cx);
+            assert_eq!(
+                label(window, "workflow-step-done"),
+                "Done with this step",
+                "{where_}"
+            );
+            window.click("workflow-step-done", cx);
+        });
+        desk.with(cx, frames);
+        desk.with(cx, |window, cx| {
+            let pane = window.find("workflow-pane").bounds();
+            let asked = window.find("workflow-step-leave").bounds();
+            assert!(
+                asked.top() >= pane.top() - px(1.) && asked.top() < pane.bottom() - px(40.),
+                "the question is out of sight at {where_}: {asked:?} in {pane:?}"
+            );
+            reveal_in_editor(window, "workflow-step-leave-yes", cx);
+            window.click("workflow-step-leave-yes", cx);
+        });
+        desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-step-editor"), "{where_}");
+        });
+        // With nothing to ask, it closes at once.
+        desk.with(cx, |window, cx| {
+            reveal(window, "workflow-pane", "workflow-steps-sentence-pause", cx);
+            window.click("workflow-steps-sentence-pause", cx);
+        });
+        desk.with(cx, |window, cx| {
+            reveal_in_editor(window, "workflow-step-done", cx);
+            window.click("workflow-step-done", cx);
+        });
+        desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-step-editor"), "{where_}");
+            window.remove_window();
+        });
+        assert_eq!(desk.sent(), [], "{where_}");
         cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
     }
 }

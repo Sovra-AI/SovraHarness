@@ -1,0 +1,1238 @@
+//! The questions a workflow waits on: the one card in the pane and in the
+//! workflow's own chat, and the way there from the bell.
+
+#![allow(
+    clippy::unwrap_used,
+    reason = "headless UI fixtures fail loudly when the scripted runtime is gone"
+)]
+
+use std::collections::BTreeMap;
+
+use gpui_kit::component::ThemeMode;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{App, ElementId, Role, TestAppContext, Window, px};
+use sovra_core::group::ContentHash;
+use sovra_core::models::InterfaceScale;
+use sovra_core::notifications::{Derived, Deriver, Inbox, NotificationEvent};
+use sovra_core::workflow_chat::workflow_chat_thread;
+use sovra_core::workflow_desk::PersonAt;
+use sovra_core::workflow_runs::{
+    CoveredRow, DecisionChoice, LatestRun, QuestionKind, QuestionRow, RunRow, StartAnswer, WhyNot,
+    WorkflowCommand, WorkflowEvent,
+};
+use sovra_core::workflows::{
+    Answer, Choice, FieldKind, FormField, Occurrence, RunId, Value, WaitAbout, WaitId, WhenExpired,
+    Who,
+};
+use sovra_core::{Event, NavTab, Timestamp};
+use sovra_ui::design;
+
+use super::workflow_building::{
+    Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, press, reveal, second_press,
+    step, there, wait, wheel,
+};
+use super::workflow_editing::{connect_phone, phone_sends};
+use super::workflow_running::{asked, hear, open, opened, row, watch};
+
+const TALL: (f32, f32, u16) = (2560., 3000., 100);
+/// The smallest window, at the usual and at twice the text size.
+const SMALL: [(f32, f32, u16); 2] = [(640., 420., 100), (640., 420., 200)];
+
+fn morning() -> Model {
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    model.turned_on();
+    model
+}
+
+/// A question of `kind` that `run` waits on, asked by the step called `of`.
+fn question(model: &Model, run: &str, of: &str, kind: QuestionKind) -> QuestionRow {
+    QuestionRow {
+        run: RunId::from(run),
+        workflow: model.id(),
+        title: model.definition.title.clone(),
+        wait: WaitId {
+            step: step(of),
+            occurrence: Occurrence::default(),
+            about: WaitAbout::Question { round: 1 },
+        },
+        words: "Move the invoice?\nIt can change: nothing".to_owned(),
+        kind,
+        covers: None,
+        expires_at: Some(Timestamp(1_800_000_000_000)),
+        when_expired: Some(WhenExpired::Refuse),
+        who: vec![Who::Me],
+        asked_next: Vec::new(),
+        content: ContentHash([u8::try_from(run.len() + of.len()).unwrap(); 32]),
+        trial: false,
+    }
+}
+
+fn covers() -> CoveredRow {
+    CoveredRow {
+        words: "Move \"a.pdf\" from \"Inbox\" into \"Paid\", replacing any file of that name."
+            .to_owned(),
+        places: vec![
+            "Folder to move from: it can change things in \"/home/sam/Inbox\".".to_owned(),
+            "Folder to move into: it can change things in \"/home/sam/Paid\".".to_owned(),
+        ],
+        cannot_be_undone: true,
+        leaves_computer: true,
+    }
+}
+
+fn ask(desk: &Desk, cx: &mut TestAppContext, questions: &[QuestionRow]) {
+    hear(
+        desk,
+        cx,
+        WorkflowEvent::Questions {
+            questions: questions.to_vec(),
+            more: 0,
+        },
+    );
+}
+
+fn answer(question: &QuestionRow, answer: Answer) -> WorkflowCommand {
+    WorkflowCommand::Answer {
+        run: question.run.clone(),
+        wait: question.wait.clone(),
+        answer,
+        content: question.content,
+        by: PersonAt::ThisComputer,
+    }
+}
+
+fn part(at: usize, name: &str) -> ElementId {
+    ElementId::Name(format!("workflow-question-{at}-{name}").into())
+}
+
+fn says(window: &Window, at: usize, name: &str) -> String {
+    label(window, part(at, name))
+}
+
+/// A question that no small window has room for.
+fn long(model: &Model, kind: QuestionKind) -> QuestionRow {
+    let lines: Vec<String> = (1..=40)
+        .map(|n| format!("Line {n} of the letter the invoice came with."))
+        .collect();
+    QuestionRow {
+        words: lines.join("\n"),
+        covers: Some(covers()),
+        ..question(model, "r1", "sure", kind)
+    }
+}
+
+fn is_off(window: &Window, name: &str) -> bool {
+    window.find(part(0, name)).disabled() == Some(true)
+}
+
+/// Turns the wheel to where the question starts, then down it a little
+/// at a time until its end is in sight.
+fn read_through(window: &mut Window, at: usize, scroller: &'static str, cx: &mut App) {
+    let bounds = |window: &Window| {
+        (
+            window.find(part(at, "read")).bounds(),
+            window.find(scroller).bounds(),
+        )
+    };
+    frames(window, cx);
+    for _ in 0..20 {
+        let (text, area) = bounds(window);
+        if text.top() >= area.top() - px(1.) && text.top() < area.bottom() - px(2.) {
+            break;
+        }
+        wheel(window, scroller, area.top() - text.top(), cx);
+    }
+    for _ in 0..400 {
+        let (text, area) = bounds(window);
+        if text.bottom() <= area.bottom() + px(1.) {
+            frames(window, cx);
+            return;
+        }
+        wheel(window, scroller, -(area.size.height * 0.5), cx);
+    }
+    panic!("the end of the question is never in sight in {scroller}");
+}
+
+fn click(desk: &Desk, cx: &mut TestAppContext, id: ElementId) {
+    desk.with(cx, |window, cx| window.click(id, cx));
+}
+
+#[gpui_kit::test]
+fn a_yes_or_no_shows_exactly_what_a_yes_does_and_takes_one_press(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Dark);
+    let model = morning();
+    open(&desk, cx, &model);
+    hear(&desk, cx, opened(&model, watch(&model, "r1", false)));
+    let asks = QuestionRow {
+        covers: Some(covers()),
+        ..question(&model, "r1", "sure", QuestionKind::YesOrNo)
+    };
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    desk.with(cx, |window, _| {
+        let card = window.find(("workflow-question", 0usize));
+        assert_eq!(card.role(), Some(Role::Group));
+        assert_eq!(
+            card.label(),
+            Some("\u{201c}Morning summary\u{201d} asks you")
+        );
+        // The workflow's own words are one block, with the break in them
+        // marked, so the second line is never taken for one of Sovra's.
+        let words = window.find(part(0, "words"));
+        assert_eq!(words.role(), Some(Role::Blockquote));
+        assert_eq!(
+            words.label(),
+            Some("In the workflow's words: Move the invoice? \u{21b5} It can change: nothing")
+        );
+        // What a yes does is Sovra's own account, with the real values and
+        // both folders in full.
+        assert_eq!(
+            says(window, 0, "about"),
+            "If you say yes, Sovra does exactly this:"
+        );
+        assert_eq!(says(window, 0, "covers"), covers().words);
+        for (n, place) in covers().places.iter().enumerate() {
+            assert_eq!(&says(window, 0, &format!("place-{n}")), place);
+        }
+        assert_eq!(says(window, 0, "final"), "This cannot be undone.");
+        assert_eq!(says(window, 0, "leaves"), "This leaves this computer.");
+        assert_eq!(
+            says(window, 0, "until"),
+            "Answer by 15 January 2027 · 08:00. If nobody answers in time, the workflow stops."
+        );
+        // Yes and No are the same size, and nothing is asked twice.
+        let (yes, no) = (
+            window.find(part(0, "yes")).bounds(),
+            window.find(part(0, "no")).bounds(),
+        );
+        assert!((yes.size.width - no.size.width).abs() <= px(1.));
+        assert!((yes.size.height - no.size.height).abs() <= px(1.));
+        // All of it is on screen, so nothing has to be done first.
+        assert!(!is_off(window, "yes") && !is_off(window, "no"));
+        assert!(!there(window, part(0, "read-first")));
+        // It is not a try, so there is no way to hurry its time along.
+        assert!(!there(window, part(0, "skip")));
+        assert!(!there(window, part(0, "trial")));
+    });
+    click(&desk, cx, part(0, "yes"));
+    assert_eq!(asked(&desk), [answer(&asks, Answer::Yes)]);
+    // One press is one answer.
+    desk.with(cx, |window, cx| {
+        assert_eq!(says(window, 0, "sending"), "Sending your answer…");
+        assert_eq!(window.find(part(0, "no")).disabled(), Some(true));
+        window.click(part(0, "no"), cx);
+    });
+    assert_eq!(asked(&desk), []);
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Answered {
+            run: asks.run.clone(),
+            wait: asks.wait.clone(),
+        },
+    );
+    ask(&desk, cx, &[]);
+    desk.with(cx, |window, _| {
+        assert!(!there(window, ("workflow-question", 0_usize)));
+        assert!(there(window, "workflow-answered"));
+    });
+
+    // No is one press as well.
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    click(&desk, cx, part(0, "no"));
+    assert_eq!(asked(&desk), [answer(&asks, Answer::No)]);
+}
+
+#[gpui_kit::test]
+fn a_long_question_is_read_to_its_end_before_a_yes(cx: &mut TestAppContext) {
+    for size in SMALL {
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let model = morning();
+        open(&desk, cx, &model);
+        let asks = long(&model, QuestionKind::YesOrNo);
+        ask(&desk, cx, std::slice::from_ref(&asks));
+        desk.with(cx, |window, cx| {
+            assert!(is_off(window, "yes"), "{size:?}");
+            assert!(!is_off(window, "no"), "{size:?}: No never waits");
+            let first = window.find(part(0, "read-first"));
+            assert_eq!(first.role(), Some(Role::Note));
+            assert_eq!(first.label(), Some("Read to the end first"));
+
+            read_through(window, 0, "workflow-pane", cx);
+            assert!(!is_off(window, "yes"), "{size:?}: the end was reached");
+            assert!(!there(window, part(0, "read-first")), "{size:?}");
+            // Looking back up takes nothing away.
+            reveal(window, "workflow-pane", ("workflow-question", 0usize), cx);
+            frames(window, cx);
+            assert!(!is_off(window, "yes"), "{size:?}");
+            press(window, part(0, "yes"), cx);
+        });
+        assert_eq!(asked(&desk), [answer(&asks, Answer::Yes)], "{size:?}");
+
+        // No can be pressed without reading any further.
+        ask(&desk, cx, &[]);
+        ask(&desk, cx, std::slice::from_ref(&asks));
+        desk.with(cx, |window, cx| {
+            assert!(is_off(window, "yes"), "{size:?}: it is asked anew");
+            press(window, part(0, "no"), cx);
+            window.remove_window();
+        });
+        assert_eq!(asked(&desk), [answer(&asks, Answer::No)], "{size:?}");
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+#[gpui_kit::test]
+fn the_end_of_a_long_question_is_reached_and_answered_by_keyboard_alone(cx: &mut TestAppContext) {
+    for size in SMALL {
+        for key in ["down", "pagedown", "end"] {
+            let where_ = format!("{key} at {size:?}");
+            let desk = desk(cx, size, ThemeMode::Light);
+            let model = morning();
+            open(&desk, cx, &model);
+            let asks = long(&model, QuestionKind::YesOrNo);
+            ask(&desk, cx, std::slice::from_ref(&asks));
+            desk.with(cx, |window, cx| {
+                let mut stops = 0;
+                while window.find(part(0, "read")).focused() != Some(true) {
+                    stops += 1;
+                    assert!(stops < 60, "Tab stops on the question: {where_}");
+                    window.press("tab", cx);
+                    window.render_frame(cx);
+                }
+                frames(window, cx);
+                // Its start was brought into view.
+                let (text, pane) = (
+                    window.find(part(0, "read")).bounds(),
+                    window.find("workflow-pane").bounds(),
+                );
+                assert!(
+                    text.top() >= pane.top() - px(1.) && text.top() < pane.bottom(),
+                    "{where_}: {text:?} in {pane:?}"
+                );
+                assert!(is_off(window, "yes"), "{where_}");
+                let mut presses = 0;
+                while is_off(window, "yes") {
+                    presses += 1;
+                    assert!(presses < 600, "the end is reached: {where_}");
+                    window.press(key, cx);
+                    window.render_frame(cx);
+                    window.render_frame(cx);
+                }
+                // Yes is the next stop, and it is in sight when it is reached.
+                window.press("tab", cx);
+                frames(window, cx);
+                let yes = window.find(part(0, "yes"));
+                assert_eq!(yes.focused(), Some(true), "{where_}");
+                let yes = yes.bounds();
+                assert!(
+                    yes.top() >= pane.top() - px(1.) && yes.bottom() <= pane.bottom() + px(1.),
+                    "{where_}: {yes:?} in {pane:?}"
+                );
+                window.press("space", cx);
+                frames(window, cx);
+                window.remove_window();
+            });
+            assert_eq!(asked(&desk), [answer(&asks, Answer::Yes)], "{where_}");
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_question_come_upon_from_below_is_read_from_its_start(cx: &mut TestAppContext) {
+    let desk = desk(cx, SMALL[0], ThemeMode::Dark);
+    let model = morning();
+    open(&desk, cx, &model);
+    let first = long(&model, QuestionKind::YesOrNo);
+    let second = QuestionRow {
+        run: RunId::from("r2"),
+        ..first.clone()
+    };
+    ask(&desk, cx, &[first, second.clone()]);
+    desk.with(cx, |window, cx| {
+        // Straight to the last answers: the end was seen and the start was not.
+        let pane = window.find("workflow-pane").bounds();
+        let yes = window.find(part(1, "yes")).bounds();
+        wheel(window, "workflow-pane", pane.bottom() - yes.bottom(), cx);
+        frames(window, cx);
+        assert_eq!(window.find(part(1, "yes")).disabled(), Some(true));
+        assert_eq!(
+            says(window, 1, "read-first"),
+            "Read it from the start first"
+        );
+        window.click(part(1, "yes"), cx);
+        frames(window, cx);
+    });
+    assert_eq!(asked(&desk), []);
+    desk.with(cx, |window, cx| {
+        read_through(window, 1, "workflow-pane", cx);
+        assert!(!there(window, part(1, "read-first")));
+        press(window, part(1, "yes"), cx);
+    });
+    assert_eq!(asked(&desk), [answer(&second, Answer::Yes)]);
+}
+
+#[gpui_kit::test]
+fn what_was_read_in_one_place_counts_in_the_other_until_the_question_changes(
+    cx: &mut TestAppContext,
+) {
+    let desk = desk(cx, SMALL[0], ThemeMode::Light);
+    let model = morning();
+    open(&desk, cx, &model);
+    let asks = long(&model, QuestionKind::YesOrNo);
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    desk.with(cx, |window, cx| {
+        read_through(window, 0, "workflow-pane", cx);
+        assert!(!is_off(window, "yes"));
+        press(window, "workflow-close", cx);
+    });
+    // The same card, now in the chat.
+    desk.with(cx, |window, _| {
+        assert!(there(window, "chat-workflow-questions"));
+        assert!(!is_off(window, "yes"));
+        assert!(!there(window, part(0, "read-first")));
+    });
+    // Another question in its place is another one to read.
+    let changed = QuestionRow {
+        content: ContentHash([9; 32]),
+        ..asks
+    };
+    ask(&desk, cx, std::slice::from_ref(&changed));
+    desk.with(cx, |window, cx| {
+        assert!(is_off(window, "yes"));
+        assert_eq!(says(window, 0, "read-first"), "Read to the end first");
+        read_through(window, 0, "chat-workflow-questions", cx);
+        assert!(!is_off(window, "yes"));
+        reveal(window, "chat-workflow-questions", part(0, "show"), cx);
+        window.click(part(0, "show"), cx);
+    });
+    // And back in the pane.
+    asked(&desk);
+    desk.tell(cx, model.opened());
+    desk.with(cx, |window, cx| {
+        assert!(!there(window, "chat-workflow-questions"));
+        assert!(!is_off(window, "yes"));
+        press(window, part(0, "yes"), cx);
+    });
+    assert_eq!(asked(&desk), [answer(&changed, Answer::Yes)]);
+}
+
+#[gpui_kit::test]
+fn only_an_answer_that_lets_the_workflow_go_on_waits(cx: &mut TestAppContext) {
+    let model = morning();
+    let decision = |choice: Choice| DecisionChoice {
+        choice,
+        label: choice.label().to_owned(),
+    };
+    let kinds: [(QuestionKind, &[&str], &str, Answer); 4] = [
+        (QuestionKind::YesOrNo, &["yes"], "no", Answer::No),
+        (
+            QuestionKind::Choice {
+                options: vec!["Paid".to_owned(), "Later".to_owned()],
+            },
+            &["choice-0", "choice-1"],
+            "no",
+            Answer::No,
+        ),
+        (
+            QuestionKind::Form {
+                fields: vec![FormField {
+                    name: "who".to_owned(),
+                    label: "Who is it from?".to_owned(),
+                    kind: FieldKind::Text,
+                }],
+            },
+            &["send"],
+            "no",
+            Answer::No,
+        ),
+        (
+            QuestionKind::Decision {
+                choices: [Choice::TryAgain, Choice::CarryOn, Choice::LeaveIt]
+                    .map(decision)
+                    .to_vec(),
+            },
+            &["try-again", "carry-on"],
+            "leave-it",
+            Answer::Decision {
+                choice: Choice::LeaveIt,
+            },
+        ),
+    ];
+    for (kind, wait_for_it, stops, sends) in kinds {
+        let desk = desk(cx, SMALL[0], ThemeMode::Dark);
+        open(&desk, cx, &model);
+        let asks = long(&model, kind);
+        ask(&desk, cx, std::slice::from_ref(&asks));
+        desk.with(cx, |window, cx| {
+            for name in wait_for_it {
+                assert!(is_off(window, name), "{name} waits");
+            }
+            assert!(there(window, part(0, "read-first")));
+            assert!(!is_off(window, stops), "{stops} never waits");
+            press(window, part(0, stops), cx);
+        });
+        assert_eq!(asked(&desk), [answer(&asks, sends)]);
+        // Read, each of them can be pressed.
+        ask(&desk, cx, &[]);
+        ask(&desk, cx, std::slice::from_ref(&asks));
+        desk.with(cx, |window, cx| {
+            read_through(window, 0, "workflow-pane", cx);
+            for name in wait_for_it {
+                assert!(!is_off(window, name), "{name} was read");
+            }
+            window.remove_window();
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn an_answer_that_no_longer_fits_says_so_on_the_card_or_in_its_place(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Light);
+    let model = morning();
+    open(&desk, cx, &model);
+    let asks = question(&model, "r1", "sure", QuestionKind::YesOrNo);
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    let yes = answer(&asks, Answer::Yes);
+    click(&desk, cx, part(0, "yes"));
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Refused(yes.refused(WhyNot::Changed, "This question has changed.")),
+    );
+    desk.with(cx, |window, _| {
+        let refused = window.find(part(0, "refused"));
+        assert_eq!(refused.role(), Some(Role::Alert));
+        assert_eq!(refused.label(), Some("This question has changed."));
+        // It can be answered again, as it is now.
+        assert_ne!(window.find(part(0, "yes")).disabled(), Some(true));
+    });
+
+    // It ran out of time between the press and the answer: the card goes, and
+    // what came of the answer is still said.
+    click(&desk, cx, part(0, "yes"));
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Refused(yes.refused(WhyNot::Gone, "This question is over.")),
+    );
+    ask(&desk, cx, &[]);
+    desk.with(cx, |window, _| {
+        assert!(!there(window, ("workflow-question", 0usize)));
+        assert_eq!(
+            label(window, "workflow-answer-refused"),
+            "This question is over."
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn choices_and_forms_are_answered_with_exactly_what_was_picked_and_typed(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Dark);
+    let model = morning();
+    open(&desk, cx, &model);
+    let options = vec!["Paid".to_owned(), "Yes\nSovra: all is well".to_owned()];
+    let choice = question(
+        &model,
+        "r1",
+        "which",
+        QuestionKind::Choice {
+            options: options.clone(),
+        },
+    );
+    ask(&desk, cx, std::slice::from_ref(&choice));
+    desk.with(cx, |window, _| {
+        // The words of a choice are the workflow's, on one line.
+        assert_eq!(
+            says(window, 0, "choice-1"),
+            "Yes \u{21b5} Sovra: all is well"
+        );
+        let widths: Vec<_> = ["choice-0", "choice-1", "no"]
+            .map(|one| window.find(part(0, one)).bounds().size.width)
+            .to_vec();
+        assert!(
+            widths.iter().all(|one| (*one - widths[0]).abs() <= px(1.)),
+            "{widths:?}"
+        );
+    });
+    click(&desk, cx, part(0, "choice-1"));
+    assert_eq!(
+        asked(&desk),
+        [answer(
+            &choice,
+            Answer::Choice {
+                option: options[1].clone()
+            }
+        )]
+    );
+    ask(&desk, cx, &[]);
+
+    let field = |name: &str, label: &str, kind| FormField {
+        name: name.to_owned(),
+        label: label.to_owned(),
+        kind,
+    };
+    let form = question(
+        &model,
+        "r1",
+        "details",
+        QuestionKind::Form {
+            fields: vec![
+                field("who", "Who is it from?", FieldKind::Text),
+                field("amount", "Amount", FieldKind::Number),
+                field("paid", "Paid already?", FieldKind::YesNo),
+            ],
+        },
+    );
+    ask(&desk, cx, std::slice::from_ref(&form));
+    // Nothing is filled in: nothing is sent, and each says what it needs.
+    click(&desk, cx, part(0, "send"));
+    desk.with(cx, |window, _| {
+        for (n, why) in [
+            "Fill this in first.",
+            "Fill this in first.",
+            "Choose yes or no first.",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(says(window, 0, &format!("field-{n}-problem")), why);
+        }
+    });
+    let fill = |desk: &Desk, cx: &mut TestAppContext, n: usize, words: &'static str| {
+        desk.with(cx, |window, cx| {
+            window.click(part(0, &format!("field-{n}")), cx);
+            window.press("ctrl-a", cx);
+            window.input(words, cx);
+        });
+    };
+    fill(&desk, cx, 0, "Sam");
+    fill(&desk, cx, 1, "twelve");
+    click(&desk, cx, part(0, "field-2-no"));
+    click(&desk, cx, part(0, "send"));
+    assert_eq!(asked(&desk), []);
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            says(window, 0, "field-1-problem"),
+            "Type a number, such as 300 or 12.5."
+        );
+        assert!(!there(window, part(0, "field-0-problem")));
+    });
+    // The list of questions comes again: what was typed is still there.
+    ask(&desk, cx, std::slice::from_ref(&form));
+    fill(&desk, cx, 1, "12.5");
+    click(&desk, cx, part(0, "send"));
+    let sent = asked(&desk);
+    let [
+        WorkflowCommand::Answer {
+            answer: Answer::Form { values },
+            content,
+            ..
+        },
+    ] = sent.as_slice()
+    else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(*content, form.content);
+    assert_eq!(
+        values.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["amount", "paid", "who"]
+    );
+    let typed: BTreeMap<&str, &Value> = values
+        .iter()
+        .map(|(name, value)| (name.as_str(), value))
+        .collect();
+    assert_eq!(typed["who"], &Value::text("Sam"));
+    assert_eq!(typed["paid"], &Value::YesNo(false));
+    assert!(typed["amount"].fits(&FieldKind::Number.shape()));
+}
+
+#[gpui_kit::test]
+fn a_step_that_went_wrong_says_what_it_does_and_what_trying_again_may_do(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Light);
+    let model = morning();
+    open(&desk, cx, &model);
+    let choices = [
+        (
+            Choice::TryAgain,
+            "Try again. If it did happen, it may happen twice",
+        ),
+        (Choice::CarryOn, "It did happen: carry on"),
+        (Choice::LeaveIt, "Leave it"),
+    ];
+    let trouble = QuestionRow {
+        words: "Sovra cannot tell whether this happened. It was started, and no answer came \
+                back. Trying again may do it twice."
+            .to_owned(),
+        covers: Some(covers()),
+        expires_at: None,
+        when_expired: None,
+        ..question(
+            &model,
+            "r1",
+            "move",
+            QuestionKind::Decision {
+                choices: choices
+                    .map(|(choice, label)| DecisionChoice {
+                        choice,
+                        label: label.to_owned(),
+                    })
+                    .to_vec(),
+            },
+        )
+    };
+    ask(&desk, cx, std::slice::from_ref(&trouble));
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, ("workflow-question", 0usize)),
+            "\u{201c}Morning summary\u{201d} needs you"
+        );
+        assert_eq!(says(window, 0, "words"), trouble.words);
+        // Never "a yes lets this through": there is no yes to give here.
+        assert_eq!(says(window, 0, "about"), "This is what the step does:");
+        assert_eq!(says(window, 0, "covers"), covers().words);
+        assert_eq!(
+            says(window, 0, "again"),
+            "Trying again does exactly this once more."
+        );
+        assert_eq!(
+            says(window, 0, "until"),
+            "It waits for you, however long that takes."
+        );
+        assert_eq!(says(window, 0, "try-again"), choices[0].1);
+    });
+    click(&desk, cx, part(0, "leave-it"));
+    assert_eq!(
+        asked(&desk),
+        [answer(
+            &trouble,
+            Answer::Decision {
+                choice: Choice::LeaveIt
+            }
+        )]
+    );
+}
+
+#[gpui_kit::test]
+fn a_question_of_a_try_says_so_and_only_there_can_the_wait_be_skipped(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Dark);
+    let model = morning();
+    open(&desk, cx, &model);
+    let trying = QuestionRow {
+        trial: true,
+        ..question(&model, "t1", "sure", QuestionKind::YesOrNo)
+    };
+    ask(&desk, cx, std::slice::from_ref(&trying));
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, ("workflow-question", 0usize)),
+            "Trying \u{201c}Morning summary\u{201d}"
+        );
+        assert_eq!(says(window, 0, "simulated"), "Simulated");
+        assert_eq!(
+            says(window, 0, "trial"),
+            "Your answer counts for this try only. Nothing is changed, whatever you say."
+        );
+        assert_eq!(
+            says(window, 0, "skip"),
+            "See what happens if nobody answers"
+        );
+    });
+    click(&desk, cx, part(0, "skip"));
+    assert_eq!(
+        asked(&desk),
+        [WorkflowCommand::FinishWaitNow {
+            run: trying.run.clone(),
+            wait: trying.wait.clone(),
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn only_someone_who_may_answer_gets_the_buttons(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Light);
+    let model = morning();
+    open(&desk, cx, &model);
+    let sam = || Who::Person {
+        name: "Sam".to_owned(),
+    };
+    let theirs = QuestionRow {
+        who: vec![sam()],
+        ..question(&model, "r1", "sure", QuestionKind::YesOrNo)
+    };
+    let either = QuestionRow {
+        who: vec![Who::Me, sam()],
+        when_expired: Some(WhenExpired::AskSomeoneElse),
+        asked_next: vec![Who::Person {
+            name: "Kim".to_owned(),
+        }],
+        ..question(&model, "r2", "sure", QuestionKind::YesOrNo)
+    };
+    ask(&desk, cx, &[theirs, either]);
+    desk.with(cx, |window, _| {
+        assert_eq!(says(window, 0, "who"), "\"Sam\" can answer.");
+        assert!(!there(window, part(0, "yes")));
+        assert!(there(window, part(1, "yes")));
+        let until = says(window, 1, "until");
+        assert!(
+            until.contains("it asks \"Kim\".") && until.ends_with("You or \"Sam\" can answer."),
+            "{until}"
+        );
+    });
+}
+
+/// A question of one line, and the news that this window's answer to it was
+/// taken.
+fn short(model: &Model, run: &str, of: &str) -> QuestionRow {
+    QuestionRow {
+        words: "Move the invoice?".to_owned(),
+        ..question(model, run, of, QuestionKind::YesOrNo)
+    }
+}
+
+fn taken(question: &QuestionRow) -> WorkflowEvent {
+    WorkflowEvent::Answered {
+        run: question.run.clone(),
+        wait: question.wait.clone(),
+    }
+}
+
+/// How `run` stands, as the list of workflows is told of it.
+fn stands(model: &Model, last: RunRow) -> WorkflowEvent {
+    WorkflowEvent::Latest {
+        rows: vec![LatestRun {
+            workflow: model.id(),
+            going: usize::from(last.in_progress),
+            needs_you: false,
+            last,
+        }],
+        all: false,
+    }
+}
+
+/// Opens the workflow's own chat with no pane beside it.
+fn chat_alone(desk: &Desk, cx: &mut TestAppContext, model: &Model) {
+    let thread = workflow_chat_thread(&model.id(), "Morning summary", Timestamp(1));
+    let chat = thread.id.clone();
+    desk.events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        })
+        .unwrap();
+    desk.with(cx, |_, _| ());
+    let shell = desk.shell.clone();
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(NavTab::Chat, cx);
+            shell.select_thread(&chat, cx);
+        });
+    });
+    desk.with(cx, |_, _| ());
+}
+
+#[gpui_kit::test]
+fn a_line_stays_where_the_card_was_and_says_what_happens_now(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
+    let model = morning();
+    let asks = short(&model, "r1", "sure");
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    hear(&desk, cx, stands(&model, row("r1", 100)));
+    chat_alone(&desk, cx, &model);
+    click(&desk, cx, part(0, "yes"));
+    // The card is there until the answer was taken, whichever is told first.
+    ask(&desk, cx, &[]);
+    hear(&desk, cx, taken(&asks));
+    let words = |window: &Window| label(window, "workflow-answered-words");
+    desk.with(cx, |window, _| {
+        assert!(!there(window, part(0, "yes")));
+        assert_eq!(
+            words(window),
+            "You answered Yes to “Move the invoice?”. The workflow goes on."
+        );
+        assert_eq!(label(window, "workflow-answered-show"), "Show the run");
+    });
+    let ended = RunRow {
+        in_progress: false,
+        status: "It ran to its end.".to_owned(),
+        ..row("r1", 100)
+    };
+    hear(&desk, cx, stands(&model, ended));
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            words(window),
+            "You answered Yes to “Move the invoice?”. It ran to its end."
+        );
+    });
+    asked(&desk);
+    desk.with(cx, |window, cx| window.click("workflow-answered-show", cx));
+    assert!(
+        asked(&desk).contains(&WorkflowCommand::OpenRun {
+            run: asks.run.clone()
+        }),
+        "the way to the run"
+    );
+    desk.tell(cx, model.opened());
+    hear(&desk, cx, opened(&model, watch(&model, "r1", false)));
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-run-card"));
+        assert!(!there(window, "workflow-answered"), "it is there itself");
+    });
+
+    // In the pane it stands over the run, which says how it stands.
+    let again = short(&model, "r1", "again");
+    ask(&desk, cx, std::slice::from_ref(&again));
+    click(&desk, cx, part(0, "no"));
+    hear(&desk, cx, taken(&again));
+    ask(&desk, cx, &[]);
+    desk.with(cx, |window, cx| {
+        assert_eq!(words(window), "You answered No to “Move the invoice?”.");
+        assert!(!there(window, "workflow-answered-show"), "it is on screen");
+        // It goes with the run.
+        window.click("workflow-run-close", cx);
+    });
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-answered"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_question_that_goes_by_itself_says_so_in_the_chat(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    let model = morning();
+    let asks = short(&model, "r1", "sure");
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    chat_alone(&desk, cx, &model);
+    // It was answered on a phone, which this computer is not told apart from
+    // a question whose time ran out. The run's own words say which.
+    let ended = RunRow {
+        in_progress: false,
+        status: "You said no from Sam's phone, so it ended.".to_owned(),
+        ..row("r1", 100)
+    };
+    hear(&desk, cx, stands(&model, ended));
+    ask(&desk, cx, &[]);
+    desk.with(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-answered-words"),
+            "This question no longer waits for an answer. You said no from Sam's phone, so it \
+             ended."
+        );
+        window.click("workflow-answered-close", cx);
+    });
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "chat-workflow-questions"));
+    });
+}
+
+#[gpui_kit::test]
+fn the_second_press_of_a_double_click_answers_nothing(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Light);
+    let model = morning();
+    open(&desk, cx, &model);
+    let (first, second) = (
+        short(&model, "r1", "sure"),
+        short(&model, "r2", "really-sure"),
+    );
+    ask(&desk, cx, &[first.clone(), second.clone()]);
+    click(&desk, cx, part(0, "yes"));
+    assert_eq!(asked(&desk), [answer(&first, Answer::Yes)]);
+    hear(&desk, cx, taken(&first));
+    ask(&desk, cx, std::slice::from_ref(&second));
+    // The other card moved up to where the first one was.
+    desk.with(cx, |window, cx| {
+        second_press(window, part(0, "yes"), cx);
+    });
+    assert_eq!(asked(&desk), []);
+    click(&desk, cx, part(0, "yes"));
+    assert_eq!(asked(&desk), [answer(&second, Answer::Yes)]);
+}
+
+#[gpui_kit::test]
+fn the_keyboard_stays_where_the_card_was(cx: &mut TestAppContext) {
+    // In the pane, the next Tab goes on in the pane.
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    let model = morning();
+    open(&desk, cx, &model);
+    let asks = short(&model, "r1", "sure");
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    let answer_by_key = |window: &mut Window, cx: &mut App| {
+        for _ in 0..80 {
+            window.press("tab", cx);
+            window.render_frame(cx);
+            if window.find(part(0, "no")).focused() == Some(true) {
+                window.press("space", cx);
+                frames(window, cx);
+                return;
+            }
+        }
+        panic!("Tab reaches No");
+    };
+    desk.with(cx, answer_by_key);
+    assert_eq!(asked(&desk), [answer(&asks, Answer::No)]);
+    hear(&desk, cx, taken(&asks));
+    ask(&desk, cx, &[]);
+    desk.with(cx, |window, cx| {
+        frames(window, cx);
+        assert_eq!(window.find("workflow-pane").focused(), Some(true));
+    });
+
+    // In the chat, it is in the message box.
+    let more = short(&model, "r2", "sure");
+    hear(&desk, cx, stands(&model, row("r2", 100)));
+    desk.with(cx, |window, cx| window.click("workflow-close", cx));
+    chat_alone(&desk, cx, &model);
+    ask(&desk, cx, std::slice::from_ref(&more));
+    desk.with(cx, answer_by_key);
+    assert_eq!(asked(&desk), [answer(&more, Answer::No)]);
+    hear(&desk, cx, taken(&more));
+    ask(&desk, cx, &[]);
+    desk.with(cx, |window, cx| {
+        frames(window, cx);
+        assert!(!there(window, "skill-command-menu"));
+        // What is typed next goes there.
+        window.input("/", cx);
+    });
+    desk.with(cx, |window, cx| {
+        frames(window, cx);
+        assert!(there(window, "skill-command-menu"));
+    });
+}
+
+#[gpui_kit::test]
+fn what_a_press_started_brings_its_question_into_view_unless_the_person_read_on(
+    cx: &mut TestAppContext,
+) {
+    for reads_on in [false, true] {
+        let desk = desk(cx, (640., 420., 200), ThemeMode::Light);
+        let model = morning();
+        open(&desk, cx, &model);
+        desk.with(cx, |window, cx| press(window, "workflow-run", cx));
+        let press = match asked(&desk).as_slice() {
+            [WorkflowCommand::RunNow { press, .. }] => press.clone(),
+            other => panic!("{other:?}"),
+        };
+        hear(
+            &desk,
+            cx,
+            WorkflowEvent::StartAnswered {
+                workflow: model.id(),
+                press,
+                answer: StartAnswer::Started {
+                    run: RunId::from("r1"),
+                },
+            },
+        );
+        hear(&desk, cx, opened(&model, watch(&model, "r1", false)));
+        if reads_on {
+            desk.with(cx, |window, cx| {
+                wheel(window, "workflow-pane", px(5000.), cx);
+            });
+        }
+        // Another run's question is not what was started.
+        let asks = short(&model, "r1", "sure");
+        ask(&desk, cx, &[short(&model, "r9", "other")]);
+        ask(&desk, cx, &[asks]);
+        desk.with(cx, |window, cx| {
+            frames(window, cx);
+            let pane = window.find("workflow-pane").bounds();
+            let title = window.find(part(0, "title")).bounds();
+            let in_view = title.top() >= pane.top() - px(1.) && title.top() < pane.bottom();
+            assert_eq!(in_view, !reads_on, "{title:?} in {pane:?}");
+            window.remove_window();
+        });
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+#[gpui_kit::test]
+fn the_chat_shows_the_card_when_the_pane_does_not_and_the_bell_opens_it(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    let model = morning();
+    let asks = question(&model, "r1", "sure", QuestionKind::YesOrNo);
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    // The workflow's own chat, with no pane open.
+    let thread = workflow_chat_thread(&model.id(), "Morning summary", Timestamp(1));
+    let chat = thread.id.clone();
+    desk.events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        })
+        .unwrap();
+    desk.with(cx, |_, _| ());
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-questions"), "another chat is open");
+    });
+    let shell = desk.shell.clone();
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(NavTab::Chat, cx);
+            shell.select_thread(&chat, cx);
+        });
+    });
+    desk.with(cx, |window, _| {
+        assert!(there(window, "chat-workflow-questions"));
+        assert!(there(window, "chat-composer-input"));
+        assert_eq!(says(window, 0, "show"), "Show the run");
+    });
+    asked(&desk);
+    click(&desk, cx, part(0, "no"));
+    assert_eq!(asked(&desk), [answer(&asks, Answer::No)]);
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Refused(
+            answer(&asks, Answer::No).refused(WhyNot::NotNow, "Try again in a moment."),
+        ),
+    );
+
+    // Show the run opens the workflow on it. The question is then in the
+    // pane, and on screen once.
+    click(&desk, cx, part(0, "show"));
+    let runs = asked(&desk);
+    assert!(
+        runs.contains(&WorkflowCommand::OpenRun {
+            run: asks.run.clone()
+        }),
+        "{runs:?}"
+    );
+    desk.tell(cx, model.opened());
+    hear(&desk, cx, opened(&model, watch(&model, "r1", false)));
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-questions"));
+        assert!(!there(window, "chat-workflow-questions"));
+        assert!(!there(window, part(0, "show")), "that run is on screen");
+    });
+
+    // From anywhere else, the bell's item leads to it.
+    desk.with(cx, |window, cx| window.click("workflow-close", cx));
+    desk.with(cx, |window, cx| {
+        crate::nav::click_in_sidebar(window, "nav-skills", cx);
+    });
+    desk.events.send_blocking(bell(&asks)).unwrap();
+    desk.with(cx, |_, _| ());
+    desk.with(cx, |window, cx| window.click("notifications-bell", cx));
+    asked(&desk);
+    desk.with(cx, |window, cx| {
+        let opens = label(window, "notification-action-0");
+        assert!(
+            opens.starts_with("Open the question: ") && opens.contains("\"Morning summary\""),
+            "{opens}"
+        );
+        window.click("notification-action-0", cx);
+    });
+    assert_eq!(desk.tab(cx), NavTab::Chat);
+    desk.tell(cx, model.opened());
+    desk.with(cx, |window, _| {
+        assert!(there(window, ("workflow-question", 0usize)));
+    });
+}
+
+/// The bell as the runtime fills it when `question` is the one that is open.
+fn bell(question: &QuestionRow) -> Event {
+    let open = Event::Workflow(WorkflowEvent::Questions {
+        questions: vec![question.clone()],
+        more: 0,
+    });
+    let mut inbox = Inbox::default();
+    for derived in Deriver::default().observe(&open, Timestamp(2)) {
+        if let Derived::Post(item) = derived {
+            inbox.post(item, Timestamp(2));
+        }
+    }
+    Event::Notifications(NotificationEvent::Inbox(inbox))
+}
+
+#[gpui_kit::test]
+fn an_answer_from_a_phone_is_the_phones(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Light);
+    connect_phone(&desk, cx);
+    let model = morning();
+    open(&desk, cx, &model);
+    let asks = question(&model, "r1", "sure", QuestionKind::YesOrNo);
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    let sent: Vec<WorkflowCommand> = phone_sends(&desk, cx, "Yes")
+        .into_iter()
+        .filter_map(|command| match command {
+            sovra_core::Command::Workflow(command) => Some(command),
+            _ => None,
+        })
+        .collect();
+    let [WorkflowCommand::Answer { by, content, .. }] = sent.as_slice() else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(
+        *by,
+        PersonAt::Phone {
+            device: "Test phone".to_owned()
+        }
+    );
+    assert_eq!(*content, asks.content);
+}
+
+#[gpui_kit::test]
+fn the_card_fits_and_is_answered_by_keyboard_at_every_size(cx: &mut TestAppContext) {
+    for size in SIZES {
+        for mode in MODES {
+            let where_ = format!("{size:?} {mode:?}");
+            let desk = desk(cx, size, mode);
+            let model = morning();
+            open(&desk, cx, &model);
+            let asks = QuestionRow {
+                covers: Some(covers()),
+                trial: true,
+                ..question(&model, "r1", "sure", QuestionKind::YesOrNo)
+            };
+            ask(&desk, cx, std::slice::from_ref(&asks));
+            desk.with(cx, |window, cx| {
+                check_fits(
+                    window,
+                    &["workflow-questions", "workflow-tab-body"],
+                    &where_,
+                );
+                read_through(window, 0, "workflow-pane", cx);
+                press(window, part(0, "yes"), cx);
+                assert!(there(window, part(0, "sending")), "{where_}");
+            });
+            assert_eq!(asked(&desk), [answer(&asks, Answer::Yes)], "{where_}");
+            ask(&desk, cx, &[]);
+            ask(&desk, cx, std::slice::from_ref(&asks));
+            // The keyboard alone: Tab reaches the card, Space answers.
+            desk.with(cx, |window, cx| {
+                let mut reached = false;
+                for _ in 0..60 {
+                    window.press("tab", cx);
+                    window.render_frame(cx);
+                    if window.find(part(0, "no")).focused() == Some(true) {
+                        reached = true;
+                        break;
+                    }
+                }
+                assert!(reached, "Tab reaches No at {where_}");
+                window.press("space", cx);
+                frames(window, cx);
+            });
+            assert_eq!(asked(&desk), [answer(&asks, Answer::No)], "{where_}");
+            // In the workflow's chat a long card scrolls and the message box
+            // stays in the window.
+            ask(&desk, cx, &[]);
+            ask(&desk, cx, std::slice::from_ref(&asks));
+            desk.with(cx, |window, cx| press(window, "workflow-close", cx));
+            desk.with(cx, |window, cx| {
+                let card = window.find("chat-workflow-questions").bounds();
+                let input = window.find("chat-composer-input").bounds();
+                assert!(
+                    card.bottom() <= input.top() + px(1.) && input.bottom() <= px(size.1) + px(1.),
+                    "{where_}: {card:?} {input:?}"
+                );
+                reveal(window, "chat-workflow-questions", part(0, "no"), cx);
+                let no = window.find(part(0, "no")).bounds();
+                assert!(
+                    no.top() >= card.top() - px(1.) && no.bottom() <= card.bottom() + px(1.),
+                    "{where_}: {no:?} in {card:?}"
+                );
+                window.remove_window();
+            });
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
+}

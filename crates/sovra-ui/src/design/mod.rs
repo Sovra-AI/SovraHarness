@@ -7,6 +7,7 @@ mod palette;
 mod paragraph;
 mod responsive;
 pub(crate) mod scan_code;
+mod sight;
 mod spinner;
 mod styles;
 mod tokens;
@@ -29,6 +30,7 @@ pub use responsive::{
     ColumnFit, WidthClass, columns_probe, columns_that_fit, fit_within, initial_window_bounds,
     interface_scale, is_short_window, on_screen, set_interface_scale, width_probe, window_room,
 };
+pub use sight::{Sight, scroll_by, scroll_by_key, sight_probe};
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{
     FitsPane, SovraStyled, Surface, TextRole, bar_button, button, markdown_style, page_header,

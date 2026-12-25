@@ -28,7 +28,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
+    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, PinchEvent, Pixels, Point, Render, Role,
     ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled as _,
@@ -55,6 +55,11 @@ pub(super) const fn kind_icon(kind: BoxKind) -> IconName {
 /// The icon of each mark, from the same one table.
 pub(super) const fn mark_icon(mark: Mark) -> IconName {
     state::mark_icon(mark)
+}
+
+/// The colour of a state's icon. The word beside it says the same.
+pub(super) fn state_ink(state: StepState, cx: &App) -> Hsla {
+    boxes::tone_ink(state.tone(), cx)
 }
 
 /// What the person did in the picture. The picture has changed nothing: the

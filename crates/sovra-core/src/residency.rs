@@ -125,14 +125,12 @@ impl Residency {
         sentence
     }
 
-    /// Everything that ends when Sovra quits, one line each. Empty when nothing does.
+    /// Everything that stops when Sovra quits, one line each. Empty when nothing
+    /// does. An update stops the same things, and asks first when there are any.
+    /// What only rests meanwhile is in [`Self::will_go_on`].
     pub fn will_stop(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        let mut counted = |count: usize, one: &str, many: &str| match count {
-            0 => {}
-            1 => lines.push(format!("1 {one}")),
-            _ => lines.push(format!("{count} {many}")),
-        };
+        let mut counted = |count, one, many| lines.extend(how_many(count, one, many));
         counted(
             self.working,
             "session that is working",
@@ -151,22 +149,29 @@ impl Residency {
             "reply that is being written",
             "replies that are being written",
         );
-        // A run is kept step by step, so quitting does not end it: it waits,
-        // and carries on when Sovra is opened again. Until then it does
-        // nothing, and a question's time keeps running.
-        counted(
-            self.workflows,
-            "workflow run, until Sovra is opened again",
-            "workflow runs, until Sovra is opened again",
-        );
-        counted(
-            self.workflow_questions,
-            "workflow waiting for your answer, until Sovra is opened again",
-            "workflows waiting for your answer, until Sovra is opened again",
-        );
         if self.training {
             lines.push("Training".to_owned());
         }
+        lines
+    }
+
+    /// Everything that rests while Sovra is closed and goes on by itself when it
+    /// is opened again, one line each. A workflow run is kept step by step, so
+    /// quitting does not end it: until then it does nothing, and a question's
+    /// time keeps running. Phone access that was left on is remembered.
+    pub fn will_go_on(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut counted = |count, one, many| lines.extend(how_many(count, one, many));
+        counted(
+            self.workflows,
+            "workflow that is running",
+            "workflows that are running",
+        );
+        counted(
+            self.workflow_questions,
+            "workflow that needs you",
+            "workflows that need you",
+        );
         if self.phone_access {
             lines.push("Phone access".to_owned());
         }
@@ -190,22 +195,18 @@ impl Residency {
         )
     }
 
-    /// Everything an update would stop for good, one line each: phone access comes
-    /// back by itself when the new version starts, and so do workflow runs, which
-    /// carry on from where they were. An update with any asks first.
-    pub fn update_stops(&self) -> Vec<String> {
-        Self {
-            phone_access: false,
-            workflows: 0,
-            workflow_questions: 0,
-            ..*self
-        }
-        .will_stop()
-    }
-
     /// What a notice says each later time the window closes while something runs.
     pub fn closed_notice(&self) -> String {
         format!("{} Open Sovra to see it or to stop it.", self.sentence())
+    }
+}
+
+/// "1 open terminal", "3 open terminals", and nothing for none.
+fn how_many(count: usize, one: &str, many: &str) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        _ => Some(format!("{count} {many}")),
     }
 }
 

@@ -1,0 +1,403 @@
+//! A run on screen, live or long over: how it stands, and its steps in the
+//! picture and in the list.
+//!
+//! While a run is looked at, the picture and the list show the workflow the
+//! run was made from, which can be another version than the one being worked
+//! on, and neither can be changed. **Back to editing** in the bar over the
+//! pane (`running.rs`) puts the workflow as it is now back.
+
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::{
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+};
+use sovra_core::workflow_desk::WorkflowView;
+use sovra_core::workflow_runs::{MadeFrom, RunWatch, RunsState};
+use sovra_core::workflows::{
+    FlowScene, Report, RunId, Sentence, StartedBy, StepId, StepView, layout, sentences,
+};
+
+use super::{Tab, WorkflowPane};
+use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
+use crate::workflow_panel::parts::{self, Sign, Tone};
+use crate::workflow_panel::{RunSteps, StepState, run_step, words};
+
+/// What the picture and the list show.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) enum Drawn {
+    /// The workflow as it is now, to be worked on.
+    #[default]
+    Working,
+    /// The workflow a run was made from, and its sentences.
+    Run { run: RunId, lines: Vec<Sentence> },
+}
+
+impl WorkflowPane {
+    /// Whether a run is looked at, so nothing here can be changed.
+    pub(super) const fn looking_at_a_run(&self) -> bool {
+        self.running.shown.is_some()
+    }
+
+    /// Draws the run that is looked at in the picture and the list, each step
+    /// with its state. Nothing changes while the run has not arrived.
+    pub(super) fn draw_run(&mut self, runs: &RunsState, cx: &mut Context<Self>) {
+        let Some(watched) = self.shown_in(runs) else {
+            return;
+        };
+        let steps = RunSteps::new(&watched.steps, self.zone.clone());
+        let run = watched.run.clone();
+        let states = watched
+            .steps
+            .iter()
+            .map(|step| (step.step.clone(), StepState::from(step.state)))
+            .collect();
+        let drawn = matches!(&self.drawn, Drawn::Run { run: of, .. } if *of == run);
+        if !drawn && let Some(definition) = runs.made_from().and_then(MadeFrom::definition) {
+            let lines = sentences(definition, &self.catalogue, &self.zone);
+            let scene = layout(definition, &self.catalogue, &self.zone);
+            if self
+                .selected
+                .as_ref()
+                .is_some_and(|step| definition.find(step).is_none())
+            {
+                self.select(None, cx);
+            }
+            self.list.update(cx, |list, cx| {
+                list.set_editable(false, cx);
+                // What the checker finds is about working on it.
+                list.set_workflow(definition, &lines, &Report::default(), &scene, cx);
+            });
+            self.canvas.update(cx, |canvas, cx| {
+                canvas.set_editable(false, cx);
+                canvas.set_scene(scene, cx);
+            });
+            self.drawn = Drawn::Run { run, lines };
+        } else if !drawn {
+            // Sovra no longer has the workflow this run was made from, so
+            // there is nothing to show its steps on.
+            return;
+        }
+        self.list
+            .update(cx, |list, cx| list.set_run(Some(steps), cx));
+        self.canvas
+            .update(cx, |canvas, cx| canvas.set_states(states, cx));
+    }
+
+    /// Puts the workflow as it is now back once no run is looked at, however
+    /// that came about. Called as the pane is drawn.
+    pub(super) fn settle_drawing(&mut self, cx: &mut Context<Self>) {
+        if self.looking_at_a_run() || self.drawn == Drawn::Working {
+            return;
+        }
+        if let Some(view) = self.open_view(cx).cloned() {
+            let scene = layout(&view.definition, &self.catalogue, &self.zone);
+            self.draw_working(&view, scene, cx);
+        }
+    }
+
+    /// Draws the workflow as it is now in the picture and the list, to be
+    /// worked on.
+    pub(super) fn draw_working(
+        &mut self,
+        view: &WorkflowView,
+        scene: FlowScene,
+        cx: &mut Context<Self>,
+    ) {
+        self.drawn = Drawn::Working;
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|step| view.definition.find(step).is_none())
+        {
+            self.selected = None;
+        }
+        let selected = self.selected.clone();
+        self.list.update(cx, |list, cx| {
+            list.set_editable(true, cx);
+            list.set_run(None, cx);
+            list.set_workflow(&view.definition, &view.sentences, &view.report, &scene, cx);
+            list.set_selected(selected.clone(), cx);
+        });
+        self.canvas.update(cx, |canvas, cx| {
+            canvas.set_editable(true, cx);
+            canvas.set_states(std::collections::HashMap::new(), cx);
+            canvas.set_scene(scene, cx);
+            canvas.set_selected(selected, cx);
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Drawing
+    // -----------------------------------------------------------------------
+
+    /// How the run stands, in its own words, and when it is a try that ended,
+    /// whether it worked and what it could not check.
+    pub(super) fn run_card(&self, view: &WorkflowView, cx: &Context<Self>) -> Option<AnyElement> {
+        let shown = self.running.shown.as_ref()?;
+        let runs = self.runs(cx)?;
+        let t = design::tokens(cx);
+        let card = v_flex()
+            .id("workflow-run-card")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(if shown.trial { "Simulated" } else { "This run" })
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .gap(t.space.compact)
+            .p(t.space.medium)
+            .sovra_surface(Surface::Matte, cx);
+        let Some(watched) = self.shown_in(runs) else {
+            return Some(
+                card.child(parts::said(
+                    "workflow-run-status",
+                    "Opening this run…",
+                    Role::Status,
+                    Tone::Quiet,
+                    cx,
+                ))
+                .into_any_element(),
+            );
+        };
+        let not_kept = match runs.made_from() {
+            Some(MadeFrom::NotKept { words }) => Some(words.clone()),
+            Some(MadeFrom::Kept(_)) | None => None,
+        };
+        Some(
+            card.child(parts::said(
+                "workflow-run-status",
+                watched.status.clone(),
+                Role::Status,
+                Tone::Plain,
+                cx,
+            ))
+            .children(about_words(watched, &self.zone).map(|about| {
+                parts::words(
+                    "workflow-run-about",
+                    about,
+                    Role::Note,
+                    TextRole::Caption,
+                    Tone::Quiet,
+                    cx,
+                )
+            }))
+            // Once it has ended, what it did not do is said with how it went.
+            .children((watched.trial && watched.in_progress).then(|| {
+                parts::words(
+                    "workflow-run-simulated",
+                    "This is a try. Nothing is changed and nothing is sent.",
+                    Role::Note,
+                    TextRole::Body,
+                    Tone::Plain,
+                    cx,
+                )
+            }))
+            .children(
+                [
+                    ("workflow-run-damage", watched.damage.as_ref()),
+                    ("workflow-run-set-aside", watched.set_aside.as_ref()),
+                ]
+                .into_iter()
+                .filter_map(|(id, words)| {
+                    Some(parts::said(
+                        id,
+                        words?.clone(),
+                        Role::Alert,
+                        Tone::Plain,
+                        cx,
+                    ))
+                }),
+            )
+            .children(not_kept.map(|words| {
+                parts::words(
+                    "workflow-run-not-kept",
+                    words,
+                    Role::Note,
+                    TextRole::Body,
+                    Tone::Plain,
+                    cx,
+                )
+            }))
+            .children(
+                watched
+                    .definition
+                    .filter(|made_from| *made_from != view.hash)
+                    .map(|_| {
+                        parts::words(
+                            "workflow-run-other-version",
+                            if watched.trial {
+                                "You have changed the workflow since this try. Its steps are \
+                                 shown as they were tried."
+                            } else {
+                                "The workflow is not the same any more. The steps of this run \
+                                 are shown as they were when it started."
+                            },
+                            Role::Note,
+                            TextRole::Caption,
+                            Tone::Quiet,
+                            cx,
+                        )
+                    }),
+            )
+            .children(self.others_line(cx))
+            .children(Self::trial_end(watched, cx))
+            .into_any_element(),
+        )
+    }
+
+    /// For a try that has ended: whether it worked, why not, and what it did
+    /// and did not check, in the core's own sentences.
+    fn trial_end(watched: &RunWatch, cx: &Context<Self>) -> Vec<AnyElement> {
+        let mut parts_ = Vec::new();
+        if let Some(result) = &watched.trial_result {
+            parts_.push(
+                parts::heading(
+                    "workflow-run-result",
+                    if result.worked {
+                        "The try worked"
+                    } else {
+                        "The try did not work"
+                    },
+                    cx,
+                )
+                .into_any_element(),
+            );
+            parts_.extend(result.problems.iter().enumerate().map(|(at, problem)| {
+                parts::signed(
+                    ("workflow-run-problem", at),
+                    Sign::ToFix,
+                    problem.clone(),
+                    cx,
+                )
+                .into_any_element()
+            }));
+        }
+        if !watched.trial_notes.is_empty() {
+            parts_.push(
+                parts::words(
+                    "workflow-run-notes",
+                    "What the try did and did not check",
+                    Role::Heading,
+                    TextRole::Body,
+                    Tone::Quiet,
+                    cx,
+                )
+                .into_any_element(),
+            );
+            parts_.extend(watched.trial_notes.iter().enumerate().map(|(at, note)| {
+                parts::words(
+                    ("workflow-run-note", at),
+                    note.text.clone(),
+                    Role::ListItem,
+                    TextRole::Body,
+                    Tone::Plain,
+                    cx,
+                )
+                .into_any_element()
+            }));
+        }
+        parts_
+    }
+
+    /// Whether the run that is looked at has steps to show. It has none when
+    /// Sovra no longer has the workflow it was made from.
+    pub(super) fn has_steps_to_show(&self, cx: &Context<Self>) -> bool {
+        !self.looking_at_a_run()
+            || self
+                .runs(cx)
+                .and_then(RunsState::made_from)
+                .is_none_or(|made_from| made_from.definition().is_some())
+    }
+
+    /// The step that is picked in the picture, as the run has it. The list
+    /// says the same under each step, so it is for the picture alone.
+    pub(super) fn run_step(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let Drawn::Run { lines, .. } = &self.drawn else {
+            return None;
+        };
+        if self.tab(cx) != Tab::Flow {
+            return None;
+        }
+        let watched = self.shown_in(self.runs(cx)?)?;
+        let t = design::tokens(cx);
+        let frame = v_flex()
+            .id("workflow-run-step")
+            .test_support()
+            .min_w_0()
+            .min_h_0()
+            .gap(t.space.compact)
+            .p(t.space.small)
+            .rounded(t.radius.card)
+            .border_1()
+            .border_color(cx.theme().border)
+            .sovra_surface(Surface::Matte, cx);
+        let frame = if self.width_class >= WidthClass::Expanded {
+            frame
+                .flex_shrink_0()
+                .w(t.workflow.pane_editor_width)
+                .overflow_y_scroll()
+        } else {
+            frame.w_full().flex_shrink_0()
+        };
+        let picked = self
+            .selected
+            .as_ref()
+            .and_then(|step| find(&watched.steps, step));
+        let Some(step) = picked else {
+            return Some(
+                frame
+                    .child(parts::words(
+                        "workflow-run-hint",
+                        if watched.trial {
+                            "Press a step to see what it would do."
+                        } else {
+                            "Press a step to see what it did."
+                        },
+                        Role::Note,
+                        TextRole::Body,
+                        Tone::Quiet,
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+        };
+        let sentence = lines
+            .iter()
+            .find(|line| line.step.as_ref() == Some(&step.step))
+            .map(words::numbered)
+            .unwrap_or_default();
+        Some(
+            frame
+                .child(h_flex().w_full().min_w_0().child(parts::heading(
+                    "workflow-run-step-title",
+                    sentence,
+                    cx,
+                )))
+                .child(run_step::state_tag(
+                    SharedString::from("workflow-run-step-state"),
+                    step,
+                    cx,
+                ))
+                .children(run_step::details("workflow-run-step", step, &self.zone, cx))
+                .into_any_element(),
+        )
+    }
+}
+
+fn find<'a>(steps: &'a [StepView], step: &StepId) -> Option<&'a StepView> {
+    steps.iter().find(|one| one.step == *step)
+}
+
+/// Who started a run, when, and how long it took: "You started it. Today ·
+/// 14:05. It took 3 seconds."
+fn about_words(watched: &RunWatch, zone: &sovra_core::LocalZone) -> Option<String> {
+    let mut said: Vec<String> = Vec::new();
+    said.extend(watched.started_by.as_ref().map(StartedBy::words));
+    if let Some(started) = watched.started_at {
+        said.push(format!("{}.", words::when_words(zone, started)));
+        if let Some(ended) = watched.ended_at {
+            said.push(format!("It took {}.", words::took_words(started, ended)));
+        }
+    }
+    (!said.is_empty()).then(|| said.join(" "))
+}

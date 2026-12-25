@@ -149,6 +149,10 @@ pub(super) struct Model {
     pub(super) undo: bool,
     pub(super) redo: bool,
     pub(super) clock: i64,
+    /// Whether the workflow counts as tried, whatever it is changed to.
+    /// Turning on waits for a try that worked, and most tests are about
+    /// everything else that decides it.
+    pub(super) tried: bool,
 }
 
 impl Model {
@@ -168,6 +172,7 @@ impl Model {
             undo: false,
             redo: false,
             clock: 1_800_000_000_000,
+            tried: true,
         }
     }
 
@@ -191,16 +196,15 @@ impl Model {
     }
 
     pub(super) fn view(&self) -> Box<WorkflowView> {
-        // The person in these tests has tried the workflow as it is now, and
-        // the try worked. Turning on waits for that, and these tests are
-        // about everything else that decides it.
         let mut record = self.record.clone();
-        record.note_try(Tried::new(
-            self.definition.hash(),
-            Timestamp(self.clock),
-            true,
-            None,
-        ));
+        if self.tried {
+            record.note_try(Tried::new(
+                self.definition.hash(),
+                Timestamp(self.clock),
+                true,
+                None,
+            ));
+        }
         Box::new(view(
             &ViewParts {
                 definition: &self.definition,
@@ -430,6 +434,40 @@ pub(super) fn show_flow(desk: &Desk, cx: &mut TestAppContext) {
 
 /// The picture measures its pane while it draws, then builds its boxes for
 /// that pane on the next frame.
+/// The second press of a double click alone: what a hand that pressed twice
+/// does to whatever is under the pointer by then.
+pub(super) fn second_press(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
+    use gpui_kit::InputEvent as _;
+    window.render_frame(cx);
+    let (button, click_count) = (gpui_kit::MouseButton::Left, 2);
+    let position = window.find(id).bounds().center();
+    window.pointer_move(position, None, cx);
+    let modifiers = window.modifiers();
+    window.dispatch_event(
+        gpui_kit::MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+        cx,
+    );
+    window.render_frame(cx);
+    window.dispatch_event(
+        gpui_kit::MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+        }
+        .to_platform_input(),
+        cx,
+    );
+    window.render_frame(cx);
+}
+
 pub(super) fn frames(window: &mut Window, cx: &mut App) {
     for _ in 0..3 {
         window.render_frame(cx);
@@ -646,6 +684,7 @@ pub(super) fn press_box(window: &mut Window, at: usize, cx: &mut App) {
             .is_some_and(|one| canvas.contains(&one.bounds().center()))
     };
     if !drawn(window) {
+        reveal(window, "workflow-pane", "workflow-flow-fit", cx);
         window.click("workflow-flow-fit", cx);
         frames(window, cx);
     }
@@ -686,7 +725,7 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                 assert!(
                     status.contains("You can build a whole workflow by hand here")
                         && status.contains("build a draft when you ask it in an ordinary chat")
-                        && status.contains("cannot be run from the screen yet"),
+                        && status.contains("does not start by itself yet"),
                     "{where_}: {status}"
                 );
                 assert_eq!(
@@ -819,6 +858,11 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                 assert_eq!(
                     label(window, ("workflows-row-delete", 0usize)),
                     "Click again to delete An old one",
+                    "{where_}"
+                );
+                assert_eq!(
+                    label(window, ("workflows-row-history", 0usize)),
+                    HISTORY,
                     "{where_}"
                 );
                 window.click(("workflows-row-delete", 0usize), cx);
@@ -2642,6 +2686,9 @@ fn versions_are_listed_newest_first_and_one_is_restored_after_asking(cx: &mut Te
     });
 }
 
+const HISTORY: &str = "The history of its runs is deleted too. The files, folders and notes they \
+                       made stay, and so does its chat.";
+
 #[gpui_kit::test]
 fn delete_asks_twice_and_a_workflow_that_is_on_is_turned_off_first(cx: &mut TestAppContext) {
     for size in [(1600., 1000., 100), (640., 420., 200)] {
@@ -2685,12 +2732,14 @@ fn delete_asks_twice_and_a_workflow_that_is_on_is_turned_off_first(cx: &mut Test
                 "{where_}: {ask}"
             );
             assert_eq!(label(window, "workflow-delete-yes"), "Delete", "{where_}");
+            assert_eq!(label(window, "workflow-delete-runs"), HISTORY, "{where_}");
             press(window, "workflow-delete-yes", cx);
         });
         assert_eq!(desk.sent(), [], "the first yes deletes nothing at {where_}");
         desk.with(cx, |window, cx| {
             let sure = label(window, "workflow-delete-sure");
             assert!(sure.starts_with("Are you sure?"), "{where_}: {sure}");
+            assert_eq!(label(window, "workflow-delete-runs"), HISTORY, "{where_}");
             assert_eq!(
                 label(window, "workflow-delete-yes"),
                 "Yes, delete it",
