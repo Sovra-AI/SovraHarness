@@ -303,6 +303,7 @@ impl WorkflowPane {
                         "More things you can do with this workflow"
                     })
                     .on_click(cx.listener(|pane, _, _, cx| {
+                        pane.running.stay();
                         pane.more_open = !pane.more_open;
                         cx.notify();
                     })),

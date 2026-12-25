@@ -220,7 +220,7 @@ fn a_new_run_and_another_workflow_are_never_hidden_behind_the_list_of_runs(
         assert!(there(window, "workflow-flow-canvas"));
     });
     // Another workflow opens on its steps, not on its runs.
-    click(&desk, cx, "workflow-run-close");
+    desk.with(cx, |window, cx| window.click("workflow-run-close", cx));
     click(&desk, cx, "workflow-tab-runs");
     desk.with(cx, |window, _| assert!(there(window, "workflow-runs")));
     let mut other = Model::new("w2", "Evening summary", &[add(0, wait("pause"))]);

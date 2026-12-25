@@ -130,6 +130,7 @@ impl WorkflowPane {
 
     fn choose_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if tab == Tab::Runs {
+            self.running.stay();
             if self.tab != Some(Tab::Runs) {
                 self.before_runs = self.tab;
             }
@@ -153,6 +154,7 @@ impl WorkflowPane {
     /// the list a new step is chosen from. What was typed in another part and
     /// not saved is kept by the editor, so nothing is asked.
     pub(super) fn open_editor(&mut self, subject: EditorSubject, cx: &mut Context<Self>) {
+        self.running.stay();
         self.leave_runs_tab();
         self.editor
             .update(cx, |editor, cx| editor.edit(subject, cx));

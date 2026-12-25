@@ -203,6 +203,9 @@ sentence says how the run ended.
 A run goes on when you close the pane or go to another page. Open the workflow
 again and the run is shown.
 
+What you start is shown as soon as it begins. If you have opened something else
+by then, you stay there, and the run is under **Runs**.
+
 **Stop** stops the run on screen. A step that has begun may still finish, and
 nothing after it starts. When more than one run of the workflow is going, the
 run's card offers to stop all of them. If Sovra is closed in the middle of a
@@ -223,6 +226,13 @@ The card shows the question in a block of its own, with a line beside it: those
 words are the workflow's, or come from a file. Under it, in Sovra's words, is
 exactly what a yes lets Sovra do, with every folder in full, whether it can be
 undone, by when you have to answer, and what happens if you do not.
+
+**No** can be pressed at any time, and so can any other answer that only stops
+the run. An answer that lets the workflow go on waits until you have seen the
+whole question. Most fit on screen, and then you notice nothing. When one does
+not, **Yes** is off and the card says **Read to the end first**: scroll down to
+where the question ends. Without a mouse, press Tab until there is a line
+around the question, then use the arrow keys, Page Down or End.
 
 **Yes** and **No** are the same size and take one press each. A question may
 ask you to pick one of several answers, or to fill in a short form instead. If

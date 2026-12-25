@@ -15,6 +15,13 @@
 //! An answer names the exact question that was read (`QuestionRow::content`),
 //! so an answer to a question that has changed or is over is refused, and the
 //! card or a line in its place says so.
+//!
+//! An answer that lets the workflow go on waits until the question was read to
+//! its end: until both ends of what it says have been on screen. An answer
+//! that only stops the run never waits. A card is drawn at its full length and
+//! what is around it scrolls, so where its ends are is told by what that area
+//! leaves in sight each time the card is painted. What was read is kept here,
+//! by the exact question, so it holds wherever the card is shown next.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -25,23 +32,27 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, h_flex, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, WeakEntity, Window, div,
+    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    WeakEntity, Window, div,
 };
 use sovra_core::Command;
+use sovra_core::group::ContentHash;
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_runs::{
     CoveredRow, QuestionKind, QuestionRow, RunAsked, RunsState, WorkflowCommand, WorkflowEvent,
 };
 use sovra_core::workflows::{Answer, Choice, FieldKind, FormField, RunId, Value, Who, WorkflowId};
 
+use super::pane::WorkflowPane;
 use super::parts::{self, Tone, shown};
 use super::step_editor::typed_value;
 use super::words::{visible, when_words};
 use crate::RuntimeClient;
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, Sight, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 
 const NOT_READY: &str = "Sovra is not ready yet. Try again shortly.";
@@ -60,6 +71,89 @@ struct NotTaken {
     why: String,
 }
 
+/// How much of a question has been on screen. An end stays read: scrolling back
+/// and a window of another size take nothing away.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Reading {
+    start: bool,
+    end: bool,
+    /// It was ever drawn with a part of it out of sight, so the keyboard has a
+    /// stop on it.
+    long: bool,
+}
+
+impl Reading {
+    fn and(self, sight: Sight) -> Self {
+        let (start, end) = (sight.shows_start(), sight.shows_end());
+        Self {
+            start: self.start || start,
+            end: self.end || end,
+            long: self.long || !(start && end),
+        }
+    }
+
+    /// What is still to do before an answer can let the workflow go on.
+    fn left_to_do(self) -> Option<&'static str> {
+        match (self.start, self.end) {
+            (true, true) => None,
+            (true | false, false) => Some("Read to the end first"),
+            // It was come upon from below.
+            (false, true) => Some("Read it from the start first"),
+        }
+    }
+}
+
+/// Whether an answer does nothing but stop the run.
+fn only_stops(answer: &Answer) -> bool {
+    match answer {
+        Answer::No
+        | Answer::Decision {
+            choice: Choice::LeaveIt,
+        } => true,
+        Answer::Yes
+        | Answer::Choice { .. }
+        | Answer::Form { .. }
+        | Answer::Decision {
+            choice: Choice::TryAgain | Choice::CarryOn,
+        } => false,
+    }
+}
+
+/// The parts of a card the keyboard moves between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// What is asked and what an answer does.
+    Text,
+    Answers,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    First,
+    Last,
+}
+
+/// What is kept of a question for as long as it is open.
+struct Kept {
+    /// The question that was on screen. One that has changed is read again.
+    content: ContentHash,
+    /// `None` until it was drawn once.
+    read: Option<Reading>,
+    text: FocusHandle,
+    answers: FocusHandle,
+}
+
+impl Kept {
+    fn left_to_do(&self) -> Option<&'static str> {
+        self.read.and_then(Reading::left_to_do)
+    }
+
+    fn is_read(&self) -> bool {
+        self.read
+            .is_some_and(|reading| reading.left_to_do().is_none())
+    }
+}
+
 /// See the module documentation.
 pub(crate) struct Questions {
     shell: WeakEntity<Shell>,
@@ -70,6 +164,16 @@ pub(crate) struct Questions {
     /// The answers that were sent and not taken yet, by question.
     sent: HashMap<String, (RunId, WorkflowId)>,
     not_taken: Option<NotTaken>,
+    /// What was read of each question, and the keyboard's places on its card.
+    kept: HashMap<String, Kept>,
+    /// Scrolls the cards in the workflow's chat.
+    chat_scroll: ScrollHandle,
+    /// Scrolls the cards where they are now: the pane, or the chat.
+    around: ScrollHandle,
+    /// The part of a card that had the keyboard when it was last drawn.
+    keyboard: Option<(String, Part)>,
+    /// The end of a question to bring into view when it is next drawn.
+    go_to: Option<(String, End)>,
 }
 
 fn id_of(at: usize, part: &str) -> SharedString {
@@ -107,7 +211,17 @@ impl Questions {
             wrong: HashMap::new(),
             sent: HashMap::new(),
             not_taken: None,
+            kept: HashMap::new(),
+            chat_scroll: ScrollHandle::new(),
+            around: ScrollHandle::new(),
+            keyboard: None,
+            go_to: None,
         }
+    }
+
+    /// What the chat scrolls its cards with.
+    pub(crate) fn chat_scroll(&self) -> &ScrollHandle {
+        &self.chat_scroll
     }
 
     /// Lets go of everything typed. For when the person signs out.
@@ -116,6 +230,7 @@ impl Questions {
         self.wrong.clear();
         self.sent.clear();
         self.not_taken = None;
+        self.kept.clear();
     }
 
     /// Takes in one thing that happened about running workflows. `runs` is
@@ -134,6 +249,7 @@ impl Questions {
                 self.wrong
                     .retain(|(question, _), _| open.contains(question));
                 self.sent.retain(|question, _| open.contains(question));
+                self.kept.retain(|question, _| open.contains(question));
             }
             WorkflowEvent::Answered { run, wait } | WorkflowEvent::FinishedNow { run, wait } => {
                 self.sent.remove(&format!("{run}:{}", wait.key()));
@@ -215,7 +331,17 @@ impl Questions {
         cx.notify();
     }
 
+    /// Whether this exact question was read to its end.
+    fn is_read(&self, question: &QuestionRow) -> bool {
+        self.kept
+            .get(&question.key())
+            .is_some_and(|kept| kept.content == question.content && kept.is_read())
+    }
+
     fn answer(&mut self, question: &QuestionRow, answer: Answer, cx: &mut Context<Self>) {
+        if !only_stops(&answer) && !self.is_read(question) {
+            return;
+        }
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
@@ -299,6 +425,159 @@ impl Questions {
     }
 
     // -----------------------------------------------------------------------
+    // Reading a question to its end
+    // -----------------------------------------------------------------------
+
+    /// Has something kept for every question on screen, and starts again with
+    /// one that has changed.
+    fn keep(&mut self, questions: &[Rc<QuestionRow>], cx: &mut Context<Self>) {
+        for question in questions {
+            let kept = self.kept.entry(question.key()).or_insert_with(|| Kept {
+                content: question.content,
+                read: None,
+                text: cx.focus_handle().tab_stop(true),
+                answers: cx.focus_handle().tab_stop(false),
+            });
+            if kept.content != question.content {
+                kept.content = question.content;
+                kept.read = None;
+            }
+        }
+    }
+
+    /// Tells the view what of a part of a card is in sight, each time it is
+    /// painted.
+    fn probe(key: String, part: Part, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.weak_entity();
+        design::sight_probe(move |sight, window, cx| {
+            let again = view
+                .update(cx, |view, cx| view.drawn(&key, part, sight, window, cx))
+                .unwrap_or(false);
+            if again {
+                // A notify while drawing marks the view and asks for no frame.
+                window.on_next_frame(move |_, cx| {
+                    view.update(cx, |_, cx| cx.notify()).ok();
+                });
+            }
+        })
+    }
+
+    /// Takes in where a part of a card was painted. Says whether it has to be
+    /// drawn again.
+    fn drawn(
+        &mut self,
+        key: &str,
+        part: Part,
+        sight: Sight,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(kept) = self.kept.get_mut(key) else {
+            return false;
+        };
+        let mut again = false;
+        let mut move_by = Pixels::ZERO;
+        let focus = match part {
+            Part::Text => {
+                let reading = kept.read.unwrap_or_default().and(sight);
+                again = kept.read != Some(reading);
+                kept.read = Some(reading);
+                if let Some((_, end)) = self.go_to.take_if(|(at, _)| at == key) {
+                    move_by = match end {
+                        End::First => sight.to_start(),
+                        End::Last => sight.to_end(),
+                    };
+                }
+                &kept.text
+            }
+            Part::Answers => &kept.answers,
+        };
+        // Tab goes to what is out of sight as well, so what it goes to is
+        // brought into view. A press with the mouse moves nothing: it would
+        // take the button away from under the pointer.
+        let here = Some((key.to_owned(), part));
+        if focus.contains_focused(window, cx) {
+            if self.keyboard != here {
+                self.keyboard = here;
+                if window.last_input_was_keyboard() {
+                    move_by = sight.into_view();
+                }
+            }
+        } else if self.keyboard == here {
+            self.keyboard = None;
+        }
+        if move_by != Pixels::ZERO {
+            design::scroll_by(&self.around, move_by);
+            again = true;
+        }
+        if again {
+            cx.notify();
+        }
+        again
+    }
+
+    /// Reads on without a mouse.
+    fn read_on(
+        &mut self,
+        key: &str,
+        event: &KeyDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "home" => self.go_to = Some((key.to_owned(), End::First)),
+            "end" => self.go_to = Some((key.to_owned(), End::Last)),
+            pressed => {
+                let line = design::tokens(cx).space.medium.to_pixels(window.rem_size());
+                if !design::scroll_by_key(pressed, line, &self.around) {
+                    return;
+                }
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// What has to be read before an answer lets the workflow go on. When it
+    /// does not fit, the keyboard stops on it and the arrow keys read on.
+    fn to_read(
+        key: &str,
+        at: usize,
+        kept: &Kept,
+        lines: Vec<AnyElement>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let ring = cx.theme().ring;
+        v_flex()
+            .id(id_of(at, "read"))
+            .test_support()
+            .role(Role::Group)
+            .aria_label("What you are asked")
+            .relative()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .rounded(t.radius.button)
+            .border_1()
+            .border_color(cx.theme().transparent)
+            .when(kept.read.is_some_and(|reading| reading.long), |text| {
+                let key = key.to_owned();
+                text.track_focus(&kept.text)
+                    .focus(move |style| style.border_color(ring))
+                    .on_key_down(cx.listener(move |view, event, window, cx| {
+                        view.read_on(&key, event, window, cx);
+                    }))
+            })
+            .children(lines)
+            .child(Self::probe(key.to_owned(), Part::Text, cx))
+            .into_any_element()
+    }
+
+    // -----------------------------------------------------------------------
     // Drawing
     // -----------------------------------------------------------------------
 
@@ -306,6 +585,7 @@ impl Questions {
         &self,
         at: usize,
         question: &Rc<QuestionRow>,
+        kept: &Kept,
         run_is_shown: bool,
         zone: &sovra_core::LocalZone,
         cx: &Context<Self>,
@@ -331,7 +611,7 @@ impl Questions {
             .not_taken
             .as_ref()
             .filter(|not_taken| not_taken.question == key);
-        let mut card = v_flex()
+        let card = v_flex()
             .id(("workflow-question", at))
             .test_support()
             .role(Role::Group)
@@ -365,37 +645,64 @@ impl Questions {
                     )
                     .child(parts::heading(id_of(at, "title"), heading, cx).flex_1()),
             );
+        let mut lines = Vec::new();
         if question.trial {
-            card = card.child(parts::words(
-                id_of(at, "trial"),
-                "Your answer counts for this try only. Nothing is changed, whatever you say.",
-                Role::Note,
-                TextRole::Body,
-                Tone::Plain,
-                cx,
-            ));
+            lines.push(
+                parts::words(
+                    id_of(at, "trial"),
+                    "Your answer counts for this try only. Nothing is changed, whatever you say.",
+                    Role::Note,
+                    TextRole::Body,
+                    Tone::Plain,
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
-        card = card.children(Self::asked(at, question, cx));
-        card = card.child(parts::words(
-            id_of(at, "until"),
-            until_words(question, zone),
-            Role::Note,
-            TextRole::Caption,
-            Tone::Quiet,
-            cx,
-        ));
-        if mine {
-            card = card.child(self.answers(at, question, waiting, cx));
+        lines.extend(Self::asked(at, question, cx));
+        lines.push(
+            parts::words(
+                id_of(at, "until"),
+                until_words(question, zone),
+                Role::Note,
+                TextRole::Caption,
+                Tone::Quiet,
+                cx,
+            )
+            .into_any_element(),
+        );
+        let card = card.child(Self::to_read(&key, at, kept, lines, cx));
+        let card = if mine {
+            card.child(
+                div()
+                    .relative()
+                    .w_full()
+                    .min_w_0()
+                    .track_focus(&kept.answers)
+                    .child(self.answers(at, question, waiting, kept.is_read(), cx))
+                    .child(Self::probe(key.clone(), Part::Answers, cx)),
+            )
+            // Under the buttons, so that they stay where they are when it goes.
+            .children(kept.left_to_do().map(|first| {
+                parts::words(
+                    id_of(at, "read-first"),
+                    first,
+                    Role::Note,
+                    TextRole::Body,
+                    Tone::Plain,
+                    cx,
+                )
+            }))
         } else {
-            card = card.child(parts::words(
+            card.child(parts::words(
                 id_of(at, "who"),
                 question.who_words(),
                 Role::Note,
                 TextRole::Body,
                 Tone::Plain,
                 cx,
-            ));
-        }
+            ))
+        };
         card.children(waiting.then(|| {
             parts::said(
                 id_of(at, "sending"),
@@ -466,19 +773,21 @@ impl Questions {
         lines
     }
 
-    /// The answers. They are all the same size, and each is one press.
+    /// The answers. They are all the same size, and each is one press. What
+    /// lets the workflow go on waits until the question was `read`.
     fn answers(
         &self,
         at: usize,
         question: &Rc<QuestionRow>,
         waiting: bool,
+        read: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
         let button = |part: String, label: String, answer: Answer| {
             let question = question.clone();
             answer_button(id_of(at, &part), label.clone(), label, cx)
-                .disabled(waiting)
+                .disabled(waiting || !(read || only_stops(&answer)))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.answer(&question, answer.clone(), cx);
                 }))
@@ -535,7 +844,7 @@ impl Questions {
                                     cx,
                                 )
                                 .flex_1()
-                                .disabled(waiting)
+                                .disabled(waiting || !read)
                                 .on_click(cx.listener(
                                     move |view, _, _, cx| view.answer_form(&asked, &asks, cx),
                                 )),
@@ -803,6 +1112,9 @@ impl Render for Questions {
             return div().into_any_element();
         };
         let on_screen = shell.workflow_run_on_screen(cx);
+        let around = shell
+            .workflow_pane_on_screen(cx)
+            .map_or_else(|| self.chat_scroll.clone(), |pane| pane.scroll().clone());
         let zone = shell.workspace().local_zone_or_utc();
         let mut questions: Vec<Rc<QuestionRow>> = shell
             .workspace()
@@ -813,6 +1125,8 @@ impl Render for Questions {
             .collect();
         // The run on screen comes first.
         questions.sort_by_key(|question| Some(&question.run) != on_screen.as_ref());
+        self.around = around;
+        self.keep(&questions, cx);
         self.make_fields(&questions, window, cx);
         // An answer to a question that is not there any more has no card to
         // say so on.
@@ -839,20 +1153,26 @@ impl Render for Questions {
             .children(late.map(|why| {
                 parts::said("workflow-answer-refused", why, Role::Alert, Tone::Plain, cx)
             }))
-            .children(questions.iter().enumerate().map(|(at, question)| {
+            .children(questions.iter().enumerate().filter_map(|(at, question)| {
                 let shown = on_screen.as_ref() == Some(&question.run);
-                this.card(at, question, shown, &zone, cx)
+                let kept = this.kept.get(&question.key())?;
+                Some(this.card(at, question, kept, shown, &zone, cx))
             }))
             .into_any_element()
     }
 }
 
 impl Shell {
+    /// The Workflow pane, while it shows a workflow beside this chat.
+    fn workflow_pane_on_screen<'a>(&self, cx: &'a App) -> Option<&'a WorkflowPane> {
+        let pane = self.workflow_pane.read(cx);
+        (pane.shows() && pane.beside() == self.state.session_id).then_some(pane)
+    }
+
     /// The workflow whose questions belong on screen now: the one open in the
     /// pane, or the one whose own chat this is.
     pub(crate) fn workflow_on_screen(&self, cx: &App) -> Option<WorkflowId> {
-        let pane = self.workflow_pane.read(cx);
-        if pane.shows() && pane.beside() == self.state.session_id {
+        if let Some(pane) = self.workflow_pane_on_screen(cx) {
             return pane.wanted().cloned();
         }
         let chat = &self.state.session_id;
@@ -872,10 +1192,7 @@ impl Shell {
 
     /// The run the pane shows, while the pane is on screen.
     fn workflow_run_on_screen(&self, cx: &App) -> Option<RunId> {
-        let pane = self.workflow_pane.read(cx);
-        (pane.shows() && pane.beside() == self.state.session_id)
-            .then(|| pane.run_on_screen())
-            .flatten()
+        self.workflow_pane_on_screen(cx)?.run_on_screen()
     }
 
     /// Opens the workflow a question belongs to on the run that asks it. From
@@ -895,8 +1212,7 @@ impl Shell {
     /// The questions of the workflow whose chat is on screen, over the message
     /// box, while the pane beside the chat does not show them.
     pub(crate) fn chat_questions(&self, cx: &App) -> Option<Entity<Questions>> {
-        let pane = self.workflow_pane.read(cx);
-        if pane.shows() && pane.beside() == self.state.session_id {
+        if self.workflow_pane_on_screen(cx).is_some() {
             return None;
         }
         let workflow = self.workflow_on_screen(cx)?;

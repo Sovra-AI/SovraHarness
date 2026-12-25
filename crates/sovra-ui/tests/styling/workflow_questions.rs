@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{ElementId, Role, TestAppContext, Window, px};
+use gpui_kit::{App, ElementId, Role, TestAppContext, Window, px};
 use sovra_core::group::ContentHash;
 use sovra_core::models::InterfaceScale;
 use sovra_core::notifications::{Derived, Deriver, Inbox, NotificationEvent};
@@ -28,12 +28,14 @@ use sovra_ui::design;
 
 use super::workflow_building::{
     Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, press, reveal, step, there,
-    wait,
+    wait, wheel,
 };
 use super::workflow_editing::{connect_phone, phone_sends};
 use super::workflow_running::{asked, hear, open, opened, watch};
 
 const TALL: (f32, f32, u16) = (2560., 3000., 100);
+/// The smallest window, at the usual and at twice the text size.
+const SMALL: [(f32, f32, u16); 2] = [(640., 420., 100), (640., 420., 200)];
 
 fn morning() -> Model {
     let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
@@ -106,6 +108,50 @@ fn says(window: &Window, at: usize, name: &str) -> String {
     label(window, part(at, name))
 }
 
+/// A question that no small window has room for.
+fn long(model: &Model, kind: QuestionKind) -> QuestionRow {
+    let lines: Vec<String> = (1..=40)
+        .map(|n| format!("Line {n} of the letter the invoice came with."))
+        .collect();
+    QuestionRow {
+        words: lines.join("\n"),
+        covers: Some(covers()),
+        ..question(model, "r1", "sure", kind)
+    }
+}
+
+fn is_off(window: &Window, name: &str) -> bool {
+    window.find(part(0, name)).disabled() == Some(true)
+}
+
+/// Turns the wheel to where the question starts, then down it a little
+/// at a time until its end is in sight.
+fn read_through(window: &mut Window, at: usize, scroller: &'static str, cx: &mut App) {
+    let bounds = |window: &Window| {
+        (
+            window.find(part(at, "read")).bounds(),
+            window.find(scroller).bounds(),
+        )
+    };
+    frames(window, cx);
+    for _ in 0..20 {
+        let (text, area) = bounds(window);
+        if text.top() >= area.top() - px(1.) && text.top() < area.bottom() - px(2.) {
+            break;
+        }
+        wheel(window, scroller, area.top() - text.top(), cx);
+    }
+    for _ in 0..400 {
+        let (text, area) = bounds(window);
+        if text.bottom() <= area.bottom() + px(1.) {
+            frames(window, cx);
+            return;
+        }
+        wheel(window, scroller, -(area.size.height * 0.5), cx);
+    }
+    panic!("the end of the question is never in sight in {scroller}");
+}
+
 fn click(desk: &Desk, cx: &mut TestAppContext, id: ElementId) {
     desk.with(cx, |window, cx| window.click(id, cx));
 }
@@ -159,6 +205,9 @@ fn a_yes_or_no_shows_exactly_what_a_yes_does_and_takes_one_press(cx: &mut TestAp
         );
         assert!((yes.size.width - no.size.width).abs() <= px(1.));
         assert!((yes.size.height - no.size.height).abs() <= px(1.));
+        // All of it is on screen, so nothing has to be done first.
+        assert!(!is_off(window, "yes") && !is_off(window, "no"));
+        assert!(!there(window, part(0, "read-first")));
         // It is not a try, so there is no way to hurry its time along.
         assert!(!there(window, part(0, "skip")));
         assert!(!there(window, part(0, "trial")));
@@ -189,6 +238,250 @@ fn a_yes_or_no_shows_exactly_what_a_yes_does_and_takes_one_press(cx: &mut TestAp
     ask(&desk, cx, std::slice::from_ref(&asks));
     click(&desk, cx, part(0, "no"));
     assert_eq!(asked(&desk), [answer(&asks, Answer::No)]);
+}
+
+#[gpui_kit::test]
+fn a_long_question_is_read_to_its_end_before_a_yes(cx: &mut TestAppContext) {
+    for size in SMALL {
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let model = morning();
+        open(&desk, cx, &model);
+        let asks = long(&model, QuestionKind::YesOrNo);
+        ask(&desk, cx, std::slice::from_ref(&asks));
+        desk.with(cx, |window, cx| {
+            assert!(is_off(window, "yes"), "{size:?}");
+            assert!(!is_off(window, "no"), "{size:?}: No never waits");
+            let first = window.find(part(0, "read-first"));
+            assert_eq!(first.role(), Some(Role::Note));
+            assert_eq!(first.label(), Some("Read to the end first"));
+
+            read_through(window, 0, "workflow-pane", cx);
+            assert!(!is_off(window, "yes"), "{size:?}: the end was reached");
+            assert!(!there(window, part(0, "read-first")), "{size:?}");
+            // Looking back up takes nothing away.
+            reveal(window, "workflow-pane", ("workflow-question", 0usize), cx);
+            frames(window, cx);
+            assert!(!is_off(window, "yes"), "{size:?}");
+            press(window, part(0, "yes"), cx);
+        });
+        assert_eq!(asked(&desk), [answer(&asks, Answer::Yes)], "{size:?}");
+
+        // No can be pressed without reading any further.
+        ask(&desk, cx, &[]);
+        ask(&desk, cx, std::slice::from_ref(&asks));
+        desk.with(cx, |window, cx| {
+            assert!(is_off(window, "yes"), "{size:?}: it is asked anew");
+            press(window, part(0, "no"), cx);
+            window.remove_window();
+        });
+        assert_eq!(asked(&desk), [answer(&asks, Answer::No)], "{size:?}");
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+#[gpui_kit::test]
+fn the_end_of_a_long_question_is_reached_and_answered_by_keyboard_alone(cx: &mut TestAppContext) {
+    for size in SMALL {
+        for key in ["down", "pagedown", "end"] {
+            let where_ = format!("{key} at {size:?}");
+            let desk = desk(cx, size, ThemeMode::Light);
+            let model = morning();
+            open(&desk, cx, &model);
+            let asks = long(&model, QuestionKind::YesOrNo);
+            ask(&desk, cx, std::slice::from_ref(&asks));
+            desk.with(cx, |window, cx| {
+                let mut stops = 0;
+                while window.find(part(0, "read")).focused() != Some(true) {
+                    stops += 1;
+                    assert!(stops < 60, "Tab stops on the question: {where_}");
+                    window.press("tab", cx);
+                    window.render_frame(cx);
+                }
+                frames(window, cx);
+                // Its start was brought into view.
+                let (text, pane) = (
+                    window.find(part(0, "read")).bounds(),
+                    window.find("workflow-pane").bounds(),
+                );
+                assert!(
+                    text.top() >= pane.top() - px(1.) && text.top() < pane.bottom(),
+                    "{where_}: {text:?} in {pane:?}"
+                );
+                assert!(is_off(window, "yes"), "{where_}");
+                let mut presses = 0;
+                while is_off(window, "yes") {
+                    presses += 1;
+                    assert!(presses < 600, "the end is reached: {where_}");
+                    window.press(key, cx);
+                    window.render_frame(cx);
+                    window.render_frame(cx);
+                }
+                // Yes is the next stop, and it is in sight when it is reached.
+                window.press("tab", cx);
+                frames(window, cx);
+                let yes = window.find(part(0, "yes"));
+                assert_eq!(yes.focused(), Some(true), "{where_}");
+                let yes = yes.bounds();
+                assert!(
+                    yes.top() >= pane.top() - px(1.) && yes.bottom() <= pane.bottom() + px(1.),
+                    "{where_}: {yes:?} in {pane:?}"
+                );
+                window.press("space", cx);
+                frames(window, cx);
+                window.remove_window();
+            });
+            assert_eq!(asked(&desk), [answer(&asks, Answer::Yes)], "{where_}");
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_question_come_upon_from_below_is_read_from_its_start(cx: &mut TestAppContext) {
+    let desk = desk(cx, SMALL[0], ThemeMode::Dark);
+    let model = morning();
+    open(&desk, cx, &model);
+    let first = long(&model, QuestionKind::YesOrNo);
+    let second = QuestionRow {
+        run: RunId::from("r2"),
+        ..first.clone()
+    };
+    ask(&desk, cx, &[first, second.clone()]);
+    desk.with(cx, |window, cx| {
+        // Straight to the last answers: the end was seen and the start was not.
+        let pane = window.find("workflow-pane").bounds();
+        let yes = window.find(part(1, "yes")).bounds();
+        wheel(window, "workflow-pane", pane.bottom() - yes.bottom(), cx);
+        frames(window, cx);
+        assert_eq!(window.find(part(1, "yes")).disabled(), Some(true));
+        assert_eq!(
+            says(window, 1, "read-first"),
+            "Read it from the start first"
+        );
+        window.click(part(1, "yes"), cx);
+        frames(window, cx);
+    });
+    assert_eq!(asked(&desk), []);
+    desk.with(cx, |window, cx| {
+        read_through(window, 1, "workflow-pane", cx);
+        assert!(!there(window, part(1, "read-first")));
+        press(window, part(1, "yes"), cx);
+    });
+    assert_eq!(asked(&desk), [answer(&second, Answer::Yes)]);
+}
+
+#[gpui_kit::test]
+fn what_was_read_in_one_place_counts_in_the_other_until_the_question_changes(
+    cx: &mut TestAppContext,
+) {
+    let desk = desk(cx, SMALL[0], ThemeMode::Light);
+    let model = morning();
+    open(&desk, cx, &model);
+    let asks = long(&model, QuestionKind::YesOrNo);
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    desk.with(cx, |window, cx| {
+        read_through(window, 0, "workflow-pane", cx);
+        assert!(!is_off(window, "yes"));
+        press(window, "workflow-close", cx);
+    });
+    // The same card, now in the chat.
+    desk.with(cx, |window, _| {
+        assert!(there(window, "chat-workflow-questions"));
+        assert!(!is_off(window, "yes"));
+        assert!(!there(window, part(0, "read-first")));
+    });
+    // Another question in its place is another one to read.
+    let changed = QuestionRow {
+        content: ContentHash([9; 32]),
+        ..asks
+    };
+    ask(&desk, cx, std::slice::from_ref(&changed));
+    desk.with(cx, |window, cx| {
+        assert!(is_off(window, "yes"));
+        assert_eq!(says(window, 0, "read-first"), "Read to the end first");
+        read_through(window, 0, "chat-workflow-questions", cx);
+        assert!(!is_off(window, "yes"));
+        reveal(window, "chat-workflow-questions", part(0, "show"), cx);
+        window.click(part(0, "show"), cx);
+    });
+    // And back in the pane.
+    asked(&desk);
+    desk.tell(cx, model.opened());
+    desk.with(cx, |window, cx| {
+        assert!(!there(window, "chat-workflow-questions"));
+        assert!(!is_off(window, "yes"));
+        press(window, part(0, "yes"), cx);
+    });
+    assert_eq!(asked(&desk), [answer(&changed, Answer::Yes)]);
+}
+
+#[gpui_kit::test]
+fn only_an_answer_that_lets_the_workflow_go_on_waits(cx: &mut TestAppContext) {
+    let model = morning();
+    let decision = |choice: Choice| DecisionChoice {
+        choice,
+        label: choice.label().to_owned(),
+    };
+    let kinds: [(QuestionKind, &[&str], &str, Answer); 4] = [
+        (QuestionKind::YesOrNo, &["yes"], "no", Answer::No),
+        (
+            QuestionKind::Choice {
+                options: vec!["Paid".to_owned(), "Later".to_owned()],
+            },
+            &["choice-0", "choice-1"],
+            "no",
+            Answer::No,
+        ),
+        (
+            QuestionKind::Form {
+                fields: vec![FormField {
+                    name: "who".to_owned(),
+                    label: "Who is it from?".to_owned(),
+                    kind: FieldKind::Text,
+                }],
+            },
+            &["send"],
+            "no",
+            Answer::No,
+        ),
+        (
+            QuestionKind::Decision {
+                choices: [Choice::TryAgain, Choice::CarryOn, Choice::LeaveIt]
+                    .map(decision)
+                    .to_vec(),
+            },
+            &["try-again", "carry-on"],
+            "leave-it",
+            Answer::Decision {
+                choice: Choice::LeaveIt,
+            },
+        ),
+    ];
+    for (kind, wait_for_it, stops, sends) in kinds {
+        let desk = desk(cx, SMALL[0], ThemeMode::Dark);
+        open(&desk, cx, &model);
+        let asks = long(&model, kind);
+        ask(&desk, cx, std::slice::from_ref(&asks));
+        desk.with(cx, |window, cx| {
+            for name in wait_for_it {
+                assert!(is_off(window, name), "{name} waits");
+            }
+            assert!(there(window, part(0, "read-first")));
+            assert!(!is_off(window, stops), "{stops} never waits");
+            press(window, part(0, stops), cx);
+        });
+        assert_eq!(asked(&desk), [answer(&asks, sends)]);
+        // Read, each of them can be pressed.
+        ask(&desk, cx, &[]);
+        ask(&desk, cx, std::slice::from_ref(&asks));
+        desk.with(cx, |window, cx| {
+            read_through(window, 0, "workflow-pane", cx);
+            for name in wait_for_it {
+                assert!(!is_off(window, name), "{name} was read");
+            }
+            window.remove_window();
+        });
+    }
 }
 
 #[gpui_kit::test]
@@ -626,6 +919,7 @@ fn the_card_fits_and_is_answered_by_keyboard_at_every_size(cx: &mut TestAppConte
                     &["workflow-questions", "workflow-tab-body"],
                     &where_,
                 );
+                read_through(window, 0, "workflow-pane", cx);
                 press(window, part(0, "yes"), cx);
                 assert!(there(window, part(0, "sending")), "{where_}");
             });

@@ -191,6 +191,30 @@ fn run_now(model: &Model, n: usize, scheduled_too: bool) -> WorkflowCommand {
     }
 }
 
+fn open_run(run: &str) -> WorkflowCommand {
+    WorkflowCommand::OpenRun {
+        run: RunId::from(run),
+    }
+}
+
+/// The service's answer to the press called `press`: it started `run`.
+fn started(model: &Model, press: &str, run: &str) -> WorkflowEvent {
+    let (workflow, run) = (model.id(), RunId::from(run));
+    if press.starts_with("try") {
+        WorkflowEvent::TryAnswered {
+            workflow,
+            press: press.to_owned(),
+            answer: TryAnswer::Started { run },
+        }
+    } else {
+        WorkflowEvent::StartAnswered {
+            workflow,
+            press: press.to_owned(),
+            answer: StartAnswer::Started { run },
+        }
+    }
+}
+
 fn turn_on(model: &Model) -> DeskCommand {
     DeskCommand::TurnOn {
         id: model.id(),
@@ -274,7 +298,7 @@ fn a_workflow_is_tried_then_turned_on_then_run_each_with_one_press(cx: &mut Test
         assert_eq!(label(window, "workflow-stop"), "Stop this try");
         assert!(disabled(window, "workflow-try"));
     });
-    assert_eq!(asked(&desk), []);
+    assert_eq!(asked(&desk), [open_run("t1")]);
 
     // It ended and worked: turning on is what comes next. The word stays for
     // as long as the try is looked at.
@@ -1184,6 +1208,164 @@ fn stop_stops_the_run_on_screen_or_all_of_them_and_says_what_came_of_it(cx: &mut
         // The other one is still going, and is stopped by itself.
         assert_eq!(label(window, "workflow-stop"), "Stop the run that is going");
         assert!(!there(window, "workflow-stop-all"));
+    });
+}
+
+#[gpui_kit::test]
+fn what_a_press_started_is_shown_only_when_nothing_else_was_opened_since(cx: &mut TestAppContext) {
+    for (button, what) in [("workflow-run", "run"), ("workflow-try", "try")] {
+        let desk = desk(cx, WIDE, ThemeMode::Dark);
+        let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+        model.turned_on();
+        desk.open(cx, &model);
+        let over = |run: &str, at| RunRow {
+            in_progress: false,
+            status: "It ran to its end.".to_owned(),
+            ..row(run, at)
+        };
+        let before = vec![over("b", 200), over("a", 100)];
+        hear(&desk, cx, page(&model, before.clone()));
+
+        // Pressed, then a run from before is opened, then the answer comes.
+        click(&desk, cx, button);
+        assert_eq!(asked(&desk).len(), 1, "{what}");
+        click(&desk, cx, "workflow-tab-runs");
+        desk.with(cx, |window, cx| {
+            window.click(("workflow-run-row", 0usize), cx);
+        });
+        assert_eq!(asked(&desk), [open_run("b")], "{what}");
+        let ended = RunWatch {
+            in_progress: false,
+            status: "It ran to its end.".to_owned(),
+            ..watch(&model, "b", false)
+        };
+        hear(&desk, cx, opened(&model, ended));
+        hear(&desk, cx, started(&model, &named(what, 1), "new"));
+        assert_eq!(asked(&desk), [], "{what}: nothing moves");
+        desk.with(cx, |window, _| {
+            assert_eq!(
+                label(window, "workflow-run-bar-words"),
+                "A run that has ended",
+                "{what}"
+            );
+            assert!(there(window, "workflow-run-card"), "{what}");
+        });
+        // It is in the list, and one press away.
+        let new = RunRow {
+            trial: what == "try",
+            ..row("new", 300)
+        };
+        let now: Vec<RunRow> = std::iter::once(new).chain(before).collect();
+        hear(&desk, cx, page(&model, now));
+        assert_eq!(asked(&desk), [], "{what}");
+        click(&desk, cx, "workflow-run-show");
+        assert_eq!(asked(&desk), [open_run("new")], "{what}");
+        desk.with(cx, |window, _| window.remove_window());
+    }
+}
+
+#[gpui_kit::test]
+fn a_start_does_not_take_the_person_from_the_list_the_editor_or_a_sheet(cx: &mut TestAppContext) {
+    let opens: [(&'static str, &'static str); 4] = [
+        ("workflow-tab-runs", "workflow-runs"),
+        ("workflow-steps-sentence-pause", "workflow-step-editor"),
+        ("workflow-versions", "workflow-versions-sheet"),
+        ("workflow-more", "workflow-more-actions"),
+    ];
+    for (opens, shows) in opens {
+        let desk = desk(cx, WIDE, ThemeMode::Light);
+        let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+        model.turned_on();
+        open(&desk, cx, &model);
+        click(&desk, cx, "workflow-tab-steps");
+        click(&desk, cx, "workflow-run");
+        assert_eq!(asked(&desk), [run_now(&model, 1, false)]);
+        click(&desk, cx, opens);
+        hear(&desk, cx, started(&model, &named("run", 1), "r1"));
+        assert_eq!(asked(&desk), [], "{opens}");
+        desk.with(cx, |window, _| {
+            assert!(there(window, shows), "{opens} stays on screen");
+            assert!(!there(window, "workflow-run-card"), "{opens}");
+            window.remove_window();
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn of_two_presses_the_last_one_is_shown_whichever_is_answered_first(cx: &mut TestAppContext) {
+    for last_is_answered_first in [true, false] {
+        let desk = desk(cx, WIDE, ThemeMode::Dark);
+        let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+        model.turned_on();
+        let other = Model::new("w2", "Evening summary", &[add(0, wait("pause"))]);
+        open(&desk, cx, &model);
+        // Run, away before it is answered, back, and Try it.
+        click(&desk, cx, "workflow-run");
+        open(&desk, cx, &other);
+        open(&desk, cx, &model);
+        click(&desk, cx, "workflow-try");
+        assert_eq!(asked(&desk).len(), 1);
+        let (first, last) = (
+            started(&model, &named("run", 1), "first"),
+            started(&model, &named("try", 2), "last"),
+        );
+        let answers = if last_is_answered_first {
+            [last, first]
+        } else {
+            [first, last]
+        };
+        for answer in answers {
+            hear(&desk, cx, answer);
+        }
+        assert_eq!(asked(&desk), [open_run("last")], "{last_is_answered_first}");
+        hear(&desk, cx, opened(&model, watch(&model, "last", true)));
+        desk.with(cx, |window, _| {
+            assert_eq!(label(window, "workflow-run-bar-words"), "Simulated");
+            window.remove_window();
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn only_the_run_on_screen_is_put_away_when_it_cannot_be_opened(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    model.turned_on();
+    desk.open(cx, &model);
+    let over = |run: &str, at| RunRow {
+        in_progress: false,
+        ..row(run, at)
+    };
+    hear(
+        &desk,
+        cx,
+        page(&model, vec![over("b", 200), over("a", 100)]),
+    );
+    let pick = |desk: &Desk, cx: &mut TestAppContext, n: usize| {
+        click(desk, cx, "workflow-tab-runs");
+        desk.with(cx, |window, cx| {
+            window.click(("workflow-run-row", n), cx);
+        });
+    };
+    pick(&desk, cx, 1);
+    pick(&desk, cx, 0);
+    assert_eq!(asked(&desk), [open_run("a"), open_run("b")]);
+    let gone = |run| {
+        WorkflowEvent::Refused(open_run(run).refused(WhyNot::Gone, "Sovra no longer has this run."))
+    };
+    // The one that was left already: nobody is told, and nothing moves.
+    hear(&desk, cx, gone("a"));
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-run-bar"));
+        assert!(!there(window, "workflow-run-refused"));
+    });
+    hear(&desk, cx, gone("b"));
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-run-bar"));
+        assert_eq!(
+            label(window, "workflow-run-refused"),
+            "Sovra no longer has this run."
+        );
     });
 }
 

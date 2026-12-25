@@ -71,6 +71,7 @@ impl WorkflowPane {
     fn open_past_run(&mut self, run: Shown, cx: &mut Context<Self>) {
         // Also when it is on screen already.
         self.leave_runs_tab();
+        self.running.stay();
         self.reveal.set(Some(Reveal::Run));
         if self.running.shown.as_ref() != Some(&run) {
             self.show_run(run, cx);

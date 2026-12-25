@@ -147,6 +147,18 @@ pub(super) struct Shown {
     pub(super) trial: bool,
 }
 
+/// Where the pane goes without another press. Only the last thing the person
+/// did decides that, and whatever they open next takes it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Goes {
+    Nowhere,
+    /// The workflow was just opened: to a run of it that is going, as soon as
+    /// the list of runs says there is one.
+    ToWhatIsGoing,
+    /// **Try it** or **Run** was pressed: to what that starts.
+    ToWhatStarts,
+}
+
 /// What the pane keeps about running its workflow.
 pub(super) struct Running {
     /// Names every press together with `presses`: no two launches of Sovra
@@ -158,9 +170,7 @@ pub(super) struct Running {
     waits: Waits,
     refused: Option<NotDone>,
     pub(super) shown: Option<Shown>,
-    /// The workflow was just opened: a run of it that is going is shown as
-    /// soon as the list of runs says there is one.
-    catch_up: bool,
+    goes: Goes,
     /// The list of runs was refused, because Sovra was starting up. It is
     /// asked for again once runs are heard of.
     unlisted: bool,
@@ -179,7 +189,7 @@ impl Running {
             waits: Waits::Nothing,
             refused: None,
             shown: None,
-            catch_up: false,
+            goes: Goes::Nowhere,
             unlisted: false,
             older: None,
             older_problem: None,
@@ -228,6 +238,11 @@ impl Running {
     pub(super) fn older_not_read(&mut self, why: impl Into<String>) {
         self.older = None;
         self.older_problem = Some(why.into());
+    }
+
+    /// The person opened something here, so the pane stays with that.
+    pub(super) fn stay(&mut self) {
+        self.goes = Goes::Nowhere;
     }
 
     /// What was refused is over: something about the workflow changed.
@@ -345,7 +360,9 @@ impl WorkflowPane {
         let Some(workflow) = self.wanted.clone() else {
             return;
         };
-        self.running.catch_up |= catch_up;
+        if catch_up {
+            self.running.goes = Goes::ToWhatIsGoing;
+        }
         self.running.unlisted = !Self::send_run(WorkflowCommand::ListRuns { workflow }, cx);
     }
 
@@ -362,6 +379,7 @@ impl WorkflowPane {
         self.problem = None;
         self.more_open = false;
         self.sheet = Sheet::None;
+        self.running.goes = Goes::ToWhatStarts;
         self.running.press = Some(Press {
             start,
             name,
@@ -467,24 +485,35 @@ impl WorkflowPane {
         if self.run_on_screen().as_ref() != Some(&run) {
             self.show_run(Shown { run, trial }, cx);
         }
+        self.running.stay();
         self.sheet = Sheet::None;
         self.reveal.set(Some(Reveal::Questions));
         cx.notify();
     }
 
-    /// Shows a run that is not on its way here already.
+    /// Shows a run in place of the workflow, and asks to be told about it.
+    /// There is no other way to a run: one that was not asked for would stand
+    /// still on screen.
     pub(super) fn show_run(&mut self, shown: Shown, cx: &mut Context<Self>) {
         let run = shown.run.clone();
-        self.look_at(shown);
-        Self::send_run(WorkflowCommand::OpenRun { run }, cx);
-    }
-
-    fn look_at(&mut self, shown: Shown) {
         self.leave_runs_tab();
+        self.running.stay();
         self.running.shown = Some(shown);
         self.sheet = Sheet::None;
         self.more_open = false;
         self.renaming = false;
+        Self::send_run(WorkflowCommand::OpenRun { run }, cx);
+    }
+
+    /// A press here started `run`. It is shown when the person opened nothing
+    /// else since. Otherwise it is in the list of runs, and what they look at
+    /// stays.
+    fn started(&mut self, run: Shown, words: String, cx: &mut Context<Self>) {
+        self.happened = Some(words);
+        if self.running.goes == Goes::ToWhatStarts {
+            self.reveal.set(Some(Reveal::Run));
+            self.show_run(run, cx);
+        }
     }
 
     /// Puts the run on screen away. A run that is going goes on.
@@ -492,6 +521,7 @@ impl WorkflowPane {
         if self.running.shown.take().is_none() {
             return;
         }
+        self.running.stay();
         self.keyboard = Some(Keyboard::Pane);
         // Nothing holds the shell here: this is always a press in the pane.
         self.shell
@@ -518,23 +548,21 @@ impl WorkflowPane {
         match event {
             WorkflowEvent::TryAnswered { press, answer, .. } if self.running.is_press(press) => {
                 self.running.press = None;
-                self.happened = Some(answer.words());
-                self.reveal.set(Some(Reveal::Run));
-                self.look_at(Shown {
+                let run = Shown {
                     run: answer.run().clone(),
                     trial: true,
-                });
+                };
+                self.started(run, answer.words(), cx);
             }
             WorkflowEvent::StartAnswered { press, answer, .. } if self.running.is_press(press) => {
                 self.running.press = None;
                 match answer.run() {
                     Some(run) => {
-                        self.happened = Some(answer.words());
-                        self.reveal.set(Some(Reveal::Run));
-                        self.look_at(Shown {
+                        let run = Shown {
                             run: run.clone(),
                             trial: false,
-                        });
+                        };
+                        self.started(run, answer.words(), cx);
                     }
                     None => {
                         self.running.refused = Some(NotDone {
@@ -546,7 +574,8 @@ impl WorkflowPane {
             }
             WorkflowEvent::Runs { runs: page } if page.workflow == wanted => {
                 self.running.unlisted = false;
-                if std::mem::take(&mut self.running.catch_up) && self.running.shown.is_none() {
+                if self.running.goes == Goes::ToWhatIsGoing {
+                    self.running.stay();
                     // One that waits for the person comes before a newer one
                     // that does not.
                     let going = || page.runs.iter().filter(|row| row.in_progress);
@@ -662,7 +691,13 @@ impl WorkflowPane {
                 self.running.unlisted = true;
                 return;
             }
-            RunAsked::OpenRun => self.running.shown = None,
+            RunAsked::OpenRun => {
+                // Another run was opened since, and that one stays.
+                if self.run_on_screen() != refusal.run {
+                    return;
+                }
+                self.running.shown = None;
+            }
             RunAsked::MoreRuns => {
                 self.running.older_not_read(refusal.reason.clone());
                 return;

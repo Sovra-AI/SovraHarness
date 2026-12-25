@@ -382,6 +382,11 @@ impl WorkflowPane {
         &self.beside
     }
 
+    /// What scrolls the pane, for a part of it that the keyboard moves through.
+    pub(crate) fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
+    }
+
     /// The workflow the pane is for.
     pub(crate) fn wanted(&self) -> Option<&WorkflowId> {
         self.wanted.as_ref()
@@ -959,6 +964,7 @@ impl WorkflowPane {
     }
 
     fn open_sheet(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
+        self.running.stay();
         self.sheet = sheet;
         self.more_open = false;
         self.renaming = false;
@@ -1002,6 +1008,7 @@ impl WorkflowPane {
         };
         self.name_input
             .update(cx, |input, cx| input.set_value(title, window, cx));
+        self.running.stay();
         self.renaming = true;
         self.more_open = false;
         self.keyboard = Some(Keyboard::Name);

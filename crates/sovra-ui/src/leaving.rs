@@ -10,8 +10,8 @@ use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, NoAction,
-    ParentElement as _, Pixels, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div, point, px,
+    ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, div,
 };
 use sovra_core::Command;
 use sovra_core::updates::UpdateCommand;
@@ -143,23 +143,6 @@ fn dialog(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
         .footer(buttons(question, cx))
 }
 
-/// Moves the words for a reader without a mouse. `false` for any other key.
-fn scroll_by_key(key: &str, line: Pixels, scroll: &ScrollHandle) -> bool {
-    let page = scroll.bounds().size.height - line;
-    let top = match key {
-        "up" => scroll.offset().y + line,
-        "down" => scroll.offset().y - line,
-        "pageup" => scroll.offset().y + page,
-        "pagedown" => scroll.offset().y - page,
-        "home" => px(0.),
-        "end" => -scroll.max_offset().y,
-        _ => return false,
-    };
-    let top = top.min(px(0.)).max(-scroll.max_offset().y);
-    scroll.set_offset(point(scroll.offset().x, top));
-    true
-}
-
 fn body(question: Question, window: &mut Window, cx: &mut App) -> AnyElement {
     let scroll = window
         .use_keyed_state("leaving-scroll", cx, |_, _| ScrollHandle::new())
@@ -224,7 +207,7 @@ fn body(question: Question, window: &mut Window, cx: &mut App) -> AnyElement {
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             let line = t.space.medium.to_pixels(window.rem_size());
             if !event.keystroke.modifiers.modified()
-                && scroll_by_key(&event.keystroke.key, line, &scroll)
+                && design::scroll_by_key(&event.keystroke.key, line, &scroll)
             {
                 window.refresh();
                 cx.stop_propagation();

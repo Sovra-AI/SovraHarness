@@ -662,6 +662,7 @@ pub(crate) fn render_chat_column(
         // A question a workflow waits on stands over the message box of its
         // own chat. A long one scrolls, so the box is never pushed out.
         .children(shell.chat_questions(cx).map(|questions| {
+            let scroll = questions.read(cx).chat_scroll().clone();
             h_flex()
                 .id("chat-workflow-questions")
                 .test_support()
@@ -672,6 +673,7 @@ pub(crate) fn render_chat_column(
                 .min_h(t.layout.compact_control_height)
                 .max_h(relative(0.6))
                 .overflow_y_scroll()
+                .track_scroll(&scroll)
                 .items_start()
                 .justify_center()
                 .py(t.space.compact)
