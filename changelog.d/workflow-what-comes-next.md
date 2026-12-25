@@ -1,0 +1,1 @@
+- **A list of workflows says what comes next.** A workflow that is finished says **Ready to try**, and **Ready to turn on** once a try of it has worked. **Not ready yet** is only said while something is still to fill in or fix. See [Workflows](docs/workflows.md#your-workflows).

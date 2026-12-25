@@ -1889,10 +1889,16 @@ A try of any other hash says nothing about it.
   saved). Going back to what was tried, by undo or by hand, does not bring
   it back. The view also shows a try only when its hash is the working
   copy's (`WorkflowView::tried`), so a stale one can never count.
-- **What a screen reads.** `WorkflowView::tried` and
-  `WorkflowView::turn_on_blockers`. `WorkflowRow::ready` is true only when
-  nothing blocks turning on, so a workflow that is finished and not yet
-  tried is not "ready".
+- **What a screen reads.** `WorkflowView::tried`, and
+  `WorkflowView::turn_on_blockers`: each reason has its sentence (`text`) and
+  a kind (`StaysOff`), so a screen can offer the way to put it right without
+  reading the sentence. A finding names what was found and the step it is
+  about.
+- **What comes next is one word, from the kinds.** `NextStep` is `Finish`
+  ("Not ready yet"), `Try` ("Ready to try") or `TurnOn` ("Ready to turn on"),
+  in `WorkflowView::next` and in each row of the list (`WorkflowRow::next`).
+  A workflow that is on and unchanged has none. A suggestion that waits is a
+  mark of its own and does not make a workflow less ready.
 - **Not covered: Sovra closing in the moment between.** When Sovra stops
   after a try has ended and before the desk has saved how it went, the try is
   in the list of runs and does not count. The person tries again.
@@ -1941,8 +1947,8 @@ person picks one:
 
 `DeskState` is folded from the events and sits in `WorkspaceState` as
 `workflow_desk`. It holds the list (`WorkflowRow`: id, title, the title as
-shown, on, changes not in use, a suggestion waiting, ready, and why it cannot
-be opened when it cannot), one open workflow (`WorkflowView`), the last
+shown, on, changes not in use, a suggestion waiting, what comes next, and why
+it cannot be opened when it cannot), one open workflow (`WorkflowView`), the last
 refusal, the last thing that could not be saved, and the answers about
 picked folders.
 
@@ -2033,6 +2039,18 @@ caller.
   last 64 asked for stay at hand.
 
 
+
+### A person's own door
+
+`DeskReader` is what the helper's tools and the service that runs workflows
+hold. It reads, and it asks what a helper may ask. A person who is not at a
+screen of this window, on a paired phone, needs more: turning on, turning off.
+`WorkflowDesk::person()` gives a `PersonDesk`, whose
+`carry_out(DeskCommand) -> DeskEvent` does what the person asked and hands the
+answer back. The screens are told of what it changed, as of any change, and
+not of a refusal, because nobody there asked. A reader neither holds this door
+nor gives it away. A test reads the code of the desk, the helper's tools and
+the service and fails when one of them could.
 
 ## Building a workflow in chat
 

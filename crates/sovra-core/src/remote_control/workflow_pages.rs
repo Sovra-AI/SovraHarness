@@ -13,7 +13,6 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::workflows::is_name;
@@ -22,7 +21,9 @@ use crate::chat_history::ChatThread;
 use crate::group::ContentHash;
 use crate::shown_words::visible;
 use crate::workflow_builder::{PlanCard, PlanFace, PlanId, PlanStanding};
-use crate::workflow_desk::{InUseVersion, PersonAt, WorkflowRow, WorkflowStanding, WorkflowView};
+use crate::workflow_desk::{
+    InUseVersion, PersonAt, StaysOff, WorkflowRow, WorkflowStanding, WorkflowView,
+};
 use crate::workflow_runs::{
     LatestRun, MadeFrom, NotRunRow, QuestionKind, QuestionRow, Refused, RunRow, RunWatch,
     RunsStanding, StopWhat, WhyNot, may_run_now, may_try_now,
@@ -305,53 +306,8 @@ impl RunsBeside {
 // The list
 // ---------------------------------------------------------------------------
 
-/// What is left to do before a workflow is in use as it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NextStep {
-    /// Something is still to fill in or fix.
-    Finish,
-    /// It has not been tried as it is, or the try did not work.
-    Try,
-    TurnOn,
-}
-
-impl NextStep {
-    pub const fn words(self) -> &'static str {
-        match self {
-            Self::Finish => "Not ready yet",
-            Self::Try => "Ready to try",
-            Self::TurnOn => "Ready to turn on",
-        }
-    }
-
-    /// The next step for the workflow in `view`, or `None` when it is on as
-    /// it is.
-    pub fn of(view: &WorkflowView) -> Option<Self> {
-        if on_as_it_is(view) {
-            None
-        } else if !view.report.is_ready() {
-            Some(Self::Finish)
-        } else if view
-            .in_use
-            .as_ref()
-            .is_some_and(|used| used.hash == view.hash)
-            || view.tried.as_ref().is_some_and(|tried| tried.worked)
-        {
-            Some(Self::TurnOn)
-        } else {
-            Some(Self::Try)
-        }
-    }
-}
-
-/// Every workflow as a row, the ones that need the person first. `next` holds
-/// what is left to do for each that is not on as it is.
-pub fn workflows(
-    rows: &[WorkflowRow],
-    next: &BTreeMap<WorkflowId, NextStep>,
-    runs: RunsNow<'_>,
-) -> Value {
+/// Every workflow as a row, the ones that need the person first.
+pub fn workflows(rows: &[WorkflowRow], runs: RunsNow<'_>) -> Value {
     let overview = runs.overview();
     let open = |row: &WorkflowRow| overview.map_or(0, |overview| overview.count_of(&row.id));
     let mut ordered: Vec<&WorkflowRow> = rows.iter().collect();
@@ -369,7 +325,7 @@ pub fn workflows(
                 "id": row.id,
                 "name": name(&row.shown_as),
                 "on": row.on,
-                "next": next.get(&row.id).map(|next| json!({
+                "next": row.next.map(|next| json!({
                     "kind": next,
                     "words": next.words(),
                 })),
@@ -432,29 +388,19 @@ pub fn ask_before_turning_on(view: &WorkflowView) -> Option<&'static str> {
     }
 }
 
-/// Everything that stops `view` being turned on, each with its kind.
-///
-/// Temporary: the desk is about to give each reason a kind itself. Until then
-/// the kinds are read from what the reasons are made of, in the order the desk
-/// writes them ([`turn_on_blockers`](crate::workflow_desk::turn_on_blockers)):
-/// what is to fix, then that it has to be tried, then the suggestions. They are
-/// never read out of a sentence.
+/// Everything that stops `view` being turned on, each with the kind a phone
+/// knows it by.
 pub fn reasons_it_stays_off(view: &WorkflowView) -> Vec<Refused> {
-    let ready = view.report.is_ready();
-    let suggestions = usize::from(!view.proposals.is_empty());
-    let about_the_steps = view.turn_on_blockers.len().saturating_sub(suggestions);
     view.turn_on_blockers
         .iter()
-        .enumerate()
-        .map(|(at, reason)| {
-            let kind = if at >= about_the_steps {
-                WhyNot::SuggestionWaiting
-            } else if ready {
-                WhyNot::NotTried
-            } else {
-                WhyNot::NotReady
+        .map(|reason| {
+            let kind = match reason.kind {
+                StaysOff::Changed => WhyNot::Changed,
+                StaysOff::ToFix { .. } | StaysOff::MoreToFix => WhyNot::NotReady,
+                StaysOff::NotTried | StaysOff::TryFailed | StaysOff::CannotTry => WhyNot::NotTried,
+                StaysOff::SuggestionWaiting => WhyNot::SuggestionWaiting,
             };
-            Refused::new(kind, reason.as_str())
+            Refused::new(kind, reason.text.as_str())
         })
         .collect()
 }

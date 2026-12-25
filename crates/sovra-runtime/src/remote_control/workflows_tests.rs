@@ -1,3 +1,9 @@
+use sovra_core::Timestamp;
+use sovra_core::workflow_desk::{Proposer, Tried};
+use sovra_core::workflows::{
+    ActionName, DoStep, Edit, Input, SequenceRef, Slot, Step, StepId, Value as Given,
+};
+
 use super::*;
 
 fn press(number: usize) -> Press {
@@ -92,4 +98,89 @@ fn an_answer_given_again_says_so_and_is_otherwise_the_same() {
     // An error has no place to say it, and stays the error it was.
     let error = Went::Malformed(NOT_THIS_KIND).write(&press(1));
     assert_eq!(once_more(error.clone()), error);
+}
+
+/// Turning off is the one thing a phone offers for a workflow whose file
+/// cannot be read, and the desk answers it with the list and not with the
+/// workflow. This is the desk's own answer, so it is seen here if it changes.
+#[tokio::test]
+async fn a_workflow_whose_file_cannot_be_read_is_turned_off_and_said_to_be() {
+    let folder = tempfile::tempdir().unwrap();
+    let (sender, _events) = async_channel::unbounded();
+    let artifacts =
+        crate::artifacts::ArtifactRuntime::new(None, sender.clone(), folder.path().into(), None);
+    let (turned_off, _nobody_listens) = async_channel::unbounded();
+    let desk = crate::workflow_desk::WorkflowDesk::start(
+        None,
+        artifacts.clone(),
+        None,
+        true,
+        sender,
+        turned_off,
+        &Handle::current(),
+    );
+    let person = desk.person();
+    let by = PersonAt::Phone {
+        device: "Sam's phone".into(),
+    };
+    let made = person
+        .carry_out(DeskCommand::CreateDraft {
+            request_id: 1,
+            title: "Good morning".into(),
+            description: String::new(),
+            by: Proposer::Person,
+        })
+        .await;
+    let DeskEvent::Created { view, .. } = made else {
+        panic!("made: {made:?}")
+    };
+    let changed = person
+        .carry_out(DeskCommand::ApplyEdits {
+            id: view.id.clone(),
+            edits: vec![Edit::AddStep {
+                at: Slot::new(SequenceRef::Top, 0),
+                step: Step::Do(DoStep {
+                    id: StepId::from("say"),
+                    action: ActionName::from("chat.say"),
+                    connection: None,
+                    inputs: [("text".to_owned(), Input::Value(Given::text("Good morning")))].into(),
+                }),
+            }],
+            by: Proposer::Person,
+        })
+        .await;
+    let DeskEvent::Changed { view, .. } = changed else {
+        panic!("a step is added: {changed:?}")
+    };
+    desk.reader()
+        .tried(&view.id, Tried::new(view.hash, Timestamp(7), true, None))
+        .await
+        .unwrap();
+    let on = person
+        .carry_out(DeskCommand::TurnOn {
+            id: view.id.clone(),
+            seen: view.hash,
+            by: by.clone(),
+        })
+        .await;
+    assert!(matches!(on, DeskEvent::TurnedOn { .. }), "{on:?}");
+
+    artifacts
+        .update(view.id.as_str(), |artifact| {
+            artifact.content = "not a workflow".into();
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let off = person
+        .carry_out(DeskCommand::TurnOff {
+            id: view.id.clone(),
+            by,
+        })
+        .await;
+    let DeskEvent::Listed { workflows } = &off else {
+        panic!("the desk answers with the list: {off:?}")
+    };
+    assert!(!workflows[0].on);
+    assert!(matches!(went_off(off), Went::Done { words, .. } if words == "It is off."));
 }

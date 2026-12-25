@@ -341,6 +341,15 @@ impl WorkflowDesk {
         }
     }
 
+    /// The desk for a person who is not at a screen of this window: on a
+    /// paired phone. Whoever holds it acts as that person, so nothing that
+    /// acts for Sovra's helper is ever given one.
+    pub(crate) fn person(&self) -> PersonDesk {
+        PersonDesk {
+            reader: self.reader(),
+        }
+    }
+
     /// Lets the change that is being saved finish, and what is queued behind
     /// it, then ends the worker.
     pub(crate) async fn stop(self) {
@@ -487,6 +496,41 @@ impl DeskReader {
     )]
     pub(crate) async fn on_workflows(&self) -> Result<Vec<OnWorkflow>, String> {
         self.asked(|reply| Message::OnList { reply }).await?
+    }
+}
+
+/// Sends the desk a person's commands from inside the runtime, and waits for
+/// the answer.
+///
+/// It takes any [`DeskCommand`], turning on, accepting and deleting included,
+/// so it is a door of its own: [`DeskReader`], which the helper's tools hold,
+/// neither holds one nor gives one away, and only [`WorkflowDesk::person`]
+/// makes one.
+#[derive(Clone)]
+pub(crate) struct PersonDesk {
+    reader: DeskReader,
+}
+
+impl PersonDesk {
+    /// Does what the person asked and says how it went: the event that
+    /// answers the command, whole. The screens are told of what it changed,
+    /// as of any change. They are not told of a refusal or a failure: nobody
+    /// at a screen asked.
+    ///
+    /// Finding a folder is not answered here ([`DeskCommand::ResolveFolder`]):
+    /// its answer goes to the screens, under the number of the request.
+    pub(crate) async fn carry_out(&self, command: DeskCommand) -> DeskEvent {
+        let (id, request_id) = named_in(&command);
+        let asked = self.reader.asked(|reply| Message::Asked {
+            command,
+            quiet: false,
+            reply,
+        });
+        asked.await.unwrap_or_else(|message| DeskEvent::Failed {
+            id,
+            request_id,
+            message,
+        })
     }
 }
 
@@ -1716,7 +1760,7 @@ impl Worker {
             return Err(Stop::Refused(DeskRefusal {
                 asked: Asked::TurnOn,
                 by: Proposer::Person,
-                reasons: blockers,
+                reasons: blockers.into_iter().map(|reason| reason.text).collect(),
                 fix: None,
                 steps,
                 edit: None,
@@ -1891,7 +1935,7 @@ fn unread_row(artifact: &Artifact, record: &DeskRecord, problem: Option<String>)
         on: record.on,
         changes_not_in_use: false,
         proposal_waiting: !record.proposals.is_empty(),
-        ready: false,
+        next: None,
         created_at: artifact.created_at,
         updated_at: artifact.updated_at,
         problem,
@@ -1957,6 +2001,11 @@ mod tests {
             self.told().await
         }
 
+        /// The desk for a person on a paired phone.
+        fn phone(&self) -> PersonDesk {
+            self.desk.person()
+        }
+
         /// A try of the workflow as it is ended and worked, as whatever runs
         /// workflows would tell the desk.
         async fn tried(&self, view: &WorkflowView) -> Box<WorkflowView> {
@@ -1973,11 +2022,7 @@ mod tests {
 
         /// Tries the workflow first when it still has to be, then turns it on.
         async fn turn_on(&self, view: &WorkflowView) -> Box<WorkflowView> {
-            if view
-                .turn_on_blockers
-                .iter()
-                .any(|blocker| blocker == sovra_core::workflow_desk::TRY_IT_FIRST)
-            {
+            if view.next == Some(sovra_core::workflow_desk::NextStep::Try) {
                 self.tried(view).await;
             }
             match self
@@ -2028,6 +2073,103 @@ mod tests {
         Edit::Rename {
             title: Some(title.to_owned()),
             description: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_person_on_a_phone_is_answered_and_the_screens_are_told_of_what_changed() {
+        let fixture = Fixture::new();
+        let DeskEvent::Created { view: made, .. } = fixture
+            .person(DeskCommand::CreateDraft {
+                request_id: 1,
+                title: "Turned on from afar".into(),
+                description: String::new(),
+                by: Proposer::Person,
+            })
+            .await
+        else {
+            panic!("a draft is made");
+        };
+        let DeskEvent::Changed { view: made, .. } = fixture
+            .person(DeskCommand::ApplyEdits {
+                id: made.id.clone(),
+                edits: vec![say("hello")],
+                by: Proposer::Person,
+            })
+            .await
+        else {
+            panic!("a step is added");
+        };
+        let phone = PersonAt::Phone {
+            device: "Sam's phone".into(),
+        };
+        let turn_on = |view: &WorkflowView| DeskCommand::TurnOn {
+            id: view.id.clone(),
+            seen: view.hash,
+            by: phone.clone(),
+        };
+
+        // Refused: whoever asked is told why, and the screens are not, where
+        // nobody asked.
+        let DeskEvent::Refused { refusal, .. } = fixture.phone().carry_out(turn_on(&made)).await
+        else {
+            panic!("a workflow nobody tried is not turned on");
+        };
+        assert_eq!(refusal.reasons, [sovra_core::workflow_desk::TRY_IT_FIRST]);
+
+        // Done: the one who asked and the screens hear the same thing, and it
+        // is written down as done on the phone.
+        let tried = fixture.tried(&made).await;
+        let answer = fixture.phone().carry_out(turn_on(&tried)).await;
+        let DeskEvent::TurnedOn { view } = &answer else {
+            panic!("turned on: {answer:?}");
+        };
+        assert_eq!(view.in_use.as_ref().map(|in_use| &in_use.by), Some(&phone));
+        assert_eq!(fixture.told().await, answer);
+        let answer = fixture
+            .phone()
+            .carry_out(DeskCommand::TurnOff {
+                id: view.id.clone(),
+                by: phone.clone(),
+            })
+            .await;
+        let DeskEvent::TurnedOff { view } = &answer else {
+            panic!("turned off: {answer:?}");
+        };
+        assert_eq!(view.turned_off.as_ref().map(|off| &off.by), Some(&phone));
+        assert_eq!(fixture.told().await, answer);
+    }
+
+    /// The helper's tools are given a [`DeskReader`]. Nothing a reader has
+    /// takes a person's command or hands out the door that does, and neither
+    /// the tools nor the crate they are in can name that door.
+    #[test]
+    fn nothing_the_helper_is_given_reaches_the_persons_door() {
+        let desk = include_str!("workflow_desk.rs");
+        let (_, reader) = desk
+            .split_once("\nimpl DeskReader {\n")
+            .expect("the reader has one block of functions");
+        let (reader, _) = reader.split_once("\n}\n").expect("the block ends");
+        // Every way in that takes a command takes it from inside the reader.
+        for line in reader.lines().filter(|line| line.contains("DeskCommand")) {
+            assert!(
+                !line.contains("pub"),
+                "a reader takes a person's command: {line}"
+            );
+        }
+        assert!(!reader.contains("PersonDesk"));
+        for (name, code) in [
+            ("workflow_builder.rs", include_str!("workflow_builder.rs")),
+            ("workflow_runs.rs", include_str!("workflow_runs.rs")),
+        ] {
+            assert!(
+                !code.contains("PersonDesk") && !code.contains(".person()"),
+                "{name} holds the person's door"
+            );
+        }
+        // And what a reader does carry is only ever what a helper may ask.
+        for line in reader.lines().filter(|line| line.contains("into_command")) {
+            assert!(line.contains("request.into_command()"), "{line}");
         }
     }
 

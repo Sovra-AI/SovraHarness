@@ -12,7 +12,7 @@ use sovra_core::artifacts::{
 use sovra_core::records::RecordRow;
 use sovra_core::workflow_desk::{
     Asked, ChangeKind, DESK_RECORD, DeskCommand, DeskEvent, DeskRecord, DeskRefusal, HelperRequest,
-    KeptWhy, MAX_PROPOSALS, PersonAt, ProposalId, Proposer, Settled, WorkflowView,
+    KeptWhy, MAX_PROPOSALS, NextStep, PersonAt, ProposalId, Proposer, Settled, WorkflowView,
 };
 use sovra_core::workflows::{
     ActionName, Definition, DoStep, Edit, Input, Limits, Place, RefusalKind, SequenceRef, Slot,
@@ -621,9 +621,8 @@ fn try_and_answer(
 /// tried as it is now is tried first.
 fn turn_on(client: &Client, events: &Events, view: &WorkflowView) -> DeskEvent {
     let needs_a_try = view
-        .turn_on_blockers
-        .iter()
-        .any(|blocker| blocker == sovra_core::workflow_desk::TRY_IT_FIRST);
+        .turn_on_words()
+        .contains(&sovra_core::workflow_desk::TRY_IT_FIRST);
     if needs_a_try {
         try_it(client, events, view);
     }
@@ -679,7 +678,7 @@ fn a_workflow_is_made_changed_undone_and_redone() {
     assert!(!made.on && made.in_use.is_none());
     assert!(!made.can_undo && !made.can_redo);
     assert_ne!(
-        made.turn_on_blockers,
+        made.turn_on_words(),
         Vec::<String>::new(),
         "it has no steps yet"
     );
@@ -706,7 +705,7 @@ fn a_workflow_is_made_changed_undone_and_redone() {
     assert!(view.can_undo && !view.can_redo);
     // Nothing is left to fix, and it has not been tried yet.
     assert_eq!(
-        view.turn_on_blockers,
+        view.turn_on_words(),
         [sovra_core::workflow_desk::TRY_IT_FIRST]
     );
     assert_eq!(view.sentences.len(), 2);
@@ -765,7 +764,8 @@ fn a_workflow_is_made_changed_undone_and_redone() {
     assert_eq!(workflows.len(), 1);
     assert_eq!(workflows[0].id, made.id);
     // Finished, and not ready to turn on until it has been tried.
-    assert!(!workflows[0].ready && !workflows[0].on);
+    assert_eq!(workflows[0].next, Some(NextStep::Try));
+    assert!(!workflows[0].on);
     stop(&client, &events);
 }
 
@@ -1126,7 +1126,7 @@ fn a_declined_suggestion_is_gone_and_nothing_changed() {
     };
     assert_eq!(view.definition, base.definition);
     assert_eq!(view.proposals, Vec::new());
-    assert_eq!(view.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(view.turn_on_words(), Vec::<String>::new());
     send(&client, DeskCommand::DeclineProposal { id, proposal });
     assert_eq!(refusal(next_desk(&events)).asked, Asked::DeclineProposal);
     stop(&client, &events);
@@ -1371,7 +1371,7 @@ fn the_helper_builds_a_workflow_that_was_never_on_without_waiting_and_waits_once
     assert_eq!(step_names(&last), ["hello", "tell"]);
     assert!(last.helper_built);
     assert_eq!(
-        last.turn_on_blockers,
+        last.turn_on_words(),
         [sovra_core::workflow_desk::TRY_IT_FIRST]
     );
 
@@ -1511,7 +1511,10 @@ fn what_waits_and_what_is_on_are_there_after_a_restart() {
         panic!("listed");
     };
     assert_eq!(workflows.len(), 1);
-    assert!(workflows[0].on && workflows[0].proposal_waiting && !workflows[0].ready);
+    // A suggestion that waits is a mark of its own. The workflow itself is on
+    // as it is, with nothing left to do.
+    assert!(workflows[0].on && workflows[0].proposal_waiting);
+    assert_eq!(workflows[0].next, None);
     let seen = open(&client, &events, &id);
     assert!(seen.on);
     assert_eq!(seen.in_use, on.in_use);
@@ -1754,7 +1757,7 @@ fn turning_on_keeps_a_version_that_says_who_changed_it_and_what_it_widened() {
     // Not ready: it has no steps.
     let refused = refusal(turn_on(&client, &events, &made));
     assert_eq!(refused.asked, Asked::TurnOn);
-    assert_eq!(refused.reasons, made.turn_on_blockers);
+    assert_eq!(refused.reasons, made.turn_on_words());
     assert!(!record_on_disk(dir.path(), &id).on);
 
     let with_step = change(&client, &events, &id, vec![add(0, say("hello", "Hello"))]);
@@ -2501,7 +2504,7 @@ fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
 
     // Never tried: not turned on, and told what to do.
     assert_eq!(ready.tried, None);
-    assert_eq!(ready.turn_on_blockers, [TRY_IT_FIRST]);
+    assert_eq!(ready.turn_on_words(), [TRY_IT_FIRST]);
     let refused = refusal(turn_on_as_it_is(&client, &events, &ready));
     assert_eq!(refused.asked, Asked::TurnOn);
     assert_eq!(refused.reasons, [TRY_IT_FIRST]);
@@ -2510,7 +2513,7 @@ fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
     // Tried, and the try worked: the desk notes it, and it is turned on.
     let tried = try_it(&client, &events, &ready).expect("the try is noted");
     assert_eq!(tried.hash, ready.hash);
-    assert_eq!(tried.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
     let noted = tried.tried.clone().expect("the try is in the view");
     assert!(noted.worked && noted.hash == ready.hash && noted.problem.is_none());
     assert_eq!(record_on_disk(dir.path(), &id).tried, Some(noted));
@@ -2535,7 +2538,7 @@ fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
     let DeskEvent::TurnedOff { view: off } = next_desk(&events) else {
         panic!("turned off");
     };
-    assert_eq!(off.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(off.turn_on_words(), Vec::<String>::new());
     assert!(matches!(
         turn_on_as_it_is(&client, &events, &off),
         DeskEvent::TurnedOn { .. }
@@ -2544,7 +2547,7 @@ fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
     // Changed since the try: the try says nothing about what it is now.
     let changed = change(&client, &events, &id, vec![rename("Greet")]);
     assert_eq!(changed.tried, None);
-    assert_eq!(changed.turn_on_blockers, [TRY_IT_FIRST]);
+    assert_eq!(changed.turn_on_words(), [TRY_IT_FIRST]);
     assert_eq!(record_on_disk(dir.path(), &id).tried, None);
     assert_eq!(
         refusal(turn_on_as_it_is(&client, &events, &changed)).reasons,
@@ -2569,10 +2572,10 @@ fn going_back_to_what_was_tried_does_not_bring_the_try_back() {
     let (client, events) = started();
     let ready = hello(&client, &events);
     let tried = try_it(&client, &events, &ready).expect("the try is noted");
-    assert_eq!(tried.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
 
     let changed = change(&client, &events, &ready.id, vec![rename("Greet")]);
-    assert_eq!(changed.turn_on_blockers, [TRY_IT_FIRST]);
+    assert_eq!(changed.turn_on_words(), [TRY_IT_FIRST]);
     send(
         &client,
         DeskCommand::Undo {
@@ -2584,7 +2587,7 @@ fn going_back_to_what_was_tried_does_not_bring_the_try_back() {
     };
     assert_eq!(back.hash, ready.hash, "it is what was tried again");
     assert_eq!(back.tried, None);
-    assert_eq!(back.turn_on_blockers, [TRY_IT_FIRST]);
+    assert_eq!(back.turn_on_words(), [TRY_IT_FIRST]);
     stop(&client, &events);
 }
 
@@ -2618,8 +2621,9 @@ fn a_try_that_did_not_work_is_said_as_that_and_the_workflow_is_not_turned_on() {
     let tried = try_and_answer(&client, &events, &asking, &Answer::No).expect("the try is noted");
     let noted = tried.tried.clone().expect("the try is in the view");
     assert!(!noted.worked);
-    let [blocker] = tried.turn_on_blockers.as_slice() else {
-        panic!("one thing stops it: {:?}", tried.turn_on_blockers);
+    let words = tried.turn_on_words();
+    let [blocker] = words.as_slice() else {
+        panic!("one thing stops it: {words:?}");
     };
     assert!(
         blocker.starts_with("The last try did not work: ")
@@ -2629,12 +2633,12 @@ fn a_try_that_did_not_work_is_said_as_that_and_the_workflow_is_not_turned_on() {
     );
     assert_eq!(
         refusal(turn_on_as_it_is(&client, &events, &tried)).reasons,
-        tried.turn_on_blockers
+        tried.turn_on_words()
     );
 
     // Tried again with a yes, it works, and is turned on.
     let tried = try_it(&client, &events, &tried).expect("the try is noted");
-    assert_eq!(tried.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
     assert!(matches!(
         turn_on_as_it_is(&client, &events, &tried),
         DeskEvent::TurnedOn { .. }
@@ -2656,7 +2660,7 @@ fn a_copy_of_sovra_that_cannot_try_a_workflow_says_so_and_turns_none_on() {
         "This copy of Sovra cannot try a workflow, so it cannot turn one on."
     );
     assert_eq!(ready.tried, None);
-    assert_eq!(ready.turn_on_blockers, [CANNOT_TRY]);
+    assert_eq!(ready.turn_on_words(), [CANNOT_TRY]);
     assert_eq!(
         refusal(turn_on_as_it_is(&client, &events, &ready)).reasons,
         [CANNOT_TRY]

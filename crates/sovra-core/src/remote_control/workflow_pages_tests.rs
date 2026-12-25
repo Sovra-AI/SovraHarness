@@ -4,7 +4,7 @@ use super::super::phone_fixtures::is_the_example;
 use super::*;
 use crate::agui::{ChatMessage, MessageRole};
 use crate::workflow_builder::Plan;
-use crate::workflow_desk::{DeskRecord, InUse, Tried, ViewParts, view};
+use crate::workflow_desk::{DeskRecord, InUse, NextStep, Tried, TurnOnReason, ViewParts, view};
 use crate::workflow_runs::{CoveredRow, DecisionChoice, EverythingStopped, MAX_RUNS_SHOWN};
 use crate::workflows::{
     ActionName, AskKind, AskStep, Choice, Comparison, DoStep, FormField, IfStep, Input, OnExpiry,
@@ -269,16 +269,17 @@ fn row(name: &str, title: &str) -> WorkflowRow {
         on: false,
         changes_not_in_use: false,
         proposal_waiting: false,
-        ready: false,
+        next: None,
         created_at: AT,
         updated_at: AT,
         problem: None,
     }
 }
 
-fn rows() -> (Vec<WorkflowRow>, BTreeMap<WorkflowId, NextStep>) {
-    let rows = vec![
+fn rows() -> Vec<WorkflowRow> {
+    vec![
         WorkflowRow {
+            next: Some(NextStep::Try),
             updated_at: after(5_000),
             ..row("a", "Morning summary")
         },
@@ -289,11 +290,13 @@ fn rows() -> (Vec<WorkflowRow>, BTreeMap<WorkflowId, NextStep>) {
         WorkflowRow {
             on: true,
             changes_not_in_use: true,
+            next: Some(NextStep::TurnOn),
             updated_at: after(4_000),
             ..row("c", "Water the plants")
         },
         WorkflowRow {
             proposal_waiting: true,
+            next: Some(NextStep::Finish),
             updated_at: after(3_000),
             ..row("d", "Tell me about the washing")
         },
@@ -303,25 +306,19 @@ fn rows() -> (Vec<WorkflowRow>, BTreeMap<WorkflowId, NextStep>) {
             problem: Some("Sovra cannot read this workflow's file.".into()),
             ..row("e", "An old one")
         },
-    ];
-    let next = BTreeMap::from([
-        (id("a"), NextStep::Try),
-        (id("c"), NextStep::TurnOn),
-        (id("d"), NextStep::Finish),
-    ]);
-    (rows, next)
+    ]
 }
 
 #[test]
 fn the_list_puts_what_needs_the_person_first_and_says_what_is_next() {
-    let (rows, next) = rows();
+    let rows = rows();
     let mut overview = overview();
     overview.standing.everything_stopped = Some(EverythingStopped {
         stop: RunId::from("run-stop-1"),
         by: Who::Me,
         from: Some(ActedFrom::phone("Sam's phone")),
     });
-    let page = workflows(&rows, &next, RunsNow::Ready(&overview));
+    let page = workflows(&rows, RunsNow::Ready(&overview));
     let ids: Vec<&str> = page["workflows"]
         .as_array()
         .unwrap()
@@ -365,8 +362,8 @@ fn the_list_puts_what_needs_the_person_first_and_says_what_is_next() {
 
 #[test]
 fn the_list_is_there_while_sovra_starts_and_where_nothing_can_run() {
-    let (rows, next) = rows();
-    let starting = workflows(&rows, &next, RunsNow::Starting);
+    let rows = rows();
+    let starting = workflows(&rows, RunsNow::Starting);
     assert_eq!(starting["runs"]["state"], "starting");
     assert_eq!(starting["runs"]["words"], STILL_STARTING);
     assert!(
@@ -380,7 +377,7 @@ fn the_list_is_there_while_sovra_starts_and_where_nothing_can_run() {
         "workflows-starting-response.json",
         &with_view(starting, None),
     );
-    let none = workflows(&rows, &next, RunsNow::Unavailable("It cannot run them."));
+    let none = workflows(&rows, RunsNow::Unavailable("It cannot run them."));
     assert_eq!(
         none["runs"],
         json!({"state": "unavailable", "words": "It cannot run them."})
@@ -391,8 +388,8 @@ fn the_list_is_there_while_sovra_starts_and_where_nothing_can_run() {
 fn a_question_that_is_not_read_out_still_counts_as_one() {
     let mut overview = overview();
     overview.questions.clear();
-    let (rows, next) = rows();
-    let page = workflows(&rows, &next, RunsNow::Ready(&overview));
+    let rows = rows();
+    let page = workflows(&rows, RunsNow::Ready(&overview));
     assert_eq!(page["workflows"][0]["id"], "b");
     assert_eq!(page["workflows"][0]["questions"], 1);
     assert_eq!(page["overall"]["questions"], 1);
@@ -400,8 +397,8 @@ fn a_question_that_is_not_read_out_still_counts_as_one() {
 
 #[test]
 fn the_same_answer_is_not_sent_twice() {
-    let (rows, next) = rows();
-    let page = || workflows(&rows, &next, RunsNow::Starting);
+    let rows = rows();
+    let page = || workflows(&rows, RunsNow::Starting);
     let first = with_view(page(), None);
     let view = first["view"].as_str().unwrap().to_owned();
     assert_eq!(view.len(), VIEW_DIGITS);
@@ -410,7 +407,7 @@ fn the_same_answer_is_not_sent_twice() {
     is_the_example("workflow-unchanged-response.json", &again);
     // Anything that changed is sent, and so is everything to a phone that
     // holds something else.
-    let other = workflows(&rows[1..], &next, RunsNow::Starting);
+    let other = workflows(&rows[1..], RunsNow::Starting);
     assert_ne!(with_view(other, Some(&view))["view"], view.as_str());
     assert_eq!(with_view(page(), Some("something")), first);
 }
@@ -514,17 +511,10 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
 
     // Everything that stops it has a kind, a suggestion last.
     let mut waiting = seen(&definition, &DeskRecord::default());
-    waiting.proposals = vec![crate::workflow_desk::Proposal {
-        id: crate::workflow_desk::ProposalId(1),
-        edits: Vec::new(),
-        widens: Vec::new(),
-        before: Vec::new(),
-        after: Vec::new(),
-        made_at: AT,
-    }];
-    waiting
-        .turn_on_blockers
-        .push("A suggestion is waiting for your answer.".into());
+    waiting.turn_on_blockers.push(TurnOnReason {
+        kind: StaysOff::SuggestionWaiting,
+        text: "A suggestion is waiting for your answer.".into(),
+    });
     let kinds: Vec<WhyNot> = reasons_it_stays_off(&waiting)
         .into_iter()
         .map(|reason| reason.kind)
@@ -588,30 +578,6 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
     );
     assert_eq!(page["workflow"]["try"]["reason"], ALL_STOPPED);
     assert_eq!(page["workflow"]["turn_on"]["can"], true);
-}
-
-#[test]
-fn what_is_left_to_do_is_finish_then_try_then_turn_on_then_nothing() {
-    let open = invoices();
-    let done = finished();
-    assert_eq!(
-        NextStep::of(&seen(&open, &DeskRecord::default())),
-        Some(NextStep::Finish)
-    );
-    assert_eq!(
-        NextStep::of(&seen(&done, &DeskRecord::default())),
-        Some(NextStep::Try)
-    );
-    assert_eq!(
-        NextStep::of(&seen(&done, &tried(&done))),
-        Some(NextStep::TurnOn)
-    );
-    assert_eq!(NextStep::of(&seen(&done, &on(&done))), None);
-    // Turned off again, the version that was in use needs no new try.
-    let mut off = on(&done);
-    off.on = false;
-    off.tried = None;
-    assert_eq!(NextStep::of(&seen(&done, &off)), Some(NextStep::TurnOn));
 }
 
 /// Whatever a workflow is called and says, its words are never a string of

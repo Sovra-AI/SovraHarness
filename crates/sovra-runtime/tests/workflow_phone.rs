@@ -561,13 +561,13 @@ async fn a_phone_tries_turns_on_runs_and_answers_with_the_window_closed() {
         shown["in_use"]["words"],
         "You turned it on, from Sam's phone."
     );
-    let opened = computer
-        .desk(DeskCommand::Open {
-            id: view.id.clone(),
-        })
-        .await;
-    let DeskEvent::Opened { view: opened } = opened else {
-        panic!("opened: {opened:?}")
+    // The computer's own screens show it too.
+    let Event::WorkflowDesk(DeskEvent::TurnedOn { view: opened }) = computer
+        .chat
+        .event(|event| matches!(event, Event::WorkflowDesk(DeskEvent::TurnedOn { .. })))
+        .await
+    else {
+        unreachable!()
     };
     assert_eq!(
         opened.in_use.unwrap().by,
@@ -702,15 +702,41 @@ async fn what_a_phone_was_not_looking_at_is_not_acted_on() {
         assert_eq!(refused["kind"], "changed", "{refused}");
     }
     // What is not there says so, and nothing else happens.
-    let gone = phone
-        .does(
-            3,
+    let nowhere = WorkflowId::from("art-0-0");
+    for (number, act) in [
+        (
+            31,
             WorkflowOperation::TurnOff {
-                id: WorkflowId::from("art-0-0"),
+                id: nowhere.clone(),
             },
-        )
-        .await;
-    assert_eq!(gone["kind"], "gone");
+        ),
+        (
+            32,
+            WorkflowOperation::TurnOn {
+                id: nowhere.clone(),
+                seen: older,
+                confirmed: true,
+            },
+        ),
+        (
+            33,
+            WorkflowOperation::Try {
+                id: nowhere.clone(),
+                seen: older,
+            },
+        ),
+        (
+            34,
+            WorkflowOperation::Run {
+                id: nowhere.clone(),
+                seen: older,
+                confirmed: true,
+            },
+        ),
+    ] {
+        let gone = phone.does(number, act).await;
+        assert_eq!(gone["kind"], "gone", "{number}: {gone}");
+    }
     assert_eq!(
         phone.workflow(&WorkflowId::from("art-0-0")).await,
         Value::Null
