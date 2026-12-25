@@ -207,13 +207,17 @@ fn would_lines(prefix: &str, would: &WouldView, cx: &App) -> Vec<AnyElement> {
             cx,
         )
     }));
+    // Words alone: the line also says it when nothing puts the step back.
     lines.extend(would.put_back.as_ref().map(|back| {
-        with_icon(
-            format!("{prefix}-way-back"),
-            IconName::Undo2,
+        parts::words(
+            SharedString::from(format!("{prefix}-way-back")),
             back.clone(),
+            Role::Note,
+            TextRole::Body,
+            Tone::Plain,
             cx,
         )
+        .into_any_element()
     }));
     if would.shortened {
         lines.push(quiet(format!("{prefix}-cut"), SHORTENED.to_owned(), cx));
