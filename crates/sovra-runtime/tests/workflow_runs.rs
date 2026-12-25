@@ -1093,7 +1093,7 @@ fn an_answer_to_another_question_or_a_second_answer_is_refused_and_runs_nothing(
         run: run.clone(),
         wait: question.wait.clone(),
         answer: Answer::Yes,
-        content: sovra_core::group::ContentHash([9; 32]),
+        content: ContentHash([9; 32]),
         by: PersonAt::ThisComputer,
     });
     let refused = screen.refusal();
@@ -3336,6 +3336,15 @@ fn a_refusal_says_what_kind_it_is() {
         scheduled_too: false,
     });
     assert_eq!(screen.refusal().kind, WhyNot::Gone);
+    screen.send(WorkflowCommand::TryNow {
+        workflow: WorkflowId::from("art-9-9"),
+        seen: other.hash,
+        press: "try-1".into(),
+        by: PersonAt::ThisComputer,
+    });
+    let gone = screen.refusal();
+    assert_eq!(gone.kind, WhyNot::Gone);
+    assert_eq!(gone.reason, "That workflow is no longer here.");
 
     let run = screen.started(&on, "press-4");
     let question = screen.question(&run);

@@ -1529,7 +1529,7 @@ async fn every_workflow(desk: &DeskReader) -> Result<Vec<WorkflowId>, String> {
         HelperAnswer::Listed { workflows } => {
             Ok(workflows.into_iter().map(|workflow| workflow.id).collect())
         }
-        HelperAnswer::Failed { message } => Err(message),
+        HelperAnswer::Failed { message, .. } => Err(message),
         HelperAnswer::Refused(refusal) => Err(refusal.words()),
         // A list is answered by none of these.
         HelperAnswer::Opened { .. }
@@ -1891,10 +1891,10 @@ async fn try_now(
     let view = match parts.desk.read(workflow).await {
         HelperAnswer::Opened { view } => *view,
         HelperAnswer::Refused(refusal) => {
-            return WorkflowEvent::Refused(command.refused(WhyNot::Gone, refusal.words()));
+            return WorkflowEvent::Refused(command.refused(WhyNot::NotNow, refusal.words()));
         }
-        HelperAnswer::Failed { message } => {
-            return WorkflowEvent::Refused(command.refused(WhyNot::NotNow, message));
+        HelperAnswer::Failed { kind, message } => {
+            return WorkflowEvent::Refused(command.refused(kind.into(), message));
         }
         HelperAnswer::Listed { .. }
         | HelperAnswer::Created { .. }
@@ -2086,13 +2086,13 @@ async fn on_and_in_use(parts: &Parts, workflow: &WorkflowId) -> Result<WorkflowS
 /// desk could not read it just now.
 async fn why_no_standing(parts: &Parts, workflow: &WorkflowId) -> WhyNot {
     match parts.desk.read(workflow).await {
-        HelperAnswer::Refused(_) => WhyNot::Gone,
+        HelperAnswer::Failed { kind, .. } => kind.into(),
         HelperAnswer::Opened { .. }
         | HelperAnswer::Listed { .. }
         | HelperAnswer::Created { .. }
         | HelperAnswer::Changed { .. }
         | HelperAnswer::WaitingForPerson { .. }
-        | HelperAnswer::Failed { .. } => WhyNot::NotNow,
+        | HelperAnswer::Refused(_) => WhyNot::NotNow,
     }
 }
 

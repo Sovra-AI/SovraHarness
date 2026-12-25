@@ -1253,3 +1253,22 @@ fn the_stop_of_everything_says_who_did_it_and_from_where() {
         "Every workflow is stopped. Sovra can no longer read where that was done."
     );
 }
+
+#[test]
+fn a_reason_a_workflow_stays_off_is_one_kind_of_no_for_a_phone() {
+    let to_fix = StaysOff::ToFix {
+        finding: crate::workflows::FindingKind::Blank,
+        step: None,
+    };
+    for (reason, kind) in [
+        (StaysOff::Changed, WhyNot::Changed),
+        (to_fix, WhyNot::NotReady),
+        (StaysOff::MoreToFix, WhyNot::NotReady),
+        (StaysOff::NotTried, WhyNot::NotTried),
+        (StaysOff::TryFailed, WhyNot::NotTried),
+        (StaysOff::CannotTry, WhyNot::NotTried),
+        (StaysOff::SuggestionWaiting, WhyNot::SuggestionWaiting),
+    ] {
+        assert_eq!(WhyNot::from(&reason), kind, "{reason:?}");
+    }
+}

@@ -165,7 +165,7 @@ impl BuilderAnswer {
             HelperAnswer::Changed { view, widened } => Self::Applied { view, widened },
             HelperAnswer::WaitingForPerson { view, .. } => Self::WaitingForPerson { view },
             HelperAnswer::Refused(refusal) => Self::Refused(refusal.into()),
-            HelperAnswer::Failed { message } => Self::Failed { message },
+            HelperAnswer::Failed { message, .. } => Self::Failed { message },
         }
     }
 }

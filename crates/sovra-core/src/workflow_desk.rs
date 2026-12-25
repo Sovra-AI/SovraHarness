@@ -1475,13 +1475,25 @@ pub enum DeskEvent {
         request_id: u64,
         folder: Result<String, String>,
     },
-    /// Something could not be read or saved. In plain words; nothing here is
-    /// the checker's.
+    /// Something could not be read or saved, or is not there. In plain words;
+    /// nothing here is the checker's.
     Failed {
         id: Option<WorkflowId>,
         request_id: Option<u64>,
+        kind: DeskFailure,
         message: String,
     },
+}
+
+/// What kept the desk from doing something nobody refused. The sentence
+/// beside it is what a person reads; this is for whoever has to decide
+/// whether asking again can help.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeskFailure {
+    /// The desk does not have that workflow, or not any more.
+    Gone,
+    /// It could not be read or saved, or the desk could not take the request.
+    NotDone,
 }
 
 // ---------------------------------------------------------------------------
@@ -1714,8 +1726,9 @@ pub enum HelperAnswer {
     },
     /// Nothing was changed, with the reasons and the fix.
     Refused(DeskRefusal),
-    /// Something could not be read or saved, in plain words.
+    /// Something could not be read or saved, or is not there, in plain words.
     Failed {
+        kind: DeskFailure,
         message: String,
     },
 }
@@ -1732,7 +1745,7 @@ impl HelperAnswer {
                 Self::WaitingForPerson { view, proposal }
             }
             DeskEvent::Refused { refusal, .. } => Self::Refused(refusal),
-            DeskEvent::Failed { message, .. } => Self::Failed { message },
+            DeskEvent::Failed { kind, message, .. } => Self::Failed { kind, message },
             // None of these follows from anything a helper may ask.
             DeskEvent::ProposalSettled { .. }
             | DeskEvent::TurnedOn { .. }
@@ -1740,6 +1753,7 @@ impl HelperAnswer {
             | DeskEvent::Tried { .. }
             | DeskEvent::Deleted { .. }
             | DeskEvent::FolderResolved { .. } => Self::Failed {
+                kind: DeskFailure::NotDone,
                 message: "Sovra's helper cannot ask for that.".to_owned(),
             },
         }
