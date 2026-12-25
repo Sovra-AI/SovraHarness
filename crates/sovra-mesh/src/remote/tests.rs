@@ -706,3 +706,108 @@ fn phone_hints_keep_the_private_ipv6_route_only_on_a_listening_socket() {
     add_private_routes(&mut absent, &["[::1]:6000".parse().unwrap()], [direct]);
     assert_eq!(absent, Vec::<String>::new());
 }
+
+#[test]
+fn partial_relay_bind_keeps_successful_endpoints_aligned_with_relays() {
+    let first: RelayUrl = "https://one.example.org./".parse().unwrap();
+    let second: RelayUrl = "https://two.example.org./".parse().unwrap();
+    let third: RelayUrl = "https://three.example.org./".parse().unwrap();
+    let (endpoints, relays) = partition_bound_endpoints(
+        vec![first.clone(), second.clone(), third.clone()],
+        vec![
+            Err(MeshError::Bind("blocked".into())),
+            Ok("ep-two"),
+            Err(MeshError::Bind("timeout".into())),
+        ],
+    )
+    .expect("at least one endpoint succeeded");
+    assert_eq!(endpoints, vec!["ep-two"]);
+    assert_eq!(relays, vec![second]);
+
+    let failed = partition_bound_endpoints::<&str>(
+        vec![first, third],
+        vec![
+            Err(MeshError::Bind("first failed".into())),
+            Err(MeshError::Bind("second failed".into())),
+        ],
+    );
+    assert!(failed.is_err(), "fails only when every endpoint fails");
+}
+
+#[tokio::test]
+async fn one_closed_endpoint_does_not_stop_accepting_on_the_others() {
+    let relays = [
+        "https://relay.example.org./",
+        "https://relay-two.example.org./",
+    ];
+    let desktop = RemoteMesh::bind_pinned([73; 32], &relays).await.unwrap();
+    let phone = RemoteMesh::bind([74; 32], Reach::LocalOnly).await.unwrap();
+    let mut primary = peer_address(desktop.primary());
+    primary.relay = None;
+
+    // Close the stand-in endpoint; the primary must keep accepting phones.
+    desktop.endpoints[1].close().await;
+    let (server, client) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            async { desktop.accept().await.unwrap().complete().await.unwrap() },
+            phone.connect(&primary),
+        )
+    })
+    .await
+    .expect("primary endpoint still accepts after stand-in closes");
+    let client = client.unwrap();
+    assert_eq!(server.peer(), phone.address().device);
+    assert_eq!(client.peer(), desktop.address().device);
+
+    // Calling notify_network_change must not drop an active connection.
+    desktop.notify_network_change().await;
+    let request = RemoteRequest {
+        version: 1,
+        operation: RemoteOperation::Hello {},
+    };
+    let response = RemoteResponse::Result {
+        value: serde_json::json!({"ok": true}),
+    };
+    let ((), actual) = tokio::join!(
+        async {
+            let incoming = server.receive().await.unwrap();
+            incoming.reply.send(response.clone()).await.unwrap();
+        },
+        client.request(&request),
+    );
+    assert_eq!(actual.unwrap(), response);
+
+    client.close();
+    phone.close().await;
+    // Once every endpoint closes, accept returns Closed.
+    desktop.endpoints[0].close().await;
+    assert!(matches!(
+        desktop.accept().await,
+        Err(TransportError::Closed)
+    ));
+}
+
+#[tokio::test]
+async fn relay_health_and_network_fingerprint_report_expected_state() {
+    let local = RemoteMesh::bind([75; 32], Reach::LocalOnly).await.unwrap();
+    assert_eq!(local.relay_health(), None);
+    assert!(local.network_fingerprint().is_some());
+    local.close().await;
+
+    let relays = ["https://127.0.0.1:9/", "https://127.0.0.1:11/"];
+    let pinned = RemoteMesh::bind_pinned([76; 32], &relays).await.unwrap();
+    assert_eq!(
+        pinned.relay_health(),
+        Some(RelayHealth {
+            total: 2,
+            connected: 0,
+            primary_connected: false,
+        })
+    );
+    assert_eq!(
+        pinned.network_fingerprint(),
+        pinned.network_fingerprint(),
+        "stable while interfaces do not change"
+    );
+    pinned.close().await;
+}
