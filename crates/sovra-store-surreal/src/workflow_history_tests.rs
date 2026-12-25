@@ -190,7 +190,7 @@ async fn a_run_in_progress_is_only_forgotten_when_unfinished_ones_may_go_too() {
 
     // Whoever still carried it finds that it is gone and writes nothing.
     let mut state = journal.state();
-    let late = state.entry(1, Timestamp(2_000), RunEvent::Resumed);
+    let late = state.entry(2, Timestamp(2_000), RunEvent::Resumed);
     state.apply(&late).unwrap();
     assert_eq!(
         store.append(&run, late, RunIndex::of(&state)).await,
