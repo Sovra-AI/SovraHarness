@@ -53,7 +53,8 @@ fn tell_local_only(cx: &mut App) {
     });
 }
 
-/// Quit, from the menu, Ctrl+Q or Settings: lists what will stop, every time.
+/// Quit, from the menu, Ctrl+Q or Settings: lists what will stop and what goes
+/// on later, every time.
 pub(crate) fn request_quit(cx: &mut App) {
     // Ending Sovra from a phone would also end the phone's own way back.
     if is_remote_input(cx) {
@@ -79,7 +80,7 @@ pub(crate) fn request_update(cx: &mut App) {
         return;
     }
     cx.defer(|cx| {
-        if window_host::residency(cx).update_stops().is_empty() {
+        if window_host::residency(cx).will_stop().is_empty() {
             install(cx);
         } else {
             ask(Question::Update, cx);
@@ -156,7 +157,19 @@ fn body(question: Question, window: &mut Window, cx: &mut App) -> AnyElement {
     let t = design::tokens(cx);
     let ring = cx.theme().ring;
     let running = window_host::residency(cx);
-    let (heading, text, stops) = match question {
+    let stops = |title: &'static str| Part {
+        id: "leaving-stops",
+        title_id: "leaving-stops-title",
+        title,
+        lines: running.will_stop(),
+    };
+    let goes_on = || Part {
+        id: "leaving-goes-on",
+        title_id: "leaving-goes-on-title",
+        title: "These go on when Sovra is opened again:",
+        lines: running.will_go_on(),
+    };
+    let (heading, text, parts) = match question {
         Question::Saving => (
             "Saving your work…",
             "Sovra closes by itself when everything is saved. This can take a moment.".to_owned(),
@@ -169,19 +182,23 @@ fn body(question: Question, window: &mut Window, cx: &mut App) -> AnyElement {
         ),
         Question::Close => {
             let (heading, text) = running.keep_question();
-            (heading, text, Vec::new())
+            (
+                heading,
+                text,
+                vec![stops("If you quit Sovra, these stop:"), goes_on()],
+            )
         }
         Question::Quit => (
-            "Stop everything and quit?",
+            "Quit Sovra?",
             "Sovra saves first. To let the work carry on, close the window instead: opening \
-             Sovra shows it again. These will stop:"
+             Sovra shows it again."
                 .to_owned(),
-            running.will_stop(),
+            vec![stops("These will stop:"), goes_on()],
         ),
         Question::Update => (
             "Stop these and update?",
-            "Sovra has to restart for the new version. It saves first. These will stop:".to_owned(),
-            running.update_stops(),
+            "Sovra has to restart for the new version. It saves first.".to_owned(),
+            vec![stops("These will stop:"), goes_on()],
         ),
     };
     v_flex()
@@ -230,16 +247,49 @@ fn body(question: Question, window: &mut Window, cx: &mut App) -> AnyElement {
                 .sovra_text(TextRole::Body, cx)
                 .child(text),
         )
-        .children(stops.into_iter().enumerate().map(|(index, line)| {
-            div()
-                .id(("leaving-stops", index))
-                .test_support()
-                .role(Role::ListItem)
-                .aria_label(line.clone())
-                .sovra_text(TextRole::Body, cx)
-                .child(format!("• {line}"))
-        }))
+        .children(
+            parts
+                .into_iter()
+                .filter(|part| !part.lines.is_empty())
+                .map(|part| part.draw(cx)),
+        )
         .into_any_element()
+}
+
+/// What quitting does to one half of what is running.
+struct Part {
+    id: &'static str,
+    title_id: &'static str,
+    title: &'static str,
+    lines: Vec<String>,
+}
+
+impl Part {
+    fn draw(self, cx: &App) -> AnyElement {
+        let t = design::tokens(cx);
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.hair)
+            .child(
+                div()
+                    .id(self.title_id)
+                    .test_support()
+                    .aria_label(self.title)
+                    .sovra_text(TextRole::Body, cx)
+                    .child(self.title),
+            )
+            .children(self.lines.into_iter().enumerate().map(|(index, line)| {
+                div()
+                    .id((self.id, index))
+                    .test_support()
+                    .role(Role::ListItem)
+                    .aria_label(line.clone())
+                    .sovra_text(TextRole::Body, cx)
+                    .child(format!("• {line}"))
+            }))
+            .into_any_element()
+    }
 }
 
 fn buttons(question: Option<Question>, cx: &App) -> impl IntoElement + use<> {
@@ -255,8 +305,10 @@ fn buttons(question: Option<Question>, cx: &App) -> impl IntoElement + use<> {
         };
         button.on_click(|_, window, cx| keep_working(window, cx))
     };
-    let stop = |label: &'static str| {
-        design::button("leaving-stop", label, cx)
+    // Not "Stop everything": a workflow only rests until Sovra is opened again,
+    // and on the Workflows page those words stop it.
+    let quit = || {
+        design::button("leaving-stop", "Quit Sovra", cx)
             .danger()
             .on_click(|_, _, cx| {
                 if is_remote_input(cx) {
@@ -293,11 +345,11 @@ fn buttons(question: Option<Question>, cx: &App) -> impl IntoElement + use<> {
                     install(cx);
                 }),
         ),
-        Some(_) if !running.stays() => row.child(cancel()).child(stop("Quit Sovra")),
+        Some(_) if !running.stays() => row.child(cancel()).child(quit()),
         Some(question) => row
             .child(keep(question == Question::Close))
             .child(cancel())
-            .child(stop("Stop everything and quit")),
+            .child(quit()),
     }
 }
 

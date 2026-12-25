@@ -1,7 +1,9 @@
 //! The real runtime and the real loopback port, in temporary folders.
 
+use super::control::quitting_words;
 use super::*;
 use sovra_core::AgentConfig;
+use sovra_core::residency::Residency;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -443,6 +445,26 @@ fn control_words_are_read_and_mistakes_start_nothing() {
     ] {
         assert_eq!(parse(mistake), Some(Err(CONTROL_USAGE)));
     }
+}
+
+#[test]
+fn quitting_from_a_terminal_says_what_stops_and_what_goes_on_later() {
+    let mut running = Residency {
+        workflow_questions: 1,
+        ..Residency::default()
+    };
+    let words = quitting_words(&running);
+    assert!(!words.contains("will stop"), "{words}");
+    assert!(
+        words.contains("opened again:\n  - 1 workflow that needs you\n"),
+        "{words}"
+    );
+    running.terminals = 1;
+    let words = quitting_words(&running);
+    assert!(
+        words.contains("This will stop:\n  - 1 open terminal\nThis goes on"),
+        "{words}"
+    );
 }
 
 #[tokio::test]

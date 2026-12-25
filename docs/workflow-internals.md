@@ -3381,8 +3381,9 @@ off.
   messaging are not counted there themselves; only what they start is, such
   as a reply being written. A workflow run is counted directly, because it
   can wait for days with nothing else running. A run does not end when Sovra
-  quits, so the list of what quitting stops says "until Sovra is opened
-  again", and an update does not ask about it.
+  quits, so it is not in the list of what quitting stops (`will_stop`). It is
+  in the second list, what goes on when Sovra is opened again (`will_go_on`),
+  and an update does not ask about it.
 
 ### What is proven, and what is not
 
