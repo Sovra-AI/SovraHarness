@@ -26,16 +26,17 @@ use gpui_kit::{
 use sovra_core::Command;
 use sovra_core::workflow_desk::{NextStep, PersonAt, StaysOff, WorkflowView};
 use sovra_core::workflow_runs::{
-    RunAsked, RunRefusal, RunRow, RunWatch, RunsState, StopWhat, WhyNot, WorkflowCommand,
-    WorkflowEvent,
+    EverythingStopped, RunAsked, RunRefusal, RunRow, RunWatch, RunsState, StopWhat, WhyNot,
+    WorkflowCommand, WorkflowEvent,
 };
-use sovra_core::workflows::{DefinitionHash, RunId, When, WorkflowId};
+use sovra_core::workflows::{DefinitionHash, RunCursor, RunId, When, WorkflowId};
 
 use super::{Keyboard, NOT_READY, Reveal, Sheet, WorkflowPane};
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use crate::shell::Shell;
 use crate::workflow_panel::parts::{self, Sign, Tone};
+use crate::workflow_panel::words;
 use crate::workflow_panel::{EditorSubject, StepEditor};
 
 /// Said when something typed cannot be saved, so what is on screen is not yet
@@ -45,6 +46,9 @@ const SAVE_FIRST: &str =
 /// Why **Run** cannot be pressed while the working copy is not in use.
 const RUN_IS_THE_ONE_IN_USE: &str =
     "Run starts the version in use. Use your changes first, or undo them.";
+
+/// Said once workflows were let run again from here.
+pub(crate) const RESUMED: &str = "Workflows may run again. Runs that were stopped stay stopped.";
 
 /// The button that stands out in the pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,8 +152,8 @@ pub(super) struct Running {
     launch: u128,
     presses: u64,
     press: Option<Press>,
-    /// A stop was asked for and is not answered yet.
-    stopping: bool,
+    /// What else was asked for here and is not answered yet.
+    waits: Waits,
     refused: Option<NotDone>,
     pub(super) shown: Option<Shown>,
     /// The workflow was just opened: a run of it that is going is shown as
@@ -158,6 +162,10 @@ pub(super) struct Running {
     /// The list of runs was refused, because Sovra was starting up. It is
     /// asked for again once runs are heard of.
     unlisted: bool,
+    /// The older runs that were asked for last: those after this one.
+    older: Option<RunCursor>,
+    /// Why they could not be read.
+    older_problem: Option<String>,
 }
 
 impl Running {
@@ -166,11 +174,13 @@ impl Running {
             launch,
             presses: 0,
             press: None,
-            stopping: false,
+            waits: Waits::Nothing,
             refused: None,
             shown: None,
             catch_up: false,
             unlisted: false,
+            older: None,
+            older_problem: None,
         }
     }
 
@@ -195,6 +205,29 @@ impl Running {
         self.press.as_ref().is_some_and(|press| press.name == name)
     }
 
+    pub(super) const fn is_unlisted(&self) -> bool {
+        self.unlisted
+    }
+
+    pub(super) fn ask_for_older(&mut self, after: RunCursor) {
+        self.older = Some(after);
+        self.older_problem = None;
+    }
+
+    /// Whether the runs after `cursor` were asked for and are not here yet.
+    pub(super) fn older_asked(&self, cursor: Option<&RunCursor>) -> bool {
+        self.older.is_some() && self.older.as_ref() == cursor
+    }
+
+    pub(super) fn older_problem(&self) -> Option<&str> {
+        self.older_problem.as_deref()
+    }
+
+    pub(super) fn older_not_read(&mut self, why: impl Into<String>) {
+        self.older = None;
+        self.older_problem = Some(why.into());
+    }
+
     /// What was refused is over: something about the workflow changed.
     pub(super) fn forget_refusal(&mut self) {
         self.refused = None;
@@ -207,6 +240,15 @@ impl Running {
             self.press = None;
         }
     }
+}
+
+/// What a person asked for besides a run or a try, until it is answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Waits {
+    Nothing,
+    Stop,
+    /// Let workflows run again.
+    Resume,
 }
 
 /// What **Stop** in the bar stops.
@@ -285,7 +327,7 @@ impl WorkflowPane {
     // What the person does
     // -----------------------------------------------------------------------
 
-    fn send_run(command: WorkflowCommand, cx: &mut Context<Self>) -> bool {
+    pub(super) fn send_run(command: WorkflowCommand, cx: &mut Context<Self>) -> bool {
         let sent = cx
             .global::<RuntimeClient>()
             .0
@@ -391,16 +433,31 @@ impl WorkflowPane {
     fn stop(&mut self, what: Stops, cx: &mut Context<Self>) {
         let by = self.person_at(cx);
         self.running.refused = None;
-        self.running.stopping = Self::send_run(
+        let sent = Self::send_run(
             match what {
                 Stops::One(run) => WorkflowCommand::StopRun { run, by },
                 Stops::All(workflow) => WorkflowCommand::StopWorkflow { workflow, by },
             },
             cx,
         );
-        if !self.running.stopping {
+        self.asked_for(Waits::Stop, sent);
+    }
+
+    fn asked_for(&mut self, what: Waits, sent: bool) {
+        if sent {
+            self.running.waits = what;
+        } else {
             self.running.refused = Some(NotDone::because(NOT_READY));
         }
+    }
+
+    /// **Let workflows run again**: lifts the stop that was on screen, and no
+    /// newer one.
+    fn resume(&mut self, stop: RunId, cx: &mut Context<Self>) {
+        let by = self.person_at(cx);
+        self.running.refused = None;
+        let sent = Self::send_run(WorkflowCommand::ResumeEverything { stop, by }, cx);
+        self.asked_for(Waits::Resume, sent);
     }
 
     /// Shows the run that asks a question, with the question in sight.
@@ -509,7 +566,7 @@ impl WorkflowPane {
                 not_stopped,
                 ..
             } if self.is_about(what, stopped, runs) => {
-                self.running.stopping = false;
+                self.running.waits = Waits::Nothing;
                 self.running.refused = None;
                 if !stopped.is_empty() && !matches!(what, StopWhat::TurnedOff(_)) {
                     self.happened = Some("Stopped.".to_owned());
@@ -521,8 +578,18 @@ impl WorkflowPane {
             WorkflowEvent::Refused(refusal) => self.run_refused(refusal, &wanted, runs),
             WorkflowEvent::Failed { message } if self.waits() => {
                 self.running.press = None;
-                self.running.stopping = false;
+                self.running.waits = Waits::Nothing;
                 self.running.refused = Some(NotDone::because(message.clone()));
+            }
+            WorkflowEvent::Failed { message } if self.running.older.is_some() => {
+                self.running.older_not_read(message.clone());
+            }
+            WorkflowEvent::Resumed => {
+                if self.running.waits == Waits::Resume {
+                    self.happened = Some(RESUMED.to_owned());
+                }
+                self.running.waits = Waits::Nothing;
+                self.running.refused = None;
             }
             WorkflowEvent::TryAnswered { .. }
             | WorkflowEvent::StartAnswered { .. }
@@ -533,7 +600,6 @@ impl WorkflowPane {
             | WorkflowEvent::Questions { .. }
             | WorkflowEvent::Standing(_)
             | WorkflowEvent::Stopped { .. }
-            | WorkflowEvent::Resumed
             | WorkflowEvent::Answered { .. }
             | WorkflowEvent::FinishedNow { .. }
             | WorkflowEvent::Failed { .. } => {}
@@ -543,8 +609,8 @@ impl WorkflowPane {
     }
 
     /// Whether something the person pressed here has no answer yet.
-    const fn waits(&self) -> bool {
-        self.running.press.is_some() || self.running.stopping
+    fn waits(&self) -> bool {
+        self.running.press.is_some() || self.running.waits != Waits::Nothing
     }
 
     /// Whether `run` is one of this workflow's, as far as the pane knows.
@@ -575,25 +641,32 @@ impl WorkflowPane {
             (Some(press), _, _) => self.running.is_press(press),
             (None, Some(workflow), _) => workflow == wanted,
             (None, None, Some(run)) => self.is_ours(run, runs),
-            (None, None, None) => false,
+            // Everything, which is this workflow too when it was asked here.
+            (None, None, None) => {
+                refusal.asked == RunAsked::ResumeEverything && self.running.waits == Waits::Resume
+            }
         };
         if !ours {
             return;
         }
         match refusal.asked {
             RunAsked::Run | RunAsked::Try => self.running.press = None,
-            RunAsked::StopRun | RunAsked::StopWorkflow => self.running.stopping = false,
+            RunAsked::StopRun | RunAsked::StopWorkflow | RunAsked::ResumeEverything => {
+                self.running.waits = Waits::Nothing;
+            }
             // Sovra is still starting up. Nobody pressed for the list.
             RunAsked::ListRuns => {
                 self.running.unlisted = true;
                 return;
             }
             RunAsked::OpenRun => self.running.shown = None,
-            RunAsked::MoreRuns
-            | RunAsked::Answer
+            RunAsked::MoreRuns => {
+                self.running.older_not_read(refusal.reason.clone());
+                return;
+            }
+            RunAsked::Answer
             | RunAsked::FinishWait
             | RunAsked::StopEverything
-            | RunAsked::ResumeEverything
             | RunAsked::ListQuestions => return,
         }
         self.running.refused = Some(NotDone {
@@ -670,7 +743,7 @@ impl WorkflowPane {
                 .when(next == Next::Run, ButtonVariants::primary)
                 .disabled(busy || view.changes_not_in_use)
                 .accessibility_label(if scheduled_too {
-                    "Run now, besides the times it starts by itself"
+                    "Run this workflow now"
                 } else {
                     "Run this workflow"
                 })
@@ -687,7 +760,11 @@ impl WorkflowPane {
         let t = design::tokens(cx);
         let refused = self.running.refused.as_ref();
         let run_waits = view.on && view.changes_not_in_use;
-        if refused.is_none() && !run_waits {
+        let stopped = self
+            .runs(cx)
+            .and_then(|runs| runs.standing.everything_stopped.as_ref());
+        let set_time = view.on && !by_hand(view);
+        if refused.is_none() && !run_waits && !set_time && stopped.is_none() {
             return None;
         }
         // Each reason the switch cannot be pressed is listed under it already.
@@ -701,6 +778,7 @@ impl WorkflowPane {
                 .w_full()
                 .min_w_0()
                 .gap(t.space.hair)
+                .children(stopped.map(|stopped| self.everything_stopped(stopped, cx)))
                 .children(refused.map(|refused| {
                     parts::said(
                         "workflow-run-refused",
@@ -725,6 +803,16 @@ impl WorkflowPane {
                         .and_then(|refused| refused.kind)
                         .and_then(|kind| Self::way_past(kind, cx)),
                 )
+                .children(set_time.then(|| {
+                    parts::words(
+                        "workflow-run-not-by-itself",
+                        words::NOT_BY_ITSELF,
+                        Role::Note,
+                        TextRole::Caption,
+                        Tone::Quiet,
+                        cx,
+                    )
+                }))
                 .children(run_waits.then(|| {
                     parts::words(
                         "workflow-run-why",
@@ -786,7 +874,7 @@ impl WorkflowPane {
         name: String,
         cx: &Context<Self>,
     ) -> Button {
-        let label = if self.running.stopping {
+        let label = if self.running.waits == Waits::Stop {
             "Stopping…".to_owned()
         } else {
             label
@@ -839,6 +927,39 @@ impl WorkflowPane {
                 ))
                 .into_any_element(),
         )
+    }
+
+    /// That nothing runs until the person says so, who stopped it all, and
+    /// the way to start again.
+    fn everything_stopped(&self, stopped: &EverythingStopped, cx: &Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let stop = stopped.stop.clone();
+        let resuming = self.running.waits == Waits::Resume;
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .gap(t.space.compact)
+            .child(parts::signed(
+                "workflow-everything-stopped",
+                Sign::WorthKnowing,
+                stopped.words(),
+                cx,
+            ))
+            .child(
+                design::button(
+                    "workflow-run-again",
+                    if resuming {
+                        "Letting them run…"
+                    } else {
+                        "Let workflows run again"
+                    },
+                    cx,
+                )
+                .disabled(resuming)
+                .on_click(cx.listener(move |pane, _, _, cx| pane.resume(stop.clone(), cx))),
+            )
+            .into_any_element()
     }
 
     /// The bar over the pane, while something of this workflow is going and
@@ -995,6 +1116,7 @@ impl Shell {
             .update(cx, |pane, cx| pane.run_event(event, runs, cx));
         self.workflow_questions
             .update(cx, |questions, cx| questions.run_event(event, runs, cx));
+        self.workflows.run_event(event);
         cx.notify();
     }
 

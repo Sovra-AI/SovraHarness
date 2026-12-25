@@ -12,13 +12,15 @@
 //! **Steps**, the step editor ([`StepEditor`]) that opens beside them or in
 //! their place (`editing.rs`), the sheets that open inside the pane
 //! (`sheets.rs`), trying, running and stopping the workflow (`running.rs`), and a run on
-//! screen, live or over (`run_view.rs`).
+//! screen, live or over (`run_view.rs`), and the list of its runs under
+//! **Runs** (`runs_tab.rs`).
 
 mod bands;
 mod editing;
 mod header;
 mod run_view;
-mod running;
+pub(crate) mod running;
+mod runs_tab;
 mod sheets;
 
 use std::cell::Cell;
@@ -173,13 +175,15 @@ enum News {
 const STEP_GONE: &str = "The step you had open is no longer in it.";
 const PLACE_GONE: &str = "The place you were adding a step to is no longer in it.";
 
-/// The two ways to look at a workflow.
+/// The two ways to look at a workflow, and the list of its runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     /// The picture.
     Flow,
     /// The step list.
     Steps,
+    /// Its runs and its tries.
+    Runs,
 }
 
 /// Where the keyboard should go once the next frame is drawn. A listener
@@ -245,6 +249,9 @@ pub(crate) struct WorkflowPane {
     /// shows the one that reads best at its width and text size. It is kept
     /// for as long as Sovra is open, whichever workflow is shown.
     tab: Option<Tab>,
+    /// The way to look at it that was chosen before **Runs** was, which an
+    /// opened run goes back to.
+    before_runs: Option<Tab>,
     selected: Option<StepId>,
     /// Each change sent and not answered yet, oldest first. The desk answers
     /// them in that order, and a refusal is shown where its change was made.
@@ -334,6 +341,7 @@ impl WorkflowPane {
             shown: None,
             bands: BandsRead::default(),
             tab: None,
+            before_runs: None,
             selected: None,
             in_flight: VecDeque::new(),
             refused: Refused::UnderTheTab,

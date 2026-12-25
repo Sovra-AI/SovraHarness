@@ -12,6 +12,7 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use sovra_core::workflow_desk::{KeptWhy, NextStep, VersionRow, WorkflowRow, WorkflowView};
+use sovra_core::workflow_runs::LatestRun;
 use sovra_core::workflows::{Sentence, StepId};
 use sovra_core::{LocalZone, Timestamp};
 
@@ -138,6 +139,11 @@ fn is_hidden(characters: &[char], at: usize) -> bool {
     }
 }
 
+// Temporary (plan wave 3): goes, with every place that shows it, once a
+// workflow is started at its time.
+pub(crate) const NOT_BY_ITSELF: &str =
+    "This version does not start it at that time yet. Press Run now when you want it to run.";
+
 /// "3 things", "1 thing".
 fn things(count: usize) -> String {
     if count == 1 {
@@ -189,6 +195,33 @@ pub(crate) fn row_marks(row: &WorkflowRow) -> Vec<&'static str> {
         marks.push(next.words());
     }
     marks
+}
+
+/// What a list row says while something of its workflow is going.
+pub(crate) fn going_word(latest: &LatestRun) -> Option<&'static str> {
+    if latest.needs_you {
+        Some("Needs you")
+    } else if latest.going == 0 {
+        None
+    } else if latest.going == 1 && latest.last.in_progress && latest.last.trial {
+        Some("Being tried")
+    } else {
+        Some("Running")
+    }
+}
+
+/// When a workflow last ran and how that ended. `None` while its newest run
+/// is still going, which [`going_word`] says.
+pub(crate) fn last_run_words(latest: &LatestRun, zone: &LocalZone) -> Option<String> {
+    let last = &latest.last;
+    if last.in_progress {
+        return None;
+    }
+    let what = if last.trial { "Last try" } else { "Last run" };
+    let when = last
+        .started_at
+        .map_or_else(String::new, |at| format!(" {}", when_words(zone, at)));
+    Some(format!("{what}{when}. {}", last.status))
 }
 
 /// Everything a list row says, as one sentence for a screen reader and a phone.

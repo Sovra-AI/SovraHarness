@@ -117,7 +117,7 @@
         "x": 384.0,
         "y": 58.0,
         "width": 768.0,
-        "height": 419.0
+        "height": 440.0
       }
     },
     {
@@ -352,7 +352,7 @@
         "x": 384.0,
         "y": 265.5,
         "width": 768.0,
-        "height": 136.0
+        "height": 157.0
       }
     },
     {
@@ -435,14 +435,14 @@
     },
     {
       "target": "4e01065cd479fe28",
-      "label": "You can build a whole workflow by hand here: its steps, what each one says and when it starts. Sovra's helper can also build a draft when you ask it in an ordinary chat. Workflows cannot be run from the screen yet. Describe a task in chat does not build one yet: this page shows what you asked for until you sign out or close Sovra.",
+      "label": "You can build a whole workflow by hand here: its steps, what each one says and when it starts. Sovra's helper can also build a draft when you ask it in an ordinary chat. Open one to try it, turn it on and run it. One with a set time does not start by itself yet. Describe a task in chat does not build one yet: this page shows what you asked for until you sign out or close Sovra.",
       "role": "Note",
       "visible": true,
       "bounds": {
         "x": 384.0,
         "y": 317.5,
         "width": 768.0,
-        "height": 84.0
+        "height": 105.0
       }
     },
     {
@@ -572,7 +572,7 @@
       "visible": true,
       "bounds": {
         "x": 384.0,
-        "y": 425.5,
+        "y": 446.5,
         "width": 768.0,
         "height": 22.5
       }
@@ -584,7 +584,7 @@
       "visible": true,
       "bounds": {
         "x": 384.0,
-        "y": 425.5,
+        "y": 446.5,
         "width": 768.0,
         "height": 51.5
       }
@@ -613,18 +613,6 @@
       }
     },
     {
-      "target": "0eb1b411e276c0eb",
-      "label": "Looking for your workflows…",
-      "role": "Status",
-      "visible": true,
-      "bounds": {
-        "x": 384.0,
-        "y": 456.0,
-        "width": 768.0,
-        "height": 21.0
-      }
-    },
-    {
       "target": "550e6fdb42627678",
       "visible": true,
       "bounds": {
@@ -632,6 +620,18 @@
         "y": 457.0,
         "width": 14.0,
         "height": 14.0
+      }
+    },
+    {
+      "target": "0eb1b411e276c0eb",
+      "label": "Looking for your workflows…",
+      "role": "Status",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 477.0,
+        "width": 768.0,
+        "height": 21.0
       }
     },
     {
@@ -999,5 +999,5 @@
   ],
   "code_session": null,
   "revision": "67ab5938bea6d5ca",
-  "view": "f01898a14493a22d"
+  "view": "2acc948a8bcd8904"
 }

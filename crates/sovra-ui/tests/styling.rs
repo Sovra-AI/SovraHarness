@@ -100,6 +100,8 @@ mod workflow_flow;
 mod workflow_questions;
 #[path = "styling/workflow_running.rs"]
 mod workflow_running;
+#[path = "styling/workflow_runs.rs"]
+mod workflow_runs;
 #[path = "styling/workflow_sample.rs"]
 mod workflow_sample;
 #[path = "styling/workflow_step_editor.rs"]

@@ -347,9 +347,12 @@ fn a_workflow_that_starts_at_a_time_is_run_now_only_when_that_is_pressed(cx: &mu
     model.turned_on();
     open(&desk, cx, &model);
     desk.with(cx, |window, cx| {
+        assert_eq!(label(window, "workflow-run"), "Run this workflow now");
+        // Nothing starts it at nine yet, and the pane does not hide that.
         assert_eq!(
-            label(window, "workflow-run"),
-            "Run now, besides the times it starts by itself"
+            label(window, "workflow-run-not-by-itself"),
+            "This version does not start it at that time yet. Press Run now when you want it to \
+             run."
         );
         window.click("workflow-run", cx);
     });

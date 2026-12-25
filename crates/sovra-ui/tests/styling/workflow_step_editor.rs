@@ -2302,7 +2302,7 @@ fn a_wait_and_a_stop_report_every_change(cx: &mut TestAppContext) {
 // ---------------------------------------------------------------------------
 
 #[gpui_kit::test]
-fn the_start_reports_every_form_and_says_when_it_next_starts(cx: &mut TestAppContext) {
+fn the_start_reports_every_form_and_says_its_next_time(cx: &mut TestAppContext) {
     let _runtime = start(cx, 100, ThemeMode::Light);
     let stage = Stage::tall(cx, &sample::with_a_question(), EditorSubject::When);
     let starts = |cadence| {
@@ -2313,7 +2313,8 @@ fn the_start_reports_every_form_and_says_when_it_next_starts(cx: &mut TestAppCon
     let next = |written: &str| {
         let clock = written.split_once('T').unwrap().1;
         format!(
-            "If you turn it on now, it next starts on {} at {clock}.",
+            "The next time is {} at {clock}. This version does not start it at that time yet. \
+             Press Run now when you want it to run.",
             LocalZone::utc().day_words(at(written))
         )
     };

@@ -46,6 +46,7 @@ impl Tab {
         match self {
             Self::Flow => "Flow",
             Self::Steps => "Steps",
+            Self::Runs => "Runs",
         }
     }
 
@@ -53,6 +54,7 @@ impl Tab {
         match self {
             Self::Flow => "workflow-tab-flow",
             Self::Steps => "workflow-tab-steps",
+            Self::Runs => "workflow-tab-runs",
         }
     }
 
@@ -60,6 +62,7 @@ impl Tab {
         match self {
             Self::Flow => IconName::Workflow,
             Self::Steps => IconName::ListOrdered,
+            Self::Runs => IconName::ScrollText,
         }
     }
 
@@ -69,6 +72,7 @@ impl Tab {
         match self {
             Self::Flow => ("Flow: the workflow as a picture", "Back to the picture"),
             Self::Steps => ("Steps: the workflow as a list", "Back to the steps"),
+            Self::Runs => ("Runs: every time it ran or was tried", "Back to its runs"),
         }
     }
 }
@@ -91,7 +95,9 @@ impl WorkflowPane {
     /// Whether the step editor is on screen with something in it. It keeps
     /// what it had while a run is looked at, and is there again after.
     pub(super) fn editing(&self, cx: &App) -> bool {
-        self.running.shown.is_none() && self.editor.read(cx).subject().is_some()
+        self.running.shown.is_none()
+            && self.tab(cx) != Tab::Runs
+            && self.editor.read(cx).subject().is_some()
     }
 
     /// Whether the pane has room for the editor beside the picture or the
@@ -118,18 +124,36 @@ impl WorkflowPane {
         match self.tab(cx) {
             Tab::Flow => Keyboard::Picture,
             Tab::Steps => Keyboard::Steps,
+            Tab::Runs => Keyboard::Pane,
         }
     }
 
     fn choose_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if tab == Tab::Runs {
+            if self.tab != Some(Tab::Runs) {
+                self.before_runs = self.tab;
+            }
+            // It was refused while Sovra was starting up.
+            if self.running.is_unlisted() {
+                self.list_runs(false, cx);
+            }
+        }
         self.tab = Some(tab);
         cx.notify();
+    }
+
+    /// Goes back from the list of runs to the picture or the steps.
+    pub(super) fn leave_runs_tab(&mut self) {
+        if self.tab == Some(Tab::Runs) {
+            self.tab = self.before_runs.take();
+        }
     }
 
     /// Opens the step editor on a step, on what starts the workflow, or on
     /// the list a new step is chosen from. What was typed in another part and
     /// not saved is kept by the editor, so nothing is asked.
     pub(super) fn open_editor(&mut self, subject: EditorSubject, cx: &mut Context<Self>) {
+        self.leave_runs_tab();
         self.editor
             .update(cx, |editor, cx| editor.edit(subject, cx));
         self.more_open = false;
@@ -404,7 +428,7 @@ impl WorkflowPane {
             .flex_shrink_0()
             .flex_wrap()
             .gap(t.space.compact)
-            .children([Tab::Flow, Tab::Steps].map(|tab| {
+            .children([Tab::Flow, Tab::Steps, Tab::Runs].map(|tab| {
                 let current = tab == shown;
                 let (about, _) = tab.about();
                 // The tab on screen has a line under it as well as its look.
@@ -441,7 +465,19 @@ impl WorkflowPane {
         let t = design::tokens(cx);
         let editing = self.editing(cx);
         let beside = self.has_room_beside();
-        let looked_at = (!editing || beside).then(|| match self.tab(cx) {
+        let tab = self.tab(cx);
+        if tab == Tab::Runs {
+            // As tall as it is: the pane scrolls it with everything else.
+            return div()
+                .id("workflow-tab-body")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .child(self.runs_tab(cx))
+                .into_any_element();
+        }
+        let looked_at = (!editing || beside).then(|| match tab {
             Tab::Flow => div()
                 .id("workflow-picture")
                 .test_support()
@@ -449,7 +485,7 @@ impl WorkflowPane {
                 .min_w_0()
                 .min_h_0()
                 .child(self.canvas.clone()),
-            Tab::Steps => div()
+            Tab::Steps | Tab::Runs => div()
                 .id("workflow-steps-tab")
                 .test_support()
                 .flex_1()

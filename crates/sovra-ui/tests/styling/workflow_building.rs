@@ -690,7 +690,7 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                 assert!(
                     status.contains("You can build a whole workflow by hand here")
                         && status.contains("build a draft when you ask it in an ordinary chat")
-                        && status.contains("cannot be run from the screen yet"),
+                        && status.contains("does not start by itself yet"),
                     "{where_}: {status}"
                 );
                 assert_eq!(

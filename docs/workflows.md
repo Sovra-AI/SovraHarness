@@ -4,18 +4,14 @@ A workflow is a task Sovra does the same way every time. You say what you want
 in ordinary words, for example "When an invoice arrives, read it, ask me if it
 is over 500, then file it".
 
-**You can build a whole workflow in this version, by hand or with Sovra's
-helper. It cannot be turned on or run from the screen yet.** You can start an
-empty workflow, add steps, fill in what each one says, choose when it starts,
-move steps, name it and keep versions of it. Two things are not here
-yet:
+**You can build a workflow, try it without changing anything, turn it on and
+run it.** You build it by hand or with Sovra's helper. Trying it shows what
+every step would do. Running it does the steps, asks you the questions in it,
+and keeps a list of every run.
 
-- A new workflow cannot be turned on. A workflow has to be tried once before
-  it is turned on, so that you see what it would do first, and there is no
-  **Try it** button yet. Until there is, **Before it can be turned on** says
-  "Try it once before you turn it on. Press Try it."
-- Nothing starts a workflow yet, even one that is on. There is no button to
-  run one, and a workflow is not started at the time you set.
+One thing is not here yet: a workflow is not started at the time you set. You
+can set a time and it is kept, and the workflow runs when you press **Run
+now**.
 
 To have Sovra do one thing at a set time today, use
 [Schedules](schedules.md). What is planned is on the [roadmap](roadmap.md).
@@ -47,7 +43,10 @@ says:
   worked;
 - **Changes not in use yet** when it is on and you have changed it since;
 - **A change is waiting for you** when Sovra's helper has suggested a change
-  that needs your answer.
+  that needs your answer;
+- **Running**, **Being tried** or **Needs you** while something of it is
+  going. **Needs you** means it waits for your answer;
+- when it last ran and how that ended, or its last try when that is newer.
 
 Press a row to open the workflow. Two workflows may have the same name; the
 second is shown with a number, such as "Morning summary (2)".
@@ -55,6 +54,15 @@ second is shown with a number, such as "Morning summary (2)".
 A workflow whose saved file cannot be read says so in its row and cannot be
 opened. You can still **Turn off** such a workflow and **Delete** it. Delete
 asks you to press it a second time.
+
+### Stop everything
+
+**Stop everything**, above the list, stops every run of every workflow at once.
+Nothing starts after that until you say so. The page then says who stopped
+them and where, on this computer or on which phone, and offers **Let workflows
+run again**. The same line and button are in each workflow. Runs that were
+stopped stay stopped. If a run could not be stopped, the page says which and
+why.
 
 While Sovra is looking for your workflows the page says "Looking for your
 workflows…". If it cannot read them it says why and offers **Try again**.
@@ -120,18 +128,22 @@ Under the name one line says where the workflow stands:
 ### Turn it on and off
 
 The switch says **On** or **Off**. Press it to turn the workflow on or off.
+Beside it are **Try it**, and **Run** once the workflow is on. The button that
+stands out is what the workflow needs next: the first thing to fill in, then
+**Try it**, then **Turn on**, then **Run**.
 
 When something stops the workflow being turned on, the switch cannot be
 pressed, and each reason is listed under it as a sentence, under **Before it
-can be turned on**.
+can be turned on**. A reason you can put right has a button that takes you
+there, such as **Open step 2**. When a change Sovra's helper suggests is all
+that is left, **See the change** brings it into view.
 
 One of those reasons is that the workflow has not been tried as it is now:
-"Try it once before you turn it on. Press Try it." A try shows what every
-step would do and changes nothing. Any change to the workflow means it has to
-be tried again. A workflow that is already on stays on, and a workflow that
-was on can be turned off and on again without a new try, as long as it has
-not changed. There is no **Try it** button in this version yet, so a workflow
-that has never been on cannot be turned on yet.
+"Try it once before you turn it on. Press Try it." [A try](#try-it) shows
+what every step would do and changes nothing. Any change to the workflow means
+it has to be tried again. A workflow that is already on stays on, and a
+workflow that was on can be turned off and on again without a new try, as long
+as it has not changed.
 
 When Sovra's helper built any part of a workflow that has never been on, the
 pane says so under the switch: "Sovra's helper built parts of this. Read what
@@ -139,7 +151,101 @@ it can do before you turn it on." Pressing the switch then shows everything
 the workflow can do and asks once: **Turn it on** or **Not now**.
 
 Turning a workflow on keeps it as a version. That version is the one in use.
-Nothing starts a workflow yet, so turning one on does not start anything.
+Turning one on does not start it: press [**Run**](#run-it). Turning one off
+stops its runs, and one that you turned off starts nothing.
+
+### Try it
+
+**Try it** shows what the workflow would do. It reads the files the steps name
+and asks the questions, and it changes nothing and sends nothing. What you
+typed and had not saved is saved first, so what is tried is what you see. If
+something stops the try, a line under the buttons says why and what to fix.
+
+**Simulated** stands in a bar over the pane for as long as you look at the
+try. The bar does not scroll away, and **Stop** is in it. The picture and the
+steps show how far the try has come. A step that would change something is
+marked **Would do**. Press it to read:
+
+- exactly what it would do, and why;
+- everything it would be given, and which step each part would come from;
+- what putting it back would do;
+- which answer of yours it assumes.
+
+A question in the workflow is asked for real, and [its
+card](#answer-a-question) says **Simulated**. Your answer counts for that try
+only. **Carry on without waiting** shows what happens when nobody answers.
+
+At the end the pane says **The try worked** or **The try did not work**, why
+not, and what the try could not check. A try that worked means nothing went
+wrong in it. It does not show that the workflow does what you want: read the
+steps.
+
+**Back to editing** puts the try away and shows the workflow again. A try that
+is still going goes on.
+
+### Run it
+
+**Run** is there once the workflow is on, and starts it. For a workflow with a
+set time the button says **Run now**, and a line says that this version does
+not start it at that time yet.
+
+While you have changes that are not in use, **Run** cannot be pressed: it would
+start the version in use, which is not what you see. Use your changes first, or
+undo them. If the run cannot start, a line under the buttons says why. When one
+of the workflow's limits is the reason, **Open its limits** is under it.
+
+A bar over the pane says **Running**, **Waiting its turn** or **Needs you**,
+and holds **Stop**. The picture and the steps show each step's state in a word,
+such as **Running**, **Done**, **Did not work** or **Skipped**. Press a step to
+see when it started, how long it took, and why it did not work. At the end one
+sentence says how the run ended.
+
+A run goes on when you close the pane or go to another page. Open the workflow
+again and the run is shown.
+
+**Stop** stops the run on screen. A step that has begun may still finish, and
+nothing after it starts. When more than one run of the workflow is going, the
+run's card offers to stop all of them. If Sovra is closed in the middle of a
+run, the run goes on when Sovra opens again, and a question it waited on is
+still there.
+
+### Answer a question
+
+A workflow that waits for you says **Needs you**. The question is a card in
+three places, and it is the same question in each:
+
+- in the workflow, over the picture;
+- in the workflow's own chat, over the message box, while the workflow is not
+  shown beside it;
+- behind the bell, where **Open the question** takes you to it.
+
+The card shows the question in a block of its own, with a line beside it: those
+words are the workflow's, or come from a file. Under it, in Sovra's words, is
+exactly what a yes lets Sovra do, with every folder in full, whether it can be
+undone, by when you have to answer, and what happens if you do not.
+
+**Yes** and **No** are the same size and take one press each. A question may
+ask you to pick one of several answers, or to fill in a short form instead. If
+the question is over by the time you answer, because it ran out of time or was
+answered on your phone, the card says so and nothing is done.
+
+A step that did not work asks you too, when it could be tried again. The card
+names the step, says what went wrong, and says what trying again does.
+
+### Runs
+
+**Runs**, beside **Flow** and **Steps**, lists every run and every try of the
+workflow, the newest first. Tries are marked **Simulated**. Each row says how
+it stands or ended, who started it and from where, when, and how long it took.
+Press one to see it in the picture and the steps as it was. **Show older runs**
+brings the next ones.
+
+When the workflow has changed since, the run is shown on the version it was
+made from, and the pane says so. If Sovra no longer has that version, it says
+how the run ended and shows no steps.
+
+**Starts that did not happen** lists the times a run did not start, with the
+reason.
 
 ### Changes not in use yet
 
@@ -168,7 +274,7 @@ Sovra was opened.
 
 Two tabs show the same workflow. **Flow** is a picture of it, and **Steps** is
 the same workflow as a numbered list. Everything you can do in one you can do
-in the other.
+in the other. A third tab, **Runs**, lists [its runs](#runs).
 
 A wide pane opens on **Flow**. A narrow pane, and any pane at a large text
 size, opens on **Steps**, because the picture's words are small there. Press
@@ -334,7 +440,8 @@ Press the **When** box in the picture, or the first line of the step list.
 - **Once, at a date and time**.
 
 For a time on the clock, type it like 9:00 or 14:30. The form says in which
-time zone, and when the workflow would next start if you turned it on now.
+time zone, and when the next time is. Sovra does not start a workflow at its
+time in this version: press **Run now**.
 
 **Limits**, below, are the most a workflow may do: how many steps in one run,
 how long a step and a run may take, how often a step is tried again, and how
