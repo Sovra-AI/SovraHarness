@@ -378,6 +378,11 @@ An action declares its sentence as pieces (`Phrase`):
   yes-or-no input comes from an earlier step or is a blank, the words are
   followed by what decides it: `… already there if [the replace from step 1]
   is yes`.
+- **No sentence promises a way back Sovra does not take.** An action declares
+  what would put it back, and nothing in this version does it. Everything the
+  core says of a way back is written in one place in `summary.rs`
+  (`HAS_A_WAY_BACK`, `way_back_words`), to be changed there when **Put it
+  back** exists.
 - **Pieces are joined with one space.** A piece that starts with a comma or
   another mark that belongs to the word before it is joined with none.
 - **A test holds every built-in action to it.** For every action and every
@@ -444,8 +449,9 @@ telling a model what the input is.
   workflow until it is renamed.
 - **A sentence names a folder as a person does**, by its last name in quotes:
   `into "Paid"`. The card lists every place in full under what is done there
-  (`Files in a folder you choose: "/home/sam/Paid". This can be put back`), and
-  so does `Covered::places` beside a question.
+  (`Files in a folder you choose: "/home/sam/Paid". There is a way back, but
+  Sovra cannot do it for you yet`), and so does `Covered::places` beside a
+  question.
 - **A run records what each input must be, and not the words for it.** The
   label and the help are left out of what a run writes down when it starts, so
   rewording one never changes a journal.
@@ -612,7 +618,7 @@ The invoice example, with `*` for each place a step can be dropped:
   from the **When** to the room kept for the first one. It is apart from
   `lines` because it ends at no box and no join.
 - **Undo lane.** A step whose action declares a way back has an item on the
-  right ("Put it back: …"), joined to it by a line. A step written as a call
+  right ("The way back: …"), joined to it by a line. A step written as a call
   that cannot be put back has none.
 - **Two bounds.** `bounds` holds everything. `steps_bounds` holds the steps
   alone, without the undo lane and the lines to it, for a view to centre on.
@@ -2261,7 +2267,7 @@ assumed on the way to it (`assuming`), and one of:
   other sentence about an action, from the pieces the trial recorded. It is
   cut to `MAX_SAID_BYTES`; the inputs beside it are whole.
 - **Putting it back is shown and never done.** It reads as the picture's
-  undo lane reads: `Put it back: remove the copy "b.pdf" from "Paid".` A
+  undo lane reads: `The way back: remove the copy "b.pdf" from "Paid".` A
   part that comes from what the step would give back is named in brackets,
   as there.
 - **Why a step was not done** is one of: it would change something
@@ -2413,7 +2419,7 @@ the state `would_do` with a `WouldView`:
 | `because` | Why it was not done, or what the trial could not know |
 | `assuming` | One sentence for each assumed answer: "If the answer to step 2 is yes." |
 | `given` | Each input: its name, what it would be given, and for a stand-in where the real one will come from ("The real one will come from step 2.") |
-| `put_back` | What putting it back would do |
+| `put_back` | What would put it back |
 | `covers` | For a question: the action a yes would let through |
 | `marks` | The picture's own marks, judged for this call: cannot be undone, leaves this computer, asks you first |
 | `shortened` | Something was cut |

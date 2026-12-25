@@ -286,7 +286,7 @@ fn a_trial_shows_every_step_of_the_invoice_workflow_and_does_none() {
     assert_eq!(
         filing.put_back.as_deref(),
         Some(
-            "Put it back: move the email called [the subject step 1 would give back] back out \
+            "The way back: move the email called [the subject step 1 would give back] back out \
              of the label \"Paid\"."
         )
     );
@@ -501,7 +501,7 @@ fn a_read_on_this_computer_really_happens_and_decides_an_if() {
     assert_eq!(copying.why, NotDone::Changes);
     assert_eq!(
         copying.put_back.as_deref(),
-        Some("Put it back: remove the copy \"b.pdf\" from \"Paid\".")
+        Some("The way back: remove the copy \"b.pdf\" from \"Paid\".")
     );
     assert_eq!(
         copying.gives_back,
@@ -2624,7 +2624,7 @@ fn the_saved_form_of_what_a_trial_writes_is_pinned() {
                 "sentence":
                     "move the email called [the subject step 1 would give back] to the label \"Paid\"",
                 "put_back":
-                    "Put it back: move the email called [the subject step 1 would give back] back out of the label \"Paid\".",
+                    "The way back: move the email called [the subject step 1 would give back] back out of the label \"Paid\".",
                 "why": "changes",
                 "gives_back": {"record": {"moved": {"yes_no": false}}}
             }}
@@ -2848,7 +2848,7 @@ fn a_trial_reads_back_with_what_each_step_would_do() {
                 }
             ],
             "put_back":
-                "Put it back: move the email called [the subject step 1 would give back] back out of the label \"Paid\".",
+                "The way back: move the email called [the subject step 1 would give back] back out of the label \"Paid\".",
             "marks": ["leaves_this_computer"],
             "shortened": false
         })

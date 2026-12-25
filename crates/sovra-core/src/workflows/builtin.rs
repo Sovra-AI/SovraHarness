@@ -1543,10 +1543,20 @@ mod tests {
             [
                 "Notifications on this computer. This cannot be put back".to_owned(),
                 "This workflow's chat. This cannot be put back".to_owned(),
-                "Notes in your Artifacts. This can be put back".to_owned(),
-                format!("{}. This can be put back", at("Archive")),
-                format!("{}. This can be put back", at("Inbox")),
-                format!("{}. This can be put back", at("Paid")),
+                "Notes in your Artifacts. There is a way back, but Sovra cannot do it for you yet"
+                    .to_owned(),
+                format!(
+                    "{}. There is a way back, but Sovra cannot do it for you yet",
+                    at("Archive")
+                ),
+                format!(
+                    "{}. There is a way back, but Sovra cannot do it for you yet",
+                    at("Inbox")
+                ),
+                format!(
+                    "{}. There is a way back, but Sovra cannot do it for you yet",
+                    at("Paid")
+                ),
                 format!("{}. This cannot be put back", at("Paid")),
             ]
         );
@@ -1880,15 +1890,15 @@ mod tests {
         let cases = [
             (
                 BuiltinAction::NoteSave,
-                "Put it back: remove the note [the note from step 1].",
+                "The way back: remove the note [the note from step 1].",
             ),
             (
                 BuiltinAction::FilesCopy,
-                "Put it back: remove the copy \"a-copy.pdf\" from \"Archive\".",
+                "The way back: remove the copy \"a-copy.pdf\" from \"Archive\".",
             ),
             (
                 BuiltinAction::FilesMove,
-                "Put it back: move \"a.pdf\" back out of \"Paid\" into \"Inbox\".",
+                "The way back: move \"a.pdf\" back out of \"Paid\" into \"Inbox\".",
             ),
         ];
         for (action, expected) in cases {
@@ -2370,11 +2380,11 @@ mod tests {
             card.changes,
             [
                 format!(
-                    "Files in a folder you choose: \"{}\". This can be put back",
+                    "Files in a folder you choose: \"{}\". There is a way back, but Sovra cannot do it for you yet",
                     place("Inbox")
                 ),
                 format!(
-                    "Files in a folder you choose: \"{}\". This can be put back",
+                    "Files in a folder you choose: \"{}\". There is a way back, but Sovra cannot do it for you yet",
                     place_elsewhere("Paid")
                 ),
             ]
@@ -2427,7 +2437,7 @@ mod tests {
         );
         assert_eq!(
             can_do_card(&unpicked, &catalogue, &zone).changes[1],
-            "Files in a folder you choose: not chosen yet. This can be put back"
+            "Files in a folder you choose: not chosen yet. There is a way back, but Sovra cannot do it for you yet"
         );
         // The top folder has no name of its own, so it is shown as it is.
         let top = if cfg!(windows) { "C:\\" } else { "/" };

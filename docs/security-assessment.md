@@ -1074,9 +1074,9 @@ cut in the middle of a write, and a folder shared from another computer are list
 **Not built.** Connected services, web requests, model steps, code steps and devices in a
 workflow; the check that would decide what may leave and to where; marks that follow
 text from outside; putting a step back; starting at a set time; deleting run history; and
-the screens for running, trying, watching and answering. "This can be put back" on the
-card means that a way back is known, not that this version can use it. None of those
-later parts is assessed here.
+the screens for running, trying, watching and answering. The card says "There is a way
+back, but Sovra cannot do it for you yet" of a change whose way back is known. None of
+those later parts is assessed here.
 
 Evidence: [desk](../crates/sovra-runtime/src/workflow_desk.rs),
 [driver](../crates/sovra-runtime/src/workflows/driver.rs),

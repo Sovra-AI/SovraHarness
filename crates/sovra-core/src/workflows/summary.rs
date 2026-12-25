@@ -185,18 +185,18 @@ pub fn can_do_card(
                 // The card says the most this step could do as it is written.
                 let facts = spec.facts();
                 let class = facts.strictest_class(&step.inputs);
-                let put_back = match class {
+                let way_back = match class {
                     EffectClass::Reads => None,
                     EffectClass::RepeatSafe | EffectClass::CanBeUndone
                         if facts.undo_of_call(class).is_some() =>
                     {
-                        Some(". This can be put back")
+                        Some(HAS_A_WAY_BACK)
                     }
                     EffectClass::RepeatSafe | EffectClass::CanBeUndone | EffectClass::Final => {
-                        Some(". This cannot be put back")
+                        Some(HAS_NO_WAY_BACK)
                     }
                 };
-                match put_back {
+                match way_back.map(|says| format!(". {says}")) {
                     None => {
                         for line in listed(&spec.touches, PlaceKind::ReadsFrom, "") {
                             add(&mut card.reads, line);
@@ -209,7 +209,7 @@ pub fn can_do_card(
                         for place in places_named(spec, &step.inputs, PlaceKind::ReadsFrom) {
                             add(&mut card.reads, format!("{touches}: {place}"));
                         }
-                        for line in listed(&spec.touches, PlaceKind::Changes, ending) {
+                        for line in listed(&spec.touches, PlaceKind::Changes, &ending) {
                             add(&mut card.changes, line);
                         }
                     }
@@ -234,6 +234,28 @@ pub fn can_do_card(
         }
     }
     card
+}
+
+// ---------------------------------------------------------------------------
+// The way back
+// ---------------------------------------------------------------------------
+//
+// An action declares what would put it back, and every run writes that down.
+// Nothing in this version of Sovra does it: there is no **Put it back** yet.
+// So no sentence may promise it. Everything the core says about a way back is
+// written here, to be changed in this one place when that button exists.
+
+/// What the card says of a change that has a way back, after what is changed.
+/// When Sovra can do it: "This can be put back".
+pub(super) const HAS_A_WAY_BACK: &str = "There is a way back, but Sovra cannot do it for you yet";
+/// And of one that has none.
+pub(super) const HAS_NO_WAY_BACK: &str = "This cannot be put back";
+
+/// What would put a step back, as the picture's undo lane and a trial show
+/// it. `phrase` is the undo action read out. When Sovra can do it: "Put it
+/// back: …".
+pub(super) fn way_back_words(phrase: &str) -> String {
+    format!("The way back: {phrase}.")
 }
 
 /// "the invoice total": a field of a result, in words. The whole result is
@@ -946,7 +968,7 @@ It reads:
 
 It can change:
 - Notifications on this computer. This cannot be put back
-- Email in your Google account. This can be put back
+- Email in your Google account. There is a way back, but Sovra cannot do it for you yet
 
 It can send to:
 - Your Google account
@@ -964,7 +986,10 @@ It will ask:
         let card = can_do_card(&definition, &catalogue(), &zone);
         assert_eq!(
             card.changes,
-            ["Files on this computer: \"Archive\". This can be put back"]
+            [
+                "Files on this computer: \"Archive\". There is a way back, but Sovra cannot do \
+                 it for you yet"
+            ]
         );
         assert_eq!(card.sends, [] as [&str; 0]);
         let Step::Do(step) = &mut definition.steps[0] else {
@@ -1216,5 +1241,57 @@ It will ask:
             field_words(&items(&["invoice", "due_date"])),
             "the invoice due date"
         );
+    }
+
+    /// Every action declares what would put it back, and nothing in Sovra does
+    /// it. When **Put it back** is built, this test changes with the words.
+    #[test]
+    fn nothing_promises_a_way_back_that_sovra_does_not_take() {
+        use crate::workflows::builtin::builtin_actions;
+
+        let zone = LocalZone::utc();
+        let mut ways = 0;
+        for actions in [catalogue(), builtin_actions()] {
+            for name in actions.names() {
+                let definition = one_step(name.as_str());
+                let card = can_do_card(&definition, &actions, &zone);
+                let scene = crate::workflows::layout(&definition, &actions, &zone);
+                let lane = scene.undo_lane.map(|lane| lane.items).unwrap_or_default();
+                let mut said: Vec<String> = [card.reads, card.changes, card.sends, card.asks]
+                    .into_iter()
+                    .flatten()
+                    .chain(
+                        sentences(&definition, &actions, &zone)
+                            .into_iter()
+                            .map(|line| line.text),
+                    )
+                    .collect();
+                // The one line that says there is a way back says at once
+                // that nobody takes it.
+                for line in &said {
+                    assert_eq!(
+                        line.contains("way back"),
+                        line.ends_with(HAS_A_WAY_BACK),
+                        "{line}"
+                    );
+                    ways += usize::from(line.contains("way back"));
+                }
+                for item in lane {
+                    assert!(item.text.starts_with("The way back: "), "{}", item.text);
+                    said.push(item.text);
+                }
+                for line in said {
+                    for promise in [
+                        "Put it back",
+                        "can be put back",
+                        "can be undone",
+                        "will undo",
+                    ] {
+                        assert!(!line.contains(promise), "{line}");
+                    }
+                }
+            }
+        }
+        assert!(ways > 3, "{ways}");
     }
 }

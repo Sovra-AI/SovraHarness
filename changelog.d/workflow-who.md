@@ -18,3 +18,6 @@
 - **A step that gets ahead of a question is pointed out.** When a change lets a
   step that changes something run before a question, a wait or a stop it used
   to come after, Sovra says so, as for any change that lets a workflow do more.
+- **No promise to put things back.** The words for a workflow say "There is a
+  way back, but Sovra cannot do it for you yet" where they said that a change
+  can be put back.

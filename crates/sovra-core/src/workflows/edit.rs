@@ -2155,7 +2155,7 @@ const fn class_words(class: EffectClass) -> &'static str {
     match class {
         EffectClass::Reads => "only read",
         EffectClass::RepeatSafe => "make a change that is safe to repeat",
-        EffectClass::CanBeUndone => "make a change that can be undone",
+        EffectClass::CanBeUndone => "make a change that has a way back",
         EffectClass::Final => "do something that cannot be undone",
     }
 }
@@ -2199,9 +2199,9 @@ fn step_changes(
                 kind: WideningKind::UndoChanged,
                 steps: vec![step.id.clone()],
                 words: if undo.is_none() {
-                    format!("Step {number} could be undone before. Now it cannot.")
+                    format!("There was a way back from step {number} before. Now there is none.")
                 } else {
-                    format!("Undoing step {number} now does something else than it did before.")
+                    format!("The way back from step {number} is another one than it was before.")
                 },
             });
         }

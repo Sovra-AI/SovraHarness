@@ -703,7 +703,7 @@ fn a_box_says_everything_about_its_step_to_a_screen_reader(cx: &mut TestAppConte
         assert!(
             undo.label()
                 .unwrap()
-                .starts_with("Put it back: move the file")
+                .starts_with("The way back: move the file")
         );
     });
 }

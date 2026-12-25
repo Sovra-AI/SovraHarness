@@ -53,7 +53,7 @@ use super::definition::{
     StepId,
 };
 use super::effects::{ActionCatalogue, EffectClass, UndoDeclaration, UndoSource};
-use super::summary::{Writer, when_without_kind};
+use super::summary::{Writer, way_back_words, when_without_kind};
 use crate::time_zone::LocalZone;
 
 /// How wide every box is, in grid units.
@@ -285,13 +285,13 @@ pub struct FlowLine {
     pub points: Vec<FlowPoint>,
 }
 
-/// What putting one step back would do, shown in the lane beside it.
+/// What would put one step back, shown in the lane beside it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UndoItem {
     pub step: StepId,
     /// The step's position in [`FlowScene::boxes`].
     pub beside: usize,
-    /// "Put it back: move the email …".
+    /// "The way back: move the email …". Nothing in this version does it.
     pub text: String,
     pub rect: FlowRect,
     /// The line from the step's box to this item.
@@ -863,9 +863,8 @@ impl Words {
             .iter()
             .zip(cares)
             .map(|(node, care)| match (node.step, &care.undo) {
-                (Step::Do(step), Some(undo)) => Some(format!(
-                    "Put it back: {}.",
-                    writer.action_phrase(&undo.action, &undo_inputs(step, undo))
+                (Step::Do(step), Some(undo)) => Some(way_back_words(
+                    &writer.action_phrase(&undo.action, &undo_inputs(step, undo)),
                 )),
                 (
                     Step::Do(_) | Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_),

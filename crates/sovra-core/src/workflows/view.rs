@@ -155,8 +155,8 @@ pub struct WouldView {
     /// What an action would be given, input by input.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub given: Vec<WouldInput>,
-    /// What putting the step back would do, in the words of the picture's
-    /// undo lane. It is shown and never done.
+    /// What would put the step back, in the words of the picture's undo
+    /// lane. It is shown and never done.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub put_back: Option<String>,
     /// For a question: the action a yes would let through.

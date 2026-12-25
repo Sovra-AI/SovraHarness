@@ -386,7 +386,8 @@ Other programs running under your account can read it and change it.
   and a notice does not mark them as the workflow's.
 - A yes covers the step and the names in it. It does not cover what is inside the
   file, which can change before you answer.
-- "This can be put back" means a way back is known. Nothing in this version puts it back.
+- "There is a way back" means that what would put a change back is known. Nothing in
+  this version does it for you.
 - If Sovra cannot save at that moment, stopping a run or turning a workflow off may not
   stop what is going on.
 - The rules for files have been tried on Linux only, not on macOS or Windows.
