@@ -3208,7 +3208,7 @@ fn a_question_says_who_is_asked_next_when_nobody_answers() {
     assert_eq!(
         question.if_nobody_words().as_deref(),
         Some(
-            "If nobody answers in time, it asks Kim. If there is still no answer, the workflow \
+            "If nobody answers in time, it asks \"Kim\". If there is still no answer, the workflow \
              stops."
         )
     );

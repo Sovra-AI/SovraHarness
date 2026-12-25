@@ -48,8 +48,14 @@ fn no_name_gets_out_of_its_quotes_in_what_a_file_action_says() {
     let file = ("file", text(FILE));
     let in_it = [("folder", text(&hostile))];
     let a_mark = ("fingerprint", text(&mark(b"x")));
-    refused(BuiltinAction::FilesReadText, &with(&[file.clone()], &in_it));
-    refused(BuiltinAction::FilesMove, &with(&[file.clone()], &into));
+    refused(
+        BuiltinAction::FilesReadText,
+        &with(std::slice::from_ref(&file), &in_it),
+    );
+    refused(
+        BuiltinAction::FilesMove,
+        &with(std::slice::from_ref(&file), &into),
+    );
     refused(
         BuiltinAction::FilesCopy,
         &with(&[file.clone(), ("name", text("c.txt"))], &into),
@@ -66,7 +72,10 @@ fn no_name_gets_out_of_its_quotes_in_what_a_file_action_says() {
 
     // Something of that name is there and is not what the step needs.
     desk.write(FOLDER, FILE, b"\x00\x01\xFF\xFE");
-    refused(BuiltinAction::FilesReadText, &with(&[file.clone()], &in_it));
+    refused(
+        BuiltinAction::FilesReadText,
+        &with(std::slice::from_ref(&file), &in_it),
+    );
     refused(
         BuiltinAction::FilesRemoveCopy,
         &with(&[file.clone(), a_mark], &in_it),
@@ -85,7 +94,7 @@ fn no_name_gets_out_of_its_quotes_in_what_a_file_action_says() {
     refused(
         BuiltinAction::FilesMove,
         &with(
-            &[file.clone()],
+            std::slice::from_ref(&file),
             &[("from", text(&hostile)), ("into", text(&hostile))],
         ),
     );
