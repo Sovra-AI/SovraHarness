@@ -94,6 +94,12 @@ mod whatsapp_link;
 mod workflow_building;
 #[path = "styling/workflow_flow.rs"]
 mod workflow_flow;
+#[path = "styling/workflow_sample.rs"]
+mod workflow_sample;
+#[path = "styling/workflow_step_editor.rs"]
+mod workflow_step_editor;
+#[path = "styling/workflow_steps.rs"]
+mod workflow_steps;
 #[path = "styling/workflows_place.rs"]
 mod workflows_place;
 #[path = "styling/workspace_fit.rs"]
