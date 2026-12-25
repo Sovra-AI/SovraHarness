@@ -137,7 +137,7 @@ pub fn name_workflows(
                 .map(|kept| kept.name.clone());
             let name = earlier.unwrap_or_else(|| {
                 let base = base(workflow.title);
-                (1..)
+                (1..=taken.len() + RESERVED.len() + owner.len() + 1)
                     .map(|number| numbered(&base, number))
                     .find(|name| free(name))
                     .expect("there are more numbers than names in use")
