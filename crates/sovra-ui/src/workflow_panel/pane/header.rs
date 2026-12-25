@@ -387,20 +387,16 @@ impl WorkflowPane {
                     Tone::Quiet,
                     cx,
                 ))
-                .children(
-                    reasons
-                        .into_iter()
-                        .flat_map(|(at, reason)| {
-                            let line = parts::signed(
-                                ("workflow-blocker", at),
-                                Sign::ToFix,
-                                reason.text.clone(),
-                                cx,
-                            )
-                            .into_any_element();
-                            std::iter::once(line).chain(self.way_on(view, at, reason, cx))
-                        }),
-                )
+                .children(reasons.into_iter().flat_map(|(at, reason)| {
+                    let line = parts::signed(
+                        ("workflow-blocker", at),
+                        Sign::ToFix,
+                        reason.text.clone(),
+                        cx,
+                    )
+                    .into_any_element();
+                    std::iter::once(line).chain(self.way_on(view, at, reason, cx))
+                }))
                 .into_any_element(),
         )
     }

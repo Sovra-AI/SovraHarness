@@ -34,10 +34,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    WeakEntity, Window, div,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
+    Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, WeakEntity, Window, div,
 };
 use sovra_core::Command;
 use sovra_core::group::ContentHash;
@@ -131,9 +131,9 @@ fn answered_words(question: &QuestionRow, answer: &Answer, by: &PersonAt) -> Str
                     .iter()
                     .find(|one| one.choice == *choice)
                     .map(|one| visible(&one.label)),
-                QuestionKind::YesOrNo
-                | QuestionKind::Choice { .. }
-                | QuestionKind::Form { .. } => None,
+                QuestionKind::YesOrNo | QuestionKind::Choice { .. } | QuestionKind::Form { .. } => {
+                    None
+                }
             };
             label.map_or_else(
                 || format!("You answered{from}."),
@@ -1229,7 +1229,11 @@ impl Questions {
             .children((!on_screen).then(|| {
                 design::button(
                     "workflow-answered-show",
-                    if trial { "Show the try" } else { "Show the run" },
+                    if trial {
+                        "Show the try"
+                    } else {
+                        "Show the run"
+                    },
                     cx,
                 )
                 .on_click(move |_, _, cx| {
@@ -1544,8 +1548,7 @@ impl Shell {
             return;
         }
         if self.workflow_pane_on_screen(cx).is_some() {
-            self.workflow_pane
-                .update(cx, |pane, cx| pane.take_keyboard(cx));
+            self.workflow_pane.update(cx, WorkflowPane::take_keyboard);
         } else if self.chat_questions(cx).is_some() {
             self.workflow_questions.update(cx, |questions, cx| {
                 questions.to_message_box = true;

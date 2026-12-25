@@ -797,7 +797,7 @@ fn a_run_that_a_limit_stops_leads_to_the_limits(cx: &mut TestAppContext) {
         window.click("workflow-run-limits", cx);
     });
     desk.with(cx, |window, _| {
-        assert!(there(window, "workflow-step-editor"))
+        assert!(there(window, "workflow-step-editor"));
     });
 }
 

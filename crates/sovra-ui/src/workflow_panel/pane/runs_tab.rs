@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use sovra_core::LocalZone;
 use sovra_core::workflow_runs::{NotRunRow, RunRow, STARTING_UP, WorkflowCommand, WorkflowRuns};
-use sovra_core::workflows::RunCursor;
+use sovra_core::workflows::{RunCursor, StartedBy};
 
 use super::running::Shown;
 use super::{Reveal, WorkflowPane};
@@ -39,7 +39,7 @@ fn marks(row: &RunRow) -> Vec<&'static str> {
 
 /// Who or what started a run, when, and how long it took.
 fn about(row: &RunRow, zone: &LocalZone) -> String {
-    let mut said: Vec<String> = row.started_by.iter().map(|by| by.words()).collect();
+    let mut said: Vec<String> = row.started_by.iter().map(StartedBy::words).collect();
     if let Some(started) = row.started_at {
         said.push(format!("{}.", words::when_words(zone, started)));
         if let Some(ended) = row.ended_at {
