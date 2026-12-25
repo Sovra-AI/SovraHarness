@@ -334,9 +334,14 @@ under the group write lock. Group document rules apply after sending.
 A [workflow](docs/workflows.md) is a list of steps that Sovra follows the same way
 each time. In this version you can build one. It is turned on only after it has been
 tried once, exactly as it is, and the try worked. No button tries or runs one yet, so a
-workflow that has never been on cannot be turned on, and nothing starts one at a set
-time. The part of Sovra that runs and tries a workflow is already inside the app, so
-this section says what a run may do.
+workflow that has never been on cannot be turned on. The part of Sovra that runs and
+tries a workflow is already inside the app, so this section says what a run may do.
+
+**A workflow that is on and has a set time starts by itself**, while Sovra is open and
+whether or not you are there. What starts is the version you turned on, at most once for
+each time, and never for a time before you turned it on. If times were missed while
+Sovra was closed or the computer was asleep, it starts once when Sovra is open again.
+A start is refused while everything is stopped, and turning the workflow off ends it.
 
 **A try changes nothing.** It reads the files the steps name, asks its questions, and
 shows what every other step would do. A question asked in a try is marked as part of

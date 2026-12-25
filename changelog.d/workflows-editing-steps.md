@@ -44,5 +44,4 @@
 - **The mouse wheel no longer gets stuck over the picture.** In a short pane
   the wheel moves the picture while there is more of it to see, and then
   scrolls the pane.
-- **Workflows still cannot be run.** Nothing starts a workflow yet, by a
-  button or at its set time, and the Workflows page says so.
+- **No button runs a workflow yet**, and the Workflows page says so.
