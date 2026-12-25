@@ -464,7 +464,7 @@ impl WorkflowPane {
                     row.child(
                         design::button("workflow-delete-turn-off", "Turn it off", cx).on_click(
                             cx.listener(|pane, _, _, cx| {
-                                pane.ask(|id| DeskCommand::TurnOff { id }, cx);
+                                pane.turn_off(cx);
                             }),
                         ),
                     )

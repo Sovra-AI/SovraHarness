@@ -237,7 +237,7 @@ impl WorkflowPane {
                 if *wanted {
                     pane.turn_on(read, false, cx);
                 } else {
-                    pane.ask(|id| DeskCommand::TurnOff { id }, cx);
+                    pane.turn_off(cx);
                 }
             }));
         let row = h_flex()

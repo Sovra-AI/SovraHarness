@@ -1085,24 +1085,20 @@ impl WorkflowPane {
         );
     }
 
-    /// Where the person who is pressing something is: at this computer, or
-    /// at the paired phone whose press this is, by the name they gave it.
+    /// Where the person who is pressing something is
+    /// ([`crate::workflow_panel::person_at`]).
     fn person_at(&self, cx: &App) -> PersonAt {
-        if !crate::remote_control_view::is_remote_input(cx) {
-            return PersonAt::ThisComputer;
-        }
-        let named = self.shell.upgrade().and_then(|shell| {
-            let remote = &shell.read(cx).workspace().remote_control;
-            let phone = remote.connected_phone?;
-            remote
-                .phones
-                .iter()
-                .find(|paired| paired.device == phone)
-                .map(|paired| paired.name.clone())
-        });
-        PersonAt::Phone {
-            device: named.unwrap_or_else(|| "A paired phone".to_owned()),
-        }
+        self.shell
+            .upgrade()
+            .map_or(PersonAt::ThisComputer, |shell| {
+                crate::workflow_panel::person_at(shell.read(cx).workspace(), cx)
+            })
+    }
+
+    /// **Turn off**, from wherever it was pressed.
+    fn turn_off(&mut self, cx: &mut Context<Self>) {
+        let by = self.person_at(cx);
+        self.ask(|id| DeskCommand::TurnOff { id, by }, cx);
     }
 
     /// Notes which version of the workflow each band is first shown with. A

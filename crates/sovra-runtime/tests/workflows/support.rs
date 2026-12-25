@@ -1248,6 +1248,34 @@ pub(crate) async fn question(driver: &WorkflowDriver, run: &RunId) -> WaitOpened
     .await
 }
 
+/// The name of the stop of everything that is in force.
+pub(crate) async fn stop_in_force(driver: &WorkflowDriver) -> RunId {
+    let report = driver.report().await.expect("the driver answers");
+    report
+        .everything_stopped
+        .expect("everything is stopped")
+        .stop
+}
+
+/// Who stopped everything and from where, while everything is stopped.
+pub(crate) async fn everything_stopped(
+    driver: &WorkflowDriver,
+) -> Option<(Who, Option<ActedFrom>)> {
+    let report = driver.report().await.expect("the driver answers");
+    report
+        .everything_stopped
+        .map(|stopped| (stopped.by, stopped.from))
+}
+
+/// Lets workflows run again, by the stop that is in force.
+pub(crate) async fn let_run_again(driver: &WorkflowDriver) {
+    let stop = stop_in_force(driver).await;
+    driver
+        .resume_everything(&stop, Who::Me, ActedFrom::ThisComputer)
+        .await
+        .expect("workflows may run again");
+}
+
 /// Waits until no run has a task: everything in progress is waiting.
 pub(crate) async fn all_waiting(driver: &WorkflowDriver) {
     until("every run to wait", async || {

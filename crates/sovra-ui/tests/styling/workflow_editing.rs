@@ -1717,6 +1717,19 @@ fn a_workflow_turned_on_from_a_phone_is_recorded_as_turned_on_there(cx: &mut Tes
         press(window, "workflow-use-version", cx);
     });
     assert_eq!(desk.sent(), [turn_on(&model, PersonAt::ThisComputer)]);
+
+    // Turned off there, it is said to be turned off there too: the runs it
+    // stops say in their history where that was done.
+    desk.tell(cx, model.turned_on());
+    assert_eq!(
+        phone_presses(&desk, cx, "This workflow is on. Turn it off"),
+        [DeskCommand::TurnOff {
+            id: model.id(),
+            by: PersonAt::Phone {
+                device: "Test phone".to_owned(),
+            },
+        }]
+    );
 }
 
 #[gpui_kit::test]

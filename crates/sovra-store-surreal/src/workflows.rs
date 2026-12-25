@@ -180,6 +180,9 @@ pub(crate) const LIST_RUNS: &str = "SELECT run, in_progress, trial, index_trigge
 /// bound on the start is implied by what follows it, and is said first so
 /// that the read begins at the cursor's instant, not at the newest run.
 pub(crate) const LIST_RUNS_AFTER: &str = "SELECT run, in_progress, trial, index_trigger, started_by, started_at, ended_at, summary, run_key FROM workflow_run WHERE workflow = $workflow AND listed = true AND started_at <= $at AND (started_at < $at OR run_key < $key) ORDER BY started_at DESC, run_key DESC LIMIT $limit;";
+/// The runs a later page would start with, counted: the same bounds as
+/// [`LIST_RUNS_AFTER`].
+pub(crate) const COUNT_RUNS_AFTER: &str = "SELECT count() AS total FROM workflow_run WHERE workflow = $workflow AND listed = true AND started_at <= $at AND (started_at < $at OR run_key < $key) GROUP ALL;";
 pub(crate) const COUNT_RUNS: &str = "SELECT count() AS total FROM workflow_run WHERE workflow = $workflow AND listed = true GROUP ALL;";
 
 /// The form of the index kept on a run's row, written on every row and
@@ -616,6 +619,57 @@ fn index_bindings(run: &RunId, index: &RunIndex) -> Result<IndexBindings, Workfl
         waits,
         timers,
     })
+}
+
+/// How many workflows are looked up in one request for their latest runs.
+const LATEST_AT_ONCE: usize = 50;
+
+/// [`LIST_RUNS`] for the newest run of the workflow bound as `workflow_`
+/// and `place`.
+fn latest_run(place: usize) -> String {
+    let statement = LIST_RUNS
+        .replace("$workflow", &format!("$workflow_{place}"))
+        .replace("$limit", "1");
+    format!("{statement}\n")
+}
+
+/// A row of the list of runs, as the core reads it: `None` for a run the core
+/// does not list.
+fn listing(row: ListedRow) -> Result<Option<RunListing>, WorkflowError> {
+    // The parse error is not passed on: it can quote the summary, which may
+    // hold words a person wrote into a workflow.
+    let summary: RunSummary = serde_json::from_str(&row.summary).map_err(|_| {
+        WorkflowError::Backend(format!(
+            "what the list says of run {} is stored as {} bytes that cannot be read",
+            row.run,
+            row.summary.len()
+        ))
+    })?;
+    let started_by = row
+        .started_by
+        .map(|text| serde_json::from_str::<StartedBy>(&text))
+        .transpose()
+        .map_err(|_| {
+            WorkflowError::Backend(format!(
+                "what started run {} is stored in a form that cannot be read",
+                row.run
+            ))
+        })?;
+    let run = RunId::new(row.run);
+    // The row as the index it was written from, and the core's own rule for
+    // what a list shows of it.
+    let index = RunIndex {
+        in_progress: row.in_progress,
+        waits: Vec::new(),
+        timers: Vec::new(),
+        trial: row.trial,
+        trigger: row.index_trigger.map(TriggerEventId::new),
+        started_by,
+        started_at: row.started_at.map(Timestamp),
+        ended_at: row.ended_at.map(Timestamp),
+        summary,
+    };
+    Ok(RunListing::of(&run, &index))
 }
 
 impl SurrealStore {
@@ -1126,40 +1180,7 @@ impl WorkflowStore for SurrealStore {
         let rows: Vec<ListedRow> = response.take(0).map_err(|error| failed(DOING, &error))?;
         let mut runs = Vec::with_capacity(rows.len());
         for row in rows {
-            // The parse error is not passed on: it can quote the summary,
-            // which may hold words a person wrote into a workflow.
-            let summary: RunSummary = serde_json::from_str(&row.summary).map_err(|_| {
-                WorkflowError::Backend(format!(
-                    "what the list says of run {} is stored as {} bytes that cannot be read",
-                    row.run,
-                    row.summary.len()
-                ))
-            })?;
-            let started_by = row
-                .started_by
-                .map(|text| serde_json::from_str::<StartedBy>(&text))
-                .transpose()
-                .map_err(|_| {
-                    WorkflowError::Backend(format!(
-                        "what started run {} is stored in a form that cannot be read",
-                        row.run
-                    ))
-                })?;
-            let run = RunId::new(row.run);
-            // The row as the index it was written from, and the core's own
-            // rule for what a list shows of it.
-            let index = RunIndex {
-                in_progress: row.in_progress,
-                waits: Vec::new(),
-                timers: Vec::new(),
-                trial: row.trial,
-                trigger: row.index_trigger.map(TriggerEventId::new),
-                started_by,
-                started_at: row.started_at.map(Timestamp),
-                ended_at: row.ended_at.map(Timestamp),
-                summary,
-            };
-            runs.extend(RunListing::of(&run, &index));
+            runs.extend(listing(row)?);
         }
         // The database chose and ordered the page. The core's rule is put to
         // it once more, so what is handed back is in the core's order by the
@@ -1179,6 +1200,64 @@ impl WorkflowStore for SurrealStore {
             .map_err(|refusal| unexpected(DOING, refusal))?;
         let rows: Vec<CountRow> = response.take(0).map_err(|error| failed(DOING, &error))?;
         read_back(rows.first().map_or(0, |row| row.total), "count of runs")
+    }
+
+    async fn count_runs_after(
+        &self,
+        workflow: &WorkflowId,
+        after: &RunCursor,
+    ) -> Result<u64, WorkflowError> {
+        const DOING: &str = "counting a workflow's older runs";
+        let mut response = self
+            .workflow_query(
+                DOING,
+                COUNT_RUNS_AFTER,
+                (
+                    "workflow",
+                    named(workflow.as_str(), "workflow")?,
+                    "at",
+                    after.started_at.0,
+                    "key",
+                    order_key(after.run.as_str()),
+                ),
+            )
+            .await?
+            .map_err(|refusal| unexpected(DOING, refusal))?;
+        let rows: Vec<CountRow> = response.take(0).map_err(|error| failed(DOING, &error))?;
+        read_back(rows.first().map_or(0, |row| row.total), "count of runs")
+    }
+
+    async fn latest_runs(
+        &self,
+        workflows: &[WorkflowId],
+    ) -> Result<Vec<(WorkflowId, RunListing)>, WorkflowError> {
+        const DOING: &str = "finding each workflow's latest run";
+        let mut latest = Vec::with_capacity(workflows.len());
+        for some in workflows.chunks(LATEST_AT_ONCE) {
+            // One small read for each, on the index a list of runs is read
+            // from, all sent together.
+            let statements: String = (0..some.len()).map(latest_run).collect();
+            let mut names = surrealdb::types::Object::default();
+            for (place, workflow) in some.iter().enumerate() {
+                names.insert(
+                    format!("workflow_{place}"),
+                    named(workflow.as_str(), "workflow")?,
+                );
+            }
+            let mut response = self
+                .workflow_query(DOING, &statements, names)
+                .await?
+                .map_err(|refusal| unexpected(DOING, refusal))?;
+            for (place, workflow) in some.iter().enumerate() {
+                let rows: Vec<ListedRow> = response
+                    .take(place)
+                    .map_err(|error| failed(DOING, &error))?;
+                for row in rows {
+                    latest.extend(listing(row)?.map(|run| (workflow.clone(), run)));
+                }
+            }
+        }
+        Ok(latest)
     }
 
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {

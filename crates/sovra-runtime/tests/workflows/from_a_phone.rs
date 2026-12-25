@@ -20,9 +20,10 @@ use sovra_runtime::{
 };
 
 use super::support::{
-    CrashPoint, Disk, Life, Rig, Store, all_waiting, ask, ended, question, tell, until, workflow,
+    CrashPoint, Disk, Life, Rig, Store, all_waiting, ask, ended, everything_stopped, let_run_again,
+    question, tell, until, workflow,
 };
-use crate::workflow_desk::{Events, recv, stop, wait_ready};
+use crate::workflow_desk::{Events, recv, stop, try_it, wait_ready};
 
 const PHONE: &str = "Sam's phone";
 
@@ -151,23 +152,22 @@ async fn everything_stopped_from_a_phone_is_remembered_with_the_phone() {
     // The next Sovra knows where it was stopped from, and stops the run that
     // was left as that same stop.
     let driver = rig.driver().await;
-    let report = driver.report().await.unwrap();
-    assert_eq!(report.everything_stopped, Some(Who::Me));
-    assert_eq!(report.everything_stopped_from, Some(phone()));
+    assert_eq!(
+        everything_stopped(&driver).await,
+        Some((Who::Me, Some(phone())))
+    );
     assert_eq!(ended(&driver, &run).await, stopped_from(phone()));
 
-    driver.resume_everything().await.unwrap();
-    let report = driver.report().await.unwrap();
-    assert_eq!(report.everything_stopped, None);
-    assert_eq!(report.everything_stopped_from, None);
+    let_run_again(&driver).await;
+    assert_eq!(everything_stopped(&driver).await, None);
     // At this computer it is remembered as that.
     driver
         .stop_everything(Who::Me, ActedFrom::ThisComputer)
         .await
         .unwrap();
     assert_eq!(
-        driver.report().await.unwrap().everything_stopped_from,
-        Some(ActedFrom::ThisComputer)
+        everything_stopped(&driver).await,
+        Some((Who::Me, Some(ActedFrom::ThisComputer)))
     );
 }
 
@@ -303,6 +303,8 @@ impl Sovra {
             edits,
             by: Proposer::Person,
         });
+        // A workflow is tried once before it is turned on.
+        let built = try_it(&self.client, &self.events, &built).expect("the try is noted");
         self.desk(DeskCommand::TurnOn {
             id: built.id.clone(),
             seen: built.hash,
@@ -412,6 +414,26 @@ fn a_command_given_on_a_phone_is_written_down_as_given_there() {
             "stop {index}"
         );
     }
+    stop(&sovra.client, &sovra.events);
+}
+
+#[test]
+fn a_workflow_turned_off_on_a_phone_says_so_in_the_runs_it_stops() {
+    let sovra = Sovra::start();
+    let on = sovra.turned_on(vec![ask("ask")]);
+    let (run, _) = sovra.started_on_the_phone(&on, "press-1");
+    sovra
+        .client
+        .send(Command::WorkflowDesk(DeskCommand::TurnOff {
+            id: on.id.clone(),
+            by: on_the_phone(),
+        }))
+        .expect("the runtime takes desk commands");
+    sovra.stopped();
+    assert_eq!(
+        places(&sovra.disk, &run),
+        [("started", phone()), ("stopped", phone())]
+    );
     stop(&sovra.client, &sovra.events);
 }
 

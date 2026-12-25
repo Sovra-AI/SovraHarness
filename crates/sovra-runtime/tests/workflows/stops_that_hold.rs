@@ -8,7 +8,8 @@ use sovra_core::workflows::{ActedFrom, Answer, Definition, Outcome, StopReason, 
 use sovra_runtime::workflows::{DriverError, NotRunWhy, StartOutcome};
 
 use super::support::{
-    Cue, Fault, Rig, all_waiting, ask, count, ended, kinds, question, say, tell, until, workflow,
+    Cue, Fault, Rig, all_waiting, ask, count, ended, everything_stopped, kinds, let_run_again,
+    question, say, tell, until, workflow,
 };
 
 fn asks(id: &str) -> Definition {
@@ -195,13 +196,15 @@ async fn everything_stays_stopped_while_the_store_takes_nothing() {
     };
     // So it holds after a restart.
     let driver = rig.driver().await;
-    let report = driver.report().await.unwrap();
-    assert_eq!(report.everything_stopped, Some(Who::Me));
+    assert_eq!(
+        everything_stopped(&driver).await,
+        Some((Who::Me, Some(HERE)))
+    );
     for run in [&one, &two] {
         assert_eq!(ended(&driver, run).await, stopped_from(HERE));
     }
     // Once workflows may run again, nothing brings the stop back.
-    driver.resume_everything().await.unwrap();
+    let_run_again(&driver).await;
     a_few_tries_later().await;
     assert_eq!(driver.report().await.unwrap().everything_stopped, None);
     drop(driver);

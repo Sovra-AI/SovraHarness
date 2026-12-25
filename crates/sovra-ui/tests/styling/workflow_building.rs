@@ -281,7 +281,8 @@ impl Model {
     }
 
     pub(super) fn turned_off(&mut self) -> DeskEvent {
-        self.record.turn_off();
+        self.record
+            .turn_off(PersonAt::ThisComputer, Timestamp(self.clock));
         DeskEvent::TurnedOff { view: self.view() }
     }
 
@@ -803,7 +804,8 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
             assert_eq!(
                 desk.sent(),
                 [DeskCommand::TurnOff {
-                    id: WorkflowId::from("e")
+                    id: WorkflowId::from("e"),
+                    by: PersonAt::ThisComputer,
                 }],
                 "{where_}"
             );
@@ -1317,7 +1319,13 @@ fn each_header_control_sends_exactly_its_command(cx: &mut TestAppContext) {
         assert_eq!(switch.label(), Some("This workflow is on. Turn it off"));
         window.click("workflow-on", cx);
     });
-    assert_eq!(desk.sent(), [DeskCommand::TurnOff { id }]);
+    assert_eq!(
+        desk.sent(),
+        [DeskCommand::TurnOff {
+            id,
+            by: PersonAt::ThisComputer,
+        }]
+    );
     desk.tell(cx, model.turned_off());
     desk.with(cx, |window, cx| {
         assert_eq!(label(window, "workflow-status"), "Off");
@@ -2593,7 +2601,10 @@ fn delete_asks_twice_and_a_workflow_that_is_on_is_turned_off_first(cx: &mut Test
         });
         assert_eq!(
             desk.sent(),
-            [DeskCommand::TurnOff { id: model.id() }],
+            [DeskCommand::TurnOff {
+                id: model.id(),
+                by: PersonAt::ThisComputer,
+            }],
             "{where_}"
         );
         desk.tell(cx, model.turned_off());
