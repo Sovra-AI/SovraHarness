@@ -92,6 +92,8 @@ mod voice;
 mod whatsapp_link;
 #[path = "styling/workflow_building.rs"]
 mod workflow_building;
+#[path = "styling/workflow_editing.rs"]
+mod workflow_editing;
 #[path = "styling/workflow_flow.rs"]
 mod workflow_flow;
 #[path = "styling/workflow_sample.rs"]

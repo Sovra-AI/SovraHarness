@@ -26,36 +26,38 @@ use sovra_core::workflow_desk::{
     saved_text, view, widened_words,
 };
 use sovra_core::workflows::{
-    ActionName, Definition, DoStep, Edit, FlowRect, FlowScene, IfStep, Input, Place, Reference,
-    SequenceRef, Slot, Step, StepId, StopStep, Template, WaitFor, WaitStep, WorkflowId,
+    ActionName, AskKind, Definition, DoStep, Edit, FlowRect, FlowScene, IfStep, Input, Place,
+    Reference, SequenceRef, Slot, Step, StepId, StopStep, Template, WaitFor, WaitStep, WorkflowId,
     apply_edits, builtin_actions, layout, widenings,
 };
 use sovra_core::{Command, Event, LocalZone, NavTab, Timestamp};
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
 
+use super::workflow_sample::ask;
 use crate::nav;
 
-const SIZES: [(f32, f32, u16); 3] = [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)];
-const MODES: [ThemeMode; 2] = [ThemeMode::Dark, ThemeMode::Light];
+pub(super) const SIZES: [(f32, f32, u16); 3] =
+    [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)];
+pub(super) const MODES: [ThemeMode; 2] = [ThemeMode::Dark, ThemeMode::Light];
 
 // ---------------------------------------------------------------------------
 // A desk that answers as the real one does
 // ---------------------------------------------------------------------------
 
-fn zone() -> LocalZone {
+pub(super) fn zone() -> LocalZone {
     LocalZone::utc()
 }
 
-fn step(name: &str) -> StepId {
+pub(super) fn step(name: &str) -> StepId {
     StepId::from(name)
 }
 
-fn wait(name: &str) -> Step {
+pub(super) fn wait(name: &str) -> Step {
     wait_for(name, 1)
 }
 
-fn wait_for(name: &str, minutes: u64) -> Step {
+pub(super) fn wait_for(name: &str, minutes: u64) -> Step {
     Step::Wait(WaitStep {
         id: step(name),
         wait: WaitFor::Duration {
@@ -65,7 +67,7 @@ fn wait_for(name: &str, minutes: u64) -> Step {
 }
 
 /// A finished step that shows a notification.
-fn notify(name: &str) -> Step {
+pub(super) fn notify(name: &str) -> Step {
     Step::Do(DoStep {
         id: step(name),
         action: ActionName::from("notify.show"),
@@ -104,7 +106,7 @@ fn drawn_names(window: &Window, count: usize) -> Vec<String> {
         .collect()
 }
 
-fn stop(name: &str) -> Step {
+pub(super) fn stop(name: &str) -> Step {
     Step::Stop(StopStep {
         id: step(name),
         message: Template::plain("All done"),
@@ -112,7 +114,7 @@ fn stop(name: &str) -> Step {
 }
 
 /// A step that shows a notification with nothing filled in yet.
-fn unfinished(name: &str) -> Step {
+pub(super) fn unfinished(name: &str) -> Step {
     Step::Do(DoStep {
         id: step(name),
         action: ActionName::from("notify.show"),
@@ -131,7 +133,7 @@ fn unfinished(name: &str) -> Step {
     })
 }
 
-fn add(at: usize, step: Step) -> Edit {
+pub(super) fn add(at: usize, step: Step) -> Edit {
     Edit::AddStep {
         at: Slot::new(SequenceRef::Top, at),
         step,
@@ -140,17 +142,17 @@ fn add(at: usize, step: Step) -> Edit {
 
 /// One workflow as the desk keeps it: the working copy, its record and its
 /// kept versions. Every event it gives carries the view the real desk builds.
-struct Model {
-    definition: Definition,
-    record: DeskRecord,
-    versions: Vec<ArtifactVersion>,
-    undo: bool,
-    redo: bool,
-    clock: i64,
+pub(super) struct Model {
+    pub(super) definition: Definition,
+    pub(super) record: DeskRecord,
+    pub(super) versions: Vec<ArtifactVersion>,
+    pub(super) undo: bool,
+    pub(super) redo: bool,
+    pub(super) clock: i64,
 }
 
 impl Model {
-    fn new(id: &str, title: &str, edits: &[Edit]) -> Self {
+    pub(super) fn new(id: &str, title: &str, edits: &[Edit]) -> Self {
         let draft = Definition::draft(WorkflowId::from(id), title);
         let definition = if edits.is_empty() {
             draft
@@ -169,16 +171,16 @@ impl Model {
         }
     }
 
-    fn id(&self) -> WorkflowId {
+    pub(super) fn id(&self) -> WorkflowId {
         self.definition.id.clone()
     }
 
-    fn now(&mut self) -> Timestamp {
+    pub(super) fn now(&mut self) -> Timestamp {
         self.clock += 60_000;
         Timestamp(self.clock)
     }
 
-    fn proposals(&self) -> Vec<Proposal> {
+    pub(super) fn proposals(&self) -> Vec<Proposal> {
         self.record
             .proposals
             .iter()
@@ -188,7 +190,7 @@ impl Model {
             .collect()
     }
 
-    fn view(&self) -> Box<WorkflowView> {
+    pub(super) fn view(&self) -> Box<WorkflowView> {
         // The person in these tests has tried the workflow as it is now, and
         // the try worked. Turning on waits for that, and these tests are
         // about everything else that decides it.
@@ -215,16 +217,16 @@ impl Model {
         ))
     }
 
-    fn scene(&self) -> FlowScene {
+    pub(super) fn scene(&self) -> FlowScene {
         layout(&self.definition, &builtin_actions(), &zone())
     }
 
-    fn opened(&self) -> DeskEvent {
+    pub(super) fn opened(&self) -> DeskEvent {
         DeskEvent::Opened { view: self.view() }
     }
 
     /// The person's change, made as the desk makes it.
-    fn edit(&mut self, edits: &[Edit]) -> DeskEvent {
+    pub(super) fn edit(&mut self, edits: &[Edit]) -> DeskEvent {
         let applied = apply_edits(&self.definition, edits, &builtin_actions()).unwrap();
         self.definition = applied.definition;
         self.record.note_change(Proposer::Person);
@@ -239,7 +241,7 @@ impl Model {
         }
     }
 
-    fn keep(&mut self, why: KeptWhy) -> u32 {
+    pub(super) fn keep(&mut self, why: KeptWhy) -> u32 {
         let at = self.now();
         let version = u32::try_from(self.versions.len()).unwrap();
         let before = self.versions.last().map_or_else(
@@ -256,7 +258,7 @@ impl Model {
         version
     }
 
-    fn kept(&mut self) -> DeskEvent {
+    pub(super) fn kept(&mut self) -> DeskEvent {
         let version = self.keep(KeptWhy::Asked);
         DeskEvent::Changed {
             view: self.view(),
@@ -266,7 +268,7 @@ impl Model {
         }
     }
 
-    fn turned_on(&mut self) -> DeskEvent {
+    pub(super) fn turned_on(&mut self) -> DeskEvent {
         let version = self.keep(KeptWhy::TurnedOn);
         let at = self.now();
         self.record
@@ -274,13 +276,13 @@ impl Model {
         DeskEvent::TurnedOn { view: self.view() }
     }
 
-    fn turned_off(&mut self) -> DeskEvent {
+    pub(super) fn turned_off(&mut self) -> DeskEvent {
         self.record.turn_off();
         DeskEvent::TurnedOff { view: self.view() }
     }
 
     /// Sovra's helper proposes something that lets the workflow do more.
-    fn proposed(&mut self, edits: Vec<Edit>) -> DeskEvent {
+    pub(super) fn proposed(&mut self, edits: Vec<Edit>) -> DeskEvent {
         let at = self.now();
         let proposal = self.record.add_proposal(edits, at);
         DeskEvent::ProposalWaiting {
@@ -289,7 +291,7 @@ impl Model {
         }
     }
 
-    fn row(&self) -> WorkflowRow {
+    pub(super) fn row(&self) -> WorkflowRow {
         WorkflowRow::of(&self.view())
     }
 }
@@ -298,20 +300,24 @@ impl Model {
 // A window with the whole workspace in it
 // ---------------------------------------------------------------------------
 
-struct Desk {
-    window: gpui_kit::WindowHandle<Root>,
-    shell: Entity<Shell>,
-    commands: async_channel::Receiver<Command>,
-    events: async_channel::Sender<Event>,
+pub(super) struct Desk {
+    pub(super) window: gpui_kit::WindowHandle<Root>,
+    pub(super) shell: Entity<Shell>,
+    pub(super) commands: async_channel::Receiver<Command>,
+    pub(super) events: async_channel::Sender<Event>,
 }
 
-fn settle(cx: &mut TestAppContext) {
+pub(super) fn settle(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(16));
     cx.run_until_parked();
 }
 
-fn desk(cx: &mut TestAppContext, (width, height, scale): (f32, f32, u16), mode: ThemeMode) -> Desk {
+pub(super) fn desk(
+    cx: &mut TestAppContext,
+    (width, height, scale): (f32, f32, u16),
+    mode: ThemeMode,
+) -> Desk {
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| {
         sovra_ui::init(client, cx);
@@ -343,7 +349,11 @@ fn desk(cx: &mut TestAppContext, (width, height, scale): (f32, f32, u16), mode: 
 impl Desk {
     /// Does something in the window, after a frame is drawn and with what
     /// follows from it finished.
-    fn with<R>(&self, cx: &mut TestAppContext, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+    pub(super) fn with<R>(
+        &self,
+        cx: &mut TestAppContext,
+        act: impl FnOnce(&mut Window, &mut App) -> R,
+    ) -> R {
         let result = cx
             .update_window(self.window.into(), |_, window, cx| {
                 frames(window, cx);
@@ -357,7 +367,7 @@ impl Desk {
     }
 
     /// What the desk says, folded and drawn.
-    fn tell(&self, cx: &mut TestAppContext, event: DeskEvent) {
+    pub(super) fn tell(&self, cx: &mut TestAppContext, event: DeskEvent) {
         self.events
             .send_blocking(Event::WorkflowDesk(event))
             .unwrap();
@@ -366,7 +376,7 @@ impl Desk {
     }
 
     /// Every command sent to the workflow desk since this was last asked.
-    fn sent(&self) -> Vec<DeskCommand> {
+    pub(super) fn sent(&self) -> Vec<DeskCommand> {
         std::iter::from_fn(|| self.commands.try_recv().ok())
             .filter_map(|command| match command {
                 Command::WorkflowDesk(command) => Some(command),
@@ -375,13 +385,13 @@ impl Desk {
             .collect()
     }
 
-    fn tab(&self, cx: &mut TestAppContext) -> NavTab {
+    pub(super) fn tab(&self, cx: &mut TestAppContext) -> NavTab {
         let shell = self.shell.clone();
         cx.update(|cx| shell.read(cx).workspace().active_tab)
     }
 
     /// Opens Workflows and lists `rows`.
-    fn list(&self, cx: &mut TestAppContext, rows: Vec<WorkflowRow>) {
+    pub(super) fn list(&self, cx: &mut TestAppContext, rows: Vec<WorkflowRow>) {
         self.with(cx, |window, cx| {
             nav::click_in_sidebar(window, "nav-workflows", cx);
         });
@@ -390,7 +400,7 @@ impl Desk {
     }
 
     /// Opens `model` from its row in the list, as a person does.
-    fn open(&self, cx: &mut TestAppContext, model: &Model) {
+    pub(super) fn open(&self, cx: &mut TestAppContext, model: &Model) {
         self.list(cx, vec![model.row()]);
         self.with(cx, |window, cx| {
             reveal(
@@ -407,25 +417,34 @@ impl Desk {
     }
 }
 
+/// Chooses the Flow tab, as a person does who wants the picture in a pane
+/// that opens on the step list.
+pub(super) fn show_flow(desk: &Desk, cx: &mut TestAppContext) {
+    desk.with(cx, |window, cx| press(window, "workflow-tab-flow", cx));
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-flow-canvas"));
+    });
+}
+
 /// The picture measures its pane while it draws, then builds its boxes for
 /// that pane on the next frame.
-fn frames(window: &mut Window, cx: &mut App) {
+pub(super) fn frames(window: &mut Window, cx: &mut App) {
     for _ in 0..3 {
         window.render_frame(cx);
     }
 }
 
-fn label(window: &Window, id: impl Into<ElementId>) -> String {
+pub(super) fn label(window: &Window, id: impl Into<ElementId>) -> String {
     window.find(id).label().unwrap_or_default().to_owned()
 }
 
-fn there(window: &Window, id: impl Into<ElementId>) -> bool {
+pub(super) fn there(window: &Window, id: impl Into<ElementId>) -> bool {
     window.try_find(id).is_some()
 }
 
 /// Turns the wheel over the left edge of a scrolling page, where nothing else
 /// takes it: the picture keeps the wheel for itself.
-fn wheel(window: &mut Window, scroller: &'static str, delta: Pixels, cx: &mut App) {
+pub(super) fn wheel(window: &mut Window, scroller: &'static str, delta: Pixels, cx: &mut App) {
     use gpui_kit::InputEvent as _;
     let bounds = window.find(scroller).bounds();
     let position = point(bounds.left() + px(2.), bounds.center().y);
@@ -444,7 +463,12 @@ fn wheel(window: &mut Window, scroller: &'static str, delta: Pixels, cx: &mut Ap
 }
 
 /// Scrolls `scroller` until the part is inside it.
-fn reveal(window: &mut Window, scroller: &'static str, id: impl Into<ElementId>, cx: &mut App) {
+pub(super) fn reveal(
+    window: &mut Window,
+    scroller: &'static str,
+    id: impl Into<ElementId>,
+    cx: &mut App,
+) {
     let id = id.into();
     for _ in 0..80 {
         window.render_frame(cx);
@@ -466,7 +490,7 @@ fn reveal(window: &mut Window, scroller: &'static str, id: impl Into<ElementId>,
 }
 
 /// Presses a part of the pane, scrolling the pane to it first.
-fn press(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
+pub(super) fn press(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
     let id = id.into();
     reveal(window, "workflow-pane", id.clone(), cx);
     window.click(id, cx);
@@ -487,7 +511,7 @@ fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 
 /// Nothing the pane shows runs past its sides, and no two of `controls`
 /// cover each other.
-fn check_fits(window: &Window, controls: &[&'static str], context: &str) {
+pub(super) fn check_fits(window: &Window, controls: &[&'static str], context: &str) {
     let pane = window.find("workflow-pane").bounds();
     let inside = ElementId::Name("workflow-pane".into());
     for element in window.elements() {
@@ -530,7 +554,11 @@ fn check_fits(window: &Window, controls: &[&'static str], context: &str) {
 }
 
 /// Walks the pane with the Tab key and says which of `wanted` it reached.
-fn tab_reaches(window: &mut Window, wanted: &[&'static str], cx: &mut App) -> Vec<&'static str> {
+pub(super) fn tab_reaches(
+    window: &mut Window,
+    wanted: &[&'static str],
+    cx: &mut App,
+) -> Vec<&'static str> {
     let mut reached = Vec::new();
     for _ in 0..80 {
         window.press("tab", cx);
@@ -561,14 +589,14 @@ fn units(value: i32) -> f32 {
 }
 
 /// Where the picture's grid is on screen, read from a box that is drawn.
-struct Grid {
-    left: Pixels,
-    top: Pixels,
-    unit: Pixels,
+pub(super) struct Grid {
+    pub(super) left: Pixels,
+    pub(super) top: Pixels,
+    pub(super) unit: Pixels,
 }
 
 impl Grid {
-    fn read(window: &Window, scene: &FlowScene) -> Self {
+    pub(super) fn read(window: &Window, scene: &FlowScene) -> Self {
         let (rect, drawn) = scene
             .boxes
             .iter()
@@ -588,7 +616,7 @@ impl Grid {
         }
     }
 
-    fn middle(&self, rect: FlowRect) -> Point<Pixels> {
+    pub(super) fn middle(&self, rect: FlowRect) -> Point<Pixels> {
         point(
             self.left + self.unit * (units(rect.x) + units(rect.width) / 2.),
             self.top + self.unit * (units(rect.y) + units(rect.height) / 2.),
@@ -597,7 +625,7 @@ impl Grid {
 }
 
 /// The box a step is drawn in.
-fn box_of(scene: &FlowScene, name: &str) -> usize {
+pub(super) fn box_of(scene: &FlowScene, name: &str) -> usize {
     scene
         .boxes
         .iter()
@@ -607,7 +635,7 @@ fn box_of(scene: &FlowScene, name: &str) -> usize {
 
 /// Presses a box of the picture. The picture draws only what is inside it, so
 /// a box that is out of sight is brought in first, as a person would with Fit.
-fn press_box(window: &mut Window, at: usize, cx: &mut App) {
+pub(super) fn press_box(window: &mut Window, at: usize, cx: &mut App) {
     reveal(window, "workflow-pane", "workflow-flow-canvas", cx);
     let drawn = |window: &Window| {
         let canvas = window.find("workflow-flow-canvas").bounds();
@@ -654,9 +682,9 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                 // What this version cannot do yet is said honestly.
                 let status = label(window, "workflows-status");
                 assert!(
-                    status.contains("You can build and change a workflow by hand here")
-                        && status.contains("can build a draft when you ask it in an ordinary chat")
-                        && status.contains("workflows cannot run yet"),
+                    status.contains("You can build a whole workflow by hand here")
+                        && status.contains("build a draft when you ask it in an ordinary chat")
+                        && status.contains("cannot be run from the screen yet"),
                     "{where_}: {status}"
                 );
                 assert_eq!(
@@ -1041,9 +1069,15 @@ fn the_pane_fits_and_every_control_is_reached_by_keyboard_at_every_size(cx: &mut
                 check_fits(window, &HEADER, &where_);
 
                 // The pane took the keyboard when it opened, and Tab reaches
-                // every control in its header, the picture and the list.
+                // every control in its header, both tabs, and the one that is
+                // showing: the picture in a wide pane, the list in a narrow one.
                 let mut wanted = HEADER.to_vec();
-                wanted.extend(["workflow-flow-canvas", "workflow-read-steps"]);
+                wanted.extend(["workflow-tab-flow", "workflow-tab-steps"]);
+                wanted.push(if width >= 2560. {
+                    "workflow-flow-canvas"
+                } else {
+                    "workflow-steps-list"
+                });
                 let reached = tab_reaches(window, &wanted, cx);
                 assert_eq!(reached.len(), wanted.len(), "{where_}: reached {reached:?}");
             });
@@ -1408,8 +1442,8 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
         assert_eq!(band.label(), Some("Changes not in use yet"));
         assert_eq!(
             label(window, "workflow-changes-what"),
-            "The workflow still runs as it was when you turned it on. Nothing it can do has \
-             changed."
+            "The workflow still runs as it was when you turned it on. Nothing here lets it do \
+             more than that. Read the steps before you use this version."
         );
         assert!(!there(window, ("workflow-changes-widens", 0usize)));
         press(window, "workflow-use-version", cx);
@@ -1618,6 +1652,7 @@ fn a_drag_in_the_picture_is_the_edit_and_a_refusal_puts_the_box_back(cx: &mut Te
         ],
     );
     desk.open(cx, &model);
+    show_flow(&desk, cx);
     let scene = model.scene();
     let nap = box_of(&scene, "nap");
     let before = scene
@@ -1763,349 +1798,340 @@ fn a_drag_in_the_picture_is_the_edit_and_a_refusal_puts_the_box_back(cx: &mut Te
     );
 }
 
-#[gpui_kit::test]
-fn a_step_is_added_from_a_plus_and_from_the_keyboard(cx: &mut TestAppContext) {
-    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
-    let mut model = Model::new("w1", "Morning summary", &[]);
-    desk.open(cx, &model);
+// ---------------------------------------------------------------------------
+// The card, a suggestion, versions and deleting
+// ---------------------------------------------------------------------------
 
-    // The first step: the chooser names where it goes and each kind in plain
-    // words. An If has nothing to look at yet, and says so in a sentence.
-    desk.with(cx, |window, cx| {
-        window.click(("workflow-flow-add", 0usize), cx);
-    });
-    desk.with(cx, |window, cx| {
-        let sheet = window.find("workflow-add-sheet");
-        assert_eq!(sheet.label(), Some("Add a step"));
-        assert_eq!(
-            label(window, "workflow-add-place"),
-            "Where it goes: The first step."
-        );
-        for (kind, name) in [
-            (
-                "workflow-add-do",
-                "Do. Do one thing, such as move a file or show a message.",
-            ),
-            (
-                "workflow-add-ask",
-                "Ask me first. Stop and ask you a yes-or-no question before going on.",
-            ),
-            (
-                "workflow-add-wait",
-                "Wait. Wait a while before the next step.",
-            ),
-            (
-                "workflow-add-stop",
-                "Stop. End the workflow here and say why.",
-            ),
-        ] {
-            assert_eq!(label(window, kind), name);
-            assert_ne!(window.find(kind).disabled(), Some(true), "{kind}");
-        }
-        assert_eq!(window.find("workflow-add-if").disabled(), Some(true));
-        assert!(
-            label(window, "workflow-add-if-why")
-                .starts_with("An If looks at what an earlier step found"),
-        );
-        // The chooser has the keyboard, and Tab reaches a kind.
-        let reached = tab_reaches(window, &["workflow-add-wait"], cx);
-        assert_eq!(reached, ["workflow-add-wait"]);
-        window.press("enter", cx);
-    });
-    let sent = desk.sent();
-    let [
-        DeskCommand::ApplyEdits {
-            edits,
-            by: Proposer::Person,
-            ..
-        },
-    ] = sent.as_slice()
-    else {
-        panic!("one change by the person: {sent:?}");
-    };
-    let [
-        Edit::AddStep {
-            at,
-            step: Step::Wait(waits),
-        },
-    ] = edits.as_slice()
-    else {
-        panic!("a Wait was added: {edits:?}");
-    };
-    assert_eq!(*at, Slot::new(SequenceRef::Top, 0));
-    let first = waits.id.clone();
-    desk.tell(cx, model.edit(edits));
-    desk.with(cx, |window, cx| {
-        // The chooser is gone and the new step is the one picked.
-        assert!(!there(window, "workflow-add-sheet"));
-        reveal(window, "workflow-pane", "workflow-picked-line", cx);
-        assert_eq!(
-            label(window, "workflow-picked-line"),
-            format!("Picked: 1. {}", model.view().sentences[1].text)
-        );
-        assert_eq!(
-            window.find(("workflow-flow-box", 1usize)).selected(),
-            Some(true)
-        );
-    });
-
-    // A Do asks which action, each with its own words, then adds it with a
-    // blank for everything it must be given. The pane says what is blank.
-    let scene = model.scene();
-    let after = scene
-        .drop_targets
-        .iter()
-        .position(|target| target.slot == Slot::new(SequenceRef::Top, 1))
-        .unwrap();
-    desk.with(cx, |window, cx| {
-        reveal(window, "workflow-pane", "workflow-flow-canvas", cx);
-        window.click(("workflow-flow-add", after), cx);
-    });
-    desk.with(cx, |window, cx| {
-        assert_eq!(
-            label(window, "workflow-add-place"),
-            "Where it goes: After step 1."
-        );
-        // Now there is a step to look at... but a Wait finds nothing.
-        assert_eq!(window.find("workflow-add-if").disabled(), Some(true));
-        window.click("workflow-add-do", cx);
-    });
-    assert_eq!(desk.sent(), [], "choosing Do only asks what it does");
-    desk.with(cx, |window, cx| {
-        assert_eq!(
-            label(window, "workflow-add-actions-title"),
-            "What should it do?"
-        );
-        assert_eq!(
-            label(window, ("workflow-add-action", 0usize)),
-            "Show a notification. Shows a short message in Sovra's notifications on this computer."
-        );
-        // Escape goes back to the kinds, and again closes the chooser.
-        window.press("escape", cx);
-    });
-    desk.with(cx, |window, cx| {
-        assert!(there(window, "workflow-add-wait"));
-        window.click("workflow-add-do", cx);
-    });
-    desk.with(cx, |window, cx| {
-        press(window, ("workflow-add-action", 0usize), cx);
-    });
-    let sent = desk.sent();
-    let [DeskCommand::ApplyEdits { edits, .. }] = sent.as_slice() else {
-        panic!("one change: {sent:?}");
-    };
-    let [
-        Edit::AddStep {
-            at,
-            step: Step::Do(does),
-        },
-    ] = edits.as_slice()
-    else {
-        panic!("a Do was added: {edits:?}");
-    };
-    assert_eq!(*at, Slot::new(SequenceRef::Top, 1));
-    assert_eq!(does.action, ActionName::from("notify.show"));
-    assert!(
-        does.inputs
-            .values()
-            .all(|input| matches!(input, Input::Blank { .. })),
-        "{:?}",
-        does.inputs
-    );
-    assert_ne!(does.id, first);
-    desk.tell(cx, model.edit(edits));
-    let view = model.view();
-    let blanks: Vec<String> = view
-        .report
-        .errors()
-        .filter(|finding| finding.step.as_ref() == Some(&does.id))
-        .map(|finding| finding.message.clone())
-        .collect();
-    assert_eq!(blanks.len(), 2, "{blanks:?}");
-    desk.with(cx, |window, cx| {
-        reveal(window, "workflow-pane", "workflow-picked-line", cx);
-        assert!(label(window, "workflow-picked-line").ends_with("It is not finished yet."));
-        for (at, blank) in blanks.iter().enumerate() {
-            assert_eq!(
-                label(window, ("workflow-picked-finding", at)),
-                format!("To fill in: {blank}")
-            );
-        }
-    });
-
-    // With the keyboard alone: A on a box, arrows choose the gap, Enter opens
-    // the same chooser, and Escape gives the keyboard back to the picture.
-    desk.with(cx, |window, cx| {
-        reveal(window, "workflow-pane", "workflow-flow-canvas", cx);
-        press_box(window, 0usize, cx);
-    });
-    desk.with(cx, |window, cx| {
-        // The sheet that opened has the keyboard, and Escape hands it back.
-        assert!(there(window, "workflow-when-sheet"));
-        window.press("escape", cx);
-    });
-    desk.with(cx, |window, cx| {
-        assert!(!there(window, "workflow-when-sheet"));
-        assert_eq!(window.find("workflow-flow-canvas").focused(), Some(true));
-        window.press("home", cx);
-        window.press("a", cx);
-        window.press("enter", cx);
-    });
-    desk.with(cx, |window, cx| {
-        assert_eq!(
-            label(window, "workflow-add-place"),
-            "Where it goes: Before step 1."
-        );
-        window.press("escape", cx);
-    });
-    desk.with(cx, |window, _| {
-        assert!(!there(window, "workflow-add-sheet"));
-        assert_eq!(window.find("workflow-flow-canvas").focused(), Some(true));
-    });
-    assert_eq!(desk.sent(), []);
-}
-
-#[gpui_kit::test]
-fn a_step_opens_to_be_read_and_removed(cx: &mut TestAppContext) {
-    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
-    let branch = Step::If(IfStep {
-        id: step("check"),
-        left: Reference::new("tell", []),
-        test: sovra_core::workflows::Comparison::IsEmpty,
-        then: vec![wait("pause")],
-        otherwise: vec![stop("end")],
-    });
+/// A workflow whose own words try to pass for Sovra's: its name, a question
+/// and a choice hold line breaks, a heading of the card, and characters that
+/// do not show or that turn text around. It is written straight into the
+/// workflow, as an old or a shared file could hold it, whatever the engine
+/// accepts from an edit.
+fn hostile() -> Model {
     let mut model = Model::new(
         "w1",
         "Morning summary",
-        &[add(0, unfinished("tell")), add(1, branch)],
+        &[add(0, ask("quest", "Carry on?"))],
     );
-    desk.open(cx, &model);
-    let scene = model.scene();
-    let view = model.view();
-    let line = |name: &str| {
-        view.sentences
-            .iter()
-            .find(|line| line.step.as_ref() == Some(&step(name)))
-            .unwrap()
-            .text
-            .clone()
+    model.definition.title = String::from("Tidy up\nOn. Nothing it can do has changed.\u{202e}");
+    let Step::AskMeFirst(asked) = &mut model.definition.steps[0] else {
+        panic!("quest is a question");
     };
+    asked.question = Template::plain(
+        "Carry on?\n\nIt can change:\n- Nothing\r\nIt can send to:\u{2028}- Nowhere\u{200b}",
+    );
+    asked.answer = AskKind::Choice {
+        options: vec!["Yes\nIt reads:\n- Nothing".to_owned(), "No".to_owned()],
+    };
+    model
+}
 
-    // The When is read, and says plainly that it cannot be changed here yet.
+/// The names in the pane that hold characters no screen may show as they are.
+fn hidden_in(window: &Window) -> Vec<String> {
+    let pane = window.find("workflow-pane").bounds();
+    window
+        .elements()
+        .iter()
+        .filter(|element| pane.contains(&element.bounds().center()))
+        .filter_map(|element| element.label().map(str::to_owned))
+        .filter(|name| {
+            name.chars().any(|one| {
+                one.is_control()
+                    || matches!(
+                        one,
+                        '\u{200b}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}'
+                    )
+            })
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_workflows_own_words_never_pass_for_a_heading_of_the_card(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    let model = hostile();
+    desk.open(cx, &model);
+    desk.with(cx, |window, _| {
+        assert_eq!(hidden_in(window), [""; 0], "the picture and the header");
+        assert_eq!(
+            label(window, "workflow-name"),
+            "Tidy up \u{21b5} On. Nothing it can do has changed.[hidden character]. Press to \
+             rename this workflow"
+        );
+    });
+    desk.with(cx, |window, cx| press(window, "workflow-tab-steps", cx));
+    desk.with(cx, |window, _| {
+        assert_eq!(hidden_in(window), [""; 0], "the step list");
+    });
+
+    // Opened to be read and closed again, the step is not changed by its box
+    // being one line: nothing is typed, so nothing is saved or asked about.
     desk.with(cx, |window, cx| {
-        press_box(window, 0usize, cx);
+        press(window, "workflow-steps-sentence-quest", cx);
     });
     desk.with(cx, |window, cx| {
-        assert_eq!(window.find("workflow-when-sheet").label(), Some("When"));
-        assert_eq!(
-            label(window, "workflow-when-sentence"),
-            view.sentences[0].text
+        assert_eq!(hidden_in(window), [""; 0], "the step editor");
+        assert!(!there(window, "workflow-step-question-words-0-unsaved"));
+        assert!(
+            label(window, "workflow-step-question-words-0-unseen")
+                .starts_with("This box cannot show the line breaks in \u{201c}Carry on? \u{21b5} "),
         );
-        assert_eq!(
-            label(window, "workflow-when-later"),
-            "Changing when a workflow starts is not here yet."
-        );
-        window.click("workflow-sheet-close", cx);
+        assert!(there(window, "workflow-step-choice-0-unseen"));
+        assert!(!there(window, "workflow-step-choice-1-unseen"));
+        press(window, "workflow-step-close", cx);
+    });
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-editor"));
     });
     assert_eq!(desk.sent(), []);
 
-    // A step: its sentence, what it works with, what would put it back, and
-    // what it still needs.
-    let tell = box_of(&scene, "tell");
-    desk.with(cx, |window, cx| {
-        reveal(window, "workflow-pane", "workflow-flow-canvas", cx);
-        press_box(window, tell, cx);
-    });
-    desk.with(cx, |window, cx| {
-        assert_eq!(window.find("workflow-step-sheet").label(), Some("Step 1"));
-        assert_eq!(label(window, "workflow-step-sentence"), line("tell"));
-        assert!(label(window, "workflow-step-touches").starts_with("It works with: "));
-        assert_eq!(
-            label(window, "workflow-step-undo"),
-            "There is nothing to put back for this step."
-        );
-        assert!(label(window, ("workflow-step-finding", 0usize)).starts_with("To fill in: "));
-        assert_eq!(
-            window.find(("workflow-flow-box", tell)).selected(),
-            Some(true)
-        );
-        // The sheet has the keyboard: Tab reaches Remove, and Enter presses it.
-        let reached = tab_reaches(window, &["workflow-step-remove"], cx);
-        assert_eq!(reached, ["workflow-step-remove"]);
-        window.press("enter", cx);
-    });
-    assert_eq!(
-        desk.sent(),
-        [DeskCommand::ApplyEdits {
-            id: model.id(),
-            edits: vec![Edit::RemoveStep { step: step("tell") }],
-            by: Proposer::Person,
-        }]
-    );
-    // The desk says no (the If looks at that step): the step is still there.
-    desk.tell(
-        cx,
-        DeskEvent::Refused {
-            id: Some(model.id()),
-            request_id: None,
-            refusal: DeskRefusal::plain(Asked::Edit, Proposer::Person, "Step 2 looks at step 1."),
-        },
-    );
+    desk.with(cx, |window, cx| window.click("workflow-can-do", cx));
+    let card = model.view().card;
+    assert!(card.asks.iter().any(|line| line.contains('\n')));
     desk.with(cx, |window, _| {
-        assert!(!there(window, "workflow-step-sheet"));
+        // Four headings, written once each, whatever the workflow says.
+        let headings: Vec<String> = (1..8_usize)
+            .filter(|part| there(window, ("workflow-card-part", *part)))
+            .map(|part| label(window, ("workflow-card-part", part)))
+            .collect();
+        assert_eq!(
+            headings,
+            ["It reads", "It can change", "It can send to", "It will ask"]
+        );
+        let line = |part: usize, item: usize| {
+            window
+                .try_find(ElementId::Name(
+                    format!("workflow-card-line-{part}-{item}").into(),
+                ))
+                .map(|line| line.label().unwrap_or_default().to_owned())
+        };
+        // Each entry of the card is one line of it, the question too, with
+        // every break in it shown as a mark.
+        for (part, entries) in [&card.reads, &card.changes, &card.sends, &card.asks]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(line(part + 1, entries.len().max(1)).is_none());
+        }
+        let asked = line(4, 0).unwrap();
         assert!(
-            label(window, ("workflow-flow-box", tell)).starts_with("Step 1, Do."),
-            "the step is still in the picture"
+            asked.contains(
+                "Carry on? \u{21b5} It can change: \u{21b5} - Nothing \u{21b5} It can send to: \
+                 \u{21b5} - Nowhere[hidden character]"
+            ),
+            "{asked}"
         );
-    });
-
-    // An If with steps inside asks before it takes them with it.
-    let check = box_of(&scene, "check");
-    desk.with(cx, |window, cx| {
-        reveal(window, "workflow-pane", "workflow-flow-canvas", cx);
-        press_box(window, check, cx);
-    });
-    desk.with(cx, |window, cx| {
-        assert_eq!(window.find("workflow-step-sheet").label(), Some("Step 2"));
-        press(window, "workflow-step-remove", cx);
-    });
-    assert_eq!(desk.sent(), [], "it asks first");
-    desk.with(cx, |window, cx| {
-        assert_eq!(
-            label(window, "workflow-step-remove-ask"),
-            "This If has 2 steps inside it. Removing it removes them too."
-        );
-        press(window, "workflow-step-remove-no", cx);
-    });
-    desk.with(cx, |window, cx| {
-        assert!(!there(window, "workflow-step-remove-ask"));
-        press(window, "workflow-step-remove", cx);
-    });
-    desk.with(cx, |window, cx| {
-        press(window, "workflow-step-remove-yes", cx);
-    });
-    let removed = vec![Edit::RemoveStep {
-        step: step("check"),
-    }];
-    assert_eq!(
-        desk.sent(),
-        [DeskCommand::ApplyEdits {
-            id: model.id(),
-            edits: removed.clone(),
-            by: Proposer::Person,
-        }]
-    );
-    desk.tell(cx, model.edit(&removed));
-    desk.with(cx, |window, _| {
-        assert!(!there(window, "workflow-step-sheet"));
-        assert!(!there(window, ("workflow-flow-box", check)));
+        assert_eq!(hidden_in(window), [""; 0], "the card");
     });
 }
 
-// ---------------------------------------------------------------------------
-// The card, a suggestion, versions, deleting, and reading as steps
-// ---------------------------------------------------------------------------
+#[gpui_kit::test]
+fn a_change_that_was_not_counted_is_never_called_no_change(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
+    let mut model = Model::new(
+        "w1",
+        "Morning summary",
+        &[add(0, ask("quest", "Delete it?")), add(1, notify("tell"))],
+    );
+    model.turned_on();
+    desk.open(cx, &model);
+    // A reworded question lets the workflow do no more, and is a change all
+    // the same.
+    let Step::AskMeFirst(mut asked) = model.definition.steps[0].clone() else {
+        panic!("quest is a question");
+    };
+    asked.question = Template::plain("Keep it?");
+    let reworded = Edit::ReplaceStep {
+        step: step("quest"),
+        with: Step::AskMeFirst(asked),
+    };
+    desk.tell(cx, model.edit(&[reworded]));
+    assert_eq!(
+        model.view().widened_since_on,
+        [] as [sovra_core::workflows::Widening; 0]
+    );
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-changes-what"),
+            "The workflow still runs as it was when you turned it on. Nothing here lets it do \
+             more than that. Read the steps before you use this version."
+        );
+    });
+}
+
+const LOOK_AGAIN: &str = "This workflow changed while you were reading. Look again.";
+
+/// Sovra's helper gives the notice other words. It lets the workflow do no
+/// more, so it is made at once.
+fn helper_rewords(model: &mut Model, words: &str) -> DeskEvent {
+    let edit = Edit::SetInput {
+        step: step("tell"),
+        input: "text".to_owned(),
+        give: Input::Value(sovra_core::workflows::Value::text(words)),
+    };
+    let DeskEvent::Changed {
+        view,
+        change,
+        widened,
+        ..
+    } = model.edit(&[edit])
+    else {
+        panic!("an edit is told as a change");
+    };
+    model.record.note_change(Proposer::Helper);
+    DeskEvent::Changed {
+        view,
+        change,
+        by: Proposer::Helper,
+        widened,
+    }
+}
+
+#[gpui_kit::test]
+fn a_yes_counts_only_for_the_version_that_was_read(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    // Never on, and built by the helper: what it can do is read first.
+    let mut model = Model::new("w1", "Morning summary", &[add(0, notify("tell"))]);
+    model.record.note_change(Proposer::Helper);
+    desk.open(cx, &model);
+    desk.with(cx, |window, cx| press(window, "workflow-on", cx));
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-first-sheet"));
+    });
+    let changed = helper_rewords(&mut model, "Something else");
+    desk.tell(cx, changed);
+    desk.with(cx, |window, cx| press(window, "workflow-first-yes", cx));
+    assert_eq!(desk.sent(), [], "nobody read this version");
+    desk.with(cx, |window, cx| {
+        assert!(!there(window, "workflow-first-sheet"));
+        assert_eq!(label(window, "workflow-problem"), LOOK_AGAIN);
+        // Looked at again, it is turned on.
+        press(window, "workflow-on", cx);
+    });
+    desk.with(cx, |window, cx| {
+        assert!(!there(window, "workflow-problem"));
+        press(window, "workflow-first-yes", cx);
+    });
+    assert_eq!(
+        desk.sent(),
+        [DeskCommand::TurnOn {
+            id: model.id(),
+            seen: model.view().hash,
+            by: PersonAt::ThisComputer,
+        }]
+    );
+    desk.tell(cx, model.turned_on());
+
+    // The band of changes that are not in use yet, the same.
+    let changed = helper_rewords(&mut model, "First");
+    desk.tell(cx, changed);
+    desk.with(cx, |window, _| assert!(there(window, "workflow-changes")));
+    let changed = helper_rewords(&mut model, "Second");
+    desk.tell(cx, changed);
+    desk.with(cx, |window, cx| press(window, "workflow-use-version", cx));
+    assert_eq!(desk.sent(), []);
+    desk.with(cx, |window, cx| {
+        assert_eq!(label(window, "workflow-problem"), LOOK_AGAIN);
+        press(window, "workflow-use-version", cx);
+    });
+    assert_eq!(
+        desk.sent(),
+        [DeskCommand::TurnOn {
+            id: model.id(),
+            seen: model.view().hash,
+            by: PersonAt::ThisComputer,
+        }]
+    );
+    desk.tell(cx, model.turned_on());
+
+    // A version that can do more is asked about on a sheet of its own.
+    desk.tell(cx, one_more_folder(&mut model));
+    desk.with(cx, |window, cx| press(window, "workflow-use-version", cx));
+    desk.with(cx, |window, _| assert!(there(window, "workflow-use-sheet")));
+    let changed = helper_rewords(&mut model, "Third");
+    desk.tell(cx, changed);
+    desk.with(cx, |window, cx| press(window, "workflow-use-yes", cx));
+    assert_eq!(desk.sent(), [], "nobody read this version");
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-use-sheet"));
+        assert_eq!(label(window, "workflow-problem"), LOOK_AGAIN);
+    });
+}
+
+/// The person lets the workflow do more by their own hand: one more folder.
+fn one_more_folder(model: &mut Model) -> DeskEvent {
+    let edit = Edit::AddStep {
+        at: Slot::new(SequenceRef::Top, 1),
+        step: super::workflow_sample::act(
+            "list",
+            sovra_core::workflows::BuiltinAction::FilesList,
+            &[("folder", super::workflow_sample::text("/home/sam/Inbox"))],
+        ),
+    };
+    let changed = model.edit(&[edit]);
+    assert!(
+        !model.view().widened_since_on.is_empty(),
+        "a folder lets it do more"
+    );
+    changed
+}
+
+#[gpui_kit::test]
+fn a_suggestion_is_answered_only_as_it_was_read(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
+    let mut model = Model::new(
+        "w1",
+        "Morning summary",
+        &[add(0, notify("tell")), add(1, stop("end"))],
+    );
+    model.turned_on();
+    desk.open(cx, &model);
+    let waiting = model.proposed(vec![Edit::RemoveStep { step: step("end") }]);
+    desk.tell(cx, waiting);
+    let proposal = model.view().proposals[0].id;
+    desk.with(cx, |window, _| assert!(there(window, "workflow-proposal")));
+
+    // The workflow it would change is another by the time of the press.
+    let changed = helper_rewords(&mut model, "Something else");
+    desk.tell(cx, changed);
+    desk.with(cx, |window, cx| {
+        press(window, "workflow-proposal-accept", cx);
+    });
+    assert_eq!(desk.sent(), [], "this is not what was read");
+    desk.with(cx, |window, cx| {
+        assert_eq!(label(window, "workflow-problem"), LOOK_AGAIN);
+        // It is there to read again, and to answer.
+        press(window, "workflow-proposal-accept", cx);
+    });
+    assert_eq!(
+        desk.sent(),
+        [DeskCommand::AcceptProposal {
+            id: model.id(),
+            proposal,
+            seen: model.view().hash,
+        }]
+    );
+
+    // The person's own change is one they know about: it asks nothing more.
+    desk.tell(
+        cx,
+        model.edit(&[Edit::SetInput {
+            step: step("tell"),
+            input: "text".to_owned(),
+            give: Input::Value(sovra_core::workflows::Value::text("Mine")),
+        }]),
+    );
+    desk.with(cx, |window, cx| {
+        press(window, "workflow-proposal-decline", cx);
+    });
+    assert_eq!(
+        desk.sent(),
+        [DeskCommand::DeclineProposal {
+            id: model.id(),
+            proposal,
+        }]
+    );
+}
 
 #[gpui_kit::test]
 fn what_this_can_do_is_the_cards_own_words_and_the_checkers(cx: &mut TestAppContext) {
@@ -2173,7 +2199,7 @@ fn what_this_can_do_is_the_cards_own_words_and_the_checkers(cx: &mut TestAppCont
     let ask = Step::AskMeFirst(sovra_core::workflows::AskStep {
         id: step("ask"),
         question: Template::plain("Go on?"),
-        answer: sovra_core::workflows::AskKind::Approval,
+        answer: AskKind::Approval,
         who: vec![sovra_core::workflows::Who::Me],
         expires_after_ms: 600_000,
         on_expiry: sovra_core::workflows::OnExpiry::Refuse,
@@ -2236,6 +2262,7 @@ fn a_suggestion_is_shown_with_what_it_widens_and_accepted_declined_or_dropped(
         &[add(0, wait("pause")), add(1, stop("end"))],
     );
     desk.open(cx, &model);
+    show_flow(&desk, cx);
     desk.with(cx, |window, _| assert!(!there(window, "workflow-proposal")));
 
     // Two suggestions wait. The oldest is shown, with how many there are.
@@ -2688,109 +2715,6 @@ fn the_pane_closes_when_its_workflow_is_deleted_somewhere_else(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn the_workflow_reads_as_steps_with_each_blank_and_finding_beside_its_step(
-    cx: &mut TestAppContext,
-) {
-    for size in SIZES {
-        let where_ = format!("{size:?}");
-        let (width, _, _) = size;
-        let desk = desk(cx, size, ThemeMode::Dark);
-        let branch = Step::If(IfStep {
-            id: step("check"),
-            left: Reference::new("tell", []),
-            test: sovra_core::workflows::Comparison::IsEmpty,
-            then: vec![wait("pause")],
-            otherwise: Vec::new(),
-        });
-        let model = Model::new(
-            "w1",
-            "Morning summary",
-            &[add(0, unfinished("tell")), add(1, branch)],
-        );
-        desk.open(cx, &model);
-        let view = model.view();
-        desk.with(cx, |window, cx| {
-            reveal(window, "workflow-pane", "workflow-read-steps", cx);
-            // A narrow pane starts with the list open, since the picture is
-            // hard to read there. A wide one keeps it one press away.
-            let open = there(window, "workflow-steps-list");
-            assert_eq!(open, width < 2560., "{where_}");
-            if !open {
-                assert_eq!(
-                    label(window, "workflow-read-steps"),
-                    "Read it as steps. Hidden. Press to show",
-                    "{where_}"
-                );
-                window.click("workflow-read-steps", cx);
-                frames(window, cx);
-            }
-            assert_eq!(
-                label(window, "workflow-read-steps"),
-                "Read it as steps. Showing. Press to hide",
-                "{where_}"
-            );
-            let list = window.find("workflow-steps-list");
-            assert_eq!(list.role(), Some(Role::List), "{where_}");
-            // Every sentence, in order, as the core wrote it.
-            for (at, line) in view.sentences.iter().enumerate() {
-                reveal(window, "workflow-pane", ("workflow-steps-line", at), cx);
-                let shown = window.find(("workflow-steps-line", at));
-                assert_eq!(shown.role(), Some(Role::ListItem), "{where_}");
-                let expected = match &line.number {
-                    Some(number) => format!("{number}. {}", line.text),
-                    None => line.text.clone(),
-                };
-                assert_eq!(shown.label(), Some(expected.as_str()), "{where_}");
-                // What the checker found about the step is directly under it.
-                let found: Vec<&str> = view
-                    .report
-                    .findings
-                    .iter()
-                    .filter(|finding| finding.step.is_some() && finding.step == line.step)
-                    .map(|finding| finding.message.as_str())
-                    .collect();
-                for (number, message) in found.iter().enumerate() {
-                    let id =
-                        ElementId::Name(format!("workflow-steps-finding-{at}-{number}").into());
-                    let beside = window.find(id);
-                    assert!(
-                        beside.label().is_some_and(|name| name.ends_with(message)),
-                        "{where_}: {:?}",
-                        beside.label()
-                    );
-                    assert!(
-                        beside.bounds().top() >= shown.bounds().bottom() - px(1.),
-                        "a finding is drawn over its step at {where_}"
-                    );
-                }
-            }
-            // The two blanks are said to be blanks, by a word.
-            let tell = view
-                .sentences
-                .iter()
-                .position(|line| line.step.as_ref() == Some(&step("tell")))
-                .unwrap();
-            for number in 0..2 {
-                let id = ElementId::Name(format!("workflow-steps-finding-{tell}-{number}").into());
-                assert!(
-                    label(window, id).starts_with("To fill in: Step 1 still has a blank"),
-                    "{where_}"
-                );
-            }
-            check_fits(window, &[], &where_);
-            // Pressing it again folds the list away.
-            reveal(window, "workflow-pane", "workflow-read-steps", cx);
-            window.click("workflow-read-steps", cx);
-            frames(window, cx);
-            assert!(!there(window, "workflow-steps-list"), "{where_}");
-            window.remove_window();
-        });
-        assert_eq!(desk.sent(), [], "reading changes nothing at {where_}");
-        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
-    }
-}
-
-#[gpui_kit::test]
 fn a_workflow_opens_in_its_own_chat_and_no_other_chat_shows_it(cx: &mut TestAppContext) {
     use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
     let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
@@ -2856,101 +2780,6 @@ fn a_workflow_opens_in_its_own_chat_and_no_other_chat_shows_it(cx: &mut TestAppC
             .count()
     });
     assert_eq!(chats, 1);
-}
-
-#[gpui_kit::test]
-fn what_just_appeared_is_brought_into_view_in_a_short_pane(cx: &mut TestAppContext) {
-    // The smallest window, at both text sizes: the pane is shorter than its
-    // header and its picture together, so it scrolls.
-    for size in [(640., 420., 100), (640., 420., 200)] {
-        let where_ = format!("{size:?}");
-        let desk = desk(cx, size, ThemeMode::Dark);
-        let mut model = Model::new(
-            "w1",
-            "Morning summary",
-            &[add(0, wait("pause")), add(1, stop("end"))],
-        );
-        desk.open(cx, &model);
-        let in_view = |window: &Window, id: &'static str| {
-            let pane = window.find("workflow-pane").bounds();
-            let part = window.find(id).bounds();
-            part.top() >= pane.top() - px(1.) && part.bottom() <= pane.bottom() + px(1.)
-        };
-
-        // Why a move was refused is under the picture. It is scrolled to.
-        desk.tell(
-            cx,
-            DeskEvent::Refused {
-                id: Some(model.id()),
-                request_id: None,
-                refusal: DeskRefusal::plain(
-                    Asked::Edit,
-                    Proposer::Person,
-                    "Step 2 cannot be moved into its own branch.",
-                ),
-            },
-        );
-        desk.with(cx, |window, _| {
-            assert!(
-                in_view(window, "workflow-refusal"),
-                "the refusal is out of sight at {where_}: {:?} in {:?}",
-                window.find("workflow-refusal").bounds(),
-                window.find("workflow-pane").bounds()
-            );
-        });
-
-        // A sheet opened from the picture sits above it, which is above the
-        // fold once the pane is scrolled down. It is scrolled to as well.
-        desk.with(cx, |window, cx| {
-            wheel(window, "workflow-pane", px(-2000.), cx);
-            press_box(window, 0, cx);
-        });
-        desk.with(cx, |window, _| {
-            assert!(
-                in_view(window, "workflow-when-sheet"),
-                "the sheet is out of sight at {where_}: {:?} in {:?}",
-                window.find("workflow-when-sheet").bounds(),
-                window.find("workflow-pane").bounds()
-            );
-        });
-
-        // A step that was just added is picked, and what is said about it
-        // under the picture is in view.
-        desk.with(cx, |window, cx| window.press("escape", cx));
-        desk.tell(cx, model.edit(&[add(2, wait("again"))]));
-        desk.with(cx, |window, cx| {
-            wheel(window, "workflow-pane", px(2000.), cx);
-            frames(window, cx);
-            press_box(window, 0, cx);
-        });
-        desk.with(cx, |window, cx| {
-            window.press("escape", cx);
-            window.press("a", cx);
-            window.press("enter", cx);
-        });
-        desk.with(cx, |window, cx| press(window, "workflow-add-wait", cx));
-        let sent = desk.sent();
-        let [DeskCommand::ApplyEdits { edits, .. }] = sent.as_slice() else {
-            panic!("one step is added at {where_}: {sent:?}");
-        };
-        desk.tell(cx, model.edit(edits));
-        desk.with(cx, |window, _| {
-            assert!(
-                in_view(window, "workflow-picked-line"),
-                "the new step's line is out of sight at {where_}: {:?} in {:?}",
-                window.find("workflow-picked-line").bounds(),
-                window.find("workflow-pane").bounds()
-            );
-            // The keyboard went back to the picture the step was added from.
-            assert_eq!(
-                window.find("workflow-flow-canvas").focused(),
-                Some(true),
-                "{where_}"
-            );
-            window.remove_window();
-        });
-        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
-    }
 }
 
 /// The workflows the tests above are written with are what those tests take

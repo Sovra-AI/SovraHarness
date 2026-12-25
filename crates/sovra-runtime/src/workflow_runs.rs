@@ -93,8 +93,7 @@ const WAITS_FOR_YOU: &str = "This one waits for you however long it takes, so th
                              to move on. Choose one of its answers.";
 const TURNED_OFF_MEANWHILE: &str =
     "This workflow was turned off as the run started, so the run was stopped.";
-const TURNED_OFF_NOT_WRITTEN_DOWN: &str =
-    "This workflow was turned off as the run started, so the run does nothing more. Sovra could \
+const TURNED_OFF_NOT_WRITTEN_DOWN: &str = "This workflow was turned off as the run started, so the run does nothing more. Sovra could \
      not write that down yet, and keeps trying.";
 const RUNS_STILL_STOPPING: &str = "A workflow was turned off, and Sovra could not find its runs \
                                    to stop them yet. It goes on trying.";

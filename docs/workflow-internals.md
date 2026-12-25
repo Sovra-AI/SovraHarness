@@ -7,8 +7,8 @@ the workflow engine in `crates/sovra-core/src/workflows/`.
 wired in. [The workflow desk](#the-workflow-desk) keeps workflows and changes
 them through `Command::WorkflowDesk`. The [Workflows page](workflows.md) and
 the Workflow pane beside the chat send those commands, so a person can make a
-workflow, see it as a picture and change it by hand. Turning a new one on
-waits for a try that worked
+workflow, see it as a picture or a list, and fill in every step by hand.
+Turning a new one on waits for a try that worked
 ([One try that worked comes first](#one-try-that-worked-comes-first)), and
 no screen has a **Try it** button yet.
 [The service that runs them](#running-a-workflow-from-the-app) starts the
@@ -25,7 +25,7 @@ it follows is the
 | --- | --- |
 | This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | Any screen wired to runs: nothing on screen starts a run, shows one or asks its question |
 | A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)). The app hands its one opened database to the runtime as the store for runs | Starting a workflow at its time |
-| A driver in the runtime that does what `next` says ([The driver](#the-driver)), started by the app | Changing what a step says by hand. The step list and the step editor are written as parts, and are on no page yet ([their design](styling.md#workflow-step-list-and-step-editor)) |
+| A driver in the runtime that does what `next` says ([The driver](#the-driver)), started by the app | |
 | The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), built at start-up and handed to the driver | |
 | The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which the helper's chat tools and the screens ask | |
 | The helper's chat tools: Sovra's helper builds a draft with a person in chat, through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)) | |
@@ -555,17 +555,12 @@ a later piece.
   same time, Run another workflow.
 - Starting a workflow at its time. A press of **Run** is the only start of a
   real run, and no screen has that button yet.
-- Changing what a step says by hand. `workflow_panel::StepsList` and
-  `workflow_panel::StepEditor` are written and tested, and the Workflow pane
-  does not show them yet
-  ([Workflow step list and step editor](styling.md#workflow-step-list-and-step-editor)).
 - Any screen wired to runs. The Workflows page and the Workflow pane are
   wired to the desk: a draft Sovra's helper built in chat
   ([Building a workflow in chat](#building-a-workflow-in-chat)) is listed
   there, turned on there, and a change the helper suggests is accepted or
   declined there. Nothing on screen starts a run, shows one or asks its
   question.
-- Changing what a step says by hand.
 
 ## The workflow as a picture
 
@@ -1053,7 +1048,8 @@ limits, an added question.
   it, does not miss an old question that is gone.
 - **The order of the changes themselves is not compared.** Two steps that both
   change something and trade places are not reported, nor is a wait made
-  shorter.
+  shorter. The pane then says that nothing there lets the workflow do more,
+  and to read the steps.
 - **A test looks for a gap in this.** It makes hundreds of random edits and
   goes every way through the workflow before and after each. It fails when a
   step that changes something got ahead of a question, a wait or a **Stop**
@@ -1709,7 +1705,7 @@ workflow, so both live here:
 | In the record | Means |
 | --- | --- |
 | `on` | Whether the workflow is on. Off until a person turns it on. |
-| `in_use` | The version last turned on: its hash, its number among the versions, who turned it on and when. The record can name a phone, but the pane always says this computer, for a press from a paired phone too. It stays after turning off. |
+| `in_use` | The version last turned on: its hash, its number among the versions, who turned it on (at this computer, or on which phone, by the name the person gave it) and when. It stays after turning off. |
 | `since_version` | Whether the person, the helper or both have changed the working copy since the last version. |
 | `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before, what it can do that the version before could not (as sentences), and why it was kept. |
 | `proposals` | The helper's suggestions that wait: the edits, and when. |
@@ -2261,7 +2257,8 @@ hold whatever the model does:
 - **Only a person turns a workflow on.** The pane shows what it can do first
   when the helper built parts of a workflow that has never been on, and when
   the version can do more than the one in use. Otherwise it turns on at the
-  press.
+  press. It sends the hash of the version it showed, never of the one that is
+  there at the press, and asks the person to look again when the two differ.
 
 A scripted model that tries, in one conversation, to turn a workflow on,
 accept its own change, delete, restore, undo, run, write a whole workflow,
@@ -2911,10 +2908,12 @@ record folder and never in a folder a workflow names:
   unless someone has removed that too.
 - **Stray working files are not cleared away.** A working file is left only
   by a crash, and is cleared by the next call with the same key.
-- **No screen sends `ResolveFolder` yet**
+- **The Workflow pane sends `ResolveFolder` for every folder a person
+  chooses or types**
   ([Finding where a picked folder really is](#finding-where-a-picked-folder-really-is)),
-  so until one does a folder whose location has a link in it is only
-  refused, with its real place named.
+  so a step is given the folder's real location. A workflow built another
+  way, whose folder has a link in its location, is refused, with its real
+  place named.
 - **Between a last look and the step it guards there is a moment.** A file
   swapped for another in that moment is caught where it can be (the open
   refuses a link, and a moved file is compared with the one that was read),

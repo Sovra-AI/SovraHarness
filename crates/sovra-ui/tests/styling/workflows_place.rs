@@ -207,7 +207,7 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
                 assert!(
                     status
                         .label()
-                        .is_some_and(|words| words.contains("workflows cannot run yet")),
+                        .is_some_and(|words| words.contains("cannot be run from the screen yet")),
                     "{where_}: {:?}",
                     status.label()
                 );

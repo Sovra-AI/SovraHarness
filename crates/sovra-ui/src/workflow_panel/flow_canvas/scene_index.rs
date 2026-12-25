@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use gpui_kit::SharedString;
 use sovra_core::workflows::{FlowBox, FlowRect, FlowScene, StepId};
 
+use super::super::words::visible;
 use super::viewport::around;
 
 /// The words read out and shown for one box.
@@ -56,7 +57,8 @@ impl SceneIndex {
             .boxes
             .iter()
             .map(|one| {
-                let sentence = one.sentence.trim();
+                // A sentence can hold the workflow's own words.
+                let sentence = visible(one.sentence.trim());
                 let kind = one.kind.words();
                 let (name, short) = match &one.number {
                     Some(number) => (
@@ -74,7 +76,7 @@ impl SceneIndex {
                 BoxWords {
                     name: name.into(),
                     short: short.into(),
-                    sentence: SharedString::from(sentence.to_owned()),
+                    sentence: SharedString::from(sentence.into_owned()),
                     marks,
                 }
             })

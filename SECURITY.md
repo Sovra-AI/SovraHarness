@@ -373,13 +373,18 @@ can bring back. Once a workflow has
 been on, a change by the helper that Sovra counts as doing more waits for you. Other
 changes by the helper are made at once and wait under **Changes not in use yet**. These
 include the words of a question or a message, which file is used in the same folder, a
-**Do** step taken out, a shorter wait, and two steps that trade places. The pane can then
-still say that nothing the workflow can do has changed. A step that changes something and
-comes to run before a question it used to follow does count as doing more. Read the steps
-again before you press **Use this version**.
+**Do** step taken out, a shorter wait, and two steps that trade places. A step that changes
+something and comes to run before a question it used to follow does count as doing more.
+The pane says that there are changes and asks you to read the steps, and it does not yet
+show which steps differ. Read them again before you press **Use this version**.
+
+A yes counts for the version you were shown. If the workflow changes while you are reading
+what it can do or what the helper suggests, your yes is not used, and Sovra asks you to
+look again.
 
 A paired phone counts as you here. It can change a workflow, turn it on or off and
-delete it, and Sovra writes down that this was done at this computer.
+delete it. Sovra writes down which phone turned a workflow on. It does not write down
+where a change, turning off, a yes to a suggestion or a delete was made.
 
 **What is kept.** Every run, a try too, keeps a history in Sovra's data folder. It holds what each
 step was given and gave back: file names, up to 128 KB of text from each file read, the
@@ -391,9 +396,10 @@ Other programs running under your account can read it and change it.
 
 - Choose a folder that holds only what the workflow needs.
 - Read the steps, not only **What this can do**. The words of a question, a message
-  and a notice are the workflow's own words. Sovra refuses hidden characters in them,
-  and line breaks where they are shown on one line. It does not judge what they say,
-  and a notice does not mark them as the workflow's.
+  and a notice are the workflow's own words. Sovra refuses hidden characters in them, and
+  line breaks where they are shown on one line. Beside the chat, one that was saved before
+  is shown as a mark, so the words cannot pass for a heading of Sovra's. Sovra does not
+  judge what they say, and a notice does not mark them as the workflow's.
 - A yes covers the step and the names in it. It does not cover what is inside the
   file, which can change before you answer.
 - "There is a way back" means that what would put a change back is known. Nothing in
