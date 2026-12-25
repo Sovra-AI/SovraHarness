@@ -313,6 +313,11 @@ fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
         | StepState::Skipped
         | StepState::WouldDo => return None,
     }
+    if state.is_trial() && matches!(stands, StepState::SaidNo | StepState::NobodyAnswered) {
+        // A trial ends there, and what it adds up to says why, once
+        // (`trial_result`).
+        return None;
+    }
     let id = step.id();
     let said = match step {
         Step::Do(_) => tried_in_vain(state, id),

@@ -559,7 +559,13 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
     );
     assert_eq!(
         ready["tried"],
-        json!({"worked": true, "problem": null, "at_ms": AT.0})
+        json!({
+            "worked": true,
+            "kind": "worked",
+            "words": null,
+            "problem": null,
+            "at_ms": AT.0,
+        })
     );
     assert_eq!(ready["run"]["can"], false, "it is off");
     is_the_example("workflow-turn-on-response.json", &with_view(page, None));
@@ -1215,6 +1221,7 @@ fn a_try_says_what_each_step_would_do_and_what_it_did_not_check() {
     watch.trial_result = Some(TrialResult {
         definition: definition.hash(),
         worked: true,
+        ended_early: None,
         problems: Vec::new(),
     });
     watch.trial_notes = vec![TrialNote {

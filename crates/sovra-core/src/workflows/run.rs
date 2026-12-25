@@ -809,9 +809,8 @@ impl StopReason {
 pub const TRIAL_COPY_GONE: &str = "Sovra was closed while this was being tried, and the copy of \
                                    the workflow it was trying was not kept. Try it again.";
 
-/// That a person said no, and that the run ended with it. `ended` starts the
-/// sentence about someone else: "It ended", or "Ended" for a trial.
-fn said_no_words(ended: &str, by: &Who, from: &ActedFrom) -> String {
+/// That a person said no, and that the run ended with it.
+fn said_no_words(by: &Who, from: &ActedFrom) -> String {
     let from = from.words();
     match by {
         Who::Me => {
@@ -820,7 +819,7 @@ fn said_no_words(ended: &str, by: &Who, from: &ActedFrom) -> String {
         }
         Who::Person { .. } => {
             let from = from.map_or_else(String::new, |from| format!(", {from}"));
-            format!("{ended} because {} said no{from}.", named_in(by, "you"))
+            format!("It ended because {} said no{from}.", named_in(by, "you"))
         }
     }
 }
@@ -929,7 +928,8 @@ impl Outcome {
 
     /// How a trial ended, in sentences that stand under the word
     /// "Simulated": each says that nothing was changed, and none says that
-    /// a step ran.
+    /// a step ran. Who said no, or that nobody answered, is said once, by
+    /// what the trial adds up to ([`trial_result`](super::trial_result)).
     fn trial_words(end: &Self, would_stop_at: u32) -> String {
         let nothing = "Nothing was changed.";
         let mut words = match end {
@@ -938,18 +938,15 @@ impl Outcome {
                 format!("Finished. {nothing} It would say: {}.", in_quotes(message))
             }
             Self::Stopped { why } => match why {
-                StopReason::ByPerson { .. } => format!("Stopped. {nothing} {}", why.words()),
+                StopReason::ByPerson { .. } => format!("Stopped. {nothing}"),
                 StopReason::Limit { limit } => format!(
                     "Stopped. {nothing} {} A real run would stop here too.",
                     limit.words()
                 ),
             },
-            Self::Refused { by, from, .. } => {
-                format!("{} {nothing}", said_no_words("Ended", by, from))
+            Self::Refused { .. } | Self::NobodyAnswered { .. } => {
+                format!("Ended early. {nothing}")
             }
-            Self::NobodyAnswered { .. } => format!(
-                "Ended because nobody answered in time, and no answer counts as a no. {nothing}"
-            ),
             Self::RefusedByGate { reason, .. } => {
                 format!("Ended because a step was not allowed. {reason} {nothing}")
             }
@@ -996,7 +993,7 @@ impl Outcome {
                 StopReason::ByPerson { .. } => why.words(),
                 StopReason::Limit { .. } => format!("It was stopped. {}", why.words()),
             },
-            Self::Refused { by, from, .. } => said_no_words("It ended", by, from),
+            Self::Refused { by, from, .. } => said_no_words(by, from),
             Self::NobodyAnswered { .. } => {
                 "It ended because nobody answered in time, and no answer counts as a no.".to_owned()
             }

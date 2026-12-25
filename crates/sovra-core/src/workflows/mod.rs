@@ -146,7 +146,10 @@ pub use store::{
     WorkflowStore,
 };
 pub use summary::{CanDoCard, Sentence, can_do_card, people_words, result_words, sentences};
-pub use trial_report::{TrialNote, TrialNoteKind, TrialResult, trial_notes, trial_result};
+pub(crate) use trial_report::try_end;
+pub use trial_report::{
+    EndedEarly, TrialNote, TrialNoteKind, TrialResult, TryEnd, WhyEarly, trial_notes, trial_result,
+};
 pub use view::{
     MAX_WHY_BYTES, MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, RunView,
     StepState, StepView, WouldInput, WouldKind, WouldView, run_view,

@@ -25,8 +25,8 @@ use sovra_core::workflow_runs::{
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Definition,
     DefinitionHash, DoStep, Edit, Input, Limits, OnExpiry, Overlap, RunId, SequenceRef, Slot,
-    StartedBy, Step, StepId, StepState, Template, Value, WaitFor, WaitStep, Who, WorkflowId,
-    WorkflowStore, builtin_actions,
+    StartedBy, Step, StepId, StepState, Template, TryEnd, Value, WaitFor, WaitStep, Who,
+    WorkflowId, WorkflowStore, builtin_actions,
 };
 use sovra_core::{AgentConfig, Command, Event, MemoryStore};
 use sovra_runtime::workflows::DriverSettings;
@@ -2041,8 +2041,9 @@ fn a_workflow_that_is_on_is_tried_without_a_real_run_and_a_try_is_stopped_like_o
     screen.send(WorkflowCommand::OpenRun { run: run.clone() });
     let watched = ended_watch(&mut screen, &run);
     assert!(watched.trial);
-    assert!(
-        watched.trial_result.is_some_and(|result| !result.worked),
+    assert_eq!(
+        watched.trial_result.map(|result| result.end()),
+        Some(TryEnd::Stopped),
         "a try that was stopped did not get to the end"
     );
     // The real run is still waiting for its own answer.
@@ -2095,10 +2096,17 @@ fn a_trys_question_is_moved_on_now_and_a_real_runs_never_is() {
     });
     assert_eq!(finished, (run.clone(), question.wait.clone()));
     let watched = ended_watch(&mut screen, &run);
+    assert_eq!(watched.status, "Ended early. Nothing was changed.");
+    let early = watched
+        .trial_result
+        .and_then(|result| result.ended_early)
+        .expect("nobody answered, and that ends it early");
     assert!(
-        watched.status.contains("nobody answered"),
+        early
+            .words
+            .starts_with("The try ended early, because nobody answered \""),
         "{}",
-        watched.status
+        early.words
     );
     // Moved on twice: the second finds nothing open.
     screen.send(WorkflowCommand::FinishWaitNow {
@@ -2478,7 +2486,8 @@ fn of_two_tries_at_once_one_that_worked_is_enough_whichever_ends_first() {
     assert!(tried.tried.as_ref().is_some_and(|tried| !tried.worked));
     assert!(
         tried.turn_on_words().len() == 1
-            && tried.turn_on_words()[0].starts_with("The last try did not work: "),
+            && tried.turn_on_words()[0]
+                .starts_with("The try ended early, because you said no to \""),
         "{:?}",
         tried.turn_on_words()
     );
@@ -2504,8 +2513,8 @@ fn a_try_waiting_for_an_answer_has_not_worked_and_silence_counts_as_the_workflow
     assert_eq!(now.tried, None);
     assert_eq!(not_turned_on(&mut screen, &now), [TRY_IT_FIRST]);
 
-    // Nobody answers. Here silence ends the run, so the try did not get to
-    // the end of the workflow, and says so.
+    // Nobody answers. Here silence ends the run, so the try did not show the
+    // rest of the workflow, and says so. There is nothing to fix.
     screen.send(WorkflowCommand::FinishWaitNow {
         run: run.clone(),
         wait: question.wait,
@@ -2516,7 +2525,12 @@ fn a_try_waiting_for_an_answer_has_not_worked_and_silence_counts_as_the_workflow
     let [blocker] = words.as_slice() else {
         panic!("one thing stops it: {words:?}");
     };
-    assert!(blocker.contains("nobody answered"), "{blocker}");
+    assert!(
+        blocker.starts_with("The try ended early, because nobody answered \"")
+            && blocker.ends_with("\". Try it again and answer, to see the rest."),
+        "{blocker}"
+    );
+    assert_eq!(tried.next, Some(NextStep::Try));
     assert_eq!(not_turned_on(&mut screen, &tried), tried.turn_on_words());
 
     // A workflow that carries on when nobody answers is shown to its end

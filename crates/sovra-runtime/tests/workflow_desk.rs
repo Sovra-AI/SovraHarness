@@ -17,7 +17,7 @@ use sovra_core::workflow_desk::{
 };
 use sovra_core::workflows::{
     ActionName, Definition, DoStep, Edit, Input, Limits, Place, RefusalKind, SequenceRef, Slot,
-    Step, StepId, Value, WideningKind, WorkflowId,
+    Step, StepId, TryEnd, Value, WideningKind, WorkflowId,
 };
 use sovra_core::{
     Command, Episode, EpisodeId, Event, FactId, MemoryCandidate, MemoryClaim, MemoryError,
@@ -2727,8 +2727,8 @@ fn a_try_that_did_not_work_is_said_as_that_and_the_workflow_is_not_turned_on() {
         ],
     );
 
-    // The person says no to the try's question, so the try does not get to
-    // the end of the workflow.
+    // The person says no to the try's question, so the try does not show the
+    // rest of the workflow. Nothing is wrong, so nothing is there to fix.
     let tried = try_and_answer(&client, &events, &asking, &Answer::No).expect("the try is noted");
     let noted = tried.tried.clone().expect("the try is in the view");
     assert!(!noted.worked);
@@ -2737,11 +2737,12 @@ fn a_try_that_did_not_work_is_said_as_that_and_the_workflow_is_not_turned_on() {
         panic!("one thing stops it: {words:?}");
     };
     assert!(
-        blocker.starts_with("The last try did not work: ")
-            && blocker.ends_with(". Fix that and try again.")
-            && blocker.contains("You said no"),
+        blocker.starts_with("The try ended early, because you said no to \"")
+            && blocker.ends_with("\". Try it again and answer yes, to see the rest."),
         "{blocker}"
     );
+    assert_eq!(noted.end(), TryEnd::SaidNo);
+    assert_eq!(noted.problem, None);
     assert_eq!(
         refusal(turn_on_as_it_is(&client, &events, &tried)).reasons,
         tried.turn_on_words()

@@ -1,7 +1,7 @@
 use super::*;
 use crate::workflows::{
-    ActionName, DoStep, FindingKind, Input, Limits, Place, SequenceRef, Slot, Step, Value,
-    WideningKind, builtin_actions,
+    ActionName, DoStep, EndedEarly, FindingKind, Input, Limits, Place, SequenceRef, Slot, Step,
+    TrialResult, TryEnd, Value, WhyEarly, WideningKind, builtin_actions,
 };
 
 // ---------------------------------------------------------------------------
@@ -654,12 +654,32 @@ fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
     let worked = Tried::new(hash, at, true, None);
     let failed = Tried::new(hash, at, false, Some("Step 2 was given nothing to read."));
     let failed_silently = Tried::new(hash, at, false, None);
+    let ended_early = "The try ended early, because nobody answered \"Go ahead?\". Try it again and \
+                       answer, to see the rest.";
+    let not_answered = |problems: &[&str]| {
+        Tried::of(
+            &TrialResult {
+                definition: hash,
+                worked: false,
+                ended_early: Some(EndedEarly {
+                    why: WhyEarly::NobodyAnswered,
+                    words: ended_early.to_owned(),
+                }),
+                problems: problems.iter().map(|&problem| problem.into()).collect(),
+            },
+            at,
+        )
+    };
+    let unanswered = not_answered(&[]);
+    assert_eq!(unanswered.end(), TryEnd::NobodyAnswered);
+    let unanswered_and_failed = not_answered(&["A real run would stop at step 1. It is too late."]);
+    assert_eq!(unanswered_and_failed.end(), TryEnd::DidNotWork);
     let of_another = Tried::new(other, at, true, None);
     let none: Vec<String> = Vec::new();
     let try_first = vec![TRY_IT_FIRST.to_owned()];
 
     // (the try on record, the version last turned on, what stops turning on)
-    let table: [TurnOnCase<'_>; 8] = [
+    let table: [TurnOnCase<'_>; 10] = [
         ("never tried", None, None, try_first.clone()),
         ("tried and worked", Some(&worked), None, none.clone()),
         (
@@ -677,6 +697,22 @@ fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
             Some(&failed_silently),
             None,
             vec!["The last try did not work. Fix what it showed and try again.".to_owned()],
+        ),
+        (
+            "tried, and nobody answered its question",
+            Some(&unanswered),
+            None,
+            vec![ended_early.to_owned()],
+        ),
+        (
+            "tried with something to fix, and nobody answered either",
+            Some(&unanswered_and_failed),
+            None,
+            vec![
+                "The last try did not work: A real run would stop at step 1. It is too late. Fix \
+                 that and try again."
+                    .to_owned(),
+            ],
         ),
         (
             "changed since the try",
@@ -794,6 +830,28 @@ fn a_try_is_kept_only_for_the_workflow_as_it_was_tried() {
     let seen = view_of(&working, &record, &[]);
     assert_eq!(seen.tried, None);
     assert_eq!(seen.turn_on_words(), [TRY_IT_FIRST]);
+
+    // One that ended early keeps what was said of it, and the workflow is
+    // still one to try.
+    let early = Tried::of(
+        &TrialResult {
+            definition: hash,
+            worked: false,
+            ended_early: Some(EndedEarly {
+                why: WhyEarly::SaidNo,
+                words: "The try ended early, because you said no.".to_owned(),
+            }),
+            problems: Vec::new(),
+        },
+        Timestamp(6),
+    );
+    assert!(record.note_try(early.clone()));
+    let read = DeskRecord::from_json(&serde_json::to_string(&record).unwrap()).unwrap();
+    assert_eq!(read.tried, Some(early.clone()));
+    let seen = view_of(&working, &read, &[]);
+    assert_eq!(seen.next, Some(NextStep::Try));
+    assert_eq!(seen.tried.map(|tried| tried.end()), Some(TryEnd::SaidNo));
+    assert_eq!(seen.turn_on_blockers[0].kind, StaysOff::TryEndedEarly);
 
     // A long problem is cut to what is kept.
     let long = Tried::new(hash, Timestamp(6), false, Some(&"x".repeat(5_000)));
@@ -937,6 +995,7 @@ fn a_workflow_that_anything_keeps_off_is_never_called_ready_to_turn_on() {
         StaysOff::MoreToFix,
         StaysOff::NotTried,
         StaysOff::TryFailed,
+        StaysOff::TryEndedEarly,
         StaysOff::CannotTry,
         StaysOff::SuggestionWaiting,
     ];
@@ -948,6 +1007,7 @@ fn a_workflow_that_anything_keeps_off_is_never_called_ready_to_turn_on() {
             | StaysOff::MoreToFix
             | StaysOff::NotTried
             | StaysOff::TryFailed
+            | StaysOff::TryEndedEarly
             | StaysOff::CannotTry
             | StaysOff::SuggestionWaiting => {}
         }

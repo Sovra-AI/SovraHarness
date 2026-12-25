@@ -32,8 +32,8 @@ use crate::workflow_runs::{
     RunsStanding, StopWhat, WhyNot, may_run_now, may_try_now,
 };
 use crate::workflows::{
-    ActedFrom, ActionCatalogue, Definition, FieldKind, Finding, FindingKind, MAX_STEPS, Mark,
-    RunCursor, RunId, SequenceRef, Severity, StepId, StepView, WhenExpired, Who, WorkflowId,
+    ActedFrom, ActionCatalogue, Definition, EndedEarly, FieldKind, Finding, FindingKind, MAX_STEPS,
+    Mark, RunCursor, RunId, SequenceRef, Severity, StepId, StepView, WhenExpired, Who, WorkflowId,
     WouldView, layout, sentences, that_fit,
 };
 use crate::{LocalZone, Timestamp};
@@ -586,6 +586,8 @@ pub fn workflow(
                 .collect::<Vec<_>>(),
             "tried": view.tried.as_ref().map(|tried| json!({
                 "worked": tried.worked,
+                "kind": tried.end(),
+                "words": early_words(tried.ended_early.as_ref()),
                 "problem": tried.problem,
                 "at_ms": tried.at.0,
             })),
@@ -598,6 +600,11 @@ pub fn workflow(
         },
         "gone": null,
     })
+}
+
+/// That a try ended early, why, and what to do. Null for any other.
+fn early_words(early: Option<&EndedEarly>) -> Option<&str> {
+    early.map(|early| early.words.as_str())
 }
 
 /// The version last turned on: who turned it on, and how it reads when what
@@ -778,6 +785,8 @@ pub fn workflow_run(
                 .collect::<Vec<_>>(),
             "try_result": watch.trial_result.as_ref().map(|result| json!({
                 "worked": result.worked,
+                "kind": result.end(),
+                "words": early_words(result.ended_early.as_ref()),
                 "problems": result.problems,
                 "not_checked": watch
                     .trial_notes

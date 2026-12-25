@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "df4f044c57dfe9b5",
+  "view": "11116c3087d59dc3",
   "workflow": {
     "can_do": {
       "asks": [
@@ -186,7 +186,9 @@
     "suggestions": 0,
     "tried": {
       "at_ms": 1765350000000,
+      "kind": "worked",
       "problem": null,
+      "words": null,
       "worked": true
     },
     "try": {

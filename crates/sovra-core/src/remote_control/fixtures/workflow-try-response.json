@@ -210,6 +210,7 @@
     ],
     "trouble": null,
     "try_result": {
+      "kind": "worked",
       "not_checked": [
         {
           "kind": "not_done",
@@ -217,11 +218,12 @@
         }
       ],
       "problems": [],
+      "words": null,
       "worked": true
     },
     "waiting_its_turn": false,
     "words": "Needs you: a step did not work.",
     "workflow": "art-1765350000000-4"
   },
-  "view": "de9aacf446cb97c2"
+  "view": "cc6b39ca2b936a44"
 }

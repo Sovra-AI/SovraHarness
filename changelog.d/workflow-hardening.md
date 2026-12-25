@@ -67,3 +67,9 @@
 - **Your own No is no longer called "Refused".** A step you said no to now says
   "Said no", with who said it and from which phone. When nobody answered in time
   it says "Nobody answered". "Refused" is only for what Sovra did not allow.
+- **A try you did not answer is not a try that failed.** A try that ended because
+  nobody answered its question, or because you said no or stopped it, said "The
+  try did not work" and told you to fix something, with the same reason four
+  times. It now says once that it ended early, why, and that you can try it again
+  and answer to see the rest. It still does not make the workflow ready to be
+  turned on. Something that is really wrong is still named.

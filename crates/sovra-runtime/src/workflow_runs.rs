@@ -2222,12 +2222,7 @@ async fn hear_how_it_went(
         return TryStands::DealtWith;
     };
     let at = snapshot.state.ended_at().unwrap_or_else(crate::now);
-    let tried = Tried::new(
-        result.definition,
-        at,
-        result.worked,
-        result.problems.first().map(String::as_str),
-    );
+    let tried = Tried::of(&result, at);
     tracing::info!(%workflow, %run, worked = tried.worked, "a try of a workflow ended");
     tell_the_desk(parts, settings, run, workflow, tried).await;
     TryStands::DealtWith

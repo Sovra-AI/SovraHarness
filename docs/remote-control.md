@@ -960,7 +960,10 @@ workflows yet. Make one on your computer, or describe a task in a chat."
       "asks": []
     },
     "can_now_do_more": [],
-    "tried": {"worked": true, "problem": null, "at_ms": 1765340900000},
+    "tried": {
+      "worked": true, "kind": "worked", "words": null, "problem": null,
+      "at_ms": 1765340900000
+    },
     "try": {"can": true, "reason": null, "to_fix": []},
     "run": {"can": true, "reason": null, "to_fix": [], "ask": null},
     "turn_on": {
@@ -991,7 +994,7 @@ workflows yet. Make one on your computer, or describe a task in a chat."
 | `can_do` | **What this can do.** Show all four lists under "It reads", "It can change", "It can send to" and "It will ask", and write "Nothing", "Nothing", "Nowhere" and "Never" for an empty one. It is never cut, because it is what the person allows. A step adds at most two lines to one list |
 | `can_now_do_more` | What it can do now that the version in use could not. Empty when that is nothing, and when `in_use.not_read` says why nobody knows. It is never cut either. It is a few lines for each step at most |
 | `helper_built` | It was never on, and Sovra's helper made or changed parts of it |
-| `tried` | Null when no try of the workflow exactly as it is in this answer has ended. A try of an earlier version does not count and is only in its runs. `problem` is the first thing that went wrong |
+| `tried` | Null when no try of the workflow exactly as it is in this answer has ended. A try of an earlier version does not count and is only in its runs. `kind` and `words` are those of its [`try_result`](#workflow-try-result). `problem` is the first thing that went wrong, and null when there is nothing to fix |
 | `try`, `run`, `turn_on` | Whether each may be pressed now. When not, show the button as unavailable with the reasons under it |
 | `turn_on.reasons` | Everything that stops it. `kind` is one of [the kinds of refusal](#workflow-refusals). For another value show `text` alone |
 | `run.ask`, `turn_on.ask` | Null, or a question to put to the person before sending. Send `confirmed: true` only after their yes. Beside the one for `turn_on` show all of `can_do` and `can_now_do_more` |
@@ -1139,20 +1142,50 @@ to the step. `cut` says that something was left out.
 `put_back` says what would put the change back. **Sovra cannot do that in this
 version**, after a real run either, so it is words to read and never a button.
 
+<a id="workflow-try-result"></a>
+
 `try_result` is null until a try has ended. Then:
 
 ```json
 {
-  "worked": true,
+  "worked": false,
+  "kind": "nobody_answered",
+  "words": "The try ended early, because nobody answered \"Is this invoice paid?\". Try it again and answer, to see the rest.",
   "problems": [],
   "not_checked": [
     {
       "kind": "not_done",
-      "text": "Step 3 was not really done, because it would change something. Sovra could not check that it would work."
+      "text": "Step 2 was not really done, because it would change something. Sovra could not check that it would work."
     }
   ]
 }
 ```
+
+| `kind` | How the try ended | Heading and sign |
+| --- | --- | --- |
+| `worked` | It showed the whole workflow, and nothing was wrong | "It worked", with the sign of something done |
+| `did_not_work` | Something is wrong, and `problems` says what | "It did not work", with the sign of a failure |
+| `nobody_answered` | Nobody answered its question, and the workflow ends there then | "It ended early", and **not** with the sign of a failure |
+| `said_no` | A person said no to its question | The same |
+| `stopped` | A person stopped the try | The same |
+
+For another value show "It ended early" when `problems` is empty, and "It did not work"
+when it is not. Never a sign alone. `worked` is true for the first of them only: a try
+that ended early does not make a workflow ready to be turned on, because what comes
+after was not shown.
+
+`words` is null, or says that the try ended early, why, and what to do. Show it once,
+under the heading. The reason stands nowhere else in the answer: `words` of the run is
+"Ended early. Nothing was changed.", or "Stopped. Nothing was changed." for `stopped`,
+and the step where it ended has its state and no `why`. While the workflow cannot be turned on for that reason, `turn_on.reasons` holds
+the same sentence.
+
+`problems` is a list of texts, one or two sentences for each thing that is wrong, in
+Sovra's words: "A real run would stop at step 3.3, if the answer to step 3 is no. …". An
+entry is never an object. There are at most 12, then one more that says how many are
+left out: "And 3 more." It is empty for every `kind` but `did_not_work`. A try that a
+person stopped after it had shown something wrong is `did_not_work` and has `words` as
+well. Show both.
 
 **Show `not_checked` under every ended try, one that worked too.** A try shows what
 each step would be given. It does not show that a folder is there or that a message
@@ -1354,7 +1387,7 @@ saved, `words` says that it holds only until Sovra is closed.
 | --- | --- | --- |
 | `changed` | What was on screen is not what is there now, or `move_on` for a real run. Also when a stop was pressed right after `run` or `try`: nothing goes on, and `reason` is "Stopped." | Reads it again |
 | `not_ready` | Something is still to fill in or fix | Shows `to_fix`, and says it is done on the computer |
-| `not_tried` | It has to be tried first, or the last try did not work | Offers **Try it** |
+| `not_tried` | It has to be tried first: its last try did not work, or ended early | Offers **Try it** |
 | `suggestion_waiting` | A change Sovra's helper suggests waits for an answer | Says to answer it on the computer |
 | `off` | It is off | Offers **Turn on** |
 | `already_on` | It is on as it is | Reads it again |
@@ -1497,7 +1530,8 @@ What was done from a phone says so, in Sovra's sentences:
 | The person said no | `You said no, so it ended.` | `You said no from "Sam's phone", so it ended.` |
 | Someone else did | `It ended because "Sam" said no.` | `It ended because "Sam" said no, from "Sam's phone".` |
 
-`started`, `in_use.words` and `overall.stopped.words` say it in the same way.
+`started`, `in_use.words` and `overall.stopped.words` say it in the same way. Of a try,
+[`try_result.words`](#workflow-try-result) says it, and `words` of the run does not.
 
 ### Limits
 

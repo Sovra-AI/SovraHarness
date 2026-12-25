@@ -588,8 +588,9 @@ did not work, needs you, put back, cannot tell, refused, said no, nobody
 answered, skipped because its branch was not taken, or, only in a trial run,
 would do. A step still ahead says "Not yet" while the run is going and "Not
 reached" once it is over. "Refused" is only for what Sovra did not allow. A
-person's no is "Said no", with who said it and from where under the step, and
-silence that counts as a no is "Nobody answered". Each step also has its number
+person's no is "Said no", with who said it and from where under the step (a trial
+says that once, for the whole of it), and silence that counts as a no is "Nobody
+answered". Each step also has its number
 of tries and its times, and the run has its status in a sentence. A run that
 waits for a time says which, on the person's own clock: "Waiting until 25
 December 2026 at 9:05." `run_view` is given their time zone for that; the driver
@@ -2112,6 +2113,7 @@ A try of any other hash says nothing about it.
 | Never tried as it is now | "Try it once before you turn it on. Press Try it." (`TRY_IT_FIRST`) |
 | Tried as it is now, and a try worked | Nothing: it may be turned on, also when a later try of it did not work |
 | Tried as it is now, and no try worked | "The last try did not work: <the first problem>. Fix that and try again." |
+| Tried as it is now, and the try ended early | What the try says of itself: `The try ended early, because you said no to "Send it?". Try it again and answer yes, to see the rest.` (`StaysOff::TryEndedEarly`) |
 | Being tried, and the try has not ended | "Try it once before you turn it on. Press Try it." |
 | Changed since the try | "Try it once before you turn it on. Press Try it." |
 | Its hash is the version last turned on (`in_use.hash`) | Nothing, tried or not |
@@ -2125,10 +2127,12 @@ A try of any other hash says nothing about it.
   needs a try.
 - **What "worked" means** is the core's `trial_result`: the try got to the
   end of the workflow, by its last step or a **Stop**, with nothing a real run
-  could not do. A try that a person stopped, said no in, or let reach a limit
-  did not work. A question nobody answered does what the workflow says it
-  does: where silence means no, the try ends there and did not work; where the
-  workflow carries on without an answer, the try goes on and can work. While
+  could not do. A try that reached a limit did not work. One that a person
+  stopped or said no in did not show the rest, so it does not count as one that
+  worked, and there is nothing to fix. A question nobody answered does what the
+  workflow says it does: where silence means no, the try ends there, in the same
+  way; where the workflow carries on without an answer, the try goes on and can
+  work. While
   a question is still open the try has not ended, and nothing counts yet.
 - **One that worked is enough.** Two tries of one workflow may go at once,
   and are heard of in any order. `DeskRecord::note_try` never lets a try that
@@ -2137,7 +2141,7 @@ A try of any other hash says nothing about it.
   list of runs how it went.
 - **Where the fact is kept.** The desk's record has `tried`
   (`DeskRecord::tried`, a `Tried`): the hash that was tried, when the try
-  ended, whether it worked, and the first problem when it did not, cut to 300
+  ended, whether it worked, that it ended early, or the first problem, cut to 300
   letters. It is saved with the record, so it holds after a restart.
 - **Who writes it.** The service that runs workflows keeps a list of the
   tries it has not told the desk about
@@ -2952,14 +2956,18 @@ nothing was changed:
 | Came to the end | "Finished. Nothing was changed." |
 | A **Stop** step | `Finished. Nothing was changed. It would say: "…".` |
 | A limit | "Stopped. Nothing was changed. It reached its limit on steps. A real run would stop here too." |
-| A person stopped it | "Stopped. Nothing was changed. You stopped it." |
-| A no | "You said no, so it ended. Nothing was changed." |
-| Nobody answered | "Ended because nobody answered in time, and no answer counts as a no. Nothing was changed." |
+| A person stopped it | "Stopped. Nothing was changed." |
+| A no, or nobody answered | "Ended early. Nothing was changed." |
 | A step could not be done | "Ended because a step could not be done. … Nothing was changed." |
 | The copy it was run on is gone | "Ended before it was finished. Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again. Nothing was changed." |
 
 "A real run would stop at 1 step." follows when a way the trial only
 assumed ends in a fault or a limit.
+
+Why it ended early is said once, by what the trial adds up to
+([below](#what-a-trial-worked-out-and-what-it-could-not-show)). So the sentence
+above does not say it, and neither does the step where it ended: its state is
+"Nobody answered" or "Said no", with nothing under it.
 
 ### Reading a trial back
 
@@ -2987,9 +2995,19 @@ The exact content, uncut, is `RunState::would_of(step)`.
 - **`trial_result(state, definition)`** answers what turning a workflow on
   needs: which version was tried, and whether the trial was shown to its
   end with nothing failed, nothing refused, and nothing a real run could
-  not do. When it did not, `problems` says why, one sentence each. It gives
-  nothing for a run that is no trial, a trial that has not ended, or
+  not do. When something is wrong, `problems` says what, one sentence each. It
+  gives nothing for a run that is no trial, a trial that has not ended, or
   another version of the workflow.
+- **A trial a person ended has nothing to fix.** When nobody answered its
+  question, or a person said no or stopped it, the workflow did as it says.
+  `ended_early` then holds which of the three it was (`WhyEarly`) and the one
+  sentence for it: `The try ended early, because nobody answered "Send it?". Try
+  it again and answer, to see the rest.` It is not a problem, and it is not a try
+  that worked either. A limit is a problem: a real run would reach it too.
+- **`TrialResult::end`** is the one word a screen takes its heading and its sign
+  from (`TryEnd`): worked, did not work, nobody answered, said no, stopped. A
+  fault counts first. Only a trial that was stopped after it had shown one can
+  have both, because a trial asks nothing after a fault.
 - **`trial_notes(state, definition)`** says what the trial did and did not
   check, at most one sentence of each kind, in a fixed order:
 

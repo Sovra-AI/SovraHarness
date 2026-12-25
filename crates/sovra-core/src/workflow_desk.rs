@@ -29,9 +29,10 @@ use crate::artifacts::ArtifactVersion;
 use crate::records::RecordRow;
 use crate::time_zone::LocalZone;
 use crate::workflows::{
-    ActionCatalogue, Applied, CanDoCard, Definition, DefinitionHash, Edit, FindingKind,
-    MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, StepId, Widening,
-    WorkflowId, apply_edits, can_do_card, check, sentences, that_fit, widenings,
+    ActionCatalogue, Applied, CanDoCard, Definition, DefinitionHash, Edit, EndedEarly, FindingKind,
+    MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, StepId, TrialResult,
+    TryEnd, Widening, WorkflowId, apply_edits, can_do_card, check, sentences, that_fit, try_end,
+    widenings,
 };
 
 /// The kind the desk's own record is saved under, beside company records.
@@ -515,6 +516,11 @@ pub struct Tried {
     /// work. At most [`MAX_TRY_PROBLEM_CHARS`] letters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// Set when nothing went wrong and it still did not show the whole
+    /// workflow: nobody answered its question, or a person said no or
+    /// stopped it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_early: Option<EndedEarly>,
 }
 
 impl Tried {
@@ -529,7 +535,29 @@ impl Tried {
             at,
             worked,
             problem,
+            ended_early: None,
         }
+    }
+
+    /// The try that ended at `at` and added up to `result`.
+    pub fn of(result: &TrialResult, at: Timestamp) -> Self {
+        let problem = result.problems.first().map(String::as_str);
+        Self {
+            ended_early: result
+                .ended_early
+                .clone()
+                .filter(|_| result.problems.is_empty()),
+            ..Self::new(result.definition, at, result.worked, problem)
+        }
+    }
+
+    /// How it ended, in one word.
+    pub fn end(&self) -> TryEnd {
+        try_end(
+            self.worked,
+            self.problem.is_some(),
+            self.ended_early.as_ref(),
+        )
     }
 }
 
@@ -551,6 +579,9 @@ pub enum StaysOff {
     NotTried,
     /// It was tried as it is now, and no try worked.
     TryFailed,
+    /// It was tried as it is now, and the try ended before it had shown the
+    /// whole workflow, with nothing to fix.
+    TryEndedEarly,
     /// It has to be tried, and this copy of Sovra cannot try one.
     CannotTry,
     /// A suggestion of the helper's waits for an answer.
@@ -617,7 +648,10 @@ impl NextStep {
         for reason in reasons {
             match reason.kind {
                 StaysOff::ToFix { .. } | StaysOff::MoreToFix => return Some(Self::Finish),
-                StaysOff::NotTried | StaysOff::TryFailed | StaysOff::CannotTry => {
+                StaysOff::NotTried
+                | StaysOff::TryFailed
+                | StaysOff::TryEndedEarly
+                | StaysOff::CannotTry => {
                     next = Some(Self::Try);
                 }
                 StaysOff::Changed | StaysOff::SuggestionWaiting => {}
@@ -640,6 +674,13 @@ fn not_tried(facts: &TurnOnFacts<'_>) -> Option<TurnOnReason> {
         Some(_) | None if !facts.can_try => {
             Some(TurnOnReason::new(StaysOff::CannotTry, CANNOT_TRY))
         }
+        Some(Tried {
+            ended_early: Some(early),
+            ..
+        }) => Some(TurnOnReason::new(
+            StaysOff::TryEndedEarly,
+            early.words.as_str(),
+        )),
         Some(tried) => {
             let text = match tried.problem.as_deref() {
                 Some(problem) => format!(

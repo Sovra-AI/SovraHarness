@@ -1329,6 +1329,7 @@ fn a_reason_a_workflow_stays_off_is_one_kind_of_no_for_a_phone() {
         (StaysOff::MoreToFix, WhyNot::NotReady),
         (StaysOff::NotTried, WhyNot::NotTried),
         (StaysOff::TryFailed, WhyNot::NotTried),
+        (StaysOff::TryEndedEarly, WhyNot::NotTried),
         (StaysOff::CannotTry, WhyNot::NotTried),
         (StaysOff::SuggestionWaiting, WhyNot::SuggestionWaiting),
     ] {

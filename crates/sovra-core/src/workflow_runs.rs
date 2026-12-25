@@ -159,7 +159,7 @@ pub enum WhyNot {
     Changed,
     /// Something is still to be filled in or fixed.
     NotReady,
-    /// It has to be tried first, or its last try did not work.
+    /// It has to be tried first: its last try did not work, or ended early.
     NotTried,
     /// A change Sovra's helper suggests waits for an answer.
     SuggestionWaiting,
@@ -193,7 +193,10 @@ impl From<&StaysOff> for WhyNot {
         match reason {
             StaysOff::Changed => Self::Changed,
             StaysOff::ToFix { .. } | StaysOff::MoreToFix => Self::NotReady,
-            StaysOff::NotTried | StaysOff::TryFailed | StaysOff::CannotTry => Self::NotTried,
+            StaysOff::NotTried
+            | StaysOff::TryFailed
+            | StaysOff::TryEndedEarly
+            | StaysOff::CannotTry => Self::NotTried,
             StaysOff::SuggestionWaiting => Self::SuggestionWaiting,
         }
     }

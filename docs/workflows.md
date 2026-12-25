@@ -133,6 +133,10 @@ was on can be turned off and on again without a new try, as long as it has
 not changed. There is no **Try it** button in this version yet, so a workflow
 that has never been on cannot be turned on yet.
 
+A try that ends because nobody answered its question, or because you said no or
+stopped it, has nothing wrong with it. It did not show the rest, so it says:
+"Try it again and answer, to see the rest."
+
 When Sovra's helper built any part of a workflow that has never been on, the
 pane says so under the switch: "Sovra's helper built parts of this. Read what
 it can do before you turn it on." Pressing the switch then shows everything

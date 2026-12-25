@@ -13,6 +13,7 @@ use super::builtin::builtin_actions;
 use super::definition::Value;
 use super::shown::unseen_in;
 use super::testing::{Trial, approval, asked_first, catalogue, invoices, one_step};
+use super::trial_report::EndedEarly;
 use super::*;
 use crate::time_zone::LocalZone;
 
@@ -1109,11 +1110,20 @@ fn whoever_acted_and_what_a_stop_says_stand_in_quotes_in_what_became_of_a_run() 
             Outcome::Stopped { why },
         ] {
             said.push(outcome.words());
+            // Who ended a try, and where, is in what the try adds up to, and
+            // not in how it ended as well.
+            let early = EndedEarly::of(&RunState::default(), &outcome);
             let tried = Outcome::Trial {
                 end: Box::new(outcome),
                 would_stop_at: 0,
             };
-            said.push(tried.words());
+            match early {
+                Some(early) => {
+                    assert!(!tried.words().contains(SWEARS), "{}", tried.words());
+                    said.push(early.words);
+                }
+                None => said.push(tried.words()),
+            }
         }
     }
     for line in said {
