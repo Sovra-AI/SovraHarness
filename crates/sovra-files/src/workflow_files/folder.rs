@@ -261,12 +261,21 @@ pub(super) fn still_names(dir: &Dir, name: &str, found: &Metadata) -> bool {
 
 /// Makes a new, empty file called `name` in `dir`, to write. It fails when
 /// anything of that name is there, a link included.
+///
+/// Nobody but the person can read it while it is being written. What it may be
+/// used for afterwards is set before it gets its own name. Windows has no such
+/// thing to ask for here: there the folder decides from the start.
 pub(super) fn create_new(dir: &Dir, name: &str) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options
         .write(true)
         .create_new(true)
         .follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
     dir.open_with(name, &options)
 }
 

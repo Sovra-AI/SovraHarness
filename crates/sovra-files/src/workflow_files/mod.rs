@@ -229,6 +229,10 @@ impl LocalWorkflowFiles {
         let mut own = sovra_folders;
         own.push(records.clone());
         let records = Records::new(records);
+        // A record that cannot be kept private is refused when it is written.
+        if let Err(error) = records.keep_private() {
+            tracing::warn!(kind = ?error.kind(), "the folder of workflow file records could not be kept private");
+        }
         let cleared = records.clear_old(now);
         if cleared > 0 {
             tracing::info!(cleared, "old workflow file records cleared away");

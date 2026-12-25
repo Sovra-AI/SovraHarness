@@ -14,7 +14,7 @@
 
 use std::io::{self, Read as _, Seek as _, Write as _};
 
-use cap_std::fs::File;
+use cap_std::fs::{File, Permissions};
 use sovra_core::workflow_files::CallWatch;
 use sovra_core::workflows::{ActionCall, RepeatKey, TextRule, Value};
 
@@ -107,6 +107,36 @@ fn mark_of(
             ))
         }
     })
+}
+
+/// Whether a file that is written anew may still be run as a program when the
+/// one it is made from may.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MayRun {
+    /// It is the same file somewhere else, or a copy beside it.
+    AsBefore,
+    /// It is a copy in another folder. A step that files things away does not
+    /// put programs there.
+    No,
+}
+
+/// What the new file may be used for: what the one it is made from may, for
+/// the same people. It never runs with somebody else's rights.
+#[cfg(unix)]
+fn permissions_like(original: &Permissions, may_run: MayRun) -> Permissions {
+    use cap_std::fs::PermissionsExt as _;
+    let mode = original.mode() & 0o777;
+    Permissions::from_mode(match may_run {
+        MayRun::AsBefore => mode,
+        MayRun::No => mode & !0o111,
+    })
+}
+
+/// Windows decides by a file's name whether it is a program, and by its folder
+/// who may use it. Only "read only" goes with the file.
+#[cfg(not(unix))]
+fn permissions_like(original: &Permissions, _may_run: MayRun) -> Permissions {
+    original.clone()
 }
 
 /// A file written under its working name, whole and on the disk.
@@ -209,6 +239,7 @@ impl LocalWorkflowFiles {
         source: &mut Opened,
         what: &str,
         into: &Folder,
+        may_run: MayRun,
         watch: &CallWatch,
     ) -> Result<Staged, Halt> {
         let name = working_name(key);
@@ -239,17 +270,19 @@ impl LocalWorkflowFiles {
         let mut out =
             create_new(&into.dir, &name).map_err(|error| Halt::Refused(cannot_write(&error)))?;
         self.faults.reach(Point::TempCreated)?;
+        let left_behind = || {
+            Halt::Unsure(format!(
+                "Sovra stopped part-way through writing \"{what}\" into \"{place}\" and could not \
+                 clear away the part it had written, a file whose name starts with \".sovra-\"."
+            ))
+        };
         let mark = match self.fill(&mut source.file, &mut out, watch) {
             Ok(mark) => mark,
             Err(Fill::Crashed) => return Err(Halt::Crashed),
             Err(stop) => {
                 drop(out);
                 if !Self::unstage(into, &name) {
-                    return Err(Halt::Unsure(format!(
-                        "Sovra stopped part-way through writing \"{what}\" into \"{place}\" and \
-                         could not clear away the part it had written, a file whose name starts \
-                         with \".sovra-\"."
-                    )));
+                    return Err(left_behind());
                 }
                 return Err(match stop {
                     Fill::OutOfTime => out_of_time(),
@@ -262,12 +295,44 @@ impl LocalWorkflowFiles {
                 });
             }
         };
+        self.faults.reach(Point::BeforePermissions)?;
+        let allowed = self.allow(&out, permissions_like(&source.found.permissions(), may_run));
         drop(out);
-        // The new file may be used as the one it was made from may: a script
-        // stays a script. Not every disk keeps this, so a failure is let go.
-        let _ = into.dir.set_permissions(&name, source.found.permissions());
+        if let Err(kind) = allowed {
+            tracing::debug!(
+                ?kind,
+                "a workflow working file could not be given its permissions"
+            );
+            if !Self::unstage(into, &name) {
+                return Err(left_behind());
+            }
+            return Err(Halt::Refused(format!(
+                "Sovra could not set who may use \"{what}\" in \"{place}\", so it did not put it \
+                 there."
+            )));
+        }
         self.faults.reach(Point::TempSynced)?;
         Ok(Staged { name, mark })
+    }
+
+    /// Gives an open working file the permissions it is to have.
+    ///
+    /// The file is Sovra's own, made a moment ago, so only a disk that keeps
+    /// no permissions says that this is not allowed: a memory stick, for one.
+    /// There the disk gives every file the same, and there is nothing to set.
+    /// Any other failure leaves it unknown who may use the file, and it is
+    /// then not put there.
+    fn allow(&self, file: &File, permissions: Permissions) -> Result<(), io::ErrorKind> {
+        if self.faults.fails(Point::BeforePermissions) {
+            return Err(io::ErrorKind::Other);
+        }
+        match file
+            .set_permissions(permissions)
+            .map_err(|error| error.kind())
+        {
+            Ok(()) | Err(io::ErrorKind::PermissionDenied | io::ErrorKind::Unsupported) => Ok(()),
+            Err(kind) => Err(kind),
+        }
     }
 
     /// The mark an earlier call with this key wrote down before it changed
@@ -346,7 +411,13 @@ impl LocalWorkflowFiles {
         if !watch.begin_changes() {
             return Err(out_of_time());
         }
-        let staged = self.stage(&call.key, &mut source, file, &into, watch)?;
+        // The folder the file is already in is one it may already run from.
+        let may_run = if from.trail.last() == into.trail.last() {
+            MayRun::AsBefore
+        } else {
+            MayRun::No
+        };
+        let staged = self.stage(&call.key, &mut source, file, &into, may_run, watch)?;
         if let Err(halt) = self.note_started(call, Some(&staged.mark)) {
             Self::unstage(&into, &staged.name);
             return Err(halt);
@@ -799,7 +870,8 @@ impl LocalWorkflowFiles {
         watch: &CallWatch,
     ) -> Result<(), Halt> {
         let (file, from, into) = (plan.file, &plan.from, &plan.into);
-        let staged = match self.stage(&call.key, source, file, into, watch) {
+        // A move is the same file somewhere else, on whichever disk that is.
+        let staged = match self.stage(&call.key, source, file, into, MayRun::AsBefore, watch) {
             Ok(staged) => staged,
             Err(Halt::Refused(why)) => {
                 self.take_back_note(call);

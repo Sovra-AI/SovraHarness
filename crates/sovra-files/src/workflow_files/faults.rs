@@ -18,6 +18,9 @@ pub(super) enum Point {
     TempCreated,
     /// Part of the content is in the working file.
     TempPartWritten,
+    /// All of the content is in the working file, which is about to be given
+    /// the permissions the file is to have.
+    BeforePermissions,
     /// All of the content is in the working file and on the disk.
     TempSynced,
     /// Sovra has written down what it is about to do.

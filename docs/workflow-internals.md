@@ -2868,6 +2868,15 @@ own records as they were.
   On Linux that step is a rename that refuses to replace (`renameat2`). Where
   there is none, a second name is made for the file and the working name
   removed. No step may list, read, move or make a working name.
+- **Nobody else reads a file while it is written.** On Linux and macOS the
+  working file is made for the person alone. Before it gets its own name it is
+  given the permissions of the file it is made from, so the same people may use
+  it. A copy in another folder loses the right to run as a program; a copy beside
+  its original, and a file moved to another disk, keep it. None ever runs with
+  its owner's rights. When the permissions cannot be set, the working file is
+  cleared away and nothing is put there. A disk that keeps no permissions, such
+  as many memory sticks, has none to set, and that is no failure. Windows takes
+  the rights of the folder, and Sovra sets none.
 - **A move inside one disk is that same single step.** A move told to replace
   is an ordinary rename, which replaces an ordinary file and nothing else.
 - **A move between two disks is done in an order that never loses the file:**
@@ -2906,6 +2915,9 @@ record folder and never in a folder a workflow names:
   and then removed by hand is still a copy that happened, and making it again
   would be a second action.
 - **A record that cannot be read is never taken for no record.**
+- **The folder of records is the person's alone** on Linux and macOS: it is made
+  so, and made so again when Sovra starts and at every record. On Windows it has
+  the rights of Sovra's data folder, which is inside the person's own.
 - **One key is never worked on twice at once.** A second call, and a question
   asked meanwhile, are answered "this step is still being carried out".
 - **Old records are cleared when the runner is built.** `record_may_go` is

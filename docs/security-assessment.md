@@ -995,6 +995,16 @@ Three of these only put another back and cannot be steps.
   `a_link_swapped_in_between_the_look_and_the_use_is_not_followed` and
   `a_folder_swapped_for_a_link_while_it_is_open_changes_nothing_outside`; on Linux only,
   `a_pipe_is_never_read_and_never_waited_on`.
+- **A copy is no wider open than its original.** On Linux and macOS a file is readable by
+  the person alone while it is written, and then by whoever may read the original. A copy
+  in another folder cannot be run as a program, and none runs with its owner's rights.
+  When its permissions cannot be set, the copy is not made
+  ([`change.rs`](../crates/sovra-files/src/workflow_files/change.rs)). The records of file
+  actions are in a folder only the person can open. Tests:
+  `a_file_that_is_being_written_can_be_read_by_nobody_else`,
+  `a_copy_may_be_read_by_whoever_may_read_the_file_and_is_no_program_elsewhere`,
+  `a_copy_nobody_can_say_who_may_use_is_not_put_there`,
+  `the_records_are_private_to_the_person`.
 - **Sovra's own data folder is refused**, with every folder in it or around it
   ([`own.rs`](../crates/sovra-files/src/workflow_files/own.rs)). Tests:
   `sovras_own_folder_and_every_folder_in_it_or_around_it_is_refused`,
@@ -1119,10 +1129,20 @@ folder is treated as an ordinary folder.
   one off, in the runs it stops as well (test:
   `a_workflow_turned_off_on_a_phone_says_so_in_the_runs_it_stops`). Where a change, a yes
   to a suggestion or a delete was made is not recorded.
-- A copy has the default permissions for new files until those of the original are set on
-  it. On Linux and macOS it can then still be run as a program if the original could.
-- The records of file actions have owner-only permissions on Linux and macOS, not on
-  Windows. Files joined by a hard link are not looked for.
+- **On Windows** a file that is being written, and the records of file actions, have the
+  rights of the folder they are in. Sovra sets none of its own there. On a disk that keeps
+  no permissions, such as many memory sticks, a copy has what that disk gives every file.
+- **A second name for a file is not looked for** (a hard link). A file in a folder a step
+  may use can have another name in one it may not, and Sovra cannot tell: the disk does
+  not say where the other name is, only that there is one. Refusing every such file would
+  refuse ordinary ones, because backup programs and package stores make them. Nothing is
+  written over in place, so a step never changes the content under the other name.
+- **A folder shown in a second place is judged by what it is, and not by where it came
+  from.** One of the refused folders shown somewhere else on this computer (a bind mount)
+  is still that folder, and refused. A folder inside one, shown by itself somewhere else,
+  is not known to have come from there, and neither is one reached through a network share
+  of this same computer. Both have to be set up on purpose, the first by someone with
+  administrator rights, so they are accepted.
 
 **Accepted and written down.** Putting the whole database back to an older copy, a power
 cut in the middle of a write, and a folder shared from another computer are listed in
