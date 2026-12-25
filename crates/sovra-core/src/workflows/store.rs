@@ -540,6 +540,7 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     use super::*;
+    use crate::time_zone::LocalZone;
     use crate::workflows::acted_from::ActedFrom;
     use crate::workflows::run::{
         Answer, Effect, RunEvent, StartedBy, WaitId, fold, next, start, start_trial, wake_at,
@@ -1610,7 +1611,7 @@ mod tests {
                 (None, Some(outcome)) => {
                     // The sentence is the core's own, and is what the run
                     // read back says of itself.
-                    let words = run_view(&state, &journal.definition).status;
+                    let words = run_view(&state, &journal.definition, &LocalZone::utc()).status;
                     assert_eq!(words, outcome.words(), "{run}");
                     assert_eq!(
                         listing.summary,

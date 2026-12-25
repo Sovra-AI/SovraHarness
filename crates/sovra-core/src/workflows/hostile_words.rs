@@ -290,7 +290,7 @@ fn what_a_trial_shows_is_one_line_for_each_thing_it_says() {
     run.act();
     run.act();
     let state = run.state();
-    let view = run_view(&state, &run.definition);
+    let view = run_view(&state, &run.definition, &LocalZone::utc());
     let would = view.steps[0].would.as_ref().expect("it was only shown");
     assert!(would.sentence.contains("Tidy up? ↵"), "{}", would.sentence);
     let put_back = would.put_back.as_ref().expect("it has a way back");

@@ -673,7 +673,7 @@ fn what_travels_in_events_is_saved_under_plain_names() {
     // A run read back.
     let mut trial = testing::Trial::new(asked_first("message.send"));
     trial.open_wait();
-    let view: RunView = run_view(&trial.state(), &trial.definition);
+    let view: RunView = run_view(&trial.state(), &trial.definition, &LocalZone::utc());
     assert_eq!(
         saved(&view),
         r#"{"status":"Waiting for an answer.","steps":[{"step":"ask","number":"1","depth":0,"state":"needs_you","tries":1,"started_at":1000},{"step":"only","number":"2","depth":0,"state":"not_yet","tries":0}]}"#

@@ -26,7 +26,7 @@ use super::effects::{
 use super::run::{Covered, StandIn};
 use super::shown::{in_quotes, inside_quotes, on_one_line};
 use crate::time_zone::LocalZone;
-use crate::{ScheduleCadence, Weekday};
+use crate::{ScheduleCadence, Timestamp, Weekday};
 
 /// One line of a workflow read aloud.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -423,6 +423,17 @@ pub(super) fn span_words(ms: u64) -> String {
     }
 }
 
+/// "25 December 2026 at 9:05": a moment on the clock of someone in `zone`.
+pub(super) fn moment_words(at: Timestamp, zone: &LocalZone) -> String {
+    let local = zone.local(at);
+    format!(
+        "{} at {}:{:02}",
+        zone.day_words(at),
+        local.hour,
+        local.minute
+    )
+}
+
 /// "a", "a or b", "a, b or c".
 pub(super) fn any_of_words(items: &[String]) -> String {
     match items {
@@ -594,16 +605,11 @@ impl<'a> Writer<'a> {
             Step::If(step) => self.if_words(step),
             Step::Wait(step) => match step.wait {
                 WaitFor::Duration { ms } => format!("Wait {}.", span_words(ms)),
-                WaitFor::Until { at, at_most_ms } => {
-                    let local = self.zone.local(at);
-                    format!(
-                        "Wait until {} at {}:{:02}, and no longer than {}.",
-                        self.zone.day_words(at),
-                        local.hour,
-                        local.minute,
-                        span_words(at_most_ms)
-                    )
-                }
+                WaitFor::Until { at, at_most_ms } => format!(
+                    "Wait until {}, and no longer than {}.",
+                    moment_words(at, self.zone),
+                    span_words(at_most_ms)
+                ),
             },
             Step::Stop(step) => format!("Stop and say: {}.", self.template(&step.message)),
         }
@@ -942,7 +948,6 @@ pub(super) fn value_words(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Timestamp;
     use crate::workflows::definition::{Limits, WaitStep};
     use crate::workflows::testing::{catalogue, invoices, morning_with_a_yes, one_step};
 

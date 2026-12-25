@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use serde_json::json;
 
 use super::*;
+use crate::time_zone::LocalZone;
 use crate::workflows::actions::{ActionCall, ActionOutcome, ActionRunner};
 use crate::workflows::builtin::builtin_actions;
 use crate::workflows::definition::{Budgets, EditorOnly, Number, SCHEMA_VERSION};
@@ -305,7 +306,7 @@ fn a_trial_shows_every_step_of_the_invoice_workflow_and_does_none() {
     assert!(state.steps.is_empty(), "nothing was started");
     assert_eq!(state.rejected(), []);
     assert_eq!(
-        run_view(&state, &sim.definition).status,
+        run_view(&state, &sim.definition, &LocalZone::utc()).status,
         "Finished. Nothing was changed."
     );
 }
@@ -397,7 +398,7 @@ fn a_trial_goes_no_further_than_a_real_run_could() {
     let seen: Vec<&str> = all.iter().map(|would| would.step.as_str()).collect();
     assert_eq!(seen, ["look", "wet", "a", "b"]);
     assert_eq!(outcome, trial_end(Outcome::Done));
-    let view = run_view(&sim.state(), &sim.definition);
+    let view = run_view(&sim.state(), &sim.definition, &LocalZone::utc());
     assert_eq!(view.steps[4].state, StepState::NotReached);
 }
 
@@ -523,7 +524,7 @@ fn a_read_on_this_computer_really_happens_and_decides_an_if() {
     assert_eq!(sim.outcome(), trial_end(Outcome::Done));
 
     let state = sim.state();
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     let states: Vec<StepState> = view.steps.iter().map(|step| step.state).collect();
     assert_eq!(
         states,
@@ -690,7 +691,7 @@ fn a_read_that_fails_or_is_lost_in_a_trial_is_shown_as_that() {
         Err(WorkflowError::UnknownTimer)
     );
     assert_eq!(
-        run_view(&state, &sim.definition).steps[0].state,
+        run_view(&state, &sim.definition, &LocalZone::utc()).steps[0].state,
         StepState::NeedsYou
     );
     sim.decide(&trouble, Choice::LeaveIt);
@@ -701,7 +702,7 @@ fn a_read_that_fails_or_is_lost_in_a_trial_is_shown_as_that() {
     );
     let state = sim.state();
     assert_eq!(
-        run_view(&state, &sim.definition).steps[0].state,
+        run_view(&state, &sim.definition, &LocalZone::utc()).steps[0].state,
         StepState::Failed
     );
     let result = trial_result(&state, &sim.definition).unwrap();
@@ -767,7 +768,7 @@ fn a_question_is_asked_for_real_and_its_yes_covers_what_the_step_would_do() {
     assert_eq!(sim.outcome(), trial_end(Outcome::Done));
     let state = sim.state();
     assert!(state.steps.is_empty());
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     assert_eq!(view.steps[1].state, StepState::Done);
     let would = view.steps[2].would.as_ref().unwrap();
     assert_eq!(
@@ -1005,7 +1006,7 @@ fn a_wait_is_noted_and_not_made() {
     assert_eq!(shown(&mut sim).step, StepId::from("tell"));
     assert_eq!(sim.outcome(), trial_end(Outcome::Done));
     let state = sim.state();
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     let would = view.steps[0].would.as_ref().unwrap();
     assert_eq!(would.kind, WouldKind::Wait);
     assert_eq!(would.sentence, "Would wait 10 minutes.");
@@ -1089,7 +1090,7 @@ fn the_time_a_real_run_would_wait_counts_towards_its_limit() {
         }]
     );
     assert_eq!(sim.outcome(), trial_end(hit(limit)));
-    let view = run_view(&sim.state(), &sim.definition);
+    let view = run_view(&sim.state(), &sim.definition, &LocalZone::utc());
     assert_eq!(
         view.steps[0].would.as_ref().unwrap().sentence,
         "Would wait 1 hour and then stop, because what it waits for is further off than it \
@@ -1212,7 +1213,7 @@ fn a_limit_is_counted_for_each_way_through_and_not_for_both() {
           limit on steps."
         ]
     );
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     let stopped = view
         .steps
         .iter()
@@ -1324,7 +1325,7 @@ fn a_step_that_cannot_be_put_back_is_shown_after_the_question_a_real_run_would_a
     assert_eq!(sending.approved_by, None);
     let state = sim.state();
     assert!(state.open_waits().is_empty(), "nobody was asked");
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     let asked = view.steps[2].would.as_ref().unwrap();
     assert_eq!(asked.kind, WouldKind::Ask);
     assert_eq!(asked.sentence, "Would ask you: \"Go ahead?\"");
@@ -2333,7 +2334,7 @@ fn no_driver_can_make_a_trial_record_a_real_change() {
                     assert!(state.rejected().is_empty(), "{context}");
                 }
                 // Reading it back never fails, and says it was a trial.
-                let view = run_view(&state, &definition);
+                let view = run_view(&state, &definition, &LocalZone::utc());
                 assert!(view.trial, "{context}");
                 assert!(
                     view.status.contains("Nothing was changed."),
@@ -2775,7 +2776,7 @@ fn a_trial_reads_back_with_what_each_step_would_do() {
     let mut sim = tried(invoices());
     shown_to_the_end(&mut sim);
     let state = sim.state();
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     assert!(view.trial);
     assert!(
         view.steps
@@ -2867,7 +2868,8 @@ fn a_trial_reads_back_with_what_each_step_would_do() {
     assert_eq!(written["trial"], json!(true));
     assert_eq!(written["steps"][0]["state"], json!("would_do"));
     let real = Sim::new(invoices());
-    let written = serde_json::to_value(run_view(&real.state(), &real.definition)).unwrap();
+    let written =
+        serde_json::to_value(run_view(&real.state(), &real.definition, &LocalZone::utc())).unwrap();
     assert!(written.get("trial").is_none());
     assert!(written["steps"][0].get("would").is_none());
 
@@ -2919,7 +2921,7 @@ fn what_a_step_would_do_is_bounded_when_it_is_read_back() {
     assert!(exact.sentence.ends_with('…'));
     // Read back, it is small.
     let state = sim.state();
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     let shown = view.steps[0].would.as_ref().unwrap();
     assert!(shown.shortened);
     assert!(shown.sentence.len() <= MAX_WOULD_TEXT_BYTES);

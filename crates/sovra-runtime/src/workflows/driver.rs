@@ -464,9 +464,10 @@ impl WorkflowDriver {
             (Some(workflow), Some(hash)) => self.inner.shared.definition_of(workflow, hash).await?,
             (Some(_) | None, Some(_) | None) => None,
         };
+        let zone = ports.clock.zone();
         let view = definition
             .as_ref()
-            .map(|definition| run_view(&state, definition));
+            .map(|definition| run_view(&state, definition, &zone));
         // What a trial worked out, once it has ended, so that whoever shows
         // it needs nothing more. Both give nothing for a real run.
         let (trial_result, trial_notes) = match &definition {

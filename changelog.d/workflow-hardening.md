@@ -50,6 +50,8 @@
   "Waiting" or "Needs you" after its run was stopped. It now says how it was
   left, and that the run stopped while it waited there. A step still ahead says
   "Not yet" while the run is going, and "Not reached" only once it is over.
+- **A waiting run says until when.** Instead of "Waiting for its time." it says
+  "Waiting until 25 December 2026 at 9:05.", in your own time zone.
 - **Your own No is no longer called "Refused".** A step you said no to now says
   "Said no", with who said it and from which phone. When nobody answered in time
   it says "Nobody answered". "Refused" is only for what Sovra did not allow.

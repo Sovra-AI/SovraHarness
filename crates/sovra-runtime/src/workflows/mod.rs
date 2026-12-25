@@ -147,6 +147,7 @@ impl DefinitionSource for MemoryDefinitions {
 pub struct WorkflowClock {
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
     day_start: Arc<dyn Fn(Timestamp) -> Timestamp + Send + Sync>,
+    zone: Arc<dyn Fn() -> LocalZone + Send + Sync>,
 }
 
 const DAY_MS: i64 = 86_400_000;
@@ -154,6 +155,7 @@ const DAY_MS: i64 = 86_400_000;
 impl WorkflowClock {
     /// `now` says what time it is. `day_start` gives the first instant of the
     /// person's own day that holds an instant: what "runs per day" counts from.
+    /// Moments are said in UTC until [`Self::in_zone`] says otherwise.
     pub fn new(
         now: impl Fn() -> Timestamp + Send + Sync + 'static,
         day_start: impl Fn(Timestamp) -> Timestamp + Send + Sync + 'static,
@@ -161,19 +163,33 @@ impl WorkflowClock {
         Self {
             now: Arc::new(now),
             day_start: Arc::new(day_start),
+            zone: Arc::new(LocalZone::utc),
+        }
+    }
+
+    /// The same clock, read out to a person in the zone `zone` gives. It is
+    /// asked each time, so a change of zone is seen while Sovra stays open.
+    #[must_use]
+    pub fn in_zone(self, zone: impl Fn() -> LocalZone + Send + Sync + 'static) -> Self {
+        Self {
+            zone: Arc::new(zone),
+            ..self
         }
     }
 
     /// This computer's clock, with a day that starts at midnight in the zone
     /// `zone` finds, or at midnight UTC while it finds none.
     pub fn system(zone: impl Fn() -> Option<LocalZone> + Send + Sync + 'static) -> Self {
-        Self::new(crate::schedules::now, move |at| {
+        let zone = Arc::new(move || zone().unwrap_or_else(|| LocalZone::unknown(0)));
+        let here = Arc::clone(&zone);
+        let day_start = move |at: Timestamp| {
             // Minutes east of UTC at that moment. A day on which the clocks
             // change is an hour out at one end, which a daily count can bear.
-            let east = zone().map_or(0, |zone| i64::from(zone.offset_minutes_at(at))) * 60_000;
+            let east = i64::from(here().offset_minutes_at(at)) * 60_000;
             let local = at.0.saturating_add(east);
             Timestamp(local.saturating_sub(local.rem_euclid(DAY_MS)) - east)
-        })
+        };
+        Self::new(crate::schedules::now, day_start).in_zone(move || zone())
     }
 
     pub(crate) fn now(&self) -> Timestamp {
@@ -182,6 +198,11 @@ impl WorkflowClock {
 
     pub(crate) fn day_start(&self, at: Timestamp) -> Timestamp {
         (self.day_start)(at)
+    }
+
+    /// The person's time zone as it is now.
+    pub(crate) fn zone(&self) -> LocalZone {
+        (self.zone)()
     }
 }
 

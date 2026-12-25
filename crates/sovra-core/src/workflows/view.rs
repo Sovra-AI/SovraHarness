@@ -18,8 +18,11 @@ use super::run::{
     WouldEnd, WouldRecord, WouldStep, cut_to,
 };
 use super::shown::{in_quotes, on_one_line};
-use super::summary::{all_of_words, any_of_words, call_words, named_in, span_words, value_words};
+use super::summary::{
+    all_of_words, any_of_words, call_words, moment_words, named_in, span_words, value_words,
+};
 use crate::Timestamp;
+use crate::time_zone::LocalZone;
 
 /// The longest any one piece of text is in what a step would do, as a run
 /// read back shows it, in bytes: its sentence, what would put it back, the
@@ -216,8 +219,9 @@ pub struct RunView {
 }
 
 /// The run in `state` set against `definition`, which must be the version the
-/// run started with.
-pub fn run_view(state: &RunState, definition: &Definition) -> RunView {
+/// run started with. `zone` is the person's time zone, for saying until when a
+/// run waits.
+pub fn run_view(state: &RunState, definition: &Definition, zone: &LocalZone) -> RunView {
     let mut reader = Reader {
         state,
         goes_on: goes_on(state),
@@ -267,7 +271,7 @@ pub fn run_view(state: &RunState, definition: &Definition) -> RunView {
         })
         .collect();
     RunView {
-        status: status_words(state),
+        status: status_words(state, zone),
         trial: state.is_trial(),
         steps,
     }
@@ -611,12 +615,14 @@ fn given(
         .collect()
 }
 
-fn status_words(state: &RunState) -> String {
+fn status_words(state: &RunState, zone: &LocalZone) -> String {
     match state.status() {
         RunStatus::NotStarted => "Not started yet.".to_owned(),
         RunStatus::Running => "Running.".to_owned(),
         RunStatus::WaitingForAnswer { .. } => "Waiting for an answer.".to_owned(),
-        RunStatus::WaitingForTime { .. } => "Waiting for its time.".to_owned(),
+        RunStatus::WaitingForTime { until } => {
+            format!("Waiting until {}.", moment_words(until, zone))
+        }
         RunStatus::NeedsPerson {
             cannot_tell: true, ..
         } => "Needs you: Sovra cannot tell whether a step happened.".to_owned(),
@@ -927,8 +933,12 @@ mod tests {
     use crate::workflows::run::{Effect, RunEvent};
     use crate::workflows::testing::{Trial, asked_first, invoices, morning_with_a_yes, one_step};
 
+    fn seen(trial: &Trial) -> RunView {
+        run_view(&trial.state(), &trial.definition, &LocalZone::utc())
+    }
+
     fn states(trial: &Trial) -> Vec<(String, StepState, u32)> {
-        run_view(&trial.state(), &trial.definition)
+        seen(trial)
             .steps
             .into_iter()
             .map(|step| (step.number, step.state, step.tries))
@@ -951,7 +961,7 @@ mod tests {
     fn a_run_reads_back_step_by_step_as_it_goes() {
         use StepState::{Done, NeedsYou, NotYet, Running, Skipped};
         let mut trial = Trial::new(invoices());
-        let view = run_view(&trial.state(), &trial.definition);
+        let view = seen(&trial);
         assert_eq!(view.status, "Running.");
         assert!(view.steps.iter().all(|step| step.state == NotYet));
         assert_eq!(view.steps.len(), 5);
@@ -975,16 +985,13 @@ mod tests {
                 row("3", NotYet, 0),
             ]
         );
-        let first = &run_view(&trial.state(), &trial.definition).steps[0];
+        let first = &seen(&trial).steps[0];
         assert_eq!(first.started_at, Some(Timestamp(1_000)));
         assert_eq!(first.ended_at, Some(Timestamp(3_000)));
 
         let wait = trial.open_wait();
         assert_eq!(states(&trial)[2], row("2.1", NeedsYou, 1));
-        assert_eq!(
-            run_view(&trial.state(), &trial.definition).status,
-            "Waiting for an answer."
-        );
+        assert_eq!(seen(&trial).status, "Waiting for an answer.");
         trial.answer(&wait, Answer::Yes);
         let file = trial.run_step();
         trial.write(RunEvent::finished(
@@ -1003,7 +1010,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            run_view(&trial.state(), &trial.definition).status,
+            seen(&trial).status,
             "It finished. Every step that should run has run."
         );
     }
@@ -1023,10 +1030,7 @@ mod tests {
                 row("2", StepState::NotReached, 0)
             ]
         );
-        assert_eq!(
-            run_view(&trial.state(), &trial.definition).status,
-            "You said no, so it ended."
-        );
+        assert_eq!(seen(&trial).status, "You said no, so it ended.");
     }
 
     #[test]
@@ -1041,7 +1045,7 @@ mod tests {
         let question = trial.open_wait();
         assert_eq!(states(&trial)[1], row("2", StepState::CannotTell, 1));
         assert_eq!(
-            run_view(&trial.state(), &trial.definition).status,
+            seen(&trial).status,
             "Needs you: Sovra cannot tell whether a step happened."
         );
         // The person says it did happen.
@@ -1068,10 +1072,7 @@ mod tests {
         trial.write(RunEvent::failed(&second, "The service said no."));
         let question = trial.open_wait();
         assert_eq!(states(&trial), [row("1", StepState::NeedsYou, 2)]);
-        assert_eq!(
-            run_view(&trial.state(), &trial.definition).status,
-            "Needs you: a step did not work."
-        );
+        assert_eq!(seen(&trial).status, "Needs you: a step did not work.");
         trial.answer(
             &question,
             Answer::Decision {
@@ -1081,7 +1082,7 @@ mod tests {
         trial.act();
         assert_eq!(states(&trial), [row("1", StepState::Failed, 2)]);
         assert_eq!(
-            run_view(&trial.state(), &trial.definition).status,
+            seen(&trial).status,
             "It ended because a step could not be done. The service said no."
         );
     }
@@ -1107,10 +1108,15 @@ mod tests {
         assert!(rows[2..5].iter().all(|step| step.1 == Skipped), "{rows:?}");
         assert_eq!(rows[5], row("3", Waiting, 1));
         assert_eq!(rows[6], row("4", NotYet, 0));
-        assert_eq!(
-            run_view(&trial.state(), &trial.definition).status,
-            "Waiting for its time."
-        );
+        assert_eq!(seen(&trial).status, "Waiting until 1 January 1970 at 0:10.");
+        // The same moment on the clock of someone further east, where it may
+        // be another day.
+        let status = |minutes_east: i32| {
+            let zone = LocalZone::fixed_offset(minutes_east);
+            run_view(&trial.state(), &trial.definition, &zone).status
+        };
+        assert_eq!(status(4 * 60), "Waiting until 1 January 1970 at 4:10.");
+        assert_eq!(status(-30), "Waiting until 31 December 1969 at 23:40.");
         trial.now += 600_000;
         assert!(matches!(trial.act().as_slice(), [Effect::FireTimer { .. }]));
         assert!(matches!(trial.act().as_slice(), [Effect::Finish { .. }]));
@@ -1118,7 +1124,7 @@ mod tests {
         assert_eq!(rows[5], row("3", Done, 1));
         assert_eq!(rows[6], row("4", Done, 0));
         assert_eq!(
-            run_view(&trial.state(), &trial.definition).status,
+            seen(&trial).status,
             "It finished and said: \"Morning summary finished: Dry\"."
         );
     }
@@ -1129,7 +1135,7 @@ mod tests {
     fn a_step_still_ahead_says_not_yet_until_the_run_is_over() {
         let mut trial = Trial::new(asked_first("notify.show"));
         let ahead = |trial: &Trial| {
-            let step = run_view(&trial.state(), &trial.definition).steps.remove(1);
+            let step = seen(trial).steps.remove(1);
             (step.state.words(), step.why)
         };
         assert_eq!(ahead(&trial), ("Not yet", None));
@@ -1219,7 +1225,7 @@ mod tests {
             ),
         ];
         for (mut trial, before, after, why) in cases {
-            let first = |trial: &Trial| run_view(&trial.state(), &trial.definition).steps.remove(0);
+            let first = |trial: &Trial| seen(trial).steps.remove(0);
             assert_eq!(first(&trial).state, before, "{why}");
             trial.write(RunEvent::Stopped {
                 by: Who::Me,
@@ -1270,7 +1276,7 @@ mod tests {
     #[test]
     fn a_run_that_has_not_started_and_every_state_have_their_words() {
         let definition = one_step("notify.show");
-        let view = run_view(&RunState::default(), &definition);
+        let view = run_view(&RunState::default(), &definition, &LocalZone::utc());
         assert_eq!(view.status, "Not started yet.");
         assert_eq!(view.steps[0].state, StepState::NotYet);
         let words: Vec<&str> = [
@@ -1313,11 +1319,7 @@ mod tests {
 
     /// Why each step stands where it does, when it says so.
     fn whys(trial: &Trial) -> Vec<Option<String>> {
-        run_view(&trial.state(), &trial.definition)
-            .steps
-            .into_iter()
-            .map(|step| step.why)
-            .collect()
+        seen(trial).steps.into_iter().map(|step| step.why).collect()
     }
 
     #[test]

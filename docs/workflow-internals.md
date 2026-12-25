@@ -581,7 +581,10 @@ would do. A step still ahead says "Not yet" while the run is going and "Not
 reached" once it is over. "Refused" is only for what Sovra did not allow. A
 person's no is "Said no", with who said it and from where under the step, and
 silence that counts as a no is "Nobody answered". Each step also has its number
-of tries and its times, and the run has its status in a sentence.
+of tries and its times, and the run has its status in a sentence. A run that
+waits for a time says which, on the person's own clock: "Waiting until 25
+December 2026 at 9:05." `run_view` is given their time zone for that; the driver
+takes it from `WorkflowClock`, where the runtime puts this computer's zone.
 [Reading a trial back](#reading-a-trial-back) says what a "would do" step
 holds.
 

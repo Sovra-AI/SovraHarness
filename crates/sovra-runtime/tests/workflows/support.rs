@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sovra_core::Timestamp;
 use sovra_core::workflows::{
     ActedFrom, ActionCall, ActionCatalogue, ActionName, ActionOutcome, ActionRunner, ActionSpec,
     Answer, AskKind, AskStep, Comparison, Covered, Definition, DefinitionHash, DoStep, DueTimer,
@@ -23,6 +22,7 @@ use sovra_core::workflows::{
     StartClaim, Step, StepId, StoredJournal, Template, TriggerEventId, UndoDeclaration, UndoSource,
     Value, WaitFor, WaitOpened, WaitStep, When, Who, WorkflowError, WorkflowId, WorkflowStore,
 };
+use sovra_core::{LocalZone, Timestamp};
 use sovra_runtime::workflows::{
     DriverPorts, DriverSettings, MemoryDefinitions, StartOutcome, StartRequest, StartTrigger,
     TrialRequest, TrialStarted, WorkflowClock, WorkflowDriver,
@@ -1291,7 +1291,9 @@ impl Rig {
             clock: WorkflowClock::new(
                 move || Timestamp(now.load(Ordering::SeqCst)),
                 |at| Timestamp(at.0 - at.0.rem_euclid(DAY)),
-            ),
+            )
+            // Four hours east, so a time said in UTC by mistake is seen.
+            .in_zone(|| LocalZone::fixed_offset(4 * 60)),
             settings: DriverSettings {
                 // Short, so a test that forgets to ring the timer still ends.
                 longest_nap: Duration::from_millis(40),
