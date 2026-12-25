@@ -1,7 +1,7 @@
 //! What the step editor shows for what starts a workflow, and for the limits
 //! every workflow has.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::ButtonVariants as _, h_flex};
@@ -263,7 +263,7 @@ impl StepEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut parts = self.top_notes(&BTreeSet::new(), cx);
+        let mut parts = self.top_notes(&BTreeMap::new(), cx);
         let when = self.definition.when;
         let mut start =
             Self::section("workflow-step-start-part", "When it starts", cx).child(Self::choices(

@@ -19,7 +19,7 @@ mod parts;
 mod start;
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -1570,15 +1570,20 @@ impl StepEditor {
     }
 
     /// The input of a **Do** step a finding is about, when its words name one.
-    fn input_named(finding: &Finding, inputs: &BTreeSet<String>) -> Option<String> {
+    /// `inputs` is each input's saved name, and the label the words use for it.
+    fn input_named(finding: &Finding, inputs: &BTreeMap<String, String>) -> Option<String> {
         inputs
             .iter()
-            .find(|name| finding.message.contains(&format!("\"{name}\"")))
-            .cloned()
+            .find(|(_, label)| finding.message.contains(&format!("\"{label}\"")))
+            .map(|(name, _)| name.clone())
     }
 
     /// The findings to show beside the input called `input`.
-    pub(super) fn findings_beside(&self, input: &str, all: &BTreeSet<String>) -> Vec<&Finding> {
+    pub(super) fn findings_beside(
+        &self,
+        input: &str,
+        all: &BTreeMap<String, String>,
+    ) -> Vec<&Finding> {
         self.findings()
             .into_iter()
             .filter(|finding| Self::input_named(finding, all).as_deref() == Some(input))
@@ -1687,7 +1692,7 @@ impl StepEditor {
     /// What stands over the fields: a refusal that belongs to no field, what
     /// the last change did, and what the checker found that belongs to no
     /// field.
-    fn top_notes(&self, beside_fields: &BTreeSet<String>, cx: &App) -> Vec<AnyElement> {
+    fn top_notes(&self, beside_fields: &BTreeMap<String, String>, cx: &App) -> Vec<AnyElement> {
         let mut notes = Vec::new();
         if let Some(refused) = &self.refused
             && refused.subject == self.subject_key()
