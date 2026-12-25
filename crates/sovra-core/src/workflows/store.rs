@@ -305,8 +305,52 @@ pub enum StartClaim {
     Started,
     /// This event already started a run of this workflow. Nothing was written.
     AlreadyUsed {
+        /// That run. It may be one the store has forgotten since.
         run: RunId,
     },
+}
+
+/// A run that is over, as [`WorkflowStore::ended_runs`] names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndedRun {
+    pub run: RunId,
+    /// `None` when it is no longer known: the run's first entry could not be
+    /// read when its row was written. No list shows such a run.
+    pub started_at: Option<Timestamp>,
+}
+
+impl EndedRun {
+    /// The first of `runs`: the ones whose start is not known, then by when
+    /// each started, and by name among those that started at the same instant.
+    /// At most `limit`, never more than [`MAX_RUNS_LISTED`].
+    ///
+    /// This is the whole order of [`WorkflowStore::ended_runs`], written once.
+    pub fn first(mut runs: Vec<Self>, limit: usize) -> Vec<Self> {
+        runs.sort_by(|a, b| (a.started_at, &a.run).cmp(&(b.started_at, &b.run)));
+        runs.truncate(limit.min(MAX_RUNS_LISTED));
+        runs
+    }
+}
+
+/// Which runs a store may be asked to forget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forget {
+    /// Only one that is over. A run in progress is left exactly as it is.
+    OnlyEnded,
+    /// Also one that still counts as in progress. This is for a run nobody
+    /// can carry on or end, because its journal is damaged, of a workflow a
+    /// person deleted.
+    EvenUnfinished,
+}
+
+/// What came of asking a store to forget a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forgotten {
+    /// Nothing of the run is kept, whether or not anything was before.
+    Gone,
+    /// It is in progress, and was asked for with [`Forget::OnlyEnded`].
+    /// Nothing was removed.
+    InProgress,
 }
 
 /// A question waiting for an answer, in any run.
@@ -450,6 +494,33 @@ pub trait WorkflowStore: Send + Sync {
             }
         }
     }
+
+    /// Every workflow the store holds a run of, and how many: runs in
+    /// progress, trials, and runs no list shows are all counted.
+    async fn workflows_with_runs(&self) -> Result<Vec<(WorkflowId, u64)>, WorkflowError>;
+
+    /// Runs of `workflow` that are over, the ones that started first at the
+    /// front, trials included. [`EndedRun::first`] is the order in full. At
+    /// most `limit` come back, and never more than [`MAX_RUNS_LISTED`].
+    ///
+    /// Like a list, it is answered from each run's [`RunIndex`]. Unlike one,
+    /// it also names a run whose start is no longer known.
+    async fn ended_runs(
+        &self,
+        workflow: &WorkflowId,
+        limit: usize,
+    ) -> Result<Vec<EndedRun>, WorkflowError>;
+
+    /// Removes everything the store keeps of `run`, together or not at all:
+    /// its journal, the record of where that ends, and its index. From then on
+    /// no list, count or question here knows of it.
+    ///
+    /// **The event that started it stays used.** Whatever comes of a run, the
+    /// same event never starts another ([`StartClaim::AlreadyUsed`]).
+    ///
+    /// A run that is not there is [`Forgotten::Gone`], so what a crash cut
+    /// short is simply asked for again.
+    async fn forget_run(&self, run: &RunId, which: Forget) -> Result<Forgotten, WorkflowError>;
 
     /// Every question waiting for an answer.
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError>;
@@ -639,6 +710,48 @@ mod tests {
 
         async fn count_runs(&self, workflow: &WorkflowId) -> Result<u64, WorkflowError> {
             Ok(u64::try_from(self.listed(workflow).len()).unwrap())
+        }
+
+        async fn workflows_with_runs(&self) -> Result<Vec<(WorkflowId, u64)>, WorkflowError> {
+            let runs = self.runs.lock().unwrap();
+            let mut counted: BTreeMap<WorkflowId, u64> = BTreeMap::new();
+            for workflow in runs.values().filter_map(|kept| kept.workflow.as_ref()) {
+                *counted.entry(workflow.clone()).or_default() += 1;
+            }
+            Ok(counted.into_iter().collect())
+        }
+
+        async fn ended_runs(
+            &self,
+            workflow: &WorkflowId,
+            limit: usize,
+        ) -> Result<Vec<EndedRun>, WorkflowError> {
+            let runs = self.runs.lock().unwrap();
+            let ended = runs
+                .iter()
+                .filter(|(_, kept)| kept.workflow.as_ref() == Some(workflow))
+                .filter_map(|(run, kept)| Some((run, kept.index.as_ref()?)))
+                .filter(|(_, index)| !index.in_progress)
+                .map(|(run, index)| EndedRun {
+                    run: run.clone(),
+                    started_at: index.started_at,
+                })
+                .collect();
+            Ok(EndedRun::first(ended, limit))
+        }
+
+        async fn forget_run(&self, run: &RunId, which: Forget) -> Result<Forgotten, WorkflowError> {
+            let mut runs = self.runs.lock().unwrap();
+            let going = runs
+                .get(run)
+                .and_then(|kept| kept.index.as_ref())
+                .is_some_and(|index| index.in_progress);
+            if going && which == Forget::OnlyEnded {
+                return Ok(Forgotten::InProgress);
+            }
+            // `used` is not touched: the event stays used.
+            runs.remove(run);
+            Ok(Forgotten::Gone)
         }
 
         async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
@@ -1308,6 +1421,88 @@ mod tests {
         .unwrap();
         assert_eq!(rest.len(), 5);
         assert_eq!(rest.last().unwrap().run.as_str(), "run-000");
+    }
+
+    /// What forgetting a run takes away, and the two things it leaves: every
+    /// other run, and that the event was used.
+    #[test]
+    fn a_forgotten_run_is_gone_and_its_event_stays_used() {
+        let store = MemoryStore::default();
+        let workflow = one_step("notify.show").id;
+        for (run, at) in [("run-a", 1_000), ("run-b", 2_000), ("run-c", 3_000)] {
+            let mut journal = started(one_step("notify.show"), run, run, at, false);
+            to_its_end(&mut journal);
+            keep(&store, &journal);
+        }
+        let mut asking = started(asked_first("notify.show"), "run-d", "run-d", 500, false);
+        asking.open_wait();
+        assert_eq!(asking.definition.id, workflow);
+        keep(&store, &asking);
+        keep(&store, &started(invoices(), "other", "other", 100, false));
+
+        let kept = now_or_panic(store.workflows_with_runs()).unwrap();
+        assert_eq!(kept, [(invoices().id, 1), (workflow.clone(), 4)]);
+        // The run in progress is the oldest, and is not among those that are
+        // over.
+        let ended = now_or_panic(store.ended_runs(&workflow, 2)).unwrap();
+        assert_eq!(
+            ended,
+            [
+                EndedRun {
+                    run: RunId::from("run-a"),
+                    started_at: Some(Timestamp(1_000)),
+                },
+                EndedRun {
+                    run: RunId::from("run-b"),
+                    started_at: Some(Timestamp(2_000)),
+                },
+            ]
+        );
+
+        let first = RunId::from("run-a");
+        for _ in 0..2 {
+            // The second time there is nothing left to forget, as after a
+            // crash that came once it was done.
+            assert_eq!(
+                now_or_panic(store.forget_run(&first, Forget::OnlyEnded)).unwrap(),
+                Forgotten::Gone
+            );
+            assert_eq!(
+                now_or_panic(store.load(&first)),
+                Err(WorkflowError::NotFound("run-a".to_owned()))
+            );
+            let listed = now_or_panic(store.list_runs(&workflow, 10, None)).unwrap();
+            assert_eq!(names(&listed), ["run-c", "run-b", "run-d"]);
+            assert_eq!(now_or_panic(store.count_runs(&workflow)).unwrap(), 3);
+        }
+        // The event that started it starts nothing more.
+        let again = started(one_step("notify.show"), "run-z", "run-a", 9_000, false);
+        let state = again.state();
+        assert_eq!(
+            now_or_panic(store.start_run(
+                &workflow,
+                state.trigger().unwrap(),
+                &RunId::from("run-z"),
+                again.entries[0].clone(),
+                RunIndex::of(&state),
+            ))
+            .unwrap(),
+            StartClaim::AlreadyUsed { run: first }
+        );
+
+        // A run in progress stays, unless the caller says that an unfinished
+        // one may go too. Then its question goes with it.
+        let going = RunId::from("run-d");
+        assert_eq!(
+            now_or_panic(store.forget_run(&going, Forget::OnlyEnded)).unwrap(),
+            Forgotten::InProgress
+        );
+        assert_eq!(now_or_panic(store.open_waits()).unwrap().len(), 1);
+        assert_eq!(
+            now_or_panic(store.forget_run(&going, Forget::EvenUnfinished)).unwrap(),
+            Forgotten::Gone
+        );
+        assert_eq!(now_or_panic(store.open_waits()).unwrap(), []);
     }
 
     /// Every way a run can stand or end, as the list of runs shows it: the

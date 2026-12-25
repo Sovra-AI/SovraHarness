@@ -22,6 +22,8 @@ mod faults;
 mod files_seen;
 #[path = "workflows/from_a_phone.rs"]
 mod from_a_phone;
+#[path = "workflows/history.rs"]
+mod history;
 #[path = "workflows/refusals.rs"]
 mod refusals;
 #[path = "workflows/run_after_stop.rs"]

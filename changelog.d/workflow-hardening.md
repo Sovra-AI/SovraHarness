@@ -34,3 +34,11 @@
 - **Moving a file to another disk never loses what you just wrote.** If the
   original is changed while a workflow is moving it, Sovra keeps both files, says
   so and asks you what to do. Before, the changed original could be removed.
+- **Deleting a workflow deletes the history of its runs.** Before, everything a
+  workflow's runs had read, asked and been told stayed in Sovra's data folder
+  for ever. It now goes with the workflow, and a run that is still going is
+  stopped first. The history of workflows you deleted earlier goes the next time
+  Sovra starts. Files, notes and the workflow's chat stay.
+- **The history of runs no longer grows without end.** Sovra keeps the last
+  1,000 runs of each workflow. Beyond that the ones that started first are
+  deleted, never a run that has not ended and never one of today.

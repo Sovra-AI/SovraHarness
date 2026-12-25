@@ -422,8 +422,22 @@ turned off first, and the sheet offers **Turn it off**.
 
 Deleting takes the workflow off the Workflows page and out of
 [Artifacts](teams-and-artifacts.md). Sovra has no way to bring a deleted workflow back.
-What was saved of it stays in Sovra's data folder on this computer.
 The pane closes and the Workflows page says that it was deleted.
+
+The history of its runs is deleted too: what each run was given, what it gave
+back, its questions and your answers. A run that is still going is stopped
+first. These stay:
+
+- the files, folders and notes its runs made or moved;
+- its own chat;
+- the workflow as it was saved, in Sovra's data folder on this computer,
+  where no page shows it any more.
+
+### How many runs are kept
+
+Sovra keeps the last 1,000 runs of each workflow, tries included. When there
+are more, the ones that started first are deleted. A run that has not ended
+is never deleted this way, and neither is one that started today.
 
 ## Describe a task
 

@@ -17,11 +17,11 @@ use sovra_core::Timestamp;
 use sovra_core::workflows::{
     ActedFrom, ActionCall, ActionCatalogue, ActionName, ActionOutcome, ActionRunner, ActionSpec,
     Answer, AskKind, AskStep, Comparison, Covered, Definition, DefinitionHash, DoStep, DueTimer,
-    EditorOnly, EffectClass, FilesSeen, IfStep, Input, InputSpec, JournalEntry, JournalHead,
-    Limits, OnExpiry, OpenWait, Outcome, Part, Phrase, Reference, RepeatKey, RunCursor, RunEvent,
-    RunId, RunIndex, RunListing, SCHEMA_VERSION, Shape, StartClaim, Step, StepId, StoredJournal,
-    Template, TriggerEventId, UndoDeclaration, UndoSource, Value, WaitFor, WaitOpened, WaitStep,
-    When, Who, WorkflowError, WorkflowId, WorkflowStore,
+    EditorOnly, EffectClass, EndedRun, FilesSeen, Forget, Forgotten, IfStep, Input, InputSpec,
+    JournalEntry, JournalHead, Limits, MAX_RUNS_KEPT, OnExpiry, OpenWait, Outcome, Part, Phrase,
+    Reference, RepeatKey, RunCursor, RunEvent, RunId, RunIndex, RunListing, SCHEMA_VERSION, Shape,
+    StartClaim, Step, StepId, StoredJournal, Template, TriggerEventId, UndoDeclaration, UndoSource,
+    Value, WaitFor, WaitOpened, WaitStep, When, Who, WorkflowError, WorkflowId, WorkflowStore,
 };
 use sovra_runtime::workflows::{
     DriverPorts, DriverSettings, MemoryDefinitions, StartOutcome, StartRequest, StartTrigger,
@@ -159,6 +159,8 @@ enum Down {
     Lists,
     /// No run can be started. A stop of everything is remembered as one.
     Starts,
+    /// No run can be forgotten.
+    Forgets,
 }
 
 #[derive(Default)]
@@ -179,6 +181,8 @@ pub(crate) struct Disk {
     /// An append is being held.
     holding: AtomicBool,
     go_on: Notify,
+    /// How often a store was asked to forget a run.
+    asked_to_forget: AtomicU64,
 }
 
 impl Disk {
@@ -239,6 +243,25 @@ impl Disk {
     /// No run can be started from now on, or all can again.
     pub(crate) fn break_starts(&self, broken: bool) {
         self.set(Down::Starts, broken);
+    }
+
+    /// No run can be forgotten from now on, or all can again.
+    pub(crate) fn break_forgetting(&self, broken: bool) {
+        self.set(Down::Forgets, broken);
+    }
+
+    pub(crate) fn times_asked_to_forget(&self) -> u64 {
+        self.asked_to_forget.load(Ordering::SeqCst)
+    }
+
+    /// The run this press of **Run** was used for, whether or not anything is
+    /// kept of it.
+    pub(crate) fn used_by(&self, workflow: &WorkflowId, press: &str) -> Option<RunId> {
+        let event = TriggerEventId::by_hand(press);
+        lock(&self.kept)
+            .used
+            .get(&(workflow.clone(), event))
+            .cloned()
     }
 
     /// The store fails right after the next run has written its end, and
@@ -510,6 +533,58 @@ impl WorkflowStore for Store {
     async fn count_runs(&self, workflow: &WorkflowId) -> Result<u64, WorkflowError> {
         self.life.alive().await;
         Ok(u64::try_from(self.disk.listed(workflow).len()).unwrap_or(u64::MAX))
+    }
+
+    async fn workflows_with_runs(&self) -> Result<Vec<(WorkflowId, u64)>, WorkflowError> {
+        self.life.alive().await;
+        let kept = lock(&self.disk.kept);
+        let mut counted: BTreeMap<WorkflowId, u64> = BTreeMap::new();
+        for kept in kept.runs.values() {
+            *counted.entry(kept.workflow.clone()).or_default() += 1;
+        }
+        Ok(counted.into_iter().collect())
+    }
+
+    async fn ended_runs(
+        &self,
+        workflow: &WorkflowId,
+        limit: usize,
+    ) -> Result<Vec<EndedRun>, WorkflowError> {
+        self.life.alive().await;
+        let kept = lock(&self.disk.kept);
+        let ended = kept
+            .runs
+            .iter()
+            .filter(|(_, kept)| kept.workflow == *workflow && !kept.index.in_progress)
+            .map(|(run, kept)| EndedRun {
+                run: run.clone(),
+                started_at: kept.index.started_at,
+            })
+            .collect();
+        Ok(EndedRun::first(ended, limit))
+    }
+
+    async fn forget_run(&self, run: &RunId, which: Forget) -> Result<Forgotten, WorkflowError> {
+        self.life.alive().await;
+        self.disk.asked_to_forget.fetch_add(1, Ordering::SeqCst);
+        if self.disk.is_down(Down::Forgets) {
+            return Err(WorkflowError::Backend("the test broke the disk".to_owned()));
+        }
+        {
+            let mut kept = lock(&self.disk.kept);
+            let going = kept
+                .runs
+                .get(run)
+                .is_some_and(|kept| kept.index.in_progress);
+            if going && which == Forget::OnlyEnded {
+                return Ok(Forgotten::InProgress);
+            }
+            if kept.runs.remove(run).is_none() {
+                return Ok(Forgotten::Gone);
+            }
+        }
+        self.life.wrote().await;
+        Ok(Forgotten::Gone)
     }
 
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
@@ -1062,6 +1137,8 @@ pub(crate) struct Rig {
     open: Mutex<BTreeMap<WorkflowId, Arc<Definition>>>,
     /// What the next driver, and its runner, know of the actions.
     catalogue: Mutex<ActionCatalogue>,
+    /// How many runs of one workflow the next driver keeps.
+    runs_kept: AtomicU64,
 }
 
 /// No test ends well if a trial run ever had the runner do anything but read
@@ -1088,7 +1165,19 @@ impl Rig {
             kept: Mutex::new(BTreeMap::new()),
             open: Mutex::new(BTreeMap::new()),
             catalogue: Mutex::new(catalogue()),
+            runs_kept: AtomicU64::new(MAX_RUNS_KEPT),
         }
+    }
+
+    /// No more than this many runs of one workflow are kept, from the next
+    /// driver on.
+    pub(crate) fn keep_only(&self, runs: u64) {
+        self.runs_kept.store(runs, Ordering::SeqCst);
+    }
+
+    /// A person deletes this workflow.
+    pub(crate) fn delete(&self, workflow: &str) {
+        lock(&self.definitions).delete(&WorkflowId::from(workflow));
     }
 
     /// What Sovra knows of the actions from the next driver on.
@@ -1210,6 +1299,7 @@ impl Rig {
                 settle_wait: Duration::from_millis(200),
                 save_pause: Duration::from_millis(2),
                 start_wait: START_WAIT,
+                runs_kept: self.runs_kept.load(Ordering::SeqCst),
                 ..DriverSettings::default()
             },
         })

@@ -21,6 +21,7 @@ use tokio::task::{JoinHandle, JoinSet};
 
 use super::control::{Damaged, EveryStop};
 use super::copies::TrialCopies;
+use super::history::{HistoryNote, keep_history};
 use super::run::{RunEnd, RunExit, RunFacts, Seed, Shared, Turn, carry, sentence};
 use super::signals::{AnswerAsk, Mailbox, Pending, Said, StoppedBy};
 use super::timers::{TimerBell, keep_time};
@@ -107,6 +108,7 @@ enum Request {
 struct Owned {
     supervisor: JoinHandle<()>,
     timer: JoinHandle<()>,
+    history: JoinHandle<()>,
 }
 
 impl Drop for Owned {
@@ -115,6 +117,7 @@ impl Drop for Owned {
         // in flight is found unfinished by the next driver, as after a crash.
         self.supervisor.abort();
         self.timer.abort();
+        self.history.abort();
     }
 }
 
@@ -215,13 +218,21 @@ impl WorkflowDriver {
             bell,
             due_tx,
         ));
+        let (note_tx, notes) = mpsc::channel(16);
+        // Listening before any run can end.
+        let ends = shared.notices.subscribe();
         let supervisor = Supervisor::new(Arc::clone(&shared), unfinished, stopped);
-        let supervisor = handle.spawn(supervisor.run(inbox, due));
+        let supervisor = handle.spawn(supervisor.run(inbox, due, notes));
+        let history = handle.spawn(keep_history(Arc::clone(&shared), ends, note_tx));
         Ok(Self {
             inner: Arc::new(Inner {
                 shared,
                 requests,
-                _owned: Owned { supervisor, timer },
+                _owned: Owned {
+                    supervisor,
+                    timer,
+                    history,
+                },
             }),
         })
     }
@@ -600,6 +611,8 @@ struct Supervisor {
     limbo: BTreeMap<RunId, Pending>,
     known: BTreeMap<RunId, Known>,
     set_aside: BTreeMap<RunId, SetAside>,
+    /// Runs nothing is kept of any more, whose task has not ended yet.
+    forgotten: BTreeSet<RunId>,
     not_run: VecDeque<NotRun>,
     /// The stop that is in force, while everything is stopped.
     stopped: Option<EveryStop>,
@@ -640,6 +653,7 @@ impl Supervisor {
             limbo: BTreeMap::new(),
             known: BTreeMap::new(),
             set_aside: BTreeMap::new(),
+            forgotten: BTreeSet::new(),
             not_run: VecDeque::new(),
             stopped,
             unwritten: None,
@@ -657,6 +671,7 @@ impl Supervisor {
         mut self,
         mut inbox: mpsc::Receiver<Request>,
         mut due: mpsc::Receiver<Vec<RunId>>,
+        mut notes: mpsc::Receiver<HistoryNote>,
     ) {
         loop {
             self.fill_slots();
@@ -671,6 +686,7 @@ impl Supervisor {
                     }
                 }
                 Some(runs) = due.recv() => self.due(runs),
+                Some(note) = notes.recv() => self.heed(note).await,
                 Some(joined) = self.tasks.join_next_with_id(), if !self.tasks.is_empty() => {
                     self.joined(joined).await;
                 }
@@ -1176,6 +1192,7 @@ impl Supervisor {
                 };
                 tracing::error!(run = %run, panicked = error.is_panic(), "workflow run task ended without an answer");
                 self.active.remove(&run);
+                self.forgotten.remove(&run);
                 if let Some(waiting) = self.limbo.remove(&run) {
                     waiting.refuse(&DriverError::Closed);
                 }
@@ -1203,6 +1220,7 @@ impl Supervisor {
             left: mut waiting,
         } = exit;
         self.active.remove(&run);
+        let forgotten = self.forgotten.remove(&run);
         if let Some(more) = self.limbo.remove(&run) {
             waiting.merge(more);
         }
@@ -1271,7 +1289,9 @@ impl Supervisor {
                     .or(recovered)
                     .or_else(|| self.set_aside.get(&run).map(|aside| aside.workflow.clone()));
                 if let Some(workflow) = workflow {
-                    self.set_run_aside(run, workflow.clone(), why, reason);
+                    if !forgotten {
+                        self.set_run_aside(run, workflow.clone(), why, reason);
+                    }
                     self.give_the_next_its_turn(&workflow);
                 }
             }
@@ -1528,6 +1548,39 @@ impl Supervisor {
         Ok(waiting)
     }
 
+    /// What became of the history, as far as it concerns runs in progress.
+    async fn heed(&mut self, note: HistoryNote) {
+        match note {
+            HistoryNote::Deleted(workflow) => {
+                // Whoever deleted it stopped its runs with it. Where they were
+                // is in the workflow's own record, and what these runs are
+                // told goes with them as soon as they are over.
+                let by = StoppedBy {
+                    who: Who::Me,
+                    from: ActedFrom::ThisComputer,
+                };
+                match self.stop_runs(Some(&workflow), &by).await {
+                    // Each stop is kept until its run's journal has it.
+                    Ok(stopped) => {
+                        tracing::info!(%workflow, runs = stopped.len(), "the runs of a deleted workflow are stopped");
+                    }
+                    // Then this driver carries no run of it either.
+                    Err(error) => {
+                        tracing::warn!(%workflow, %error, "the runs of a deleted workflow could not be listed");
+                    }
+                }
+            }
+            HistoryNote::Forgotten(run) => {
+                self.set_aside.remove(&run);
+                // Its task may have read it before it went, and would now set
+                // it aside.
+                if self.active.contains_key(&run) {
+                    self.forgotten.insert(run);
+                }
+            }
+        }
+    }
+
     async fn stop_everything(&mut self, by: StoppedBy) -> (Result<(), WorkflowError>, Waiting) {
         // In force at once, whatever the store says next. Its name is new
         // each time, so whoever lifts a stop lifts the one they were shown.
@@ -1612,7 +1665,7 @@ impl Supervisor {
 }
 
 /// Sleeps until `at`, or for ever when there is nothing to wait for.
-async fn sleep_until(at: Option<tokio::time::Instant>) {
+pub(super) async fn sleep_until(at: Option<tokio::time::Instant>) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,

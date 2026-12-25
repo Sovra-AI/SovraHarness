@@ -35,9 +35,10 @@ use sovra_core::workflow_runs::{
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Choice, DoStep,
-    DueTimer, Edit, Input, JournalEntry, OnExpiry, OpenWait, RepeatKey, RunCursor, RunId, RunIndex,
-    RunListing, SequenceRef, Slot, StartClaim, Step, StepId, StepState, StoredJournal, Template,
-    TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore, builtin_actions,
+    DueTimer, Edit, EndedRun, Forget, Forgotten, Input, JournalEntry, OnExpiry, OpenWait,
+    RepeatKey, RunCursor, RunId, RunIndex, RunListing, SequenceRef, Slot, StartClaim, Step, StepId,
+    StepState, StoredJournal, Template, TriggerEventId, Value, Who, WorkflowError, WorkflowId,
+    WorkflowStore, builtin_actions,
 };
 use sovra_core::{AgUiEvent, AgentConfig, Command, Event, MemoryStore, Timestamp};
 use sovra_files::LocalWorkflowFiles;
@@ -174,6 +175,25 @@ impl WorkflowStore for WhileAlive {
     async fn count_runs(&self, workflow: &WorkflowId) -> Result<u64, WorkflowError> {
         self.life.check()?;
         self.store.count_runs(workflow).await
+    }
+
+    async fn workflows_with_runs(&self) -> Result<Vec<(WorkflowId, u64)>, WorkflowError> {
+        self.life.check()?;
+        self.store.workflows_with_runs().await
+    }
+
+    async fn ended_runs(
+        &self,
+        workflow: &WorkflowId,
+        limit: usize,
+    ) -> Result<Vec<EndedRun>, WorkflowError> {
+        self.life.check()?;
+        self.store.ended_runs(workflow, limit).await
+    }
+
+    async fn forget_run(&self, run: &RunId, which: Forget) -> Result<Forgotten, WorkflowError> {
+        self.life.check()?;
+        self.store.forget_run(run, which).await
     }
 
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {

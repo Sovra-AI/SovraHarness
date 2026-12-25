@@ -1276,8 +1276,34 @@ How the adapter keeps and answers it:
 
 | Index on `workflow_run` | Answers |
 | --- | --- |
-| `workflow_run_listed (workflow, listed, started_at, run_key)` | `list_runs`, `latest_runs`, `count_runs`, `count_runs_after` |
+| `workflow_run_listed (workflow, listed, started_at, run_key)` | `list_runs`, `latest_runs`, `count_runs`, `count_runs_after`, `ended_runs` |
 | `workflow_run_started (workflow, trial, started_at)` | `runs_started_since` |
+
+### Forgetting a run
+
+| Port method | Gives |
+| --- | --- |
+| `workflows_with_runs()` | Every workflow the store holds a run of, and how many: runs in progress, trials and runs no list shows are all counted |
+| `ended_runs(workflow, limit)` | Runs of a workflow that are over, the ones that started first at the front (`EndedRun::first`), at most `MAX_RUNS_LISTED` at once |
+| `forget_run(run, which)` | Removes everything kept of a run: `Gone`, or `InProgress` and nothing removed |
+
+- **A run goes whole or not at all.** The adapter removes its entries, its
+  questions, its timers and its row in one transaction. No list, count or
+  question knows of it afterwards.
+- **The event that started it stays used.** Its row in `workflow_trigger` is
+  not touched, so the same event never starts a second run. The answer
+  `AlreadyUsed` may name a run nothing is kept of.
+- **A run in progress is not removed** with `Forget::OnlyEnded`. The adapter
+  reads whether it is over from the row every writer of the run also writes,
+  in the transaction that removes it. So a run is never removed under an entry
+  that is being written, and an entry for a run that is gone is refused.
+  `Forget::EvenUnfinished` is for a run nobody can end, because its journal is
+  damaged, of a workflow a person deleted.
+- **Asking twice does no harm.** A run that is not there is `Gone`, so
+  whatever a crash cut short is asked for again.
+
+Which runs go is not the store's to decide
+([What is kept of runs that are over](#what-is-kept-of-runs-that-are-over)).
 
 ### A folder whose runs were written before the list existed
 
@@ -1388,6 +1414,7 @@ none of its own: in the app that is
 | `driver.rs` | `WorkflowDriver`, the handle, and the one task behind it that decides starts, turns and who gets a stop or an answer |
 | `run.rs` | The task that carries one run: ask `next`, write the entry, act, write how it ended |
 | `timers.rs` | The one timer of the whole driver |
+| `history.rs` | The one task that lets go of runs that are over |
 | `gate.rs` | What the driver refuses by itself until the gate exists |
 | `control.rs` | Where "stop everything" is remembered |
 | `copies.rs` | The copies of workflows that trial runs are run on |
@@ -1413,6 +1440,7 @@ the action catalogue, a `DefinitionSource`, a clock and a few waiting times.
   asks for that one. `MemoryDefinitions` keeps versions in memory for tests;
   the real source is the desk's `DeskDefinitions`
   ([Asking the desk from inside Sovra](#asking-the-desk-from-inside-sovra)).
+  It also says which workflows a person deleted, and when one is.
 - **`WorkflowClock`** says what time it is and where the person's day starts.
   The driver reads no other clock, so a test moves time by hand.
 
@@ -1438,7 +1466,8 @@ does it and `from` is where they are
 | `recovered()`, `look_at_timers()`, `shutdown()` | Wait until unfinished runs are read back; look at the clock now; stop |
 
 A notice is small: which run, which workflow, how many entries its journal
-now holds, and whether it started, asked, ended or was set aside. It never
+now holds, and whether it started, asked, ended, was set aside or was
+forgotten. It never
 holds what an entry holds. A subscriber that falls more than 256 notices
 behind is told how many it missed and reads again.
 
@@ -1647,6 +1676,37 @@ and reads each one back, sixteen at a time.
   cannot hand over is tried again every five seconds and counts as not read
   back until it is.
 
+### What is kept of runs that are over
+
+One task (`history.rs`) holds the history to two rules. It looks when a driver
+starts, when a run ends and when a workflow is deleted, and sleeps in between.
+No run waits for it.
+
+- **At most `MAX_RUNS_KEPT` (1,000) runs of a workflow are kept**, trials
+  included. Beyond it the ones that started first go. `runs_to_forget` in the
+  core is the whole rule. A run in progress is never named by it, and neither
+  is one that started today: what a workflow may still do today is counted
+  from the runs that are kept. So a workflow can hold more than the limit
+  until the day is over, and it is looked at again when its next run ends or
+  when Sovra next starts.
+- **Nothing is kept of the runs of a deleted workflow.** Those in progress are
+  told to stop, end like any stopped run, and go when their end is in the
+  journal. One whose journal is damaged can never end and goes at once.
+
+What it does rests on what is certain:
+
+- **Only a workflow that was deleted counts as deleted.**
+  `DefinitionSource::deleted_among` names a workflow when a person deleted it.
+  One that cannot be found or read is not named, and keeps its history.
+- **Nothing is written down about being half-way.** Each run goes in one
+  transaction. A driver that starts looks at every workflow, so it finds the
+  runs a closed Sovra left and lets go of them. The same look brings a folder
+  from before there was a limit within it, and removes the history of
+  workflows that were deleted before that did so.
+- **A store that fails is asked again**, after `retry_nap`.
+- **Each run that goes is told of** with a notice (`RunChange::Forgotten`), so
+  a list and a count on a screen are read again.
+
 ### Two copies of Sovra on one store
 
 The copy that started later has the higher number and owns every run. The
@@ -1750,6 +1810,11 @@ through its API and read the journal and what the runner saw.
   none is called twice.
 - A step that is given more than a run's history keeps ends the run before
   its action is called. A start with too much is refused and writes nothing.
+- Runs beyond the limit go from the first, and none of today, none in
+  progress and none of another workflow. A deleted workflow leaves no run
+  behind, whether it was over, waiting for an answer, waiting its turn or
+  damaged. Killed after two of five runs had gone, the next driver removes the
+  other three. A workflow that is only missing keeps its history.
 - Run pressed after Stop begins only when the stopped run is over: with a last
   step that takes nearly all its time, one that never answers, one whose end
   the disk lost, a second and a third press on Stop, and Sovra killed on the
@@ -1823,7 +1888,9 @@ A workflow is an artifact of the kind **Workflow** (`ArtifactKind::Workflow`).
   version holds, and before the helper changes what a person made. An
   ordinary edit adds none. A version whose text is already kept is not kept
   twice.
-- **Deleting** is the artifact's soft delete.
+- **Deleting** is the artifact's soft delete, after the record says that it
+  was deleted. The driver then lets go of the history of its runs
+  ([What is kept of runs that are over](#what-is-kept-of-runs-that-are-over)).
 
 On the Artifacts page a workflow is listed under **Workflows** and opens as
 source. It is not run from there, and **Edit** is not offered: the runtime
@@ -1846,7 +1913,7 @@ workflow, so both live here:
 | `turned_off` | Where and when it was turned off, while it is off: at this computer, or on which phone. |
 | `since_version` | Whether the person, the helper or both have changed the working copy since the last version. |
 | `phones_since_version` | The paired phones the person changed it from since the last version, or accepted a suggestion on, by the names the person gave them. At most five. |
-| `deleted` | Where and when it was deleted. The record stays behind a deleted workflow. The place is missing for one deleted from the Artifacts page. |
+| `deleted` | Where and when it was deleted. The record stays behind a deleted workflow, and the history of its runs is removed because it says so. The place is missing for one deleted from the Artifacts page. It means nothing on a workflow that is still there. |
 | `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before and from which phones, what it can do that the version before could not (as sentences), and why it was kept. |
 | `proposals` | The helper's suggestions that wait: the edits, and when. |
 | `revision` | Counts saves, so an old copy is never written over a newer one. |
@@ -1870,6 +1937,9 @@ between them leaves nothing wrong:
   version that names someone who changed nothing.
 - A version is added to the artifact before the record says it is in use, so
   the version in use can always be found.
+- The record says that a workflow was deleted before the artifact is. The
+  worst case is a workflow that is still there and a note that is not
+  believed. The other way round, the history of its runs would stay for ever.
 - An accepted suggestion is applied before it is taken off the list. If
   Sovra closes in between, the suggestion is found not to fit any more and is
   taken away.
@@ -2181,7 +2251,9 @@ caller.
 - **`DeskDefinitions` is the driver's `DefinitionSource`.** It finds a version
   by hash among the kept versions, so a run that started before the latest
   turn-on still finds its own. A version never changes once kept, so the
-  last 64 asked for stay at hand.
+  last 64 asked for stay at hand. It says a workflow was deleted
+  (`deleted_among`) when the workflow is no longer there and its record says
+  so. A workflow with no record, or one that cannot be read, is not named.
 
 
 

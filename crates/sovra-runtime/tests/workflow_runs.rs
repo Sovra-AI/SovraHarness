@@ -38,6 +38,8 @@ use sovra_runtime::{
 use crate::workflow_desk::{DiskStore, Events, pause, recv, stop, wait_ready};
 use crate::workflows::support::{Disk, Life, Store};
 
+mod history;
+
 // ---------------------------------------------------------------------------
 // A runner that does what it is told and writes down what it was asked
 // ---------------------------------------------------------------------------

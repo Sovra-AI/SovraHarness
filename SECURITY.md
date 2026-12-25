@@ -406,9 +406,18 @@ down where a change, a yes to a suggestion or a delete was made.
 
 **What is kept.** Every run, a try too, keeps a history in Sovra's data folder. It holds what each
 step was given and gave back: file names, up to 128 KB of text from each file read, the
-words of questions, and your answers. It is not encrypted. This version has no way to
-delete it and no limit on how much is kept, and deleting a workflow does not remove it.
-Other programs running under your account can read it and change it.
+words of questions, and your answers. It is not encrypted. Other programs running under
+your account can read it and change it.
+
+- Deleting a workflow deletes the history of all its runs. A run that is still going is
+  stopped first.
+- Sovra keeps at most 1,000 runs of one workflow. When there are more, the ones that
+  started first are deleted. A run that has not ended is never deleted this way, and
+  neither is one that started today, so a very busy day can go over the limit.
+- The limit counts runs, not space, and there is no way to delete the history of one run.
+- Something stays: the names of the events that started the runs, so that an old event
+  cannot start a second run, and the deleted workflow itself, which no page shows any
+  more. The files and notes a run made and the workflow's own chat stay where they are.
 
 **Be careful about these things.**
 

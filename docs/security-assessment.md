@@ -1140,9 +1140,35 @@ Three of these only put another back and cannot be steps.
 ([store](../crates/sovra-store-surreal/src/workflows.rs)): what each step was given and
 gave back, up to 128 KB of text from each file read, file names, a fingerprint of each
 file moved, copied or asked about, the words of questions, and answers. It is not
-encrypted. No code deletes it, there is no limit on its total size, and deleting a workflow marks the saved
-workflow as deleted and leaves its history. The chain that finds damage has no secret in
-it. A program running under the same account can write a new history that passes.
+encrypted. The chain that finds damage has no secret in it. A program running under the
+same account can write a new history that passes.
+
+**What is deleted, and what stays.** Deleting a workflow deletes the history of its runs,
+and a workflow keeps at most 1,000 runs, the ones that started first going first
+([rule](../crates/sovra-core/src/workflows/history.rs),
+[driver](../crates/sovra-runtime/src/workflows/history.rs)). Each run goes in one
+transaction, whole or not at all, and what a closed Sovra left is finished at the next
+start. A run in progress is stopped, and ends, before anything of it goes. A workflow
+counts as deleted only when its own record says so and it is no longer there, so one that
+cannot be read keeps its history. These limits remain:
+
+- The limit is on the number of runs, not on their size, and every run of the present day
+  is kept on top of it.
+- The history of one run cannot be deleted by itself.
+- The names of used events stay, so that an old event cannot start a second run. So do the
+  deleted workflow, marked as deleted, and the desk's record of who deleted it and when.
+- A workflow whose own record is missing or unreadable, and that is deleted from the
+  Artifacts page, keeps its history: nothing says for certain that it was the desk's.
+- Rows are removed from the database. Sovra does not make the database rewrite its files,
+  so the removed text may stay in them for a time. How long has not been measured.
+
+Tests: `a_forgotten_run_leaves_nothing_but_the_event_it_used`,
+`a_removal_that_breaks_off_leaves_the_run_whole`,
+`beyond_the_limit_the_runs_that_started_first_go_and_none_of_today`,
+`a_run_in_progress_stays_however_old_it_is`,
+`a_history_that_was_half_removed_is_finished_at_the_next_start`,
+`a_workflow_that_is_only_missing_keeps_its_history`,
+`deleting_a_workflow_deletes_the_history_of_its_runs_and_of_no_other`.
 
 **What leaves by another way.** The AI a chat uses gets a workflow's names, steps and full
 folder locations when the helper reads or builds it. In a workflow's own chat, the AI
@@ -1222,8 +1248,8 @@ cut in the middle of a write, and a folder shared from another computer are list
 
 **Not built.** Connected services, web requests, model steps, code steps and devices in a
 workflow; the check that would decide what may leave and to where; marks that follow
-text from outside; putting a step back; starting at a set time; deleting run history; and
-the screens for running, trying, watching and answering. The card says "There is a way
+text from outside; putting a step back; starting at a set time; deleting the history of
+one run; and the screens for running, trying, watching and answering. The card says "There is a way
 back, but Sovra cannot do it for you yet" of a change whose way back is known. None of
 those later parts is assessed here.
 

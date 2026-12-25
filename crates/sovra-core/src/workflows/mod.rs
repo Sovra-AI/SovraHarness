@@ -37,6 +37,8 @@
 //!   out ([`ActionRunner`]);
 //! - `store.rs`: the storage port a driver appends to ([`WorkflowStore`]),
 //!   and what a list of a workflow's runs holds ([`RunListing`]);
+//! - `history.rs`: how many runs of a workflow are kept, and which go
+//!   ([`runs_to_forget`]);
 //! - `summary.rs`: the one writer of every sentence about a workflow, and
 //!   the "What this can do" card ([`sentences`], [`can_do_card`]);
 //! - `view.rs`: a run read back step by step for a person ([`run_view`]);
@@ -72,6 +74,7 @@ mod earlier;
 mod edit;
 mod effects;
 mod flow;
+mod history;
 mod run;
 mod seen;
 mod shown;
@@ -123,6 +126,7 @@ pub use flow::{
     FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, FlowTail, LineEnd, Mark, Neighbours,
     UndoItem, UndoLane, layout, slot_at,
 };
+pub use history::{MAX_RUNS_KEPT, runs_to_forget};
 pub use run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry,
     JournalEntry, JournalHead, LimitHit, Lost, NotDone, NotRunReason, Occurrence, Outcome,
@@ -137,8 +141,9 @@ pub use shown::in_quotes;
 pub(crate) use shown::inside_quotes;
 pub use start_time::{ClockTime, MAX_START_GAP_MS, StartDay, StartTime};
 pub use store::{
-    DueTimer, MAX_LISTED_WORDS_BYTES, MAX_RUNS_LISTED, OpenWait, RunCursor, RunEnding, RunIndex,
-    RunListing, RunProgress, RunSummary, StartClaim, StoredJournal, WorkflowStore,
+    DueTimer, EndedRun, Forget, Forgotten, MAX_LISTED_WORDS_BYTES, MAX_RUNS_LISTED, OpenWait,
+    RunCursor, RunEnding, RunIndex, RunListing, RunProgress, RunSummary, StartClaim, StoredJournal,
+    WorkflowStore,
 };
 pub use summary::{CanDoCard, Sentence, can_do_card, people_words, result_words, sentences};
 pub use trial_report::{TrialNote, TrialNoteKind, TrialResult, trial_notes, trial_result};

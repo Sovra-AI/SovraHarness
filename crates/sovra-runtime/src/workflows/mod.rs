@@ -9,7 +9,9 @@
 //! - one timer for the whole driver ([`timers`]), which sleeps until the
 //!   earliest moment any run must be looked at again;
 //! - taking over the runs an earlier Sovra left unfinished;
-//! - stopping one run, every run of one workflow, or everything.
+//! - stopping one run, every run of one workflow, or everything;
+//! - letting go of runs that are over ([`history`]): the oldest of a workflow
+//!   that has more than are kept, and all of one that was deleted.
 //!
 //! Everything it needs arrives through [`DriverPorts`]. It names no database,
 //! carries out no action itself, and reads no clock but the one it is given.
@@ -21,22 +23,24 @@ mod control;
 mod copies;
 mod driver;
 mod gate;
+mod history;
 mod run;
 mod signals;
 mod timers;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use sovra_core::workflow_runs::{EverythingStopped, WAITS_FOR_A_STOPPED_RUN};
 use sovra_core::workflows::{
-    ActedFrom, ActionCatalogue, ActionRunner, Definition, DefinitionHash, NotRunReason, RunId,
-    RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult, TriggerEventId, Value, Who,
-    WorkflowError, WorkflowId, WorkflowStore,
+    ActedFrom, ActionCatalogue, ActionRunner, Definition, DefinitionHash, MAX_RUNS_KEPT,
+    NotRunReason, RunId, RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult,
+    TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
 };
 use sovra_core::{LocalZone, Timestamp};
+use tokio::sync::Notify;
 
 pub use driver::{Notices, Stopped, StoppedEverything, WorkflowDriver};
 
@@ -54,12 +58,29 @@ pub trait DefinitionSource: Send + Sync {
         workflow: &WorkflowId,
         hash: DefinitionHash,
     ) -> Result<Option<Arc<Definition>>, WorkflowError>;
+
+    /// Which of `workflows` a person deleted.
+    ///
+    /// Everything kept of the runs of a workflow named here is removed for
+    /// good. So only one that is known to have been deleted is named: one
+    /// that cannot be read, or that was never heard of, is left out, and a
+    /// source that cannot tell just now says so with an error.
+    async fn deleted_among(
+        &self,
+        workflows: BTreeSet<WorkflowId>,
+    ) -> Result<BTreeSet<WorkflowId>, WorkflowError>;
+
+    /// Returns once a workflow was deleted since this last returned. Dropping
+    /// it before then misses nothing. Only the driver listens here.
+    async fn one_was_deleted(&self);
 }
 
 /// Workflow versions kept in memory.
 #[derive(Debug, Default)]
 pub struct MemoryDefinitions {
     kept: Mutex<BTreeMap<(WorkflowId, DefinitionHash), Arc<Definition>>>,
+    deleted: Mutex<BTreeSet<WorkflowId>>,
+    one_was_deleted: Notify,
 }
 
 impl MemoryDefinitions {
@@ -76,6 +97,19 @@ impl MemoryDefinitions {
             .insert((definition.id.clone(), hash), Arc::new(definition));
         hash
     }
+
+    /// Forgets every version of this workflow and says that it was deleted.
+    pub fn delete(&self, workflow: &WorkflowId) {
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(id, _), _| id != workflow);
+        self.deleted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(workflow.clone());
+        self.one_was_deleted.notify_one();
+    }
 }
 
 #[async_trait]
@@ -91,6 +125,18 @@ impl DefinitionSource for MemoryDefinitions {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&(workflow.clone(), hash))
             .cloned())
+    }
+
+    async fn deleted_among(
+        &self,
+        workflows: BTreeSet<WorkflowId>,
+    ) -> Result<BTreeSet<WorkflowId>, WorkflowError> {
+        let deleted = self.deleted.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(workflows.intersection(&deleted).cloned().collect())
+    }
+
+    async fn one_was_deleted(&self) {
+        self.one_was_deleted.notified().await;
     }
 }
 
@@ -177,6 +223,10 @@ pub struct DriverSettings {
     /// How many notices a subscriber may fall behind before it is told it
     /// missed some.
     pub notices_kept: usize,
+    /// The most runs of one workflow that are kept, tries included. The ones
+    /// that started first go when it has more, and none that started today
+    /// ([`runs_to_forget`](sovra_core::workflows::runs_to_forget)).
+    pub runs_kept: u64,
 }
 
 impl Default for DriverSettings {
@@ -192,6 +242,7 @@ impl Default for DriverSettings {
             not_run_kept: 200,
             set_aside_kept: 500,
             notices_kept: 256,
+            runs_kept: MAX_RUNS_KEPT,
         }
     }
 }
@@ -354,6 +405,9 @@ pub enum RunChange {
     NeedsYou,
     Ended,
     SetAside,
+    /// Nothing is kept of the run any more: its workflow was deleted, or has
+    /// had so many runs since that this one went.
+    Forgotten,
 }
 
 /// A small note that something changed. It never holds what an entry holds:
