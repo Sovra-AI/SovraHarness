@@ -1030,13 +1030,17 @@ folder is treated as an ordinary folder.
 **Not protected in this version:**
 
 - The words of a question, a message and a notice are the workflow's own. They are not
-  checked for characters that change how text looks, and they are not marked as the
-  workflow's own words on the **What this can do** card, in a question or in a notice.
-  A notice does not name the workflow that showed it.
+  checked for characters that change how text looks when they are saved, and they are not
+  marked as the workflow's own words on the **What this can do** card, in a question or in
+  a notice. The pane shows such characters as marks. A notice, a line in the chat and a
+  workflow's name on the Workflows page are drawn as they are. A notice does not name the
+  workflow that showed it.
 - Not every change by the helper that matters is counted as doing more. The words of a
   question, a file name inside the same folder, a second use of an action that names no
   folder, and a step moved ahead of a question that did not stand directly before it
-  are made at once. The pane can then say that nothing the workflow can do has changed.
+  are made at once. The pane then says that nothing there lets the workflow do more and
+  asks the person to read the steps. It does not show which steps differ from the version
+  in use.
 - Only Sovra's own data folder is refused. A workflow can be given a folder of keys,
   browser data or programs that start with the computer. The
   [Auto](../SECURITY.md#auto-mode-for-coding-agents) list of refused places is not used

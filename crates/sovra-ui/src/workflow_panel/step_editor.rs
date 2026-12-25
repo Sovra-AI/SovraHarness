@@ -18,6 +18,7 @@ mod kinds;
 mod parts;
 mod start;
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -43,7 +44,9 @@ use sovra_core::workflows::{
 };
 use sovra_core::{LocalZone, Timestamp};
 
+use super::parts::shown;
 use super::step_words::{NewStep, SpanUnit, finding_look, kind_icon, kind_of, new_step};
+use super::words::{has_hidden, visible};
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use parts::Owner;
 
@@ -234,11 +237,30 @@ enum Closing {
     Saving,
 }
 
+/// What a press of Close was for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Closes {
+    /// This part of the workflow.
+    Part,
+    /// The whole workflow, and the editor with it.
+    Workflow,
+}
+
+/// Whether the computer's own folder window is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderWindow {
+    Open,
+    Closed,
+}
+
 /// One text box and what the workflow holds for it.
 struct Field {
     input: Entity<InputState>,
     /// What the workflow holds, as this box writes it.
     accepted: String,
+    /// The whole of what the workflow holds, when the box cannot show all of
+    /// it as it is.
+    unseen: Option<String>,
     _events: Subscription,
 }
 
@@ -295,6 +317,19 @@ impl std::fmt::Debug for Unfinished {
             .field("unsaved", &self.drafts.len())
             .finish_non_exhaustive()
     }
+}
+
+/// `text` with every line break, and the room around it, as one space.
+fn on_one_line(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\n', '\r']) {
+        return Cow::Borrowed(text);
+    }
+    let lines: Vec<&str> = text
+        .split(['\n', '\r'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    Cow::Owned(lines.join(" "))
 }
 
 /// The start of `text`, for naming it inside a sentence.
@@ -371,11 +406,10 @@ pub struct StepEditor {
     /// Each folder input whose folder is being looked for, or could not be
     /// used. Several can be looked for at once, each for its own input.
     looks: HashMap<Key, Look>,
-    /// Whether the computer's folder window is open. There is one at a time.
-    folder_window: bool,
+    /// There is one folder window at a time.
+    folder_window: FolderWindow,
     closing: Closing,
-    /// Whether closing the editor also closes the workflow.
-    leaving: bool,
+    closes: Closes,
     height: EditorHeight,
 }
 
@@ -436,9 +470,9 @@ impl StepEditor {
             names: HashMap::new(),
             typed_folders: HashSet::new(),
             looks: HashMap::new(),
-            folder_window: false,
+            folder_window: FolderWindow::Closed,
             closing: Closing::No,
-            leaving: false,
+            closes: Closes::Part,
             height: EditorHeight::Fills,
         }
     }
@@ -619,7 +653,7 @@ impl StepEditor {
     /// The editor is not closing, or no longer is.
     const fn stay(&mut self) {
         self.closing = Closing::No;
-        self.leaving = false;
+        self.closes = Closes::Part;
     }
 
     /// What the editor shows. `None` before [`Self::edit`] and after the
@@ -809,9 +843,9 @@ impl StepEditor {
 
     /// Whether the computer's folder window is open. There is one at a time,
     /// so while it is, every folder input says where to choose.
-    pub fn set_folder_window(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.folder_window != open {
-            self.folder_window = open;
+    pub fn set_folder_window(&mut self, window: FolderWindow, cx: &mut Context<Self>) {
+        if self.folder_window != window {
+            self.folder_window = window;
             cx.notify();
         }
     }
@@ -843,8 +877,8 @@ impl StepEditor {
             .is_some_and(|step| self.awaits_folder(step, input))
     }
 
-    pub(super) const fn folder_window_open(&self) -> bool {
-        self.folder_window
+    pub(super) fn folder_window_open(&self) -> bool {
+        self.folder_window == FolderWindow::Open
     }
 
     /// The change this editor last reported could not be sent at all. What
@@ -926,7 +960,14 @@ impl StepEditor {
         let key = self.key(field);
         let again = self.resync.remove(&key);
         let searching = matches!(field, FieldId::ActionSearch | FieldId::SourceSearch);
+        // A box is one line, and takes the line breaks out of what it is
+        // given. What it is compared with is written the same way, or a step
+        // that was only looked at would seem to have been changed.
+        let unseen = has_hidden(accepted).then(|| accepted.to_owned());
+        let one_line = on_one_line(accepted);
+        let accepted: &str = &one_line;
         if let Some(known) = self.fields.get_mut(field) {
+            known.unseen.clone_from(&unseen);
             let was = std::mem::replace(&mut known.accepted, accepted.to_owned());
             let input = known.input.clone();
             if searching {
@@ -1008,6 +1049,7 @@ impl StepEditor {
             Field {
                 input: input.clone(),
                 accepted: accepted.to_owned(),
+                unseen,
                 _events: events,
             },
         );
@@ -1306,12 +1348,11 @@ impl StepEditor {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        let leaving = self.leaving;
+        let closes = self.closes;
         self.shut(cx);
-        cx.emit(if leaving {
-            StepEditorEvent::Leave
-        } else {
-            StepEditorEvent::Close
+        cx.emit(match closes {
+            Closes::Part => StepEditorEvent::Close,
+            Closes::Workflow => StepEditorEvent::Leave,
         });
     }
 
@@ -1337,15 +1378,16 @@ impl StepEditor {
         if self.subject.is_none() {
             return;
         }
-        self.leaving = false;
+        self.closes = Closes::Part;
         self.finish(cx);
     }
 
-    /// The person asked to close the whole workflow. As
-    /// [`Self::request_close`], and it ends with [`StepEditorEvent::Leave`].
-    /// Text left unsaved in a part that is not on screen is shown first, so
-    /// that the question about it has a place.
-    pub fn request_leave(&mut self, cx: &mut Context<Self>) {
+    /// The person asked to close the whole workflow. Returns whether it can
+    /// close now. When it cannot, the editor does as for
+    /// [`Self::request_close`] and says when it can with
+    /// [`StepEditorEvent::Leave`]. Text left unsaved in a part that is not on
+    /// screen is shown first, so that the question about it has a place.
+    pub fn request_leave(&mut self, cx: &mut Context<Self>) -> bool {
         let unsaved = self.unsaved().first().map(|key| key.0.clone());
         if self.subject.is_none()
             && let Some(part) = unsaved
@@ -1357,8 +1399,12 @@ impl StepEditor {
                 });
             self.show_part(Some(part), cx);
         }
-        self.leaving = true;
-        self.finish(cx);
+        self.closes = Closes::Workflow;
+        let free = self.nothing_waits(cx);
+        if free {
+            self.shut(cx);
+        }
+        free
     }
 
     /// Whether the person is being asked about text that is not saved.
@@ -1369,6 +1415,15 @@ impl StepEditor {
 
     /// Closes the editor as soon as nothing is lost by it.
     fn finish(&mut self, cx: &mut Context<Self>) {
+        if self.nothing_waits(cx) {
+            self.close(cx);
+        }
+    }
+
+    /// Saves the boxes on screen, as leaving them would, and returns whether
+    /// that leaves nothing to ask about and nothing to wait for. When it
+    /// does not, the editor asks, or waits and then closes by itself.
+    fn nothing_waits(&mut self, cx: &mut Context<Self>) -> bool {
         self.keep_typed(cx);
         let mut shown: Vec<FieldId> = self.fields.keys().cloned().collect();
         shown.sort_by_key(FieldId::dom);
@@ -1385,13 +1440,15 @@ impl StepEditor {
             self.closing = Closing::Asking;
             self.scroll.set_offset(gpui_kit::Point::default());
             cx.notify();
+            false
         } else if self.sent.is_empty() && !looking {
-            self.close(cx);
+            true
         } else {
             // What was just sent, and a folder being looked for, are
             // answered first: a refusal has to be seen.
             self.closing = Closing::Saving;
             cx.notify();
+            false
         }
     }
 
@@ -1577,7 +1634,7 @@ impl StepEditor {
             ),
             None => (IconName::CircleDashed, String::new(), String::new()),
         };
-        let sentence = SharedString::from(sentence);
+        let sentence = shown(sentence);
         h_flex()
             .w_full()
             .min_w_0()
@@ -1695,16 +1752,17 @@ impl StepEditor {
     /// `lead` says what was not done, before the reason.
     fn refusal_card(id: String, lead: &str, refused: &Refused, cx: &App) -> AnyElement {
         let t = design::tokens(cx);
-        let said = match &refused.fix {
+        // A reason can repeat the words that were refused.
+        let said = shown(match &refused.fix {
             Some(fix) => format!("{lead} {} {fix}", refused.reason),
             None => format!("{lead} {}", refused.reason),
-        };
+        });
         design::announced(
             h_flex()
                 .id(SharedString::from(id))
                 .test_support()
                 .role(Role::Alert)
-                .aria_label(SharedString::from(said.clone())),
+                .aria_label(said.clone()),
         )
         .w_full()
         .min_w_0()
@@ -1781,6 +1839,32 @@ impl StepEditor {
                 cx,
             ));
         }
+        if let Some(unseen) = self
+            .fields
+            .get(field)
+            .and_then(|known| known.unseen.as_deref())
+        {
+            let words = if unseen.contains(['\n', '\r']) {
+                format!(
+                    "This box cannot show the line breaks in \u{201c}{}\u{201d}. If you change \
+                     it here, they become spaces.",
+                    visible(unseen)
+                )
+            } else {
+                format!(
+                    "This holds something that does not show in the box: \u{201c}{}\u{201d}.",
+                    visible(unseen)
+                )
+            };
+            notes.push(Self::line(
+                format!("{dom}-unseen"),
+                IconName::Info,
+                None,
+                words,
+                Role::Note,
+                cx,
+            ));
+        }
         notes
     }
 
@@ -1816,7 +1900,7 @@ impl StepEditor {
         let name = self.text_field(
             &FieldId::Label,
             "Your name for this step",
-            "A few words of your own, shown on the step. Leave it empty to have none.",
+            "A few words of your own, shown under the step in Steps. Leave it empty to have none.",
             &label,
             "",
             window,

@@ -12,7 +12,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, VersionRow, WorkflowView};
-use sovra_core::workflows::{Finding, FindingKind, Severity};
+use sovra_core::workflows::{CanDoCard, DefinitionHash, Finding, FindingKind, Severity};
 
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
@@ -125,32 +125,48 @@ impl WorkflowPane {
     fn card(view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let mut card = v_flex().w_full().min_w_0().gap(t.space.small);
-        // The card writes itself as text: a line for each part, then what is
-        // in it. Reading that keeps every word here the card's own.
-        let text = view.card.text();
-        let (mut part, mut item) = (0_usize, 0_usize);
-        for line in text.lines().skip(1).filter(|line| !line.trim().is_empty()) {
-            if let Some(entry) = line.strip_prefix("- ") {
+        // The four headings are written here and nowhere else, and each entry
+        // is one line under its own. An entry can hold a question's own
+        // words, so what it says never decides how it is drawn.
+        let CanDoCard {
+            reads,
+            changes,
+            sends,
+            asks,
+        } = &view.card;
+        for (part, (heading, entries, none)) in [
+            ("It reads", reads, "Nothing"),
+            ("It can change", changes, "Nothing"),
+            ("It can send to", sends, "Nowhere"),
+            ("It will ask", asks, "Never"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let part = part + 1;
+            card = card.child(parts::words(
+                ("workflow-card-part", part),
+                heading,
+                Role::Heading,
+                TextRole::Body,
+                Tone::Quiet,
+                cx,
+            ));
+            let nothing = [none.to_owned()];
+            let entries = if entries.is_empty() {
+                &nothing[..]
+            } else {
+                entries
+            };
+            for (item, entry) in entries.iter().enumerate() {
                 card = card.child(div().pl(t.space.medium).child(parts::words(
                     named(format!("workflow-card-line-{part}-{item}")),
-                    entry.to_owned(),
+                    entry.clone(),
                     Role::ListItem,
                     TextRole::Body,
                     Tone::Plain,
                     cx,
                 )));
-                item += 1;
-            } else {
-                part += 1;
-                item = 0;
-                card = card.child(parts::words(
-                    ("workflow-card-part", part),
-                    line.trim_end_matches(':').to_owned(),
-                    Role::Heading,
-                    TextRole::Body,
-                    Tone::Quiet,
-                    cx,
-                ));
             }
         }
         card = card.child(parts::heading(

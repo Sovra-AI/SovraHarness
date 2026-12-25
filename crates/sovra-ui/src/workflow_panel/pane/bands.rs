@@ -234,8 +234,11 @@ impl WorkflowPane {
                 .child(parts::words(
                     "workflow-changes-what",
                     if view.widened_since_on.is_empty() {
-                        "The workflow still runs as it was when you turned it on. Nothing it can \
-                         do has changed."
+                        // Other words in a question, another file in the same
+                        // folder, a step taken out or another order let it
+                        // do no more, and are changes all the same.
+                        "The workflow still runs as it was when you turned it on. Nothing here \
+                         lets it do more than that. Read the steps before you use this version."
                     } else {
                         "The workflow still runs as it was when you turned it on. The version \
                          here can do more:"

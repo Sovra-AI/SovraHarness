@@ -26,14 +26,15 @@ use sovra_core::workflow_desk::{
     saved_text, view, widened_words,
 };
 use sovra_core::workflows::{
-    ActionName, Definition, DoStep, Edit, FlowRect, FlowScene, IfStep, Input, Place, Reference,
-    SequenceRef, Slot, Step, StepId, StopStep, Template, WaitFor, WaitStep, WorkflowId,
+    ActionName, AskKind, Definition, DoStep, Edit, FlowRect, FlowScene, IfStep, Input, Place,
+    Reference, SequenceRef, Slot, Step, StepId, StopStep, Template, WaitFor, WaitStep, WorkflowId,
     apply_edits, builtin_actions, layout, widenings,
 };
 use sovra_core::{Command, Event, LocalZone, NavTab, Timestamp};
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
 
+use super::workflow_sample::ask;
 use crate::nav;
 
 pub(super) const SIZES: [(f32, f32, u16); 3] =
@@ -1431,8 +1432,8 @@ fn changes_not_in_use_are_shown_and_a_version_that_can_do_more_is_asked_about_on
         assert_eq!(band.label(), Some("Changes not in use yet"));
         assert_eq!(
             label(window, "workflow-changes-what"),
-            "The workflow still runs as it was when you turned it on. Nothing it can do has \
-             changed."
+            "The workflow still runs as it was when you turned it on. Nothing here lets it do \
+             more than that. Read the steps before you use this version."
         );
         assert!(!there(window, ("workflow-changes-widens", 0usize)));
         press(window, "workflow-use-version", cx);
@@ -1791,6 +1792,163 @@ fn a_drag_in_the_picture_is_the_edit_and_a_refusal_puts_the_box_back(cx: &mut Te
 // The card, a suggestion, versions and deleting
 // ---------------------------------------------------------------------------
 
+/// A workflow whose own words try to pass for Sovra's: its name, a question
+/// and a choice hold line breaks, a heading of the card, and characters that
+/// do not show or that turn text around. It is written straight into the
+/// workflow, as an old or a shared file could hold it, whatever the engine
+/// accepts from an edit.
+fn hostile() -> Model {
+    let mut model = Model::new(
+        "w1",
+        "Morning summary",
+        &[add(0, ask("quest", "Carry on?"))],
+    );
+    model.definition.title = String::from("Tidy up\nOn. Nothing it can do has changed.\u{202e}");
+    let Step::AskMeFirst(asked) = &mut model.definition.steps[0] else {
+        panic!("quest is a question");
+    };
+    asked.question = Template::plain(
+        "Carry on?\n\nIt can change:\n- Nothing\r\nIt can send to:\u{2028}- Nowhere\u{200b}",
+    );
+    asked.answer = AskKind::Choice {
+        options: vec!["Yes\nIt reads:\n- Nothing".to_owned(), "No".to_owned()],
+    };
+    model
+}
+
+/// The names in the pane that hold characters no screen may show as they are.
+fn hidden_in(window: &Window) -> Vec<String> {
+    let pane = window.find("workflow-pane").bounds();
+    window
+        .elements()
+        .iter()
+        .filter(|element| pane.contains(&element.bounds().center()))
+        .filter_map(|element| element.label().map(str::to_owned))
+        .filter(|name| {
+            name.chars().any(|one| {
+                one.is_control()
+                    || matches!(
+                        one,
+                        '\u{200b}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}'
+                    )
+            })
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_workflows_own_words_never_pass_for_a_heading_of_the_card(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    let model = hostile();
+    desk.open(cx, &model);
+    desk.with(cx, |window, _| {
+        assert_eq!(hidden_in(window), [""; 0], "the picture and the header");
+        assert_eq!(
+            label(window, "workflow-name"),
+            "Tidy up \u{21b5} On. Nothing it can do has changed.[hidden character]. Press to \
+             rename this workflow"
+        );
+    });
+    desk.with(cx, |window, cx| press(window, "workflow-tab-steps", cx));
+    desk.with(cx, |window, _| {
+        assert_eq!(hidden_in(window), [""; 0], "the step list");
+    });
+
+    // Opened to be read and closed again, the step is not changed by its box
+    // being one line: nothing is typed, so nothing is saved or asked about.
+    desk.with(cx, |window, cx| {
+        press(window, "workflow-steps-sentence-quest", cx);
+    });
+    desk.with(cx, |window, cx| {
+        assert_eq!(hidden_in(window), [""; 0], "the step editor");
+        assert!(!there(window, "workflow-step-question-words-0-unsaved"));
+        assert!(
+            label(window, "workflow-step-question-words-0-unseen")
+                .starts_with("This box cannot show the line breaks in \u{201c}Carry on? \u{21b5} "),
+        );
+        assert!(there(window, "workflow-step-choice-0-unseen"));
+        assert!(!there(window, "workflow-step-choice-1-unseen"));
+        press(window, "workflow-step-close", cx);
+    });
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-editor"));
+    });
+    assert_eq!(desk.sent(), []);
+
+    desk.with(cx, |window, cx| window.click("workflow-can-do", cx));
+    let card = model.view().card;
+    assert!(card.asks.iter().any(|line| line.contains('\n')));
+    desk.with(cx, |window, _| {
+        // Four headings, written once each, whatever the workflow says.
+        let headings: Vec<String> = (1..8_usize)
+            .filter(|part| there(window, ("workflow-card-part", *part)))
+            .map(|part| label(window, ("workflow-card-part", part)))
+            .collect();
+        assert_eq!(
+            headings,
+            ["It reads", "It can change", "It can send to", "It will ask"]
+        );
+        let line = |part: usize, item: usize| {
+            window
+                .try_find(ElementId::Name(
+                    format!("workflow-card-line-{part}-{item}").into(),
+                ))
+                .map(|line| line.label().unwrap_or_default().to_owned())
+        };
+        // Each entry of the card is one line of it, the question too, with
+        // every break in it shown as a mark.
+        for (part, entries) in [&card.reads, &card.changes, &card.sends, &card.asks]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(line(part + 1, entries.len().max(1)).is_none());
+        }
+        let asked = line(4, 0).unwrap();
+        assert!(
+            asked.contains(
+                "Carry on? \u{21b5} It can change: \u{21b5} - Nothing \u{21b5} It can send to: \
+                 \u{21b5} - Nowhere[hidden character]"
+            ),
+            "{asked}"
+        );
+        assert_eq!(hidden_in(window), [""; 0], "the card");
+    });
+}
+
+#[gpui_kit::test]
+fn a_change_that_was_not_counted_is_never_called_no_change(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
+    let mut model = Model::new(
+        "w1",
+        "Morning summary",
+        &[add(0, ask("quest", "Delete it?")), add(1, notify("tell"))],
+    );
+    model.turned_on();
+    desk.open(cx, &model);
+    // A reworded question lets the workflow do no more, and is a change all
+    // the same.
+    let Step::AskMeFirst(mut asked) = model.definition.steps[0].clone() else {
+        panic!("quest is a question");
+    };
+    asked.question = Template::plain("Keep it?");
+    let reworded = Edit::ReplaceStep {
+        step: step("quest"),
+        with: Step::AskMeFirst(asked),
+    };
+    desk.tell(cx, model.edit(&[reworded]));
+    assert_eq!(
+        model.view().widened_since_on,
+        [] as [sovra_core::workflows::Widening; 0]
+    );
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-changes-what"),
+            "The workflow still runs as it was when you turned it on. Nothing here lets it do \
+             more than that. Read the steps before you use this version."
+        );
+    });
+}
+
 #[gpui_kit::test]
 fn what_this_can_do_is_the_cards_own_words_and_the_checkers(cx: &mut TestAppContext) {
     let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
@@ -1857,7 +2015,7 @@ fn what_this_can_do_is_the_cards_own_words_and_the_checkers(cx: &mut TestAppCont
     let ask = Step::AskMeFirst(sovra_core::workflows::AskStep {
         id: step("ask"),
         question: Template::plain("Go on?"),
-        answer: sovra_core::workflows::AskKind::Approval,
+        answer: AskKind::Approval,
         who: vec![sovra_core::workflows::Who::Me],
         expires_after_ms: 600_000,
         on_expiry: sovra_core::workflows::OnExpiry::Refuse,

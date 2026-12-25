@@ -42,6 +42,7 @@ use sovra_core::workflows::{
 use sovra_core::{Command, LocalZone};
 
 use super::parts::{self, Tone};
+use super::words::visible;
 use super::{
     EditorSubject, FlowCanvas, FlowCanvasEvent, StepEditor, StepEditorEvent, StepsList,
     StepsListEvent, Unfinished,
@@ -1193,8 +1194,8 @@ impl Shell {
     }
 
     /// Puts the workflow away at once. Every change was saved when it was
-    /// made; the pane's own Close asks about text that was not
-    /// ([`WorkflowPane::leave`]) and comes here after.
+    /// made. Text that was not is asked about before
+    /// ([`Self::leave_workflow`]).
     pub(crate) fn close_workflow(&mut self, cx: &mut Context<Self>) {
         self.state.workflow_desk.close();
         self.side.close(SidePane::Workflow);
@@ -1210,3 +1211,12 @@ impl Shell {
             .then(|| self.workflow_pane.clone().into_any_element())
     }
 }
+            let title = visible(&title);
+    /// Close and Back to chat: puts the workflow away, now or once what the
+    /// person typed is saved or let go by them.
+    pub(crate) fn leave_workflow(&mut self, cx: &mut Context<Self>) {
+        if self.workflow_pane.update(cx, WorkflowPane::may_leave) {
+            self.close_workflow(cx);
+        }
+    }
+

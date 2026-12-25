@@ -218,6 +218,34 @@ fn order(definition: &Definition) -> Vec<String> {
 // ---------------------------------------------------------------------------
 
 #[gpui_kit::test]
+fn a_persons_own_name_for_a_step_is_shown_under_it(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Dark);
+    let shown = sample::shown(&sample::after(
+        &sample::with_a_question(),
+        &[Edit::SetLabel {
+            step: step("before"),
+            label: "Say hello".to_owned(),
+        }],
+    ));
+    let stage = Stage::open(cx, &shown, 1280., 1400.);
+    stage.with(cx, |window, _| {
+        let label = window.find(id("workflow-steps-label", "before"));
+        assert_eq!(
+            label.label(),
+            Some("Your name for it: \u{201c}Say hello\u{201d}")
+        );
+        let sentence = window.find(id("workflow-steps-sentence", "before"));
+        assert!(label.bounds().top() >= sentence.bounds().bottom() - px(1.));
+        // A step that was given none has no empty line for it.
+        assert!(
+            window
+                .try_find(id("workflow-steps-label", "after"))
+                .is_none()
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn the_list_reads_exactly_as_the_sentences_do(cx: &mut TestAppContext) {
     let _runtime = start(cx, 100, ThemeMode::Dark);
     let shown = sample::shown(&sample::family());

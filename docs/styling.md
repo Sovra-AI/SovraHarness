@@ -375,6 +375,20 @@ screen, it shows only for the chat it was opened beside.
   hands the keyboard back to the pane.
 - **Saying no is as easy as yes.** **Accept** and **Decline** are the same
   size and the same look, side by side.
+- **A yes counts for what was read.** A sheet or a band that asks for a yes
+  keeps the hash of the version it was first shown with, and the press sends
+  that one. When the workflow is another by then, nothing is sent, the sheet
+  closes and a line says to look again. A change the person made themselves
+  does not count as one they have not read.
+- **A workflow's own words are never drawn as they are.** Names, questions,
+  messages and choices may be written by a model or come in a shared file.
+  `words::visible` writes a line break as ↵ and a character that does not show
+  as "[hidden character]". The helpers that draw a line (`parts::words`,
+  `said`, `signed`, `tag`, and the editor's own `line`, `label`, `help` and
+  `section`) go through it. Anything drawn another way calls `parts::shown`.
+  A sheet is drawn from the fields of what it shows, never by splitting text.
+  A text box is one line: it shows line breaks as spaces, says so under it,
+  and does not count that as a change.
 - **Lists inside a band scroll in place.** The steps of a suggestion, before
   and after, each scroll inside `workflow.pane_list_max_height` (12rem), so a
   long workflow never pushes the answers out of reach.
@@ -447,7 +461,8 @@ theme and the shared tokens.
   first, as leaving them would, and closes once the desk has answered. Text
   that cannot be saved is asked about once, naming the box and its step:
   **Keep editing** or **Leave it**. The pane's own **Close** goes the same way
-  (`StepEditor::request_leave`, which ends with `StepEditorEvent::Leave`).
+  (`StepEditor::request_leave`): at once when nothing is waiting, and with
+  `StepEditorEvent::Leave` when the editor had to save or ask first.
   Text in a workflow another one takes the place of is set aside and is there
   again when that workflow is shown again (`set_aside`, `take_up`).
 - **Each change is answered in turn.** The desk answers changes in the order

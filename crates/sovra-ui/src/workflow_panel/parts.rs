@@ -1,6 +1,8 @@
 //! Small pieces the Workflows page and the Workflow pane both draw with: a
 //! line of words read out by its own name, a heading, and a word in a tag.
 
+use std::borrow::Cow;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex};
 use gpui_kit::{
@@ -9,6 +11,7 @@ use gpui_kit::{
     TestSupportExt as _, div,
 };
 
+use super::words::visible;
 use crate::design::{self, SovraStyled as _, TextRole};
 
 /// How loud a line of words is.
@@ -18,6 +21,17 @@ pub(crate) enum Tone {
     Plain,
     /// Beside the point: an explanation, a time, "Saved".
     Quiet,
+}
+
+/// `text` as one block with nothing in it hidden ([`visible`]). Every line
+/// of words in this file goes through it, since any of them may hold a name,
+/// a question or a message a workflow brought with it.
+pub(crate) fn shown(text: impl Into<SharedString>) -> SharedString {
+    let text = text.into();
+    match visible(&text) {
+        Cow::Borrowed(_) => text.clone(),
+        Cow::Owned(changed) => SharedString::from(changed),
+    }
 }
 
 /// A paragraph a screen reader and a paired phone read by its own name. It
@@ -31,7 +45,7 @@ pub(crate) fn words(
     cx: &App,
 ) -> Div {
     let t = design::tokens(cx);
-    let text = text.into();
+    let text = shown(text);
     div()
         .w_full()
         .min_w_0()
@@ -59,7 +73,7 @@ pub(crate) fn said(
     cx: &App,
 ) -> Div {
     let t = design::tokens(cx);
-    let text = text.into();
+    let text = shown(text);
     div()
         .w_full()
         .min_w_0()
@@ -99,7 +113,7 @@ pub(crate) fn tag(
     cx: &App,
 ) -> AnyElement {
     let t = design::tokens(cx);
-    let word = word.into();
+    let word = shown(word);
     let tone = if strong {
         t.tiles.categories[0]
     } else {
@@ -166,7 +180,7 @@ pub(crate) fn signed(
     cx: &App,
 ) -> Div {
     let t = design::tokens(cx);
-    let text = text.into();
+    let text = shown(text);
     let name = SharedString::from(format!("{}: {text}", sign.word()));
     h_flex()
         .w_full()

@@ -1072,7 +1072,7 @@ impl FlowCanvas {
             }
             let place = frame.local(item.rect);
             let lines = s.lines_in(place.size.height - s.gap * 2.).min(2);
-            let text = SharedString::from(item.text.clone());
+            let text = super::parts::shown(item.text.clone());
             let tip = text.clone();
             items.push(
                 div()

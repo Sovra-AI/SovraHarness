@@ -22,7 +22,7 @@ use crate::design::{self, SovraStyled as _, Surface, WidthClass};
 use crate::shell::Shell;
 use crate::workflow_panel::step_words::wrapping_button;
 use crate::workflow_panel::{
-    EditorHeight, EditorSubject, StepEditor, StepEditorEvent, StepsListEvent,
+    EditorHeight, EditorSubject, FolderWindow, StepEditor, StepEditorEvent, StepsListEvent,
 };
 
 /// The text size from which the list is shown first: at one and a half times
@@ -200,11 +200,14 @@ impl WorkflowPane {
         }
     }
 
-    /// Close and Back to chat: puts the workflow away once nothing the person
-    /// typed is lost by it. The step editor saves what can be saved, asks
-    /// once about what cannot, and says when it is done.
-    pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
-        self.editor.update(cx, StepEditor::request_leave);
+    /// Close and Back to chat were pressed. Returns whether the workflow can
+    /// be put away now. When the person typed something that would be lost by
+    /// it, the step editor saves what can be saved, asks once about what
+    /// cannot, and says when it is done ([`StepEditorEvent::Leave`]).
+    pub(super) fn may_leave(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.editor.update(cx, StepEditor::request_leave) {
+            return true;
+        }
         if self.editor.read(cx).is_asking() {
             // A sheet would stand in front of the question.
             self.sheet = Sheet::None;
@@ -212,6 +215,7 @@ impl WorkflowPane {
             self.reveal.set(Some(Reveal::Editor));
         }
         cx.notify();
+        false
     }
 
     /// Opens the computer's own folder window for one input of one step.
@@ -237,14 +241,16 @@ impl WorkflowPane {
         });
         let wanted = self.wanted.clone();
         self.picking = true;
-        self.editor
-            .update(cx, |editor, cx| editor.set_folder_window(true, cx));
+        self.editor.update(cx, |editor, cx| {
+            editor.set_folder_window(FolderWindow::Open, cx);
+        });
         self.picker = Some(cx.spawn(async move |pane, cx| {
             let result = selection.await;
             let _ = pane.update(cx, |pane, cx| {
                 pane.picking = false;
-                pane.editor
-                    .update(cx, |editor, cx| editor.set_folder_window(false, cx));
+                pane.editor.update(cx, |editor, cx| {
+                    editor.set_folder_window(FolderWindow::Closed, cx);
+                });
                 // The answer is about the workflow the window was opened for.
                 if pane.wanted != wanted {
                     return;

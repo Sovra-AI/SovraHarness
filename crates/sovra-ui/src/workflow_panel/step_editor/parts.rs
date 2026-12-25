@@ -16,6 +16,7 @@ use gpui_kit::{
 };
 use sovra_core::workflows::{Part, Reference, Template, pickable_actions};
 
+use super::super::parts::shown;
 use super::super::step_words::{
     NewStep, SourceStep, Wanted, reference_words, sources_for, wrapping_button,
 };
@@ -144,7 +145,7 @@ impl StepEditor {
         cx: &App,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let text = SharedString::from(text);
+        let text = shown(text);
         let line = h_flex()
             .id(SharedString::from(id))
             .test_support()
@@ -179,7 +180,7 @@ impl StepEditor {
         cx: &App,
     ) -> impl IntoElement + ParentElement + use<> {
         let t = design::tokens(cx);
-        let title = SharedString::from(title.to_owned());
+        let title = shown(title.to_owned());
         v_flex()
             .id(SharedString::from(id.to_owned()))
             .test_support()
@@ -209,14 +210,14 @@ impl StepEditor {
             .whitespace_normal()
             .sovra_text(TextRole::Body, cx)
             .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .child(SharedString::from(text.to_owned()))
+            .child(shown(text.to_owned()))
             .into_any_element()
     }
 
     /// One line on what to give, under a field's label.
     pub(super) fn help(id: String, text: &str, cx: &App) -> AnyElement {
         let t = design::tokens(cx);
-        let text = SharedString::from(text.to_owned());
+        let text = shown(text.to_owned());
         div()
             .id(SharedString::from(id))
             .test_support()
@@ -375,7 +376,7 @@ impl StepEditor {
                     box_at += 1;
                 }
                 Piece::From(reference) => {
-                    let words = SharedString::from(reference_words(&definition, reference));
+                    let words = shown(reference_words(&definition, reference));
                     let dom = format!("workflow-step-{}-piece-{chip_at}", owner.dom());
                     let at = chip_at;
                     let mover = |earlier: bool| {
@@ -590,7 +591,7 @@ impl StepEditor {
                 cx,
             ));
             for source in fields {
-                let words = SharedString::from(source.words.clone());
+                let words = shown(source.words.clone());
                 let reference = source.reference.clone();
                 rows.push(
                     design::button(

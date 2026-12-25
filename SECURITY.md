@@ -364,11 +364,17 @@ been on, a change by the helper that Sovra counts as doing more waits for you. O
 changes by the helper are made at once and wait under **Changes not in use yet**. These
 include the words of a question or a message, which file is used in the same folder, a
 **Do** step taken out, and some changes to the order of the steps. A step can come to
-stand before a question it used to follow, and the pane can still say that nothing the
-workflow can do has changed. Read the steps again before you press **Use this version**.
+stand before a question it used to follow, and that is not listed as doing more. The pane
+says that there are changes and asks you to read the steps, and it does not yet show which
+steps differ. Read them again before you press **Use this version**.
+
+A yes counts for the version you were shown. If the workflow changes while you are reading
+what it can do or what the helper suggests, your yes is not used, and the pane asks you to
+look again.
 
 A paired phone counts as you here. It can change a workflow, turn it on or off and
-delete it, and Sovra writes down that this was done at this computer.
+delete it. Sovra writes down which phone turned a workflow on. It does not write down
+where a change, turning off, a yes to a suggestion or a delete was made.
 
 **What is kept.** Every run keeps a history in Sovra's data folder. It holds what each
 step was given and gave back: file names, up to 128 KB of text from each file read, the
@@ -381,7 +387,10 @@ Other programs running under your account can read it and change it.
 - Choose a folder that holds only what the workflow needs.
 - Read the steps, not only **What this can do**. The words of a question, a message
   and a notice are the workflow's own words. Sovra does not check them and does not
-  mark them as the workflow's, on that card or in a notice.
+  mark them as the workflow's, on that card or in a notice. Beside the chat, a line
+  break in them is shown as ↵ and a character that does not show as "[hidden
+  character]", so they cannot pass for a heading of Sovra's. A notice shows them as they
+  are.
 - A yes covers the step and the names in it. It does not cover what is inside the
   file, which can change before you answer.
 - "This can be put back" means a way back is known. Nothing in this version puts it back.

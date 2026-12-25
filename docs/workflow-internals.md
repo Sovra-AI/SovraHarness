@@ -893,7 +893,7 @@ limits, an added question.
   after it. A later step that is moved ahead of the question, or ahead of an
   **If** that can end the run, now runs in cases where it did not before, and
   that is not reported. The helper's move is then made at once, and the pane
-  says that nothing the workflow can do has changed.
+  says that nothing there lets the workflow do more, and to read the steps.
 - **A step is judged as the checker judges it**: by the worst it could do as
   it is written.
 - A step is numbered in the sentence as it is after the change. A step the

@@ -105,7 +105,7 @@ impl WorkflowPane {
                 )
                 .into_any_element(),
             Some(view) => {
-                let title = view.definition.title.clone();
+                let title = parts::shown(view.definition.title.clone());
                 // The name is the way to change it: pressing it opens a box
                 // in its place.
                 design::button("workflow-name", "", cx)
@@ -180,7 +180,7 @@ impl WorkflowPane {
                     "Back to chat"
                 })
                 .tooltip("Every change is saved. Open it again from Workflows.")
-                .on_click(cx.listener(|pane, _, _, cx| pane.leave(cx))),
+                .on_click(slot(crate::shell::Shell::leave_workflow)),
             )
             .into_any_element()
     }
@@ -229,7 +229,7 @@ impl WorkflowPane {
                 "This workflow is off. Turn it on"
             })
             .disabled(blocked)
-            .on_click(cx.listener(|pane, wanted: &bool, _, cx| {
+            .on_click(cx.listener(move |pane, wanted: &bool, _, cx| {
                 if *wanted {
                     pane.turn_on(false, cx);
                 } else {

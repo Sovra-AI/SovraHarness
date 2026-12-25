@@ -28,6 +28,19 @@
 - **What you type is kept when Sovra's helper changes the workflow at the
   same time.** Your words stay in the box, and a line under it says what they
   would replace. If the step you have open is taken out, Sovra says so.
+- **What a workflow says about itself cannot pass for Sovra's words.** In a
+  question, a name or a choice, a line break is now shown as ↵ and a character
+  that does not show as "[hidden character]". Before, a question with a line
+  break could draw a false heading in **What this can do**.
+- **Changes that are not in use yet are no longer called no change.** The band
+  says that nothing there lets the workflow do more, and asks you to read the
+  steps, since a reworded question or a step taken out is a change too.
+- **Your yes counts for what you were shown.** If a workflow changes while you
+  are reading what it can do, or what Sovra's helper suggests, nothing is
+  turned on or accepted and Sovra asks you to look again.
+- **Turning a workflow on from a paired phone is recorded as done on that
+  phone.** It was recorded as done at the computer.
+- **Your own name for a step is shown** under the step in **Steps**.
 - **The mouse wheel no longer gets stuck over the picture.** In a short pane
   the wheel moves the picture while there is more of it to see, and then
   scrolls the pane.

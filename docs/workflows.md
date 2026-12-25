@@ -134,7 +134,13 @@ workflow can do that the one in use cannot. **Use this version** puts your
 changes into use.
 
 When the changed workflow can do more, Sovra shows what and asks once:
-**Use this version** or **Not now**.
+**Use this version** or **Not now**. Otherwise the band says that nothing here
+lets it do more. That is not the same as no change: a question may have other
+words, or a step may be gone. Read the steps first.
+
+Your yes counts for what you were shown. If Sovra's helper changes the
+workflow while you are reading, nothing is turned on or accepted, and the pane
+says "This workflow changed while you were reading. Look again."
 
 ### Undo and Redo
 
@@ -243,9 +249,9 @@ A question, an **If**, a **Wait** and a **Stop** are filled in the same way:
 what to ask and who may answer, what to look at and what to compare it with,
 how long to wait, and what to say when it stops.
 
-**Name and note**, at the bottom, give the step a name of your own and a note
-to yourself. **Remove this step** takes the step out. Removing an **If** that
-has steps inside it asks first.
+**Name and note**, at the bottom, give the step a name of your own, shown under
+the step in **Steps**, and a note to yourself. **Remove this step** takes the
+step out. Removing an **If** that has steps inside it asks first.
 
 **Close**, or Escape, closes the form. What you typed in a box is saved first.
 If something you typed cannot be saved, Sovra asks once: "You have not saved
@@ -315,6 +321,10 @@ written in full. Below that:
   its step number.
 - **Worth knowing** lists things you may leave as they are.
 
+The words of a question are the workflow's own. A line break in them is shown
+as ↵, and a character that does not show as "[hidden character]", here and
+everywhere else in the pane, so that you see all there is.
+
 **Close**, Escape, or pressing the button again closes the card.
 
 ### A change Sovra's helper suggests
@@ -337,8 +347,9 @@ The helper's other changes are made at once and are shown under **Changes not
 in use yet**. These are new words in a question or a message, another file in
 the same folder, a **Do** step taken out, one more step of a kind the workflow
 already has that names no folder, and some changes to the order of the steps.
-The band can then say that nothing the workflow can do has changed, so read
-the steps before you press **Use this version**.
+The band then says that nothing there lets the workflow do more. It does not
+show which steps are different, so read them before you press **Use this
+version**.
 
 While a workflow has never been on, the helper's changes are made at once,
 because nothing is in use yet. The pane then says "Sovra's helper built parts
