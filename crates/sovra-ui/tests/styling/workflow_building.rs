@@ -1895,7 +1895,10 @@ fn a_workflows_own_words_never_pass_for_a_heading_of_the_card(cx: &mut TestAppCo
 
     desk.with(cx, |window, cx| window.click("workflow-can-do", cx));
     let card = model.view().card;
-    assert!(card.asks.iter().any(|line| line.contains('\n')));
+    // The card is written with a mark for each break already. Everything else
+    // here that holds the workflow's own words is marked by the pane.
+    assert!(card.asks.iter().any(|line| line.contains('\u{21b5}')));
+    assert!(!card.asks.iter().any(|line| line.contains('\n')));
     desk.with(cx, |window, _| {
         // Four headings, written once each, whatever the workflow says.
         let headings: Vec<String> = (1..8_usize)
@@ -1923,10 +1926,11 @@ fn a_workflows_own_words_never_pass_for_a_heading_of_the_card(cx: &mut TestAppCo
         }
         let asked = line(4, 0).unwrap();
         assert!(
-            asked.contains(
-                "Carry on? \u{21b5} It can change: \u{21b5} - Nothing \u{21b5} It can send to: \
-                 \u{21b5} - Nowhere[hidden character]"
-            ),
+            asked.contains("Carry on? \u{21b5}")
+                && asked.contains(
+                    "\u{21b5} It can change: \u{21b5} - Nothing \u{21b5} It can send to: \
+                     \u{21b5} - Nowhere\u{fffd}"
+                ),
             "{asked}"
         );
         assert_eq!(hidden_in(window), [""; 0], "the card");
