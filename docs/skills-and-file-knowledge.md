@@ -61,8 +61,8 @@ The cursor goes to the empty message box. Send `/help` and choose
 **Browse all skills**. Every new chat also shows an animated reminder
 to try `/help`, even before you connect an AI. That
 shortcut is drawn as a book icon in a pill.
-The reminder stops when you start a draft; reduced-motion settings show the
-complete reminder without animation.
+The reminder types `/help` three times and then stands still. It also goes when you
+start a draft; reduced-motion settings show the complete reminder without animation.
 
 An explicit shortcut selects a procedure before model execution. Some actions,
 such as opening a page, do not need a model call. Model procedures keep your
