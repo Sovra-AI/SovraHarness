@@ -20,7 +20,8 @@ Sovra's helper can build a draft from a description: say what you want done
 in an ordinary chat, and it shows a short plan, waits for your answer, then
 builds the steps. The draft is off. You find it on the Workflows page, and
 under **Workflows** on the **Artifacts** page. Open it from the Workflows page
-to see it and change it.
+to see it and change it. On the Artifacts page a workflow is shown as its steps, in
+the sentences its own page uses, and **Open workflow** takes you there.
 
 ## Open Workflows
 

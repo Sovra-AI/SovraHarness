@@ -31,3 +31,5 @@
   what quitting stops, and apart from it what goes on when Sovra is opened
   again, such as a workflow that waits for you. The button is **Quit Sovra**.
   `sovra --stop-agents` says the same.
+- **A workflow on the Artifacts page reads as its steps.** It is shown in the
+  sentences its own page uses, and **Open workflow** takes you there.
