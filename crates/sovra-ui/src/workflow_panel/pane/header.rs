@@ -1,5 +1,6 @@
 //! The pane's header: the workflow's name, its state in a line, the switch
-//! that turns it on, Undo and Redo, and the ways into its card and versions.
+//! that turns it on, Try it and Run (`running.rs`), Undo and Redo, and the
+//! ways into its card and versions.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
@@ -39,6 +40,7 @@ impl WorkflowPane {
             .child(self.title_row(view, cx))
             .children(view.map(|view| self.state_row(view, cx)))
             .children(view.map(|view| self.actions(view, cx)))
+            .children(view.and_then(|view| self.run_lines(view, cx)))
             .children(view.and_then(|view| Self::blockers(view, cx)))
             // Sovra's helper built parts of it, and nobody was asked about
             // those one by one. It is said here, beside the switch, until the
@@ -247,6 +249,7 @@ impl WorkflowPane {
             .items_center()
             .gap(t.space.small)
             .child(div().flex_shrink_0().child(switch))
+            .children(self.run_buttons(view, cx))
             .child(
                 design::bar_button("workflow-undo", "Undo", IconName::Undo2, short, cx)
                     .disabled(!view.can_undo)

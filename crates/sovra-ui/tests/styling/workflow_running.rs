@@ -1,0 +1,848 @@
+//! Trying, running and stopping a workflow from its pane.
+//!
+//! The runtime is a loopback. Each test reads the exact commands the pane
+//! sends and scripts what the service that runs workflows would answer.
+
+#![allow(
+    clippy::unwrap_used,
+    reason = "headless UI fixtures fail loudly when the scripted runtime is gone"
+)]
+
+use gpui_kit::component::ThemeMode;
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
+use gpui_kit::{Role, TestAppContext, Window, px};
+use sovra_core::models::InterfaceScale;
+use sovra_core::workflow_desk::{
+    Asked, DeskCommand, DeskEvent, DeskRefusal, PersonAt, Proposer, Tried,
+};
+use sovra_core::workflow_runs::{
+    MadeFrom, NotTried, RunRow, RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat,
+    TryAnswer, WorkflowCommand, WorkflowEvent, WorkflowRuns, may_try_now,
+};
+use sovra_core::workflows::{
+    ClockTime, DefinitionHash, Edit, RunId, StartTime, StepState, StepView, When, builtin_actions,
+    check,
+};
+use sovra_core::{Command, Event, Timestamp};
+use sovra_ui::design;
+
+use super::workflow_building::{
+    Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, notify, press, settle, step,
+    tab_reaches, there, unfinished, wait, wheel,
+};
+use super::workflow_editing::{connect_phone, phone_sends};
+use super::workflow_sample::say;
+
+const WIDE: (f32, f32, u16) = (1600., 1000., 100);
+
+// ---------------------------------------------------------------------------
+// A service that answers as the real one does
+// ---------------------------------------------------------------------------
+
+/// Every command about runs the window sent since this was last asked.
+pub(super) fn asked(desk: &Desk) -> Vec<WorkflowCommand> {
+    everything(desk)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Workflow(command) => Some(command),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every command to the desk or about runs, in the order they were sent.
+fn everything(desk: &Desk) -> Vec<Command> {
+    std::iter::from_fn(|| desk.commands.try_recv().ok())
+        .filter(|command| matches!(command, Command::Workflow(_) | Command::WorkflowDesk(_)))
+        .collect()
+}
+
+/// What the service says, folded and drawn.
+pub(super) fn hear(desk: &Desk, cx: &mut TestAppContext, event: WorkflowEvent) {
+    desk.events.send_blocking(Event::Workflow(event)).unwrap();
+    settle(cx);
+    desk.with(cx, |_, _| ());
+}
+
+/// The name of the `n`th press in a window of these tests.
+fn named(what: &str, n: usize) -> String {
+    format!("{what}-{:032x}-{n}", 0)
+}
+
+pub(super) fn row(run: &str, at: i64) -> RunRow {
+    RunRow {
+        run: RunId::from(run),
+        status: "Running.".to_owned(),
+        started_by: None,
+        started_at: Some(Timestamp(at)),
+        ended_at: None,
+        in_progress: true,
+        trial: false,
+        waiting_its_turn: false,
+        needs_you: false,
+    }
+}
+
+pub(super) fn page(model: &Model, runs: Vec<RunRow>) -> WorkflowEvent {
+    WorkflowEvent::Runs {
+        runs: Box::new(WorkflowRuns {
+            workflow: model.id(),
+            runs,
+            older: 0,
+            not_run: Vec::new(),
+        }),
+    }
+}
+
+/// A run of the workflow as it is now that has just started.
+pub(super) fn watch(model: &Model, run: &str, trial: bool) -> RunWatch {
+    RunWatch {
+        run: RunId::from(run),
+        workflow: Some(model.id()),
+        title: model.definition.title.clone(),
+        definition: Some(model.definition.hash()),
+        status: "Running.".to_owned(),
+        in_progress: true,
+        steps: model
+            .definition
+            .outline()
+            .into_iter()
+            .map(|row| StepView {
+                step: row.step.id().clone(),
+                number: row.number,
+                depth: row.depth,
+                state: StepState::NotReached,
+                tries: 0,
+                started_at: None,
+                ended_at: None,
+                would: None,
+                why: None,
+            })
+            .collect(),
+        entries: 1,
+        started_by: None,
+        started_at: Some(Timestamp(1_800_000_000_000)),
+        ended_at: None,
+        waiting_its_turn: false,
+        damage: None,
+        set_aside: None,
+        trial,
+        trial_result: None,
+        trial_notes: Vec::new(),
+    }
+}
+
+/// The first the pane hears of a run it opened: the run, with the workflow it
+/// was made from.
+pub(super) fn opened(model: &Model, run: RunWatch) -> WorkflowEvent {
+    WorkflowEvent::Run {
+        run: Box::new(run),
+        made_from: Some(MadeFrom::Kept(model.definition.clone().into())),
+    }
+}
+
+/// How the desk keeps a try of the workflow as it is now.
+pub(super) fn tried(model: &mut Model, worked: bool) -> DeskEvent {
+    let at = model.now();
+    model.record.note_try(Tried::new(
+        model.definition.hash(),
+        at,
+        worked,
+        Some("Step 1 did not work"),
+    ));
+    DeskEvent::Tried { view: model.view() }
+}
+
+/// A finished workflow nobody has tried.
+fn never_tried(edits: &[Edit]) -> Model {
+    let mut model = Model::new("w1", "Morning summary", edits);
+    model.tried = false;
+    model
+}
+
+/// Opens `model` with none of its runs going.
+pub(super) fn open(desk: &Desk, cx: &mut TestAppContext, model: &Model) {
+    desk.open(cx, model);
+    hear(desk, cx, page(model, Vec::new()));
+    assert_eq!(asked(desk), [], "nothing is asked for that nobody wants");
+}
+
+fn click(desk: &Desk, cx: &mut TestAppContext, id: &'static str) {
+    desk.with(cx, |window, cx| window.click(id, cx));
+}
+
+fn try_now(model: &Model, seen: DefinitionHash, n: usize) -> WorkflowCommand {
+    WorkflowCommand::TryNow {
+        workflow: model.id(),
+        seen,
+        press: named("try", n),
+        by: PersonAt::ThisComputer,
+    }
+}
+
+fn run_now(model: &Model, n: usize, scheduled_too: bool) -> WorkflowCommand {
+    WorkflowCommand::RunNow {
+        workflow: model.id(),
+        seen: model.definition.hash(),
+        press: named("run", n),
+        by: PersonAt::ThisComputer,
+        scheduled_too,
+    }
+}
+
+fn turn_on(model: &Model) -> DeskCommand {
+    DeskCommand::TurnOn {
+        id: model.id(),
+        seen: model.definition.hash(),
+        by: PersonAt::ThisComputer,
+    }
+}
+
+fn disabled(window: &Window, id: &'static str) -> bool {
+    window.find(id).disabled() == Some(true)
+}
+
+// ---------------------------------------------------------------------------
+// Try it, Turn on, Run
+// ---------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn a_workflow_is_tried_then_turned_on_then_run_each_with_one_press(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let mut model = never_tried(&[add(0, say("hello", "Good morning"))]);
+    open(&desk, cx, &model);
+    let hash = model.definition.hash();
+
+    // Nothing has been tried: Try it is what there is to press.
+    desk.with(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-try"),
+            "Try it. Nothing is changed or sent"
+        );
+        assert!(!there(window, "workflow-turn-on"));
+        assert!(!there(window, "workflow-run"));
+        assert!(!there(window, "workflow-run-bar"));
+        window.click("workflow-try", cx);
+    });
+    assert_eq!(asked(&desk), [try_now(&model, hash, 1)]);
+    // The same press is not made twice while it has no answer.
+    desk.with(cx, |window, cx| {
+        assert!(disabled(window, "workflow-try"));
+        window.click("workflow-try", cx);
+    });
+    assert_eq!(asked(&desk), []);
+
+    // An answer to some other press changes nothing here.
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::TryAnswered {
+            workflow: model.id(),
+            press: named("try", 7),
+            answer: TryAnswer::Started {
+                run: RunId::from("other"),
+            },
+        },
+    );
+    desk.with(cx, |window, _| assert!(!there(window, "workflow-run-bar")));
+
+    // The try has started. The word over the pane is there at once, before
+    // anything is known of the try itself, and nothing more is asked for.
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::TryAnswered {
+            workflow: model.id(),
+            press: named("try", 1),
+            answer: TryAnswer::Started {
+                run: RunId::from("t1"),
+            },
+        },
+    );
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-run-bar-words"), "Simulated");
+        assert_eq!(
+            label(window, "workflow-happened"),
+            "The try has started. Nothing will be changed."
+        );
+        assert!(!there(window, "workflow-stop"));
+    });
+    hear(&desk, cx, opened(&model, watch(&model, "t1", true)));
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-run-bar-words"), "Simulated");
+        assert_eq!(label(window, "workflow-stop"), "Stop this try");
+        assert!(disabled(window, "workflow-try"));
+    });
+    assert_eq!(asked(&desk), []);
+
+    // It ended and worked: turning on is what comes next. The word stays for
+    // as long as the try is looked at.
+    let ended = RunWatch {
+        in_progress: false,
+        status: "The try went through.".to_owned(),
+        ..watch(&model, "t1", true)
+    };
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Run {
+            run: Box::new(ended),
+            made_from: None,
+        },
+    );
+    desk.tell(cx, tried(&mut model, true));
+    desk.with(cx, |window, cx| {
+        assert_eq!(label(window, "workflow-run-bar-words"), "Simulated");
+        assert!(!there(window, "workflow-stop"));
+        assert_eq!(label(window, "workflow-turn-on"), "Turn on this workflow");
+        window.click("workflow-turn-on", cx);
+    });
+    assert_eq!(desk.sent(), [turn_on(&model)]);
+
+    // On and started by hand: Run is what comes next.
+    desk.tell(cx, model.turned_on());
+    click(&desk, cx, "workflow-run-close");
+    desk.with(cx, |window, cx| {
+        assert!(!there(window, "workflow-run-bar"));
+        assert!(!there(window, "workflow-turn-on"));
+        assert_eq!(label(window, "workflow-run"), "Run this workflow");
+        window.click("workflow-run", cx);
+    });
+    assert_eq!(asked(&desk), [run_now(&model, 2, false)]);
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::StartAnswered {
+            workflow: model.id(),
+            press: named("run", 2),
+            answer: StartAnswer::Started {
+                run: RunId::from("r1"),
+            },
+        },
+    );
+    hear(&desk, cx, opened(&model, watch(&model, "r1", false)));
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-happened"), "It has started.");
+        assert_eq!(label(window, "workflow-run-bar-words"), "Running");
+        assert_eq!(label(window, "workflow-stop"), "Stop this run");
+    });
+}
+
+#[gpui_kit::test]
+fn a_workflow_that_starts_at_a_time_is_run_now_only_when_that_is_pressed(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    let mut model = Model::new(
+        "w1",
+        "Morning summary",
+        &[
+            add(0, wait("pause")),
+            Edit::SetWhen {
+                when: When::AtATime {
+                    cadence: StartTime::Weekdays {
+                        at: ClockTime::parse("09:00").unwrap(),
+                    },
+                },
+            },
+        ],
+    );
+    model.turned_on();
+    open(&desk, cx, &model);
+    desk.with(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-run"),
+            "Run now, besides the times it starts by itself"
+        );
+        window.click("workflow-run", cx);
+    });
+    assert_eq!(asked(&desk), [run_now(&model, 1, true)]);
+}
+
+#[gpui_kit::test]
+fn run_waits_while_there_are_changes_that_are_not_in_use(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    model.turned_on();
+    open(&desk, cx, &model);
+    desk.with(cx, |window, _| {
+        assert!(!disabled(window, "workflow-run"));
+        assert!(!there(window, "workflow-run-why"));
+    });
+    desk.tell(cx, model.edit(&[add(1, wait("again"))]));
+    desk.with(cx, |window, cx| {
+        assert!(disabled(window, "workflow-run"));
+        assert_eq!(
+            label(window, "workflow-run-why"),
+            "Run starts the version in use. Use your changes first, or undo them."
+        );
+        window.click("workflow-run", cx);
+        // The changes can still be tried.
+        window.click("workflow-try", cx);
+    });
+    assert_eq!(asked(&desk), [try_now(&model, model.definition.hash(), 1)]);
+}
+
+#[gpui_kit::test]
+fn what_is_typed_is_saved_before_it_is_tried(cx: &mut TestAppContext) {
+    let desk = desk(cx, (2560., 2000., 100), ThemeMode::Light);
+    let mut model = never_tried(&[add(0, say("hello", "Good morning"))]);
+    open(&desk, cx, &model);
+    let before = model.definition.hash();
+    let type_and_try = |desk: &Desk, cx: &mut TestAppContext, words: &'static str| {
+        desk.with(cx, |window, cx| {
+            window.click("workflow-steps-sentence-hello", cx);
+        });
+        desk.with(cx, |window, cx| {
+            window.click("workflow-step-input-text", cx);
+            window.press("ctrl-a", cx);
+            window.input(words, cx);
+        });
+        click(desk, cx, "workflow-try");
+    };
+    click(&desk, cx, "workflow-tab-steps");
+    type_and_try(&desk, cx, "Good evening");
+    // What was typed goes first, and the try waits for it.
+    let edit = Edit::SetInput {
+        step: step("hello"),
+        input: "text".to_owned(),
+        give: super::workflow_sample::text("Good evening"),
+    };
+    assert_eq!(
+        everything(&desk),
+        [Command::WorkflowDesk(DeskCommand::ApplyEdits {
+            id: model.id(),
+            edits: vec![edit.clone()],
+            by: Proposer::Person,
+        })]
+    );
+    desk.tell(cx, model.edit(&[edit]));
+    assert_ne!(model.definition.hash(), before);
+    // Now it is tried, exactly once, as it was typed.
+    assert_eq!(
+        everything(&desk),
+        [Command::Workflow(try_now(
+            &model,
+            model.definition.hash(),
+            1
+        ))]
+    );
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Refused(try_now(&model, before, 1).refused("Try again tomorrow.")),
+    );
+
+    // A change that is refused is not tried behind the person's back.
+    type_and_try(&desk, cx, "Good night");
+    assert_eq!(everything(&desk).len(), 1, "the change alone");
+    desk.tell(
+        cx,
+        DeskEvent::Refused {
+            id: Some(model.id()),
+            request_id: None,
+            refusal: DeskRefusal::plain(Asked::Edit, Proposer::Person, "That cannot be used."),
+        },
+    );
+    assert_eq!(everything(&desk), []);
+    desk.with(cx, |window, _| assert!(!disabled(window, "workflow-try")));
+}
+
+#[gpui_kit::test]
+fn a_try_that_is_refused_says_why_and_what_to_fix_once(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let mut model = never_tried(&[add(0, unfinished("tell"))]);
+    open(&desk, cx, &model);
+    let hash = model.definition.hash();
+    click(&desk, cx, "workflow-try");
+    let command = try_now(&model, hash, 1);
+    assert_eq!(asked(&desk), [command.clone()]);
+    let report = check(&model.definition, &builtin_actions());
+    let why = may_try_now(hash, hash, &report).unwrap_err();
+    assert_eq!(why.to_fix.len(), 2, "one for each blank");
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Refused(command.refused_until(why.clone())),
+    );
+    desk.with(cx, |window, _| {
+        let refused = window.find("workflow-run-refused");
+        assert_eq!(refused.role(), Some(Role::Alert));
+        assert_eq!(refused.label(), Some(why.reason.as_str()));
+        // Both are listed under the switch already, and are not said twice.
+        assert_eq!(
+            label(window, ("workflow-blocker", 0usize)),
+            format!("To fix: {}", why.to_fix[0])
+        );
+        assert!(!there(window, ("workflow-run-fix", 0usize)));
+        assert!(!disabled(window, "workflow-try"));
+    });
+
+    // A reason that is nowhere else on screen is listed with the refusal.
+    click(&desk, cx, "workflow-try");
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Refused(try_now(&model, hash, 2).refused_until(NotTried {
+            reason: "This workflow is not ready to be tried.".to_owned(),
+            to_fix: vec!["Step 9 is upside down.".to_owned()],
+        })),
+    );
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, ("workflow-run-fix", 0usize)),
+            "To fix: Step 9 is upside down."
+        );
+    });
+    // Once the workflow changes, that refusal is over.
+    desk.tell(
+        cx,
+        model.edit(&[
+            Edit::RemoveStep { step: step("tell") },
+            add(0, notify("say")),
+        ]),
+    );
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-run-refused"));
+        assert!(!there(window, ("workflow-run-fix", 0usize)));
+    });
+}
+
+#[gpui_kit::test]
+fn a_run_that_did_not_start_says_so_beside_the_button(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    model.turned_on();
+    open(&desk, cx, &model);
+    for (n, answer) in [
+        StartAnswer::Skipped,
+        StartAnswer::NotRun {
+            why: "It has run 50 times today, which is its limit.".to_owned(),
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let words = answer.words();
+        click(&desk, cx, "workflow-run");
+        assert_eq!(asked(&desk), [run_now(&model, n + 1, false)]);
+        hear(
+            &desk,
+            cx,
+            WorkflowEvent::StartAnswered {
+                workflow: model.id(),
+                press: named("run", n + 1),
+                answer,
+            },
+        );
+        desk.with(cx, |window, _| {
+            assert_eq!(label(window, "workflow-run-refused"), words);
+            assert!(!there(window, "workflow-run-bar"));
+            assert!(!disabled(window, "workflow-run"));
+        });
+    }
+    // The service could not answer at all: the press is over.
+    click(&desk, cx, "workflow-run");
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Failed {
+            message: "Sovra could not read its runs.".to_owned(),
+        },
+    );
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-run-refused"),
+            "Sovra could not read its runs."
+        );
+        assert!(!disabled(window, "workflow-run"));
+    });
+}
+
+// ---------------------------------------------------------------------------
+// While something runs
+// ---------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn a_run_that_is_going_is_shown_when_its_workflow_is_opened(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    model.turned_on();
+    desk.list(cx, vec![model.row()]);
+    desk.with(cx, |window, cx| {
+        window.click(("workflows-row", 0usize), cx);
+    });
+    assert_eq!(
+        everything(&desk),
+        [
+            Command::WorkflowDesk(DeskCommand::Open { id: model.id() }),
+            Command::Workflow(WorkflowCommand::ListRuns {
+                workflow: model.id()
+            }),
+        ]
+    );
+    desk.tell(cx, model.opened());
+    // The one that needs the person comes before a newer one that does not.
+    let waits = RunRow {
+        needs_you: true,
+        ..row("waits", 100)
+    };
+    let over = RunRow {
+        in_progress: false,
+        ..row("over", 300)
+    };
+    hear(
+        &desk,
+        cx,
+        page(&model, vec![over, row("newer", 200), waits.clone()]),
+    );
+    assert_eq!(
+        asked(&desk),
+        [WorkflowCommand::OpenRun {
+            run: RunId::from("waits")
+        }]
+    );
+    hear(&desk, cx, opened(&model, watch(&model, "waits", false)));
+
+    // Going back to editing leaves it going, and Stop stays in reach.
+    click(&desk, cx, "workflow-run-close");
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-run-bar-words"), "2 runs are going");
+        assert_eq!(label(window, "workflow-stop"), "Stop all 2 runs");
+        assert!(!there(window, "workflow-run-close"));
+    });
+    // The list coming again does not take the person back to the run.
+    hear(&desk, cx, page(&model, vec![waits]));
+    assert_eq!(asked(&desk), []);
+    desk.with(cx, |window, cx| {
+        assert_eq!(label(window, "workflow-run-bar-words"), "Needs you");
+        window.click("workflow-run-show", cx);
+    });
+    assert_eq!(
+        asked(&desk),
+        [WorkflowCommand::OpenRun {
+            run: RunId::from("waits")
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn stop_stops_the_run_on_screen_or_all_of_them_and_says_what_came_of_it(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    model.turned_on();
+    desk.open(cx, &model);
+    hear(&desk, cx, page(&model, vec![row("b", 200), row("a", 100)]));
+    hear(&desk, cx, opened(&model, watch(&model, "b", false)));
+    asked(&desk);
+    desk.with(cx, |window, cx| {
+        assert_eq!(label(window, "workflow-stop"), "Stop this run");
+        assert_eq!(label(window, "workflow-stop-all"), "Stop all 2 runs");
+        window.click("workflow-stop", cx);
+    });
+    let stop = WorkflowCommand::StopRun {
+        run: RunId::from("b"),
+        by: PersonAt::ThisComputer,
+    };
+    assert_eq!(asked(&desk), [stop.clone()]);
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Refused(stop.refused("This run has ended already.")),
+    );
+    desk.with(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-run-refused"),
+            "This run has ended already."
+        );
+        window.click("workflow-stop-all", cx);
+    });
+    assert_eq!(
+        asked(&desk),
+        [WorkflowCommand::StopWorkflow {
+            workflow: model.id(),
+            by: PersonAt::ThisComputer,
+        }]
+    );
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Stopped {
+            what: StopWhat::Workflow(model.id()),
+            stopped: vec![RunId::from("b")],
+            not_stopped: vec![(
+                RunId::from("a"),
+                "Sovra could not write down that it stopped.".to_owned(),
+            )],
+            not_remembered: None,
+        },
+    );
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-happened"), "Stopped.");
+        assert_eq!(
+            label(window, "workflow-run-refused"),
+            "Sovra could not write down that it stopped."
+        );
+    });
+    // A stop of some other workflow's run is not this one's news.
+    let mut other = watch(&model, "b", false);
+    other.in_progress = false;
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Run {
+            run: Box::new(other),
+            made_from: None,
+        },
+    );
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-run-bar-words"),
+            "A run that has ended"
+        );
+        // The other one is still going, and is stopped by itself.
+        assert_eq!(label(window, "workflow-stop"), "Stop the run that is going");
+        assert!(!there(window, "workflow-stop-all"));
+    });
+}
+
+#[gpui_kit::test]
+fn the_list_of_runs_is_asked_for_again_once_sovra_has_started_up(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    desk.open(cx, &model);
+    let list = WorkflowCommand::ListRuns {
+        workflow: model.id(),
+    };
+    hear(&desk, cx, WorkflowEvent::Refused(list.refused(STARTING_UP)));
+    // Nobody pressed anything, so nothing is said.
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-run-refused"));
+    });
+    hear(&desk, cx, WorkflowEvent::Standing(RunsStanding::default()));
+    assert_eq!(asked(&desk), [list]);
+    hear(&desk, cx, page(&model, vec![row("a", 100)]));
+    assert_eq!(
+        asked(&desk),
+        [WorkflowCommand::OpenRun {
+            run: RunId::from("a")
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn a_press_on_a_phone_is_the_phones(cx: &mut TestAppContext) {
+    let desk = desk(cx, (2560., 3000., 100), ThemeMode::Light);
+    connect_phone(&desk, cx);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    model.turned_on();
+    open(&desk, cx, &model);
+    let phone = PersonAt::Phone {
+        device: "Test phone".to_owned(),
+    };
+    let runs = |sent: Vec<Command>| -> Vec<WorkflowCommand> {
+        sent.into_iter()
+            .filter_map(|command| match command {
+                Command::Workflow(command) => Some(command),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        runs(phone_sends(&desk, cx, "Run this workflow")),
+        [WorkflowCommand::RunNow {
+            workflow: model.id(),
+            seen: model.definition.hash(),
+            press: named("run", 1),
+            by: phone.clone(),
+            scheduled_too: false,
+        }]
+    );
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::StartAnswered {
+            workflow: model.id(),
+            press: named("run", 1),
+            answer: StartAnswer::Started {
+                run: RunId::from("r"),
+            },
+        },
+    );
+    hear(&desk, cx, opened(&model, watch(&model, "r", false)));
+    assert_eq!(
+        runs(phone_sends(&desk, cx, "Stop this run")),
+        [WorkflowCommand::StopRun {
+            run: RunId::from("r"),
+            by: phone,
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn the_bar_stays_in_sight_and_every_button_is_reached_at_every_size(cx: &mut TestAppContext) {
+    for size in SIZES {
+        for mode in MODES {
+            let where_ = format!("{size:?} {mode:?}");
+            let desk = desk(cx, size, mode);
+            let mut model = Model::new(
+                "w1",
+                "File my invoices when they arrive in the folder",
+                &[add(0, wait("pause")), add(1, unfinished("tell"))],
+            );
+            model.edit(&[Edit::RemoveStep { step: step("tell") }]);
+            model.turned_on();
+            desk.open(cx, &model);
+            let runs = [row("b", 200), row("a", 100)].map(|row| RunRow { trial: true, ..row });
+            hear(&desk, cx, page(&model, runs.to_vec()));
+            hear(&desk, cx, opened(&model, watch(&model, "b", true)));
+            let bar = [
+                "workflow-stop",
+                "workflow-stop-all",
+                "workflow-run-close",
+                "workflow-run-bar-words",
+            ];
+            desk.with(cx, |window, cx| {
+                let slot = window.find("side-pane").bounds();
+                let over = window.find("workflow-run-bar").bounds();
+                for id in bar {
+                    let part = window.find(id).bounds();
+                    assert!(
+                        part.left() >= over.left() - px(1.)
+                            && part.right() <= over.right() + px(1.)
+                            && part.top() >= over.top() - px(1.)
+                            && part.bottom() <= over.bottom() + px(1.),
+                        "{id} leaves the bar at {where_}: {part:?} in {over:?}"
+                    );
+                }
+                assert!(
+                    over.bottom() <= window.find("workflow-pane").bounds().top() + px(1.),
+                    "{where_}"
+                );
+                assert!(
+                    over.size.height <= slot.size.height / 2.,
+                    "the bar leaves room for the pane at {where_}: {over:?}"
+                );
+                check_fits(
+                    window,
+                    &["workflow-on", "workflow-try", "workflow-run"],
+                    &where_,
+                );
+                // However far the pane is scrolled, the bar is where it was.
+                for _ in 0..10 {
+                    wheel(window, "workflow-pane", px(-400.), cx);
+                }
+                assert_eq!(window.find("workflow-run-bar").bounds(), over, "{where_}");
+                let reached = tab_reaches(window, &bar[..3], cx);
+                assert_eq!(reached.len(), 3, "{where_}: {reached:?}");
+                // Escape goes back to editing, from the bar as well.
+                window.press("escape", cx);
+                frames(window, cx);
+                assert!(!there(window, "workflow-run-close"), "{where_}");
+            });
+            // The buttons are pressed where they are after scrolling to them.
+            desk.with(cx, |window, cx| press(window, "workflow-run", cx));
+            assert_eq!(asked(&desk).len(), 1, "{where_}");
+            desk.with(cx, |window, _| window.remove_window());
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
+}

@@ -1601,13 +1601,13 @@ fn a_folder_found_after_the_workflow_was_closed_changes_nothing(cx: &mut TestApp
 const PHONE: DeviceId = DeviceId([9; 32]);
 
 /// One request from a paired phone, answered the way the phone receives it,
-/// and what the window sent to the desk before it answered.
+/// and what the window sent before it answered.
 fn phone(
     desk: &Desk,
     cx: &mut TestAppContext,
     revision: Option<&str>,
     request: UiRequest,
-) -> (Json, Vec<DeskCommand>) {
+) -> (Json, Vec<Command>) {
     desk.events
         .send_blocking(Event::RemoteControl(Box::new(RemoteEvent::UiRequest {
             generation: PHONE,
@@ -1628,8 +1628,7 @@ fn phone(
                     result.unwrap_or_else(|failure| panic!("the phone was refused: {failure:?}"));
                 return (reply, sent);
             }
-            Command::WorkflowDesk(command) => sent.push(command),
-            _ => {}
+            command => sent.push(command),
         }
     }
 }
@@ -1637,6 +1636,17 @@ fn phone(
 /// The phone presses the control with this name, against a fresh look.
 /// Returns what that sent to the desk.
 fn phone_presses(desk: &Desk, cx: &mut TestAppContext, name: &str) -> Vec<DeskCommand> {
+    phone_sends(desk, cx, name)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::WorkflowDesk(command) => Some(command),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The same, with everything that was sent.
+pub(super) fn phone_sends(desk: &Desk, cx: &mut TestAppContext, name: &str) -> Vec<Command> {
     let (look, _) = phone(desk, cx, None, UiRequest::Inspect {});
     let target = look["elements"]
         .as_array()
@@ -1653,12 +1663,12 @@ fn phone_presses(desk: &Desk, cx: &mut TestAppContext, name: &str) -> Vec<DeskCo
         look["revision"].as_str(),
         UiRequest::Click { target },
     );
-    sent.extend(desk.sent());
+    sent.extend(std::iter::from_fn(|| desk.commands.try_recv().ok()));
     sent
 }
 
 /// The phone called "Test phone" connects.
-fn connect_phone(desk: &Desk, cx: &mut TestAppContext) {
+pub(super) fn connect_phone(desk: &Desk, cx: &mut TestAppContext) {
     desk.events
         .send_blocking(Event::RemoteControl(Box::new(RemoteEvent::State(
             RemoteState {

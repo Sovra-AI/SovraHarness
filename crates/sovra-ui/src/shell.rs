@@ -1293,6 +1293,9 @@ impl Shell {
                         if let sovra_core::Event::WorkflowDesk(event) = &event {
                             shell.workflow_desk_event(event, cx);
                         }
+                        if let sovra_core::Event::Workflow(event) = &event {
+                            shell.workflow_run_event(event, cx);
+                        }
                         if matches!(&event, sovra_core::Event::Auth(_)) {
                             shell.models.update(cx, |models, cx| {
                                 models.google.sign_in_email.clone_from(&shell.state.google.sign_in_email);
@@ -1572,7 +1575,9 @@ impl Shell {
         };
         let workflow_pane = {
             let shell = shell_handle.clone();
-            cx.new(|cx| crate::workflow_panel::pane::WorkflowPane::new(shell, window, cx))
+            cx.new(|cx| {
+                crate::workflow_panel::pane::WorkflowPane::new(shell, session_namespace, window, cx)
+            })
         };
         let decisions_view = {
             let shell = shell_handle.clone();

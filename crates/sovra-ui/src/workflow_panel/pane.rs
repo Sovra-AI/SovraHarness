@@ -10,12 +10,13 @@
 //! for changes not in use yet (`bands.rs`), a row of tabs with the picture
 //! ([`FlowCanvas`]) under **Flow** and the step list ([`StepsList`]) under
 //! **Steps**, the step editor ([`StepEditor`]) that opens beside them or in
-//! their place (`editing.rs`), and the sheets that open inside the pane
-//! (`sheets.rs`).
+//! their place (`editing.rs`), the sheets that open inside the pane
+//! (`sheets.rs`), and trying, running and stopping the workflow (`running.rs`).
 
 mod bands;
 mod editing;
 mod header;
+mod running;
 mod sheets;
 
 use std::cell::Cell;
@@ -257,6 +258,8 @@ pub(crate) struct WorkflowPane {
     picker: Option<Task<()>>,
     more_open: bool,
     renaming: bool,
+    /// Trying and running it: the press that waits, the run on screen.
+    running: running::Running,
     name_input: Entity<InputState>,
     /// What just happened, said quietly: "Saved".
     happened: Option<String>,
@@ -279,6 +282,7 @@ pub(crate) struct WorkflowPane {
 impl WorkflowPane {
     pub(crate) fn new(
         shell: WeakEntity<Shell>,
+        launch: u128,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -329,6 +333,7 @@ impl WorkflowPane {
             picker: None,
             more_open: false,
             renaming: false,
+            running: running::Running::new(launch),
             name_input,
             happened: None,
             problem: None,
@@ -404,6 +409,7 @@ impl WorkflowPane {
             self.more_open = false;
             self.renaming = false;
             self.happened = None;
+            self.running.start_over();
             self.title.clear();
             self.list.update(cx, |list, cx| list.set_selected(None, cx));
         }
@@ -417,6 +423,7 @@ impl WorkflowPane {
         } else {
             Stage::Failed(NOT_READY.to_owned())
         };
+        self.list_runs(another, cx);
         cx.notify();
     }
 
@@ -434,6 +441,7 @@ impl WorkflowPane {
         self.renaming = false;
         self.happened = None;
         self.problem = None;
+        self.running.start_over();
         self.keyboard = None;
         cx.notify();
     }
@@ -490,6 +498,7 @@ impl WorkflowPane {
                     News::Changed
                 };
                 let before = self.shown;
+                self.running.forget_refusal();
                 self.follow(desk, news, cx);
                 if let (Proposer::Person, Some(before)) = (by, before) {
                     self.bands.follow(before, view.hash);
@@ -531,6 +540,8 @@ impl WorkflowPane {
                     self.keyboard = Some(Keyboard::Editor);
                     self.reveal.set(Some(Reveal::Editor));
                 }
+                // A press that waited for this to be saved.
+                self.send_press(view.hash, cx);
             }
             DeskEvent::ProposalWaiting { view, .. } if about(&view.id) => {
                 self.follow(desk, News::Same, cx);
@@ -556,8 +567,14 @@ impl WorkflowPane {
                 }
                 self.happened = Some(said);
             }
+            DeskEvent::Tried { view } if about(&view.id) => {
+                // What the workflow needs next follows from it. How the try went
+                // is said where the try is shown.
+                self.follow(desk, News::Same, cx);
+            }
             DeskEvent::TurnedOn { view } if about(&view.id) => {
                 self.problem = None;
+                self.running.forget_refusal();
                 self.follow(desk, News::Same, cx);
                 self.happened = Some("On. This version is the one in use.".to_owned());
             }
@@ -577,6 +594,9 @@ impl WorkflowPane {
                     self.sheet = Sheet::None;
                 }
                 let edit = refusal.asked == Asked::Edit && refusal.by == Proposer::Person;
+                if edit {
+                    self.running.not_saved();
+                }
                 let answered = if edit {
                     self.in_flight.pop_front()
                 } else {
@@ -613,6 +633,7 @@ impl WorkflowPane {
                 // Nothing that was sent will be answered now. What was typed
                 // stays in its box, for another try.
                 self.in_flight.clear();
+                self.running.not_saved();
                 self.editor.update(cx, StepEditor::unanswered);
                 if self.stage == Stage::Opening {
                     self.stage = Stage::Failed(message.clone());
@@ -935,6 +956,8 @@ impl WorkflowPane {
             self.close_sheet(cx);
         } else if self.more_open {
             self.more_open = false;
+        } else if self.running.shown.is_some() {
+            self.leave_run(cx);
         } else if self.editing(cx) {
             // The editor closes what is open inside it first, saves what can
             // be saved, and asks before it drops anything typed.
@@ -1235,7 +1258,7 @@ impl Render for WorkflowPane {
         {
             this.scroll.scroll_to_item(at + 2);
         }
-        v_flex()
+        let pane = v_flex()
             .id("workflow-pane")
             .test_support()
             // A phone reaches what is below the pane's edge by scrolling this.
@@ -1245,7 +1268,8 @@ impl Render for WorkflowPane {
             // Holds the keyboard for the pane's own keys without being a stop.
             .tab_stop(false)
             .relative()
-            .size_full()
+            .w_full()
+            .flex_1()
             .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
@@ -1253,6 +1277,37 @@ impl Render for WorkflowPane {
             .sovra_surface(Surface::Canvas, cx)
             .p(t.space.small)
             .gap(t.space.small)
+            .child(
+                // As wide as the pane and no taller than nothing: what fills a
+                // scrolling box from edge to edge counts as content beside its
+                // padding, and the pane could then be scrolled when all of it
+                // is in sight.
+                div()
+                    .absolute()
+                    .top(t.space.small)
+                    .left_0()
+                    .right_0()
+                    .h_0()
+                    .child(design::width_probe(cx, |pane: &mut Self| {
+                        &mut pane.width_class
+                    })),
+            )
+            .child(this.header(view, refusal, cx))
+            .children(parts.into_iter().map(|(_, part)| part))
+            .child(
+                // Says in one short line what the pane is, for a first look.
+                div()
+                    .flex_shrink_0()
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .whitespace_normal()
+                    .child("Every change here is saved as you make it."),
+            );
+        v_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            // The pane's keys work from the bar over it as well.
             .on_key_down(cx.listener(|pane, event: &KeyDownEvent, _, cx| {
                 let held = event.keystroke.modifiers;
                 let key = event.keystroke.key.as_str();
@@ -1281,32 +1336,10 @@ impl Render for WorkflowPane {
                     _ => {}
                 }
             }))
-            .child(
-                // As wide as the pane and no taller than nothing: what fills a
-                // scrolling box from edge to edge counts as content beside its
-                // padding, and the pane could then be scrolled when all of it
-                // is in sight.
-                div()
-                    .absolute()
-                    .top(t.space.small)
-                    .left_0()
-                    .right_0()
-                    .h_0()
-                    .child(design::width_probe(cx, |pane: &mut Self| {
-                        &mut pane.width_class
-                    })),
-            )
-            .child(this.header(view, refusal, cx))
-            .children(parts.into_iter().map(|(_, part)| part))
-            .child(
-                // Says in one short line what the pane is, for a first look.
-                div()
-                    .flex_shrink_0()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
-                    .whitespace_normal()
-                    .child("Every change here is saved as you make it."),
-            )
+            // Over the pane and not in it: it stays in sight while the pane
+            // is scrolled.
+            .children(this.run_bar(cx))
+            .child(pane)
     }
 }
 
@@ -1318,6 +1351,11 @@ impl Shell {
         self.open_workflow_chat(&id, cx);
         // The person pressed its row, so the keyboard goes to the workflow.
         self.side.ask(SidePane::Workflow);
+        if self.workflow_pane.read(cx).wanted() != Some(&id) {
+            // What is kept about runs is about the workflow that was open.
+            self.state.workflow_runs.close_run();
+            self.state.workflow_runs.close_runs();
+        }
         let sent = cx
             .global::<RuntimeClient>()
             .0
@@ -1375,6 +1413,8 @@ impl Shell {
     /// ([`Self::leave_workflow`]).
     pub(crate) fn close_workflow(&mut self, cx: &mut Context<Self>) {
         self.state.workflow_desk.close();
+        self.state.workflow_runs.close_run();
+        self.state.workflow_runs.close_runs();
         self.side.close(SidePane::Workflow);
         self.workflow_pane.update(cx, WorkflowPane::clear);
         cx.notify();

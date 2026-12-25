@@ -149,6 +149,10 @@ pub(super) struct Model {
     pub(super) undo: bool,
     pub(super) redo: bool,
     pub(super) clock: i64,
+    /// Whether the workflow counts as tried, whatever it is changed to.
+    /// Turning on waits for a try that worked, and most tests are about
+    /// everything else that decides it.
+    pub(super) tried: bool,
 }
 
 impl Model {
@@ -168,6 +172,7 @@ impl Model {
             undo: false,
             redo: false,
             clock: 1_800_000_000_000,
+            tried: true,
         }
     }
 
@@ -191,16 +196,15 @@ impl Model {
     }
 
     pub(super) fn view(&self) -> Box<WorkflowView> {
-        // The person in these tests has tried the workflow as it is now, and
-        // the try worked. Turning on waits for that, and these tests are
-        // about everything else that decides it.
         let mut record = self.record.clone();
-        record.note_try(Tried::new(
-            self.definition.hash(),
-            Timestamp(self.clock),
-            true,
-            None,
-        ));
+        if self.tried {
+            record.note_try(Tried::new(
+                self.definition.hash(),
+                Timestamp(self.clock),
+                true,
+                None,
+            ));
+        }
         Box::new(view(
             &ViewParts {
                 definition: &self.definition,

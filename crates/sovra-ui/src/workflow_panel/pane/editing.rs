@@ -88,9 +88,10 @@ impl WorkflowPane {
         })
     }
 
-    /// Whether the step editor shows something.
+    /// Whether the step editor is on screen with something in it. It keeps
+    /// what it had while a run is looked at, and is there again after.
     pub(super) fn editing(&self, cx: &App) -> bool {
-        self.editor.read(cx).subject().is_some()
+        self.running.shown.is_none() && self.editor.read(cx).subject().is_some()
     }
 
     /// Whether the pane has room for the editor beside the picture or the
@@ -178,6 +179,10 @@ impl WorkflowPane {
                     sent.from_editor = false;
                 }
                 self.keyboard = Some(self.tab_keyboard(cx));
+                // Try it or Run was pressed, and everything typed is saved.
+                if let Some(now) = self.open_view(cx).map(|view| view.hash) {
+                    self.send_press(now, cx);
+                }
                 cx.notify();
             }
             StepEditorEvent::Leave => {
@@ -222,8 +227,9 @@ impl WorkflowPane {
             return true;
         }
         if self.editor.read(cx).is_asking() {
-            // A sheet would stand in front of the question.
+            // A sheet or a run would stand in front of the question.
             self.sheet = Sheet::None;
+            self.running.shown = None;
             self.keyboard = Some(Keyboard::Editor);
             self.reveal.set(Some(Reveal::Editor));
         }
