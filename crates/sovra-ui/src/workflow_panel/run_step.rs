@@ -122,12 +122,12 @@ pub(super) fn details(
     };
     if step.would.is_none() {
         if let Some(why) = &step.why {
-            lines.push(with_icon(
-                format!("{prefix}-why"),
-                IconName::CircleAlert,
-                why.clone(),
-                cx,
-            ));
+            let id = format!("{prefix}-why");
+            lines.push(if wants_a_look(StepState::from(step.state)) {
+                with_icon(id, IconName::CircleAlert, why.clone(), cx)
+            } else {
+                plain(id, why.clone(), cx)
+            });
         }
         if let Some(time) = time_words(step, zone) {
             lines.push(quiet(format!("{prefix}-time"), time, cx));
@@ -208,21 +208,49 @@ fn would_lines(prefix: &str, would: &WouldView, cx: &App) -> Vec<AnyElement> {
         )
     }));
     // Words alone: the line also says it when nothing puts the step back.
-    lines.extend(would.put_back.as_ref().map(|back| {
-        parts::words(
-            SharedString::from(format!("{prefix}-way-back")),
-            back.clone(),
-            Role::Note,
-            TextRole::Body,
-            Tone::Plain,
-            cx,
-        )
-        .into_any_element()
-    }));
+    lines.extend(
+        would
+            .put_back
+            .as_ref()
+            .map(|back| plain(format!("{prefix}-way-back"), back.clone(), cx)),
+    );
     if would.shortened {
         lines.push(quiet(format!("{prefix}-cut"), SHORTENED.to_owned(), cx));
     }
     lines
+}
+
+/// Whether the reason under a step tells of something that went wrong or is
+/// left open. A person who said no, or a run that was stopped, is neither.
+const fn wants_a_look(state: StepState) -> bool {
+    match state {
+        StepState::Failed
+        | StepState::Refused
+        | StepState::CannotTell
+        | StepState::NeedsYou
+        | StepState::NobodyAnswered => true,
+        StepState::NotYet
+        | StepState::NotReached
+        | StepState::Waiting
+        | StepState::Running
+        | StepState::Done
+        | StepState::PutBack
+        | StepState::SaidNo
+        | StepState::Skipped
+        | StepState::WouldDo => false,
+    }
+}
+
+fn plain(id: String, text: String, cx: &App) -> AnyElement {
+    parts::words(
+        SharedString::from(id),
+        text,
+        Role::Note,
+        TextRole::Body,
+        Tone::Plain,
+        cx,
+    )
+    .into_any_element()
 }
 
 fn quiet(id: String, text: String, cx: &App) -> AnyElement {

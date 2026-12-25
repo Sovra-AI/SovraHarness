@@ -174,7 +174,7 @@ marked **Would do**. Press it to read:
 
 - exactly what it would do, and why;
 - everything it would be given, and which step each part would come from;
-- what putting it back would do;
+- what putting it back would do, or that it cannot be put back;
 - which answer of yours it assumes.
 
 A question in the workflow is asked for real, and [its
@@ -198,14 +198,16 @@ not start it at that time yet.
 While you have changes that are not in use, **Run** cannot be pressed: it would
 start the version in use, which is not what you see. Use your changes first, or
 undo them. After a try of them has worked, **See your changes** stands out: it
-takes you to the band with **Use this version**. If the run cannot start, a line under the buttons says why. When one
-of the workflow's limits is the reason, **Open its limits** is under it.
+takes you to the band with **Use this version**. If the run cannot start, a line
+under the buttons says why. When one of the workflow's limits is the reason,
+**Open its limits** is under it.
 
 A bar over the pane says **Running**, **Waiting its turn** or **Needs you**,
 and holds **Stop**. The picture and the steps show each step's state in a word,
-such as **Running**, **Done**, **Did not work** or **Skipped**. Press a step to
-see when it started, how long it took, and why it did not work. At the end one
-sentence says how the run ended.
+such as **Running**, **Done**, **Did not work** or **Skipped**. A step still
+ahead says **Not yet**. Press a step to see when it started, how long it took,
+why it did not work, and who said no. At the end one sentence says how the run
+ended.
 
 A run goes on when you close the pane or go to another page. Open the workflow
 again and the run is shown.
@@ -214,7 +216,8 @@ What you start is shown as soon as it begins. If you have opened something else
 by then, you stay there, and the run is under **Runs**.
 
 **Stop** stops the run on screen. A step that has begun may still finish, and
-nothing after it starts. When more than one run of the workflow is going, the
+nothing after it starts. **Run** pressed right after it waits until that step is
+over. When more than one run of the workflow is going, the
 run's card offers to stop all of them. If Sovra is closed in the middle of a
 run, the run goes on when Sovra opens again, and a question it waited on is
 still there.
