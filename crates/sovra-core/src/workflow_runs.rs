@@ -808,11 +808,11 @@ impl MadeFrom {
 /// that went wrong was going to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoveredRow {
-    /// The action as a sentence with the real values in it.
+    /// The action as a sentence with the real values in it. When there was
+    /// no file to look at as this was asked, a full stop and a second
+    /// sentence that says so.
     pub words: String,
-    /// Every place the action can reach, in full, one sentence each. Last,
-    /// when there was no file to look at as this was asked, a sentence that
-    /// says so.
+    /// Every place the action can reach, in full, one sentence each.
     pub places: Vec<String>,
     pub cannot_be_undone: bool,
     pub leaves_computer: bool,
@@ -909,18 +909,11 @@ impl QuestionRow {
             words: asked.words(),
             kind,
             covers: open.wait.covers.as_ref().map(|covered| CoveredRow {
-                words: covered.words(catalogue),
-                places: covered
-                    .places(catalogue)
-                    .into_iter()
-                    .chain(
-                        open.wait
-                            .files
-                            .as_ref()
-                            .and_then(FilesSeen::told)
-                            .map(str::to_owned),
-                    )
-                    .collect(),
+                words: match open.wait.files.as_ref().and_then(FilesSeen::told) {
+                    Some(told) => format!("{}. {told}", covered.words(catalogue)),
+                    None => covered.words(catalogue),
+                },
+                places: covered.places(catalogue),
                 cannot_be_undone: covered.class == EffectClass::Final,
                 leaves_computer: covered.leaves_computer,
             }),

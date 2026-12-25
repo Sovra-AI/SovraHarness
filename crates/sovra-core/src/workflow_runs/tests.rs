@@ -366,14 +366,13 @@ fn a_question_says_so_when_there_was_no_file_to_look_at() {
         Some(moving),
         None,
     );
-    let places = |open: &OpenWait| {
+    let covers = |open: &OpenWait| {
         QuestionRow::of(open, "Tidy".into(), false, &builtin_actions())
             .covers
             .expect("it stands before a step")
-            .places
     };
-    let bare = places(&open);
-    assert_eq!(bare.len(), 2, "{bare:?}");
+    let bare = covers(&open);
+    assert_eq!(bare.places.len(), 2, "{bare:?}");
     let found = |file| {
         Some(FilesSeen {
             file: Some(file),
@@ -385,14 +384,23 @@ fn a_question_says_so_when_there_was_no_file_to_look_at() {
     open.wait.files = found(FileSeen::There {
         mark: "b3-5-c0ffee".to_owned(),
     });
-    assert_eq!(places(&open), bare);
-    open.wait.files = found(FileSeen::NotThere);
-    let told = places(&open);
-    assert_eq!(told[..2], bare);
-    assert_eq!(
-        told[2..],
-        ["There was no file of that name there when this was asked."]
-    );
+    assert_eq!(covers(&open), bare);
+    for (file, sentence) in [
+        (
+            FileSeen::NotThere,
+            "There was no file of that name there when this was asked.",
+        ),
+        (
+            FileSeen::NotRead,
+            "Sovra could not read the file when this was asked.",
+        ),
+    ] {
+        open.wait.files = found(file);
+        let told = covers(&open);
+        // It is said after the action's own sentence, and is no place.
+        assert_eq!(told.words, format!("{}. {sentence}", bare.words));
+        assert_eq!(told.places, bare.places);
+    }
 }
 
 #[test]
