@@ -3731,9 +3731,19 @@ of the workflow, tries included, ended ones too, the newest first.
 - **One small row for every workflow** (`LatestRun`): its newest run as a row, a
   try included and marked, how many of its runs are going, and whether one of
   them needs the person. It is worked out from what the store keeps beside each
-  run and what the driver knows, and no run's history is read for it. Every row
+  run and what the driver knows. Every row
   is told once when the service is up (`all`), and after that only the rows that
   changed. A workflow that never ran has none.
+- **One run has one sentence**, in its row and in the run itself.
+  `RunSummary::words` makes it from what is kept beside the run, and the run's
+  own sentence is made of that. Where the run says more, the row reads the run:
+  which moment it waits for, whether a step failed or nobody can tell, who
+  stopped it, and what it waits its turn for. Only the newest run of a workflow
+  is read, only while it stands like that, and a run that is over never is.
+  All the reads of one look together take at most one second. A run that cannot
+  be read by then has the shorter sentence in its row ("Waiting for its time.",
+  "Needs you.", "Stopping."), the list is given all the same, and the next look
+  makes the row whole.
 
 `RunsState` folds these and sits in `WorkspaceState` as `workflow_runs`. It
 is bounded: one workflow's runs (200), one run step by step, one row for each

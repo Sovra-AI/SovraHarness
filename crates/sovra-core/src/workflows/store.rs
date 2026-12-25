@@ -42,6 +42,18 @@ pub enum RunProgress {
     Stopping,
 }
 
+impl RunProgress {
+    /// Whether the run says more of itself than [`RunSummary::words`]: which
+    /// moment it waits for, whether its step is known to have failed, who
+    /// stopped it. Only the run read back has that.
+    pub const fn run_says_more(self) -> bool {
+        match self {
+            Self::Running | Self::WaitingForAnswer => false,
+            Self::WaitingForTime | Self::NeedsPerson | Self::Stopping => true,
+        }
+    }
+}
+
 /// How a run ended, as a list of runs shows it: a word a screen can pick an
 /// icon by. The sentence beside it says the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -139,6 +151,38 @@ impl RunSummary {
             RunStatus::Stopping { .. } => RunProgress::Stopping,
         };
         Self::InProgress { status }
+    }
+
+    /// Where the run stands, as a sentence. It is the run's own sentence
+    /// ([`RunView::status`](super::RunView::status)), which is made of this
+    /// one, unless [`Self::run_says_more`]: then it is what can be said
+    /// without the run, and is true whichever way the run stands. The words
+    /// of an ended run are cut to [`MAX_LISTED_WORDS_BYTES`].
+    pub fn words(&self) -> String {
+        match self {
+            Self::NotStarted => "Not started yet.",
+            Self::InProgress { status } => match status {
+                RunProgress::Running => "Running.",
+                RunProgress::WaitingForAnswer => "Waiting for an answer.",
+                RunProgress::WaitingForTime => "Waiting for its time.",
+                RunProgress::NeedsPerson => "Needs you.",
+                RunProgress::Stopping => "Stopping.",
+            },
+            Self::Ended { words, .. } => words.as_str(),
+            Self::Damaged => {
+                "Part of this run's history is missing or was changed. Sovra does nothing more \
+                 with it."
+            }
+        }
+        .to_owned()
+    }
+
+    /// Whether the run says more of itself than [`Self::words`].
+    pub const fn run_says_more(&self) -> bool {
+        match self {
+            Self::InProgress { status } => status.run_says_more(),
+            Self::NotStarted | Self::Ended { .. } | Self::Damaged => false,
+        }
     }
 }
 
@@ -1542,6 +1586,17 @@ mod tests {
         stuck.write(RunEvent::failed(&planned, "The service said no."));
         let trouble = stuck.open_wait();
         journals.push((stuck, Some(RunProgress::NeedsPerson)));
+        // Not safe to do twice, so nobody can say that it did not happen.
+        let mut unclear = started(one_step("mail.move"), "unclear", "p11", 1_000, false);
+        let planned = unclear.run_step();
+        unclear.write(RunEvent::OutcomeUnknown {
+            step: planned.step.clone(),
+            occurrence: planned.occurrence.clone(),
+            attempt: planned.attempt,
+            reason: "The line went quiet.".to_owned(),
+        });
+        unclear.open_wait();
+        journals.push((unclear, Some(RunProgress::NeedsPerson)));
         let mut stopping = started(one_step("notify.show"), "stopping", "p5", 1_000, false);
         stopping.write(RunEvent::Stopped {
             by: Who::Me,
@@ -1592,6 +1647,7 @@ mod tests {
         let listed = now_or_panic(store.list_runs(&workflow, 100, None)).unwrap();
         assert_eq!(listed.len(), journals.len());
         let mut endings = Vec::new();
+        let mut says_more = Vec::new();
         for (journal, progress) in &journals {
             let state = journal.state();
             let run = state.run_id().unwrap();
@@ -1599,6 +1655,14 @@ mod tests {
             assert_eq!(listing.in_progress, state.is_in_progress(), "{run}");
             assert_eq!(listing.trial, state.is_trial(), "{run}");
             assert_eq!(listing.started_at, Timestamp(1_000), "{run}");
+            // One sentence for one run: the list has it, or knows that the
+            // run says more.
+            let of_itself = run_view(&state, &journal.definition, &LocalZone::utc()).status;
+            if listing.summary.run_says_more() {
+                says_more.push((of_itself, listing.summary.words()));
+            } else {
+                assert_eq!(listing.summary.words(), of_itself, "{run}");
+            }
             match (progress, state.outcome()) {
                 (Some(status), None) => {
                     assert_eq!(
@@ -1631,6 +1695,26 @@ mod tests {
                 other => panic!("{run}: {other:?}"),
             }
         }
+        // What the list says without the run is true of it all the same.
+        let says_more: Vec<(&str, &str)> = says_more
+            .iter()
+            .map(|(run, list)| (run.as_str(), list.as_str()))
+            .collect();
+        assert_eq!(
+            says_more,
+            [
+                (
+                    "Waiting until 1 January 1970 at 0:01.",
+                    "Waiting for its time."
+                ),
+                ("Needs you: a step did not work.", "Needs you."),
+                (
+                    "Needs you: Sovra cannot tell whether a step happened.",
+                    "Needs you."
+                ),
+                ("Stopping. You stopped it.", "Stopping."),
+            ]
+        );
         assert_eq!(
             endings,
             [

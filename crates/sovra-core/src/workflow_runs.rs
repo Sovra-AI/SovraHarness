@@ -598,7 +598,8 @@ impl RunRow {
 
 /// How the runs of one workflow stand, in one small row, so a list of
 /// workflows can say it beside each of them. It is worked out from what is
-/// kept beside each run, and no run's history is read for it.
+/// kept beside each run. Only a newest run in progress that has more to say
+/// of itself is read for it, so that one run has one sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LatestRun {
     pub workflow: WorkflowId,

@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use sovra_core::group::ContentHash;
@@ -25,8 +25,8 @@ use sovra_core::workflow_runs::{
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Definition,
     DefinitionHash, DoStep, Edit, Input, Limits, OnExpiry, Overlap, RunId, SequenceRef, Slot,
-    StartedBy, Step, StepId, StepState, Template, Value, Who, WorkflowId, WorkflowStore,
-    builtin_actions,
+    StartedBy, Step, StepId, StepState, Template, Value, WaitFor, WaitStep, Who, WorkflowId,
+    WorkflowStore, builtin_actions,
 };
 use sovra_core::{AgentConfig, Command, Event, MemoryStore};
 use sovra_runtime::workflows::DriverSettings;
@@ -50,6 +50,11 @@ struct Call {
     run: RunId,
     inputs: BTreeMap<String, Value>,
 }
+
+/// Words the script does nothing with: it answers that they were refused.
+const NOT_DONE: &str = "Keep what cannot be kept";
+/// Words the script cannot tell the fate of.
+const NOBODY_KNOWS: &str = "Keep what may have been kept";
 
 /// Carries out every built-in action by saying it did, and keeps a list.
 #[derive(Default)]
@@ -108,6 +113,17 @@ impl ActionRunner for Script {
                 run: call.run.clone(),
                 inputs: call.inputs.clone(),
             });
+        let says = |words: &str| call.inputs.get("text") == Some(&Value::text(words));
+        if says(NOT_DONE) {
+            return ActionOutcome::DidNotHappen {
+                reason: "The notes are full.".to_owned(),
+            };
+        }
+        if says(NOBODY_KNOWS) {
+            return ActionOutcome::CannotTell {
+                reason: "The line went quiet.".to_owned(),
+            };
+        }
         let result = match call.action.as_str() {
             "note.save" => Value::record([("note", Value::text("note-1"))]),
             "files.read_text" => {
@@ -592,6 +608,20 @@ fn say(name: &str, text: &str) -> Step {
         action: ActionName::from("chat.say"),
         connection: None,
         inputs: [("text".to_owned(), Input::Value(Value::text(text)))].into(),
+    })
+}
+
+/// Keeps a note, which is not safe to do twice.
+fn keep(name: &str, text: &str) -> Step {
+    Step::Do(DoStep {
+        id: StepId::from(name),
+        action: ActionName::from("note.save"),
+        connection: None,
+        inputs: [
+            ("title".to_owned(), Input::Value(Value::text("A note"))),
+            ("text".to_owned(), Input::Value(Value::text(text))),
+        ]
+        .into(),
     })
 }
 
@@ -2364,9 +2394,9 @@ fn read_a_file(name: &str) -> Step {
 
 /// Waits for something on the test's own disk, which tells nobody.
 fn wait_for(what: &str, ready: impl Fn() -> bool) {
-    let given_up = std::time::Instant::now() + Duration::from_secs(30);
+    let given_up = Instant::now() + Duration::from_secs(30);
     while !ready() {
-        assert!(std::time::Instant::now() < given_up, "gave up on: {what}");
+        assert!(Instant::now() < given_up, "gave up on: {what}");
         pause(Duration::from_millis(5));
     }
 }
@@ -3286,6 +3316,202 @@ fn every_workflow_has_one_row_that_follows_its_runs_and_is_the_same_after_a_rest
     assert_eq!(screen.runs.latest, before);
     // Told once for all of them.
     assert_eq!(latest_told(&screen), 1);
+    screen.close();
+}
+
+/// What `run` says of itself, once that starts with `begins`, and beside it
+/// what the row of its workflow says of it.
+fn run_and_row(
+    screen: &mut Screen,
+    workflow: &WorkflowId,
+    run: &RunId,
+    begins: &str,
+) -> (String, String) {
+    screen.send(WorkflowCommand::OpenRun { run: run.clone() });
+    let (wanted, begins) = (run.clone(), begins.to_owned());
+    let says = screen.until("the run to say so", move |screen| {
+        screen
+            .runs
+            .watched
+            .as_ref()
+            .filter(|watched| watched.run == wanted && watched.status.starts_with(&begins))
+            .map(|watched| watched.status.clone())
+    });
+    // The row is told a moment after the run at most. One that says something
+    // else for good is given back as it is.
+    let settled = Instant::now() + Duration::from_secs(2);
+    loop {
+        let row = screen.runs.latest.get(workflow).map(|row| &row.last);
+        let status = row
+            .filter(|row| row.run == *run)
+            .map(|row| row.status.clone());
+        if status.as_ref() == Some(&says) || Instant::now() > settled {
+            return (says, status.expect("it is the newest run"));
+        }
+        if screen.events.is_empty() {
+            pause(Duration::from_millis(10));
+        } else {
+            screen.take_one();
+        }
+    }
+}
+
+fn at_most_one_try() -> Edit {
+    Edit::SetLimits {
+        limits: Limits {
+            tries_per_step: 1,
+            ..Limits::starter()
+        },
+    }
+}
+
+/// One run has one sentence. The row of a workflow says of the newest run
+/// what the run says of itself, word for word, in every state a run can be in.
+#[test]
+fn a_workflows_row_says_what_its_newest_run_says_of_itself() {
+    let mut computer = Computer::that_keeps_workflows();
+    // Long enough for a stopped run to be seen while its last step goes on.
+    computer.settings.settle_wait = Duration::from_secs(60);
+    let mut screen = computer.start();
+    let mut said = Vec::new();
+
+    let asks = screen.asking_workflow("Asks");
+    let asking = screen.started(&asks, "press-asks");
+    said.push(run_and_row(
+        &mut screen,
+        &asks.id,
+        &asking,
+        "Waiting for an answer.",
+    ));
+
+    let made = screen.build(
+        "Waits",
+        vec![
+            Step::Wait(WaitStep {
+                id: StepId::from("wait"),
+                wait: WaitFor::Duration { ms: 1_800_000 },
+            }),
+            say("last", "Done"),
+        ],
+    );
+    let waits = screen.turn_on(&made);
+    let waiting = screen.started(&waits, "press-waits");
+    said.push(run_and_row(
+        &mut screen,
+        &waits.id,
+        &waiting,
+        "Waiting until ",
+    ));
+
+    for (title, words, begins) in [
+        ("Fails", NOT_DONE, "Needs you: a step did not work."),
+        (
+            "Goes quiet",
+            NOBODY_KNOWS,
+            "Needs you: Sovra cannot tell whether a step happened.",
+        ),
+    ] {
+        // Not safe to do twice, so nobody but a person can say it did not happen.
+        let made = screen.build(title, vec![keep("keep", words)]);
+        let made = screen.change(&made.id, vec![at_most_one_try()]);
+        let on = screen.turn_on(&made);
+        let run = screen.started(&on, &format!("press-{title}"));
+        said.push(run_and_row(&mut screen, &on.id, &run, begins));
+    }
+
+    // One that is in the middle of a step, then stopped there, then another
+    // that waits for the step to be over.
+    let made = screen.build("Reads", vec![read_a_file("read"), say("last", "Done")]);
+    let reads = screen.turn_on(&made);
+    let gate = computer.script.hold_reads();
+    let reading = screen.started(&reads, "press-reads");
+    said.push(run_and_row(&mut screen, &reads.id, &reading, "Running."));
+    screen.send(WorkflowCommand::StopRun {
+        run: reading.clone(),
+        by: PersonAt::ThisComputer,
+    });
+    said.push(run_and_row(
+        &mut screen,
+        &reads.id,
+        &reading,
+        "Stopping. You stopped it.",
+    ));
+    screen.press(&reads, "press-reads-again");
+    let StartAnswer::Queued { run: next } = screen.start_answer() else {
+        panic!("it waits for the stopped run to be over");
+    };
+    said.push(run_and_row(
+        &mut screen,
+        &reads.id,
+        &next,
+        "It starts when the run that was stopped",
+    ));
+    computer.script.hold_nothing();
+    gate.notify_one();
+    said.push(run_and_row(&mut screen, &reads.id, &next, "It finished."));
+
+    // One behind another that nobody stopped.
+    let made = screen.build("Queues", vec![ask("ask")]);
+    let queues = screen.change(
+        &made.id,
+        vec![Edit::SetLimits {
+            limits: Limits {
+                overlap: Overlap::Queue,
+                ..Limits::starter()
+            },
+        }],
+    );
+    let queues = screen.turn_on(&queues);
+    let first = screen.started(&queues, "press-queues");
+    screen.question(&first);
+    screen.press(&queues, "press-queues-again");
+    let StartAnswer::Queued { run: behind } = screen.start_answer() else {
+        panic!("the second run waits its turn");
+    };
+    said.push(run_and_row(
+        &mut screen,
+        &queues.id,
+        &behind,
+        "Waiting for its turn.",
+    ));
+
+    // Three that are over.
+    let question = screen.question(&asking);
+    screen.answer(&question, Answer::Yes);
+    said.push(run_and_row(&mut screen, &asks.id, &asking, "It finished."));
+    screen.send(WorkflowCommand::StopRun {
+        run: waiting.clone(),
+        by: PersonAt::ThisComputer,
+    });
+    said.push(run_and_row(
+        &mut screen,
+        &waits.id,
+        &waiting,
+        "You stopped it.",
+    ));
+    let asking = screen.started(&asks, "press-asks-again");
+    let question = screen.question(&asking);
+    screen.answer(&question, Answer::No);
+    said.push(run_and_row(&mut screen, &asks.id, &asking, "You said no"));
+
+    // One whose history is not whole any more when Sovra is opened again.
+    let asking = screen.started(&asks, "press-asks-once-more");
+    screen.question(&asking);
+    screen.close();
+    computer.disk.lose_entry(&asking, 1);
+    let mut screen = computer.start();
+    screen.until("every row to be there", |screen| {
+        (!screen.runs.latest.is_empty()).then_some(())
+    });
+    said.push(run_and_row(
+        &mut screen,
+        &asks.id,
+        &asking,
+        "Part of this run's history is missing",
+    ));
+
+    let (runs, rows): (Vec<String>, Vec<String>) = said.into_iter().unzip();
+    assert_eq!(rows, runs);
     screen.close();
 }
 

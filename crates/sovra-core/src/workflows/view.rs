@@ -18,6 +18,7 @@ use super::run::{
     WouldEnd, WouldRecord, WouldStep, cut_to,
 };
 use super::shown::{in_quotes, on_one_line};
+use super::store::RunSummary;
 use super::summary::{
     all_of_words, any_of_words, call_words, input_name_in, moment_words, named_in,
     no_way_back_words, span_words, value_words,
@@ -619,11 +620,14 @@ fn given(
         .collect()
 }
 
+/// The one sentence for where a run stands. What a list can say without the
+/// run is taken from there, so the two never say different things.
 fn status_words(state: &RunState, zone: &LocalZone) -> String {
     match state.status() {
-        RunStatus::NotStarted => "Not started yet.".to_owned(),
-        RunStatus::Running => "Running.".to_owned(),
-        RunStatus::WaitingForAnswer { .. } => "Waiting for an answer.".to_owned(),
+        RunStatus::NotStarted
+        | RunStatus::Running
+        | RunStatus::WaitingForAnswer { .. }
+        | RunStatus::Damaged => RunSummary::of(state).words(),
         RunStatus::WaitingForTime { until } => {
             format!("Waiting until {}.", moment_words(until, zone))
         }
@@ -634,10 +638,8 @@ fn status_words(state: &RunState, zone: &LocalZone) -> String {
             cannot_tell: false, ..
         } => "Needs you: a step did not work.".to_owned(),
         RunStatus::Stopping { why } => format!("Stopping. {}", why.words()),
+        // Whole here, however long. A list keeps the same words, cut.
         RunStatus::Finished { outcome } => outcome.words(),
-        RunStatus::Damaged => "Part of this run's history is missing or was changed. Sovra does \
-                               nothing more with it."
-            .to_owned(),
     }
 }
 

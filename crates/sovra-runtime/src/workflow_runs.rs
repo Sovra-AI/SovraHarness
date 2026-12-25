@@ -38,6 +38,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
+use futures::{StreamExt as _, stream};
 use sovra_core::Event;
 use sovra_core::workflow_desk::{HelperAnswer, PersonAt, Tried, WorkflowStanding};
 use sovra_core::workflow_files::WorkflowFiles;
@@ -49,9 +50,9 @@ use sovra_core::workflow_runs::{
 };
 use sovra_core::workflows::{
     ActedFrom, ActionCatalogue, ActionRunner, MAX_RUNS_LISTED, OnExpiry, OpenWait, Outcome,
-    RunCursor, RunEvent, RunId, RunIndex, RunListing, RunProgress, RunSummary, Step, StepId,
-    TriggerEventId, WaitAbout, WaitId, Who, WorkflowError, WorkflowId, WorkflowStore,
-    builtin_actions, runner_gaps, trial_result,
+    RunCursor, RunEvent, RunId, RunIndex, RunListing, Step, StepId, TriggerEventId, WaitAbout,
+    WaitId, Who, WorkflowError, WorkflowId, WorkflowStore, builtin_actions, runner_gaps,
+    trial_result,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
@@ -76,6 +77,12 @@ const GATHER: Duration = Duration::from_millis(150);
 /// How many runs may be marked as changed before everything is read again
 /// instead of each of them.
 const MOST_MARKED: usize = 1_024;
+/// How long the rows of the workflows wait for the newest runs that have more
+/// to say than is kept beside them, all of them together. A row whose run
+/// did not come in that time goes out without it, and is made whole later.
+const ROWS_WAIT: Duration = Duration::from_secs(1);
+/// How many of those runs are read at once.
+const READ_AT_ONCE: usize = 8;
 /// How long stopping waits for a command that is being carried out.
 const STOP_WAIT: Duration = Duration::from_secs(5);
 /// How many runs are remembered as a try or a real run, so that a question
@@ -587,6 +594,10 @@ struct Marked {
     /// The open questions and how things stand overall are read again. They
     /// are with anything else that is marked, so this is for when nothing is.
     overall: bool,
+    /// Workflows whose newest run could not be read, so that their rows say
+    /// what is kept beside it. They are read again as the others are, but
+    /// nobody is told that something is missing because of it.
+    rows_without_run: BTreeSet<WorkflowId>,
     /// What a person asked to be shown, so it is told even when nothing
     /// changed.
     asked: BTreeSet<Shown>,
@@ -599,6 +610,11 @@ struct Marked {
 
 impl Marked {
     fn any(&self) -> bool {
+        self.missing() || !self.rows_without_run.is_empty()
+    }
+
+    /// Whether what the screens were told last may not be how things are.
+    fn missing(&self) -> bool {
         self.everything
             || self.every_workflow
             || self.overall
@@ -1020,7 +1036,7 @@ impl Service {
         if self.marked.any() {
             self.tell_what_changed().await;
         }
-        !self.marked.any()
+        !self.marked.missing()
     }
 
     async fn command(
@@ -1188,6 +1204,7 @@ impl Service {
                 }
                 again.runs.extend(marked.runs);
                 again.workflows.extend(marked.workflows);
+                again.rows_without_run = marked.rows_without_run;
                 again.everything = marked.everything;
                 again.every_workflow = marked.every_workflow;
                 again.overall = true;
@@ -1253,16 +1270,17 @@ impl Service {
             }
         }
 
-        if marked.every_workflow || !marked.workflows.is_empty() {
-            let read = if marked.every_workflow {
-                None
-            } else {
-                Some(&marked.workflows)
-            };
-            if let Err(error) = self.tell_latest(&driver, read, &open).await {
-                tracing::warn!(%error, "how each workflow's runs stand could not be read");
-                again.workflows.extend(marked.workflows.iter().cloned());
-                again.every_workflow |= marked.every_workflow;
+        let mut of = marked.workflows;
+        of.extend(marked.rows_without_run);
+        if marked.every_workflow || !of.is_empty() {
+            let read = (!marked.every_workflow).then_some(&of);
+            match self.tell_latest(&driver, read, &open).await {
+                Ok(without_run) => again.rows_without_run = without_run,
+                Err(error) => {
+                    tracing::warn!(%error, "how each workflow's runs stand could not be read");
+                    again.workflows.extend(of);
+                    again.every_workflow |= marked.every_workflow;
+                }
             }
         }
 
@@ -1294,23 +1312,23 @@ impl Service {
     }
 
     /// Tells how the runs of `workflows` stand, or of every workflow, as far
-    /// as it differs from what the screens were told before. It reads what is
-    /// kept beside each run and never a run's history, so a run that writes
-    /// many entries costs one small read each time news is told.
+    /// as it differs from what the screens were told before. See [`latest`]
+    /// for what is read. Gives back the workflows whose newest run could not
+    /// be.
     async fn tell_latest(
         &mut self,
         driver: &WorkflowDriver,
         workflows: Option<&BTreeSet<WorkflowId>>,
         open: &[OpenWait],
-    ) -> Result<(), String> {
+    ) -> Result<BTreeSet<WorkflowId>, String> {
         let Some(store) = self.store.clone() else {
-            return Ok(());
+            return Ok(BTreeSet::new());
         };
         let of: Vec<WorkflowId> = match workflows {
             Some(some) => some.iter().cloned().collect(),
             None => every_workflow(&self.parts.desk).await?,
         };
-        let latest = latest(driver, store.as_ref(), &of, open)
+        let (latest, without_run) = latest(driver, store.as_ref(), &of, open)
             .await
             .map_err(|error| error.to_string())?;
         let (rows, all) = if workflows.is_none() {
@@ -1329,7 +1347,7 @@ impl Service {
         if all || !rows.is_empty() {
             self.parts.tell(WorkflowEvent::Latest { rows, all }).await;
         }
-        Ok(())
+        Ok(without_run)
     }
 
     /// Marks what could not be read, to be read again after a pause.
@@ -1339,6 +1357,7 @@ impl Service {
         }
         self.marked.runs.extend(again.runs);
         self.marked.workflows.extend(again.workflows);
+        self.marked.rows_without_run.extend(again.rows_without_run);
         self.marked.everything |= again.everything;
         self.marked.every_workflow |= again.every_workflow;
         self.marked.overall |= again.overall;
@@ -1555,6 +1574,30 @@ async fn more_runs(
     parts.tell(told).await;
 }
 
+/// A run as a row, from what is kept beside it.
+fn row(listing: RunListing, needs_you: bool) -> RunRow {
+    RunRow {
+        status: listing.summary.words(),
+        started_by: listing.started_by,
+        started_at: Some(listing.started_at),
+        ended_at: listing.ended_at,
+        in_progress: listing.in_progress,
+        trial: listing.trial,
+        waiting_its_turn: false,
+        needs_you,
+        run: listing.run,
+    }
+}
+
+/// Has `row` say what the run says of itself. It may have ended between the
+/// list and this read.
+fn say_as_the_run(row: &mut RunRow, run: &RunSnapshot) {
+    row.status = run.status_words();
+    row.waiting_its_turn = run.waiting_its_turn;
+    row.in_progress = run.state.is_in_progress();
+    row.ended_at = run.state.ended_at();
+}
+
 /// Runs as rows. Only a run in progress is read: whether it waits its turn
 /// is known to the driver alone, and the driver's own sentence says more
 /// than the list keeps.
@@ -1565,25 +1608,12 @@ async fn rows(
 ) -> Vec<RunRow> {
     let mut rows = Vec::with_capacity(page.len());
     for listing in page {
-        let mut row = RunRow {
-            status: summary_words(&listing.summary),
-            started_by: listing.started_by,
-            started_at: Some(listing.started_at),
-            ended_at: listing.ended_at,
-            in_progress: listing.in_progress,
-            trial: listing.trial,
-            waiting_its_turn: false,
-            needs_you: needs_you.contains(&listing.run),
-            run: listing.run,
-        };
+        let needs_you = needs_you.contains(&listing.run);
+        let mut row = row(listing, needs_you);
         if row.in_progress
             && let Ok(snapshot) = driver.run(&row.run).await
         {
-            row.status = snapshot.status_words();
-            row.waiting_its_turn = snapshot.waiting_its_turn;
-            // It may have ended between the list and this read.
-            row.in_progress = snapshot.state.is_in_progress();
-            row.ended_at = snapshot.state.ended_at();
+            say_as_the_run(&mut row, &snapshot);
         }
         rows.push(row);
     }
@@ -1606,67 +1636,82 @@ async fn every_workflow(desk: &DeskReader) -> Result<Vec<WorkflowId>, String> {
     }
 }
 
-/// How the runs of each of `workflows` stand, for those that ever ran. From
-/// what is kept beside each run and what the driver knows, and no history.
+/// How the runs of each of `workflows` stand, for those that ever ran, and
+/// the workflows whose newest run could not be read.
+///
+/// It is made of what is kept beside each run and what the driver knows. The
+/// newest run of a workflow is read only while it is in progress and has more
+/// to say of itself than that. When it cannot be read, or not soon, the row
+/// goes out without it: a list never waits for one run.
 async fn latest(
     driver: &WorkflowDriver,
     store: &dyn WorkflowStore,
     workflows: &[WorkflowId],
     open: &[OpenWait],
-) -> Result<BTreeMap<WorkflowId, LatestRun>, DriverError> {
+) -> Result<(BTreeMap<WorkflowId, LatestRun>, BTreeSet<WorkflowId>), DriverError> {
     let newest = store.latest_runs(workflows).await?;
     let mut going: BTreeMap<WorkflowId, usize> = BTreeMap::new();
     for (_, workflow) in driver.runs_in_progress().await? {
         *going.entry(workflow).or_default() += 1;
     }
-    let queued: BTreeSet<RunId> = driver.report().await?.queued.into_iter().collect();
-    Ok(newest
+    let report = driver.report().await?;
+    let queued: BTreeSet<RunId> = report.queued.into_iter().collect();
+    let set_aside: BTreeMap<RunId, String> = report
+        .set_aside
         .into_iter()
-        .map(|(workflow, listing)| {
-            let waiting_its_turn = listing.in_progress && queued.contains(&listing.run);
-            let last = RunRow {
-                status: if waiting_its_turn {
-                    WAITING_ITS_TURN.to_owned()
-                } else {
-                    summary_words(&listing.summary)
-                },
-                started_by: listing.started_by,
-                started_at: Some(listing.started_at),
-                ended_at: listing.ended_at,
-                in_progress: listing.in_progress,
-                trial: listing.trial,
-                waiting_its_turn,
-                needs_you: open.iter().any(|open| open.run == listing.run),
-                run: listing.run,
-            };
-            let row = LatestRun {
-                last,
-                going: going.get(&workflow).copied().unwrap_or(0),
-                needs_you: open.iter().any(|open| open.workflow == workflow),
-                workflow: workflow.clone(),
-            };
-            (workflow, row)
-        })
-        .collect())
-}
+        .map(|aside| (aside.run, aside.reason))
+        .collect();
 
-/// What the list of runs keeps about one run, as a sentence.
-fn summary_words(summary: &RunSummary) -> String {
-    match summary {
-        RunSummary::NotStarted => "Not started yet.".to_owned(),
-        RunSummary::InProgress { status } => match status {
-            RunProgress::Running => "Running.",
-            RunProgress::WaitingForAnswer => "Waiting for an answer.",
-            RunProgress::WaitingForTime => "Waiting for its time.",
-            RunProgress::NeedsPerson => "Needs you: a step did not work.",
-            RunProgress::Stopping => "Stopping.",
+    let mut rows = BTreeMap::new();
+    let mut to_read = Vec::new();
+    for (workflow, listing) in newest {
+        let says_more = listing.summary.run_says_more();
+        let needs_you = open.iter().any(|open| open.run == listing.run);
+        let mut last = row(listing, needs_you);
+        if last.in_progress {
+            // The driver says it before the run does, and has told why.
+            if let Some(reason) = set_aside.get(&last.run) {
+                last.status.clone_from(reason);
+            } else if queued.contains(&last.run) {
+                WAITING_ITS_TURN.clone_into(&mut last.status);
+                last.waiting_its_turn = true;
+                to_read.push((workflow.clone(), last.run.clone()));
+            } else if says_more {
+                to_read.push((workflow.clone(), last.run.clone()));
+            }
         }
-        .to_owned(),
-        RunSummary::Ended { words, .. } => words.clone(),
-        RunSummary::Damaged => "Part of this run's history is missing or was changed. Sovra \
-                                does nothing more with it."
-            .to_owned(),
+        let row = LatestRun {
+            last,
+            going: going.get(&workflow).copied().unwrap_or(0),
+            needs_you: open.iter().any(|open| open.workflow == workflow),
+            workflow: workflow.clone(),
+        };
+        rows.insert(workflow, row);
     }
+
+    let mut without_run: BTreeSet<WorkflowId> = to_read
+        .iter()
+        .map(|(workflow, _)| workflow.clone())
+        .collect();
+    let mut reads = stream::iter(to_read)
+        .map(|(workflow, run)| async move { (workflow, driver.run(&run).await) })
+        .buffer_unordered(READ_AT_ONCE);
+    let until = tokio::time::Instant::now() + ROWS_WAIT;
+    while let Ok(Some((workflow, read))) = tokio::time::timeout_at(until, reads.next()).await {
+        match read {
+            Ok(run) => {
+                if let Some(row) = rows.get_mut(&workflow) {
+                    say_as_the_run(&mut row.last, &run);
+                }
+                without_run.remove(&workflow);
+            }
+            Err(error) => {
+                tracing::debug!(%workflow, %error, "the newest run could not be read for its row");
+            }
+        }
+    }
+    drop(reads);
+    Ok((rows, without_run))
 }
 
 /// The open questions as rows, at most [`MAX_QUESTIONS_SHOWN`], and how many

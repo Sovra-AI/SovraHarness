@@ -27,6 +27,7 @@ use crate::workflow_runs::{
 };
 use crate::workflows::DriverSettings;
 
+mod rows;
 mod stopping;
 mod watching;
 
@@ -101,6 +102,19 @@ struct InMemory {
     starts: Gate,
     /// While it is shut no question is asked: the run waits here with it.
     asks: Gate,
+    /// While it is shut no run is read: whoever reads one waits here.
+    reads: Gate,
+    /// What becomes of reading runs as soon as a run waits for its time.
+    once_it_waits: Mutex<Option<Unread>>,
+}
+
+/// How a run that is there is not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unread {
+    /// The store says that it cannot.
+    Refused,
+    /// The store says nothing.
+    Unanswered,
 }
 
 impl InMemory {
@@ -202,9 +216,22 @@ impl WorkflowStore for InMemory {
             count: kept.head.count + 1,
             last: Some(entry.hash()),
         };
+        let waits = matches!(entry.event, RunEvent::TimerSet(_));
         kept.entries.push(entry);
         kept.index = index;
         drop(rows);
+        if waits {
+            let from_now_on = self
+                .once_it_waits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            match from_now_on {
+                Some(Unread::Refused) => self.goes_down(Down::Runs),
+                Some(Unread::Unanswered) => self.reads.shut(),
+                None => {}
+            }
+        }
         if loses_it {
             self.give(Down::Runs)?;
         }
@@ -212,6 +239,7 @@ impl WorkflowStore for InMemory {
     }
 
     async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
+        self.reads.pass().await;
         self.give(Down::Runs)?;
         self.rows()
             .runs
@@ -479,6 +507,11 @@ impl Sovra {
 
     /// A workflow that is on and asks "Go ahead?".
     async fn asking(&self) -> Box<WorkflowView> {
+        self.on_with(ask("ask")).await
+    }
+
+    /// A workflow that is on and does `step`.
+    async fn on_with(&self, step: Step) -> Box<WorkflowView> {
         let made = self
             .person(DeskCommand::CreateDraft {
                 request_id: 1,
@@ -492,7 +525,7 @@ impl Sovra {
                 id: made.id.clone(),
                 edits: vec![Edit::AddStep {
                     at: Slot::new(SequenceRef::Top, 0),
-                    step: ask("ask"),
+                    step,
                 }],
                 by: Proposer::Person,
                 from: PersonAt::ThisComputer,
