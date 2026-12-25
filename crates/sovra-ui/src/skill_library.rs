@@ -1376,7 +1376,7 @@ fn card(
                             .state
                             .set_room(sovra_core::teams::TeamRoom::ordinary());
                         shell.select_tab(sovra_core::NavTab::Chat, cx);
-                        shell.fill_composer_draft(draft, window, cx);
+                        shell.offer_words(draft, window, cx);
                         return;
                     }
                     if run_name == "say-settings"

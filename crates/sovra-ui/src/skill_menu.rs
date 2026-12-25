@@ -261,7 +261,7 @@ impl Shell {
         }
         let draft = format!("/{} {arguments}", skill.name);
         self.select_tab(NavTab::Chat, cx);
-        self.fill_composer_draft(&draft, window, cx);
+        self.offer_words(&draft, window, cx);
         self.composer_input
             .read(cx)
             .focus_handle(cx)
@@ -394,11 +394,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let writing = self.composer_input.read(cx).value().to_string();
+        let free = self.phone_words.free(&self.state.session_id, &writing);
         self.skill_menu.notice = None;
         self.run_skill_action(action, arguments, window, cx);
         let said = self.skill_menu.notice.take();
         if !writing.is_empty() && self.composer_input.read(cx).value().is_empty() {
             self.fill_composer_draft(&writing, window, cx);
+            self.phone_words.put(&self.state.session_id, &writing, free);
         }
         match said {
             Some(said) if self.state.active_tab == NavTab::Code => {
@@ -456,7 +458,7 @@ impl Shell {
                 | SkillAction::TryHelperFirst
                 | SkillAction::LabelTeaching
         ) {
-            self.fill_composer_draft(arguments, window, cx);
+            self.offer_words(arguments, window, cx);
         }
         match action {
             SkillAction::Dictate => self.voice_skill(false, arguments, window, cx),

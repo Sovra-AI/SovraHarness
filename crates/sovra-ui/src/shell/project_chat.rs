@@ -66,6 +66,9 @@ impl Shell {
         match action {
             Action::Draft(prefix) => {
                 self.fill_composer_draft(prefix, window, cx);
+                // The request has been taken. What waits now is only its beginning.
+                let free = crate::remote_control_view::is_remote_input(cx);
+                self.phone_words.put(&self.state.session_id, prefix, free);
                 self.composer_input
                     .read(cx)
                     .focus_handle(cx)

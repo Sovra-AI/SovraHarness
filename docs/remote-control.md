@@ -186,6 +186,11 @@ In **Chat** or **Code**, type your message and tap **Send**. If your
 connection drops, let Sovra reconnect, then read the conversation before
 sending again. Your computer may already have received the message.
 
+If Sovra asks you to send or clear a draft, somebody typed something on the
+computer and has not sent it. Finish it there first. An example that a button
+on your phone put in the message box does not count: your next message takes
+its place.
+
 If Sovra asks you to review attachments, open the original chat. Wait for
 the files to finish preparing and check what is attached. Remove any files
 you do not want to send. If you have files waiting in **Code**, review them
@@ -443,6 +448,14 @@ For a chat with files, send the chat ID and `expect_attachments: true` from
 that open chat. A text-only request refuses staged files in Chat or Code.
 Both actions leave a different unsent draft untouched. Send or clear that
 draft on the computer before sending a new message from the phone.
+Words that nobody typed are no draft. When a press on a phone puts an example
+or a shortcut's name into an empty message box, as **Try in chat** does, the
+next `send_chat` or `send_code` takes their place, from whichever phone it
+comes. Sovra compares the box with exactly what the press put there, so one
+letter typed on the computer makes the text a draft, and it stays one when the
+letter is taken out again. Words that stood in the box before the press stay a
+draft too, and so does what a button pressed on the computer puts there.
+Files waiting beside the words are refused as before.
 For either send action, `delivered: true` means the desktop handled the
 request. Check `notice` for a refusal and inspect the conversation for the
 result before retrying.

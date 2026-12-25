@@ -774,11 +774,7 @@ fn render_welcome(state: &WorkspaceState, cx: &mut Context<Shell>) -> impl IntoE
                                 .border_1()
                                 .border_color(t.chat.chip_border)
                                 .on_click(cx.listener(move |shell, _, window, cx| {
-                                    shell.fill_composer_draft(
-                                        design::chrome(cx, draft),
-                                        window,
-                                        cx,
-                                    );
+                                    shell.offer_words(design::chrome(cx, draft), window, cx);
                                 }))
                         }))
                 })),
