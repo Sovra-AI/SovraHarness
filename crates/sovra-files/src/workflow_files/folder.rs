@@ -282,6 +282,19 @@ pub(super) fn still_names(dir: &Dir, name: &str, found: &Metadata) -> bool {
     matches!(look(dir, name), Ok(Seen::File(now)) if same_file(&now, found))
 }
 
+/// Whether the name `name` in `dir` is still the open file `found` describes,
+/// and nobody has written to it since. A file can be written anew without
+/// becoming another one, and its size and its date then say so.
+pub(super) fn still_as_found(dir: &Dir, name: &str, found: &Metadata) -> bool {
+    matches!(
+        look(dir, name),
+        Ok(Seen::File(now))
+            if same_file(&now, found)
+                && now.len() == found.len()
+                && now.modified().ok() == found.modified().ok()
+    )
+}
+
 /// Makes a new, empty file called `name` in `dir`, to write. It fails when
 /// anything of that name is there, a link included.
 ///

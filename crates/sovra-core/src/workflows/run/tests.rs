@@ -4353,3 +4353,6 @@ mod workflow_gone;
 
 // What the question about a step that went wrong shows of that step.
 mod trouble;
+
+// What was in a step's file when a person was asked about it.
+mod files_seen;

@@ -18,6 +18,8 @@ mod crashes;
 mod damage;
 #[path = "workflows/faults.rs"]
 mod faults;
+#[path = "workflows/files_seen.rs"]
+mod files_seen;
 #[path = "workflows/from_a_phone.rs"]
 mod from_a_phone;
 #[path = "workflows/refusals.rs"]

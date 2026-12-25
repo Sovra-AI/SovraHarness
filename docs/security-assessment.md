@@ -1032,6 +1032,18 @@ Three of these only put another back and cannot be steps.
   `silence_lets_through_only_a_step_that_needed_no_yes`,
   `an_answer_cannot_be_carried_to_another_run`, `an_answer_to_another_question_is_refused`,
   `a_late_answer_is_refused_and_silence_stays_a_no`.
+- **A yes covers what is in the file.** When a yes-or-no question stands directly before a
+  step that copies or moves a file, the file is read when the question is asked, and so is
+  the one it would replace. The step leaves both alone when either is not the same at the
+  moment it runs, whoever changed it
+  ([`seen.rs`](../crates/sovra-core/src/workflows/seen.rs),
+  [`change.rs`](../crates/sovra-files/src/workflow_files/change.rs)). Tests:
+  `a_file_that_was_changed_after_the_question_is_left_alone`,
+  `a_file_that_is_written_to_while_it_is_copied_is_not_kept`,
+  `only_the_file_a_person_was_asked_about_is_replaced`,
+  `a_file_nobody_was_asked_about_is_not_replaced`,
+  `a_yes_to_one_file_is_no_yes_to_another`,
+  `a_yes_covers_the_file_that_was_there_and_no_other_on_the_real_disk`.
 - **One event starts one run**, and each workflow has limits on steps, time and runs in
   a day. Tests: `the_same_event_delivered_twenty_times_at_once_starts_one_run`,
   `the_daily_limit_puts_a_run_on_the_not_run_list_until_the_next_day`. A trial counts
@@ -1127,8 +1139,8 @@ Three of these only put another back and cannot be steps.
 **What is kept.** The database in Sovra's data folder holds the history of every run
 ([store](../crates/sovra-store-surreal/src/workflows.rs)): what each step was given and
 gave back, up to 128 KB of text from each file read, file names, a fingerprint of each
-file moved or copied, the words of questions, and answers. It is not encrypted. No code
-deletes it, there is no limit on its total size, and deleting a workflow marks the saved
+file moved, copied or asked about, the words of questions, and answers. It is not
+encrypted. No code deletes it, there is no limit on its total size, and deleting a workflow marks the saved
 workflow as deleted and leaves its history. The chain that finds damage has no secret in
 it. A program running under the same account can write a new history that passes.
 
@@ -1159,7 +1171,13 @@ folder is treated as an ordinary folder.
   is the person's own home folder that is in it: a step reaches only what is directly in its
   folder. The places on macOS and Windows are from their documentation and were not tried on
   those systems.
-- A yes covers the step, its folders and its names, and not what is in the file.
+- A yes is held to a file only for a copy or a move, and only when the question stands
+  directly before that step. A question further up covers nothing, and neither does one
+  that nobody answered in a workflow that then carries on. When a step went wrong and the
+  question said that there was no file, **Try again** takes the file that has been put
+  there since. A program that writes to the file in the instant between the last look and
+  the move is not noticed, and neither is one that keeps the file's size and sets its date
+  back.
 - A step that is given up on when its time is over cannot be made to end at that moment.
   Its work on a file may still be finishing, for example on a disk that does not answer,
   when its run is over and the next run of the workflow begins. Neither writes over what

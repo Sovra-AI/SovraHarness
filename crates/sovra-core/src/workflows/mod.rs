@@ -31,6 +31,8 @@
 //! - `run/trial.rs`: what only a trial run has, the run behind **Try it**
 //!   ([`start_trial`]): what a step would do ([`WouldStep`]), stand-ins for
 //!   what was not done, and the walk that follows an **If** both ways;
+//! - `seen.rs`: what was in a step's files when a person was asked about it
+//!   ([`FilesSeen`]), and why a step then leaves another file alone;
 //! - `actions.rs`: the port a driver asks through to have one action carried
 //!   out ([`ActionRunner`]);
 //! - `store.rs`: the storage port a driver appends to ([`WorkflowStore`]),
@@ -71,6 +73,7 @@ mod edit;
 mod effects;
 mod flow;
 mod run;
+mod seen;
 mod shown;
 mod start_time;
 mod store;
@@ -129,6 +132,7 @@ pub use run::{
     WhenExpired, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, load, may_start,
     next, repeat_key, start, start_trial, undo_key, wake_at,
 };
+pub use seen::{FileSeen, FilesSeen};
 pub use shown::in_quotes;
 pub(crate) use shown::inside_quotes;
 pub use start_time::{ClockTime, MAX_START_GAP_MS, StartDay, StartTime};

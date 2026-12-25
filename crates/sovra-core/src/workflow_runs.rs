@@ -32,8 +32,8 @@ use crate::group::ContentHash;
 use crate::workflow_desk::{DeskFailure, PersonAt, StaysOff, WorkflowStanding};
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
-    EffectClass, FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView, TrialNote,
-    TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words,
+    EffectClass, FilesSeen, FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView,
+    TrialNote, TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words,
 };
 
 /// What a person is told when they ask for something before the part of
@@ -810,7 +810,9 @@ impl MadeFrom {
 pub struct CoveredRow {
     /// The action as a sentence with the real values in it.
     pub words: String,
-    /// Every place the action can reach, in full, one sentence each.
+    /// Every place the action can reach, in full, one sentence each. Last,
+    /// when there was no file to look at as this was asked, a sentence that
+    /// says so.
     pub places: Vec<String>,
     pub cannot_be_undone: bool,
     pub leaves_computer: bool,
@@ -908,7 +910,17 @@ impl QuestionRow {
             kind,
             covers: open.wait.covers.as_ref().map(|covered| CoveredRow {
                 words: covered.words(catalogue),
-                places: covered.places(catalogue),
+                places: covered
+                    .places(catalogue)
+                    .into_iter()
+                    .chain(
+                        open.wait
+                            .files
+                            .as_ref()
+                            .and_then(FilesSeen::told)
+                            .map(str::to_owned),
+                    )
+                    .collect(),
                 cannot_be_undone: covered.class == EffectClass::Final,
                 leaves_computer: covered.leaves_computer,
             }),

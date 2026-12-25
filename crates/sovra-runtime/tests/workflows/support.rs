@@ -16,12 +16,12 @@ use async_trait::async_trait;
 use sovra_core::Timestamp;
 use sovra_core::workflows::{
     ActedFrom, ActionCall, ActionCatalogue, ActionName, ActionOutcome, ActionRunner, ActionSpec,
-    Answer, AskKind, AskStep, Comparison, Definition, DefinitionHash, DoStep, DueTimer, EditorOnly,
-    EffectClass, IfStep, Input, InputSpec, JournalEntry, JournalHead, Limits, OnExpiry, OpenWait,
-    Outcome, Part, Phrase, Reference, RepeatKey, RunCursor, RunEvent, RunId, RunIndex, RunListing,
-    SCHEMA_VERSION, Shape, StartClaim, Step, StepId, StoredJournal, Template, TriggerEventId,
-    UndoDeclaration, UndoSource, Value, WaitFor, WaitOpened, WaitStep, When, Who, WorkflowError,
-    WorkflowId, WorkflowStore,
+    Answer, AskKind, AskStep, Comparison, Covered, Definition, DefinitionHash, DoStep, DueTimer,
+    EditorOnly, EffectClass, FilesSeen, IfStep, Input, InputSpec, JournalEntry, JournalHead,
+    Limits, OnExpiry, OpenWait, Outcome, Part, Phrase, Reference, RepeatKey, RunCursor, RunEvent,
+    RunId, RunIndex, RunListing, SCHEMA_VERSION, Shape, StartClaim, Step, StepId, StoredJournal,
+    Template, TriggerEventId, UndoDeclaration, UndoSource, Value, WaitFor, WaitOpened, WaitStep,
+    When, Who, WorkflowError, WorkflowId, WorkflowStore,
 };
 use sovra_runtime::workflows::{
     DriverPorts, DriverSettings, MemoryDefinitions, StartOutcome, StartRequest, StartTrigger,
@@ -577,6 +577,8 @@ pub(crate) struct Seen {
     pub(crate) inputs: BTreeMap<String, Value>,
     /// The call said it belongs to a trial run.
     pub(crate) trial: bool,
+    /// What was in the step's files when a person said yes to it.
+    pub(crate) asked_about: Option<FilesSeen>,
 }
 
 #[derive(Default)]
@@ -593,6 +595,11 @@ struct Happened {
     asked: Vec<Seen>,
     cues: BTreeMap<String, VecDeque<Cue>>,
     results: BTreeMap<String, Value>,
+    /// Every action the runner was asked to look at the files of.
+    looks: Vec<String>,
+    /// What a look at the files of an action finds. An action that is not
+    /// here works on no file.
+    finds: BTreeMap<String, FilesSeen>,
 }
 
 /// Everything outside Sovra: it outlives every driver a test starts.
@@ -602,6 +609,9 @@ pub(crate) struct World {
     let_go: Notify,
     /// Whether the place calls go to keeps a record of the keys it has seen.
     keeps_keys: AtomicBool,
+    /// Whether a look at a file takes until the test lets it go.
+    holds_looks: AtomicBool,
+    look_let_go: Notify,
 }
 
 impl World {
@@ -624,6 +634,24 @@ impl World {
 
     pub(crate) fn keeps_keys(&self) {
         self.keeps_keys.store(true, Ordering::SeqCst);
+    }
+
+    /// What a look at the files of `action` finds from now on.
+    pub(crate) fn finds(&self, action: &str, files: FilesSeen) {
+        lock(&self.happened).finds.insert(action.to_owned(), files);
+    }
+
+    /// Whether every look from now on takes until [`Self::let_go_of_a_look`].
+    pub(crate) fn hold_looks(&self, hold: bool) {
+        self.holds_looks.store(hold, Ordering::SeqCst);
+    }
+
+    pub(crate) fn let_go_of_a_look(&self) {
+        self.look_let_go.notify_one();
+    }
+
+    pub(crate) fn looks(&self) -> Vec<String> {
+        lock(&self.happened).looks.clone()
     }
 
     /// Lets one held call go.
@@ -662,6 +690,7 @@ impl World {
             run: call.run.clone(),
             inputs: call.inputs.clone(),
             trial: call.trial,
+            asked_about: call.asked_about.clone(),
         }
     }
 
@@ -783,6 +812,19 @@ impl ActionRunner for Runner {
                 ActionOutcome::Happened { result }
             }
         }
+    }
+
+    async fn look_at(&self, covers: &Covered, _deadline: Timestamp) -> Option<FilesSeen> {
+        self.life.alive().await;
+        let found = {
+            let mut happened = lock(&self.world.happened);
+            happened.looks.push(covers.action.to_string());
+            happened.finds.get(covers.action.as_str()).cloned()
+        }?;
+        if self.world.holds_looks.load(Ordering::SeqCst) {
+            self.world.look_let_go.notified().await;
+        }
+        Some(found)
     }
 
     async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {

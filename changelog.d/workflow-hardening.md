@@ -26,3 +26,8 @@
   are now refused, when you pick one and again each time a step runs. So is your
   home folder as a whole: pick a folder inside it, such as Documents. A step
   that already uses such a folder stops there and asks you what to do.
+- **A yes is for the file you were asked about.** When a workflow asks before it
+  copies or moves a file, Sovra now looks at what is in the file as it asks. If
+  the file has changed by the time you answer, it is left alone and Sovra asks
+  you what to do. The same holds for a file that would be replaced, so newer work
+  is never lost to an older yes.

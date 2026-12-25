@@ -321,6 +321,16 @@ If you choose twice for the same thing, the last choice counts. Closing the
 step waits until Sovra has looked, so that you see it if a folder cannot be
 used.
 
+#### Ask before a file is copied or moved
+
+When an **Ask me first** that asks yes or no stands directly before a step that
+copies or moves a file, your yes is for the file as it was when you were asked.
+If what is in it changes before you answer, Sovra leaves the file alone, says
+that it has changed since the question was asked, and asks you what to do. Look
+at the file, and press **Try again from here** if it is still the one you mean.
+The same holds for the file that a step would replace. If there was no such
+file when the question was asked, the question says so.
+
 ### When it starts
 
 Press the **When** box in the picture, or the first line of the step list.

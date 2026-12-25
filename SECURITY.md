@@ -418,8 +418,9 @@ Other programs running under your account can read it and change it.
   line breaks where they are shown on one line. Beside the chat, one that was saved before
   is shown as a mark, so the words cannot pass for a heading of Sovra's. Sovra does not
   judge what they say. A notice from a workflow is titled with that workflow's name.
-- A yes covers the step and the names in it. It does not cover what is inside the
-  file, which can change before you answer.
+- When you are asked directly before a step that copies or moves a file, your yes covers
+  the file as it was when you were asked. If it changes before you answer, Sovra leaves it
+  alone and asks you what to do. A question further up covers no file.
 - "There is a way back" means that what would put a change back is known. Nothing in
   this version does it for you.
 - If Sovra cannot save at that moment, a stop still holds while Sovra is open, and Sovra

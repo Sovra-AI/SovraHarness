@@ -42,6 +42,7 @@ use super::definition::{
     unique_map,
 };
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
+use super::seen::FilesSeen;
 use super::shown::{in_quotes, on_one_line};
 use super::summary::{field_words, named_in};
 use crate::Timestamp;
@@ -533,6 +534,13 @@ pub struct WaitOpened {
     /// this was recorded has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub covers: Option<Covered>,
+    /// What was in the files of the step `covers` shows when the question was
+    /// asked, for a step that is held to it ([`RunState::to_look_at`]). The
+    /// step is handed it with the yes ([`ActionCall`](super::ActionCall)) and
+    /// leaves any other file alone. A question that was asked before this was
+    /// recorded has none, and holds its step to nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<FilesSeen>,
     /// The hash of everything else in this entry, of the run it was asked in
     /// and of the workflow version that run keeps to. An answer names it, so
     /// an answer given to one question can never be used for another, in this
@@ -596,6 +604,7 @@ impl WaitOpened {
             wait,
             asked,
             covers,
+            files: None,
             content: ContentHash([0; 32]),
             who,
             expiry,
@@ -628,6 +637,11 @@ impl WaitOpened {
         };
         let mut hasher = blake3::Hasher::new_derive_key(context);
         hasher.update(shown.as_bytes());
+        // After the end of the text above, so a question without this hashes
+        // as it did before there was any.
+        if let Some(files) = &self.files {
+            hasher.update(canonical_json(files).as_bytes());
+        }
         ContentHash(*hasher.finalize().as_bytes())
     }
 
@@ -1828,6 +1842,60 @@ impl RunState {
         self.steps.get(step).map_or(&[], Vec::as_slice)
     }
 
+    /// The step a yes to `wait` lets through, when the files it uses are to
+    /// be looked at before the question is asked. A driver has them looked at
+    /// ([`ActionRunner::look_at`](super::ActionRunner::look_at)) and asks with
+    /// what was found ([`Self::with_files`]).
+    ///
+    /// `None` for a question that lets nothing through, and in a trial run,
+    /// where a yes changes nothing. A question about a step that went wrong
+    /// counts only when a person had said yes to that step: trying again is
+    /// then a yes to it as it is now. A step nobody was asked about is held to
+    /// no file, whatever became of it.
+    pub fn to_look_at<'w>(&self, wait: &'w WaitOpened) -> Option<&'w Covered> {
+        if self.is_trial() {
+            return None;
+        }
+        let covers = wait.covers.as_ref()?;
+        let said_yes_to = match wait.wait.about {
+            WaitAbout::Question { .. } => true,
+            WaitAbout::Trouble { attempt } => self.attempts(&covers.step).iter().any(|tried| {
+                tried.planned.attempt == attempt && tried.planned.approved_by.is_some()
+            }),
+        };
+        said_yes_to.then_some(covers)
+    }
+
+    /// `wait`, with what was found in the files of the step it covers. It is
+    /// hashed again, so a yes to it is a yes to exactly these files.
+    pub fn with_files(
+        &self,
+        mut wait: WaitOpened,
+        files: FilesSeen,
+    ) -> Result<WaitOpened, WorkflowError> {
+        let head = self.head.as_ref().ok_or(WorkflowError::NotStarted)?;
+        wait.files = Some(files);
+        wait.content = wait.content_in(&head.run, head.definition, head.trial.is_some());
+        Ok(wait)
+    }
+
+    /// What was in the files of the step `planned` starts when a person said
+    /// yes to it, or, after that, to trying it again: the last time it was
+    /// asked about is the one that counts. `None` when no yes stands behind
+    /// the step.
+    pub(super) fn asked_about(&self, planned: &StepPlanned) -> Option<FilesSeen> {
+        let said_yes_to = self.wait(planned.approved_by.as_ref()?)?;
+        self.attempts(&planned.step)
+            .iter()
+            .rev()
+            .filter(|tried| tried.planned.attempt < planned.attempt)
+            .filter_map(|tried| self.trouble(&planned.step, tried.planned.attempt))
+            .filter(|asked| asked.decision() == Some(Choice::TryAgain))
+            .find_map(|asked| asked.opened.files.clone())
+            .map(FilesSeen::for_another_try)
+            .or_else(|| said_yes_to.opened.files.clone())
+    }
+
     /// Questions waiting for an answer. A run that has ended waits for none.
     pub fn open_waits(&self) -> Vec<&WaitOpened> {
         if !self.is_in_progress() {
@@ -2621,6 +2689,11 @@ impl RunState {
         // made for a trial does not fit a real run, nor the other way round.
         if !opened.is_sound(&head.run, head.definition, head.trial.is_some()) {
             return Err(WorkflowError::ContentChanged);
+        }
+        // What was in a file is only ever recorded for the step a yes lets
+        // through, and never in a trial.
+        if opened.files.is_some() && self.to_look_at(opened).is_none() {
+            return Err(WorkflowError::OutOfTurn);
         }
         let step = &opened.wait.step;
         match (opened.wait.about, &opened.asked) {

@@ -44,6 +44,7 @@ Every file in the module, and what it owns.
 | `definition.rs` | A workflow as data: one **When**, a tree of steps, limits, the canonical form and its hash. Values and their shapes. The limits every other file shares |
 | `acted_from.rs` | Where a person was when they answered, stopped a run or started one: at this computer, or on a paired phone (`ActedFrom`) |
 | `address.rs` | Where a step can go: a list of steps and a gap in it (`Slot`). The picture, the step list and every edit name a place this way |
+| `seen.rs` | What was in a step's files when a person was asked about it, and when a step may still use them |
 | `shown.rs` | Text as a person sees it: what a workflow's words may not hold, and how a sentence writes them |
 | `start_time.rs` | When a workflow starts by the clock, in a stored form of its own |
 | `effects.rs` | What an action declares: its sentence, its inputs and which of them are places, its result, its class, its undo. What text with a meaning must be. How an undo is filled in. The catalogue of actions |
@@ -102,9 +103,9 @@ flowchart LR
   journal, whether or not the entry fitted, so the fold and a store that looks
   only at the entries always name the same one.
 - **A question is one journal entry.** It holds what is asked, the action it
-  covers, a hash of exactly that, who may answer, when it runs out of time and
-  what happens then. An answer names the hash, is used once, and is refused
-  after the time limit. Silence never counts as yes.
+  covers, what was in that action's files, a hash of exactly that, who may
+  answer, when it runs out of time and what happens then. An answer names the
+  hash, is used once, and is refused after the time limit. Silence never counts as yes.
 - **A run is woken by its index.** `RunState::pending_timers` lists every
   moment at which `next` may have something new to say: a running action's
   deadline, a wait, a question's limit and the run's own time limit. A store
@@ -214,6 +215,47 @@ it. A store keeps those to 1,024 bytes.
   covers cannot depend on the yes. The checker says so.
 - A choice or a form before a step covers nothing: it collects something the
   step may use.
+
+### A yes covers what is in the file
+
+A file's name says nothing about what is in it, and hours can pass before
+somebody answers. So the file is looked at when the question is opened
+(`workflows/seen.rs`):
+
+- **Which steps.** `RunState::to_look_at` names the step a yes to a question
+  lets through. The driver asks the runner for it (`ActionRunner::look_at`),
+  and the runner knows which actions are held to a file: `files.copy` and
+  `files.move` (`workflow_files::is_held_to_its_file`). For any other the
+  answer is "none", at once and without a disk or a thread, so such a question
+  is asked exactly as before.
+- **What is kept.** `WaitOpened::files` holds a `FilesSeen`: the mark of the
+  file the step takes, and for a move that replaces the mark of the file it
+  would land on. Each is one of three: there, with its mark; not there; or not
+  read. It is part of what the question's hash covers. The mark is never
+  shown.
+- **The step gets it with the yes.** `ActionCall::asked_about` is read from the
+  journal, so it is the same after a restart. The file actions compare it with
+  what is there now before they change anything, with what they really copied,
+  and once more directly before the step that cannot be taken back. The same
+  content saved again is the same file.
+- **Another file is left alone** and the step "did not happen", with a reason
+  that starts "This file has changed since the question was asked." A file
+  that was not there, or could not be read, when the question was asked is
+  refused as well. A file that would have been replaced and is gone stops
+  nothing: there is nothing left to lose.
+- **Try again is a yes to the file as it is then.** The question about a step
+  that went wrong is given a look of its own when a person had said yes to the
+  step, and the last look counts. Where it found no file the question says so
+  (`FilesSeen::told`, last in `CoveredRow::places`), and the next try takes the
+  file that was put there since. What would be replaced is held to even then.
+- **A look may take as long as the step may**, because what cannot be read in
+  that time cannot be moved in it either. Then the question is asked with "not
+  read". It is worked out after the look, so a person has all of its time to
+  answer. A run that is stopped during a look asks nothing.
+
+Held to no file: a step that no question stands directly before, one that went
+ahead because nobody answered, a trial, which changes nothing, and a question
+that was asked before this was recorded.
 
 ## What happens after a crash
 
@@ -721,6 +763,11 @@ lists the actions. What carries them out is described under
   try nobody could vouch for before it asks a person. Most places cannot be
   asked, so the method says "cannot tell" unless a runner does better. "It is
   not there now" is not "it did not happen".
+- **A runner looks at a file before a person is asked about it.** `look_at`
+  gives back what was in the files of a step
+  ([A yes covers what is in the file](#a-yes-covers-what-is-in-the-file)), and
+  "none" for every action that is held to no file, unless a runner says
+  otherwise. It changes nothing.
 - **For an undo there are two words.** `undo_event` writes `UndoFinished` only
   for "it happened". Anything else is `UndoFailed`, and the step needs fixing by
   hand.
@@ -1474,6 +1521,9 @@ A run has a task only while it has something to do. The task:
   try nobody can vouch for, of a step that is not safe to repeat, the driver
   calls `already_happened` with the same call and waits a short time. A clear
   answer is written. Without one, the question the core opens stands.
+- **Before a person is asked about a step on a file, the runner looks at the
+  file.** Its answer is written into the question. A stop does not wait for the
+  look.
 - **An answer the core refuses is not written.** The caller is told why in
   the core's words, and no step runs because of it.
 - **No undo is run.** `next` asks for none, so the driver has nothing to do
@@ -2763,7 +2813,7 @@ workflow yet, so nothing reaches it from a window.
 
 | Where | What it holds | Why there |
 | --- | --- | --- |
-| `sovra-core/src/workflow_files.rs` | `WorkflowFiles`, the port the seven file actions cross, with `real_folder` for a folder a person picks; `CallWatch`; `inputs_refused`; `record_may_go` | The runtime may not depend on the crate that owns local files, and that crate may not name an async runtime. A pure port is the only way across |
+| `sovra-core/src/workflow_files.rs` | `WorkflowFiles`, the port the seven file actions cross, with `look` for a question about a file and `real_folder` for a folder a person picks; `CallWatch`; `inputs_refused`; `record_may_go` | The runtime may not depend on the crate that owns local files, and that crate may not name an async runtime. A pure port is the only way across |
 | `sovra-core/src/workflow_chat.rs` | Which chat thread is a workflow's, how it is first made, how one of its lines is marked, which events show a line to an open window, and what is kept when a window saves its copy | The action that writes a line and the screen that opens the chat must find the same thread |
 | `sovra-files/src/workflow_files/` | `LocalWorkflowFiles`: the file actions on this computer's disks | File IO belongs to the adapter that already opens folders without following links |
 | `sovra-runtime/src/workflow_actions/` | `BuiltinActionRunner`: every action, its deadline, and the notification, chat and note actions | The inbox, saved chats and the artifact library are owned by the runtime, and only the runtime may wait |
@@ -3006,7 +3056,9 @@ own records as they were.
   is in it: a file that was moved to another disk and back is still the file,
   and two invoices of the same size saved in the same second are not. An undo
   reads the whole file again and acts only when the fingerprint matches;
-  otherwise it says the file has changed since.
+  otherwise it says the file has changed since. A step that a person said yes to
+  does the same with the mark the question holds, so such a copy reads its file
+  twice: once before anything is written, and once as it is copied.
 - **`files.list` keeps only the first 500 names in order while it walks the
   folder**, so a folder of a million files costs no more memory than a small
   one. A name that is not text is left out.
