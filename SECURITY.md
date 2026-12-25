@@ -363,9 +363,10 @@ restore a workflow, start or stop a run, or answer a question. Once a workflow h
 been on, a change by the helper that Sovra counts as doing more waits for you. Other
 changes by the helper are made at once and wait under **Changes not in use yet**. These
 include the words of a question or a message, which file is used in the same folder, a
-**Do** step taken out, and some changes to the order of the steps. A step can come to
-stand before a question it used to follow, and the pane can still say that nothing the
-workflow can do has changed. Read the steps again before you press **Use this version**.
+**Do** step taken out, a shorter wait, and two steps that trade places. The pane can then
+still say that nothing the workflow can do has changed. A step that changes something and
+comes to run before a question it used to follow does count as doing more. Read the steps
+again before you press **Use this version**.
 
 A paired phone counts as you here. It can change a workflow, turn it on or off and
 delete it, and Sovra writes down that this was done at this computer.

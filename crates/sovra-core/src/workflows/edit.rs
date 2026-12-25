@@ -1606,6 +1606,9 @@ pub enum WideningKind {
     LongerToAnswer,
     /// A question now lets the run carry on when nobody answers.
     CarriesOnUnanswered,
+    /// A step that changes or sends something used to come after a question,
+    /// a wait or a **Stop**, and now runs before it or can run without it.
+    RunsSooner,
     /// A **Stop** is gone, so what came after it can run.
     StopRemoved,
     /// What an **If** looks at, or what it compares that with, changed.
@@ -1649,7 +1652,9 @@ pub fn widenings(
     leaving(&was, &now, catalogue, &mut found);
     new_places(&was, &now, catalogue, &mut found);
     step_changes(&was, &now, catalogue, &mut found);
-    question_changes(&was, &now, &mut found);
+    let lost = lost_gates(&was, &now, catalogue);
+    question_changes(&was, &now, &lost, &mut found);
+    order_changes(&was, &now, lost, &mut found);
     for seen in &was.rows {
         if let Step::Stop(stop) = seen.step
             && !matches!(now.get(&stop.id), Some(Step::Stop(_)))
@@ -1762,6 +1767,92 @@ impl<'a> Reading<'a> {
 
     fn number(&self, id: &StepId) -> &str {
         self.numbers.get(id).map_or("?", String::as_str)
+    }
+
+    /// The gates a run passes on its way to the row at `index`, by name.
+    ///
+    /// One inside an earlier **If** is met only for some answers. Those are
+    /// kept with it, without the ones the row itself needs to run at all.
+    fn gates_before(&self, index: usize) -> Gates<'a> {
+        let Some(here) = self.rows.get(index) else {
+            return Gates::new();
+        };
+        let mut gates = Gates::new();
+        for row in self.rows.iter().take(index) {
+            let Some(gate) = Gate::of(row.step) else {
+                continue;
+            };
+            // In the other list of an If around both, it never runs when
+            // this row does.
+            let apart = row.around.iter().any(|(id, side)| {
+                here.around
+                    .iter()
+                    .any(|(other, there)| other == id && there != side)
+            });
+            if apart {
+                continue;
+            }
+            let only_if = row
+                .around
+                .iter()
+                .filter(|answer| !here.around.contains(answer))
+                .copied()
+                .collect();
+            gates.insert(row.step.id(), (gate, only_if));
+        }
+        gates
+    }
+
+    /// Whether this workflow has `step` under its name, doing the same kind of
+    /// thing.
+    fn has_use(&self, step: &DoStep) -> bool {
+        matches!(self.get(&step.id), Some(Step::Do(old)) if old.action == step.action)
+    }
+
+    /// The gates `step` came after in this workflow, the one before a change.
+    ///
+    /// A step that is new under its name can be an old one written out again
+    /// somewhere else, or one more use of an action. It is then held to the
+    /// uses of that action there were: the ones that are gone from `now`
+    /// first, and of those the very same call. What every one of them came
+    /// after, it comes after too, or that is said.
+    fn gates_it_had(&self, step: &DoStep, now: &Self) -> Gates<'a> {
+        if self.has_use(step) {
+            return self
+                .first
+                .get(&step.id)
+                .map_or_else(Gates::new, |index| self.gates_before(*index));
+        }
+        let uses: Vec<(usize, &DoStep)> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, seen)| match seen.step {
+                Step::Do(old) if old.action == step.action => Some((index, old)),
+                Step::Do(_) | Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => {
+                    None
+                }
+            })
+            .collect();
+        let narrowed = |from: Vec<(usize, &'a DoStep)>, keep: &dyn Fn(&DoStep) -> bool| {
+            let kept: Vec<_> = from.iter().copied().filter(|(_, old)| keep(old)).collect();
+            if kept.is_empty() { from } else { kept }
+        };
+        let uses = narrowed(uses, &|old| !now.has_use(old));
+        let uses = narrowed(uses, &|old| same_call(old, step));
+        let mut each = uses.into_iter().map(|(index, _)| self.gates_before(index));
+        let mut shared = each.next().unwrap_or_default();
+        for other in each {
+            shared.retain(|id, (_, only_if)| match other.get(id) {
+                // Met by both, for the answers either of them needs.
+                Some((_, more)) => {
+                    only_if.extend(more.iter().copied());
+                    true
+                }
+                None => false,
+            });
+        }
+        shared
     }
 
     /// Every **Do** step, in order.
@@ -2128,6 +2219,143 @@ fn step_changes(
     }
 }
 
+/// What can hold a run up, or end it, before the steps after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gate {
+    Question,
+    Wait,
+    Stop,
+}
+
+impl Gate {
+    fn of(step: &Step) -> Option<Self> {
+        match step {
+            Step::AskMeFirst(_) => Some(Self::Question),
+            Step::Wait(_) => Some(Self::Wait),
+            Step::Stop(_) => Some(Self::Stop),
+            Step::Do(_) | Step::If(_) => None,
+        }
+    }
+}
+
+/// Gates by name, each with the answers of the **If** steps it is met for.
+type Gates<'a> = BTreeMap<&'a StepId, (Gate, Vec<(&'a StepId, Side)>)>;
+
+/// How a step gets past a gate it used to come after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Past {
+    /// The gate is taken out, or is something else now.
+    Gone,
+    /// The step runs before it.
+    Sooner,
+    /// The gate moved to where it is met for fewer answers.
+    Sometimes,
+}
+
+/// Every gate that a step which changes or sends something used to come after
+/// and does not any more, with the steps that get past it.
+type Lost<'a> = BTreeMap<(&'a StepId, Past), Vec<StepId>>;
+
+fn lost_gates<'a>(was: &Reading<'a>, now: &Reading<'a>, catalogue: &ActionCatalogue) -> Lost<'a> {
+    let mut lost = Lost::new();
+    for (index, seen) in now.rows.iter().enumerate() {
+        let Step::Do(step) = seen.step else {
+            continue;
+        };
+        let facts = catalogue.facts(&step.action);
+        if !facts.strictest_class(&step.inputs).changes() && !facts.leaves_computer {
+            continue;
+        }
+        // Written in new, with a yes-or-no question of its own directly
+        // before it: that question stands where an old one is gone.
+        let asked_anew = !was.has_use(step)
+            && now.rows.iter().any(|row| {
+                matches!(row.step, Step::AskMeFirst(ask) if matches!(ask.answer, AskKind::Approval))
+                    && covers(row) == Some(&step.id)
+            });
+        let before_it = now.gates_before(index);
+        for (id, (gate, only_if)) in was.gates_it_had(step, now) {
+            let still = now.get(id).and_then(Gate::of) == Some(gate);
+            if !still && asked_anew && gate == Gate::Question {
+                continue;
+            }
+            let past = match before_it.get(id) {
+                _ if !still => Past::Gone,
+                None => Past::Sooner,
+                // Met for every answer it was met for, or for more.
+                Some((_, needs)) if needs.iter().all(|answer| only_if.contains(answer)) => {
+                    continue;
+                }
+                Some(_) => Past::Sometimes,
+            };
+            lost.entry((id, past)).or_default().push(step.id.clone());
+        }
+    }
+    lost
+}
+
+/// Says each gate of `lost` that nothing else says.
+fn order_changes(was: &Reading<'_>, now: &Reading<'_>, lost: Lost<'_>, found: &mut Vec<Widening>) {
+    for ((id, past), mut steps) in lost {
+        let Some(old) = was.seen(id) else {
+            continue;
+        };
+        // That a yes no longer stands directly before the step it covered is
+        // said by `question_changes`.
+        if let Step::AskMeFirst(asked) = old.step
+            && matches!(asked.answer, AskKind::Approval)
+        {
+            steps.retain(|step| covers(old) != Some(step));
+        }
+        if steps.is_empty() {
+            continue;
+        }
+        let who = now.steps_words(&steps);
+        let run = verb(&steps, "runs", "run");
+        let number = now.number(id);
+        let question = match now.get(id) {
+            Some(Step::AskMeFirst(asks)) => asked(&asks.question),
+            Some(Step::Do(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => String::new(),
+        };
+        let words = match (Gate::of(old.step), past) {
+            // A question that is not asked and a Stop that is taken out are
+            // said by themselves.
+            (Some(Gate::Question | Gate::Stop), Past::Gone) | (None, _) => continue,
+            (Some(Gate::Question), Past::Sooner) => {
+                format!("{who} now {run} before the question {question} is asked.")
+            }
+            (Some(Gate::Question), Past::Sometimes) => {
+                format!("{who} can now run without the question {question} being asked first.")
+            }
+            (Some(Gate::Wait), Past::Gone) => format!(
+                "{who} no longer {} first: a wait before {} is taken out.",
+                verb(&steps, "waits", "wait"),
+                verb(&steps, "it", "them")
+            ),
+            (Some(Gate::Wait), Past::Sooner) => {
+                format!("{who} now {run} before the wait at step {number}.")
+            }
+            (Some(Gate::Wait), Past::Sometimes) => {
+                format!("{who} can now run without the wait at step {number} first.")
+            }
+            (Some(Gate::Stop), Past::Sooner) => {
+                format!("{who} now {run} before step {number}, which can end the workflow.")
+            }
+            (Some(Gate::Stop), Past::Sometimes) => {
+                format!("{who} can now run in cases where step {number} ended the workflow before.")
+            }
+        };
+        if past != Past::Gone {
+            steps.push(id.clone());
+        }
+        found.push(Widening {
+            kind: WideningKind::RunsSooner,
+            steps,
+            words,
+        });
+    }
+}
+
 /// The step a question stands directly before, when that is a **Do** step.
 fn covers<'a>(seen: &Seen<'a>) -> Option<&'a StepId> {
     match seen.next {
@@ -2169,7 +2397,12 @@ fn asked(question: &Template) -> String {
     text
 }
 
-fn question_changes(was: &Reading<'_>, now: &Reading<'_>, found: &mut Vec<Widening>) {
+fn question_changes(
+    was: &Reading<'_>,
+    now: &Reading<'_>,
+    lost: &Lost<'_>,
+    found: &mut Vec<Widening>,
+) {
     for old_seen in &was.rows {
         let Step::AskMeFirst(old) = old_seen.step else {
             continue;
@@ -2181,8 +2414,11 @@ fn question_changes(was: &Reading<'_>, now: &Reading<'_>, found: &mut Vec<Wideni
         let Some(seen) = now.seen(id) else {
             // A yes-or-no question that went together with the step it
             // covered leaves nothing uncovered: what it guarded is gone too.
+            // A later step that changes something was guarded as well: a no
+            // ended the run before it.
             let went_with_its_step = matches!(old.answer, AskKind::Approval)
-                && covers(old_seen).is_some_and(|covered| now.get(covered).is_none());
+                && covers(old_seen).is_some_and(|covered| now.get(covered).is_none())
+                && !lost.contains_key(&(id, Past::Gone));
             if !went_with_its_step {
                 add(
                     WideningKind::QuestionRemoved,

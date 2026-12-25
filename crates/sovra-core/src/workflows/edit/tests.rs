@@ -3365,3 +3365,6 @@ fn the_largest_workflow_takes_an_edit_quickly() {
     assert!(started.elapsed() < Duration::from_secs(1));
     assert_eq!(refusal.kind, RefusalKind::TooManySteps);
 }
+
+// What a step can come to run ahead of.
+mod order;

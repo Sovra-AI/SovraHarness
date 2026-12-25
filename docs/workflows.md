@@ -204,7 +204,10 @@ and the pane says why.
 The helper's other changes are made at once and are shown under **Changes not
 in use yet**. These are new words in a question or a message, another file in
 the same folder, a **Do** step taken out, one more step of a kind the workflow
-already has that names no folder, and some changes to the order of the steps.
+already has that names no folder, a shorter wait, and two steps that trade
+places. A step that changes something and comes to run before a question it
+used to follow waits for you like any other change that lets the workflow do
+more.
 The band can then say that nothing the workflow can do has changed, so read
 the steps before you press **Use this version**.
 

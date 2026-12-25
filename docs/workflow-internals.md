@@ -993,6 +993,7 @@ limits, an added question.
 | `MorePeopleMayAnswer` | Someone new may answer, a second round included |
 | `LongerToAnswer` | A question waits longer, a second round included |
 | `CarriesOnUnanswered` | A question now lets the run carry on when nobody answers |
+| `RunsSooner` | A step that changes something or leaves this computer used to come after a question, a wait or a **Stop**, and now runs before it or can run without it (`Step 1 now runs before the question "Go ahead?" is asked.`) |
 | `StopRemoved` | A **Stop** is gone |
 | `IfChanged` | What an **If** looks at, or what it compares that with, changed |
 | `LimitRaised` | Any limit or budget went up, or runs now queue where they were skipped |
@@ -1012,11 +1013,24 @@ limits, an added question.
 - **A question that goes with its step is not missed.** A yes-or-no question
   taken out together with the step it covered leaves nothing uncovered, so it
   is not reported. Taken out while the step stays, it is.
-- **Order is compared only that far.** A question is tied to the step directly
-  after it. A later step that is moved ahead of the question, or ahead of an
-  **If** that can end the run, now runs in cases where it did not before, and
-  that is not reported. The helper's move is then made at once, and the pane
-  says that nothing the workflow can do has changed.
+- **What a step used to come after is compared.** A no, a wait or a **Stop**
+  holds back every later step, not only the one directly after it. So for
+  each step that changes something or leaves this computer, the questions,
+  waits and stops before it are set against the ones before the change. One
+  that it now runs before, that moved to where it is not always met, or a
+  wait that is taken out, is reported (`RunsSooner`). It makes no difference
+  whether the step moved, the question did, or the step was taken out and
+  written in again somewhere else. A question that went together with the step
+  it covered is reported when a later step had it before it as well. A step
+  that is written in new, with a yes-or-no question of its own directly before
+  it, does not miss an old question that is gone.
+- **The order of the changes themselves is not compared.** Two steps that both
+  change something and trade places are not reported, nor is a wait made
+  shorter.
+- **A test looks for a gap in this.** It makes hundreds of random edits and
+  goes every way through the workflow before and after each. It fails when a
+  step that changes something got ahead of a question, a wait or a **Stop**
+  and nothing was reported.
 - **A step is judged as the checker judges it**: by the worst it could do as
   it is written.
 - A step is numbered in the sentence as it is after the change. A step the

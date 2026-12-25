@@ -15,3 +15,6 @@
   characters, or a line break in words shown on one line, cannot be turned on.
   Whatever a file or a question says, **What this can do** shows each thing it
   says on one line, with a mark where a line break was.
+- **A step that gets ahead of a question is pointed out.** When a change lets a
+  step that changes something run before a question, a wait or a stop it used
+  to come after, Sovra says so, as for any change that lets a workflow do more.

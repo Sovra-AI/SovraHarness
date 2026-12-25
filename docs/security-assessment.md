@@ -955,7 +955,10 @@ Three of these only put another back and cannot be steps.
   change by the helper becomes a suggestion that only the person accepts
   ([`edit.rs`](../crates/sovra-core/src/workflows/edit.rs)). Tests:
   `a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted`,
-  `a_question_that_is_removed_moved_or_weakened_is_a_widening`.
+  `a_question_that_is_removed_moved_or_weakened_is_a_widening`. A changing step that comes
+  to run before a question, a wait or a stop it used to come after is counted, whichever
+  edit does it: `every_way_ahead_of_a_question_a_wait_or_a_stop_is_said`,
+  `whatever_the_edits_a_step_that_gets_ahead_of_a_gate_is_always_said`.
 - **A run keeps to the version that was turned on.** The desk hands out that version by
   its hash and never the copy being edited. Tests:
   `a_press_is_refused_unless_the_workflow_is_on_and_is_what_the_person_sees`,
@@ -1047,8 +1050,8 @@ folder is treated as an ordinary folder.
   in a notice, and a notice does not name the workflow that showed it.
 - Not every change by the helper that matters is counted as doing more. The words of a
   question, a file name inside the same folder, a second use of an action that names no
-  folder, and a step moved ahead of a question that did not stand directly before it
-  are made at once. The pane can then say that nothing the workflow can do has changed.
+  folder, a shorter wait, and two changing steps that trade places are made at once. The
+  pane can then say that nothing the workflow can do has changed.
 - Only Sovra's own data folder is refused. A workflow can be given a folder of keys,
   browser data or programs that start with the computer. The
   [Auto](../SECURITY.md#auto-mode-for-coding-agents) list of refused places is not used
