@@ -1184,6 +1184,18 @@ be read by name either until others are answered: say "3 more on your computer".
 | `decision` | `choices`: `[{"choice": "try_again", "label": "Try again. If it did happen, it may happen twice"}]`. `choice` is `try_again`, `carry_on` or `leave_it` | A button for each, with its `label` exactly |
 | Another kind, `type` or `choice` | | "Answer this on your computer.", and no buttons |
 
+**When each button can be pressed.** **No**, and a choice that only stops the run, can
+be pressed as soon as the whole question has arrived. **Yes**, a choice, a form, and
+every choice that lets the workflow go on wait until all of `about` was on screen once;
+until then show "Read to the end first" beside them. Where `about` is null there is
+nothing to wait for.
+
+| Only stops the run | Lets the workflow go on |
+| --- | --- |
+| **No**, of every kind that has it | **Yes** |
+| `leave_it` | Any option of a `choice`, and a `form` that is sent |
+| | `try_again` and `carry_on` |
+
 **A long question comes in two parts.** In the list, a question that holds more than
 16 KiB, or that comes after 256 KiB of others, has `whole` false and no `content`,
 `about` or `answer`. Show **Read it all**, which reads `workflow_question`. That
@@ -1444,7 +1456,8 @@ What was done from a phone says so, in Sovra's sentences:
 
 ### What a phone app has to get right
 
-1. All of `about` is on screen above the buttons before a yes can be pressed.
+1. All of `about` was on screen, above the buttons, before anything that lets the
+   workflow go on can be pressed. What only stops the run is never held back for that.
 2. `quoted` text is never drawn as Sovra's words.
 3. Everything of a try is headed "Simulated".
 4. A press is sent once. **Try again** after a lost answer uses the same `press`.
