@@ -44,7 +44,7 @@ use super::definition::{
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
 use super::seen::FilesSeen;
 use super::shown::{in_quotes, on_one_line};
-use super::summary::{Called, MadeBy, named_in, reference_words};
+use super::summary::{Called, MadeBy, input_name_in, named_in, reference_words};
 use crate::Timestamp;
 use crate::group::ContentHash;
 
@@ -3753,7 +3753,7 @@ impl<'a> Walk<'a> {
                     "{} is given its {what} ({}) by an earlier step, and a {what} must be \
                      written in the workflow, so Sovra did not start it.",
                     self.called(&step.id),
-                    in_quotes(&name.replace('_', " "))
+                    in_quotes(&input_name_in(&step.action, name))
                 ));
             }
         }
@@ -3794,7 +3794,7 @@ impl<'a> Walk<'a> {
                 return Err(format!(
                     "{} could not use its {}: {why}.",
                     self.called(&step.id),
-                    in_quotes(&name.replace('_', " "))
+                    in_quotes(&input_name_in(&step.action, name))
                 ));
             }
         }

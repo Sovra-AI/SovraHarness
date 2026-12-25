@@ -22,7 +22,7 @@ use super::definition::{
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, TextRule};
 use super::shown::{Unseen, in_quotes, on_one_line, unseen_in};
-use super::summary::{Called, MadeBy, span_words};
+use super::summary::{Called, MadeBy, input_name, span_words};
 use texts::{Place, Places, Reader};
 
 mod passwords;
@@ -1126,7 +1126,7 @@ impl<'a> Checker<'a> {
                         "Step {number} is given its {what} ({}) by an earlier step. Type \
                          or pick the {what} for step {number}; a {what} cannot come from an \
                          earlier step.",
-                        in_quotes(name)
+                        in_quotes(&input_name(name, Some(wanted)))
                     ),
                 );
                 continue;
@@ -1150,7 +1150,7 @@ impl<'a> Checker<'a> {
                     id,
                     format!(
                         "Step {number} cannot use what it is given for {}: {why}.",
-                        in_quotes(name)
+                        in_quotes(&input_name(name, Some(wanted)))
                     ),
                 );
             }
@@ -1160,7 +1160,10 @@ impl<'a> Checker<'a> {
                 self.error(
                     FindingKind::Input,
                     id,
-                    format!("Step {number} is missing its {}.", in_quotes(name)),
+                    format!(
+                        "Step {number} is missing its {}.",
+                        in_quotes(&input_name(name, Some(wanted)))
+                    ),
                 );
             }
         }

@@ -19,7 +19,8 @@ use crate::workflows::flow::Mark;
 use crate::workflows::start_time::StartTime;
 use crate::workflows::trial_report::{TrialNoteKind, trial_notes, trial_result};
 use crate::workflows::view::{
-    MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, StepState, WouldKind, run_view,
+    MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, StepState, WouldKind, WouldView,
+    run_view,
 };
 
 /// A run whose first entry is `started`, with nothing else in it yet.
@@ -2924,11 +2925,13 @@ fn a_trial_says_what_is_the_way_back_and_when_there_is_none() {
     assert_eq!(outcome, trial_end(Outcome::Done));
     assert_eq!(all.len(), 2);
     let state = sim.state();
-    let back: Vec<Option<String>> = run_view(&state, &sim.definition, &LocalZone::utc())
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
+    let would: Vec<&WouldView> = view
         .steps
-        .into_iter()
-        .map(|step| step.would.unwrap().put_back)
+        .iter()
+        .map(|step| step.would.as_ref().unwrap())
         .collect();
+    let back: Vec<Option<String>> = would.iter().map(|would| would.put_back.clone()).collect();
     assert_eq!(
         back,
         [
@@ -2936,6 +2939,12 @@ fn a_trial_says_what_is_the_way_back_and_when_there_is_none() {
             Some("This cannot be put back.".to_owned()),
         ]
     );
+    // A field has the name the editor gives it.
+    let fields = |would: &WouldView| -> Vec<String> {
+        would.given.iter().map(|given| given.name.clone()).collect()
+    };
+    assert_eq!(fields(would[0]), ["Text", "Title"]);
+    assert_eq!(fields(would[1]), ["Folder to make it in", "Name"]);
 }
 
 #[test]

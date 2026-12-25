@@ -513,6 +513,11 @@ telling a model what the input is.
 - **A run records what each input must be, and not the words for it.** The
   label and the help are left out of what a run writes down when it starts, so
   rewording one never changes a journal.
+- **A field has one name, the editor's.** What is wrong with a workflow, what a
+  try would give a step and why a run could not go on all call it by its label:
+  `Step 2 is missing its "Folder to move into".` `input_name` in `summary.rs` is
+  the one place that decides it. A refusal of one of the helper's own edits
+  keeps the saved name, which is what it has to write; its guide gives both.
 
 Not judged here: a folder on a disk that another computer shares looks like
 any other location. Only whatever opens the folder can tell.
@@ -2330,7 +2335,7 @@ step list under a reply ("Planning a workflow", "Changing a workflow").
 | Tool | Takes | Answers |
 | --- | --- | --- |
 | `workflow_list` | `find`, if wanted | Each workflow's id and name, whether it is on, whether it could be turned on as it is, and whether a change waits for the person |
-| `workflow_actions` | `find`, if wanted | The kinds of step, every action a person may pick with every input, how a value is given, what an **If** compares, the forms a start time takes, and the exact saved form of every edit |
+| `workflow_actions` | `find`, if wanted | The kinds of step, every action a person may pick with every input and what each thing it gives back is called, how a value is given, what an **If** compares, the forms a start time takes, and the exact saved form of every edit |
 | `workflow_read` | `workflow`, and `step` or `skip` if wanted | The steps as the numbered sentences a person sees, the saved form, what is still blank, every finding of the checker with its step, whether it is on or ever was, and what waits for the person |
 | `workflow_plan` | `lines`, and `assumptions` if wanted | The plan as words to show, and as data |
 | `workflow_create` | `name`, and `description` if wanted | The new, empty draft, read as `workflow_read` reads it |
@@ -2799,7 +2804,7 @@ the state `would_do` with a `WouldView`:
 | `sentence` | `Would move "a.pdf" from "Inbox" into "Paid".` |
 | `because` | Why it was not done, or what the trial could not know |
 | `assuming` | One sentence for each assumed answer: "If the answer to step 2 is yes." |
-| `given` | Each input: its name, what it would be given, and for a stand-in where the real one will come from ("The real one will come from step 2.") |
+| `given` | Each input: what the editor calls it, what it would be given, and for a stand-in where the real one will come from ("The real one will come from step 2.") |
 | `put_back` | What would put it back. An action that changes something and declares no way back, such as making a folder, says "This cannot be put back.", as the card does. Nothing for one that only reads |
 | `covers` | For a question: the action a yes would let through |
 | `marks` | The picture's own marks, judged for this call: cannot be undone, leaves this computer, asks you first |

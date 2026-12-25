@@ -858,6 +858,23 @@ pub(super) fn value_said(
     )
 }
 
+/// What an input is called wherever Sovra speaks of it: the label the editor
+/// shows above its field, so one field has one name. An input with no label
+/// goes by the name it is saved under, with spaces for "_".
+pub(super) fn input_name(name: &str, spec: Option<&InputSpec>) -> String {
+    match spec.map(|spec| spec.label.trim()) {
+        None | Some("") => name.replace('_', " "),
+        Some(label) => label.to_owned(),
+    }
+}
+
+/// [`input_name`] of an input of `action`, for a run. A run does not write
+/// labels down, so they come from the actions built into this Sovra.
+pub(super) fn input_name_in(action: &ActionName, name: &str) -> String {
+    let spec = BuiltinAction::named(action).map(BuiltinAction::spec);
+    input_name(name, spec.as_ref().and_then(|spec| spec.inputs.get(name)))
+}
+
 /// How a fixed value reads in a sentence when it fills the input `spec`
 /// describes. A folder is read out by its last name, which is what a person
 /// calls it; where it is in full is on the card and beside a question.
@@ -1560,6 +1577,38 @@ It will ask:
             |_| Some(Said::given("\"a b\"".to_owned(), None)),
         );
         assert_eq!(twice, "\"a b\" \"a b\"");
+    }
+
+    /// Regression: making a folder said "folder" in a try and "Folder to make
+    /// it in" in the editor.
+    #[test]
+    fn a_field_has_the_name_the_editor_gives_it() {
+        let named = |action: BuiltinAction, name: &str| {
+            input_name_in(&ActionName::from(action.name()), name)
+        };
+        assert_eq!(
+            named(BuiltinAction::FilesMakeFolder, "folder"),
+            "Folder to make it in"
+        );
+        assert_eq!(
+            named(BuiltinAction::FilesMove, "into"),
+            "Folder to move into"
+        );
+        for action in BuiltinAction::ALL {
+            for (name, spec) in &action.spec().inputs {
+                assert_eq!(named(action, name), spec.label);
+                assert_eq!(input_name(name, Some(spec)), spec.label);
+            }
+        }
+        // One with no label, and one this Sovra does not know.
+        assert_eq!(
+            named(BuiltinAction::FilesMove, "out_of_reach"),
+            "out of reach"
+        );
+        assert_eq!(
+            input_name_in(&ActionName::from("mail.move"), "back_into"),
+            "back into"
+        );
     }
 
     /// Every action declares what would put it back, and nothing in Sovra does

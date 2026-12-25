@@ -19,8 +19,8 @@ use super::run::{
 };
 use super::shown::{in_quotes, on_one_line};
 use super::summary::{
-    all_of_words, any_of_words, call_words, moment_words, named_in, no_way_back_words, span_words,
-    value_words,
+    all_of_words, any_of_words, call_words, input_name_in, moment_words, named_in,
+    no_way_back_words, span_words, value_words,
 };
 use crate::Timestamp;
 use crate::time_zone::LocalZone;
@@ -150,7 +150,7 @@ pub enum WouldKind {
 /// One input of a step that was not done, as it would be given.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WouldInput {
-    /// The input's name, as a person reads it: "back into".
+    /// What the editor calls the input: "Folder to make it in".
     pub name: String,
     /// What it would be given. For an input that is only a stand-in, the
     /// words that say so, and never a value that could be read as real.
@@ -604,7 +604,7 @@ fn given(
                 .and_then(|stand_in| stand_in.shown_as.clone())
                 .unwrap_or_else(|| value_words(value));
             WouldInput {
-                name: shown(&name.replace('_', " "), 100, shortened),
+                name: shown(&input_name_in(&call.action, name), 100, shortened),
                 shown: shown(&words, MAX_WOULD_VALUE_BYTES, shortened),
                 comes_from: stand_in.map(|stand_in| {
                     let steps = steps_behind(numbers, stand_in);

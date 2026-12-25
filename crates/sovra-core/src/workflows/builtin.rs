@@ -2208,12 +2208,13 @@ mod tests {
                 .inputs
                 .iter()
                 .filter(|(_, input)| input.rule == Some(TextRule::FileName));
-            for (name, _) in names {
+            for (name, input) in names {
+                let label = &input.label;
                 for path in ["../Paid", "Paid/2026", "C:\\Paid", "/home/sam", "..", ""] {
                     assert_eq!(
                         about_input(action, name, path),
                         [format!(
-                            "Step 1 cannot use what it is given for \"{name}\": a file name may \
+                            "Step 1 cannot use what it is given for \"{label}\": a file name may \
                              not be empty or name a folder."
                         )],
                         "{}: {name} = {path:?}",
@@ -2260,16 +2261,17 @@ mod tests {
         ];
         for action in BuiltinAction::ALL {
             let spec = action.spec();
-            for (name, _) in spec
+            for (name, input) in spec
                 .inputs
                 .iter()
                 .filter(|(_, input)| input.place.is_some())
             {
+                let label = &input.label;
                 for (location, why) in &cases {
                     assert_eq!(
                         about_input(action, name, location),
                         [format!(
-                            "Step 1 cannot use what it is given for \"{name}\": {why}."
+                            "Step 1 cannot use what it is given for \"{label}\": {why}."
                         )],
                         "{}: {name} = {location:?}",
                         action.name()
@@ -2296,6 +2298,7 @@ mod tests {
             let action = pick.action;
             let spec = action.spec();
             for (name, _) in spec.places() {
+                let label = &spec.inputs[name].label;
                 let steps = |given: Input| {
                     let mut inputs = sample(action);
                     inputs.insert(name.to_owned(), given);
@@ -2318,7 +2321,7 @@ mod tests {
                 let refused = [(
                     FindingKind::PlaceFromEarlierStep,
                     format!(
-                        "Step 2 is given its folder (\"{name}\") by an earlier step. Type or \
+                        "Step 2 is given its folder (\"{label}\") by an earlier step. Type or \
                          pick the folder for step 2; a folder cannot come from an earlier step."
                     ),
                 )];
@@ -2426,8 +2429,8 @@ mod tests {
                 assert_eq!(step, &StepId::from("move"));
                 assert_eq!(
                     reason,
-                    "Step 2 is given its folder (\"into\") by an earlier step, and a folder \
-                     must be written in the workflow, so Sovra did not start it."
+                    "Step 2 is given its folder (\"Folder to move into\") by an earlier step, \
+                     and a folder must be written in the workflow, so Sovra did not start it."
                 );
             }
             other => panic!("expected the run to end at the move, got {other:?}"),
@@ -2795,7 +2798,7 @@ mod tests {
                 assert_eq!(step, &StepId::from("move"));
                 assert_eq!(
                     reason,
-                    "Step 2 could not use its \"file\": a file name may not be empty or name a \
+                    "Step 2 could not use its \"File\": a file name may not be empty or name a \
                      folder."
                 );
             }
