@@ -14,8 +14,8 @@ yet:
   it is turned on, so that you see what it would do first, and there is no
   **Try it** button yet. Until there is, **Before it can be turned on** says
   "Try it once before you turn it on. Press Try it."
-- Nothing starts a workflow yet, even one that is on. There is no button to
-  run one, and a workflow is not started at the time you set.
+- There is no button to run one yet. A workflow that is on and has a set time
+  does start at that time ([Starting at a set time](#starting-at-a-set-time)).
 
 To have Sovra do one thing at a set time today, use
 [Schedules](schedules.md). What is planned is on the [roadmap](roadmap.md).
@@ -347,6 +347,50 @@ time zone, and when the workflow would next start if you turned it on now.
 **Limits**, below, are the most a workflow may do: how many steps in one run,
 how long a step and a run may take, how often a step is tried again, and how
 many runs may happen in a day. Each has a line that says what it is for.
+
+### Starting at a set time
+
+Once a workflow that has a time is on, it starts by itself:
+
+- **The first time is the next one after you turned it on.** Turn on "every
+  weekday at 8" at 9:00 on a Friday and it first starts on Monday at 8:00.
+- **What starts is what you turned on.** Changes you make afterwards are not
+  used until you turn them on.
+- **The time is the one on your computer's clock.** 8:00 stays 8:00 when the
+  clocks change and when you travel to another time zone.
+- **It says when it starts next**, for example "Next: Monday 28 December at
+  8:00."
+- **It asks you as any run does.** A question from a run that started by itself
+  waits behind the bell and on your paired phones. A start never changes what
+  you are looking at.
+
+**When Sovra was closed or the computer was asleep**, the workflow starts once
+when Sovra is open again, however many times were missed. A missed start comes
+about a minute after Sovra opens, so that a clock that is still being set
+cannot start anything. Until then the workflow says "Due at 8:00. Starts in a
+moment." The run says why it is late: "Started by itself at 20:00. It was due
+at 8:00, when Sovra was closed or the computer was asleep." When many workflows
+were missed, a few start at a time, the one that was due first before the
+others. Pressing **Run** never waits for any of this.
+
+**A start that does not happen is written down**, with its time and the reason,
+in the list of the workflow's runs. The reasons are:
+
+- the run before it was still going, and the workflow skips one then;
+- every workflow was stopped;
+- the workflow had reached its limit on runs for that day, or too many of its
+  runs were already waiting their turn;
+- it was turned off just before;
+- Sovra was closed or the computer was asleep, and one run made up for several
+  times;
+- Sovra could not find the version that was turned on, or could not start it.
+
+The newest 50 are kept for each workflow. A folder that is no longer there does
+not stop a start: the run starts, and the step that needs the folder says so,
+as when you press **Run**.
+
+A start by the clock differs from [Schedules](schedules.md) in one more way: a
+missed run is named after the last time that was missed, not the first.
 
 ### What this can do
 

@@ -924,9 +924,9 @@ then on its steps act with the person's own file access, without a card for each
 Its words may be written by a model, and its steps may read files that someone else
 wrote. In this version a person can build a workflow. Turning one on waits for a trial of
 exactly that version that worked. No screen sends the command that starts a run or the
-one that starts a trial, and nothing starts a run at a set time. The app does start the
-service that carries both out, so the rest of this entry is about what that service would
-do.
+one that starts a trial. The app does start the service that carries both out, and that
+service starts a workflow that is on at its set time, with nobody there. So the rest of
+this entry is about what that service does.
 
 **What a step can do.** Eleven actions exist and none leaves this computer: show a
 notice, write a line in the workflow's chat, save a note and remove it, list files, read
@@ -1051,6 +1051,21 @@ Three of these only put another back and cannot be steps.
   hundred in a day. Tests:
   `only_so_many_tries_of_a_workflow_go_at_once_and_a_press_sent_twice_is_not_one_more`,
   `only_so_many_tries_of_a_workflow_start_in_one_day`.
+- **A set time starts what a person turned on, and once.** The time is the event the run is
+  claimed under, so a restart, a clock that is set back or a time asked for twice adds no
+  run. What starts is the version that was turned on, only while it is on, and never for a
+  time before that. Every limit of a press holds, and a stop of everything refuses it.
+  Several missed times are one run
+  ([`timetable.rs`](../crates/sovra-core/src/workflows/timetable.rs),
+  [`set_times.rs`](../crates/sovra-runtime/src/workflow_runs/set_times.rs)). Tests:
+  `a_workflow_starts_at_its_time_as_it_was_turned_on_and_moves_no_screen`,
+  `killed_as_the_start_is_saved_it_does_not_start_again`,
+  `a_clock_that_is_set_back_over_a_time_starts_no_second_run`,
+  `turned_off_a_moment_before_its_time_it_does_not_start`,
+  `a_time_that_comes_while_everything_is_stopped_is_written_down_and_not_lost`.
+  Whoever can set this computer's clock can bring a set time forward. A clock that jumps is
+  watched for a minute before anything starts by it, which helps against a clock that is
+  wrong for a moment and not against a person.
 - **A stop holds from the moment it is asked for**, also while it cannot be saved: the
   run starts nothing, and saving is tried until it works. Tests:
   `a_stop_the_store_does_not_take_is_kept_and_the_run_never_goes_on`,
@@ -1248,7 +1263,7 @@ cut in the middle of a write, and a folder shared from another computer are list
 
 **Not built.** Connected services, web requests, model steps, code steps and devices in a
 workflow; the check that would decide what may leave and to where; marks that follow
-text from outside; putting a step back; starting at a set time; deleting the history of
+text from outside; putting a step back; deleting the history of
 one run; and the screens for running, trying, watching and answering. The card says "There is a way
 back, but Sovra cannot do it for you yet" of a change whose way back is known. None of
 those later parts is assessed here.

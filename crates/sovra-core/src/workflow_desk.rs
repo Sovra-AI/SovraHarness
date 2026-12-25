@@ -30,8 +30,8 @@ use crate::records::RecordRow;
 use crate::time_zone::LocalZone;
 use crate::workflows::{
     ActionCatalogue, Applied, CanDoCard, Definition, DefinitionHash, Edit, FindingKind,
-    MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, StepId, Widening,
-    WorkflowId, apply_edits, can_do_card, check, sentences, that_fit, widenings,
+    MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, SetTime, StepId, When,
+    Widening, WorkflowId, apply_edits, can_do_card, check, sentences, that_fit, widenings,
 };
 
 /// The kind the desk's own record is saved under, beside company records.
@@ -1785,16 +1785,19 @@ pub struct WorkflowStanding {
     pub in_use: Option<InUseVersion>,
 }
 
-/// A workflow that is on, as whatever starts runs needs it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OnWorkflow {
-    pub id: WorkflowId,
-    /// The title of the version in use.
-    pub title: String,
-    /// The version in use.
-    pub hash: DefinitionHash,
-    /// What starts a run of the version in use.
-    pub when: crate::workflows::When,
+impl WorkflowStanding {
+    /// What starts it by the clock, and since when, for a workflow that is on
+    /// and starts at a set time.
+    pub fn set_time(&self) -> Option<SetTime> {
+        let version = self.in_use.as_ref().filter(|_| self.on)?;
+        match version.definition.when {
+            When::ByHand => None,
+            When::AtATime { cadence } => Some(SetTime {
+                start: cadence,
+                since: version.in_use.at,
+            }),
+        }
+    }
 }
 
 /// The version of `id` that is in use: the kept version the record names,

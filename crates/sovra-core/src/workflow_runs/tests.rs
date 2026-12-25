@@ -45,6 +45,35 @@ fn standing(on: bool, in_use: Option<&Definition>) -> WorkflowStanding {
     }
 }
 
+#[test]
+fn a_set_time_counts_only_while_the_workflow_is_on() {
+    let timed = definition(at_a_time());
+    let on = standing(true, Some(&timed)).set_time().unwrap();
+    assert_eq!(on.since, Timestamp(5));
+    assert_eq!(timed.when, When::AtATime { cadence: on.start });
+    assert_eq!(standing(false, Some(&timed)).set_time(), None);
+    assert_eq!(standing(true, None).set_time(), None);
+    let by_hand = definition(When::ByHand);
+    assert_eq!(standing(true, Some(&by_hand)).set_time(), None);
+}
+
+#[test]
+fn a_run_says_on_the_persons_clock_what_started_it() {
+    let zone = crate::LocalZone::utc();
+    let by_hand = StartedBy::ByHand {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+    };
+    assert_eq!(by_hand.words_at(Timestamp(0), &zone), by_hand.words());
+    let by_itself = StartedBy::AtATime {
+        due_at: Timestamp(8 * 3_600_000),
+    };
+    assert_eq!(
+        by_itself.words_at(Timestamp(8 * 3_600_000 + 500), &zone),
+        "Started by itself at 8:00."
+    );
+}
+
 // ---------------------------------------------------------------------------
 // When a workflow may be run by hand
 // ---------------------------------------------------------------------------
@@ -1334,4 +1363,31 @@ fn a_reason_a_workflow_stays_off_is_one_kind_of_no_for_a_phone() {
     ] {
         assert_eq!(WhyNot::from(&reason), kind, "{reason:?}");
     }
+}
+
+#[test]
+fn the_set_times_are_told_whole_and_one_that_is_gone_goes() {
+    use crate::workflows::{NextStart, NotStarted, WhyNotStarted};
+
+    let row = |at| SetTimeRow {
+        next: NextStart::At(Timestamp(at)),
+        not_started: Some(NotStarted {
+            due_at: Timestamp(at - 1),
+            why: WhyNotStarted::StillGoing,
+        }),
+    };
+    let told = |rows: &[(&str, i64)]| WorkflowEvent::SetTimes {
+        rows: rows
+            .iter()
+            .map(|(workflow, at)| (WorkflowId::from(*workflow), row(*at)))
+            .collect(),
+    };
+    let mut state = RunsState::default();
+    state.apply(&told(&[("a", 5), ("b", 6)]));
+    assert_eq!(state.set_times.len(), 2);
+    state.apply(&told(&[("b", 9)]));
+    assert_eq!(
+        state.set_times,
+        BTreeMap::from([(WorkflowId::from("b"), row(9))])
+    );
 }
