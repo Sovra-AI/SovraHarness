@@ -1142,14 +1142,14 @@ fn a_question_says_who_may_answer_and_who_is_asked_next() {
     assert_eq!(
         asked(vec![Who::Me, sam()], Some(WhenExpired::Refuse), Vec::new()),
         said(
-            "You or Sam can answer.",
+            "You or \"Sam\" can answer.",
             Some("If nobody answers in time, the workflow stops.")
         )
     );
     assert_eq!(
         asked(vec![sam(), Who::Me], Some(WhenExpired::CarryOn), Vec::new()),
         said(
-            "Sam or you can answer.",
+            "\"Sam\" or you can answer.",
             Some("If nobody answers in time, it carries on without an answer.")
         )
     );
@@ -1162,7 +1162,7 @@ fn a_question_says_who_may_answer_and_who_is_asked_next() {
         said(
             "You can answer.",
             Some(
-                "If nobody answers in time, it asks Sam or Kim. If there is still no answer, the \
+                "If nobody answers in time, it asks \"Sam\" or \"Kim\". If there is still no answer, the \
                  workflow stops."
             )
         )
@@ -1173,7 +1173,7 @@ fn a_question_says_who_may_answer_and_who_is_asked_next() {
     };
     assert_eq!(
         asked(vec![named], None, Vec::new()).0,
-        "youssef can answer."
+        "\"youssef\" can answer."
     );
     // A name cannot add a line of its own.
     let hostile = Who::Person {

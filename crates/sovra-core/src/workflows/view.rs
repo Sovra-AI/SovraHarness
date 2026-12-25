@@ -18,7 +18,7 @@ use super::run::{
     WouldEnd, WouldRecord, WouldStep, cut_to,
 };
 use super::shown::{in_quotes, on_one_line};
-use super::summary::{all_of_words, any_of_words, call_words, span_words, value_words};
+use super::summary::{all_of_words, any_of_words, call_words, named_in, span_words, value_words};
 use crate::Timestamp;
 
 /// The longest any one piece of text is in what a step would do, as a run
@@ -335,8 +335,9 @@ fn not_let_through(state: &RunState, id: &StepId, stands: StepState) -> Option<S
                     "You said no{}.",
                     from.map_or_else(String::new, |from| format!(" {from}"))
                 ),
-                Who::Person { name } => format!(
-                    "{name} said no{}.",
+                Who::Person { .. } => format!(
+                    "{} said no{}.",
+                    named_in(by, "you"),
                     from.map_or_else(String::new, |from| format!(", {from}"))
                 ),
             })
@@ -350,9 +351,10 @@ fn not_let_through(state: &RunState, id: &StepId, stands: StepState) -> Option<S
 
 /// "step 2.1", or the step's own name in quotes when it has no number.
 fn named(numbers: &BTreeMap<StepId, String>, step: &StepId) -> String {
-    numbers
-        .get(step)
-        .map_or_else(|| format!("\"{step}\""), |number| format!("step {number}"))
+    numbers.get(step).map_or_else(
+        || in_quotes(step.as_str()),
+        |number| format!("step {number}"),
+    )
 }
 
 /// One assumed answer as a sentence.
@@ -459,7 +461,8 @@ fn would_view(
             let who: Vec<String> = ask
                 .who
                 .iter()
-                .map(|who| who_words(who).to_owned())
+                // "you" where the journal says "me": the person reads this.
+                .map(|who| named_in(who, "you"))
                 .collect();
             format!("Would ask {}: {}", any_of_words(&who), in_quotes(&ask.text))
         }
@@ -506,14 +509,6 @@ fn would_view(
     view.sentence = shown(&sentence, MAX_WOULD_TEXT_BYTES, &mut shortened);
     view.shortened = shortened;
     view
-}
-
-/// "you" where the journal says "me": the words are read by the person.
-fn who_words(who: &Who) -> &str {
-    match who {
-        Who::Me => "you",
-        Who::Person { name } => name,
-    }
 }
 
 /// Why a trial did not really do the call.
@@ -1063,7 +1058,7 @@ mod tests {
         assert_eq!(rows[6], row("4", Done, 0));
         assert_eq!(
             run_view(&trial.state(), &trial.definition).status,
-            "It finished and said: Morning summary finished: Dry"
+            "It finished and said: \"Morning summary finished: Dry\"."
         );
     }
 

@@ -139,9 +139,9 @@ phone with the name the person gave it.
 | What happened | The sentence | From a phone |
 | --- | --- | --- |
 | You stopped it | "You stopped it." | "You stopped it, from Sam's phone." |
-| Someone else did | "It was stopped by Sam." | "It was stopped by Sam, from Sam's phone." |
+| Someone else did | `It was stopped by "Sam".` | `It was stopped by "Sam", from Sam's phone.` |
 | You said no | "You said no, so it ended." | "You said no from Sam's phone, so it ended." |
-| Someone else did | "It ended because Sam said no." | "It ended because Sam said no, from Sam's phone." |
+| Someone else did | `It ended because "Sam" said no.` | `It ended because "Sam" said no, from Sam's phone.` |
 
 **Turning a workflow off is recorded with it.** The desk writes down where a
 workflow was turned off (`DeskRecord::turned_off`), and the runs that stops
@@ -493,6 +493,10 @@ when it holds its default, for the same reason.
   Every number in it is bounded before any arithmetic, so an absurd date is
   refused in plain words and never overflows. A one-off time is written one
   way, `2026-12-08T09:00`.
+- **A workflow's own words stand in quotes** in every sentence about it
+  (`shown::in_quotes`), so that nothing it holds reads as Sovra's. A blank reads
+  `(to fill in: "Which folder?")`, and someone who may answer reads `"Sam"`. A
+  test in `hostile_words.rs` walks every piece of text a stored workflow has.
 - **A blank** (`Input::Blank`) is a value whoever built the workflow could not
   know, with the question to put to the person. It is part of the stored form
   and of the hash. A workflow that holds one is never ready and never starts.
@@ -2553,7 +2557,7 @@ nothing was changed:
 | The walk | The sentence |
 | --- | --- |
 | Came to the end | "Finished. Nothing was changed." |
-| A **Stop** step | "Finished. Nothing was changed. It would say: …" |
+| A **Stop** step | `Finished. Nothing was changed. It would say: "…".` |
 | A limit | "Stopped. Nothing was changed. It reached its limit on steps. A real run would stop here too." |
 | A person stopped it | "Stopped. Nothing was changed. You stopped it." |
 | A no | "You said no, so it ended. Nothing was changed." |

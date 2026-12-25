@@ -445,9 +445,9 @@ impl<'a> Checker<'a> {
                 FindingKind::Names,
                 None,
                 format!(
-                    "This workflow's short name (\"{}\") can only use small letters, digits, \
+                    "This workflow's short name ({}) can only use small letters, digits, \
                      \"-\" and \"_\", and at most {MAX_ID_CHARS} of them.",
-                    definition.id
+                    in_quotes(definition.id.as_str())
                 ),
             );
         }
@@ -867,9 +867,10 @@ impl<'a> Checker<'a> {
                 FindingKind::StepName,
                 Some(id),
                 format!(
-                    "Step {number} has a name Sovra cannot use (\"{id}\"). A step's name can \
+                    "Step {number} has a name Sovra cannot use ({}). A step's name can \
                      only use small letters, digits, \"-\" and \"_\", and at most \
-                     {MAX_STEP_NAME_CHARS} of them."
+                     {MAX_STEP_NAME_CHARS} of them.",
+                    in_quotes(id.as_str())
                 ),
             );
         }
@@ -878,8 +879,9 @@ impl<'a> Checker<'a> {
                 FindingKind::StepName,
                 Some(id),
                 format!(
-                    "Step {number} has the same name as step {first} (\"{id}\"). Every step \
-                     needs its own name."
+                    "Step {number} has the same name as step {first} ({}). Every step \
+                     needs its own name.",
+                    in_quotes(id.as_str())
                 ),
             );
         }
@@ -900,8 +902,8 @@ impl<'a> Checker<'a> {
                 FindingKind::UnknownAction,
                 id,
                 format!(
-                    "Step {number} uses \"{}\", which this Sovra does not have.",
-                    step.action
+                    "Step {number} uses {}, which this Sovra does not have.",
+                    in_quotes(step.action.as_str())
                 ),
             );
         }
@@ -912,10 +914,10 @@ impl<'a> Checker<'a> {
                 FindingKind::UndoOnlyAction,
                 id,
                 format!(
-                    "Step {number} uses \"{}\", which exists only to put another step back \
+                    "Step {number} uses {}, which exists only to put another step back \
                      and cannot be a step of its own. Pick another action for step {number}, \
                      or remove it.",
-                    step.action
+                    in_quotes(step.action.as_str())
                 ),
             );
         }
@@ -924,9 +926,9 @@ impl<'a> Checker<'a> {
                 FindingKind::UndeclaredClass,
                 id,
                 format!(
-                    "Sovra has not been told what \"{}\" does (step {number}), so it treats it \
+                    "Sovra has not been told what {} does (step {number}), so it treats it \
                      as something that cannot be put back and that sends information out.",
-                    step.action
+                    in_quotes(step.action.as_str())
                 ),
             );
         }
@@ -987,7 +989,7 @@ impl<'a> Checker<'a> {
             .any(|reference| reference.step == asked.id)
         {
             let theirs = self.everywhere.get(&asked.id).map_or_else(
-                || format!("\"{}\"", asked.id),
+                || in_quotes(asked.id.as_str()),
                 |theirs| format!("step {theirs}"),
             );
             self.error_between(
@@ -1090,8 +1092,9 @@ impl<'a> Checker<'a> {
                     FindingKind::SecretLooking,
                     id,
                     format!(
-                        "Step {number} is given something called \"{name}\". A workflow never \
-                         holds a password or a key. Link the account instead."
+                        "Step {number} is given something called {}. A workflow never \
+                         holds a password or a key. Link the account instead.",
+                        in_quotes(name)
                     ),
                 );
             }
@@ -1101,7 +1104,10 @@ impl<'a> Checker<'a> {
                 self.error(
                     FindingKind::Input,
                     id,
-                    format!("Step {number} gives \"{name}\", which its action does not take."),
+                    format!(
+                        "Step {number} gives {}, which its action does not take.",
+                        in_quotes(name)
+                    ),
                 );
                 continue;
             };
@@ -1235,17 +1241,18 @@ impl<'a> Checker<'a> {
                      that point."
                 ),
                 (None, Some(_) | None) => format!(
-                    "Step {number} uses a result of \"{from}\", and there is no step with \
-                     that name."
+                    "Step {number} uses a result of {}, and there is no step with \
+                     that name.",
+                    in_quotes(from.as_str())
                 ),
             };
             self.error(FindingKind::Reference, Some(id), message);
             return None;
         };
-        let theirs = self
-            .everywhere
-            .get(from)
-            .map_or_else(|| format!("\"{from}\""), |theirs| format!("step {theirs}"));
+        let theirs = self.everywhere.get(from).map_or_else(
+            || in_quotes(from.as_str()),
+            |theirs| format!("step {theirs}"),
+        );
         let (found, gone_when_unanswered) = match gives.part(&reference.field) {
             Looked::GivesNothing => {
                 self.error(
@@ -1361,9 +1368,9 @@ impl<'a> Checker<'a> {
                 for field in fields {
                     if !is_short_name(&field.name, MAX_FIELD_NAME_CHARS) || field.name == ANSWERED {
                         wrong.push(format!(
-                            "Step {number} has a box with a name Sovra cannot use (\"{}\"). Use \
+                            "Step {number} has a box with a name Sovra cannot use ({}). Use \
                              small letters, digits, \"-\" and \"_\".",
-                            field.name
+                            in_quotes(&field.name)
                         ));
                     }
                     if field.label.trim().is_empty() {
@@ -1372,7 +1379,8 @@ impl<'a> Checker<'a> {
                 }
                 if let Some(twice) = first_repeat(fields.iter().map(|field| field.name.as_str())) {
                     wrong.push(format!(
-                        "Step {number} has two boxes with the same name (\"{twice}\")."
+                        "Step {number} has two boxes with the same name ({}).",
+                        in_quotes(twice)
                     ));
                 }
             }

@@ -215,11 +215,11 @@ fn a_no_from_a_phone_ends_the_run_and_says_so() {
     );
     assert_eq!(
         ends(sam(), here.clone(), false),
-        "It ended because Sam said no."
+        "It ended because \"Sam\" said no."
     );
     assert_eq!(
         ends(sam(), sams_phone(), false),
-        "It ended because Sam said no, from Sam's phone."
+        "It ended because \"Sam\" said no, from Sam's phone."
     );
     assert_eq!(
         ends(Who::Me, here.clone(), true),
@@ -231,11 +231,11 @@ fn a_no_from_a_phone_ends_the_run_and_says_so() {
     );
     assert_eq!(
         ends(sam(), here, true),
-        "Ended because Sam said no. Nothing was changed."
+        "Ended because \"Sam\" said no. Nothing was changed."
     );
     assert_eq!(
         ends(sam(), sams_phone(), true),
-        "Ended because Sam said no, from Sam's phone. Nothing was changed."
+        "Ended because \"Sam\" said no, from Sam's phone. Nothing was changed."
     );
 }
 
@@ -293,10 +293,10 @@ fn a_stop_from_a_phone_is_the_stop_the_run_ends_with() {
     };
     let here = ActedFrom::ThisComputer;
     assert_eq!(words(Who::Me, here.clone()), "You stopped it.");
-    assert_eq!(words(sam(), here), "It was stopped by Sam.");
+    assert_eq!(words(sam(), here), "It was stopped by \"Sam\".");
     assert_eq!(
         words(sam(), sams_phone()),
-        "It was stopped by Sam, from Sam's phone."
+        "It was stopped by \"Sam\", from Sam's phone."
     );
 }
 

@@ -43,7 +43,7 @@ use super::definition::{
 };
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
 use super::shown::{in_quotes, on_one_line};
-use super::summary::field_words;
+use super::summary::{field_words, named_in};
 use crate::Timestamp;
 use crate::group::ContentHash;
 
@@ -252,7 +252,7 @@ impl StartedBy {
                     .map_or_else(String::new, |from| format!(", {from}"));
                 match by {
                     Who::Me => format!("You started it{from}."),
-                    Who::Person { name } => format!("{name} started it{from}."),
+                    Who::Person { .. } => format!("{} started it{from}.", named_in(by, "you")),
                 }
             }
             Self::AtATime { .. } => "It started by itself at its time.".to_owned(),
@@ -779,7 +779,9 @@ impl StopReason {
                     .map_or_else(String::new, |from| format!(", {from}"));
                 match by {
                     Who::Me => format!("You stopped it{from}."),
-                    Who::Person { name } => format!("It was stopped by {name}{from}."),
+                    Who::Person { .. } => {
+                        format!("It was stopped by {}{from}.", named_in(by, "you"))
+                    }
                 }
             }
             Self::Limit { limit } => limit.words(),
@@ -802,9 +804,9 @@ fn said_no_words(ended: &str, by: &Who, from: &ActedFrom) -> String {
             let from = from.map_or_else(String::new, |from| format!(" {from}"));
             format!("You said no{from}, so it ended.")
         }
-        Who::Person { name } => {
+        Who::Person { .. } => {
             let from = from.map_or_else(String::new, |from| format!(", {from}"));
-            format!("{ended} because {name} said no{from}.")
+            format!("{ended} because {} said no{from}.", named_in(by, "you"))
         }
     }
 }
@@ -919,7 +921,7 @@ impl Outcome {
         let mut words = match end {
             Self::Done => format!("Finished. {nothing}"),
             Self::StoppedByStep { message, .. } => {
-                format!("Finished. {nothing} It would say: {message}")
+                format!("Finished. {nothing} It would say: {}.", in_quotes(message))
             }
             Self::Stopped { why } => match why {
                 StopReason::ByPerson { .. } => format!("Stopped. {nothing} {}", why.words()),
@@ -972,7 +974,9 @@ impl Outcome {
         match self {
             Self::Trial { end, would_stop_at } => Self::trial_words(end, *would_stop_at),
             Self::Done => "It finished. Every step that should run has run.".to_owned(),
-            Self::StoppedByStep { message, .. } => format!("It finished and said: {message}"),
+            Self::StoppedByStep { message, .. } => {
+                format!("It finished and said: {}.", in_quotes(message))
+            }
             Self::Stopped { why } => match why {
                 // Who stopped it already says that it was stopped.
                 StopReason::ByPerson { .. } => why.words(),
@@ -4065,9 +4069,10 @@ impl<'a> Walk<'a> {
 
     /// "Step 2.1", or the step's own name when it has no number.
     fn called(&self, step: &StepId) -> String {
-        self.numbers
-            .get(step)
-            .map_or_else(|| format!("\"{step}\""), |number| format!("Step {number}"))
+        self.numbers.get(step).map_or_else(
+            || in_quotes(step.as_str()),
+            |number| format!("Step {number}"),
+        )
     }
 
     fn lookup(&self, reference: &Reference) -> Option<&Value> {
@@ -4080,7 +4085,7 @@ impl<'a> Walk<'a> {
     fn found(&self, reference: &Reference) -> Result<&Value, String> {
         self.lookup(reference).ok_or_else(|| {
             let from = self.numbers.get(&reference.step).map_or_else(
-                || format!("\"{}\"", reference.step),
+                || in_quotes(reference.step.as_str()),
                 |n| format!("step {n}"),
             );
             format!(

@@ -2915,7 +2915,7 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
         [one(
             MorePeopleMayAnswer,
             &["ask"],
-            "More people may answer the question at step 1: Sam."
+            "More people may answer the question at step 1: \"Sam\"."
         )]
     );
     assert_eq!(
@@ -2958,7 +2958,7 @@ fn a_question_that_is_removed_moved_or_weakened_is_a_widening() {
             one(
                 MorePeopleMayAnswer,
                 &["ask"],
-                "More people may answer the question at step 1: Sam."
+                "More people may answer the question at step 1: \"Sam\"."
             ),
             one(
                 LongerToAnswer,

@@ -1076,7 +1076,14 @@ Three of these only put another back and cannot be steps.
   that, every sentence, every line of the **What this can do** card and every line about
   what a yes covers is written on one line, with a mark where a line break was and with
   no double quote inside quoted words
-  ([`shown.rs`](../crates/sovra-core/src/workflows/shown.rs)). Tests:
+  ([`shown.rs`](../crates/sovra-core/src/workflows/shown.rs)). Whatever a workflow holds
+  stands inside such quotes: a value, a blank's question, the words beside a box, the name
+  of someone who may answer, the message of a stop, and any name the checker refuses. One
+  test puts words that speak as Sovra in every piece of text a stored workflow has, one at
+  a time, and reads every sentence about it. Tests:
+  `whatever_a_workflow_holds_stands_in_quotes_in_every_sentence_about_it`,
+  `whoever_acted_and_what_a_stop_says_stand_in_quotes_in_what_became_of_a_run`,
+  `what_is_refused_is_named_in_quotes`,
   `no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences`,
   `no_word_of_a_workflow_starts_a_line_in_its_picture_or_its_undo_lane`,
   `what_a_yes_covers_is_one_line_whatever_a_step_read`,

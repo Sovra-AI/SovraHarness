@@ -903,7 +903,7 @@ impl QuestionRow {
         self
     }
 
-    /// Who may answer, in a sentence: "You or Sam can answer."
+    /// Who may answer, in a sentence: `You or "Sam" can answer.`
     pub fn who_words(&self) -> String {
         let people = people_words(&self.who);
         match people.strip_prefix("you") {
