@@ -1073,7 +1073,8 @@ fn a_suggestion_is_accepted_only_for_the_workflow_it_was_read_beside() {
     assert_eq!(now.definition, changed.definition, "nothing was changed");
     assert_eq!(now.proposals.len(), 1, "and it still waits");
 
-    // Read beside the workflow as it is now, it is accepted.
+    // Read beside the workflow as it is now, it is accepted. It puts its step
+    // somewhere else than it did when it was first read, which is why.
     send(&client, accept(now.hash));
     let DeskEvent::ProposalSettled {
         view: accepted,
@@ -1083,7 +1084,7 @@ fn a_suggestion_is_accepted_only_for_the_workflow_it_was_read_beside() {
     else {
         panic!("accepted");
     };
-    assert_eq!(step_names(&accepted), ["before", "hello", "tell"]);
+    assert_eq!(step_names(&accepted), ["before", "tell", "hello"]);
     stop(&client, &events);
 }
 
@@ -1278,10 +1279,13 @@ fn nothing_the_helper_can_send_turns_a_workflow_on_or_changes_what_is_in_use() {
         panic!("the person turns it on");
     };
     assert!(!on.helper_built);
-    assert_eq!(
-        on.versions[0].proposed_by.unwrap().words(),
-        "you and Sovra's helper"
-    );
+    // What the person made was kept before the helper changed it.
+    let said: Vec<&str> = on
+        .versions
+        .iter()
+        .map(|version| version.proposed_by.unwrap().words())
+        .collect();
+    assert_eq!(said, ["Sovra's helper", "you"]);
     let in_use = on.in_use.clone().unwrap();
 
     // From now on what is in use never moves for anything the helper sends,
@@ -1768,29 +1772,36 @@ fn turning_on_keeps_a_version_that_says_who_changed_it_and_what_it_widened() {
     };
     assert!(on.on && !on.changes_not_in_use);
     let in_use = on.in_use.clone().unwrap();
-    assert_eq!((in_use.hash, in_use.version), (ready.hash, 0));
+    assert_eq!((in_use.hash, in_use.version), (ready.hash, 1));
     assert_eq!(in_use.by, PersonAt::ThisComputer);
-    assert_eq!(on.versions.len(), 1);
+    // The person's own workflow, kept before the helper renamed it, and the
+    // one that was turned on.
+    assert_eq!(on.versions.len(), 2);
+    let mine = &on.versions[1];
+    assert_eq!(mine.hash, Some(with_step.hash));
+    assert_eq!(mine.why, Some(KeptWhy::BeforeHelper));
+    assert_eq!(mine.proposed_by.unwrap().words(), "you");
+    assert_ne!(mine.widened, Vec::<String>::new(), "its first step is new");
     let first = &on.versions[0];
     assert_eq!(first.hash, Some(ready.hash));
     assert_eq!(first.why, Some(KeptWhy::TurnedOn));
-    assert_eq!(first.proposed_by.unwrap().words(), "you and Sovra's helper");
-    assert_ne!(first.widened, Vec::<String>::new(), "its first step is new");
-    assert!(first.in_use);
+    assert_eq!(first.proposed_by.unwrap().words(), "Sovra's helper");
+    assert_eq!(first.widened, Vec::<String>::new(), "a name does nothing");
+    assert!(first.in_use && !mine.in_use);
     // The version in the artifact is the text that was turned on.
     let artifact = artifact_on_disk(dir.path(), &id);
-    assert_eq!(artifact.versions.len(), 1);
-    assert_eq!(artifact.versions[0].content, artifact.content);
+    assert_eq!(artifact.versions.len(), 2);
+    assert_eq!(artifact.versions[1].content, artifact.content);
     assert_eq!(artifact.title, "Greet");
     let record = record_on_disk(dir.path(), &id);
     assert!(record.on);
     assert_eq!(record.in_use, Some(in_use.clone()));
 
-    // Turning on again as it is keeps no second version.
+    // Turning on again as it is keeps no more versions.
     let DeskEvent::TurnedOn { view: again } = turn_on(&client, &events, &on) else {
         panic!("still on");
     };
-    assert_eq!(again.versions.len(), 1);
+    assert_eq!(again.versions.len(), 2);
 
     // A later change is not in use until the person turns it on.
     let wider = change(&client, &events, &id, vec![add(1, notify("tell"))]);
@@ -1818,10 +1829,10 @@ fn turning_on_keeps_a_version_that_says_who_changed_it_and_what_it_widened() {
     assert!(!on.changes_not_in_use);
     assert_eq!(on.widened_since_on, Vec::new());
     let now_in_use = on.in_use.clone().unwrap();
-    assert_eq!((now_in_use.hash, now_in_use.version), (wider.hash, 1));
-    assert_eq!(on.versions.len(), 2);
+    assert_eq!((now_in_use.hash, now_in_use.version), (wider.hash, 2));
+    assert_eq!(on.versions.len(), 3);
     let second = &on.versions[0];
-    assert_eq!(second.version, 1);
+    assert_eq!(second.version, 2);
     assert_eq!(second.proposed_by.unwrap().words(), "you");
     assert!(second.in_use && !on.versions[1].in_use);
     assert_eq!(second.widened.len(), wider.widened_since_on.len());
