@@ -795,7 +795,7 @@ checked on the desktop by `crates/sovra-ui/tests/styling/workflow_building.rs`.
 | The page's title | `Heading` | `Workflows`, with `active_tab` and `active_tab_title` `Workflows` |
 | What a workflow is | `Note` | `A workflow is a task Sovra does the same way every time. …` |
 | The everyday example | `Note` | `For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”` |
-| Start describing a task | `Button` | `Describe a task in chat`. It opens Chat with `/workflows ` in the message box; a phone follows to its Chat screen. That text is a draft like any other, so `send_chat` with other words is refused until it is sent or cleared. A phone can ask in one request instead: `send_chat` with `/workflows` and the task |
+| Start describing a task | `Button` | `Describe a task in chat`. It opens Chat with `/workflows ` in the message box; a phone follows to its Chat screen. Pressed on a phone, that text is no draft: `send_chat` with other words takes its place, until somebody types in it on the computer. Pressed on the computer, it is a draft like any other. A phone can ask in one request instead: `send_chat` with `/workflows` and the task |
 | Start an empty workflow | `Button` | `Start an empty workflow`. It opens a `Group` named `A new workflow` in place: a `TextInput` named `Name for the new workflow`, and the buttons `Create the workflow and open it` and `Cancel`. A refusal is an `Alert` under the box |
 | What this version cannot do | `Note` | `You can build a whole workflow by hand here: its steps, what each one says and when it starts. … Workflows cannot be run from the screen yet. …`, always on the page |
 | The list | `Group`, `Heading` | `Your workflows` names both |

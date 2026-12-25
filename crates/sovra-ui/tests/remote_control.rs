@@ -1170,9 +1170,10 @@ fn atomic_send_chat_submits_multiline_and_bare_skill_with_guards(cx: &mut TestAp
 }
 
 /// A phone asks for a workflow in one message: the Workflows page opens and shows the
-/// words back. The page's own way into Chat leaves the shortcut waiting in the message
-/// box, which is a draft like any other: a message sent over it is refused in words,
-/// and sending the shortcut itself again goes through.
+/// words back. The page's own way into Chat, pressed here at the computer, leaves the
+/// shortcut waiting in the message box, which is a draft like any other: a message sent
+/// over it is refused in words, and sending the shortcut itself again goes through.
+/// Pressed on the phone it is no draft, which `styling/phone_words.rs` goes through.
 #[gpui_kit::test]
 fn a_phone_asks_for_a_workflow_in_one_message(cx: &mut TestAppContext) {
     use sovra_core::NavTab;

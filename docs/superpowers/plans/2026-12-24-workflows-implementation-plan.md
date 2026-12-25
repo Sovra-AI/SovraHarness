@@ -1004,6 +1004,13 @@ and a live check through Development MCP; then `cargo xtask release`,
 `check-release`, the release commit, the push to main, and the site's source
 version.
 
+Every test run needs the built-in search model: `cargo xtask fetch-embedder`
+once in each worktree, before the first build. Without it the test
+`folder_meaning::cv_finds_a_profile_in_chat_and_knowledge_without_a_service`
+returns at once and counts as passed. That is what it did in the seven full
+runs before the one on `c66bd93d`, so they do not prove that a file is found
+by its meaning. The run on `c66bd93d` had the model and does.
+
 ---
 
 ## 13. State of work today

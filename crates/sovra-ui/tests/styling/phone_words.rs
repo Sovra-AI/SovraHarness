@@ -352,3 +352,31 @@ fn words_left_in_the_chat_before_are_told_too(cx: &mut TestAppContext) {
     chat(&mut desk, cx, OTHER_WORDS).expect("nobody here typed it");
     assert!(took(&desk, cx, OTHER_WORDS));
 }
+
+/// The two buttons on Workflows that go to chat, pressed on the phone.
+#[gpui_kit::test]
+fn the_buttons_on_workflows_do_not_block_the_phone_either(cx: &mut TestAppContext) {
+    const DESCRIBE: &str = "Describe a task in chat";
+    const CHANGE: &str = "Change what you asked for in chat";
+    const WANTED: &str = "Every Monday, read the sales report and tell me what changed";
+    for (button, put) in [
+        (DESCRIBE, "/workflows ".to_owned()),
+        (CHANGE, format!("/workflows {WANTED}")),
+    ] {
+        let mut desk = Desk::open(cx, 1280., 900.);
+        let asked = chat(&mut desk, cx, &format!("/workflows {WANTED}")).expect("it is taken");
+        assert!(asked.get("notice").is_none(), "{asked}");
+        desk.press(cx, "Button", button);
+        assert_eq!(held(&desk, cx, "Message Sovra"), put, "{button}");
+        chat(&mut desk, cx, OTHER_WORDS).unwrap_or_else(|failure| panic!("{button}: {failure:?}"));
+        assert!(took(&desk, cx, OTHER_WORDS), "{button}");
+        assert_eq!(held(&desk, cx, "Message Sovra"), "", "{button}");
+
+        // A letter typed at the computer, and it is somebody's.
+        desk.press(cx, "Button", "Workflows");
+        desk.press(cx, "Button", button);
+        at_the_computer(&desk, cx, "chat-composer-input", "x", "");
+        refused_for_a_draft(chat(&mut desk, cx, OTHER_WORDS));
+        assert_eq!(held(&desk, cx, "Message Sovra"), format!("{put}x"));
+    }
+}
