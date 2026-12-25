@@ -74,6 +74,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
     // A short window gives this padding to the conversation. The review
     // actions have to fit in that pane, and the message box was taking it.
     let short = shell.short_window;
+    let asking = shell.unsent_question(cx);
     let mut bar = h_flex()
         .id("sovra-composer-bar")
         .drag_over::<ExternalPaths>(|style, _, _, cx| {
@@ -196,7 +197,8 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 })
                 .flatten(),
         )
-        .child(model_controls)
+        // A short window has room for the question or for these, and the question waits.
+        .children((!short || asking.is_none()).then_some(model_controls))
         .children(shell.skill_menu.notice.as_deref().or(hint).map(|notice| {
             div()
                 .id("skill-command-notice")
@@ -207,6 +209,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 .sovra_text(TextRole::Caption, cx)
                 .child(design::text_with_slash_pills("skill-notice", notice, cx))
         }))
+        .children(asking)
         .children(crate::projects_view::composer_strip(shell, cx))
         .children((!state.queued_prompts.is_empty()).then(|| {
             div()

@@ -46,6 +46,8 @@ pub(crate) struct MenuState {
     pub(crate) selected: usize,
     pub(crate) dismissed: bool,
     pub(crate) notice: Option<String>,
+    /// A button's words that would take the place of an unsent message.
+    pub(crate) offered: Option<crate::unsent::Offered>,
     pub(crate) connector_installing: std::collections::BTreeSet<sovra_core::skills::ConnectorId>,
     pub(crate) connector_errors:
         std::collections::BTreeMap<sovra_core::skills::ConnectorId, String>,
@@ -162,7 +164,7 @@ impl Shell {
         let draft = format!("{draft}{rest}");
         if matches!(self.state.projects.book.reference(&draft), Some(Ok((id, question))) if question == rest.trim() && self.state.projects.book.get(&id).is_some_and(|p| p.name == name))
         {
-            self.offer_words(&format!("{shortcut}{draft}"), window, cx);
+            self.rewrite_words(&format!("{shortcut}{draft}"), window, cx);
         } else {
             self.skill_menu.dismissed = true;
             self.skill_menu.notice = Some(
@@ -256,12 +258,22 @@ impl Shell {
             self.open_plugin_workspace(plugin_id.clone(), cx);
             return;
         }
-        if skill.kind == SkillKind::Procedure {
-            self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
-        }
-        let draft = format!("/{} {arguments}", skill.name);
+        let procedure = skill.kind == SkillKind::Procedure;
+        let name = skill.name.clone();
         self.select_tab(NavTab::Chat, cx);
-        self.offer_words(&draft, window, cx);
+        // A shortcut with no words of its own is for what is typed already.
+        let typed = self.draft_in_the_box(cx);
+        let arguments = if arguments.is_empty() && !self.nobody_typed_the_draft(cx) {
+            crate::unsent::written(&typed)
+        } else {
+            arguments
+        };
+        let draft = format!("/{name} {arguments}");
+        if procedure {
+            self.offer_words_to_sovra(&draft, window, cx);
+        } else {
+            self.offer_words(&draft, window, cx);
+        }
         self.composer_input
             .read(cx)
             .focus_handle(cx)
@@ -377,8 +389,20 @@ impl Shell {
         }
         self.pending_helper_setup = None;
         self.skill_menu.notice = None;
+        // It is sent at once, so what somebody is writing meanwhile steps aside for it.
+        let writing = self.draft_in_the_box(cx);
+        let free = self.phone_words.free(&self.state.session_id, &writing);
+        let chat = self.state.session_id.clone();
+        self.pending_composer_text = None;
+        self.clear_composer(window, cx);
         self.stage_skill(&command, prompt, window, cx);
         self.submit_composer(window, cx);
+        if !writing.trim().is_empty()
+            && self.state.session_id == chat
+            && self.composer_input.read(cx).value().is_empty()
+        {
+            self.put_words(&writing, free, window, cx);
+        }
     }
 
     /// [`Self::run_skill_action`] for a shortcut typed in Code's own message box.
@@ -458,7 +482,7 @@ impl Shell {
                 | SkillAction::TryHelperFirst
                 | SkillAction::LabelTeaching
         ) {
-            self.offer_words(arguments, window, cx);
+            self.rewrite_words(arguments, window, cx);
         }
         match action {
             SkillAction::Dictate => self.voice_skill(false, arguments, window, cx),
@@ -754,7 +778,7 @@ impl Shell {
                     &models.read(cx).services,
                     arguments,
                 );
-                self.fill_composer_draft("", window, cx);
+                self.clear_composer(window, cx);
                 self.select_tab(NavTab::Chat, cx);
                 self.persist_active_thread(cx);
                 self.refresh(cx);
@@ -921,7 +945,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if key == "escape" && self.skill_menu.help.take().is_some() {
+        // Escape keeps the message that a button's words would have replaced.
+        if key == "escape"
+            && (self.skill_menu.help.take().is_some() || self.skill_menu.offered.take().is_some())
+        {
             cx.stop_propagation();
             window.prevent_default();
             cx.notify();
@@ -2780,6 +2807,13 @@ for two";
             click_visible(window, ("skill-try-example", service_index), cx);
             window.render_frame(cx);
             assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().as_ref(),
+                "Keep my unfinished question",
+                "an example does not write over it"
+            );
+            window.click(("composer-unsent", 2_usize), cx);
+            window.render_frame(cx);
             assert_eq!(
                 shell.read(cx).composer_input.read(cx).value().as_ref(),
                 service_copy.sample_draft
