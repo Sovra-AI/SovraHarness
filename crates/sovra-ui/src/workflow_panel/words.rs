@@ -76,7 +76,7 @@ pub(crate) fn row_name(row: &WorkflowRow) -> String {
     }
     if let Some(problem) = &row.problem {
         name.push(' ');
-        name.push_str(problem);
+        name.push_str(&visible(problem));
     }
     name
 }

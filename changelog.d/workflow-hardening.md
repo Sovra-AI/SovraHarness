@@ -74,3 +74,6 @@
   times. It now says once that it ended early, why, and that you can try it again
   and answer to see the rest. It still does not make the workflow ready to be
   turned on. Something that is really wrong is still named.
+- **Why a workflow cannot be opened is read out as it is shown.** A screen reader
+  was given the line breaks and hidden characters of the workflow's file. It now
+  says "[hidden character]", as the page does.

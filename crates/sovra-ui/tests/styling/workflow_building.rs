@@ -889,15 +889,23 @@ fn a_workflows_name_is_shown_whole_on_the_page_and_never_as_sovras_words(cx: &mu
         let rows: Vec<String> = (0..2_usize)
             .map(|at| label(window, ("workflows-row", at)))
             .collect();
-        let of = |state: &str| {
+        let of = |start: String| {
             rows.iter()
-                .position(|row| row.starts_with(&format!("{SHOWN}. {state}.")))
-                .unwrap_or_else(|| panic!("no row says {state}: {rows:?}"))
+                .position(|row| row.starts_with(&start))
+                .unwrap_or_else(|| panic!("no row says {start}: {rows:?}"))
         };
-        let (off, unreadable) = (of("Off"), of("On"));
+        // The second of one name has a number.
+        let (off, unreadable) = (
+            of(format!("{SHOWN}. Off.")),
+            of(format!("{SHOWN} (2). On.")),
+        );
         assert_eq!(
             rows[off],
             format!("{SHOWN}. Off. Not ready yet. Open this workflow")
+        );
+        assert_eq!(
+            rows[unreadable],
+            format!("{SHOWN} (2). On. Its file holds “{SHOWN}”.")
         );
         assert_eq!(
             label(window, ("workflows-row-problem", unreadable)),
@@ -905,11 +913,11 @@ fn a_workflows_name_is_shown_whole_on_the_page_and_never_as_sovras_words(cx: &mu
         );
         assert_eq!(
             label(window, ("workflows-row-off", unreadable)),
-            format!("Turn off {SHOWN}")
+            format!("Turn off {SHOWN} (2)")
         );
         assert_eq!(
             label(window, ("workflows-row-delete", unreadable)),
-            format!("Delete {SHOWN}")
+            format!("Delete {SHOWN} (2)")
         );
         reveal(
             window,
@@ -924,7 +932,7 @@ fn a_workflows_name_is_shown_whole_on_the_page_and_never_as_sovras_words(cx: &mu
             window
                 .try_find(("workflows-row-delete", at))
                 .and_then(|button| button.label().map(str::to_owned))
-                .is_some_and(|label| label == format!("Click again to delete {SHOWN}"))
+                .is_some_and(|label| label == format!("Click again to delete {SHOWN} (2)"))
         }));
     });
 
