@@ -3252,9 +3252,16 @@ sentence (`StartAnswer::words`):
 | Skipped | `Skipped` | "A run of this workflow is still going, so this one was skipped." |
 | Not run | `NotRun { kind, why }` | The limit that was reached, or "Every workflow is stopped until you let them run again." |
 
-A press that starts a run also watches it. `press` is made up once where
-**Run** is pressed, so the same press delivered twice is one run, also after
-a restart.
+`press` is made up once where **Run** is pressed, so the same press delivered
+twice is one run, also after a restart.
+
+**The window watches what its person asked for last** (`workflow_runs/watched.rs`):
+the run they opened, or the one that came of their last press of **Run** or **Try
+it**. Each of these takes its turn when it is asked for and not when it is
+answered. A run that starts after its person has opened another one is only in the
+lists. A press that starts nothing changes nothing. Only what is done at this
+computer takes a turn: the command says who gave it, so a start on a phone never
+moves the window.
 
 **Every refusal has a kind beside its sentence** (`WhyNot`), for a screen or a
 phone to act on. A person reads the sentence.
@@ -3299,7 +3306,8 @@ off, one that was never on and one that is on are all tried the same way.
   rule. The service counts the tries in the store and starts one more under
   one lock, so many presses at once are not each the last there is room for.
   A press that has its try already is told which one, room or none.
-- **A press that starts a try also watches it**, as a press of **Run** does.
+- **A press that starts a try also watches it**, by the same rule as a press of
+  **Run**.
 - **Watching is `OpenRun` and `Run`, as for any run.** `RunWatch` says
   `trial`, so a screen heads the whole run **Simulated**. A step that was
   shown and not done has the state `would_do`, and its `StepView::would` is

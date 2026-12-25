@@ -26,6 +26,8 @@ use crate::workflow_runs::{
 };
 use crate::workflows::DriverSettings;
 
+mod watching;
+
 // ---------------------------------------------------------------------------
 // A store, a runner and a Sovra to ask
 // ---------------------------------------------------------------------------
@@ -226,8 +228,9 @@ impl ActionRunner for SaysYes {
 struct Sovra {
     desk: WorkflowDesk,
     runs: WorkflowRuns,
-    /// What the screens are told.
+    /// What the screens are told, and the way it goes to them.
     events: Receiver<Event>,
+    sender: Sender<Event>,
     _folder: tempfile::TempDir,
 }
 
@@ -254,7 +257,7 @@ impl Sovra {
     fn start(store: Option<WorkflowStoreTaker>) -> Self {
         let handle = tokio::runtime::Handle::current();
         let folder = tempfile::tempdir().unwrap();
-        let (sender, events) = async_channel::unbounded();
+        let (sender, events) = async_channel::bounded(1_024);
         let artifacts = ArtifactRuntime::new(None, sender.clone(), folder.path().into(), None);
         let (turned_off, told_off) = async_channel::unbounded();
         let desk = WorkflowDesk::start(
@@ -275,11 +278,12 @@ impl Sovra {
                 ..DriverSettings::default()
             },
         });
-        let runs = WorkflowRuns::start(services, desk.reader(), told_off, sender, &handle);
+        let runs = WorkflowRuns::start(services, desk.reader(), told_off, sender.clone(), &handle);
         Self {
             desk,
             runs,
             events,
+            sender,
             _folder: folder,
         }
     }

@@ -30,6 +30,7 @@
 //!   once a minute, so an end nobody announced is heard of all the same.
 
 mod reader;
+mod watched;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -56,6 +57,7 @@ use tokio::task::JoinSet;
 
 use self::reader::{Message, Read, RunsOverview, RunsPage};
 pub(crate) use self::reader::{OpenQuestions, OpenedRun, RunsNotRead, RunsReader};
+use self::watched::{Turn, Watched};
 use crate::workflow_desk::{DeskDefinitions, DeskReader, turned_off_at};
 use crate::workflows::{
     DriverError, DriverPorts, DriverSettings, NotRunWhy, Notice, Notices, RunChange, RunSnapshot,
@@ -255,7 +257,7 @@ impl WorkflowRuns {
         let service = Service {
             driver,
             parts,
-            watched: None,
+            watched: Watched::default(),
             listed: None,
             marked: Marked::default(),
             told_questions: None,
@@ -599,8 +601,11 @@ impl Marked {
 /// What a finished task asks of the loop.
 #[derive(Default)]
 struct After {
-    /// Watch this run from now on.
+    /// The run that was started, for the window to watch.
     watch: Option<RunId>,
+    /// When the person at the window asked for that start. None for a start
+    /// from anywhere else, which never changes what the window watches.
+    turn: Option<Turn>,
     /// Tries that are going, or were a moment ago: the desk has to be told
     /// how each of them ends.
     trying: Vec<(RunId, WorkflowId)>,
@@ -640,7 +645,7 @@ struct Service {
     driver: Driver,
     parts: Parts,
     /// The run a screen is watching.
-    watched: Option<RunId>,
+    watched: Watched,
     /// The workflow whose runs a screen lists.
     listed: Option<WorkflowId>,
     marked: Marked,
@@ -758,8 +763,9 @@ impl Service {
 
     /// A task has ended: takes up what it asks for.
     fn done(&mut self, after: After) {
-        if let Some(run) = after.watch {
-            self.watched = Some(run);
+        if let (Some(run), Some(turn)) = (after.watch, after.turn)
+            && self.watched.started(turn, run)
+        {
             self.marked.asked.insert(Shown::Run);
         }
         // A try may have ended before it is put on the list, and its notice
@@ -1005,7 +1011,7 @@ impl Service {
                 // once the driver is up without being asked for again. A
                 // change is not remembered: a person presses again.
                 match &command {
-                    WorkflowCommand::OpenRun { run } => self.watched = Some(run.clone()),
+                    WorkflowCommand::OpenRun { run } => self.watched.open(run.clone()),
                     WorkflowCommand::ListRuns { workflow } => {
                         self.listed = Some(workflow.clone());
                     }
@@ -1037,7 +1043,7 @@ impl Service {
         match command {
             // Reads are done with the next telling, which is now.
             WorkflowCommand::OpenRun { run } => {
-                self.watched = Some(run);
+                self.watched.open(run);
                 self.marked.asked.insert(Shown::Run);
                 self.marked.now = true;
             }
@@ -1076,16 +1082,15 @@ impl Service {
                     return;
                 };
                 let parts = self.parts.clone();
-                let from_the_window = reply.is_none();
+                // Its turn is taken now, and not when the start is answered:
+                // the person may open another run in the meantime.
+                let turn = (reply.is_none() && starts_at_the_window(&command))
+                    .then(|| self.watched.start());
                 self.jobs.spawn(async move {
-                    let mut after =
-                        carry_out(&parts, &driver, store.as_ref(), command, reply).await;
-                    // A press at the window opens its run there. One made
-                    // elsewhere does not change what the window shows.
-                    if !from_the_window {
-                        after.watch = None;
+                    After {
+                        turn,
+                        ..carry_out(&parts, &driver, store.as_ref(), command, reply).await
                     }
-                    after
                 });
             }
         }
@@ -1152,7 +1157,7 @@ impl Service {
         };
         let needs_you: BTreeSet<&RunId> = open.iter().map(|open| &open.run).collect();
 
-        if let Some(run) = self.watched.clone()
+        if let Some(run) = self.watched.run().cloned()
             && (asked(Shown::Run) || marked.everything || marked.runs.contains(&run))
         {
             match watch(&self.parts, &driver, &run).await {
@@ -1169,13 +1174,13 @@ impl Service {
                         .await;
                 }
                 Err(error) if asked(Shown::Run) => {
-                    self.watched = None;
+                    self.watched.gone();
                     let command = WorkflowCommand::OpenRun { run };
                     self.parts.tell(not_done(&command, &error, false)).await;
                 }
                 // Nobody is waiting to hear, and a run that is not there
                 // will not be there next time either.
-                Err(DriverError::Workflow(WorkflowError::NotFound(_))) => self.watched = None,
+                Err(DriverError::Workflow(WorkflowError::NotFound(_))) => self.watched.gone(),
                 Err(error) => {
                     tracing::warn!(%error, "the watched run could not be read");
                     again.runs.insert(run);
@@ -1292,6 +1297,26 @@ impl Service {
         self.marked.everything |= again.everything;
         self.marked.every_workflow |= again.every_workflow;
         self.marked.unread = true;
+    }
+}
+
+/// Whether this starts a run from this computer's window. The command says
+/// who gave it, so a phone's never counts, whichever way it came in.
+fn starts_at_the_window(command: &WorkflowCommand) -> bool {
+    match command {
+        WorkflowCommand::RunNow { by, .. } | WorkflowCommand::TryNow { by, .. } => {
+            *by == PersonAt::ThisComputer
+        }
+        WorkflowCommand::StopRun { .. }
+        | WorkflowCommand::StopWorkflow { .. }
+        | WorkflowCommand::StopEverything { .. }
+        | WorkflowCommand::ResumeEverything { .. }
+        | WorkflowCommand::Answer { .. }
+        | WorkflowCommand::FinishWaitNow { .. }
+        | WorkflowCommand::OpenRun { .. }
+        | WorkflowCommand::ListRuns { .. }
+        | WorkflowCommand::MoreRuns { .. }
+        | WorkflowCommand::ListQuestions => false,
     }
 }
 

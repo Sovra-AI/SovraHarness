@@ -3094,6 +3094,9 @@ fn a_row_and_an_opened_run_say_who_started_it_from_where_and_when_it_ended() {
     let StartAnswer::Started { run } = screen.start_answer() else {
         panic!("the run starts");
     };
+    // The window does not turn to a run that was started on a phone. Its
+    // person opens it.
+    screen.send(WorkflowCommand::OpenRun { run: run.clone() });
     let question = screen.question(&run);
     assert_eq!(question.who_words(), "You can answer.");
     assert_eq!(
