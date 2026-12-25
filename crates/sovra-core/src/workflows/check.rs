@@ -23,6 +23,8 @@ use super::definition::{
 use super::effects::{ActionCatalogue, ActionSpec, EffectClass, InputSpec, TextRule};
 use super::summary::{field_words, span_words};
 
+mod passwords;
+
 /// The most choices or boxes one question may hold.
 const MAX_ANSWER_PARTS: usize = 10;
 /// The most letters the name of one box of a form may have.
@@ -1654,18 +1656,23 @@ fn looks_like_a_secret_name(name: &str) -> bool {
     WORDS.iter().any(|word| name.contains(word))
 }
 
-/// Whether `text` holds something shaped like a key a service hands out. A
-/// workflow names the kind of connection it needs and never the key itself.
+/// Whether `text` holds something shaped like a key a service hands out, or a
+/// password a person wrote after a word that names one. A workflow names the
+/// kind of connection it needs and never the key itself.
 ///
 /// A key is looked for wherever it sits: after "key=", inside brackets or
-/// quotes, in any mix of capitals, and inside a web address.
+/// quotes, in any mix of capitals, and inside a web address. A password has
+/// no shape, so it is looked for by its name: see `passwords.rs`.
 fn looks_like_a_secret(text: &str) -> bool {
     if text.contains("-----BEGIN") {
         return true;
     }
     // ASCII only, so every position in one is the same position in the other.
     let lowered = text.to_ascii_lowercase();
-    holds_a_key(text, &lowered) || holds_a_bearer(text, &lowered) || holds_a_login(&lowered)
+    holds_a_key(text, &lowered)
+        || holds_a_bearer(text, &lowered)
+        || holds_a_login(&lowered)
+        || passwords::holds_a_password(text, &lowered)
 }
 
 /// The shortest thing Sovra takes for a key.
@@ -2567,6 +2574,18 @@ mod tests {
             FindingKind::SecretLooking,
             "The note on step 1 holds text that looks like a password or a key. A workflow \
              never holds one. Link the account instead.",
+        );
+
+        let mut definition = invoices();
+        do_step(&mut definition, 0)
+            .inputs
+            .insert("label".to_owned(), fixed("Inbox (password: hunter2)"));
+        add(
+            "a password written into a sentence",
+            definition,
+            FindingKind::SecretLooking,
+            "Step 1 holds text that looks like a password or a key. A workflow never holds \
+             one. Link the account instead.",
         );
 
         let mut definition = asked_first("notify.show");

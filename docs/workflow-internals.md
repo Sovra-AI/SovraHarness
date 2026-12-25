@@ -280,9 +280,10 @@ number. Among other things it refuses:
   folder on this computer; an address that is not one address; characters
   that do not show. A rule on a list is applied to every item;
 - text that looks like a password or a key anywhere in the file: notes and
-  labels, people's names, the words beside a box, the names of fields. It is
-  seen after "key=", in brackets or quotes, in any mix of capitals, and inside
-  a web address;
+  labels, people's names, the words beside a box, the names of fields. A key
+  is seen after "key=", in brackets or quotes, in any mix of capitals, and
+  inside a web address. A password is seen after a word that names one
+  ([Passwords in a sentence](#passwords-in-a-sentence));
 - a workflow that cannot fit inside its own limits: more steps on its shortest
   way through than it allows itself, a step that sends with nothing allowed
   out, waits that are certain to outlast the run;
@@ -298,6 +299,38 @@ finding and never from its sentence.
 
 The checker's work grows in step with the file. The largest file Sovra reads is
 checked in a fraction of a second in a debug build.
+
+### Passwords in a sentence
+
+A key has a shape of its own. A password has none, so `check/passwords.rs`
+goes by the word before it: password, passcode, passphrase, secret or PIN, or
+a short form (pass, passwd, pwd, pw, PIN code), then `=`, `:` or " is ", then
+a value.
+
+| After | Taken for a password |
+| --- | --- |
+| password, passcode, passphrase and their short forms | Four or more digits, and anything that looks made up: six or more letters with a digit or a mark among them. One plain word too, when it stands right after `=`, alone on its line after `:`, or in quotes |
+| PIN | Four or more digits and nothing else |
+| secret | What looks made up, and any word right after `=` |
+| pass | What looks made up |
+
+Ordinary words pass, because a false alarm keeps a person from turning on a
+workflow that holds no password: "Reset your password: see the guide", "PIN:
+ask me", "the secret is patience", "Password: required". So does what only
+marks the place for one (`<password>`, `$PASSWORD`, `****`), a web or email
+address, and a length such as "24-hour".
+
+**No checker recognises every password, and this one does not.** It misses:
+
+- a password with no such word before it, or with other words in between:
+  "Use hunter2", "the password for the guest network is hunter2";
+- one with nothing that joins it to the word: "password hunter2";
+- an ordinary word where a sentence could go on: "the password is
+  swordfish", "password: swordfish, user: sam";
+- several ordinary words: "passphrase: correct horse battery staple";
+- the word for a password in another language.
+
+A test holds this list, so it says what is true.
 
 Three limits are shared by every file that walks a workflow, each defined
 once in `definition.rs`: `MAX_DEPTH` (how many **If** steps may sit inside
@@ -1730,8 +1763,9 @@ working copy.
 - A workflow someone shared cannot be kept as your own workflow. Taking one
   in whole needs the review a widening gets, for everything in it.
 - The checker's secret rule finds text shaped like a key, a token or a login
-  in a web address. It does not know an ordinary password typed into a
-  sentence.
+  in a web address, and a password after a word that names one. It does not
+  find every password ([Passwords in a
+  sentence](#passwords-in-a-sentence)).
 - Kept versions are never thrown away, and an artifact is saved whole, so a
   workflow with very many versions is written in full on every edit.
 - A record that cannot be read leaves its workflow out of the list. The
