@@ -358,6 +358,18 @@ fn a_workflow_is_tried_then_turned_on_then_run_each_with_one_press(cx: &mut Test
         assert_eq!(label(window, "workflow-run-bar-words"), "Running");
         assert_eq!(label(window, "workflow-stop"), "Stop this run");
     });
+    // While it only waits for a time, the bar does not say that it works.
+    let mut waits = watch(&model, "r1", false);
+    waits.steps[0].state = StepState::Waiting;
+    news(&desk, cx, waits.clone());
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-run-bar-words"), "Waiting");
+    });
+    waits.steps[0].state = StepState::Running;
+    news(&desk, cx, waits);
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-run-bar-words"), "Running");
+    });
     // How it ended is said on its card, and nothing says any more that it has
     // started.
     let ended = RunWatch {
@@ -915,10 +927,7 @@ fn a_try_shows_what_each_step_would_do_in_the_list_and_beside_the_picture(cx: &m
             label(window, "workflow-run-simulated"),
             "This is a try. Nothing is changed and nothing is sent."
         );
-        assert_eq!(
-            states(window),
-            ["Running", "Not yet", "Not yet", "Not yet"]
-        );
+        assert_eq!(states(window), ["Running", "Not yet", "Not yet", "Not yet"]);
         // It is looked at and not worked on.
         assert!(!there(window, "workflow-steps-handle-look"));
         assert!(!there(window, "workflow-steps-actions-look"));

@@ -13,7 +13,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon,
+    ActiveTheme as _, Disableable as _,
     button::{Button, ButtonVariants},
     h_flex, v_flex,
 };
@@ -29,7 +29,7 @@ use sovra_core::workflow_runs::{
     EverythingStopped, RunAsked, RunRefusal, RunRow, RunWatch, RunsState, StopWhat, WhyNot,
     WorkflowCommand, WorkflowEvent,
 };
-use sovra_core::workflows::{DefinitionHash, RunCursor, RunId, When, WorkflowId};
+use sovra_core::workflows::{DefinitionHash, RunCursor, RunId, StepState, When, WorkflowId};
 
 use super::{Keyboard, NOT_READY, Reveal, Sheet, WorkflowPane};
 use crate::RuntimeClient;
@@ -1241,16 +1241,20 @@ impl WorkflowPane {
         let (icon, words) = match (looked_at, shown, others.as_slice()) {
             (Some(looked_at), _, _) if looked_at.trial => (IconName::Eye, "Simulated".to_owned()),
             (Some(looked_at), Some(run), _) if run.in_progress => {
-                going_words(run.waiting_its_turn, needs_you(&looked_at.run))
+                match going_words(run.waiting_its_turn, needs_you(&looked_at.run)) {
+                    Some(said) => said,
+                    None if only_waits(run) => (IconName::Clock, "Waiting".to_owned()),
+                    None => (IconName::LoaderCircle, RUNNING.to_owned()),
+                }
             }
             (Some(_), Some(_), _) => (IconName::Flag, "A run that has ended".to_owned()),
             (Some(_), None, _) => (IconName::LoaderCircle, "Opening this run…".to_owned()),
             (None, _, [one]) if one.trial => (IconName::Eye, "A try is going".to_owned()),
-            (None, _, [one]) => going_words(one.waiting_its_turn, one.needs_you),
-            (None, _, many) => (
-                IconName::LoaderCircle,
-                format!("{} runs are going", many.len()),
-            ),
+            // Whether it does a step or waits for a time is not known here, so
+            // its sign is neither.
+            (None, _, [one]) => going_words(one.waiting_its_turn, one.needs_you)
+                .unwrap_or_else(|| (IconName::Play, RUNNING.to_owned())),
+            (None, _, many) => (IconName::Play, format!("{} runs are going", many.len())),
         };
         let going = shown.filter(|run| run.in_progress);
         let all = others.len() + usize::from(going.is_some());
@@ -1313,12 +1317,11 @@ impl WorkflowPane {
                     .max_w_full()
                     .items_center()
                     .gap(t.space.compact)
-                    .child(
-                        Icon::new(icon)
-                            .size(t.layout.icon_small)
+                    .child(design::status_icon(icon, |icon| {
+                        icon.size(t.layout.icon_small)
                             .flex_shrink_0()
-                            .text_color(cx.theme().primary),
-                    )
+                            .text_color(cx.theme().primary)
+                    }))
                     .child(
                         div()
                             .min_w_0()
@@ -1358,15 +1361,25 @@ impl WorkflowPane {
     }
 }
 
-/// A run that is going, in a word or two, with its icon.
-fn going_words(waits_its_turn: bool, needs_you: bool) -> (IconName, String) {
+const RUNNING: &str = "Running";
+
+/// What a run that is going waits for, in a word or two, with its icon.
+/// `None` when it is neither a person nor its turn.
+fn going_words(waits_its_turn: bool, needs_you: bool) -> Option<(IconName, String)> {
     if needs_you {
-        (IconName::Hand, "Needs you".to_owned())
+        Some((IconName::Hand, "Needs you".to_owned()))
     } else if waits_its_turn {
-        (IconName::Clock, "Waiting its turn".to_owned())
+        Some((IconName::Clock, "Waiting its turn".to_owned()))
     } else {
-        (IconName::LoaderCircle, "Running".to_owned())
+        None
     }
+}
+
+/// Whether a run only waits for a time to come, and does no step meanwhile.
+/// That can be for days, so nothing on the screen moves for it.
+fn only_waits(run: &RunWatch) -> bool {
+    let any = |state: StepState| run.steps.iter().any(|step| step.state == state);
+    any(StepState::Waiting) && !any(StepState::Running)
 }
 
 impl Shell {

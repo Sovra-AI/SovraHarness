@@ -163,12 +163,11 @@ impl StepEditor {
             .gap(t.space.compact)
             .sovra_text(TextRole::Caption, cx)
             .text_color(t.text_secondary)
-            .child(
-                Icon::new(icon)
-                    .size(t.layout.icon_small)
+            .child(design::status_icon(icon, |icon| {
+                icon.size(t.layout.icon_small)
                     .flex_shrink_0()
-                    .text_color(ink.unwrap_or(t.text_secondary)),
-            )
+                    .text_color(ink.unwrap_or(t.text_secondary))
+            }))
             .child(div().flex_1().min_w_0().whitespace_normal().child(text))
             .into_any_element()
     }

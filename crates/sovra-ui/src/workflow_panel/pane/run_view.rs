@@ -142,6 +142,7 @@ impl WorkflowPane {
             .role(Role::Group)
             .aria_label(if shown.trial { "Simulated" } else { "This run" })
             .w_full()
+            .max_w(t.layout.reading_width)
             .min_w_0()
             .flex_shrink_0()
             .gap(t.space.compact)
@@ -250,26 +251,11 @@ impl WorkflowPane {
     fn trial_end(watched: &RunWatch, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut parts_ = Vec::new();
         if let Some(result) = &watched.trial_result {
-            parts_.push(
-                parts::heading(
-                    "workflow-run-result",
-                    if result.worked {
-                        "The try worked"
-                    } else {
-                        "The try did not work"
-                    },
-                    cx,
-                )
-                .into_any_element(),
-            );
+            let (words, sign) = how_a_try_ended(result.worked);
+            parts_.push(parts::heading("workflow-run-result", words, cx).into_any_element());
             parts_.extend(result.problems.iter().enumerate().map(|(at, problem)| {
-                parts::signed(
-                    ("workflow-run-problem", at),
-                    Sign::ToFix,
-                    problem.clone(),
-                    cx,
-                )
-                .into_any_element()
+                parts::signed(("workflow-run-problem", at), sign, problem.clone(), cx)
+                    .into_any_element()
             }));
         }
         if !watched.trial_notes.is_empty() {
@@ -381,6 +367,16 @@ impl WorkflowPane {
                 .children(run_step::details("workflow-run-step", step, &self.zone, cx))
                 .into_any_element(),
         )
+    }
+}
+
+/// The heading over the end of a try, and the sign its reasons take. A try
+/// that ended in another way than these two gets its own pair here.
+const fn how_a_try_ended(worked: bool) -> (&'static str, Sign) {
+    if worked {
+        ("The try worked", Sign::WorthKnowing)
+    } else {
+        ("The try did not work", Sign::ToFix)
     }
 }
 

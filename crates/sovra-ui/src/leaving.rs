@@ -163,10 +163,10 @@ fn body(question: Question, window: &mut Window, cx: &mut App) -> AnyElement {
         title,
         lines: running.will_stop(),
     };
-    let goes_on = || Part {
+    let goes_on = |title| Part {
         id: "leaving-goes-on",
         title_id: "leaving-goes-on-title",
-        title: "These go on when Sovra is opened again:",
+        title,
         lines: running.will_go_on(),
     };
     let (heading, text, parts) = match question {
@@ -185,7 +185,10 @@ fn body(question: Question, window: &mut Window, cx: &mut App) -> AnyElement {
             (
                 heading,
                 text,
-                vec![stops("If you quit Sovra, these stop:"), goes_on()],
+                vec![
+                    stops("If you quit Sovra, these stop:"),
+                    goes_on("If you quit Sovra, these go on when it is opened again:"),
+                ],
             )
         }
         Question::Quit => (
@@ -193,12 +196,12 @@ fn body(question: Question, window: &mut Window, cx: &mut App) -> AnyElement {
             "Sovra saves first. To let the work carry on, close the window instead: opening \
              Sovra shows it again."
                 .to_owned(),
-            vec![stops("These will stop:"), goes_on()],
+            vec![stops("These will stop:"), goes_on(GO_ON)],
         ),
         Question::Update => (
             "Stop these and update?",
             "Sovra has to restart for the new version. It saves first.".to_owned(),
-            vec![stops("These will stop:"), goes_on()],
+            vec![stops("These will stop:"), goes_on(GO_ON)],
         ),
     };
     v_flex()
@@ -255,6 +258,9 @@ fn body(question: Question, window: &mut Window, cx: &mut App) -> AnyElement {
         )
         .into_any_element()
 }
+
+/// Over what quitting only interrupts, once quitting is what is asked.
+const GO_ON: &str = "These go on when Sovra is opened again:";
 
 /// What quitting does to one half of what is running.
 struct Part {

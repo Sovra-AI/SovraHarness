@@ -805,6 +805,7 @@ impl Questions {
             .role(Role::Group)
             .aria_label(SharedString::from(heading.clone()))
             .w_full()
+            .max_w(t.layout.reading_width)
             .min_w_0()
             .flex_shrink_0()
             .gap(t.space.small)
@@ -1021,13 +1022,17 @@ impl Questions {
             QuestionKind::Form { fields } => {
                 let (asked, asks) = (question.clone(), fields.clone());
                 stacked()
+                    .gap(t.space.small)
                     .children(
                         fields.iter().enumerate().map(|(n, field)| {
                             self.field(at, n, &question.key(), field, waiting, cx)
                         }),
                     )
+                    // Apart from the fields: a Yes and a No of the form can
+                    // stand right above these two.
                     .child(
                         side_by_side(cx)
+                            .mt(t.space.medium)
                             .child(
                                 answer_button(
                                     id_of(at, "send"),
@@ -1077,9 +1082,14 @@ impl Questions {
             ),
             Some(Draft::Picked(picked)) => Some(
                 side_by_side(cx)
+                    .id(id_of(at, &format!("field-{n}")))
+                    .test_support()
+                    .role(Role::RadioGroup)
+                    .aria_label(label.clone())
                     .children([(true, "Yes", "yes"), (false, "No", "no")].map(
                         |(yes, word, part)| {
                             let slot = slot.clone();
+                            let chosen = *picked == Some(yes);
                             answer_button(
                                 id_of(at, &format!("field-{n}-{part}")),
                                 word,
@@ -1088,7 +1098,9 @@ impl Questions {
                             )
                             .flex_1()
                             .disabled(waiting)
-                            .selected(*picked == Some(yes))
+                            .when(chosen, |button| button.icon(IconName::Check))
+                            .selected(chosen)
+                            .toggled(chosen)
                             .on_click(
                                 cx.listener(move |view, _, _, cx| view.pick(slot.clone(), yes, cx)),
                             )
@@ -1207,6 +1219,7 @@ impl Questions {
             .role(Role::Group)
             .aria_label("The last question")
             .w_full()
+            .max_w(t.layout.reading_width)
             .min_w_0()
             .flex_wrap()
             .items_center()

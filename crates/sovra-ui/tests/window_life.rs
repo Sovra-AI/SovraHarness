@@ -384,12 +384,16 @@ fn leaving_says_what_stops_and_what_goes_on_later(cx: &mut TestAppContext) {
     assert_eq!(line("leaving-stops", cx), None);
     assert_eq!(
         label("leaving-goes-on-title", cx),
-        "These go on when Sovra is opened again:"
+        "If you quit Sovra, these go on when it is opened again:"
     );
     assert_eq!(label("leaving-stop", cx), "Quit Sovra");
     click("leaving-cancel", cx);
     press("secondary-q", cx);
     assert_eq!(label("leaving-heading", cx), "Quit Sovra?");
+    assert_eq!(
+        label("leaving-goes-on-title", cx),
+        "These go on when Sovra is opened again:"
+    );
     assert_eq!(
         line("leaving-goes-on", cx).as_deref(),
         Some("1 workflow that needs you")

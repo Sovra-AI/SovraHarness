@@ -97,12 +97,11 @@ pub(super) fn state_tag(id: SharedString, step: &StepView, cx: &App) -> AnyEleme
         .gap(t.space.hair)
         .sovra_text(TextRole::Caption, cx)
         .font_weight(FontWeight::SEMIBOLD)
-        .child(
-            Icon::new(state.icon())
-                .size(t.layout.icon_small)
+        .child(design::status_icon(state.icon(), |icon| {
+            icon.size(t.layout.icon_small)
                 .flex_shrink_0()
-                .text_color(state_ink(state, cx)),
-        )
+                .text_color(state_ink(state, cx))
+        }))
         .child(word)
         .into_any_element()
 }
@@ -286,4 +285,19 @@ fn with_icon(id: String, icon: IconName, text: String, cx: &App) -> AnyElement {
         )
         .child(div().flex_1().min_w_0().whitespace_normal().child(text))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StepState, wants_a_look};
+
+    #[test]
+    fn a_persons_own_no_is_not_marked_as_something_that_went_wrong() {
+        for state in [StepState::SaidNo, StepState::Skipped, StepState::NotReached] {
+            assert!(!wants_a_look(state), "{state:?}");
+        }
+        for state in [StepState::Failed, StepState::NobodyAnswered] {
+            assert!(wants_a_look(state), "{state:?}");
+        }
+    }
 }

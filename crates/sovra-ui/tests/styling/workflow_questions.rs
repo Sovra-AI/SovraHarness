@@ -612,6 +612,9 @@ fn choices_and_forms_are_answered_with_exactly_what_was_picked_and_typed(cx: &mu
     click(&desk, cx, part(0, "send"));
     assert_eq!(asked(&desk), []);
     desk.with(cx, |window, _| {
+        // What is chosen is told, not only shown in another shade.
+        assert_eq!(window.find(part(0, "field-2-no")).checked(), Some(true));
+        assert_ne!(window.find(part(0, "field-2-yes")).checked(), Some(true));
         assert_eq!(
             says(window, 0, "field-1-problem"),
             "Type a number, such as 300 or 12.5."
@@ -1188,6 +1191,13 @@ fn the_card_fits_and_is_answered_by_keyboard_at_every_size(cx: &mut TestAppConte
                     window,
                     &["workflow-questions", "workflow-tab-body"],
                     &where_,
+                );
+                // A line of a question is never as long as a wide window.
+                let widest = design::tokens(cx).layout.reading_width;
+                let card = window.find(("workflow-question", 0_usize)).bounds();
+                assert!(
+                    card.size.width <= widest.to_pixels(window.rem_size()) + px(1.),
+                    "{where_}: {card:?}"
                 );
                 read_through(window, 0, "workflow-pane", cx);
                 press(window, part(0, "yes"), cx);

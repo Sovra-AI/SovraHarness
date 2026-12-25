@@ -1167,6 +1167,25 @@ fn text_with_earlier_results_is_words_and_pieces(cx: &mut TestAppContext) {
     stage.with(cx, |window, _| {
         assert!(!there(window, "workflow-step-text-text-piece-0"));
     });
+
+    // Two pieces one after the other do not run into one word.
+    stage.change(cx, |window, cx| {
+        press(window, cx, "workflow-step-text-text-add");
+        press(window, cx, &source_id(&from("read", "text")));
+    });
+    let edits = stage.change(cx, |window, cx| {
+        press(window, cx, "workflow-step-text-text-add");
+        press(window, cx, &source_id(&from("read", "text")));
+    });
+    assert_eq!(
+        edits,
+        words(vec![
+            Part::Text("Found  today".to_owned()),
+            piece(),
+            Part::Text(" ".to_owned()),
+            piece()
+        ])
+    );
 }
 
 #[gpui_kit::test]

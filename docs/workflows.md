@@ -202,8 +202,8 @@ takes you to the band with **Use this version**. If the run cannot start, a line
 under the buttons says why. When one of the workflow's limits is the reason,
 **Open its limits** is under it.
 
-A bar over the pane says **Running**, **Waiting its turn** or **Needs you**,
-and holds **Stop**. The picture and the steps show each step's state in a word,
+A bar over the pane says **Running**, **Waiting**, **Waiting its turn** or
+**Needs you**, and holds **Stop**. The picture and the steps show each step's state in a word,
 such as **Running**, **Done**, **Did not work** or **Skipped**. A step still
 ahead says **Not yet**. Press a step to see when it started, how long it took,
 why it did not work, and who said no. At the end one sentence says how the run

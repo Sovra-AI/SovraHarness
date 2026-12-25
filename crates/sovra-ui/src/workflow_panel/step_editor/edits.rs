@@ -303,6 +303,12 @@ impl StepEditor {
         reference: &Reference,
     ) -> Result<Vec<Edit>, String> {
         let mut pieces = pieces_of(&self.template_at(owner)?);
+        // Two results with nothing between them would run into one word.
+        if let [.., Piece::From(_), Piece::Words(words)] = pieces.as_mut_slice()
+            && words.is_empty()
+        {
+            words.push(' ');
+        }
         pieces.push(Piece::From(reference.clone()));
         self.template_edit(owner, template_of(&pieces))
     }
