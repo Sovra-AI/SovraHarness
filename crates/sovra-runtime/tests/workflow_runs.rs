@@ -1238,7 +1238,9 @@ fn told_about(screen: &Screen, run: &RunId) -> usize {
     screen
         .told
         .iter()
-        .filter(|event| matches!(event, WorkflowEvent::Run { run: watched } if watched.run == *run))
+        .filter(
+            |event| matches!(event, WorkflowEvent::Run { run: watched, .. } if watched.run == *run),
+        )
         .count()
 }
 

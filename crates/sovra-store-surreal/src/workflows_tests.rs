@@ -338,6 +338,9 @@ pub(crate) async fn stored_index(store: &SurrealStore, run: &RunId) -> RunIndex 
         timers,
         trial: listing.as_ref().is_some_and(|listing| listing.trial),
         trigger: listing.as_ref().map(|listing| listing.trigger.clone()),
+        started_by: listing
+            .as_ref()
+            .and_then(|listing| listing.started_by.clone()),
         started_at: listing.as_ref().map(|listing| listing.started_at),
         ended_at: listing.as_ref().and_then(|listing| listing.ended_at),
         summary: listing.map_or(RunSummary::NotStarted, |listing| listing.summary),
