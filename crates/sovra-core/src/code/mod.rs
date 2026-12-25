@@ -65,6 +65,7 @@ pub mod visible;
 pub mod webfetch;
 
 pub use agents::{CodeAgent, default_rules, session_rules};
+pub(crate) use catastrophe::secret_name;
 pub use catastrophe::{Catastrophe, catastrophe};
 pub use checkpoints::{Before, Checkpoint, CheckpointLog, RestoreFile};
 pub use commands::{

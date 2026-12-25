@@ -24,7 +24,9 @@
 - **The Workflows page says how each workflow is doing.** It shows when each
   last ran and how that ended, and which one is running or needs you. **Stop
   everything** stops every run at once. Sovra then says who stopped them and
-  starts nothing until you press **Let workflows run again**.
+  starts nothing until you press **Let workflows run again**. If Sovra can no
+  longer read who stopped them, it says so, and **Let them run again anyway**
+  lets them run all the same.
 - **What keeps a workflow off is one press from being put right.** Each reason
   under the switch has a button to the step or the limit it is about, and the
   button that stands out is always what the workflow needs next.

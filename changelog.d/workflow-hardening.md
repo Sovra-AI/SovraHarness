@@ -1,0 +1,24 @@
+- **A copy a workflow makes is no wider open than its original.** Nobody else
+  can read a file while a workflow is writing it, and a copy in another folder
+  cannot be run as a program. When Sovra cannot set who may use the copy, it
+  does not make it.
+- **A workflow's notification says which workflow it is from.** Its title is now
+  Sovra's, such as: From your workflow "Morning note". What the workflow wrote
+  stands under it. One workflow keeps at most five notifications, so it cannot
+  push out others.
+- **A stop of every workflow can always be lifted.** When Sovra can no longer
+  read what it kept of the stop, everything still stays stopped. Sovra now says
+  so and asks once more, and a second press at this computer lets workflows run
+  again. Runs that were stopped stay stopped.
+- **What a workflow says is always in quotes.** The question of a blank, the
+  words beside a box to fill in, the name of someone who may answer, the name
+  of a phone and the message of a stop now stand in quotes in every sentence
+  about a workflow, so they cannot read as Sovra's own. The name of a file, a
+  folder or a note stands in the same quotes when a step says why it did not
+  work.
+- **A workflow cannot use the folders that hold your passwords.** Folders of
+  passwords and keys, browser profiles, folders whose programs start by
+  themselves, the computer's own settings and the data of Sovra's other copies
+  are now refused, when you pick one and again each time a step runs. So is your
+  home folder as a whole: pick a folder inside it, such as Documents. A step
+  that already uses such a folder stops there and asks you what to do.

@@ -6,7 +6,7 @@ use std::time::UNIX_EPOCH;
 
 use cap_std::fs::Metadata;
 use sovra_core::workflow_files::CallWatch;
-use sovra_core::workflows::{MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, Value};
+use sovra_core::workflows::{MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, Value, in_quotes};
 
 use super::folder::{Folder, open_file};
 use super::{Given, Halt, LocalWorkflowFiles, is_working_name, out_of_time, refuse_working_name};
@@ -37,8 +37,8 @@ impl LocalWorkflowFiles {
         let ending = given.maybe_text("ending").map(str::to_lowercase);
         let cannot = |folder: &Folder| {
             Halt::Refused(format!(
-                "Sovra could not look through \"{}\".",
-                folder.name()
+                "Sovra could not look through {}.",
+                in_quotes(folder.name())
             ))
         };
         let entries = folder.dir.entries().map_err(|error| {
@@ -120,8 +120,9 @@ impl LocalWorkflowFiles {
         if let Err(error) = read {
             tracing::debug!(kind = ?error.kind(), "a workflow file could not be read");
             return Err(Halt::Refused(format!(
-                "Sovra could not read \"{name}\" in \"{}\".",
-                folder.name()
+                "Sovra could not read {} in {}.",
+                in_quotes(name),
+                in_quotes(folder.name())
             )));
         }
         // More of the file lies beyond what was read.
@@ -129,8 +130,9 @@ impl LocalWorkflowFiles {
             || bytes.len() >= MAX_BYTES_READ;
         let Some(mut text) = decode(&bytes, more) else {
             return Err(Halt::Refused(format!(
-                "\"{name}\" in \"{}\" is not a text file, so Sovra did not read it.",
-                folder.name()
+                "{} in {} is not a text file, so Sovra did not read it.",
+                in_quotes(name),
+                in_quotes(folder.name())
             )));
         };
         let mut shortened = more;

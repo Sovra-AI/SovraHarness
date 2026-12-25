@@ -14,7 +14,7 @@ use cap_fs_ext::{
     OpenOptionsSyncExt as _,
 };
 use cap_std::fs::{Dir, File, Metadata, OpenOptions};
-use sovra_core::workflows::TextRule;
+use sovra_core::workflows::{TextRule, in_quotes};
 
 use super::Halt;
 use super::faults::{Faults, Point};
@@ -135,9 +135,9 @@ pub(super) fn open_folder(location: &str) -> Result<Folder, NotOpened> {
 /// look is only for the words: the open that failed is what kept Sovra out.
 fn why_no_folder(parent: &Dir, name: &str, location: &str, error: &io::Error) -> NotOpened {
     NotOpened::Refused(match look(parent, name) {
-        Ok(Seen::Nothing) => format!("There is no folder at \"{location}\"."),
+        Ok(Seen::Nothing) => format!("There is no folder at {}.", in_quotes(location)),
         Ok(Seen::Link) => return NotOpened::ThroughLink,
-        Ok(Seen::File(_) | Seen::Other) => format!("\"{location}\" is not a folder."),
+        Ok(Seen::File(_) | Seen::Other) => format!("{} is not a folder.", in_quotes(location)),
         Ok(Seen::Folder) | Err(_) => could_not_open_folder(location, error),
     })
 }
@@ -145,11 +145,17 @@ fn why_no_folder(parent: &Dir, name: &str, location: &str, error: &io::Error) ->
 fn could_not_open_folder(location: &str, error: &io::Error) -> String {
     tracing::debug!(kind = ?error.kind(), "a workflow folder could not be opened");
     match error.kind() {
-        io::ErrorKind::NotFound => format!("There is no folder at \"{location}\"."),
+        io::ErrorKind::NotFound => format!("There is no folder at {}.", in_quotes(location)),
         io::ErrorKind::PermissionDenied => {
-            format!("Sovra is not allowed to open the folder at \"{location}\".")
+            format!(
+                "Sovra is not allowed to open the folder at {}.",
+                in_quotes(location)
+            )
         }
-        _ => format!("Sovra could not open the folder at \"{location}\"."),
+        _ => format!(
+            "Sovra could not open the folder at {}.",
+            in_quotes(location)
+        ),
     }
 }
 
@@ -190,17 +196,25 @@ pub(super) fn not_a_file(seen: &Seen, name: &str, folder: &Folder) -> Option<Str
     match seen {
         Seen::File(_) => None,
         Seen::Nothing => Some(format!(
-            "There is no file called \"{name}\" in \"{place}\"."
+            "There is no file called {} in {}.",
+            in_quotes(name),
+            in_quotes(place)
         )),
         Seen::Folder => Some(format!(
-            "\"{name}\" in \"{place}\" is a folder, not a file."
+            "{} in {} is a folder, not a file.",
+            in_quotes(name),
+            in_quotes(place)
         )),
         Seen::Link => Some(format!(
-            "\"{name}\" in \"{place}\" is a link to somewhere else, and Sovra does not follow \
-             links."
+            "{} in {} is a link to somewhere else, and Sovra does not follow \
+             links.",
+            in_quotes(name),
+            in_quotes(place)
         )),
         Seen::Other => Some(format!(
-            "\"{name}\" in \"{place}\" is not an ordinary file, so Sovra left it alone."
+            "{} in {} is not an ordinary file, so Sovra left it alone.",
+            in_quotes(name),
+            in_quotes(place)
         )),
     }
 }
@@ -217,9 +231,17 @@ pub(super) fn open_file(folder: &Folder, name: &str, faults: &Faults) -> Result<
         let place = folder.name();
         Halt::Refused(match error.kind() {
             io::ErrorKind::PermissionDenied => {
-                format!("Sovra is not allowed to read \"{name}\" in \"{place}\".")
+                format!(
+                    "Sovra is not allowed to read {} in {}.",
+                    in_quotes(name),
+                    in_quotes(place)
+                )
             }
-            _ => format!("Sovra could not open \"{name}\" in \"{place}\"."),
+            _ => format!(
+                "Sovra could not open {} in {}.",
+                in_quotes(name),
+                in_quotes(place)
+            ),
         })
     };
     let seen = look(&folder.dir, name).map_err(|error| cannot(&error))?;
@@ -242,8 +264,9 @@ pub(super) fn open_file(folder: &Folder, name: &str, faults: &Faults) -> Result<
     let found = file.metadata().map_err(|error| cannot(&error))?;
     if !found.is_file() {
         return Err(Halt::Refused(format!(
-            "\"{name}\" in \"{}\" is not an ordinary file, so Sovra left it alone.",
-            folder.name()
+            "{} in {} is not an ordinary file, so Sovra left it alone.",
+            in_quotes(name),
+            in_quotes(folder.name())
         )));
     }
     Ok(Opened { file, found })
@@ -261,12 +284,21 @@ pub(super) fn still_names(dir: &Dir, name: &str, found: &Metadata) -> bool {
 
 /// Makes a new, empty file called `name` in `dir`, to write. It fails when
 /// anything of that name is there, a link included.
+///
+/// Nobody but the person can read it while it is being written. What it may be
+/// used for afterwards is set before it gets its own name. Windows has no such
+/// thing to ask for here: there the folder decides from the start.
 pub(super) fn create_new(dir: &Dir, name: &str) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options
         .write(true)
         .create_new(true)
         .follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
     dir.open_with(name, &options)
 }
 

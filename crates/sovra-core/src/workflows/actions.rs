@@ -20,6 +20,7 @@ use super::WorkflowError;
 use super::definition::{ConnectionKind, Value, WorkflowId};
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass};
 use super::run::{RepeatKey, RunEvent, RunId, RunState, StepPlanned, UndoStarted};
+use super::shown::in_quotes;
 use crate::Timestamp;
 
 /// One call of an action: exactly what the journal wrote down before it, and
@@ -362,11 +363,13 @@ impl RunnerGap {
         match self {
             Self::NoRunner { action } => {
                 format!(
-                    "Sovra lists \"{action}\" as something a workflow can do, and has nothing that does it."
+                    "Sovra lists {} as something a workflow can do, and has nothing that does it.",
+                    in_quotes(action.as_str())
                 )
             }
             Self::NotInCatalogue { action } => format!(
-                "Sovra has something that does \"{action}\", and no description of what that is."
+                "Sovra has something that does {}, and no description of what that is.",
+                in_quotes(action.as_str())
             ),
         }
     }

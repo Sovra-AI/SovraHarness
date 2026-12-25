@@ -770,12 +770,12 @@ fn only_someone_who_may_answer_gets_the_buttons(cx: &mut TestAppContext) {
     };
     ask(&desk, cx, &[theirs, either]);
     desk.with(cx, |window, _| {
-        assert_eq!(says(window, 0, "who"), "Sam can answer.");
+        assert_eq!(says(window, 0, "who"), "\"Sam\" can answer.");
         assert!(!there(window, part(0, "yes")));
         assert!(there(window, part(1, "yes")));
         let until = says(window, 1, "until");
         assert!(
-            until.contains("it asks Kim.") && until.ends_with("You or Sam can answer."),
+            until.contains("it asks \"Kim\".") && until.ends_with("You or \"Sam\" can answer."),
             "{until}"
         );
     });
@@ -1113,9 +1113,10 @@ fn the_chat_shows_the_card_when_the_pane_does_not_and_the_bell_opens_it(cx: &mut
     desk.with(cx, |window, cx| window.click("notifications-bell", cx));
     asked(&desk);
     desk.with(cx, |window, cx| {
-        assert_eq!(
-            label(window, "notification-action-0"),
-            "Open the question: Morning summary needs you"
+        let opens = label(window, "notification-action-0");
+        assert!(
+            opens.starts_with("Open the question: ") && opens.contains("\"Morning summary\""),
+            "{opens}"
         );
         window.click("notification-action-0", cx);
     });

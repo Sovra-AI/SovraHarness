@@ -13,6 +13,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::definition::PLAIN;
+use super::shown::in_quotes;
 use crate::time_zone::{LocalTime, civil_from_days, days_from_civil};
 use crate::{ScheduleCadence, Weekday};
 
@@ -185,8 +186,9 @@ impl<'de> Deserialize<'de> for ClockTime {
             // A file can hold anything here, so only the start of it is shown.
             let shown: String = text.chars().take(40).collect();
             D::Error::custom(format!(
-                "{PLAIN}This workflow's start time (\"{shown}\") is not a time Sovra can read. \
-                 Write it like 2026-12-08T09:00."
+                "{PLAIN}This workflow's start time ({}) is not a time Sovra can read. \
+                 Write it like 2026-12-08T09:00.",
+                in_quotes(&shown)
             ))
         })
     }

@@ -131,7 +131,7 @@ fn runs_are_listed_newest_first_a_page_at_a_time_and_opened_as_they_were(cx: &mu
         assert_eq!(window.find("workflow-runs-more").disabled(), Some(true));
         window.click("workflow-runs-more", cx);
     });
-    assert_eq!(asked(&desk), [more.clone()]);
+    assert_eq!(asked(&desk), std::slice::from_ref(&more));
     hear(
         &desk,
         cx,
@@ -260,6 +260,15 @@ fn stopped() -> EverythingStopped {
     }
 }
 
+/// Lets workflows run again after the stop called `stop`.
+fn resume(stop: &str, unreadable_too: bool) -> WorkflowCommand {
+    WorkflowCommand::ResumeEverything {
+        stop: RunId::from(stop),
+        by: PersonAt::ThisComputer,
+        unreadable_too,
+    }
+}
+
 fn standing(everything_stopped: Option<EverythingStopped>) -> WorkflowEvent {
     WorkflowEvent::Standing(RunsStanding {
         everything_stopped,
@@ -273,10 +282,7 @@ fn a_stop_of_everything_says_who_and_is_lifted_by_its_own_name(cx: &mut TestAppC
     let model = morning();
     open(&desk, cx, &model);
     hear(&desk, cx, standing(Some(stopped())));
-    let resume = WorkflowCommand::ResumeEverything {
-        stop: RunId::from("stop-1"),
-        by: PersonAt::ThisComputer,
-    };
+    let resume = resume("stop-1", false);
     desk.with(cx, |window, cx| {
         assert_eq!(
             label(window, "workflow-everything-stopped"),
@@ -284,7 +290,7 @@ fn a_stop_of_everything_says_who_and_is_lifted_by_its_own_name(cx: &mut TestAppC
         );
         window.click("workflow-run-again", cx);
     });
-    assert_eq!(asked(&desk), [resume.clone()]);
+    assert_eq!(asked(&desk), std::slice::from_ref(&resume));
     // Someone stopped everything again meanwhile: that stop holds.
     hear(
         &desk,
@@ -296,6 +302,8 @@ fn a_stop_of_everything_says_who_and_is_lifted_by_its_own_name(cx: &mut TestAppC
             label(window, "workflow-run-refused"),
             "Everything was stopped again."
         );
+        // Looking at that stop is what helps. This one is not lifted anyway.
+        assert!(!there(window, "workflow-run-again-anyway"));
     });
     let pressed = desk.with(cx, |window, cx| {
         let at = window.find("workflow-run-again").bounds();
@@ -320,6 +328,76 @@ fn a_stop_of_everything_says_who_and_is_lifted_by_its_own_name(cx: &mut TestAppC
     });
     assert_eq!(asked(&desk).len(), 1, "only the run");
     desk.with(cx, |window, _| assert!(!there(window, "workflow-resumed")));
+}
+
+#[gpui_kit::test]
+fn a_stop_that_cannot_be_read_is_lifted_by_a_second_press_only(cx: &mut TestAppContext) {
+    const WHY: &str = "Sovra can no longer read what it kept of this stop.";
+    let damaged = |stop: &str| EverythingStopped {
+        stop: RunId::from(stop),
+        by: Who::Me,
+        from: None,
+    };
+    // In the workflow, and on the Workflows page.
+    for (again, anyway, why, in_pane) in [
+        (
+            "workflow-run-again",
+            "workflow-run-again-anyway",
+            "workflow-run-refused",
+            true,
+        ),
+        (
+            "workflows-run-again",
+            "workflows-run-again-anyway",
+            "workflows-stop-problem",
+            false,
+        ),
+    ] {
+        let desk = desk(cx, WIDE, ThemeMode::Dark);
+        let model = morning();
+        if in_pane {
+            open(&desk, cx, &model);
+        } else {
+            desk.list(cx, vec![model.row()]);
+        }
+        hear(&desk, cx, standing(Some(damaged("stop-1"))));
+        desk.with(cx, |window, cx| {
+            assert!(!there(window, anyway), "nothing was refused yet");
+            window.click(again, cx);
+        });
+        assert_eq!(asked(&desk), [resume("stop-1", false)]);
+        let refused =
+            || WorkflowEvent::Refused(resume("stop-1", false).refused(WhyNot::Confirm, WHY));
+        hear(&desk, cx, refused());
+        desk.with(cx, |window, cx| {
+            assert_eq!(label(window, why), WHY);
+            assert_eq!(
+                label(window, anyway),
+                "Let workflows run again, although this stop cannot be read"
+            );
+            // The first button is where it was, and asks the first question.
+            window.click(again, cx);
+        });
+        assert_eq!(asked(&desk), [resume("stop-1", false)]);
+        hear(&desk, cx, refused());
+        desk.with(cx, |window, cx| window.click(anyway, cx));
+        assert_eq!(asked(&desk), [resume("stop-1", true)]);
+        desk.with(cx, |window, _| {
+            assert!(!there(window, anyway), "it was pressed");
+        });
+
+        // Everything was stopped again since: that stop was not refused.
+        hear(&desk, cx, refused());
+        desk.with(cx, |window, _| assert!(there(window, anyway)));
+        hear(&desk, cx, standing(Some(damaged("stop-2"))));
+        desk.with(cx, |window, _| assert!(!there(window, anyway)));
+        hear(&desk, cx, WorkflowEvent::Resumed);
+        hear(&desk, cx, standing(None));
+        desk.with(cx, |window, _| {
+            assert!(!there(window, anyway) && !there(window, why));
+            window.remove_window();
+        });
+    }
 }
 
 #[gpui_kit::test]
@@ -419,13 +497,7 @@ fn the_page_says_how_each_workflow_stands_and_stops_them_all(cx: &mut TestAppCon
         "{again_at:?} {stops_at:?}: neither is under the pointer of the other"
     );
     click_on_page(&desk, cx, "workflows-run-again");
-    assert_eq!(
-        asked(&desk),
-        [WorkflowCommand::ResumeEverything {
-            stop: RunId::from("stop-1"),
-            by: PersonAt::ThisComputer,
-        }]
-    );
+    assert_eq!(asked(&desk), [resume("stop-1", false)]);
     hear(&desk, cx, WorkflowEvent::Resumed);
     hear(&desk, cx, standing(None));
     desk.with(cx, |window, cx| {

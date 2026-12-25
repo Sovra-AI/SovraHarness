@@ -144,6 +144,9 @@ struct NotDone {
     kind: Option<WhyNot>,
     reason: String,
     to_fix: Vec<String>,
+    /// The stop of everything that Sovra cannot read any more. It is lifted
+    /// by a second press, once the reason was read.
+    unreadable: Option<RunId>,
 }
 
 impl NotDone {
@@ -152,6 +155,7 @@ impl NotDone {
             kind: None,
             reason: reason.into(),
             to_fix: Vec::new(),
+            unreadable: None,
         }
     }
 }
@@ -197,6 +201,8 @@ pub(super) struct Running {
     press: Option<Press>,
     /// What else was asked for here and is not answered yet.
     waits: Waits,
+    /// The stop of everything that was to be lifted by the last press.
+    lifting: Option<RunId>,
     refused: Option<NotDone>,
     pub(super) shown: Option<Shown>,
     goes: Goes,
@@ -219,6 +225,7 @@ impl Running {
             presses: 0,
             press: None,
             waits: Waits::Nothing,
+            lifting: None,
             refused: None,
             shown: None,
             goes: Goes::Nowhere,
@@ -539,11 +546,20 @@ impl WorkflowPane {
     }
 
     /// **Let workflows run again**: lifts the stop that was on screen, and no
-    /// newer one.
-    fn resume(&mut self, stop: RunId, cx: &mut Context<Self>) {
+    /// newer one. `unreadable_too` is the press after Sovra said that it
+    /// cannot read that stop any more.
+    fn resume(&mut self, stop: RunId, unreadable_too: bool, cx: &mut Context<Self>) {
         let by = self.person_at(cx);
         self.running.refused = None;
-        let sent = Self::send_run(WorkflowCommand::ResumeEverything { stop, by }, cx);
+        self.running.lifting = Some(stop.clone());
+        let sent = Self::send_run(
+            WorkflowCommand::ResumeEverything {
+                stop,
+                by,
+                unreadable_too,
+            },
+            cx,
+        );
         self.asked_for(Waits::Resume, sent);
     }
 
@@ -842,10 +858,16 @@ impl WorkflowPane {
             | RunAsked::StopEverything
             | RunAsked::ListQuestions => return,
         }
+        let unreadable = self
+            .running
+            .lifting
+            .take()
+            .filter(|_| parts::cannot_read_the_stop(refusal));
         self.running.refused = Some(NotDone {
             kind: Some(refusal.kind),
             reason: refusal.reason.clone(),
             to_fix: refusal.to_fix.clone(),
+            unreadable,
         });
     }
 
@@ -958,8 +980,7 @@ impl WorkflowPane {
         let refused = self.running.refused.as_ref();
         let run_waits = view.on && view.changes_not_in_use;
         // While only a stop is in the way, lifting it is what comes next.
-        let stopped =
-            self.everything_stopped(matches!(next(view), Next::Try | Next::Run), cx);
+        let stopped = self.everything_stopped(matches!(next(view), Next::Try | Next::Run), cx);
         let set_time = view.on && !by_hand(view);
         if refused.is_none() && !run_waits && !set_time && stopped.is_none() {
             return None;
@@ -999,6 +1020,24 @@ impl WorkflowPane {
                     refused
                         .and_then(|refused| refused.kind)
                         .and_then(|kind| Self::way_past(kind, cx)),
+                )
+                .children(
+                    refused
+                        .and_then(|refused| refused.unreadable.clone())
+                        // Everything was stopped again since: that is another
+                        // stop, and it has not been refused.
+                        .filter(|stop| {
+                            self.all_stopped(cx)
+                                .is_some_and(|stopped| stopped.stop == *stop)
+                        })
+                        .map(|stop| {
+                            h_flex().w_full().min_w_0().child(
+                                parts::run_without_the_stop("workflow-run-again-anyway", cx)
+                                    .on_click(cx.listener(move |pane, _, _, cx| {
+                                        pane.resume(stop.clone(), true, cx);
+                                    })),
+                            )
+                        }),
                 )
                 .children(set_time.then(|| {
                     parts::words(
@@ -1170,7 +1209,7 @@ impl WorkflowPane {
                     .disabled(resuming || stop.is_none())
                     .on_click(cx.listener(move |pane, _, _, cx| {
                         if let Some(stop) = stop.clone() {
-                            pane.resume(stop, cx);
+                            pane.resume(stop, false, cx);
                         }
                     })),
                 )

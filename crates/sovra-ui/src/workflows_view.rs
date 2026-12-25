@@ -18,6 +18,7 @@ use gpui_kit::{
 };
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, Proposer, UNTITLED, WorkflowRow};
 use sovra_core::workflow_runs::{LatestRun, RunAsked, StopWhat, WorkflowCommand, WorkflowEvent};
+use sovra_core::workflows::RunId;
 use sovra_core::{Command, LocalZone, NavTab};
 
 use crate::RuntimeClient;
@@ -71,6 +72,11 @@ pub(crate) struct WorkflowsPage {
     resumed: bool,
     /// What could not be stopped, or why nothing was.
     stop_problem: Option<String>,
+    /// The stop of everything that was to be lifted by the last press.
+    lifting: Option<RunId>,
+    /// The same, once Sovra said that it cannot read that stop any more. A
+    /// second press lifts it all the same.
+    unreadable: Option<RunId>,
     _events: Subscription,
 }
 
@@ -94,6 +100,8 @@ impl WorkflowsPage {
             asked_of_all: false,
             resumed: false,
             stop_problem: None,
+            lifting: None,
+            unreadable: None,
             _events: events,
         }
     }
@@ -114,6 +122,8 @@ impl WorkflowsPage {
         self.asked_of_all = false;
         self.resumed = false;
         self.stop_problem = None;
+        self.lifting = None;
+        self.unreadable = None;
     }
 
     /// Takes in what came of stopping everything, or of letting workflows
@@ -157,6 +167,10 @@ impl WorkflowsPage {
             {
                 self.asked_of_all = false;
                 self.stop_problem = Some(refusal.reason.clone());
+                self.unreadable = self
+                    .lifting
+                    .take()
+                    .filter(|_| parts::cannot_read_the_stop(refusal));
             }
             WorkflowEvent::Failed { message } if self.asked_of_all => {
                 self.asked_of_all = false;
@@ -252,6 +266,8 @@ impl Shell {
         self.workflows.notice = None;
         self.workflows.stop_problem = None;
         self.workflows.resumed = false;
+        self.workflows.lifting = None;
+        self.workflows.unreadable = None;
         self.workflows.asked_of_all = cx
             .global::<RuntimeClient>()
             .0
@@ -261,6 +277,26 @@ impl Shell {
             self.workflows.stop_problem = Some(NOT_READY.to_owned());
         }
         cx.notify();
+    }
+
+    /// **Let workflows run again**. `unreadable_too` is the press after Sovra
+    /// said that it cannot read that stop any more.
+    fn let_workflows_run_again(
+        &mut self,
+        stop: RunId,
+        unreadable_too: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let by = crate::workflow_panel::person_at(self.workspace(), cx);
+        self.ask_of_all_workflows(
+            WorkflowCommand::ResumeEverything {
+                stop: stop.clone(),
+                by,
+                unreadable_too,
+            },
+            cx,
+        );
+        self.workflows.lifting = Some(stop);
     }
 
     /// Delete on a row whose workflow cannot be opened. It asks twice, like
@@ -738,13 +774,8 @@ fn list(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 fn stop_everything(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let (page, standing) = (&shell.workflows, &shell.state.workflow_runs.standing);
     let stopped = standing.everything_stopped.is_some();
-    let could_run = standing.in_progress > 0
-        || shell
-            .state
-            .workflow_desk
-            .workflows
-            .iter()
-            .any(|one| one.on);
+    let could_run =
+        standing.in_progress > 0 || shell.state.workflow_desk.workflows.iter().any(|one| one.on);
     if !stopped && !could_run {
         return None;
     }
@@ -777,14 +808,18 @@ fn stop_everything(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
 fn all_of_them(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let t = design::tokens(cx);
     let page = &shell.workflows;
-    let stopped = shell.state.workflow_runs.standing.everything_stopped.as_ref();
+    let stopped = shell
+        .state
+        .workflow_runs
+        .standing
+        .everything_stopped
+        .as_ref();
     let resumed = page.resumed && stopped.is_none();
     if stopped.is_none() && !resumed && page.stop_problem.is_none() {
         return None;
     }
-    let line = |id: &'static str, words: String, role: Role| {
-        parts::said(id, words, role, Tone::Plain, cx)
-    };
+    let line =
+        |id: &'static str, words: String, role: Role| parts::said(id, words, role, Tone::Plain, cx);
     let words = match stopped {
         Some(stopped) => Some(line("workflows-stopped", stopped.words(), Role::Status)),
         None => resumed.then(|| line("workflows-resumed", RESUMED.to_owned(), Role::Status)),
@@ -813,8 +848,7 @@ fn all_of_them(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                     let Some(stop) = stop.clone() else {
                         return;
                     };
-                    let by = crate::workflow_panel::person_at(shell.workspace(), cx);
-                    shell.ask_of_all_workflows(WorkflowCommand::ResumeEverything { stop, by }, cx);
+                    shell.let_workflows_run_again(stop, false, cx);
                 })),
             )
             .child(
@@ -839,9 +873,22 @@ fn all_of_them(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             .sovra_surface(Surface::Matte, cx)
             .children(again)
             .children(
-                page.stop_problem.clone().map(|problem| {
-                    line("workflows-stop-problem", problem, Role::Alert)
-                }),
+                page.stop_problem
+                    .clone()
+                    .map(|problem| line("workflows-stop-problem", problem, Role::Alert)),
+            )
+            .children(
+                page.unreadable
+                    .clone()
+                    // Everything was stopped again since: that is another stop.
+                    .filter(|stop| stopped.is_some_and(|stopped| stopped.stop == *stop))
+                    .map(|stop| {
+                        parts::run_without_the_stop("workflows-run-again-anyway", cx).on_click(
+                            cx.listener(move |shell, _, _, cx| {
+                                shell.let_workflows_run_again(stop.clone(), true, cx);
+                            }),
+                        )
+                    }),
             )
             .into_any_element(),
     )

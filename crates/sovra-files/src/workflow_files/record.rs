@@ -89,6 +89,37 @@ impl Records {
         Self { folder }
     }
 
+    /// Makes the folder when it is not there, for the person alone from the
+    /// first moment.
+    fn make_folder(&self) -> io::Result<()> {
+        let mut folder = fs::DirBuilder::new();
+        folder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            folder.mode(0o700);
+        }
+        folder.create(&self.folder)
+    }
+
+    /// Lets nobody but the person into a folder that is there: which actions
+    /// ran, and on what, is their own business. A folder that is not there is
+    /// no fault.
+    ///
+    /// Windows is left as it is: a folder there has the rights of the one it
+    /// is in, and Sovra's own is inside the person's.
+    pub(super) fn keep_private(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            match fs::set_permissions(&self.folder, fs::Permissions::from_mode(0o700)) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                set => set?,
+            }
+        }
+        Ok(())
+    }
+
     fn file(&self, key: &RepeatKey, ending: &str) -> PathBuf {
         // A key is a hash written in hex, so it is a safe name as it is.
         self.folder.join(format!("{key}.{ending}"))
@@ -124,13 +155,8 @@ impl Records {
     /// record replaces the one before in one step, so a crash leaves the old
     /// record or the new one.
     pub(super) fn write(&self, key: &RepeatKey, record: &Record) -> io::Result<()> {
-        fs::create_dir_all(&self.folder)?;
-        // Which actions ran, and on what, is the person's own business.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(&self.folder, fs::Permissions::from_mode(0o700))?;
-        }
+        self.make_folder()?;
+        self.keep_private()?;
         let text = serde_json::to_vec(record)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         let working = self.file(key, "tmp");
@@ -255,6 +281,22 @@ mod tests {
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&folder), 0o700);
         assert_eq!(mode(&folder.join(format!("{}.json", key(3)))), 0o600);
+
+        // One that others could look into is closed to them again, when Sovra
+        // starts and at the next record, whichever comes first.
+        let open = || fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        open();
+        records.keep_private().unwrap();
+        assert_eq!(mode(&folder), 0o700);
+        open();
+        records
+            .write(&key(4), &Record::started("files.move", None))
+            .unwrap();
+        assert_eq!(mode(&folder), 0o700);
+        // Nothing is made just to be closed.
+        let nowhere = scratch.path().join("nowhere");
+        Records::new(nowhere.clone()).keep_private().unwrap();
+        assert!(!nowhere.exists());
     }
 
     #[test]

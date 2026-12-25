@@ -66,6 +66,10 @@ workflows run again**. The same line and button are in each workflow. Runs that
 were stopped stay stopped. If a run could not be stopped, the page says which
 and why.
 
+When what Sovra kept of the stop is damaged, **Let workflows run again** says so
+and everything stays stopped. **Let them run again anyway** under it lets them run
+all the same. A paired phone cannot do that: it has to be done on this computer.
+
 While Sovra is looking for your workflows the page says "Looking for your
 workflows…". If it cannot read them it says why and offers **Try again**.
 
@@ -448,6 +452,13 @@ computer where you could not see it. The same box is shown instead.
 A folder that cannot be used is not saved, and the step says why: for
 example that there is no folder there, or that Sovra could not find it in
 time on a slow or unplugged disk. Choose again to try once more.
+
+Some folders are never used by a workflow: the ones that hold passwords and
+keys, a browser's sign-ins, programs that start by themselves, the computer's
+own settings or Sovra's own files. Your home folder holds several of these, so
+pick a folder inside it, such as Documents. Sovra looks again each time the
+step runs. If a folder a step uses is refused then, nothing in it is changed
+and the run asks you what to do.
 
 You can choose the next folder while Sovra is still looking at the last one.
 If you choose twice for the same thing, the last choice counts. Closing the

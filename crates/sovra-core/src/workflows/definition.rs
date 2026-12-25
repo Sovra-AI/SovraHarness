@@ -26,6 +26,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::WorkflowError;
 use super::effects::ActionName;
+use super::shown::in_quotes;
 use super::start_time::StartTime;
 use crate::Timestamp;
 use crate::connection_catalogue::CatalogueKind;
@@ -639,6 +640,8 @@ pub enum Who {
 }
 
 impl Who {
+    /// The name as the workflow holds it, to fill in a box or to compare. A
+    /// sentence of Sovra's puts it in quotes instead (`summary::named_in`).
     pub fn words(&self) -> &str {
         match self {
             Self::Me => "me",
@@ -1178,21 +1181,22 @@ fn plain_reason(error: &serde_json::Error) -> String {
     let named = detail
         .split_once('`')
         .and_then(|(_, rest)| rest.split_once('`'))
-        .map(|(name, _)| name);
+        // It is whatever the file says, so it cannot end its own quotes.
+        .map(|(name, _)| in_quotes(name));
     match named {
         Some(name) if detail.starts_with("unknown field") => format!(
-            "This workflow has a part Sovra does not know: \"{name}\". Sovra does not load a \
+            "This workflow has a part Sovra does not know: {name}. Sovra does not load a \
              workflow it cannot read in full."
         ),
         Some(name) if detail.starts_with("unknown variant") => format!(
-            "This workflow uses \"{name}\" in a way this Sovra does not know. It may have been \
+            "This workflow uses {name} in a way this Sovra does not know. It may have been \
              made with a newer Sovra."
         ),
         Some(name) if detail.starts_with("missing field") => {
-            format!("This workflow is missing its \"{name}\".")
+            format!("This workflow is missing its {name}.")
         }
         Some(name) if detail.starts_with("duplicate field") => format!(
-            "This workflow says two things about \"{name}\". Sovra does not load a workflow \
+            "This workflow says two things about {name}. Sovra does not load a workflow \
              that gives one name twice."
         ),
         Some(_) | None => format!(

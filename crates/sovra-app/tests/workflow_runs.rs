@@ -345,6 +345,7 @@ impl Computer {
         let files: Arc<dyn WorkflowFiles> = Arc::new(LocalWorkflowFiles::new(
             data.join("workflow-records"),
             vec![data.clone()],
+            None,
             now,
         ));
         let client = sovra_runtime::start_with_services(
@@ -1042,6 +1043,7 @@ fn stopping_everything_holds_after_sovra_is_closed_and_opened_again() {
     sovra.send(WorkflowCommand::ResumeEverything {
         stop: stop.stop,
         by: PersonAt::ThisComputer,
+        unreadable_too: false,
     });
     sovra.until("workflows to be let run again", |_, sovra| {
         sovra

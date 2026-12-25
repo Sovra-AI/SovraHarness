@@ -564,7 +564,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
 | Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
 | Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
-| Turn a workflow on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own. No step sends anything over the network, and only a person's press starts a run ([Workflows](#workflows)) |
+| Turn a workflow on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own and the ones that hold passwords, sign-ins or programs that start by themselves. No step sends anything over the network, and only a person's press starts a run ([Workflows](#workflows)) |
 
 **Review coverage and evidence limits.**
 The source review covered credential selection/storage, native OAuth, native
@@ -993,11 +993,32 @@ Three of these only put another back and cannot be steps.
   `a_link_swapped_in_between_the_look_and_the_use_is_not_followed` and
   `a_folder_swapped_for_a_link_while_it_is_open_changes_nothing_outside`; on Linux only,
   `a_pipe_is_never_read_and_never_waited_on`.
-- **Sovra's own data folder is refused**, with every folder in it or around it
-  ([`own.rs`](../crates/sovra-files/src/workflow_files/own.rs)). Tests:
+- **A copy is no wider open than its original.** On Linux and macOS a file is readable by
+  the person alone while it is written, and then by whoever may read the original. A copy
+  in another folder cannot be run as a program, and none runs with its owner's rights.
+  When its permissions cannot be set, the copy is not made
+  ([`change.rs`](../crates/sovra-files/src/workflow_files/change.rs)). The records of file
+  actions are in a folder only the person can open. Tests:
+  `a_file_that_is_being_written_can_be_read_by_nobody_else`,
+  `a_copy_may_be_read_by_whoever_may_read_the_file_and_is_no_program_elsewhere`,
+  `a_copy_nobody_can_say_who_may_use_is_not_put_there`,
+  `the_records_are_private_to_the_person`.
+- **Some folders are refused**, with every folder in them or around them: Sovra's own
+  data folders, the ones that hold passwords, keys, a browser's sign-ins or programs that
+  start by themselves, the ones the computer runs by, and the home folder as a whole. This
+  is judged when a person picks the folder and again each time a step opens it, by where
+  the folder really is
+  ([`closed.rs`](../crates/sovra-core/src/workflow_files/closed.rs) has the list and the
+  words, [`own.rs`](../crates/sovra-files/src/workflow_files/own.rs) looks). The names auto
+  mode refuses are part of the list. Tests:
   `sovras_own_folder_and_every_folder_in_it_or_around_it_is_refused`,
+  `folders_of_keys_sign_ins_and_programs_that_start_are_closed`,
+  `the_home_folder_and_what_holds_a_closed_folder_say_to_pick_one_inside`,
+  `a_folder_that_was_picked_and_closed_since_is_refused_when_the_step_runs`,
+  `the_data_of_every_profile_is_known_to_each`,
   `a_workflow_pointed_at_sovras_own_folder_is_refused_and_changes_nothing`; on Linux and
-  macOS builds, `a_link_that_points_into_sovras_folder_does_not_get_round_it`.
+  macOS builds, `a_link_that_points_into_sovras_folder_does_not_get_round_it` and
+  `a_link_does_not_get_round_a_closed_folder_and_an_ordinary_name_does_not_open_one`.
 - **A step that counts as final needs a yes directly before it.** Today that is only a
   move that replaces a file. A notice and a line in the chat cannot be taken back either,
   and need no yes. The checker refuses the workflow without the question, and the run
@@ -1025,6 +1046,10 @@ Three of these only put another back and cannot be steps.
   `stopping_everything_stops_every_run_and_refuses_starts_until_resumed`,
   `stopping_everything_holds_after_sovra_is_closed_and_opened_again`,
   `a_stop_that_sovra_died_on_still_holds_after_the_restart`.
+  Two limits. When the record of a stop of everything is gone altogether, Sovra cannot
+  notice that after a restart, and workflows run again. And Sovra cannot tell a record it
+  failed to read from one that is damaged, so in both cases everything stays stopped and
+  the person at this computer is asked whether to let workflows run again.
 - **Off holds after a restart.** Nothing carries runs on until every run of a workflow that
   is off has its stop saved. Tests:
   `a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart`,
@@ -1096,13 +1121,30 @@ Three of these only put another back and cannot be steps.
   that, every sentence, every line of the **What this can do** card and every line about
   what a yes covers is written on one line, with a mark where a line break was and with
   no double quote inside quoted words
-  ([`shown.rs`](../crates/sovra-core/src/workflows/shown.rs)). Tests:
+  ([`shown.rs`](../crates/sovra-core/src/workflows/shown.rs)). Whatever a workflow holds
+  stands inside such quotes: a value, a blank's question, the words beside a box, the name
+  of someone who may answer, the message of a stop, and any name the checker refuses. So
+  does the name of a phone, which comes from another device, and the name of a file, a
+  folder or a note in the reason a step gives for not working. One
+  test puts words that speak as Sovra in every piece of text a stored workflow has, one at
+  a time, and reads every sentence about it. Tests:
+  `whatever_a_workflow_holds_stands_in_quotes_in_every_sentence_about_it`,
+  `whoever_acted_and_what_a_stop_says_stand_in_quotes_in_what_became_of_a_run`,
+  `what_is_refused_is_named_in_quotes`,
+  `no_name_gets_out_of_its_quotes_in_what_a_file_action_says`,
   `no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences`,
   `no_word_of_a_workflow_starts_a_line_in_its_picture_or_its_undo_lane`,
   `what_a_yes_covers_is_one_line_whatever_a_step_read`,
   `the_checker_refuses_what_does_not_show_wherever_it_is`,
   `an_edit_that_brings_such_text_in_is_refused_and_not_repeated`. The marks that emoji,
   Persian and the scripts of India need are let through.
+- **A notice says which workflow it is from**, in a title Sovra writes, behind the bell, on
+  a phone and in the computer's own notice. One workflow keeps at most five, and none can
+  push out what a coding agent waits for
+  ([`notifications.rs`](../crates/sovra-core/src/notifications.rs)). Tests:
+  `a_workflows_notice_is_titled_by_sovra_whatever_the_workflow_calls_it`,
+  `one_workflow_keeps_a_few_notices_and_only_its_own_make_room`,
+  `many_workflows_together_never_push_out_what_an_agent_waits_for`.
 - **Damaged history is found.** A run whose history lost or changed an entry is set aside
   and does nothing more. Tests:
   `a_journal_that_lost_an_entry_is_listed_as_damaged_and_not_driven`,
@@ -1126,19 +1168,23 @@ folder is treated as an ordinary folder.
 **Not protected in this version:**
 
 - The words of a question, a message and a notice are the workflow's own, and nothing
-  judges what they say. The card that asks marks them as the workflow's. A notice does
-  not, and does not name the workflow that showed it. The pane shows a
-  line break or a character that does not show as a mark. A notice, a line in the chat and
-  a workflow's name on the Workflows page are drawn as they are.
+  judges what they say. The card that asks marks them as the workflow's, and Sovra says
+  which workflow a notice or a question is from. The pane shows a line break or a character
+  that does not show as a mark. What stands under a notice's title, a line in the chat and a
+  workflow's name on the Workflows page are drawn as they are.
 - Not every change by the helper that matters is counted as doing more. The words of a
   question, a file name inside the same folder, a second use of an action that names no
   folder, a shorter wait, and two changing steps that trade places are made at once. The
   pane then says that nothing there lets the workflow do more and asks the person to read
   the steps. It does not show which steps differ from the version in use.
-- Only Sovra's own data folder is refused. A workflow can be given a folder of keys,
-  browser data or programs that start with the computer. The
-  [Auto](../SECURITY.md#auto-mode-for-coding-agents) list of refused places is not used
-  here. A second development profile's folder is not refused either.
+- The folders that are refused are a list. A program that keeps its keys, sign-ins or
+  start-up entries in a place that is not on it is not noticed, and neither is a settings
+  folder that was moved with `XDG_CONFIG_HOME`, or a data folder another copy of Sovra was
+  given with `SOVRA_DATA_DIR`. A file of keys in an ordinary folder can be read, copied and
+  moved. A folder that has a home folder more than one level inside it is allowed unless it
+  is the person's own home folder that is in it: a step reaches only what is directly in its
+  folder. The places on macOS and Windows are from their documentation and were not tried on
+  those systems.
 - A yes covers the step, its folders and its names, and not what is in the file.
 - A stop that the store cannot take is in memory only until the store works again. If
   Sovra closes before then, a stop of one run is lost, and that run goes on at the next
@@ -1161,10 +1207,20 @@ folder is treated as an ordinary folder.
 - A version in use that cannot be read is not compared. The pane says that it cannot, and
   shows everything the new version can do before it is used (test:
   `a_version_in_use_that_cannot_be_read_is_said_and_everything_is_shown_before_another_is_used`).
-- A copy has the default permissions for new files until those of the original are set on
-  it. On Linux and macOS it can then still be run as a program if the original could.
-- The records of file actions have owner-only permissions on Linux and macOS, not on
-  Windows. Files joined by a hard link are not looked for.
+- **On Windows** a file that is being written, and the records of file actions, have the
+  rights of the folder they are in. Sovra sets none of its own there. On a disk that keeps
+  no permissions, such as many memory sticks, a copy has what that disk gives every file.
+- **A second name for a file is not looked for** (a hard link). A file in a folder a step
+  may use can have another name in one it may not, and Sovra cannot tell: the disk does
+  not say where the other name is, only that there is one. Refusing every such file would
+  refuse ordinary ones, because backup programs and package stores make them. Nothing is
+  written over in place, so a step never changes the content under the other name.
+- **A folder shown in a second place is judged by what it is, and not by where it came
+  from.** One of the refused folders shown somewhere else on this computer (a bind mount)
+  is still that folder, and refused. A folder inside one, shown by itself somewhere else,
+  is not known to have come from there, and neither is one reached through a network share
+  of this same computer. Both have to be set up on purpose, the first by someone with
+  administrator rights, so they are accepted.
 
 **Accepted and written down.** Putting the whole database back to an older copy, a power
 cut in the middle of a write, and a folder shared from another computer are listed in

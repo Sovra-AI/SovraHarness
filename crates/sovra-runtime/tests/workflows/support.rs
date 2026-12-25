@@ -303,6 +303,11 @@ impl Disk {
         }
     }
 
+    /// Takes a whole run out behind the store's back.
+    pub(crate) fn lose_run(&self, run: &RunId) {
+        lock(&self.kept).runs.remove(run);
+    }
+
     /// Changes an entry behind the store's back.
     pub(crate) fn change_entry(&self, run: &RunId, at: usize) {
         if let Some(entry) = lock(&self.kept)
