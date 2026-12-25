@@ -103,8 +103,9 @@ pub struct StepView {
     pub ended_at: Option<Timestamp>,
     /// Why the step did not work, was refused or cannot be told, in a
     /// sentence or two on one line, at most [`MAX_WHY_BYTES`]. There only for
-    /// a step that ended so or waits for a person to decide about it, and for
-    /// one that is about to be tried again because of it.
+    /// a step that ended so or waits for a person to decide about it, for one
+    /// that is about to be tried again because of it, and for one the run was
+    /// waiting at when it stopped.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
     /// What the step would do, when a trial run showed it and did not do it:
@@ -209,6 +210,7 @@ pub struct RunView {
 pub fn run_view(state: &RunState, definition: &Definition) -> RunView {
     let mut reader = Reader {
         state,
+        goes_on: goes_on(state),
         walk: Walk::reading(state, definition),
         seen: BTreeMap::new(),
     };
@@ -259,6 +261,20 @@ pub fn run_view(state: &RunState, definition: &Definition) -> RunView {
     }
 }
 
+/// Whether anything more can happen in the run: it has not ended, nobody and
+/// no limit has stopped it, and its history is whole. A step of a run that is
+/// over waits for nothing and asks nothing.
+fn goes_on(state: &RunState) -> bool {
+    match state.status() {
+        RunStatus::NotStarted
+        | RunStatus::Running
+        | RunStatus::WaitingForAnswer { .. }
+        | RunStatus::WaitingForTime { .. }
+        | RunStatus::NeedsPerson { .. } => true,
+        RunStatus::Stopping { .. } | RunStatus::Finished { .. } | RunStatus::Damaged => false,
+    }
+}
+
 /// Why `step` stands where it does, when that is not where it should.
 fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
     match stands {
@@ -267,8 +283,8 @@ fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
         | StepState::CannotTell
         | StepState::NeedsYou
         | StepState::Waiting => {}
-        StepState::NotReached
-        | StepState::Running
+        StepState::NotReached => return stopped_while_waiting(state, step).map(str::to_owned),
+        StepState::Running
         | StepState::Done
         | StepState::PutBack
         | StepState::Skipped
@@ -300,6 +316,20 @@ fn why(state: &RunState, step: &Step, stands: StepState) -> Option<String> {
     })?;
     let said = on_one_line(said.trim());
     (!said.is_empty()).then(|| cut_to(said, MAX_WHY_BYTES))
+}
+
+/// What a run was waiting for at `step` when it stopped, and never got. `None`
+/// for a step it never came to.
+fn stopped_while_waiting(state: &RunState, step: &Step) -> Option<&'static str> {
+    match step {
+        Step::Wait(_) => state
+            .timer(step.id())
+            .map(|_| "The run stopped while it was waiting here."),
+        Step::AskMeFirst(_) => state
+            .wait(&WaitId::question(step.id(), 1))
+            .map(|_| "The run stopped before anybody answered."),
+        Step::Do(_) | Step::If(_) | Step::Stop(_) => None,
+    }
 }
 
 /// What the latest try of the **Do** step `id` came to, when it did not work.
@@ -620,6 +650,8 @@ impl Seen {
 
 struct Reader<'a> {
     state: &'a RunState,
+    /// What [`goes_on`] says of the run.
+    goes_on: bool,
     /// `None` for a run that has not started.
     walk: Option<Walk<'a>>,
     seen: BTreeMap<&'a StepId, Seen>,
@@ -749,7 +781,11 @@ impl<'a> Reader<'a> {
                 (None, None) => (self.unasked(last, StepState::NeedsYou), false),
             },
             Some(AttemptOutcome::Unknown { .. }) | None => {
-                let running = last.outcome.is_none() && last.owner == self.state.owner();
+                // A stopped run still hears the end of what is running. One
+                // whose history is damaged hears nothing more.
+                let running = last.outcome.is_none()
+                    && last.owner == self.state.owner()
+                    && self.state.damage().is_none();
                 if running {
                     return (
                         Seen {
@@ -774,6 +810,16 @@ impl<'a> Reader<'a> {
                 }
             }
         };
+        // Nobody decides any more about a run that is over, and nothing is
+        // tried again: the step stays as its last try left it.
+        let undecided = matches!(state, StepState::Waiting | StepState::NeedsYou);
+        let state = if self.goes_on || !undecided {
+            state
+        } else if matches!(last.outcome, Some(AttemptOutcome::Failed { .. })) {
+            StepState::Failed
+        } else {
+            StepState::CannotTell
+        };
         let put_back = self
             .state
             .undo_of(id)
@@ -789,9 +835,8 @@ impl<'a> Reader<'a> {
 
     /// A try that went wrong and that nobody has been asked about yet. One
     /// that is safe to repeat is waiting to run again; any other is `stuck`.
-    /// A run that has ended leaves it as it is.
     fn unasked(&self, last: &Attempt, stuck: StepState) -> StepState {
-        if last.planned.class.may_repeat() && self.state.is_in_progress() {
+        if last.planned.class.may_repeat() && self.goes_on {
             StepState::Waiting
         } else {
             stuck
@@ -807,8 +852,8 @@ impl<'a> Reader<'a> {
             return (Seen::untouched(reach), false);
         };
         let (state, goes_on) = match &latest.end {
-            None if self.state.is_in_progress() => (StepState::NeedsYou, false),
-            // The run ended with the question still open.
+            None if self.goes_on => (StepState::NeedsYou, false),
+            // The run is over and the question was still open.
             None => (StepState::NotReached, false),
             Some(WaitEnd::Answered { answer, .. }) => match answer {
                 Answer::No => (StepState::Refused, false),
@@ -822,9 +867,7 @@ impl<'a> Reader<'a> {
                 // Nobody answered and the workflow says to carry on.
                 Some(WhenExpired::CarryOn) => (StepState::Done, true),
                 // The next person is about to be asked.
-                Some(WhenExpired::AskSomeoneElse) if self.state.is_in_progress() => {
-                    (StepState::Waiting, false)
-                }
+                Some(WhenExpired::AskSomeoneElse) if self.goes_on => (StepState::Waiting, false),
                 Some(WhenExpired::Refuse | WhenExpired::AskSomeoneElse) | None => {
                     (StepState::Refused, false)
                 }
@@ -845,7 +888,9 @@ impl<'a> Reader<'a> {
             return (Seen::untouched(reach), false);
         };
         let (state, goes_on) = match timer.fired_at {
-            None => (StepState::Waiting, false),
+            None if self.goes_on => (StepState::Waiting, false),
+            // The run is over and the time had not come.
+            None => (StepState::NotReached, false),
             // Its own limit came before the moment it was waiting for.
             Some(_) if timer.set.cut_short => (StepState::Failed, false),
             Some(_) => (StepState::Done, true),
@@ -1060,6 +1105,97 @@ mod tests {
             run_view(&trial.state(), &trial.definition).status,
             "It finished and said: \"Morning summary finished: Dry\"."
         );
+    }
+
+    /// Regression: a step went on saying that it waits, or that it needs the
+    /// person, after its run was stopped, as if something were still to come.
+    #[test]
+    fn once_a_run_is_over_no_step_of_it_waits_or_asks() {
+        use crate::workflows::definition::{WaitFor, WaitStep};
+        use StepState::{CannotTell, Failed, NeedsYou, NotReached, Waiting};
+
+        let decide = |trial: &mut Trial| {
+            let question = trial.open_wait();
+            trial.answer(
+                &question,
+                Answer::Decision {
+                    choice: Choice::TryAgain,
+                },
+            );
+        };
+        let fails = |trial: &mut Trial| {
+            let planned = trial.run_step();
+            trial.write(RunEvent::failed(&planned, "The service said no."));
+        };
+        let mut pausing = one_step("notify.show");
+        pausing.steps.insert(
+            0,
+            Step::Wait(WaitStep {
+                id: StepId::from("pause"),
+                wait: WaitFor::Duration { ms: 60_000 },
+            }),
+        );
+
+        let mut waits = Trial::new(pausing);
+        waits.act();
+        let mut asks = Trial::new(asked_first("notify.show"));
+        asks.open_wait();
+        let mut tries_again = Trial::new(one_step("notify.show"));
+        fails(&mut tries_again);
+        let mut needs_you = Trial::new(one_step("mail.move"));
+        fails(&mut needs_you);
+        let mut parked = Trial::new(one_step("mail.move"));
+        fails(&mut parked);
+        parked.open_wait();
+        let mut told_to_try = Trial::new(one_step("mail.move"));
+        fails(&mut told_to_try);
+        decide(&mut told_to_try);
+        let mut lost = Trial::new(one_step("mail.move"));
+        lost.run_step();
+        lost.crash();
+        decide(&mut lost);
+
+        let refused = "The service said no.";
+        let cases = [
+            (
+                waits,
+                Waiting,
+                NotReached,
+                "The run stopped while it was waiting here.",
+            ),
+            (
+                asks,
+                NeedsYou,
+                NotReached,
+                "The run stopped before anybody answered.",
+            ),
+            (tries_again, Waiting, Failed, refused),
+            (needs_you, NeedsYou, Failed, refused),
+            (parked, NeedsYou, Failed, refused),
+            (told_to_try, Waiting, Failed, refused),
+            (
+                lost,
+                Waiting,
+                CannotTell,
+                "It was started, and Sovra stopped before it heard back.",
+            ),
+        ];
+        for (mut trial, before, after, why) in cases {
+            let first = |trial: &Trial| run_view(&trial.state(), &trial.definition).steps.remove(0);
+            assert_eq!(first(&trial).state, before, "{why}");
+            trial.write(RunEvent::Stopped {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            });
+            // Already while the run winds up, and just the same once it has
+            // ended: nothing more happens to the step in between.
+            let stopping = first(&trial);
+            assert_eq!(stopping.state, after, "{why}");
+            assert_eq!(stopping.why.as_deref(), Some(why));
+            assert!(matches!(trial.act().as_slice(), [Effect::Finish { .. }]));
+            assert!(trial.state().outcome().is_some());
+            assert_eq!(first(&trial), stopping);
+        }
     }
 
     #[test]

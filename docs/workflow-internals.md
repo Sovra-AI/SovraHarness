@@ -581,6 +581,13 @@ number of tries and its times, and the run has its status in a sentence.
 [Reading a trial back](#reading-a-trial-back) says what a "would do" step
 holds.
 
+**No step of a run that is over waits or asks.** A run is over once it has
+ended, was stopped, or has a damaged history. A **Wait** whose time had not come
+and a question nobody had answered then count as not reached, and the step says
+what the run was waiting for: "The run stopped while it was waiting here." An
+action that was going to be tried again, or that a person was still to decide
+about, stays as its last try left it: it did not work, or Sovra cannot tell.
+
 ## What the journal cannot show
 
 The chain and the head show an entry that was lost, repeated, changed or put in
