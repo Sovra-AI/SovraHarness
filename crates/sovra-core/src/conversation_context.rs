@@ -394,7 +394,7 @@ mod tests {
             let first = &context.messages()[0];
             if first.speaker == SaidBy::Workflow {
                 most = most.max(used);
-                assert!(!quoted_in(&first.text()).is_empty());
+                assert_ne!(quoted_in(&first.text()), "");
             } else {
                 assert!(context.shortened(), "it is left out, and that is said");
             }

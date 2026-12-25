@@ -391,12 +391,7 @@ fn names_and_texts_are_bounded_before_anything_is_looked_up() {
             },
             "a long name",
         ),
-        (
-            DataQuery::Workflows {
-                view: Some(long.clone()),
-            },
-            "a long view",
-        ),
+        (DataQuery::Workflows { view: Some(long) }, "a long view"),
         (
             DataQuery::WorkflowRuns {
                 id: "a".into(),

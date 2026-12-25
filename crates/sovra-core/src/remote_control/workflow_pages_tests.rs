@@ -739,10 +739,7 @@ fn a_page_of_runs_says_how_each_went_and_where_the_next_begins() {
         "You started it, from \"Sam's phone\"."
     );
     assert_eq!(cursor_named(first["next"].as_str().unwrap()), next);
-    is_the_example(
-        "workflow-runs-response.json",
-        &with_view(first.clone(), None),
-    );
+    is_the_example("workflow-runs-response.json", &with_view(first, None));
 
     let last = RunsShown {
         next: None,
@@ -756,7 +753,7 @@ fn a_page_of_runs_says_how_each_went_and_where_the_next_begins() {
     for bad in ["", "run-1", "x/run-1", "1/", "1/a\nb"] {
         assert_eq!(cursor_named(bad), None, "{bad:?}");
     }
-    assert!(MAX_RUNS_SHOWN >= 20, "a phone's own page fits");
+    const { assert!(MAX_RUNS_SHOWN >= 20, "a phone's own page fits") };
 }
 
 fn stands(step: &str, state: StepState) -> StepView {

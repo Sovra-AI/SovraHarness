@@ -19,8 +19,7 @@ pub(super) fn is_the_example(name: &str, made: &Value) {
         std::fs::write(&path, text).unwrap();
         return;
     }
-    let kept: Value = std::fs::read_to_string(&path)
-        .map(|text| serde_json::from_str(&text).unwrap())
-        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    let kept = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{name}: {error}"));
+    let kept: Value = serde_json::from_str(&kept).unwrap();
     assert_eq!(*made, kept, "{name} is not what the code makes any more");
 }
