@@ -41,7 +41,7 @@ use sovra_core::workflows::{
     WorkflowError, WorkflowId, apply_edits, apply_reverse, builtin_actions, check, widenings,
 };
 use sovra_core::{Event, MemoryStore, Timestamp};
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 
 use crate::artifacts::ArtifactRuntime;
 use crate::workflows::DefinitionSource;
@@ -101,6 +101,11 @@ enum Message {
         ids: BTreeSet<WorkflowId>,
         reply: oneshot::Sender<Result<BTreeMap<WorkflowId, PersonAt>, String>>,
     },
+    /// Which of these workflows a person deleted.
+    DeletedAmong {
+        ids: BTreeSet<WorkflowId>,
+        reply: oneshot::Sender<Result<BTreeSet<WorkflowId>, String>>,
+    },
     /// Every workflow that is on.
     OnList {
         reply: oneshot::Sender<Result<Vec<OnWorkflow>, String>>,
@@ -125,6 +130,8 @@ pub(crate) struct WorkflowDesk {
     titles: WorkflowTitles,
     catalogue: DeskCatalogue,
     folders: Folders,
+    /// Told each time a workflow is deleted.
+    deleted: Arc<Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -269,8 +276,10 @@ impl WorkflowDesk {
         let titles = WorkflowTitles::default();
         let actions = builtin_actions();
         let catalogue = DeskCatalogue::new(&actions);
+        let deleted = Arc::new(Notify::new());
         let worker = Worker {
             turned_off,
+            deleted: Arc::clone(&deleted),
             titles: titles.clone(),
             artifacts,
             records: store.map_or_else(|| Records::Session(BTreeMap::new()), Records::Store),
@@ -290,6 +299,7 @@ impl WorkflowDesk {
             titles,
             catalogue,
             folders,
+            deleted,
             task,
         }
     }
@@ -339,6 +349,7 @@ impl WorkflowDesk {
         DeskReader {
             messages: self.messages.clone(),
             catalogue: self.catalogue.clone(),
+            deleted: Arc::clone(&self.deleted),
         }
     }
 
@@ -373,6 +384,7 @@ impl WorkflowDesk {
 pub(crate) struct DeskReader {
     messages: Sender<Message>,
     catalogue: DeskCatalogue,
+    deleted: Arc<Notify>,
 }
 
 impl DeskReader {
@@ -490,6 +502,24 @@ impl DeskReader {
         self.asked(|reply| Message::OffAmong { ids, reply }).await?
     }
 
+    /// Which of these workflows a person deleted. Only one whose record says
+    /// so and that is no longer here is among them, so a workflow that cannot
+    /// be read, or that was never here, is not. An error says the desk could
+    /// not read what it keeps, and so knows nothing of any.
+    pub(crate) async fn deleted_among(
+        &self,
+        ids: BTreeSet<WorkflowId>,
+    ) -> Result<BTreeSet<WorkflowId>, String> {
+        self.asked(|reply| Message::DeletedAmong { ids, reply })
+            .await?
+    }
+
+    /// Returns once a workflow was deleted since this last returned. There is
+    /// one listener: what removes the history of its runs.
+    pub(crate) async fn one_was_deleted(&self) {
+        self.deleted.notified().await;
+    }
+
     /// Every workflow that is on, with the version in use and what starts it.
     #[cfg_attr(
         not(test),
@@ -591,6 +621,20 @@ impl DefinitionSource for DeskDefinitions {
         }
         at_hand.push_back((workflow.clone(), hash, Arc::clone(&definition)));
         Ok(Some(definition))
+    }
+
+    async fn deleted_among(
+        &self,
+        workflows: BTreeSet<WorkflowId>,
+    ) -> Result<BTreeSet<WorkflowId>, WorkflowError> {
+        self.desk
+            .deleted_among(workflows)
+            .await
+            .map_err(WorkflowError::Unavailable)
+    }
+
+    async fn one_was_deleted(&self) {
+        self.desk.one_was_deleted().await;
     }
 }
 
@@ -749,6 +793,9 @@ struct Worker {
     /// whatever runs workflows stops its runs. The desk knows nothing of what
     /// listens.
     turned_off: Sender<(WorkflowId, PersonAt)>,
+    /// Told that a workflow was deleted, so whatever keeps the history of its
+    /// runs lets go of it.
+    deleted: Arc<Notify>,
     /// Each workflow's title, written whenever the desk reads the workflow.
     titles: WorkflowTitles,
     /// The list of actions in `catalogue`, where others read it.
@@ -797,6 +844,9 @@ impl Worker {
                 }
                 Message::OffAmong { ids, reply } => {
                     let _ = reply.send(self.off_among(ids).await);
+                }
+                Message::DeletedAmong { ids, reply } => {
+                    let _ = reply.send(self.deleted_among(ids).await);
                 }
                 Message::OnList { reply } => {
                     let _ = reply.send(self.on_workflows().await);
@@ -900,6 +950,30 @@ impl Worker {
             }
         }
         Ok(off)
+    }
+
+    async fn deleted_among(
+        &mut self,
+        ids: BTreeSet<WorkflowId>,
+    ) -> Result<BTreeSet<WorkflowId>, String> {
+        self.load().await.map_err(Stop::words)?;
+        let mut deleted = BTreeSet::new();
+        for id in ids {
+            if self.entry(&id).is_ok() {
+                continue;
+            }
+            let json = self.records.read(id.as_str()).await.map_err(|error| {
+                tracing::warn!(workflow = %id, %error, "a workflow's record could not be read");
+                COULD_NOT_OPEN.to_owned()
+            })?;
+            let says_so = json
+                .and_then(|json| DeskRecord::from_json(&json).ok())
+                .is_some_and(|record| record.deleted.is_some());
+            if says_so {
+                deleted.insert(id);
+            }
+        }
+        Ok(deleted)
     }
 
     async fn on_workflows(&mut self) -> Result<Vec<OnWorkflow>, String> {
@@ -1058,7 +1132,11 @@ impl Worker {
                 continue;
             };
             let record = match DeskRecord::from_json(&json) {
-                Ok(record) => record,
+                // It is still here, so a delete that was begun was not done.
+                Ok(mut record) => {
+                    record.deleted = None;
+                    record
+                }
                 Err(error) => {
                     tracing::warn!(workflow = %artifact.id, %error, "a workflow's record is unreadable");
                     not_ours += 1;
@@ -1858,23 +1936,33 @@ impl Worker {
                 .with_fix("Turn it off first."),
             ));
         }
-        // The library's own delete: it is soft, and it tells the Artifacts page.
-        self.artifacts.delete(id.as_str()).await;
-        if self.artifacts.get(id.as_str()).await.is_some() {
-            return Err(Stop::failed(NOT_DELETED));
-        }
         // The record stays behind the deleted workflow and says where that was
-        // done. The workflow is gone whether or not this is saved.
+        // done. It is written first: the history of the workflow's runs goes
+        // by it, so a Sovra that closes straight after the delete still knows
+        // when it next starts whose history is to go. One that closes before
+        // the delete has deleted nothing, and the note then says nothing
+        // about a workflow that is still here.
         let mut record = self.entry(id)?.record.clone();
         record.deleted = Some(Deleted {
             by,
             at: crate::now(),
         });
-        let _ = self.write_record(id, record).await;
+        self.write_record(id, record)
+            .await
+            .map_err(|_| Stop::failed(NOT_DELETED))?;
+        // The library's own delete: it is soft, and it tells the Artifacts page.
+        self.artifacts.delete(id.as_str()).await;
+        if self.artifacts.get(id.as_str()).await.is_some() {
+            let mut record = self.entry(id)?.record.clone();
+            record.deleted = None;
+            let _ = self.write_record(id, record).await;
+            return Err(Stop::failed(NOT_DELETED));
+        }
         if let Some(entries) = &mut self.entries {
             entries.remove(id);
         }
         self.titles.forget(id);
+        self.deleted.notify_one();
         tracing::info!(workflow = %id, "workflow deleted");
         self.emit(DeskEvent::Deleted { id: id.clone() }).await;
         Ok(())
@@ -2196,6 +2284,52 @@ mod tests {
         for line in reader.lines().filter(|line| line.contains("into_command")) {
             assert!(line.contains("request.into_command()"), "{line}");
         }
+    }
+
+    /// The history of a workflow's runs is removed for good by this answer,
+    /// so it names a workflow only when a person deleted it.
+    #[tokio::test]
+    async fn only_a_workflow_a_person_deleted_is_said_to_be_deleted() {
+        let fixture = Fixture::new();
+        let desk = fixture.desk.reader();
+        let mut made = Vec::new();
+        for (request_id, title) in [(1, "Kept"), (2, "Deleted")] {
+            let answer = fixture
+                .person(DeskCommand::CreateDraft {
+                    request_id,
+                    title: title.into(),
+                    description: String::new(),
+                    by: Proposer::Person,
+                })
+                .await;
+            let DeskEvent::Created { view, .. } = answer else {
+                panic!("a draft is made: {answer:?}");
+            };
+            made.push(view.id.clone());
+        }
+        let ids = || -> BTreeSet<WorkflowId> {
+            made.iter()
+                .cloned()
+                .chain([WorkflowId::from("never-here")])
+                .collect()
+        };
+        assert_eq!(desk.deleted_among(ids()).await, Ok(BTreeSet::new()));
+
+        let answer = fixture
+            .person(DeskCommand::Delete {
+                id: made[1].clone(),
+                by: PersonAt::ThisComputer,
+            })
+            .await;
+        assert!(matches!(answer, DeskEvent::Deleted { .. }), "{answer:?}");
+        // Whoever listens is told, also when it was not listening just then.
+        tokio::time::timeout(Duration::from_secs(10), desk.one_was_deleted())
+            .await
+            .expect("the desk says that one was deleted");
+        assert_eq!(
+            desk.deleted_among(ids()).await,
+            Ok(BTreeSet::from([made[1].clone()]))
+        );
     }
 
     #[tokio::test]
@@ -2621,6 +2755,7 @@ mod tests {
             catalogue: ActionCatalogue::default(),
             asked: Mutex::new(None),
             turned_off: async_channel::unbounded().0,
+            deleted: Arc::default(),
             titles: WorkflowTitles::default(),
             shown_catalogue: DeskCatalogue::new(&ActionCatalogue::default()),
             quiet: false,

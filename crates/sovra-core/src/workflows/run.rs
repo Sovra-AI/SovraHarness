@@ -42,8 +42,9 @@ use super::definition::{
     unique_map,
 };
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
+use super::seen::FilesSeen;
 use super::shown::{in_quotes, on_one_line};
-use super::summary::{field_words, named_in};
+use super::summary::{Called, MadeBy, input_name_in, named_in, reference_words};
 use crate::Timestamp;
 use crate::group::ContentHash;
 
@@ -533,6 +534,13 @@ pub struct WaitOpened {
     /// this was recorded has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub covers: Option<Covered>,
+    /// What was in the files of the step `covers` shows when the question was
+    /// asked, for a step that is held to it ([`RunState::to_look_at`]). The
+    /// step is handed it with the yes ([`ActionCall`](super::ActionCall)) and
+    /// leaves any other file alone. A question that was asked before this was
+    /// recorded has none, and holds its step to nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<FilesSeen>,
     /// The hash of everything else in this entry, of the run it was asked in
     /// and of the workflow version that run keeps to. An answer names it, so
     /// an answer given to one question can never be used for another, in this
@@ -596,6 +604,7 @@ impl WaitOpened {
             wait,
             asked,
             covers,
+            files: None,
             content: ContentHash([0; 32]),
             who,
             expiry,
@@ -628,6 +637,11 @@ impl WaitOpened {
         };
         let mut hasher = blake3::Hasher::new_derive_key(context);
         hasher.update(shown.as_bytes());
+        // After the end of the text above, so a question without this hashes
+        // as it did before there was any.
+        if let Some(files) = &self.files {
+            hasher.update(canonical_json(files).as_bytes());
+        }
         ContentHash(*hasher.finalize().as_bytes())
     }
 
@@ -1828,6 +1842,60 @@ impl RunState {
         self.steps.get(step).map_or(&[], Vec::as_slice)
     }
 
+    /// The step a yes to `wait` lets through, when the files it uses are to
+    /// be looked at before the question is asked. A driver has them looked at
+    /// ([`ActionRunner::look_at`](super::ActionRunner::look_at)) and asks with
+    /// what was found ([`Self::with_files`]).
+    ///
+    /// `None` for a question that lets nothing through, and in a trial run,
+    /// where a yes changes nothing. A question about a step that went wrong
+    /// counts only when a person had said yes to that step: trying again is
+    /// then a yes to it as it is now. A step nobody was asked about is held to
+    /// no file, whatever became of it.
+    pub fn to_look_at<'w>(&self, wait: &'w WaitOpened) -> Option<&'w Covered> {
+        if self.is_trial() {
+            return None;
+        }
+        let covers = wait.covers.as_ref()?;
+        let said_yes_to = match wait.wait.about {
+            WaitAbout::Question { .. } => true,
+            WaitAbout::Trouble { attempt } => self.attempts(&covers.step).iter().any(|tried| {
+                tried.planned.attempt == attempt && tried.planned.approved_by.is_some()
+            }),
+        };
+        said_yes_to.then_some(covers)
+    }
+
+    /// `wait`, with what was found in the files of the step it covers. It is
+    /// hashed again, so a yes to it is a yes to exactly these files.
+    pub fn with_files(
+        &self,
+        mut wait: WaitOpened,
+        files: FilesSeen,
+    ) -> Result<WaitOpened, WorkflowError> {
+        let head = self.head.as_ref().ok_or(WorkflowError::NotStarted)?;
+        wait.files = Some(files);
+        wait.content = wait.content_in(&head.run, head.definition, head.trial.is_some());
+        Ok(wait)
+    }
+
+    /// What was in the files of the step `planned` starts when a person said
+    /// yes to it, or, after that, to trying it again: the last time it was
+    /// asked about is the one that counts. `None` when no yes stands behind
+    /// the step.
+    pub(super) fn asked_about(&self, planned: &StepPlanned) -> Option<FilesSeen> {
+        let said_yes_to = self.wait(planned.approved_by.as_ref()?)?;
+        self.attempts(&planned.step)
+            .iter()
+            .rev()
+            .filter(|tried| tried.planned.attempt < planned.attempt)
+            .filter_map(|tried| self.trouble(&planned.step, tried.planned.attempt))
+            .filter(|asked| asked.decision() == Some(Choice::TryAgain))
+            .find_map(|asked| asked.opened.files.clone())
+            .map(FilesSeen::for_another_try)
+            .or_else(|| said_yes_to.opened.files.clone())
+    }
+
     /// Questions waiting for an answer. A run that has ended waits for none.
     pub fn open_waits(&self) -> Vec<&WaitOpened> {
         if !self.is_in_progress() {
@@ -2622,6 +2690,11 @@ impl RunState {
         if !opened.is_sound(&head.run, head.definition, head.trial.is_some()) {
             return Err(WorkflowError::ContentChanged);
         }
+        // What was in a file is only ever recorded for the step a yes lets
+        // through, and never in a trial.
+        if opened.files.is_some() && self.to_look_at(opened).is_none() {
+            return Err(WorkflowError::OutOfTurn);
+        }
         let step = &opened.wait.step;
         match (opened.wait.about, &opened.asked) {
             (WaitAbout::Question { round }, Asked::Question { answer, .. }) => {
@@ -3193,6 +3266,9 @@ pub struct StartLoad {
     pub in_progress: u32,
     /// Runs of this workflow already waiting their turn.
     pub queued: u32,
+    /// How many of those two were stopped. Such a run starts nothing more: it
+    /// is in the way only until its last step is over.
+    pub stopped: u32,
     /// Runs of this workflow started today, on the person's own calendar.
     pub started_today: u32,
 }
@@ -3224,6 +3300,9 @@ impl StartLoad {
                 self.queued = self.queued.saturating_add(1);
             } else {
                 self.in_progress = self.in_progress.saturating_add(1);
+            }
+            if run.stopped().is_some() {
+                self.stopped = self.stopped.saturating_add(1);
             }
         }
         self
@@ -3268,16 +3347,31 @@ pub enum StartDecision {
 ///
 /// A run that falls due while others are already waiting goes behind them,
 /// even when nothing is running at that moment: the ones that waited go first.
-pub fn may_start(limits: &Limits, load: StartLoad) -> StartDecision {
+///
+/// Someone who stops a run and then presses **Run** means both. So a start by
+/// hand waits its turn, whatever the setting is, when every run in its way was
+/// stopped and is only finishing its last step. One such start waits at a
+/// time: the next press finds a run in the way that was not stopped. A start
+/// that comes by itself keeps to the setting.
+pub fn may_start(limits: &Limits, load: StartLoad, started_by: &StartedBy) -> StartDecision {
     if load.started_today >= limits.runs_per_day {
         return StartDecision::NotRun {
             why: NotRunReason::DailyLimit,
         };
     }
+    let by_hand = match started_by {
+        StartedBy::ByHand { .. } => true,
+        StartedBy::AtATime { .. } => false,
+    };
+    let in_the_way = load.in_progress.saturating_add(load.queued);
+    if by_hand && in_the_way > 0 && load.stopped >= in_the_way {
+        return StartDecision::Queue;
+    }
     let busy = load.in_progress > 0;
     let others_waiting = load.queued > 0;
     match limits.overlap {
-        Overlap::Skip if busy => StartDecision::Skip,
+        // One that waits is as good as going: it begins by itself.
+        Overlap::Skip if busy || others_waiting => StartDecision::Skip,
         Overlap::Queue if (busy || others_waiting) && load.queued >= limits.queue_at_most => {
             StartDecision::NotRun {
                 why: NotRunReason::QueueFull,
@@ -3659,7 +3753,7 @@ impl<'a> Walk<'a> {
                     "{} is given its {what} ({}) by an earlier step, and a {what} must be \
                      written in the workflow, so Sovra did not start it.",
                     self.called(&step.id),
-                    in_quotes(&name.replace('_', " "))
+                    in_quotes(&input_name_in(&step.action, name))
                 ));
             }
         }
@@ -3700,7 +3794,7 @@ impl<'a> Walk<'a> {
                 return Err(format!(
                     "{} could not use its {}: {why}.",
                     self.called(&step.id),
-                    in_quotes(&name.replace('_', " "))
+                    in_quotes(&input_name_in(&step.action, name))
                 ));
             }
         }
@@ -4084,15 +4178,16 @@ impl<'a> Walk<'a> {
 
     fn found(&self, reference: &Reference) -> Result<&Value, String> {
         self.lookup(reference).ok_or_else(|| {
-            let from = self.numbers.get(&reference.step).map_or_else(
-                || in_quotes(reference.step.as_str()),
-                |n| format!("step {n}"),
-            );
             format!(
-                "Sovra needed {} from {from}, and it was not there.",
-                field_words(&reference.field)
+                "Sovra needed {}, and it was not there.",
+                reference_words(&self.numbers, self.made_by(&reference.step), reference)
             )
         })
+    }
+
+    /// What made the result of `step`, for what that result is called.
+    fn made_by(&self, step: &StepId) -> MadeBy<'a> {
+        MadeBy::step(self.definition.find(step))
     }
 
     fn resolve(&self, input: &Input) -> Result<Value, String> {
@@ -4125,7 +4220,7 @@ impl<'a> Walk<'a> {
                             return Err(format!(
                                 "Sovra could not put {} into a sentence, because it is not one \
                                  piece of text.",
-                                field_words(&reference.field)
+                                Called::of(self.made_by(&reference.step), &reference.field).alone()
                             ));
                         }
                     };

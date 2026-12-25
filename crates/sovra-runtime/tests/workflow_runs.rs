@@ -38,6 +38,8 @@ use sovra_runtime::{
 use crate::workflow_desk::{DiskStore, Events, pause, recv, stop, wait_ready};
 use crate::workflows::support::{Disk, Life, Store};
 
+mod history;
+
 // ---------------------------------------------------------------------------
 // A runner that does what it is told and writes down what it was asked
 // ---------------------------------------------------------------------------
@@ -653,7 +655,7 @@ fn a_workflow_is_run_by_hand_watched_answered_and_finishes() {
     let states: Vec<StepState> = watched.steps.iter().map(|step| step.state).collect();
     assert_eq!(
         states,
-        [StepState::Done, StepState::NeedsYou, StepState::NotReached]
+        [StepState::Done, StepState::NeedsYou, StepState::NotYet]
     );
     assert_eq!(computer.script.said(), ["Starting"]);
 

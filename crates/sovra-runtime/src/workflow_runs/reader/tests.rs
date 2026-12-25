@@ -12,9 +12,10 @@ use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, Trie
 use sovra_core::workflow_runs::StartAnswer;
 use sovra_core::workflows::{
     ActedFrom, ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep,
-    Definition, DueTimer, Edit, JournalEntry, JournalHead, OnExpiry, OpenWait, RunEvent, RunIndex,
-    RunListing, SequenceRef, Slot, StartClaim, StartedBy, Step, StepId, StoredJournal, Template,
-    TriggerEventId, Value, Who, WorkflowError, WorkflowStore, builtin_actions,
+    Definition, DueTimer, Edit, EndedRun, Forget, Forgotten, JournalEntry, JournalHead, OnExpiry,
+    OpenWait, RunEvent, RunIndex, RunListing, SequenceRef, Slot, StartClaim, StartedBy, Step,
+    StepId, StoredJournal, Template, TriggerEventId, Value, Who, WorkflowError, WorkflowStore,
+    builtin_actions,
 };
 use sovra_core::{Event, Timestamp};
 
@@ -261,6 +262,45 @@ impl WorkflowStore for InMemory {
 
     async fn count_runs(&self, workflow: &WorkflowId) -> Result<u64, WorkflowError> {
         Ok(u64::try_from(self.listed(workflow).len()).unwrap_or(u64::MAX))
+    }
+
+    async fn workflows_with_runs(&self) -> Result<Vec<(WorkflowId, u64)>, WorkflowError> {
+        let mut counted: BTreeMap<WorkflowId, u64> = BTreeMap::new();
+        for kept in self.rows().runs.values() {
+            *counted.entry(kept.workflow.clone()).or_default() += 1;
+        }
+        Ok(counted.into_iter().collect())
+    }
+
+    async fn ended_runs(
+        &self,
+        workflow: &WorkflowId,
+        limit: usize,
+    ) -> Result<Vec<EndedRun>, WorkflowError> {
+        let ended = self
+            .rows()
+            .runs
+            .iter()
+            .filter(|(_, kept)| kept.workflow == *workflow && !kept.index.in_progress)
+            .map(|(run, kept)| EndedRun {
+                run: run.clone(),
+                started_at: kept.index.started_at,
+            })
+            .collect();
+        Ok(EndedRun::first(ended, limit))
+    }
+
+    async fn forget_run(&self, run: &RunId, which: Forget) -> Result<Forgotten, WorkflowError> {
+        let mut rows = self.rows();
+        let going = rows
+            .runs
+            .get(run)
+            .is_some_and(|kept| kept.index.in_progress);
+        if going && which == Forget::OnlyEnded {
+            return Ok(Forgotten::InProgress);
+        }
+        rows.runs.remove(run);
+        Ok(Forgotten::Gone)
     }
 
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {

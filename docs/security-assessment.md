@@ -1059,6 +1059,18 @@ Three of these only put another back and cannot be steps.
   `silence_lets_through_only_a_step_that_needed_no_yes`,
   `an_answer_cannot_be_carried_to_another_run`, `an_answer_to_another_question_is_refused`,
   `a_late_answer_is_refused_and_silence_stays_a_no`.
+- **A yes covers what is in the file.** When a yes-or-no question stands directly before a
+  step that copies or moves a file, the file is read when the question is asked, and so is
+  the one it would replace. The step leaves both alone when either is not the same at the
+  moment it runs, whoever changed it
+  ([`seen.rs`](../crates/sovra-core/src/workflows/seen.rs),
+  [`change.rs`](../crates/sovra-files/src/workflow_files/change.rs)). Tests:
+  `a_file_that_was_changed_after_the_question_is_left_alone`,
+  `a_file_that_is_written_to_while_it_is_copied_is_not_kept`,
+  `only_the_file_a_person_was_asked_about_is_replaced`,
+  `a_file_nobody_was_asked_about_is_not_replaced`,
+  `a_yes_to_one_file_is_no_yes_to_another`,
+  `a_yes_covers_the_file_that_was_there_and_no_other_on_the_real_disk`.
 - **One event starts one run**, and each workflow has limits on steps, time and runs in
   a day. Tests: `the_same_event_delivered_twenty_times_at_once_starts_one_run`,
   `the_daily_limit_puts_a_run_on_the_not_run_list_until_the_next_day`. A trial counts
@@ -1075,6 +1087,10 @@ Three of these only put another back and cannot be steps.
   `stopping_everything_stops_every_run_and_refuses_starts_until_resumed`,
   `stopping_everything_holds_after_sovra_is_closed_and_opened_again`,
   `a_stop_that_sovra_died_on_still_holds_after_the_restart`.
+  A run that is pressed for after the stop waits until the stopped one is over, and a
+  second stop takes it away. Tests:
+  `run_after_stop_begins_when_the_last_step_is_over_and_not_before`,
+  `a_second_stop_takes_the_waiting_start_away`.
   Two limits. When the record of a stop of everything is gone altogether, Sovra cannot
   notice that after a restart, and workflows run again. And Sovra cannot tell a record it
   failed to read from one that is damaged, so in both cases everything stays stopped and
@@ -1150,10 +1166,36 @@ Three of these only put another back and cannot be steps.
 **What is kept.** The database in Sovra's data folder holds the history of every run
 ([store](../crates/sovra-store-surreal/src/workflows.rs)): what each step was given and
 gave back, up to 128 KB of text from each file read, file names, a fingerprint of each
-file moved or copied, the words of questions, and answers. It is not encrypted. No code
-deletes it, there is no limit on its total size, and deleting a workflow marks the saved
-workflow as deleted and leaves its history. The chain that finds damage has no secret in
-it. A program running under the same account can write a new history that passes.
+file moved, copied or asked about, the words of questions, and answers. It is not
+encrypted. The chain that finds damage has no secret in it. A program running under the
+same account can write a new history that passes.
+
+**What is deleted, and what stays.** Deleting a workflow deletes the history of its runs,
+and a workflow keeps at most 1,000 runs, the ones that started first going first
+([rule](../crates/sovra-core/src/workflows/history.rs),
+[driver](../crates/sovra-runtime/src/workflows/history.rs)). Each run goes in one
+transaction, whole or not at all, and what a closed Sovra left is finished at the next
+start. A run in progress is stopped, and ends, before anything of it goes. A workflow
+counts as deleted only when its own record says so and it is no longer there, so one that
+cannot be read keeps its history. These limits remain:
+
+- The limit is on the number of runs, not on their size, and every run of the present day
+  is kept on top of it.
+- The history of one run cannot be deleted by itself.
+- The names of used events stay, so that an old event cannot start a second run. So do the
+  deleted workflow, marked as deleted, and the desk's record of who deleted it and when.
+- A workflow whose own record is missing or unreadable, and that is deleted from the
+  Artifacts page, keeps its history: nothing says for certain that it was the desk's.
+- Rows are removed from the database. Sovra does not make the database rewrite its files,
+  so the removed text may stay in them for a time. How long has not been measured.
+
+Tests: `a_forgotten_run_leaves_nothing_but_the_event_it_used`,
+`a_removal_that_breaks_off_leaves_the_run_whole`,
+`beyond_the_limit_the_runs_that_started_first_go_and_none_of_today`,
+`a_run_in_progress_stays_however_old_it_is`,
+`a_history_that_was_half_removed_is_finished_at_the_next_start`,
+`a_workflow_that_is_only_missing_keeps_its_history`,
+`deleting_a_workflow_deletes_the_history_of_its_runs_and_of_no_other`.
 
 **What leaves by another way.** The AI a chat uses gets a workflow's names, steps and full
 folder locations when the helper reads or builds it. In a workflow's own chat, the AI
@@ -1191,7 +1233,17 @@ online or shared folder is treated as an ordinary folder.
   is the person's own home folder that is in it: a step reaches only what is directly in its
   folder. The places on macOS and Windows are from their documentation and were not tried on
   those systems.
-- A yes covers the step, its folders and its names, and not what is in the file.
+- A yes is held to a file only for a copy or a move, and only when the question stands
+  directly before that step. A question further up covers nothing, and neither does one
+  that nobody answered in a workflow that then carries on. When a step went wrong and the
+  question said that there was no file, **Try again** takes the file that has been put
+  there since. A program that writes to the file in the instant between the last look and
+  the move is not noticed. On Windows neither is one that keeps the file's size and sets
+  its date back.
+- A step that is given up on when its time is over cannot be made to end at that moment.
+  Its work on a file may still be finishing, for example on a disk that does not answer,
+  when its run is over and the next run of the workflow begins. Neither writes over what
+  the other made: no file step writes over anything.
 - A stop that the store cannot take is in memory only until the store works again. If
   Sovra closes before then, a stop of one run is lost, and that run goes on at the next
   start. A run of a workflow that is off is stopped before anything takes it up again.
@@ -1232,8 +1284,8 @@ cut in the middle of a write, and a folder shared from another computer are list
 
 **Not built.** Connected services, web requests, model steps, code steps and devices in a
 workflow; the check that would decide what may leave and to where; marks that follow
-text from outside; putting a step back; starting at a set time; deleting run history; and
-the screens for running, trying, watching and answering. The card says "There is a way
+text from outside; putting a step back; starting at a set time; deleting the history of
+one run; and the screens for running, trying, watching and answering. The card says "There is a way
 back, but Sovra cannot do it for you yet" of a change whose way back is known. None of
 those later parts is assessed here.
 

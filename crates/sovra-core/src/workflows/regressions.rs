@@ -6,7 +6,7 @@
 //! that brings one back can be recognised.
 //!
 //! The tests are as the reviewer wrote them, and every assertion is theirs.
-//! Six things changed so that they still say what they said. A journal entry
+//! Seven things changed so that they still say what they said. A journal entry
 //! is built by the run's own state, because it now names its run and the
 //! entry before it. An event that names a step says which pass of a repeat it
 //! is. `only_a_yes_lets_a_final_step_run` starts its run without the checker,
@@ -16,6 +16,8 @@
 //! The one start written by hand here says that its run is no trial run, now
 //! that a first entry can say so. And whatever a person does here says that
 //! they did it at this computer, now that a history says where they were.
+//! A start that is decided here says that it came by itself, now that a press
+//! after a stop is decided another way.
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -767,9 +769,13 @@ fn a_run_that_falls_due_goes_behind_the_runs_already_waiting() {
     let load = StartLoad {
         in_progress: 0,
         queued: 2,
+        stopped: 0,
         started_today: 0,
     };
-    assert_eq!(may_start(&limits, load), StartDecision::Queue);
+    let due = StartedBy::AtATime {
+        due_at: Timestamp(0),
+    };
+    assert_eq!(may_start(&limits, load, &due), StartDecision::Queue);
 }
 
 // ---------------------------------------------------------------------------

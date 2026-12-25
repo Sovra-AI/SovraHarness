@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use serde_json::json;
 
 use super::*;
+use crate::time_zone::LocalZone;
 use crate::workflows::actions::{ActionCall, ActionOutcome, ActionRunner};
 use crate::workflows::builtin::builtin_actions;
 use crate::workflows::definition::{Budgets, EditorOnly, Number, SCHEMA_VERSION};
@@ -18,7 +19,8 @@ use crate::workflows::flow::Mark;
 use crate::workflows::start_time::StartTime;
 use crate::workflows::trial_report::{TrialNoteKind, trial_notes, trial_result};
 use crate::workflows::view::{
-    MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, StepState, WouldKind, run_view,
+    MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, StepState, WouldKind, WouldView,
+    run_view,
 };
 
 /// A run whose first entry is `started`, with nothing else in it yet.
@@ -305,7 +307,7 @@ fn a_trial_shows_every_step_of_the_invoice_workflow_and_does_none() {
     assert!(state.steps.is_empty(), "nothing was started");
     assert_eq!(state.rejected(), []);
     assert_eq!(
-        run_view(&state, &sim.definition).status,
+        run_view(&state, &sim.definition, &LocalZone::utc()).status,
         "Finished. Nothing was changed."
     );
 }
@@ -397,7 +399,7 @@ fn a_trial_goes_no_further_than_a_real_run_could() {
     let seen: Vec<&str> = all.iter().map(|would| would.step.as_str()).collect();
     assert_eq!(seen, ["look", "wet", "a", "b"]);
     assert_eq!(outcome, trial_end(Outcome::Done));
-    let view = run_view(&sim.state(), &sim.definition);
+    let view = run_view(&sim.state(), &sim.definition, &LocalZone::utc());
     assert_eq!(view.steps[4].state, StepState::NotReached);
 }
 
@@ -506,10 +508,10 @@ fn a_read_on_this_computer_really_happens_and_decides_an_if() {
     assert_eq!(
         copying.gives_back,
         Value::record([
-            ("file", Value::text("[the file step 2.1 would give back]")),
+            ("file", Value::text("[the copy step 2.1 would give back]")),
             (
                 "fingerprint",
-                Value::text("[the fingerprint step 2.1 would give back]")
+                Value::text("[the mark of the copy step 2.1 would give back]")
             ),
         ])
     );
@@ -523,7 +525,7 @@ fn a_read_on_this_computer_really_happens_and_decides_an_if() {
     assert_eq!(sim.outcome(), trial_end(Outcome::Done));
 
     let state = sim.state();
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     let states: Vec<StepState> = view.steps.iter().map(|step| step.state).collect();
     assert_eq!(
         states,
@@ -620,12 +622,12 @@ fn a_read_that_rests_on_a_stand_in_is_shown_and_not_done() {
     assert_eq!(reading.why, NotDone::RestsOnStandIn);
     assert_eq!(
         reading.sentence,
-        "read the text of [the file step 1 would give back] in \"Paid\""
+        "read the text of [the copy step 1 would give back] in \"Paid\""
     );
     // The stand-in is of the right kind, and passes for a file name, so the
     // step is shown and the run goes on.
     assert_eq!(
-        TextRule::FileName.check("[the file step 1 would give back]"),
+        TextRule::FileName.check("[the copy step 1 would give back]"),
         Ok(())
     );
     // A stand-in made from a stand-in is still one.
@@ -690,7 +692,7 @@ fn a_read_that_fails_or_is_lost_in_a_trial_is_shown_as_that() {
         Err(WorkflowError::UnknownTimer)
     );
     assert_eq!(
-        run_view(&state, &sim.definition).steps[0].state,
+        run_view(&state, &sim.definition, &LocalZone::utc()).steps[0].state,
         StepState::NeedsYou
     );
     sim.decide(&trouble, Choice::LeaveIt);
@@ -701,7 +703,7 @@ fn a_read_that_fails_or_is_lost_in_a_trial_is_shown_as_that() {
     );
     let state = sim.state();
     assert_eq!(
-        run_view(&state, &sim.definition).steps[0].state,
+        run_view(&state, &sim.definition, &LocalZone::utc()).steps[0].state,
         StepState::Failed
     );
     let result = trial_result(&state, &sim.definition).unwrap();
@@ -767,7 +769,7 @@ fn a_question_is_asked_for_real_and_its_yes_covers_what_the_step_would_do() {
     assert_eq!(sim.outcome(), trial_end(Outcome::Done));
     let state = sim.state();
     assert!(state.steps.is_empty());
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     assert_eq!(view.steps[1].state, StepState::Done);
     let would = view.steps[2].would.as_ref().unwrap();
     assert_eq!(
@@ -1005,7 +1007,7 @@ fn a_wait_is_noted_and_not_made() {
     assert_eq!(shown(&mut sim).step, StepId::from("tell"));
     assert_eq!(sim.outcome(), trial_end(Outcome::Done));
     let state = sim.state();
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     let would = view.steps[0].would.as_ref().unwrap();
     assert_eq!(would.kind, WouldKind::Wait);
     assert_eq!(would.sentence, "Would wait 10 minutes.");
@@ -1089,7 +1091,7 @@ fn the_time_a_real_run_would_wait_counts_towards_its_limit() {
         }]
     );
     assert_eq!(sim.outcome(), trial_end(hit(limit)));
-    let view = run_view(&sim.state(), &sim.definition);
+    let view = run_view(&sim.state(), &sim.definition, &LocalZone::utc());
     assert_eq!(
         view.steps[0].would.as_ref().unwrap().sentence,
         "Would wait 1 hour and then stop, because what it waits for is further off than it \
@@ -1212,7 +1214,7 @@ fn a_limit_is_counted_for_each_way_through_and_not_for_both() {
           limit on steps."
         ]
     );
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     let stopped = view
         .steps
         .iter()
@@ -1324,7 +1326,7 @@ fn a_step_that_cannot_be_put_back_is_shown_after_the_question_a_real_run_would_a
     assert_eq!(sending.approved_by, None);
     let state = sim.state();
     assert!(state.open_waits().is_empty(), "nobody was asked");
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     let asked = view.steps[2].would.as_ref().unwrap();
     assert_eq!(asked.kind, WouldKind::Ask);
     assert_eq!(asked.sentence, "Would ask you: \"Go ahead?\"");
@@ -1547,7 +1549,11 @@ fn trials_never_count_towards_what_may_start() {
         load = load.counting(state, true, day_start);
     }
     assert_eq!(load, StartLoad::default());
-    assert_eq!(may_start(&limits, load), StartDecision::Start);
+    let by_hand = StartedBy::ByHand {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+    };
+    assert_eq!(may_start(&limits, load, &by_hand), StartDecision::Start);
 
     // A real run counts, as it always did.
     let mut real = Sim::new(asked_first("notify.show"));
@@ -1558,11 +1564,12 @@ fn trials_never_count_towards_what_may_start() {
         StartLoad {
             in_progress: 1,
             queued: 0,
+            stopped: 0,
             started_today: 1
         }
     );
     assert_eq!(
-        may_start(&limits, going),
+        may_start(&limits, going, &by_hand),
         StartDecision::NotRun {
             why: NotRunReason::DailyLimit
         }
@@ -1572,7 +1579,7 @@ fn trials_never_count_towards_what_may_start() {
     // One that started before today counts as going, and not for today.
     let yesterday = StartLoad::default().counting(&real.state(), false, Timestamp(5_000));
     assert_eq!((yesterday.in_progress, yesterday.started_today), (1, 0));
-    assert_eq!(may_start(&limits, yesterday), StartDecision::Skip);
+    assert_eq!(may_start(&limits, yesterday, &by_hand), StartDecision::Skip);
     // A journal that never started is no run.
     assert_eq!(
         StartLoad::default().counting(&RunState::default(), false, day_start),
@@ -2328,7 +2335,7 @@ fn no_driver_can_make_a_trial_record_a_real_change() {
                     assert!(state.rejected().is_empty(), "{context}");
                 }
                 // Reading it back never fails, and says it was a trial.
-                let view = run_view(&state, &definition);
+                let view = run_view(&state, &definition, &LocalZone::utc());
                 assert!(view.trial, "{context}");
                 assert!(
                     view.status.contains("Nothing was changed."),
@@ -2770,7 +2777,7 @@ fn a_trial_reads_back_with_what_each_step_would_do() {
     let mut sim = tried(invoices());
     shown_to_the_end(&mut sim);
     let state = sim.state();
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     assert!(view.trial);
     assert!(
         view.steps
@@ -2862,9 +2869,15 @@ fn a_trial_reads_back_with_what_each_step_would_do() {
     assert_eq!(written["trial"], json!(true));
     assert_eq!(written["steps"][0]["state"], json!("would_do"));
     let real = Sim::new(invoices());
-    let written = serde_json::to_value(run_view(&real.state(), &real.definition)).unwrap();
+    let written =
+        serde_json::to_value(run_view(&real.state(), &real.definition, &LocalZone::utc())).unwrap();
     assert!(written.get("trial").is_none());
     assert!(written["steps"][0].get("would").is_none());
+
+    // A step that changes something either names its way back or says that
+    // there is none, and one that only reads has nothing to say of it.
+    assert_eq!(tell.put_back.as_deref(), Some("This cannot be put back."));
+    assert_eq!(view.steps[0].would.as_ref().unwrap().put_back, None);
 
     // A number that is only a stand-in is never read out as a number.
     let definition = workflow(vec![
@@ -2888,6 +2901,50 @@ fn a_trial_reads_back_with_what_each_step_would_do() {
         panic!("expected a question");
     };
     assert_eq!(text, "It will reach [the high step 1 would give back]. Go?");
+}
+
+/// Regression: the way back of a saved note read "remove the note [the note
+/// from step 1]", and making a folder said nothing of one, which looked as if
+/// it had been forgotten.
+#[test]
+fn a_trial_says_what_is_the_way_back_and_when_there_is_none() {
+    let definition = workflow(vec![
+        step_of(
+            "note",
+            "note.save",
+            &[("title", fixed("Today")), ("text", fixed("Nothing new"))],
+        ),
+        step_of(
+            "make",
+            "files.make_folder",
+            &[("name", fixed("2026")), ("folder", folder("Paid"))],
+        ),
+    ]);
+    let mut sim = tried_for_real(definition);
+    let (all, outcome) = shown_to_the_end(&mut sim);
+    assert_eq!(outcome, trial_end(Outcome::Done));
+    assert_eq!(all.len(), 2);
+    let state = sim.state();
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
+    let would: Vec<&WouldView> = view
+        .steps
+        .iter()
+        .map(|step| step.would.as_ref().unwrap())
+        .collect();
+    let back: Vec<Option<String>> = would.iter().map(|would| would.put_back.clone()).collect();
+    assert_eq!(
+        back,
+        [
+            Some("The way back: remove the note from step 1.".to_owned()),
+            Some("This cannot be put back.".to_owned()),
+        ]
+    );
+    // A field has the name the editor gives it.
+    let fields = |would: &WouldView| -> Vec<String> {
+        would.given.iter().map(|given| given.name.clone()).collect()
+    };
+    assert_eq!(fields(would[0]), ["Text", "Title"]);
+    assert_eq!(fields(would[1]), ["Folder to make it in", "Name"]);
 }
 
 #[test]
@@ -2914,7 +2971,7 @@ fn what_a_step_would_do_is_bounded_when_it_is_read_back() {
     assert!(exact.sentence.ends_with('…'));
     // Read back, it is small.
     let state = sim.state();
-    let view = run_view(&state, &sim.definition);
+    let view = run_view(&state, &sim.definition, &LocalZone::utc());
     let shown = view.steps[0].would.as_ref().unwrap();
     assert!(shown.shortened);
     assert!(shown.sentence.len() <= MAX_WOULD_TEXT_BYTES);

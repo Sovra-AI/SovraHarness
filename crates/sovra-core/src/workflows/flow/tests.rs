@@ -4,8 +4,10 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::workflows::definition::{
-    Comparison, Limits, MAX_DEPTH, MAX_READ_DEPTH, MAX_STEPS, Place, Value, WaitFor, WaitStep,
+    Comparison, Input, Limits, MAX_DEPTH, MAX_READ_DEPTH, MAX_STEPS, Place, Reference, Value,
+    WaitFor, WaitStep,
 };
+use crate::workflows::effects::UndoSource;
 use crate::workflows::summary::sentences;
 use crate::workflows::testing::{self, catalogue, invoices, morning, one_step};
 use crate::workflows::{FindingKind, check};
@@ -2210,7 +2212,7 @@ fn an_undo_reads_out_what_the_step_gave_back_and_says_when_it_is_missing() {
     let scene = layout(&definition, &both, &zone);
     assert_eq!(
         undo_texts(&scene),
-        [("draft", "The way back: delete [the draft from step 2].")]
+        [("draft", "The way back: delete the draft from step 2.")]
     );
 
     let alone = ActionCatalogue::new([make]);
