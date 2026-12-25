@@ -3339,6 +3339,15 @@ fn a_refusal_says_what_kind_it_is() {
         scheduled_too: false,
     });
     assert_eq!(screen.refusal().kind, WhyNot::Gone);
+    screen.send(WorkflowCommand::TryNow {
+        workflow: WorkflowId::from("art-9-9"),
+        seen: other.hash,
+        press: "try-1".into(),
+        by: PersonAt::ThisComputer,
+    });
+    let gone = screen.refusal();
+    assert_eq!(gone.kind, WhyNot::Gone);
+    assert_eq!(gone.reason, "That workflow is no longer here.");
 
     let run = screen.started(&on, "press-4");
     let question = screen.question(&run);

@@ -29,7 +29,7 @@ use sovra_core::artifacts::{
 };
 use sovra_core::workflow_desk::{
     Asked, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, Deleted, DeskCommand,
-    DeskEvent, DeskRecord, DeskRefusal, HelperAnswer, HelperRequest, KeptWhy,
+    DeskEvent, DeskFailure, DeskRecord, DeskRefusal, HelperAnswer, HelperRequest, KeptWhy,
     MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, OnWorkflow, PersonAt, Proposal, ProposalId, Proposer,
     Settled, Tried, TurnOnFacts, TurnedOff, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding,
     WorkflowView, decide, evaluate_proposal, order_rows, saved_text, turn_on_blockers,
@@ -314,6 +314,7 @@ impl WorkflowDesk {
             let _ = self.events.try_send(Event::WorkflowDesk(DeskEvent::Failed {
                 id,
                 request_id,
+                kind: DeskFailure::NotDone,
                 message: BUSY.into(),
             }));
         }
@@ -424,7 +425,10 @@ impl DeskReader {
         });
         match asked.await {
             Ok(event) => HelperAnswer::from_event(event),
-            Err(message) => HelperAnswer::Failed { message },
+            Err(message) => HelperAnswer::Failed {
+                kind: DeskFailure::NotDone,
+                message,
+            },
         }
     }
 
@@ -529,6 +533,7 @@ impl PersonDesk {
         asked.await.unwrap_or_else(|message| DeskEvent::Failed {
             id,
             request_id,
+            kind: DeskFailure::NotDone,
             message,
         })
     }
@@ -668,9 +673,12 @@ struct Entry {
 }
 
 /// Why a command did nothing.
+#[derive(Clone)]
 enum Stop {
     /// The answer is no, with the reasons. Not a fault.
     Refused(DeskRefusal),
+    /// The desk does not have the workflow, or not any more.
+    Gone,
     /// Something could not be read or saved.
     Failed(String),
 }
@@ -688,7 +696,29 @@ impl Stop {
     fn words(self) -> String {
         match self {
             Self::Refused(refusal) => refusal.words(),
+            Self::Gone => GONE.to_owned(),
             Self::Failed(message) => message,
+        }
+    }
+
+    /// What the screens, and whoever asked, are told.
+    fn event(self, id: Option<WorkflowId>, request_id: Option<u64>) -> DeskEvent {
+        let (kind, message) = match self {
+            Self::Refused(refusal) => {
+                return DeskEvent::Refused {
+                    id,
+                    request_id,
+                    refusal,
+                };
+            }
+            Self::Gone => (DeskFailure::Gone, GONE.to_owned()),
+            Self::Failed(message) => (DeskFailure::NotDone, message),
+        };
+        DeskEvent::Failed {
+            id,
+            request_id,
+            kind,
+            message,
         }
     }
 }
@@ -782,19 +812,7 @@ impl Worker {
     async fn answer(&mut self, command: DeskCommand) {
         let (id, request_id) = named_in(&command);
         if let Err(stop) = self.act(command).await {
-            self.emit(match stop {
-                Stop::Refused(refusal) => DeskEvent::Refused {
-                    id,
-                    request_id,
-                    refusal,
-                },
-                Stop::Failed(message) => DeskEvent::Failed {
-                    id,
-                    request_id,
-                    message,
-                },
-            })
-            .await;
+            self.emit(stop.event(id, request_id)).await;
         }
     }
 
@@ -921,7 +939,7 @@ impl Worker {
             .get(id.as_str())
             .await
             .filter(|found| found.kind == ArtifactKind::Workflow)
-            .ok_or_else(|| Stop::failed(GONE))
+            .ok_or(Stop::Gone)
     }
 
     /// Takes up the list of actions as it is now. When it is not the list the
@@ -1084,7 +1102,7 @@ impl Worker {
         self.entries
             .as_mut()
             .and_then(|entries| entries.get_mut(id))
-            .ok_or_else(|| Stop::failed(GONE))
+            .ok_or(Stop::Gone)
     }
 
     fn rows(&self) -> Vec<WorkflowRow> {
@@ -1118,7 +1136,7 @@ impl Worker {
             .entries
             .as_mut()
             .and_then(|entries| entries.get_mut(&working.id))
-            .ok_or_else(|| Stop::failed(GONE))?;
+            .ok_or(Stop::Gone)?;
         let seen = view_where(
             &ViewParts {
                 definition: working,
@@ -1886,25 +1904,8 @@ impl Worker {
         let Err(stop) = outcome else {
             return;
         };
-        let (words, event) = match stop {
-            Stop::Refused(refusal) => (
-                refusal.words(),
-                DeskEvent::Refused {
-                    id: Some(workflow),
-                    request_id: None,
-                    refusal,
-                },
-            ),
-            Stop::Failed(message) => (
-                message.clone(),
-                DeskEvent::Failed {
-                    id: Some(workflow),
-                    request_id: None,
-                    message,
-                },
-            ),
-        };
-        self.emit(event).await;
+        let words = stop.clone().words();
+        self.emit(stop.event(Some(workflow), None)).await;
         let _ = self
             .events
             .send(Event::Artifacts(ArtifactEvent::Error(words)))
@@ -2385,6 +2386,7 @@ mod tests {
             })
             .await,
             HelperAnswer::Failed {
+                kind: DeskFailure::Gone,
                 message: GONE.into()
             }
         );
@@ -2392,6 +2394,7 @@ mod tests {
         assert_eq!(
             desk.ask(HelperRequest::List).await,
             HelperAnswer::Failed {
+                kind: DeskFailure::NotDone,
                 message: DESK_CLOSED.into()
             }
         );

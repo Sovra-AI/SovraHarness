@@ -3280,6 +3280,12 @@ phone to act on. A person reads the sentence.
 | `not_now` | Sovra is starting up or shutting down, or could not take, read or save it |
 | `not_tried`, `suggestion_waiting`, `already_on`, `press_used` | Not given here. They are for turning a workflow on, and for a phone's presses |
 
+Two of the desk's own kinds have one of these each, so that nobody has to read
+a sentence to tell them apart: each reason a workflow stays off (`StaysOff`),
+and what the desk could not do (`DeskFailure` in `DeskEvent::Failed`): `Gone`
+when the desk does not have the workflow, `NotDone` when it could not read or
+save it.
+
 **What the driver refuses is said in a sentence.** The core's own words are
 given a capital and a full stop ("What was asked is not what this answer was
 given to."). What a database said is never shown: a store that could not be

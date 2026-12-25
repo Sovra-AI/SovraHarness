@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
 use crate::group::ContentHash;
-use crate::workflow_desk::{PersonAt, WorkflowStanding};
+use crate::workflow_desk::{DeskFailure, PersonAt, StaysOff, WorkflowStanding};
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
     EffectClass, FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView, TrialNote,
@@ -176,6 +176,27 @@ pub enum WhyNot {
     /// Sovra is starting up or shutting down, or could not take, read or save
     /// it just now. Pressing again may work.
     NotNow,
+}
+
+impl From<&StaysOff> for WhyNot {
+    /// What a reason a workflow stays off asks of whoever shows it.
+    fn from(reason: &StaysOff) -> Self {
+        match reason {
+            StaysOff::Changed => Self::Changed,
+            StaysOff::ToFix { .. } | StaysOff::MoreToFix => Self::NotReady,
+            StaysOff::NotTried | StaysOff::TryFailed | StaysOff::CannotTry => Self::NotTried,
+            StaysOff::SuggestionWaiting => Self::SuggestionWaiting,
+        }
+    }
+}
+
+impl From<DeskFailure> for WhyNot {
+    fn from(failure: DeskFailure) -> Self {
+        match failure {
+            DeskFailure::Gone => Self::Gone,
+            DeskFailure::NotDone => Self::NotNow,
+        }
+    }
 }
 
 /// Why something was not done, with nothing more to say about it.

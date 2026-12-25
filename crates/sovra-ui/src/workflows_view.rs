@@ -319,6 +319,7 @@ impl Shell {
                 id: None,
                 request_id: None,
                 message,
+                ..
             } => page.list_problem = Some(message.clone()),
             // A row's own Turn off or Delete was refused, or failed. What
             // Sovra's helper was refused is the helper's to read, not the page's.

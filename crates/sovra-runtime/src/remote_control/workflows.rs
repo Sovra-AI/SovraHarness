@@ -28,7 +28,7 @@ use sovra_core::remote_control::{
 };
 use sovra_core::workflow_builder::{PlanId, PlanStanding};
 use sovra_core::workflow_desk::{
-    DeskCommand, DeskEvent, HelperAnswer, PersonAt, WorkflowRow, WorkflowView,
+    DeskCommand, DeskEvent, DeskFailure, HelperAnswer, PersonAt, WorkflowView,
 };
 use sovra_core::workflow_runs::{QuestionRow, WhyNot, WorkflowCommand, WorkflowEvent};
 use sovra_core::workflows::{DefinitionHash, RunId, Who, WorkflowId};
@@ -386,18 +386,9 @@ fn not_read(message: &str) -> Box<RemoteResponse> {
 
 /// Why there is no workflow to show, in the desk's words.
 enum NoView {
-    /// It is not there, or its saved file cannot be read.
     Gone(String),
-    /// It could not be read just now.
+    /// It is there, and could not be read.
     Failed(String),
-}
-
-/// What the desk's list says of one workflow.
-enum Row {
-    There(Box<WorkflowRow>),
-    Missing,
-    /// The list could not be read either.
-    Unknown,
 }
 
 /// Everything about runs a page is written beside, owned.
@@ -454,10 +445,9 @@ impl Shared {
         match self.desk.read(id).await {
             HelperAnswer::Opened { view } => Ok(view),
             HelperAnswer::Refused(refusal) => Err(NoView::Gone(refusal.words())),
-            HelperAnswer::Failed { message } => Err(match self.row(id).await {
-                Row::Missing => NoView::Gone(message),
-                Row::There(row) if row.problem.is_some() => NoView::Gone(message),
-                Row::There(_) | Row::Unknown => NoView::Failed(message),
+            HelperAnswer::Failed { kind, message } => Err(match kind {
+                DeskFailure::Gone => NoView::Gone(message),
+                DeskFailure::NotDone => NoView::Failed(message),
             }),
             HelperAnswer::Listed { .. }
             | HelperAnswer::Created { .. }
@@ -468,23 +458,10 @@ impl Shared {
         }
     }
 
-    /// What the desk's list says of one workflow. Asked when the desk could not
-    /// show it, because a workflow that is not there and a store that cannot be
-    /// read get the same answer from it.
-    async fn row(&self, id: &WorkflowId) -> Row {
-        let HelperAnswer::Listed { workflows } = self.desk.list().await else {
-            return Row::Unknown;
-        };
-        workflows
-            .into_iter()
-            .find(|row| row.id == *id)
-            .map_or(Row::Missing, |row| Row::There(Box::new(row)))
-    }
-
     async fn list(&self) -> Page {
         let rows = match self.desk.list().await {
             HelperAnswer::Listed { workflows } => workflows,
-            HelperAnswer::Failed { message } => return Err(not_read(&message)),
+            HelperAnswer::Failed { message, .. } => return Err(not_read(&message)),
             HelperAnswer::Opened { .. }
             | HelperAnswer::Created { .. }
             | HelperAnswer::Changed { .. }
@@ -597,27 +574,27 @@ impl Shared {
         let written = format!("phone:{}", press.as_str());
         match asked {
             WorkflowOperation::Try { id, seen } => {
-                let asked = WorkflowCommand::TryNow {
-                    workflow: id.clone(),
+                self.ask_runs(WorkflowCommand::TryNow {
+                    workflow: id,
                     seen,
                     press: written,
                     by,
-                };
-                self.gone_if_missing(&id, self.ask_runs(asked).await).await
+                })
+                .await
             }
             WorkflowOperation::Run {
                 id,
                 seen,
                 confirmed,
             } => {
-                let asked = WorkflowCommand::RunNow {
-                    workflow: id.clone(),
+                self.ask_runs(WorkflowCommand::RunNow {
+                    workflow: id,
                     seen,
                     press: written,
                     by,
                     scheduled_too: confirmed,
-                };
-                self.gone_if_missing(&id, self.ask_runs(asked).await).await
+                })
+                .await
             }
             WorkflowOperation::StopRun { run } => {
                 self.ask_runs(WorkflowCommand::StopRun { run, by }).await
@@ -816,26 +793,7 @@ impl Shared {
     }
 
     async fn turn_off(&self, id: WorkflowId, by: PersonAt) -> Went {
-        let off = DeskCommand::TurnOff { id: id.clone(), by };
-        let went = went_off(self.person.carry_out(off).await);
-        self.gone_if_missing(&id, went).await
-    }
-
-    /// The desk answers for a workflow it does not have as it does when it
-    /// cannot save, and "try again" is no help there.
-    async fn gone_if_missing(&self, id: &WorkflowId, went: Went) -> Went {
-        match went {
-            Went::Refused {
-                kind: WhyNot::NotNow,
-                reason,
-                to_fix,
-            } if matches!(self.row(id).await, Row::Missing) => Went::Refused {
-                kind: WhyNot::Gone,
-                reason,
-                to_fix,
-            },
-            went => went,
-        }
+        went_off(self.person.carry_out(DeskCommand::TurnOff { id, by }).await)
     }
 
     async fn answer_plan(&self, asked: &WorkflowOperation) -> Went {
@@ -888,10 +846,11 @@ fn went_off(event: DeskEvent) -> Went {
     }
 }
 
-/// The desk could not save, or answered something else than was asked.
+/// The desk does not have it or could not save, or answered something else
+/// than was asked.
 fn desk_failed(event: DeskEvent) -> Went {
     match event {
-        DeskEvent::Failed { message, .. } => Went::refused(WhyNot::NotNow, message),
+        DeskEvent::Failed { kind, message, .. } => Went::refused(kind.into(), message),
         DeskEvent::Listed { .. }
         | DeskEvent::Opened { .. }
         | DeskEvent::Created { .. }

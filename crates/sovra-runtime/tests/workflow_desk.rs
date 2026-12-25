@@ -11,8 +11,9 @@ use sovra_core::artifacts::{
 };
 use sovra_core::records::RecordRow;
 use sovra_core::workflow_desk::{
-    Asked, ChangeKind, DESK_RECORD, DeskCommand, DeskEvent, DeskRecord, DeskRefusal, HelperRequest,
-    KeptWhy, MAX_PROPOSALS, NextStep, PersonAt, ProposalId, Proposer, Settled, WorkflowView,
+    Asked, ChangeKind, DESK_RECORD, DeskCommand, DeskEvent, DeskFailure, DeskRecord, DeskRefusal,
+    HelperRequest, KeptWhy, MAX_PROPOSALS, NextStep, PersonAt, ProposalId, Proposer, Settled,
+    WorkflowView,
 };
 use sovra_core::workflows::{
     ActionName, Definition, DoStep, Edit, Input, Limits, Place, RefusalKind, SequenceRef, Slot,
@@ -800,6 +801,7 @@ fn a_workflow_that_is_not_there_is_said_plainly() {
         DeskEvent::Failed {
             id: Some(WorkflowId::from("art-0-0")),
             request_id: None,
+            kind: DeskFailure::Gone,
             message: "That workflow is no longer here.".into(),
         }
     );
@@ -1558,6 +1560,7 @@ fn a_change_that_cannot_be_saved_is_not_made_and_says_so_plainly() {
         DeskEvent::Failed {
             id: Some(id.clone()),
             request_id: None,
+            kind: DeskFailure::NotDone,
             message: "Sovra could not save this change, so it was not made. Try again.".into(),
         }
     );

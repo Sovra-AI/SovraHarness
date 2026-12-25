@@ -5,7 +5,7 @@ use super::*;
 use crate::agui::{ChatMessage, MessageRole};
 use crate::artifacts::ArtifactVersion;
 use crate::workflow_builder::Plan;
-use crate::workflow_desk::{DeskRecord, NextStep, Tried, TurnOnReason, ViewParts, view};
+use crate::workflow_desk::{DeskRecord, NextStep, StaysOff, Tried, TurnOnReason, ViewParts, view};
 use crate::workflow_runs::{CoveredRow, DecisionChoice, EverythingStopped, MAX_RUNS_SHOWN};
 use crate::workflows::{
     ActionName, AskKind, AskStep, Choice, Comparison, DoStep, FormField, IfStep, Input, OnExpiry,

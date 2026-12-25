@@ -22,7 +22,7 @@ use crate::group::ContentHash;
 use crate::shown_words::visible;
 use crate::workflow_builder::{PlanCard, PlanFace, PlanId, PlanStanding};
 use crate::workflow_desk::{
-    InUse, InUseVersion, PersonAt, StaysOff, WorkflowRow, WorkflowStanding, WorkflowView,
+    InUse, InUseVersion, PersonAt, WorkflowRow, WorkflowStanding, WorkflowView,
 };
 use crate::workflow_runs::{
     LatestRun, MadeFrom, NotRunRow, QuestionKind, QuestionRow, Refused, RunRow, RunWatch,
@@ -400,15 +400,7 @@ pub fn ask_before_turning_on(view: &WorkflowView) -> Option<&'static str> {
 pub fn reasons_it_stays_off(view: &WorkflowView) -> Vec<Refused> {
     view.turn_on_blockers
         .iter()
-        .map(|reason| {
-            let kind = match reason.kind {
-                StaysOff::Changed => WhyNot::Changed,
-                StaysOff::ToFix { .. } | StaysOff::MoreToFix => WhyNot::NotReady,
-                StaysOff::NotTried | StaysOff::TryFailed | StaysOff::CannotTry => WhyNot::NotTried,
-                StaysOff::SuggestionWaiting => WhyNot::SuggestionWaiting,
-            };
-            Refused::new(kind, reason.text.as_str())
-        })
+        .map(|reason| Refused::new(WhyNot::from(&reason.kind), reason.text.as_str()))
         .collect()
 }
 

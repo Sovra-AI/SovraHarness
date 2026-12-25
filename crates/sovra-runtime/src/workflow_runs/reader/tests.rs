@@ -347,13 +347,10 @@ impl Sovra {
                 from: PersonAt::ThisComputer,
             })
             .await;
-        // A workflow is tried before it is turned on. How that goes is not
-        // what these tests are about, so the desk is told that it worked.
-        self.desk
-            .reader()
-            .tried(&built.id, Tried::new(built.hash, Timestamp(7), true, None))
-            .await
-            .expect("the desk notes the try");
+        // Turning on waits for a try that worked. How one is made is not what
+        // these tests are about, so the desk is told of one.
+        let tried = Tried::new(built.hash, Timestamp(7), true, None);
+        self.desk.reader().tried(&built.id, tried).await.unwrap();
         self.person(DeskCommand::TurnOn {
             id: built.id.clone(),
             seen: built.hash,
