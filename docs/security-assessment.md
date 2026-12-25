@@ -1009,11 +1009,14 @@ Three of these only put another back and cannot be steps.
   `the_journal_of_a_trial_takes_the_start_of_nothing_but_a_read_for_every_action_and_class`,
   `a_trial_run_has_nothing_but_a_read_carried_out`,
   `a_trial_run_changes_no_file_and_no_folder_and_only_the_reads_answer`.
-- **Text that looks like a key is refused in a workflow**, and logs hold no content of a
-  run. Tests: `text_that_looks_like_a_key_is_refused_and_never_reaches_the_disk`,
+- **Text that looks like a key or a password is refused in a workflow**, and logs hold no
+  content of a run. Tests:
+  `text_that_looks_like_a_key_is_refused_and_never_reaches_the_disk`,
   `the_log_names_the_action_and_how_it_ended_and_nothing_a_person_wrote`,
-  `what_an_entry_holds_is_never_written_to_the_log`. The first is a check of known forms.
-  It does not look at what a run reads.
+  `what_an_entry_holds_is_never_written_to_the_log`. The check knows the forms of common
+  keys, and a password that follows the word that names it. It does not find every
+  password ([what passes](workflow-internals.md#passwords-in-a-sentence)), and it does not
+  look at what a run reads.
 - **A workflow's words cannot draw a line of Sovra's.** A workflow that holds characters
   that do not show, or a line break in words that are shown on one line, cannot be turned
   on, and an edit that brings either in is refused
