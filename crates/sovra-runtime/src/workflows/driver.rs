@@ -12,16 +12,16 @@ use std::sync::Arc;
 use sovra_core::Timestamp;
 use sovra_core::group::ContentHash;
 use sovra_core::workflows::{
-    self, Answer, DefinitionHash, OpenWait, RunId, RunIndex, RunState, StartClaim, StartDecision,
-    StartLoad, StartedBy, TriggerEventId, WaitId, Who, WorkflowError, WorkflowId, fold, may_start,
-    run_view, trial_notes, trial_result,
+    self, ActedFrom, Answer, DefinitionHash, OpenWait, RunId, RunIndex, RunState, StartClaim,
+    StartDecision, StartLoad, StartedBy, TriggerEventId, WaitId, Who, WorkflowError, WorkflowId,
+    fold, may_start, run_view, trial_notes, trial_result,
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 
 use super::copies::TrialCopies;
 use super::run::{RunEnd, RunExit, RunFacts, Seed, Shared, Turn, carry, sentence};
-use super::signals::{AnswerAsk, Mailbox, Pending, Said};
+use super::signals::{AnswerAsk, Mailbox, Pending, Said, StoppedBy};
 use super::timers::{TimerBell, keep_time};
 use super::{
     DriverError, DriverPorts, DriverReport, NotRun, NotRunWhy, Notice, RunChange, RunSnapshot,
@@ -60,11 +60,11 @@ enum Request {
     },
     StopWorkflow {
         workflow: WorkflowId,
-        by: Who,
+        by: StoppedBy,
         reply: oneshot::Sender<Result<Waiting, DriverError>>,
     },
     StopEverything {
-        by: Who,
+        by: StoppedBy,
         reply: oneshot::Sender<(Result<(), WorkflowError>, Waiting)>,
     },
     ResumeEverything {
@@ -223,15 +223,18 @@ impl WorkflowDriver {
         self.ask(|reply| Request::Start { request, reply }).await?
     }
 
-    /// Answers an open question: who answered, what, and the hash of the
-    /// question they were shown. Refused, with nothing written and nothing
-    /// run, when the core refuses it: another question's hash, a person who
-    /// may not answer, a late answer, a second answer.
+    /// Answers an open question: who answered, where they were, what, and
+    /// the hash of the question they were shown. Who they are decides
+    /// whether they may; where they were is only written down. Refused, with
+    /// nothing written and nothing run, when the core refuses it: another
+    /// question's hash, a person who may not answer, a late answer, a second
+    /// answer.
     pub async fn answer(
         &self,
         run: &RunId,
         wait: WaitId,
         by: Who,
+        from: ActedFrom,
         answer: Answer,
         content: ContentHash,
     ) -> Result<(), DriverError> {
@@ -240,6 +243,7 @@ impl WorkflowDriver {
             wait,
             said: Said::Answer {
                 by,
+                from,
                 answer,
                 content,
             },
@@ -252,9 +256,10 @@ impl WorkflowDriver {
     /// Stops one run. Returns once the stop is in the run's journal: from
     /// then on the run starts nothing more. An action already running is
     /// heard out, or given up on at its deadline, and the run then ends as
-    /// stopped. Needs no runner and no AI.
-    pub async fn stop_run(&self, run: &RunId, by: Who) -> Result<(), DriverError> {
+    /// stopped. Needs no runner and no AI. `from` says where the person was.
+    pub async fn stop_run(&self, run: &RunId, by: Who, from: ActedFrom) -> Result<(), DriverError> {
         let (reply, done) = oneshot::channel();
+        let by = StoppedBy { who: by, from };
         self.signal(run, Pending::stop(by, Some(reply))).await?;
         done.await.map_err(|_| DriverError::Closed)?
     }
@@ -309,7 +314,9 @@ impl WorkflowDriver {
         &self,
         workflow: &WorkflowId,
         by: Who,
+        from: ActedFrom,
     ) -> Result<Stopped, DriverError> {
+        let by = StoppedBy { who: by, from };
         let waiting = self
             .ask(|reply| Request::StopWorkflow {
                 workflow: workflow.clone(),
@@ -321,8 +328,14 @@ impl WorkflowDriver {
     }
 
     /// Stops every run and refuses every new start until
-    /// [`Self::resume_everything`]. Remembered across a restart.
-    pub async fn stop_everything(&self, by: Who) -> Result<StoppedEverything, DriverError> {
+    /// [`Self::resume_everything`]. Remembered across a restart, with who
+    /// stopped it and where they were.
+    pub async fn stop_everything(
+        &self,
+        by: Who,
+        from: ActedFrom,
+    ) -> Result<StoppedEverything, DriverError> {
+        let by = StoppedBy { who: by, from };
         let (remembered, waiting) = self
             .ask(|reply| Request::StopEverything { by, reply })
             .await?;
@@ -491,7 +504,7 @@ struct Supervisor {
     set_aside: BTreeMap<RunId, SetAside>,
     not_run: VecDeque<NotRun>,
     /// Who stopped everything, while everything is stopped.
-    stopped: Option<Who>,
+    stopped: Option<StoppedBy>,
     /// Unfinished runs from an earlier Sovra that have not been read yet,
     /// each with the workflow the store says it is a run of.
     recovering: BTreeMap<RunId, WorkflowId>,
@@ -511,7 +524,7 @@ impl Supervisor {
     fn new(
         shared: Arc<Shared>,
         unfinished: Vec<(RunId, WorkflowId)>,
-        stopped: Option<Who>,
+        stopped: Option<StoppedBy>,
     ) -> Self {
         let runs = || unfinished.iter().map(|(run, _)| run.clone());
         Self {
@@ -638,7 +651,8 @@ impl Supervisor {
         queued.sort_by_key(|(run, known)| (known.started_at, *run));
         DriverReport {
             owner: self.shared.owner,
-            everything_stopped: self.stopped.clone(),
+            everything_stopped: self.stopped.as_ref().map(|by| by.who.clone()),
+            everything_stopped_from: self.stopped.as_ref().map(|by| by.from.clone()),
             run_tasks: self.active.len(),
             runs_known: self.known.len(),
             queued: queued.into_iter().map(|(run, _)| run.clone()).collect(),
@@ -698,7 +712,10 @@ impl Supervisor {
         };
         let run = mint_run_id()?;
         let started_by = match &request.trigger {
-            StartTrigger::ByHand { by, .. } => StartedBy::ByHand { by: by.clone() },
+            StartTrigger::ByHand { by, from, .. } => StartedBy::ByHand {
+                by: by.clone(),
+                from: from.clone(),
+            },
             StartTrigger::AtATime { due_at } => StartedBy::AtATime { due_at: *due_at },
         };
         let StartRequest {
@@ -782,6 +799,7 @@ impl Supervisor {
             definition,
             press,
             by,
+            from,
             input,
         } = request;
         let workflow = definition.id.clone();
@@ -794,6 +812,7 @@ impl Supervisor {
             &press,
             input,
             by,
+            from,
         )?;
         let mut state = RunState::default();
         let first = state.entry(shared.owner, now, started);
@@ -1246,7 +1265,7 @@ impl Supervisor {
     async fn stop_runs(
         &mut self,
         workflow: Option<&WorkflowId>,
-        by: &Who,
+        by: &StoppedBy,
     ) -> Result<Waiting, WorkflowError> {
         let runs = self.shared.ports.store.runs_in_progress().await?;
         let mut waiting = Vec::new();
@@ -1261,7 +1280,7 @@ impl Supervisor {
         Ok(waiting)
     }
 
-    async fn stop_everything(&mut self, by: Who) -> (Result<(), WorkflowError>, Waiting) {
+    async fn stop_everything(&mut self, by: StoppedBy) -> (Result<(), WorkflowError>, Waiting) {
         // In force at once, whatever the store says next.
         self.stopped = Some(by.clone());
         self.shared

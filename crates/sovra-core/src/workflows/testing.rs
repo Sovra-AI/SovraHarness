@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use super::acted_from::ActedFrom;
 use super::definition::{
     AskKind, AskStep, Comparison, ConnectionKind, Definition, DoStep, EditorOnly, IfStep, Input,
     Limits, Number, OnExpiry, Part, Reference, SCHEMA_VERSION, Shape, Step, StepId, StopStep,
@@ -561,7 +562,10 @@ impl Trial {
             RunId::from("run-1"),
             TriggerEventId::by_hand("press-1"),
             BTreeMap::new(),
-            StartedBy::ByHand { by: Who::Me },
+            StartedBy::ByHand {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            },
         )
         .expect("the checker lets this workflow start");
         let mut trial = Self {
@@ -615,6 +619,7 @@ impl Trial {
         self.write(RunEvent::WaitAnswered {
             wait: wait.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer,
             content: wait.content,
         });

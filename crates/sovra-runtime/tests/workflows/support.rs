@@ -15,8 +15,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sovra_core::Timestamp;
 use sovra_core::workflows::{
-    ActionCall, ActionCatalogue, ActionName, ActionOutcome, ActionRunner, ActionSpec, Answer,
-    AskKind, AskStep, Comparison, Definition, DefinitionHash, DoStep, DueTimer, EditorOnly,
+    ActedFrom, ActionCall, ActionCatalogue, ActionName, ActionOutcome, ActionRunner, ActionSpec,
+    Answer, AskKind, AskStep, Comparison, Definition, DefinitionHash, DoStep, DueTimer, EditorOnly,
     EffectClass, IfStep, Input, InputSpec, JournalEntry, JournalHead, Limits, OnExpiry, OpenWait,
     Outcome, Part, Phrase, Reference, RepeatKey, RunCursor, RunEvent, RunId, RunIndex, RunListing,
     SCHEMA_VERSION, Shape, StartClaim, Step, StepId, StoredJournal, Template, TriggerEventId,
@@ -991,6 +991,7 @@ impl Rig {
             definition,
             press: press.to_owned(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             input: BTreeMap::new(),
         }
     }
@@ -1106,6 +1107,7 @@ impl Rig {
             trigger: StartTrigger::ByHand {
                 press: press.to_owned(),
                 by: Who::Me,
+                from: ActedFrom::ThisComputer,
             },
             input: BTreeMap::new(),
         }
@@ -1188,7 +1190,14 @@ pub(crate) async fn say(
     answer: Answer,
 ) -> Result<(), sovra_runtime::workflows::DriverError> {
     driver
-        .answer(run, wait.wait.clone(), Who::Me, answer, wait.content)
+        .answer(
+            run,
+            wait.wait.clone(),
+            Who::Me,
+            ActedFrom::ThisComputer,
+            answer,
+            wait.content,
+        )
         .await
 }
 

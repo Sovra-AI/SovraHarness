@@ -6,15 +6,16 @@
 //! that brings one back can be recognised.
 //!
 //! The tests are as the reviewer wrote them, and every assertion is theirs.
-//! Five things changed so that they still say what they said. A journal entry
+//! Six things changed so that they still say what they said. A journal entry
 //! is built by the run's own state, because it now names its run and the
 //! entry before it. An event that names a step says which pass of a repeat it
 //! is. `only_a_yes_lets_a_final_step_run` starts its run without the checker,
 //! which now refuses that workflow, and asserts the refusal as well.
 //! `the_checker_refuses_a_start_time_that_is_not_an_instant` reads the start
 //! time through the workflow's own type. Those two say so where they do it.
-//! And the one start written by hand here says that its run is no trial run,
-//! now that a first entry can say so.
+//! The one start written by hand here says that its run is no trial run, now
+//! that a first entry can say so. And whatever a person does here says that
+//! they did it at this computer, now that a history says where they were.
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -45,7 +46,10 @@ impl Journal {
             RunId::from(run),
             TriggerEventId::by_hand(press),
             BTreeMap::new(),
-            StartedBy::ByHand { by: Who::Me },
+            StartedBy::ByHand {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            },
         )
         .expect("the checker lets this workflow start");
         Self::beginning(definition, first)
@@ -61,7 +65,10 @@ impl Journal {
             definition: definition.hash(),
             trigger: TriggerEventId::by_hand("press-1"),
             input: BTreeMap::new(),
-            started_by: StartedBy::ByHand { by: Who::Me },
+            started_by: StartedBy::ByHand {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            },
             run_time_ms: definition.limits.run_time_ms,
             actions: definition
                 .actions()
@@ -128,6 +135,7 @@ impl Journal {
         self.write(RunEvent::WaitAnswered {
             wait: wait.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer,
             content: wait.content,
         });
@@ -360,7 +368,10 @@ fn only_a_yes_lets_a_final_step_run() {
         RunId::from("run-1"),
         TriggerEventId::by_hand("press-1"),
         BTreeMap::new(),
-        StartedBy::ByHand { by: Who::Me },
+        StartedBy::ByHand {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        },
     );
     assert_eq!(
         refusal,

@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::Event;
-use sovra_core::workflow_desk::WorkflowStanding;
+use sovra_core::workflow_desk::{PersonAt, WorkflowStanding};
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
     MAX_NOT_RUN_SHOWN, MAX_QUESTIONS_SHOWN, MAX_RUNS_SHOWN, NotRunRow, QuestionRow, RunRow,
@@ -32,8 +32,8 @@ use sovra_core::workflow_runs::{
     WorkflowRuns as ListedRuns, may_run_now, press_is_sound,
 };
 use sovra_core::workflows::{
-    ActionCatalogue, ActionRunner, OpenWait, RunId, Who, WorkflowError, WorkflowId, WorkflowStore,
-    builtin_actions, runner_gaps,
+    ActedFrom, ActionCatalogue, ActionRunner, OpenWait, RunId, Who, WorkflowError, WorkflowId,
+    WorkflowStore, builtin_actions, runner_gaps,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
@@ -825,7 +825,7 @@ async fn carry_out(parts: &Parts, driver: &WorkflowDriver, command: WorkflowComm
             seen,
             press,
             scheduled_too,
-            by: _,
+            by,
         } => {
             let told = run_now(
                 parts,
@@ -834,6 +834,7 @@ async fn carry_out(parts: &Parts, driver: &WorkflowDriver, command: WorkflowComm
                 workflow,
                 *seen,
                 press,
+                at(by),
                 *scheduled_too,
             )
             .await;
@@ -842,7 +843,7 @@ async fn carry_out(parts: &Parts, driver: &WorkflowDriver, command: WorkflowComm
             }
             told
         }
-        WorkflowCommand::StopRun { run, by: _ } => match driver.stop_run(run, Who::Me).await {
+        WorkflowCommand::StopRun { run, by } => match driver.stop_run(run, Who::Me, at(by)).await {
             Ok(()) => WorkflowEvent::Stopped {
                 what: StopWhat::Run(run.clone()),
                 stopped: vec![run.clone()],
@@ -851,22 +852,24 @@ async fn carry_out(parts: &Parts, driver: &WorkflowDriver, command: WorkflowComm
             },
             Err(error) => not_done(&command, &error, false),
         },
-        WorkflowCommand::StopWorkflow { workflow, by: _ } => {
-            match driver.stop_workflow(workflow, Who::Me).await {
+        WorkflowCommand::StopWorkflow { workflow, by } => {
+            match driver.stop_workflow(workflow, Who::Me, at(by)).await {
                 Ok(runs) => stopped(StopWhat::Workflow(workflow.clone()), runs, None),
                 Err(error) => not_done(&command, &error, false),
             }
         }
-        WorkflowCommand::StopEverything { by: _ } => match driver.stop_everything(Who::Me).await {
-            Ok(done) => {
-                let not_remembered = done.remembered.err().map(|error| {
-                    tracing::warn!(%error, "stopping everything could not be written down");
-                    NOT_WRITTEN_DOWN.to_owned()
-                });
-                stopped(StopWhat::Everything, done.runs, not_remembered)
+        WorkflowCommand::StopEverything { by } => {
+            match driver.stop_everything(Who::Me, at(by)).await {
+                Ok(done) => {
+                    let not_remembered = done.remembered.err().map(|error| {
+                        tracing::warn!(%error, "stopping everything could not be written down");
+                        NOT_WRITTEN_DOWN.to_owned()
+                    });
+                    stopped(StopWhat::Everything, done.runs, not_remembered)
+                }
+                Err(error) => not_done(&command, &error, false),
             }
-            Err(error) => not_done(&command, &error, false),
-        },
+        }
         WorkflowCommand::ResumeEverything => match driver.resume_everything().await {
             Ok(()) => WorkflowEvent::Resumed,
             Err(error) => not_done(&command, &error, false),
@@ -876,9 +879,9 @@ async fn carry_out(parts: &Parts, driver: &WorkflowDriver, command: WorkflowComm
             wait,
             answer,
             content,
-            by: _,
+            by,
         } => match driver
-            .answer(run, wait.clone(), Who::Me, answer.clone(), *content)
+            .answer(run, wait.clone(), Who::Me, at(by), answer.clone(), *content)
             .await
         {
             Ok(()) => WorkflowEvent::Answered {
@@ -896,8 +899,17 @@ async fn carry_out(parts: &Parts, driver: &WorkflowDriver, command: WorkflowComm
     after
 }
 
+/// Where the person was, as a run's history keeps it.
+fn at(by: &PersonAt) -> ActedFrom {
+    match by {
+        PersonAt::ThisComputer => ActedFrom::ThisComputer,
+        PersonAt::Phone { device } => ActedFrom::phone(device),
+    }
+}
+
 /// One press of **Run**: the desk says whether the workflow may be run and as
 /// which version, and the driver's limits decide the rest.
+#[expect(clippy::too_many_arguments, reason = "every part of one press of Run")]
 async fn run_now(
     parts: &Parts,
     driver: &WorkflowDriver,
@@ -905,6 +917,7 @@ async fn run_now(
     workflow: &WorkflowId,
     seen: sovra_core::workflows::DefinitionHash,
     press: &str,
+    from: ActedFrom,
     scheduled_too: bool,
 ) -> WorkflowEvent {
     if !press_is_sound(press) {
@@ -923,6 +936,7 @@ async fn run_now(
         trigger: StartTrigger::ByHand {
             press: press.to_owned(),
             by: Who::Me,
+            from,
         },
         input: BTreeMap::new(),
     };
@@ -943,7 +957,8 @@ async fn run_now(
             .await
             .is_ok_and(|standing| !standing.on)
     {
-        if let Err(error) = driver.stop_run(run, Who::Me).await {
+        // The desk does not say where a workflow was turned off.
+        if let Err(error) = driver.stop_run(run, Who::Me, ActedFrom::ThisComputer).await {
             tracing::warn!(%run, %error, "a run of a workflow that was turned off could not be stopped");
         }
         return WorkflowEvent::Refused(command.refused(TURNED_OFF_MEANWHILE));
@@ -979,7 +994,11 @@ fn stopped(what: StopWhat, runs: Stopped, not_remembered: Option<String>) -> Wor
 /// The desk turned a workflow off: its runs in progress stop. The screens are
 /// told only when there was something to stop.
 async fn stop_turned_off(parts: &Parts, driver: &WorkflowDriver, workflow: WorkflowId) {
-    match driver.stop_workflow(&workflow, Who::Me).await {
+    // The desk does not say where a workflow was turned off.
+    match driver
+        .stop_workflow(&workflow, Who::Me, ActedFrom::ThisComputer)
+        .await
+    {
         Ok(runs) if runs.is_empty() => {}
         Ok(runs) => {
             tracing::info!(%workflow, runs = runs.len(), "a workflow was turned off; its runs stop");

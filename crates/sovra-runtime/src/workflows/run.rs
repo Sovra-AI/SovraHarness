@@ -593,7 +593,11 @@ impl Carrier {
                 // Already stopped: a second stop has nothing to add.
                 Ok(())
             } else {
-                match self.write(RunEvent::Stopped { by }).await {
+                let event = RunEvent::Stopped {
+                    by: by.who,
+                    from: by.from,
+                };
+                match self.write(event).await {
                     Ok(()) => Ok(()),
                     Err(halt) => {
                         let why = halt.for_caller();
@@ -619,11 +623,13 @@ impl Carrier {
             let event = match said {
                 Said::Answer {
                     by,
+                    from,
                     answer,
                     content,
                 } => RunEvent::WaitAnswered {
                     wait,
                     by,
+                    from,
                     answer,
                     content,
                 },

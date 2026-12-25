@@ -410,6 +410,7 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     use super::*;
+    use crate::workflows::acted_from::ActedFrom;
     use crate::workflows::run::{
         Answer, Effect, RunEvent, StartedBy, WaitId, fold, next, start, start_trial, wake_at,
     };
@@ -643,7 +644,10 @@ mod tests {
             RunId::from(run),
             trigger.clone(),
             BTreeMap::new(),
-            StartedBy::ByHand { by: Who::Me },
+            StartedBy::ByHand {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            },
         )
         .unwrap();
         RunState::default().entry(owner, Timestamp(at), started)
@@ -777,6 +781,7 @@ mod tests {
             RunEvent::WaitAnswered {
                 wait: wait.wait.clone(),
                 by: Who::Me,
+                from: ActedFrom::ThisComputer,
                 answer: Answer::Yes,
                 content: wait.content,
             },
@@ -1060,6 +1065,7 @@ mod tests {
                 press,
                 BTreeMap::new(),
                 Who::Me,
+                ActedFrom::ThisComputer,
             )
         } else {
             start(
@@ -1068,7 +1074,10 @@ mod tests {
                 RunId::from(run),
                 TriggerEventId::by_hand(press),
                 BTreeMap::new(),
-                StartedBy::ByHand { by: Who::Me },
+                StartedBy::ByHand {
+                    by: Who::Me,
+                    from: ActedFrom::ThisComputer,
+                },
             )
         }
         .unwrap();
@@ -1279,7 +1288,10 @@ mod tests {
         let trouble = stuck.open_wait();
         journals.push((stuck, Some(RunProgress::NeedsPerson)));
         let mut stopping = started(one_step("notify.show"), "stopping", "p5", 1_000, false);
-        stopping.write(RunEvent::Stopped { by: Who::Me });
+        stopping.write(RunEvent::Stopped {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        });
         journals.push((stopping, Some(RunProgress::Stopping)));
 
         // Ended, each way.
@@ -1293,7 +1305,10 @@ mod tests {
         to_its_end(&mut refused);
         journals.push((refused, None));
         let mut stopped = started(one_step("notify.show"), "stopped", "p8", 1_000, false);
-        stopped.write(RunEvent::Stopped { by: Who::Me });
+        stopped.write(RunEvent::Stopped {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        });
         to_its_end(&mut stopped);
         journals.push((stopped, None));
         let mut failed = started(one_try, "failed", "p9", 1_000, false);

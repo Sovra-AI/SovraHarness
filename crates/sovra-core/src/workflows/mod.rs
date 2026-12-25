@@ -6,6 +6,8 @@
 //!   **When**, a tree of steps, limits, a canonical form and the BLAKE3 hash
 //!   that is its identity. Values, their shapes, and the limits every other
 //!   file shares;
+//! - `acted_from.rs`: where a person was when they answered, stopped a run or
+//!   started one ([`ActedFrom`]): at this computer, or on a paired phone;
 //! - `address.rs`: where a step can go ([`Slot`]): a list of steps and a gap
 //!   in it, named the same way by the picture, the step list and every edit;
 //! - `start_time.rs`: when a workflow starts by the clock, in a stored form
@@ -55,6 +57,7 @@
 //! [`Reference`] (which step, which field), and a [`Template`] only substitutes
 //! such references into text.
 
+mod acted_from;
 mod actions;
 mod address;
 mod builtin;
@@ -76,6 +79,7 @@ mod view;
 #[cfg(test)]
 mod regressions;
 
+pub use acted_from::{ActedFrom, MAX_PHONE_NAME_CHARS, PhoneName};
 pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gaps};
 pub use address::{SequenceRef, Slot};
 pub use builtin::{

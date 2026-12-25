@@ -211,7 +211,10 @@ fn first_entry(
         RunId::from(run),
         trigger.clone(),
         BTreeMap::new(),
-        StartedBy::ByHand { by: Who::Me },
+        StartedBy::ByHand {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        },
     )
     .expect("the checker lets this workflow start");
     RunState::default().entry(owner, Timestamp(at), started)
@@ -527,6 +530,7 @@ async fn a_driver_runs_against_the_port_and_a_waiting_run_is_only_rows() {
         RunEvent::WaitAnswered {
             wait: wait.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer: Answer::Yes,
             content: wait.content,
         },
@@ -835,6 +839,7 @@ impl Driver<'_> {
         self.write(RunEvent::WaitAnswered {
             wait: wait.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer,
             content: wait.content,
         })
@@ -1079,6 +1084,7 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
             by: Who::Person {
                 name: "Sam".to_owned(),
             },
+            from: ActedFrom::ThisComputer,
             answer: Answer::Form {
                 values: BTreeMap::from([("amount".to_owned(), nested.clone())]),
             },
@@ -1087,6 +1093,7 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
         RunEvent::WaitAnswered {
             wait: trouble.wait,
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer: Answer::Decision {
                 choice: Choice::LeaveIt,
             },
@@ -1128,6 +1135,7 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
             by: Who::Person {
                 name: "Sam".to_owned(),
             },
+            from: ActedFrom::ThisComputer,
         },
         RunEvent::Finished {
             outcome: Outcome::Stopped {
@@ -1444,6 +1452,7 @@ async fn a_run_reads_back_the_same_at_every_position_after_the_store_is_reopened
                         RunEvent::WaitAnswered {
                             wait: open.wait.clone(),
                             by: Who::Me,
+                            from: ActedFrom::ThisComputer,
                             answer: Answer::Yes,
                             content: open.content,
                         }
@@ -2134,6 +2143,7 @@ async fn a_write_that_fails_half_way_leaves_no_part_of_itself() {
         RunEvent::WaitAnswered {
             wait: wait.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer: Answer::Yes,
             content: wait.content,
         },

@@ -40,7 +40,10 @@ impl Sim {
             RunId::from(run),
             trigger,
             BTreeMap::new(),
-            StartedBy::ByHand { by: Who::Me },
+            StartedBy::ByHand {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            },
         )
         .unwrap();
         let mut sim = Self {
@@ -142,6 +145,7 @@ impl Sim {
         self.push(RunEvent::WaitAnswered {
             wait: wait.wait.clone(),
             by,
+            from: ActedFrom::ThisComputer,
             answer,
             content: wait.content,
         })
@@ -344,7 +348,8 @@ fn a_no_ends_the_run() {
         sim.outcome(),
         Outcome::Refused {
             step: StepId::from("approve"),
-            by: Who::Me
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
         }
     );
     // A run that has ended waits for nobody.
@@ -1080,7 +1085,10 @@ fn the_journal_must_begin_with_a_start_and_end_with_a_finish() {
     assert_eq!(
         sim.push(RunEvent::Finished {
             outcome: Outcome::Stopped {
-                why: StopReason::ByPerson { by: Who::Me }
+                why: StopReason::ByPerson {
+                    by: Who::Me,
+                    from: ActedFrom::ThisComputer
+                }
             }
         }),
         Err(WorkflowError::OutOfTurn)
@@ -1089,7 +1097,10 @@ fn the_journal_must_begin_with_a_start_and_end_with_a_finish() {
     sim.finish_step(&planned, empty());
     assert_eq!(sim.outcome(), Outcome::Done);
     assert_eq!(
-        sim.push(RunEvent::Stopped { by: Who::Me }),
+        sim.push(RunEvent::Stopped {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer
+        }),
         Err(WorkflowError::RunFinished)
     );
     assert_eq!(
@@ -1421,15 +1432,25 @@ fn a_person_can_stop_a_run() {
     // While it waits for an answer.
     let mut sim = Sim::new(ask(OnExpiry::Refuse));
     sim.open_wait();
-    sim.push(RunEvent::Stopped { by: sam.clone() }).unwrap();
-    let why = StopReason::ByPerson { by: sam };
+    sim.push(RunEvent::Stopped {
+        by: sam.clone(),
+        from: ActedFrom::ThisComputer,
+    })
+    .unwrap();
+    let why = StopReason::ByPerson {
+        by: sam,
+        from: ActedFrom::ThisComputer,
+    };
     assert_eq!(
         sim.state().status(),
         RunStatus::Stopping { why: why.clone() }
     );
     assert_eq!(why.words(), "It was stopped by Sam.");
     assert_eq!(
-        sim.push(RunEvent::Stopped { by: Who::Me }),
+        sim.push(RunEvent::Stopped {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer
+        }),
         Err(WorkflowError::AlreadyStopping)
     );
     assert_eq!(sim.outcome(), Outcome::Stopped { why });
@@ -1437,7 +1458,11 @@ fn a_person_can_stop_a_run() {
     // While an action is running, the run waits to hear how it ended.
     let mut sim = at_step("message.send");
     let planned = sim.run_step();
-    sim.push(RunEvent::Stopped { by: Who::Me }).unwrap();
+    sim.push(RunEvent::Stopped {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+    })
+    .unwrap();
     assert_eq!(sim.next(), []);
     assert_eq!(
         wake_at(&sim.state(), &sim.definition),
@@ -1447,7 +1472,10 @@ fn a_person_can_stop_a_run() {
     assert_eq!(
         sim.outcome(),
         Outcome::Stopped {
-            why: StopReason::ByPerson { by: Who::Me }
+            why: StopReason::ByPerson {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer
+            }
         }
     );
     // The history still says that nobody knows whether it was sent.
@@ -1463,7 +1491,10 @@ fn a_limit_stops_a_run_exactly_as_a_person_does() {
         sim.answer(&wait, Who::Me, Answer::Yes).unwrap();
         sim.run_step()
     };
-    let by_person = StopReason::ByPerson { by: Who::Me };
+    let by_person = StopReason::ByPerson {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+    };
     let by_limit = StopReason::Limit {
         limit: LimitHit::Steps,
     };
@@ -1471,7 +1502,10 @@ fn a_limit_stops_a_run_exactly_as_a_person_does() {
         let mut sim = Sim::new(ask(OnExpiry::Refuse));
         let wait = sim.open_wait();
         sim.push(match &why {
-            StopReason::ByPerson { by } => RunEvent::Stopped { by: by.clone() },
+            StopReason::ByPerson { by, from } => RunEvent::Stopped {
+                by: by.clone(),
+                from: from.clone(),
+            },
             StopReason::Limit { limit } => RunEvent::LimitReached {
                 limit: limit.clone(),
             },
@@ -1485,6 +1519,7 @@ fn a_limit_stops_a_run_exactly_as_a_person_does() {
             RunEvent::WaitAnswered {
                 wait: wait.wait.clone(),
                 by: Who::Me,
+                from: ActedFrom::ThisComputer,
                 answer: Answer::Yes,
                 content: wait.content,
             },
@@ -1506,7 +1541,10 @@ fn a_limit_stops_a_run_exactly_as_a_person_does() {
             );
         }
         for event in [
-            RunEvent::Stopped { by: Who::Me },
+            RunEvent::Stopped {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            },
             RunEvent::LimitReached {
                 limit: LimitHit::RunTime,
             },
@@ -1828,7 +1866,10 @@ fn the_journal_takes_in_putting_a_step_back() {
     );
     // Nothing else is written to a run that has ended.
     assert_eq!(
-        sim.push(RunEvent::Stopped { by: Who::Me }),
+        sim.push(RunEvent::Stopped {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer
+        }),
         Err(WorkflowError::RunFinished)
     );
     // Putting back did not disturb how the run ended.
@@ -2002,7 +2043,10 @@ fn compare(left: Value, test: Comparison) -> Result<bool, String> {
         definition: definition.hash(),
         trigger: TriggerEventId::by_hand("press-1"),
         input: BTreeMap::new(),
-        started_by: StartedBy::ByHand { by: Who::Me },
+        started_by: StartedBy::ByHand {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        },
         started_at: Timestamp(0),
         deadline: Timestamp(1),
         actions: BTreeMap::new(),
@@ -2436,7 +2480,11 @@ fn random_run(definition: &Definition, seed: u64) -> Vec<JournalEntry> {
                 }
                 (_, 2) => sim.crash(),
                 (_, 3) => {
-                    sim.push(RunEvent::Stopped { by: Who::Me }).unwrap();
+                    sim.push(RunEvent::Stopped {
+                        by: Who::Me,
+                        from: ActedFrom::ThisComputer,
+                    })
+                    .unwrap();
                 }
                 _ => {
                     // Sleep until something is due, as a driver would.
@@ -2742,6 +2790,7 @@ fn every_kind_of_entry_has_a_name_in_the_saved_journal() {
             RunEvent::WaitAnswered {
                 wait: wait.clone(),
                 by: Who::Me,
+                from: ActedFrom::ThisComputer,
                 answer: Answer::Yes,
                 content: ContentHash::of(b"shown"),
             },
@@ -2789,7 +2838,13 @@ fn every_kind_of_entry_has_a_name_in_the_saved_journal() {
             },
             "limit_reached",
         ),
-        (RunEvent::Stopped { by: Who::Me }, "stopped"),
+        (
+            RunEvent::Stopped {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            },
+            "stopped",
+        ),
         (
             RunEvent::Finished {
                 outcome: Outcome::Done,
@@ -2902,7 +2957,10 @@ fn unchecked(definition: Definition) -> Sim {
         definition: definition.hash(),
         trigger: TriggerEventId::by_hand("press-1"),
         input: BTreeMap::new(),
-        started_by: StartedBy::ByHand { by: Who::Me },
+        started_by: StartedBy::ByHand {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        },
         run_time_ms: definition.limits.run_time_ms,
         actions: definition
             .actions()
@@ -3501,7 +3559,10 @@ fn a_workflow_with_a_blank_never_starts_and_a_blank_is_never_handed_to_an_action
         RunId::from("run-1"),
         TriggerEventId::by_hand("press-1"),
         BTreeMap::new(),
-        StartedBy::ByHand { by: Who::Me },
+        StartedBy::ByHand {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        },
     );
     assert_eq!(
         refused,
@@ -3772,7 +3833,10 @@ fn what_a_run_is_started_with_is_bounded() {
             RunId::from("run-1"),
             TriggerEventId::by_hand("press-1"),
             input,
-            StartedBy::ByHand { by: Who::Me },
+            StartedBy::ByHand {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            },
         )
     };
     let started = begin(largest_values()).unwrap();
@@ -3846,7 +3910,10 @@ fn what_a_run_is_started_with_is_bounded() {
             RunId::from("run-1"),
             TriggerEventId::by_hand("press-1"),
             BTreeMap::new(),
-            StartedBy::ByHand { by: Who::Me },
+            StartedBy::ByHand {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer
+            },
         ),
         Err(WorkflowError::EntryTooLarge)
     );
@@ -4033,6 +4100,7 @@ fn the_largest_of_every_kind() -> Vec<RunEvent> {
             by: Who::Person {
                 name: worst_text(40),
             },
+            from: ActedFrom::ThisComputer,
             answer: Answer::Form {
                 values: largest_values(),
             },
@@ -4065,6 +4133,7 @@ fn the_largest_of_every_kind() -> Vec<RunEvent> {
             by: Who::Person {
                 name: worst_text(40),
             },
+            from: ActedFrom::ThisComputer,
         },
         RunEvent::Finished {
             outcome: Outcome::StoppedByStep {
@@ -4170,3 +4239,6 @@ fn the_journal_refuses_an_entry_that_is_too_large_in_plain_words() {
 
 // A trial run: the run behind **Try it**.
 mod trial;
+
+// Where a person was when they acted.
+mod acted_from;

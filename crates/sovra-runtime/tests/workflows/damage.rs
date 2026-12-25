@@ -1,7 +1,7 @@
 //! A run whose journal lost or changed an entry is listed as damaged and left
 //! exactly as it is: never carried on, never written to.
 
-use sovra_core::workflows::{Answer, JournalEntry, RunId, Who, WorkflowId};
+use sovra_core::workflows::{ActedFrom, Answer, JournalEntry, RunId, Who, WorkflowId};
 use sovra_runtime::workflows::{DriverError, SetAsideWhy};
 
 use super::support::{
@@ -64,7 +64,9 @@ async fn is_set_aside_and_left_alone(rig: &Rig, hurt: &RunId, well: &RunId, expe
         "{turned_away:?}"
     );
     assert!(matches!(
-        driver.stop_run(hurt, Who::Me).await,
+        driver
+            .stop_run(hurt, Who::Me, ActedFrom::ThisComputer)
+            .await,
         Err(DriverError::SetAside { .. })
     ));
     // Every time it was waiting for comes and goes.

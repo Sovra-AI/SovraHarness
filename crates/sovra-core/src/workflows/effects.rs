@@ -230,7 +230,7 @@ pub(super) fn folder_name(location: &str) -> &str {
 ///
 /// Core carries no Unicode tables, so these are the ranges themselves. A
 /// character that is added to Unicode later is not here until it is added.
-fn does_not_show(letter: char) -> bool {
+pub(super) fn does_not_show(letter: char) -> bool {
     matches!(
         u32::from(letter),
         0x00AD

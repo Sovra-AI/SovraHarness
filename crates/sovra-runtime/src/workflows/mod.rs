@@ -31,8 +31,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sovra_core::workflows::{
-    ActionCatalogue, ActionRunner, Definition, DefinitionHash, NotRunReason, Outcome, RunId,
-    RunState, RunView, TrialNote, TrialResult, TriggerEventId, Value, Who, WorkflowError,
+    ActedFrom, ActionCatalogue, ActionRunner, Definition, DefinitionHash, NotRunReason, Outcome,
+    RunId, RunState, RunView, TrialNote, TrialResult, TriggerEventId, Value, Who, WorkflowError,
     WorkflowId, WorkflowStore,
 };
 use sovra_core::{LocalZone, Timestamp};
@@ -221,7 +221,12 @@ pub enum StartTrigger {
     /// One press of **Run**. `press` is minted once, where the button is
     /// pressed, and carried unchanged through every hop: the same press
     /// delivered twice is then still one run.
-    ByHand { press: String, by: Who },
+    ByHand {
+        press: String,
+        by: Who,
+        /// Where they pressed it.
+        from: ActedFrom,
+    },
     /// The moment a scheduled run was due.
     AtATime { due_at: Timestamp },
 }
@@ -273,6 +278,8 @@ pub struct TrialRequest {
     /// one press id are two things: each claims a name of its own.
     pub press: String,
     pub by: Who,
+    /// Where they pressed it.
+    pub from: ActedFrom,
     pub input: BTreeMap<String, Value>,
 }
 
@@ -471,6 +478,8 @@ pub struct DriverReport {
     pub owner: u64,
     /// Who stopped everything, while everything is stopped.
     pub everything_stopped: Option<Who>,
+    /// Where they were when they did, while everything is stopped.
+    pub everything_stopped_from: Option<ActedFrom>,
     /// Tasks carrying a run right now. A waiting run has none.
     pub run_tasks: usize,
     /// Runs in progress the driver knows of, waiting ones included. Each

@@ -704,6 +704,7 @@ mod tests {
     use crate::Timestamp;
     use crate::time_zone::LocalZone;
     use crate::workflows::WorkflowError;
+    use crate::workflows::acted_from::ActedFrom;
     use crate::workflows::actions::{ActionCall, ActionOutcome};
     use crate::workflows::check::{Finding, FindingKind, Severity, check};
     use crate::workflows::definition::{
@@ -921,7 +922,10 @@ mod tests {
                 RunId::from("run-1"),
                 TriggerEventId::by_hand("press-1"),
                 BTreeMap::new(),
-                StartedBy::ByHand { by: Who::Me },
+                StartedBy::ByHand {
+                    by: Who::Me,
+                    from: ActedFrom::ThisComputer,
+                },
             )
             .expect("the checker lets this workflow start");
             let mut run = Self {
@@ -1057,7 +1061,10 @@ mod tests {
                         RunId::from("run-1"),
                         TriggerEventId::by_hand("press-1"),
                         BTreeMap::new(),
-                        StartedBy::ByHand { by: Who::Me },
+                        StartedBy::ByHand {
+                            by: Who::Me,
+                            from: ActedFrom::ThisComputer
+                        },
                     ),
                     Err(WorkflowError::NotReady(_))
                 ));
@@ -1943,6 +1950,7 @@ mod tests {
         run.write(RunEvent::WaitAnswered {
             wait: wait.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer: Answer::Yes,
             content: wait.content,
         });
@@ -2204,7 +2212,10 @@ mod tests {
             definition: definition.hash(),
             trigger: TriggerEventId::by_hand("press-1"),
             input: BTreeMap::new(),
-            started_by: StartedBy::ByHand { by: Who::Me },
+            started_by: StartedBy::ByHand {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            },
             run_time_ms: definition.limits.run_time_ms,
             actions: definition
                 .actions()

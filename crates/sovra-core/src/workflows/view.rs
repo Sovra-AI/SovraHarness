@@ -866,7 +866,7 @@ mod tests {
         );
         assert_eq!(
             run_view(&trial.state(), &trial.definition).status,
-            "It ended because you said no."
+            "You said no, so it ended."
         );
     }
 

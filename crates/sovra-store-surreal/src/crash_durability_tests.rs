@@ -936,6 +936,7 @@ fn journal_step(
                 &press,
                 BTreeMap::new(),
                 Who::Me,
+                ActedFrom::ThisComputer,
             )
         } else {
             start(
@@ -944,7 +945,10 @@ fn journal_step(
                 journal_run(number),
                 TriggerEventId::by_hand(&press),
                 BTreeMap::new(),
-                StartedBy::ByHand { by: Who::Me },
+                StartedBy::ByHand {
+                    by: Who::Me,
+                    from: ActedFrom::ThisComputer,
+                },
             )
         }
         .expect("the checker lets the journal workflow start");
@@ -976,6 +980,7 @@ fn journal_step(
         let answered = RunEvent::WaitAnswered {
             wait: open.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer,
             content: open.content,
         };

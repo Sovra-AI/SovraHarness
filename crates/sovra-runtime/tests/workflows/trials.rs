@@ -6,8 +6,8 @@
 //! when it is dropped with one). So each test here also proves that.
 
 use sovra_core::workflows::{
-    Answer, Asked, Definition, EffectClass, Outcome, Overlap, RunEvent, RunId, StepId, StepState,
-    StopReason, TrialNoteKind, Who, WorkflowError, Would,
+    ActedFrom, Answer, Asked, Definition, EffectClass, Outcome, Overlap, RunEvent, RunId, StepId,
+    StepState, StopReason, TrialNoteKind, Who, WorkflowError, Would,
 };
 use sovra_runtime::workflows::{
     DriverError, NotRunWhy, StartOutcome, TRIAL_COPY_GONE, TrialStarted, WorkflowDriver,
@@ -232,13 +232,19 @@ async fn a_trial_that_is_stopped_ends_as_a_trial_and_says_nothing_was_changed() 
     let run = rig.try_it(&driver, "pay", "press-1").await;
     question(&driver, &run).await;
 
-    driver.stop_run(&run, Who::Me).await.unwrap();
+    driver
+        .stop_run(&run, Who::Me, ActedFrom::ThisComputer)
+        .await
+        .unwrap();
     let outcome = ended(&driver, &run).await;
     assert_eq!(
         outcome,
         Outcome::Trial {
             end: Box::new(Outcome::Stopped {
-                why: StopReason::ByPerson { by: Who::Me }
+                why: StopReason::ByPerson {
+                    by: Who::Me,
+                    from: ActedFrom::ThisComputer
+                }
             }),
             would_stop_at: 0,
         }
@@ -246,7 +252,7 @@ async fn a_trial_that_is_stopped_ends_as_a_trial_and_says_nothing_was_changed() 
     let over = driver.run(&run).await.unwrap();
     assert_eq!(
         over.status_words(),
-        "Stopped. Nothing was changed. It was stopped by me."
+        "Stopped. Nothing was changed. You stopped it."
     );
     let result = over.trial_result.expect("an ended trial says how it went");
     assert!(!result.worked);
@@ -586,7 +592,10 @@ async fn nothing_is_tried_while_everything_is_stopped_and_a_trial_going_is_stopp
     let going = rig.try_it(&driver, "hello", "try-1").await;
     question(&driver, &going).await;
 
-    let stopped = driver.stop_everything(Who::Me).await.unwrap();
+    let stopped = driver
+        .stop_everything(Who::Me, ActedFrom::ThisComputer)
+        .await
+        .unwrap();
     assert_eq!(stopped.runs, [(going.clone(), Ok(()))]);
     assert!(matches!(
         ended(&driver, &going).await,

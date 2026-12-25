@@ -39,6 +39,7 @@ Every file in the module, and what it owns.
 | --- | --- |
 | `mod.rs` | What the module shows to the rest of Sovra, and `WorkflowError`: everything that can be refused, in words a person can read |
 | `definition.rs` | A workflow as data: one **When**, a tree of steps, limits, the canonical form and its hash. Values and their shapes. The limits every other file shares |
+| `acted_from.rs` | Where a person was when they answered, stopped a run or started one: at this computer, or on a paired phone (`ActedFrom`) |
 | `address.rs` | Where a step can go: a list of steps and a gap in it (`Slot`). The picture, the step list and every edit name a place this way |
 | `start_time.rs` | When a workflow starts by the clock, in a stored form of its own |
 | `effects.rs` | What an action declares: its sentence, its inputs and which of them are places, its result, its class, its undo. What text with a meaning must be. How an undo is filled in. The catalogue of actions |
@@ -105,6 +106,41 @@ flowchart LR
   indexes exactly that list, and `wake_at` is the earliest of it. Past a
   running action's deadline `next` returns `GiveUpWaiting`, and the driver
   writes that no answer came.
+
+## Who acted, and where they were
+
+Every entry that records a person acting says who (`by`) and, beside that,
+where they were (`from`, an `ActedFrom`): at this computer, or on a paired
+phone with the name the person gave it.
+
+| Where it is recorded | The entry or value |
+| --- | --- |
+| An answer | `WaitAnswered`, and the ending when the answer was no (`Outcome::Refused`) |
+| A stop | `Stopped`, and the reason the run ends with (`StopReason::ByPerson`) |
+| A start by hand, and a try | `StartedBy::ByHand` in the first entry |
+
+- **The phone is never a kind of person.** Who may answer a question is
+  decided by `by` alone. The person this Sovra belongs to is the same person
+  on their phone, so a question put to them can be answered there, and the
+  history does not say that a stranger acted.
+- **It is left out of the saved form at this computer.** So a history written
+  before this was recorded reads as it did, letter for letter, under the same
+  hashes. A test holds entries saved then, with their hashes from then.
+- **A phone's name comes from another device** (`PhoneName`). It is put on one
+  line, loses characters that do not show, and is cut to
+  `MAX_PHONE_NAME_CHARS` (60) letters. It is never refused.
+- **A sentence says it only when there is something to say.**
+
+| What happened | The sentence | From a phone |
+| --- | --- | --- |
+| You stopped it | "You stopped it." | "You stopped it, from Sam's phone." |
+| Someone else did | "It was stopped by Sam." | "It was stopped by Sam, from Sam's phone." |
+| You said no | "You said no, so it ended." | "You said no from Sam's phone, so it ended." |
+| Someone else did | "It ended because Sam said no." | "It ended because Sam said no, from Sam's phone." |
+
+**Not recorded: where a workflow was turned off.** Turning one off stops its
+runs, and the desk's command for it does not say where the person was. Those
+runs read "You stopped it.", also when it was turned off from a phone.
 
 ## Everything in an entry is bounded
 
@@ -1164,15 +1200,17 @@ the action catalogue, a `DefinitionSource`, a clock and a few waiting times.
 
 ### What a caller can do
 
-Every method is on `WorkflowDriver`, which is cheap to clone.
+Every method is on `WorkflowDriver`, which is cheap to clone. `by` is who
+does it and `from` is where they are
+([Who acted, and where they were](#who-acted-and-where-they-were)).
 
 | Method | Does |
 | --- | --- |
 | `start_run(StartRequest)` | Starts a run of one version of a workflow for one event: a press by hand with its press id, or a time it was due |
-| `answer(run, wait, by, answer, content)` | Answers an open question: who, what, and the hash of the question they were shown |
-| `stop_run(run, by)` | Stops one run |
-| `stop_workflow(workflow, by)` | Stops every run of one workflow that is in progress |
-| `stop_everything(by)` and `resume_everything()` | Stops every run and refuses every start, until told otherwise |
+| `answer(run, wait, by, from, answer, content)` | Answers an open question: who, where they were, what, and the hash of the question they were shown |
+| `stop_run(run, by, from)` | Stops one run |
+| `stop_workflow(workflow, by, from)` | Stops every run of one workflow that is in progress |
+| `stop_everything(by, from)` and `resume_everything()` | Stops every run and refuses every start, until told otherwise |
 | `start_trial(TrialRequest)` | Tries a workflow: starts a trial run of the copy it is handed, for one press of **Try it** |
 | `finish_wait_now(run, wait)` | Treats an open question of a trial as unanswered now. Refused for a real run |
 | `run(run)` | One run read back as a `RunSnapshot`: its state, its steps as `RunView`, why its journal cannot be trusted when it cannot, whether it waits its turn, whether the driver set it aside, whether it is a trial, and for a trial that has ended what it worked out |
@@ -1260,8 +1298,8 @@ by the same task and the same loop as a real run. What differs:
 
 - **It is handed the copy it runs.** **Try it** runs the workflow as the
   person has it open, which need not be a kept version. `start_trial` takes
-  that copy (`TrialRequest`: the copy, a press id, who, and what the run is
-  started with). The workflow and the hash the trial keeps to are the copy's
+  that copy (`TrialRequest`: the copy, a press id, who and from where, and
+  what the run is started with). The workflow and the hash the trial keeps to are the copy's
   own. The driver keeps the copy in memory while the trial goes, and up to
   sixteen copies whose trials have ended, so a trial that has just ended can
   still be read back step by step.
@@ -1397,8 +1435,10 @@ longer start a step.
 - **"Stop everything" is remembered as a run.** The store port keeps runs and
   has no place for a setting. So stopping everything starts a marker run of a
   workflow called `sovra.stop-everything`, a name no person's workflow can
-  have, and letting workflows run again ends it. While a marker run is in
-  progress, every start is refused. A driver that starts and finds one stops
+  have, and letting workflows run again ends it. The marker's first entry says
+  who stopped everything and where they were, as any run started by hand does,
+  and `report()` gives both. While a marker run is in progress, every start is
+  refused. A driver that starts and finds one stops
   each run it takes over, which finishes a stop that a crash cut short.
 - **A marker that cannot be read keeps everything stopped.** Letting
   workflows run again is then refused with the reason.
@@ -2240,8 +2280,8 @@ nothing was changed:
 | Came to the end | "Finished. Nothing was changed." |
 | A **Stop** step | "Finished. Nothing was changed. It would say: …" |
 | A limit | "Stopped. Nothing was changed. It reached its limit on steps. A real run would stop here too." |
-| A person stopped it | "Stopped. Nothing was changed. It was stopped by me." |
-| A no | "Ended because you said no. Nothing was changed." |
+| A person stopped it | "Stopped. Nothing was changed. You stopped it." |
+| A no | "You said no, so it ended. Nothing was changed." |
 | Nobody answered | "Ended because nobody answered in time, and no answer counts as a no. Nothing was changed." |
 | A step could not be done | "Ended because a step could not be done. … Nothing was changed." |
 
@@ -2722,7 +2762,9 @@ presses again.
 
 Every one is a person's. `HelperRequest` turns into a desk command and never
 into one of these, so nothing that acts for Sovra's helper can start, stop or
-answer a run.
+answer a run. `by` says where the person is, at this computer or on which
+phone, and the run's history keeps it
+([Who acted, and where they were](#who-acted-and-where-they-were)).
 
 | `WorkflowCommand` | Does | Answered with |
 | --- | --- | --- |

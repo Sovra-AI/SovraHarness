@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 
 use sovra_core::group::ContentHash;
-use sovra_core::workflows::{Answer, WaitId, Who};
+use sovra_core::workflows::{ActedFrom, Answer, WaitId, Who};
 use tokio::sync::{Notify, oneshot};
 
 use super::DriverError;
@@ -22,8 +22,15 @@ const ANSWERS_WAITING: usize = 8;
 /// Callers that may wait on one stop. A stop is recorded once whoever asked.
 const STOP_CALLERS: usize = 16;
 
+/// Who pressed **Stop**, and where they were.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct StoppedBy {
+    pub(super) who: Who,
+    pub(super) from: ActedFrom,
+}
+
 pub(super) struct StopAsk {
-    pub(super) by: Who,
+    pub(super) by: StoppedBy,
     pub(super) replies: Vec<Reply>,
 }
 
@@ -32,6 +39,8 @@ pub(super) enum Said {
     /// A person's answer.
     Answer {
         by: Who,
+        /// Where they answered.
+        from: ActedFrom,
         answer: Answer,
         /// The hash of the question the person was shown.
         content: ContentHash,
@@ -57,7 +66,7 @@ pub(super) struct Pending {
 }
 
 impl Pending {
-    pub(super) fn stop(by: Who, reply: Option<Reply>) -> Self {
+    pub(super) fn stop(by: StoppedBy, reply: Option<Reply>) -> Self {
         Self {
             stop: Some(StopAsk {
                 by,
@@ -85,8 +94,8 @@ impl Pending {
         self.stop.is_none() && !self.wake && self.answers.is_empty()
     }
 
-    /// Adds `more`. The first stop keeps its name; later callers wait on the
-    /// same stop. Whatever does not fit is told so at once.
+    /// Adds `more`. The first stop keeps its name and its place; later
+    /// callers wait on the same stop. Whatever does not fit is told so at once.
     pub(super) fn merge(&mut self, more: Self) {
         self.wake |= more.wake;
         if let Some(stop) = more.stop {

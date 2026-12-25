@@ -32,6 +32,7 @@ pub use trial::{
 };
 
 use super::WorkflowError;
+use super::acted_from::ActedFrom;
 use super::check::{check, place_noun};
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, CHOICE, Comparison, ConnectionKind, Definition,
@@ -228,8 +229,15 @@ fn length(count: usize) -> [u8; 8] {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartedBy {
-    ByHand { by: Who },
-    AtATime { due_at: Timestamp },
+    ByHand {
+        by: Who,
+        /// Where they pressed it. Left out of the saved form at this computer.
+        #[serde(default, skip_serializing_if = "ActedFrom::is_this_computer")]
+        from: ActedFrom,
+    },
+    AtATime {
+        due_at: Timestamp,
+    },
 }
 
 /// What a question is about.
@@ -720,6 +728,9 @@ pub enum StopReason {
     /// A person pressed **Stop**.
     ByPerson {
         by: Who,
+        /// Where they pressed it.
+        #[serde(default, skip_serializing_if = "ActedFrom::is_this_computer")]
+        from: ActedFrom,
     },
     Limit {
         limit: LimitHit,
@@ -729,8 +740,32 @@ pub enum StopReason {
 impl StopReason {
     pub fn words(&self) -> String {
         match self {
-            Self::ByPerson { by } => format!("It was stopped by {}.", by.words()),
+            Self::ByPerson { by, from } => {
+                let from = from
+                    .words()
+                    .map_or_else(String::new, |from| format!(", {from}"));
+                match by {
+                    Who::Me => format!("You stopped it{from}."),
+                    Who::Person { name } => format!("It was stopped by {name}{from}."),
+                }
+            }
             Self::Limit { limit } => limit.words(),
+        }
+    }
+}
+
+/// That a person said no, and that the run ended with it. `ended` starts the
+/// sentence about someone else: "It ended", or "Ended" for a trial.
+fn said_no_words(ended: &str, by: &Who, from: &ActedFrom) -> String {
+    let from = from.words();
+    match by {
+        Who::Me => {
+            let from = from.map_or_else(String::new, |from| format!(" {from}"));
+            format!("You said no{from}, so it ended.")
+        }
+        Who::Person { name } => {
+            let from = from.map_or_else(String::new, |from| format!(", {from}"));
+            format!("{ended} because {name} said no{from}.")
         }
     }
 }
@@ -754,6 +789,9 @@ pub enum Outcome {
     Refused {
         step: StepId,
         by: Who,
+        /// Where they answered.
+        #[serde(default, skip_serializing_if = "ActedFrom::is_this_computer")]
+        from: ActedFrom,
     },
     /// Nobody answered in time, and silence counts as no.
     NobodyAnswered {
@@ -827,10 +865,9 @@ impl Outcome {
                     limit.words()
                 ),
             },
-            Self::Refused { by, .. } => match by {
-                Who::Me => format!("Ended because you said no. {nothing}"),
-                Who::Person { name } => format!("Ended because {name} said no. {nothing}"),
-            },
+            Self::Refused { by, from, .. } => {
+                format!("{} {nothing}", said_no_words("Ended", by, from))
+            }
             Self::NobodyAnswered { .. } => format!(
                 "Ended because nobody answered in time, and no answer counts as a no. {nothing}"
             ),
@@ -864,11 +901,12 @@ impl Outcome {
             Self::Trial { end, would_stop_at } => Self::trial_words(end, *would_stop_at),
             Self::Done => "It finished. Every step that should run has run.".to_owned(),
             Self::StoppedByStep { message, .. } => format!("It finished and said: {message}"),
-            Self::Stopped { why } => format!("It was stopped. {}", why.words()),
-            Self::Refused { by, .. } => match by {
-                Who::Me => "It ended because you said no.".to_owned(),
-                Who::Person { name } => format!("It ended because {name} said no."),
+            Self::Stopped { why } => match why {
+                // Who stopped it already says that it was stopped.
+                StopReason::ByPerson { .. } => why.words(),
+                StopReason::Limit { .. } => format!("It was stopped. {}", why.words()),
             },
+            Self::Refused { by, from, .. } => said_no_words("It ended", by, from),
             Self::NobodyAnswered { .. } => {
                 "It ended because nobody answered in time, and no answer counts as a no.".to_owned()
             }
@@ -957,6 +995,10 @@ pub enum RunEvent {
     WaitAnswered {
         wait: WaitId,
         by: Who,
+        /// Where they answered: at this computer, or on a paired phone.
+        /// Who may answer is a matter of `by` alone.
+        #[serde(default, skip_serializing_if = "ActedFrom::is_this_computer")]
+        from: ActedFrom,
         answer: Answer,
         /// The [`WaitOpened::content`] the person was shown.
         content: ContentHash,
@@ -993,6 +1035,9 @@ pub enum RunEvent {
     /// A person pressed **Stop** and the run starts nothing more.
     Stopped {
         by: Who,
+        /// Where they pressed it.
+        #[serde(default, skip_serializing_if = "ActedFrom::is_this_computer")]
+        from: ActedFrom,
     },
     Finished {
         outcome: Outcome,
@@ -1298,6 +1343,7 @@ pub struct Undo {
 pub(super) enum WaitEnd {
     Answered {
         by: Who,
+        from: ActedFrom,
         answer: Answer,
     },
     Expired,
@@ -2131,9 +2177,10 @@ impl RunState {
             RunEvent::WaitAnswered {
                 wait,
                 by,
+                from,
                 answer,
                 content,
-            } => self.on_answered(wait, by, answer, content, entry.at)?,
+            } => self.on_answered(wait, by, from, answer, content, entry.at)?,
             RunEvent::WaitExpired { wait } => self.on_wait_expired(wait, entry.at, false)?,
             RunEvent::WaitCutShort { wait } => {
                 if !self.is_trial() {
@@ -2204,8 +2251,11 @@ impl RunState {
                     limit: limit.clone(),
                 });
             }
-            RunEvent::Stopped { by } => {
-                self.halted = Some(StopReason::ByPerson { by: by.clone() });
+            RunEvent::Stopped { by, from } => {
+                self.halted = Some(StopReason::ByPerson {
+                    by: by.clone(),
+                    from: from.clone(),
+                });
             }
             RunEvent::Finished { outcome } => {
                 // A run does not end while its own driver is in the middle of
@@ -2554,6 +2604,7 @@ impl RunState {
         &mut self,
         wait: &WaitId,
         by: &Who,
+        from: &ActedFrom,
         answer: &Answer,
         content: &ContentHash,
         at: Timestamp,
@@ -2572,6 +2623,7 @@ impl RunState {
         if *content != opened.content {
             return Err(WorkflowError::ContentChanged);
         }
+        // The person decides this, and never where they were.
         if !opened.who.contains(by) {
             return Err(WorkflowError::NotAllowedToAnswer);
         }
@@ -2582,6 +2634,7 @@ impl RunState {
         }
         state.end = Some(WaitEnd::Answered {
             by: by.clone(),
+            from: from.clone(),
             answer: answer.clone(),
         });
         state.ended_at = Some(at);
@@ -2944,7 +2997,7 @@ pub fn start(
 ///
 /// `press` is the id of one press of **Try it**, minted where the button is
 /// pressed, as for [`TriggerEventId::by_hand`]. A trial is always started by
-/// hand, whatever the workflow's own **When** is.
+/// hand, whatever the workflow's own **When** is: `by` whom, and `from` where.
 ///
 /// Refused exactly when [`start`] would refuse: a workflow that may not be
 /// turned on cannot be tried either.
@@ -2955,6 +3008,7 @@ pub fn start_trial(
     press: &str,
     input: BTreeMap<String, Value>,
     by: Who,
+    from: ActedFrom,
 ) -> Result<RunEvent, WorkflowError> {
     first_entry(
         definition,
@@ -2962,7 +3016,7 @@ pub fn start_trial(
         run,
         TriggerEventId::trying(press),
         input,
-        StartedBy::ByHand { by },
+        StartedBy::ByHand { by, from },
         Some(TrialFacts::of(definition, catalogue)),
     )
 }
@@ -3710,9 +3764,11 @@ impl<'a> Walk<'a> {
             Some(WaitEnd::Answered {
                 answer: Answer::No,
                 by,
+                from,
             }) => finish(Outcome::Refused {
                 step: step.id.clone(),
                 by: by.clone(),
+                from: from.clone(),
             }),
             // A workflow's own question is never settled by a driver; if a
             // journal says so, the step is treated as answered.

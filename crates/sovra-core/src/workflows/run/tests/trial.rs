@@ -43,6 +43,7 @@ fn tried_as(definition: Definition, actions: &ActionCatalogue, run: &str) -> Sim
         "press-1",
         BTreeMap::new(),
         Who::Me,
+        ActedFrom::ThisComputer,
     )
     .unwrap_or_else(|why| panic!("the checker refuses this workflow: {why}"));
     begun(definition, started)
@@ -68,7 +69,10 @@ fn unchecked_start(definition: &Definition, actions: &ActionCatalogue) -> RunEve
         definition: definition.hash(),
         trigger: TriggerEventId::trying("press-1"),
         input: BTreeMap::new(),
-        started_by: StartedBy::ByHand { by: Who::Me },
+        started_by: StartedBy::ByHand {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        },
         run_time_ms: definition.limits.run_time_ms,
         actions: facts_to_record(definition, actions),
         trial: Some(TrialFacts::of(definition, actions)),
@@ -793,7 +797,7 @@ fn a_question_is_asked_for_real_and_its_yes_covers_what_the_step_would_do() {
     let outcome = sim.outcome();
     assert_eq!(
         outcome.words(),
-        "Ended because you said no. Nothing was changed."
+        "You said no, so it ended. Nothing was changed."
     );
     assert!(!trial_result(&sim.state(), &sim.definition).unwrap().worked);
 }
@@ -1388,6 +1392,7 @@ fn a_trial_is_started_by_hand_under_a_name_of_its_own() {
         "press-1",
         BTreeMap::new(),
         Who::Me,
+        ActedFrom::ThisComputer,
     )
     .unwrap();
     let RunEvent::Started {
@@ -1404,13 +1409,22 @@ fn a_trial_is_started_by_hand_under_a_name_of_its_own() {
     assert_eq!(trigger.as_str(), "try:press-1");
     assert_ne!(*trigger, TriggerEventId::by_hand("press-1"));
     assert!(trigger.is_trying() && !TriggerEventId::by_hand("press-1").is_trying());
-    assert_eq!(*started_by, StartedBy::ByHand { by: Who::Me });
+    assert_eq!(
+        *started_by,
+        StartedBy::ByHand {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer
+        }
+    );
     assert!(trial.is_some());
     // A workflow on a schedule is tried by hand all the same.
     let scheduled = tried(invoices());
     assert_eq!(
         scheduled.state().started_by(),
-        Some(&StartedBy::ByHand { by: Who::Me })
+        Some(&StartedBy::ByHand {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer
+        })
     );
     // A workflow that may not be turned on cannot be tried either.
     let mut blank = one_step("notify.show");
@@ -1430,7 +1444,8 @@ fn a_trial_is_started_by_hand_under_a_name_of_its_own() {
             RunId::from("try-1"),
             "press-1",
             BTreeMap::new(),
-            Who::Me
+            Who::Me,
+            ActedFrom::ThisComputer,
         ),
         Err(WorkflowError::NotReady(_))
     ));
@@ -1443,7 +1458,10 @@ fn a_trial_is_started_by_hand_under_a_name_of_its_own() {
             RunId::from("run-1"),
             TriggerEventId::trying("press-1"),
             BTreeMap::new(),
-            StartedBy::ByHand { by: Who::Me },
+            StartedBy::ByHand {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer
+            },
         ),
         Err(WorkflowError::NotATrialStart)
     );
@@ -1496,7 +1514,10 @@ fn a_trial_is_started_by_hand_under_a_name_of_its_own() {
             RunId::from("try-1"),
             TriggerEventId::by_hand("press-1"),
             BTreeMap::new(),
-            StartedBy::ByHand { by: Who::Me },
+            StartedBy::ByHand {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            },
         )
         .unwrap(),
     );
@@ -2032,6 +2053,7 @@ fn tried_either_way(definition: &Definition, actions: &ActionCatalogue) -> (Sim,
         "press-1",
         BTreeMap::new(),
         Who::Me,
+        ActedFrom::ThisComputer,
     ) {
         Ok(started) => (begun(definition.clone(), started), true),
         Err(_) => (tried_unchecked(definition.clone(), actions), false),
@@ -2165,7 +2187,12 @@ fn drive(sim: &mut Sim, actions: &ActionCatalogue, runner: &OnlyLooks, seed: u64
                     sim.push(cut).unwrap();
                 }
                 (_, 2) => sim.crash(),
-                (_, 3) => sim.push(RunEvent::Stopped { by: Who::Me }).unwrap(),
+                (_, 3) => sim
+                    .push(RunEvent::Stopped {
+                        by: Who::Me,
+                        from: ActedFrom::ThisComputer,
+                    })
+                    .unwrap(),
                 _ => {
                     let wake = wake_at(&state, &sim.definition);
                     sim.now = wake.map_or(sim.now + HOUR, |at| at.0.max(sim.now + 1));
@@ -2409,21 +2436,32 @@ fn a_real_run_takes_nothing_that_belongs_to_a_trial() {
         }
     );
     let ending = trial.state().ending(Outcome::Stopped {
-        why: StopReason::ByPerson { by: Who::Me },
+        why: StopReason::ByPerson {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        },
     });
     assert_eq!(
         trial.state().check(&trial.entry(ending)),
         Err(WorkflowError::OutOfTurn),
         "nobody stopped it"
     );
-    trial.push(RunEvent::Stopped { by: Who::Me }).unwrap();
+    trial
+        .push(RunEvent::Stopped {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        })
+        .unwrap();
     let ending = trial.state().ending(Outcome::Stopped {
-        why: StopReason::ByPerson { by: Who::Me },
+        why: StopReason::ByPerson {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        },
     });
     trial.push(ending).unwrap();
     assert_eq!(
         trial.state().outcome().unwrap().words(),
-        "Stopped. Nothing was changed. It was stopped by me."
+        "Stopped. Nothing was changed. You stopped it."
     );
     // The words of a real run are as they were.
     assert_eq!(
@@ -2450,6 +2488,7 @@ fn every_way_a_trial_ends_says_that_nothing_was_changed() {
                 by: Who::Person {
                     name: "Sam".to_owned(),
                 },
+                from: ActedFrom::ThisComputer,
             },
             "Ended because Sam said no. Nothing was changed.",
         ),
