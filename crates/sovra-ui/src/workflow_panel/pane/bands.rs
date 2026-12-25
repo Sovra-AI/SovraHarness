@@ -22,6 +22,7 @@ impl WorkflowPane {
         let t = design::tokens(cx);
         let waiting = view.proposals.len();
         let id = proposal.id;
+        let seen = view.hash;
         let answer = |label: &'static str, name: &'static str, accept: bool| {
             // The same size and the same look: saying no is as easy as yes.
             design::button(name, label, cx)
@@ -33,6 +34,7 @@ impl WorkflowPane {
                                 DeskCommand::AcceptProposal {
                                     id: workflow,
                                     proposal: id,
+                                    seen,
                                 }
                             } else {
                                 DeskCommand::DeclineProposal {

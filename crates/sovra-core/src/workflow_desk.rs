@@ -143,6 +143,11 @@ pub enum DeskCommand {
     AcceptProposal {
         id: WorkflowId,
         proposal: ProposalId,
+        /// The workflow the person was looking at when they read the
+        /// suggestion. It is refused when the workflow has changed since: the
+        /// same edits on top of another workflow are another change than the
+        /// one they read.
+        seen: DefinitionHash,
     },
     /// The person says no to a waiting suggestion.
     DeclineProposal {
@@ -468,6 +473,10 @@ pub fn decide(
 // ---------------------------------------------------------------------------
 // When a workflow may be turned on
 // ---------------------------------------------------------------------------
+
+/// What a person is told when they accept a suggestion for a workflow that
+/// has changed since they read it.
+pub const CHANGED_WHILE_READING: &str = "This workflow changed while you were reading. Look again.";
 
 /// What a person is told when a workflow has not been tried as it is now.
 pub const TRY_IT_FIRST: &str = "Try it once before you turn it on. Press Try it.";

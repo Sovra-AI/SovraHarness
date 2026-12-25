@@ -2345,6 +2345,7 @@ fn a_suggestion_is_shown_with_what_it_widens_and_accepted_declined_or_dropped(
         [DeskCommand::AcceptProposal {
             id: model.id(),
             proposal: next.id,
+            seen: view.hash,
         }]
     );
     let stored = model.record.take_proposal(next.id).unwrap();

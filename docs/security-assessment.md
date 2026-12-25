@@ -956,6 +956,7 @@ Three of these only put another back and cannot be steps.
   change by the helper becomes a suggestion that only the person accepts
   ([`edit.rs`](../crates/sovra-core/src/workflows/edit.rs)). Tests:
   `a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted`,
+  `a_suggestion_is_accepted_only_for_the_workflow_it_was_read_beside`,
   `a_question_that_is_removed_moved_or_weakened_is_a_widening`.
 - **A run keeps to the version that was turned on.** The desk hands out that version by
   its hash and never the copy being edited. Tests:

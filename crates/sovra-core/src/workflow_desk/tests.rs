@@ -389,6 +389,7 @@ fn every_command() -> Vec<DeskCommand> {
         DeskCommand::AcceptProposal {
             id: id.clone(),
             proposal: ProposalId(0),
+            seen: says_hello().hash(),
         },
         DeskCommand::DeclineProposal {
             id: id.clone(),

@@ -874,6 +874,7 @@ fn a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted() {
         DeskCommand::AcceptProposal {
             id: id.clone(),
             proposal,
+            seen: view.hash,
         },
     );
     let DeskEvent::ProposalSettled {
@@ -906,11 +907,78 @@ fn a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted() {
     assert_eq!(step_names(&undone), ["hello"]);
 
     // Accepting it twice is refused: it no longer waits.
-    send(&client, DeskCommand::AcceptProposal { id, proposal });
+    send(
+        &client,
+        DeskCommand::AcceptProposal {
+            id,
+            proposal,
+            seen: undone.hash,
+        },
+    );
     assert_eq!(
         refusal(next_desk(&events)).reasons,
         ["That suggestion is no longer waiting."]
     );
+    stop(&client, &events);
+}
+
+#[test]
+fn a_suggestion_is_accepted_only_for_the_workflow_it_was_read_beside() {
+    let (client, events) = started();
+    let base = hello_on(&client, &events);
+    let id = base.id.clone();
+    let DeskEvent::ProposalWaiting {
+        view: read,
+        proposal,
+    } = edit_as(
+        &client,
+        &events,
+        &id,
+        Proposer::Helper,
+        vec![add(1, notify("tell"))],
+    )
+    else {
+        panic!("waits");
+    };
+    // The workflow changes under the person's eyes. The suggestion still
+    // fits it, so it goes on waiting.
+    let changed = change(
+        &client,
+        &events,
+        &id,
+        vec![add(0, say("before", "Before it"))],
+    );
+    assert_ne!(changed.hash, read.hash);
+    assert_eq!(changed.proposals.len(), 1);
+
+    // Saying yes to what they read is not a yes to what it would do now.
+    let accept = |seen| DeskCommand::AcceptProposal {
+        id: id.clone(),
+        proposal,
+        seen,
+    };
+    send(&client, accept(read.hash));
+    let refused = refusal(next_desk(&events));
+    assert_eq!(refused.asked, Asked::AcceptProposal);
+    assert_eq!(
+        refused.reasons,
+        ["This workflow changed while you were reading. Look again."]
+    );
+    let now = open(&client, &events, &id);
+    assert_eq!(now.definition, changed.definition, "nothing was changed");
+    assert_eq!(now.proposals.len(), 1, "and it still waits");
+
+    // Read beside the workflow as it is now, it is accepted.
+    send(&client, accept(now.hash));
+    let DeskEvent::ProposalSettled {
+        view: accepted,
+        outcome: Settled::Accepted,
+        ..
+    } = next_desk(&events)
+    else {
+        panic!("accepted");
+    };
+    assert_eq!(step_names(&accepted), ["before", "hello", "tell"]);
     stop(&client, &events);
 }
 

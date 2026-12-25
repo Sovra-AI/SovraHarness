@@ -1,0 +1,1 @@
+- **Accepting a change Sovra's helper suggests is for the workflow you read.** When the workflow has changed since, **Accept** changes nothing and says "This workflow changed while you were reading. Look again." See [Workflows](docs/workflows.md#a-change-sovras-helper-suggests).

@@ -1603,7 +1603,12 @@ says who proposes it (`Proposer`), and `decide` is the whole rule:
 - **A suggestion is always worked out against the workflow as it is.** After
   each change the desk tries every waiting suggestion again. One that no
   longer fits is taken away and announced as `ProposalSettled` with
-  `NoLongerFits`. So what the person accepts is what they were shown.
+  `NoLongerFits`.
+- **What the person accepts is what they were shown.** `AcceptProposal` names
+  the workflow the person was reading (`seen`, a hash). When the workflow has
+  changed since, nothing is made, the suggestion goes on waiting, and the
+  refusal is "This workflow changed while you were reading. Look again."
+  (`CHANGED_WHILE_READING`).
 - **Only the edits and the time are saved** for a suggestion. What it widens
   is worked out again when it is read.
 - **A refusal is an answer, not a fault.** `DeskRefusal` has the reasons, the

@@ -28,7 +28,7 @@ use sovra_core::artifacts::{
     clean_title,
 };
 use sovra_core::workflow_desk::{
-    Asked, ChangeKind, DESK_RECORD, Decision, DeskCommand, DeskEvent, DeskRecord, DeskRefusal,
+    Asked, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, DeskCommand, DeskEvent, DeskRecord, DeskRefusal,
     HelperAnswer, HelperRequest, KeptWhy, MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, OnWorkflow,
     PersonAt, Proposal, ProposalId, Proposer, Settled, Tried, TurnOnFacts, UNTITLED, ViewParts,
     WorkflowRow, WorkflowStanding, WorkflowView, decide, evaluate_proposal, order_rows, saved_text,
@@ -892,7 +892,9 @@ impl Worker {
                 by,
             } => self.create(request_id, &title, &description, by).await,
             DeskCommand::ApplyEdits { id, edits, by } => self.edit(&id, edits, by).await,
-            DeskCommand::AcceptProposal { id, proposal } => self.accept(&id, proposal).await,
+            DeskCommand::AcceptProposal { id, proposal, seen } => {
+                self.accept(&id, proposal, seen).await
+            }
             DeskCommand::DeclineProposal { id, proposal } => self.decline(&id, proposal).await,
             DeskCommand::Undo { id } => self.undo(&id).await,
             DeskCommand::Redo { id } => self.redo(&id).await,
@@ -1375,7 +1377,12 @@ impl Worker {
         }
     }
 
-    async fn accept(&mut self, id: &WorkflowId, proposal: ProposalId) -> Result<(), Stop> {
+    async fn accept(
+        &mut self,
+        id: &WorkflowId,
+        proposal: ProposalId,
+        seen: DefinitionHash,
+    ) -> Result<(), Stop> {
         let (artifact, working) = self.working(id).await?;
         let stored = self
             .entry(id)?
@@ -1390,6 +1397,11 @@ impl Worker {
                     "That suggestion is no longer waiting.",
                 )
             })?;
+        // What a suggestion does is what it does to the workflow it was read
+        // beside. On another one it may do more, or something else.
+        if working.hash() != seen {
+            return Err(Stop::refused(Asked::AcceptProposal, CHANGED_WHILE_READING));
+        }
         let applied = apply_edits(&working, &stored.edits, &self.catalogue).map_err(|refusal| {
             Stop::Refused(DeskRefusal::from_core(
                 Asked::AcceptProposal,

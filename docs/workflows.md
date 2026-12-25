@@ -209,8 +209,10 @@ the top of the pane, which shows:
 - **Accept** and **Decline**.
 
 When more than one waits, the band says "1 of 3" and shows the oldest. A
-workflow cannot be turned on while a change waits. If you change the
-workflow so that a waiting change no longer fits, the change is taken away
+workflow cannot be turned on while a change waits. **Accept** counts for the
+workflow as the pane shows it. If it has just changed, nothing is made and
+Sovra says "This workflow changed while you were reading. Look again." If you
+change the workflow so that a waiting change no longer fits, the change is taken away
 and the pane says why.
 
 The helper's other changes are made at once and are shown under **Changes not
