@@ -644,9 +644,9 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                 // What this version cannot do yet is said honestly.
                 let status = label(window, "workflows-status");
                 assert!(
-                    status.contains("You can build and change a workflow by hand here")
-                        && status.contains("can build a draft when you ask it in an ordinary chat")
-                        && status.contains("workflows cannot run yet"),
+                    status.contains("shows you a short plan. Press Build it")
+                        && status.contains("build one here by hand")
+                        && status.contains("Workflows cannot run yet"),
                     "{where_}: {status}"
                 );
                 assert_eq!(

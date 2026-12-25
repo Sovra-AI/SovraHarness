@@ -7,9 +7,10 @@
 //! - the port a runtime implements ([`WorkflowBuilder`]), with everything the
 //!   helper may ask ([`BuilderRequest`]) and what it is told
 //!   ([`BuilderAnswer`]);
-//! - the plan the helper shows before it builds, and the order that is held
-//!   to: a plan in one turn, a new workflow no sooner than the next
-//!   ([`Plan`], [`Planning`]);
+//! - the plan the helper shows before it builds, and the person's approval of
+//!   it, without which no workflow is made ([`Plan`], [`Planning`],
+//!   [`PlanCommand`]);
+//! - what the helper is told of a chat before a turn ([`TurnFacts`]);
 //! - reading the edits a model writes, strictly, with a plain explanation of
 //!   what is wrong with one ([`parse_edits`]);
 //! - what a workflow can be built from, written out from the catalogue and
@@ -19,12 +20,12 @@
 //!
 //! Three rules hold here. No request carries a whole workflow: a workflow is
 //! made empty and changed by [`Edit`]s, like everywhere else. No request
-//! turns a workflow on, accepts a change, undoes, restores, deletes or runs
-//! anything: [`BuilderRequest`] has no way to say it. And the helper never
-//! invents a place: a folder that is not the full location of one is refused
-//! before the desk is asked ([`place_faults`]).
+//! approves a plan, turns a workflow on, accepts a change, undoes, restores,
+//! deletes or runs anything: [`BuilderRequest`] has no way to say it. And the
+//! helper never invents a place: a folder that is not the full location of one
+//! is refused before the desk is asked ([`place_faults`]).
 //!
-//! Pure: the turn a request belongs to is handed in by whoever holds the port.
+//! Pure: which chat a request belongs to is known by whoever holds the port.
 
 use std::fmt;
 
@@ -36,6 +37,7 @@ use crate::workflows::{Edit, StepId, Widening, WorkflowId};
 
 mod guide;
 mod parse;
+mod plan;
 mod reading;
 
 #[cfg(test)]
@@ -43,6 +45,11 @@ mod tests;
 
 pub use guide::{ActionGuide, Guide, InputGuide, Kind, edit_kinds, guide, step_kinds};
 pub use parse::{PlaceCheck, parse_edits, place_faults};
+pub use plan::{
+    ASK_AGAIN, ApprovedPlan, AssumptionAnswer, BUILD_IT, CHANGE_THE_PLAN, ChangedAssumption,
+    MAX_LEFT_ASSUMPTION_CHARS, NamedWorkflow, Plan, PlanCard, PlanCommand, PlanEvent, PlanFace,
+    PlanFact, PlanId, PlanStanding, Planning, PlansState, TurnFacts, shown,
+};
 pub use reading::{ReadAsk, listing, reading};
 
 // ---------------------------------------------------------------------------
@@ -130,10 +137,15 @@ pub enum BuilderAnswer {
         view: Box<WorkflowView>,
     },
     Actions(Box<Guide>),
-    /// The plan is noted. The helper shows it and waits for the person.
-    PlanNoted,
+    /// The plan is noted under this name. The chat shows it on a card and the
+    /// helper waits for the person.
+    PlanNoted {
+        plan: PlanId,
+    },
     Created {
         view: Box<WorkflowView>,
+        /// The plan it was made from, as the person left it.
+        from: Option<Box<ApprovedPlan>>,
     },
     /// The change was made. `widened` is what it newly lets the workflow do.
     Applied {
@@ -161,7 +173,9 @@ impl BuilderAnswer {
         match answer {
             HelperAnswer::Listed { workflows } => Self::Listed { workflows },
             HelperAnswer::Opened { view } => Self::Read { view },
-            HelperAnswer::Created { view } => Self::Created { view },
+            // The desk knows nothing of plans: whoever holds the approval
+            // adds the plan this was made from.
+            HelperAnswer::Created { view } => Self::Created { view, from: None },
             HelperAnswer::Changed { view, widened } => Self::Applied { view, widened },
             HelperAnswer::WaitingForPerson { view, .. } => Self::WaitingForPerson { view },
             HelperAnswer::Refused(refusal) => Self::Refused(refusal.into()),
@@ -222,152 +236,9 @@ impl From<DeskRefusal> for Refused {
 ///
 /// One value of this is one turn of one conversation: a message from the
 /// person and everything the helper does before the next. Whoever hands it
-/// out knows which conversation it is and when the person last wrote, so a
-/// tool cannot claim another turn than the one it is in.
+/// out knows which conversation it is, so a tool cannot use a plan the person
+/// approved in another one.
 #[async_trait]
 pub trait WorkflowBuilder: Send + Sync + fmt::Debug {
     async fn ask(&self, request: BuilderRequest) -> BuilderAnswer;
-}
-
-// ---------------------------------------------------------------------------
-// The plan, and the order it is held to
-// ---------------------------------------------------------------------------
-
-/// The short plan the helper shows a person before it builds anything.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Plan {
-    /// What the workflow will do, one plain line for each thing.
-    pub lines: Vec<String>,
-    /// What the helper assumed, each by itself so the person can correct one.
-    pub assumptions: Vec<String>,
-}
-
-impl Plan {
-    /// A plan that is short enough to read and long enough to say something:
-    /// [`MIN_PLAN_LINES`] to [`MAX_PLAN_LINES`] lines, at most
-    /// [`MAX_ASSUMPTIONS`] assumptions, each one line of at most
-    /// [`MAX_PLAN_LINE_CHARS`] letters. Otherwise the reason, for the helper.
-    pub fn checked(lines: &[String], assumptions: &[String]) -> Result<Self, Refused> {
-        let lines = one_line_each(lines);
-        let assumptions = one_line_each(assumptions);
-        if !(MIN_PLAN_LINES..=MAX_PLAN_LINES).contains(&lines.len()) {
-            return Err(Refused::plain(format!(
-                "A plan has {MIN_PLAN_LINES} to {MAX_PLAN_LINES} lines, and this one has {}.",
-                lines.len()
-            ))
-            .with_fix(format!(
-                "Say what the workflow will do in {MIN_PLAN_LINES} to {MAX_PLAN_LINES} plain \
-                 lines, one for each thing it does."
-            )));
-        }
-        if assumptions.len() > MAX_ASSUMPTIONS {
-            return Err(Refused::plain(format!(
-                "A plan lists at most {MAX_ASSUMPTIONS} assumptions, and this one lists {}.",
-                assumptions.len()
-            ))
-            .with_fix("Keep the ones that matter, and ask the person about the rest."));
-        }
-        if let Some(long) = lines
-            .iter()
-            .chain(&assumptions)
-            .find(|line| line.chars().count() > MAX_PLAN_LINE_CHARS)
-        {
-            let start: String = long.chars().take(40).collect();
-            return Err(Refused::plain(format!(
-                "The line that starts \"{start}\" is longer than {MAX_PLAN_LINE_CHARS} letters."
-            ))
-            .with_fix("Say it in one short, plain line."));
-        }
-        Ok(Self { lines, assumptions })
-    }
-
-    /// The plan as the person is shown it: the lines numbered, then what was
-    /// assumed.
-    pub fn words(&self) -> String {
-        let numbered: Vec<String> = self
-            .lines
-            .iter()
-            .enumerate()
-            .map(|(index, line)| format!("{}. {line}\n", index + 1))
-            .collect();
-        let assumed: Vec<String> = if self.assumptions.is_empty() {
-            vec!["- Nothing\n".to_owned()]
-        } else {
-            self.assumptions
-                .iter()
-                .map(|assumption| format!("- {assumption}\n"))
-                .collect()
-        };
-        format!(
-            "Here is the plan:\n{}\nWhat I assumed:\n{}",
-            numbered.concat(),
-            assumed.concat()
-        )
-    }
-}
-
-/// Each entry on one line, with the empty ones dropped. A plan is shown as a
-/// list, so a line break inside an entry would read as another entry.
-fn one_line_each(entries: &[String]) -> Vec<String> {
-    entries
-        .iter()
-        .map(|entry| entry.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|entry| !entry.is_empty())
-        .collect()
-}
-
-/// Where one conversation stands on the way to a new workflow.
-///
-/// A turn is one message from the person and everything the helper does
-/// before the next one. Turns are numbered by whoever holds the port, each
-/// later than the last. The rule is about order alone: a plan is noted in
-/// one turn, and a workflow is made no sooner than a later one. So the
-/// helper cannot plan and build in one go. It does not show that the person
-/// read the plan or said yes: only that they wrote again after it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Planning {
-    /// The turn the latest plan was noted in.
-    planned_in: Option<u64>,
-}
-
-impl Planning {
-    /// A plan was noted in `turn`. A newer plan takes the place of an older
-    /// one, so the person always answers the plan they saw last.
-    pub const fn planned(&mut self, turn: u64) {
-        self.planned_in = Some(turn);
-    }
-
-    /// Whether a workflow may be made in `turn`. The refusal tells the helper
-    /// what to do first.
-    pub fn may_create(&self, turn: u64) -> Result<(), Refused> {
-        match self.planned_in {
-            Some(planned) if planned < turn => Ok(()),
-            Some(_) => Err(Refused::plain(
-                "No workflow was made: the person has not answered since you made the plan.",
-            )
-            .with_fix(
-                "Show them the plan and what you assumed, ask whether to build it, and end your \
-                 reply now. Make the workflow when they answer.",
-            )),
-            None => Err(Refused::plain(
-                "No workflow was made: the person has not been shown a plan in this chat yet.",
-            )
-            .with_fix(format!(
-                "Call workflow_plan with {MIN_PLAN_LINES} to {MAX_PLAN_LINES} plain lines and \
-                 what you assumed, show the person the plan it gives back, ask whether to build \
-                 it, and end your reply. Make the workflow when they answer."
-            ))),
-        }
-    }
-
-    /// A workflow was made from the plan. The next one needs a plan of its
-    /// own.
-    pub const fn used(&mut self) {
-        self.planned_in = None;
-    }
-
-    /// The turn the latest plan was noted in, for forgetting the oldest.
-    pub const fn planned_in(&self) -> Option<u64> {
-        self.planned_in
-    }
 }

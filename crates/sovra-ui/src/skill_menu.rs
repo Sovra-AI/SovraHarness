@@ -675,11 +675,15 @@ impl Shell {
             SkillAction::Knowledge => self.select_tab(NavTab::Knowledge, cx),
             SkillAction::Schedules => self.select_tab(NavTab::Schedules, cx),
             SkillAction::Workflows => {
-                // The words go to the Workflows page, which shows them back, so
-                // the message box is left empty behind them.
-                let asked = arguments.trim().to_owned();
-                self.clear_composer(window, cx);
-                self.open_workflows(&asked, cx);
+                // With words it is a request to Sovra's helper, who answers
+                // with a plan. Alone it opens the page.
+                let words = arguments.trim().to_owned();
+                if words.is_empty() {
+                    self.clear_composer(window, cx);
+                    self.select_tab(NavTab::Workflows, cx);
+                } else {
+                    self.describe_workflow(&words, window, cx);
+                }
             }
             SkillAction::Agents => self.open_chat_ai(cx),
             SkillAction::TeamChat => self.ask_team(

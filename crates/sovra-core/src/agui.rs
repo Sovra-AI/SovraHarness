@@ -99,6 +99,9 @@ pub enum AgUiWidget {
     /// In-chat prompt and live step-by-step progress card for installing or
     /// connecting a required connector or official plugin.
     ConnectorSetup(crate::skills::ConnectorSetup),
+    /// The plan for a new workflow, with **Build it**, **Change the plan** and
+    /// **Not now**. Only a press of **Build it** lets the helper build.
+    WorkflowPlan(crate::workflow_builder::PlanCard),
 }
 
 /// Live activity payload for AG-UI `ACTIVITY_SNAPSHOT` (team card or research board).

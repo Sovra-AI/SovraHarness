@@ -1451,6 +1451,7 @@ async fn forward_adk_event(
     widgets.extend(pool_cards::widgets(adk_event));
     widgets.extend(code_offer::widgets(adk_event));
     widgets.extend(screens::widgets(adk_event));
+    widgets.extend(workflows::widgets(adk_event));
     let (thinking, text) = extract_output(adk_event);
     if (!widgets.is_empty() || text.is_some() || thinking.is_some())
         && let Some(model) = response_model.take()

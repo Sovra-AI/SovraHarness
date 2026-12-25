@@ -1,0 +1,828 @@
+//! The plan for a workflow on its card in the chat: what it says, what each
+//! button sends, what became of it afterwards, and the draft that opens beside
+//! the chat. The runtime is a loopback: each test reads the commands the
+//! window sends and scripts the events that answer them.
+
+#![allow(
+    clippy::unwrap_used,
+    reason = "headless UI fixtures fail loudly when the scripted runtime is gone"
+)]
+
+use gpui_kit::component::{Root, Theme, ThemeMode};
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    App, AppContext as _, ElementId, Entity, Role, ScrollDelta, TestAppContext, Window, point, px,
+    size,
+};
+use sovra_core::chat_history::ChatThread;
+use sovra_core::models::InterfaceScale;
+use sovra_core::skills::{SkillEvent, builtin_skills};
+use sovra_core::workflow_builder::{
+    AssumptionAnswer, BUILD_IT, Plan, PlanCard, PlanCommand, PlanEvent, PlanId, PlanStanding,
+};
+use sovra_core::workflow_chat::workflow_chat_id;
+use sovra_core::workflow_desk::{
+    DeskCommand, DeskEvent, DeskRecord, Proposer, ViewParts, WorkflowRow, WorkflowView,
+    helper_request_id, view,
+};
+use sovra_core::workflows::{Definition, WorkflowId, builtin_actions};
+use sovra_core::{AgUiWidget, Command, Event, LocalZone, NavTab, Timestamp};
+use sovra_runtime::Client;
+use sovra_ui::{Shell, design};
+
+const SIZES: [(f32, f32, u16); 3] = [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)];
+const MODES: [ThemeMode; 2] = [ThemeMode::Dark, ThemeMode::Light];
+const CHAT: &str = "chat-scroll-area";
+/// Text that would like to be more than text.
+const HOSTILE: &str =
+    "**Bold** [a link](https://example.com) <b>tag</b> `code` right\u{202E}left \u{200B}end";
+
+struct Desk {
+    window: gpui_kit::WindowHandle<Root>,
+    shell: Entity<Shell>,
+    commands: async_channel::Receiver<Command>,
+    events: async_channel::Sender<Event>,
+}
+
+fn settle(cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+}
+
+fn frames(window: &mut Window, cx: &mut App) {
+    for _ in 0..3 {
+        window.render_frame(cx);
+    }
+}
+
+fn desk(cx: &mut TestAppContext, (width, height, scale): (f32, f32, u16), mode: ThemeMode) -> Desk {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| {
+        sovra_ui::init(client, cx);
+        design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        Theme::change(mode, None, cx);
+    });
+    let mut shell = None;
+    let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let desk = Desk {
+        window,
+        shell: shell.unwrap(),
+        commands,
+        events,
+    };
+    desk.tell(
+        cx,
+        Event::Skills(SkillEvent::Loaded {
+            skills: builtin_skills(),
+            issues: Vec::new(),
+        }),
+    );
+    desk
+}
+
+impl Desk {
+    fn with<R>(&self, cx: &mut TestAppContext, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        let result = cx
+            .update_window(self.window.into(), |_, window, cx| {
+                frames(window, cx);
+                let result = act(window, cx);
+                frames(window, cx);
+                result
+            })
+            .unwrap();
+        settle(cx);
+        result
+    }
+
+    fn tell(&self, cx: &mut TestAppContext, event: Event) {
+        self.events.send_blocking(event).unwrap();
+        settle(cx);
+        self.with(cx, |_, _| ());
+    }
+
+    fn sent(&self) -> Vec<Command> {
+        std::iter::from_fn(|| self.commands.try_recv().ok()).collect()
+    }
+
+    /// The answers to plans sent since this was last asked.
+    fn answers(&self) -> Vec<PlanCommand> {
+        self.sent()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::WorkflowPlan(command) => Some(command),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn session(&self, cx: &mut TestAppContext) -> String {
+        let shell = self.shell.clone();
+        cx.update(|cx| shell.read(cx).workspace().session_id.clone())
+    }
+
+    fn tab(&self, cx: &mut TestAppContext) -> NavTab {
+        let shell = self.shell.clone();
+        cx.update(|cx| shell.read(cx).workspace().active_tab)
+    }
+
+    fn stands(&self, cx: &mut TestAppContext, plan: &str, standing: PlanStanding) {
+        let assumptions = (standing == PlanStanding::Approved).then(|| vec!["As left".to_owned()]);
+        let session_id = self.session(cx);
+        self.tell(
+            cx,
+            Event::WorkflowPlan(PlanEvent {
+                session_id,
+                plan: PlanId::new(plan),
+                standing,
+                assumptions,
+            }),
+        );
+    }
+
+    /// The helper shows a plan and ends its reply.
+    fn shows(&self, cx: &mut TestAppContext, plan: &str, lines: &[&str], assumptions: &[&str]) {
+        let session_id = self.session(cx);
+        self.stands(cx, plan, PlanStanding::Waiting);
+        self.tell(
+            cx,
+            Event::AgUiSurface {
+                session_id: session_id.clone(),
+                widget: AgUiWidget::WorkflowPlan(card(plan, lines, assumptions)),
+            },
+        );
+        self.tell(cx, Event::AgentCompleted { session_id });
+        let _ = self.sent();
+    }
+
+    fn click(&self, cx: &mut TestAppContext, id: impl Into<ElementId>) {
+        let id = id.into();
+        self.with(cx, |window, cx| {
+            reveal(window, id.clone(), cx);
+            window.click(id, cx);
+        });
+    }
+}
+
+fn card(plan: &str, lines: &[&str], assumptions: &[&str]) -> PlanCard {
+    let text = |text: &[&str]| -> Vec<String> { text.iter().map(|one| (*one).into()).collect() };
+    PlanCard::new(
+        PlanId::new(plan),
+        Plan::checked(&text(lines), &text(assumptions)).unwrap(),
+    )
+}
+
+const LINES: [&str; 3] = [
+    "Every weekday at nine, look in your invoices folder",
+    "Count the files in it",
+    "Tell you how many there are",
+];
+const ASSUMED: [&str; 2] = ["Invoices are PDF files", "You want this at nine"];
+
+/// The id of a part of the only card, in the first message.
+fn part(name: &str, at: usize) -> ElementId {
+    ElementId::Name(format!("workflow-plan-{name}-0-{at}").into())
+}
+
+fn whole(name: &'static str) -> ElementId {
+    (name, 0usize).into()
+}
+
+fn there(window: &Window, id: impl Into<ElementId>) -> bool {
+    window.try_find(id).is_some()
+}
+
+fn label(window: &Window, id: impl Into<ElementId>) -> String {
+    window.find(id).label().unwrap_or_default().to_owned()
+}
+
+fn message_box(window: &Window) -> String {
+    window
+        .find_by_label("Message Sovra")
+        .value()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// Scrolls the conversation until the part is inside it.
+fn reveal(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
+    let id = id.into();
+    for _ in 0..80 {
+        window.render_frame(cx);
+        let one = window.find(id.clone()).bounds();
+        let chat = window.find(CHAT).bounds();
+        let tall = one.size.height > chat.size.height;
+        if one.top() >= chat.top() - px(1.) && (tall || one.bottom() <= chat.bottom() + px(1.)) {
+            return;
+        }
+        let delta = if one.top() < chat.top() {
+            chat.top() - one.top()
+        } else {
+            (chat.bottom() - one.bottom()).max(chat.top() - one.top())
+        };
+        window.scroll(CHAT, ScrollDelta::Pixels(point(px(0.), delta)), cx);
+    }
+    panic!("{id:?} must be reachable by scrolling the conversation");
+}
+
+const ANSWERS: [&str; 3] = [
+    "workflow-plan-build",
+    "workflow-plan-change-plan",
+    "workflow-plan-not-now",
+];
+
+fn no_answers(window: &Window, context: &str) {
+    for id in ANSWERS {
+        assert!(!there(window, whole(id)), "{id} is offered: {context}");
+    }
+    assert!(!there(window, part("change", 0)), "{context}");
+}
+
+#[gpui_kit::test]
+fn the_card_fits_shows_hostile_text_plainly_and_is_answered_by_keyboard(cx: &mut TestAppContext) {
+    let long = "Look in the folder and read everything there ".repeat(4);
+    let word = "x".repeat(190);
+    for size in SIZES {
+        for mode in MODES {
+            let where_ = format!("{size:?} {mode:?}");
+            let desk = desk(cx, size, mode);
+            desk.shows(
+                cx,
+                "a",
+                &[HOSTILE, long.trim(), &word, "Four", "Five", "Six", "Seven"],
+                &[HOSTILE, long.trim(), &word],
+            );
+            desk.with(cx, |window, cx| {
+                let group = window.find(whole("workflow-plan"));
+                assert_eq!(group.role(), Some(Role::Group), "{where_}");
+                assert_eq!(group.label(), Some("The plan for a workflow"), "{where_}");
+                assert_eq!(
+                    label(window, whole("workflow-plan-title")),
+                    "Here is the plan",
+                    "{where_}"
+                );
+                assert_eq!(
+                    label(window, whole("workflow-plan-assumed-title")),
+                    "What I assumed",
+                    "{where_}"
+                );
+                // As it was written, with what hides written out.
+                let shown = "**Bold** [a link](https://example.com) <b>tag</b> `code` \
+                             right\\u{202E}left \\u{200B}end";
+                assert_eq!(
+                    label(window, part("line", 0)),
+                    format!("1. {shown}"),
+                    "{where_}"
+                );
+                assert_eq!(label(window, part("assumption", 0)), shown, "{where_}");
+                assert!(
+                    label(window, whole("workflow-plan-hidden")).contains("hidden characters"),
+                    "{where_}"
+                );
+
+                // Nothing on it runs past the side of the chat or of the card.
+                let chat = window.find(CHAT).bounds();
+                let frame = window.find(whole("workflow-plan")).bounds();
+                assert!(
+                    frame.left() >= chat.left() - px(1.) && frame.right() <= chat.right() + px(1.),
+                    "the card leaves the chat at {where_}: {frame:?} in {chat:?}"
+                );
+                let cap = design::tokens(cx)
+                    .layout
+                    .card_max_width
+                    .to_pixels(window.rem_size());
+                assert!(frame.size.width <= cap + px(1.), "full-bleed at {where_}");
+                let inside = whole("workflow-plan");
+                for one in window.elements() {
+                    if one.path().contains(&inside) && one.bounds().size.width > px(0.) {
+                        let bounds = one.bounds();
+                        assert!(
+                            bounds.left() >= frame.left() - px(1.)
+                                && bounds.right() <= frame.right() + px(1.),
+                            "{:?} runs past the card at {where_}: {bounds:?} in {frame:?}",
+                            one.path()
+                        );
+                    }
+                }
+                // Every answer is reached by scrolling, below the plan.
+                for id in ANSWERS {
+                    reveal(window, whole(id), cx);
+                }
+            });
+            // And by the Tab key. Out and back again leaves the keyboard on the
+            // card, and from there it goes through every control in order. What
+            // holds the keyboard can always be seen.
+            desk.click(cx, part("take-out", 0));
+            desk.click(cx, part("put-back", 0));
+            desk.with(cx, |window, cx| {
+                let mut order = Vec::new();
+                for at in 0..3 {
+                    order.extend([part("change", at), part("take-out", at)]);
+                }
+                order.extend(ANSWERS.map(whole));
+                for id in &order {
+                    window.press("tab", cx);
+                    frames(window, cx);
+                    let one = window.find(id.clone());
+                    assert_eq!(one.focused(), Some(true), "Tab to {id:?} at {where_}");
+                    let (one, chat) = (one.bounds(), window.find(CHAT).bounds());
+                    assert!(
+                        one.top() >= chat.top() - px(1.) && one.bottom() <= chat.bottom() + px(1.),
+                        "{id:?} holds the keyboard out of sight at {where_}: {one:?} in {chat:?}"
+                    );
+                }
+                // The last one is Not now. Shift+Tab twice is Build it.
+                window.press("shift-tab", cx);
+                window.press("shift-tab", cx);
+                window.press("enter", cx);
+            });
+            let answers = desk.answers();
+            assert!(
+                matches!(
+                    answers.as_slice(),
+                    [PlanCommand::Build { plan, assumptions, .. }]
+                        if plan.as_str() == "a"
+                            && *assumptions == vec![AssumptionAnswer::AsItWas; 3]
+                ),
+                "{where_}: {answers:?}"
+            );
+            desk.with(cx, |window, _| window.remove_window());
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn assumptions_are_changed_and_taken_out_in_place_and_sent_as_they_were_left(
+    cx: &mut TestAppContext,
+) {
+    let desk = desk(cx, (1280., 820., 100), ThemeMode::Dark);
+    desk.shows(cx, "a", &LINES, &ASSUMED);
+
+    // Change opens a box with the words in it and the keyboard there. Enter
+    // keeps what was written.
+    desk.click(cx, part("change", 0));
+    desk.with(cx, |window, cx| {
+        let input = window.find(part("box", 0));
+        assert_eq!(input.focused(), Some(true));
+        assert_eq!(input.value(), Some(ASSUMED[0]));
+        window.press("ctrl-a", cx);
+        window.input("Invoices are any files", cx);
+        window.press("enter", cx);
+    });
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, part("assumption", 0)),
+            "Invoices are any files"
+        );
+        assert_eq!(label(window, part("assumption-mark", 0)), "Changed by you");
+        assert!(!there(window, part("box", 0)));
+    });
+
+    // Escape leaves it as it was, and what is too long is said and not lost.
+    desk.click(cx, part("change", 0));
+    desk.with(cx, |window, cx| {
+        window.input(" and more", cx);
+        window.press("escape", cx);
+    });
+    desk.click(cx, part("change", 1));
+    desk.with(cx, |window, cx| {
+        window.press("ctrl-a", cx);
+        window.input(&"y".repeat(501), cx);
+        window.press("enter", cx);
+    });
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, part("assumption", 0)),
+            "Invoices are any files"
+        );
+        let problem = window.find(whole("workflow-plan-problem"));
+        assert_eq!(problem.role(), Some(Role::Alert));
+        assert_eq!(
+            problem.label(),
+            Some("That is too long. Keep it under 500 letters.")
+        );
+        assert_eq!(window.find(part("box", 1)).value().map(str::len), Some(501));
+    });
+    // Build it does not go ahead over it either.
+    desk.click(cx, whole("workflow-plan-build"));
+    assert_eq!(desk.answers(), []);
+    desk.click(cx, part("leave", 1));
+
+    // Take out, put back, and take out again. The words stay to be read.
+    desk.click(cx, part("take-out", 1));
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, part("assumption-mark", 1)), "Taken out");
+        assert_eq!(label(window, part("assumption", 1)), ASSUMED[1]);
+        assert_eq!(
+            label(window, part("put-back", 1)),
+            "Put back assumption 2",
+            "named by its number, not in the model's words"
+        );
+    });
+    desk.click(cx, part("put-back", 1));
+    desk.with(cx, |window, _| {
+        assert!(!there(window, part("assumption-mark", 1)));
+    });
+    desk.click(cx, part("take-out", 1));
+
+    // One in the box when Build it is pressed counts as written.
+    desk.click(cx, part("change", 0));
+    desk.with(cx, |window, cx| window.input(" in one folder", cx));
+    desk.click(cx, whole("workflow-plan-build"));
+    let session_id = desk.session(cx);
+    assert_eq!(
+        desk.answers(),
+        [PlanCommand::Build {
+            session_id,
+            plan: PlanId::new("a"),
+            assumptions: vec![
+                AssumptionAnswer::Changed {
+                    to: "Invoices are any files in one folder".into()
+                },
+                AssumptionAnswer::TakenOut
+            ],
+        }]
+    );
+    // Pressed once: the buttons are gone until the answer comes, and the
+    // keyboard is in the message box.
+    desk.with(cx, |window, _| {
+        for id in ANSWERS {
+            assert!(!there(window, whole(id)), "{id}");
+        }
+        assert_eq!(window.find_by_label("Message Sovra").focused(), Some(true));
+    });
+}
+
+#[gpui_kit::test]
+fn a_press_sends_the_helper_on_and_the_card_says_what_became_of_it(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1280., 820., 100), ThemeMode::Light);
+    desk.shows(cx, "a", &LINES, &ASSUMED);
+    desk.with(cx, |window, _| {
+        assert!(
+            label(window, whole("workflow-plan-standing"))
+                .starts_with("Nothing is built until you press Build it.")
+        );
+    });
+    desk.click(cx, whole("workflow-plan-build"));
+    let _ = desk.sent();
+    let builds = |sent: &[Command]| {
+        sent.iter()
+            .filter(|command| {
+                matches!(command, Command::RunPrompt { prompt, .. } if prompt == BUILD_IT)
+            })
+            .count()
+    };
+
+    // The answer sends the helper on, in the person's name, without a word
+    // typed, and the chat is saved with the card as it now is.
+    desk.stands(cx, "a", PlanStanding::Approved);
+    let sent = desk.sent();
+    assert_eq!(builds(&sent), 1, "{sent:?}");
+    assert!(
+        sent.iter().any(|command| matches!(
+            command,
+            Command::SaveChatThread { thread } if thread.messages.iter().any(|message|
+                message.widgets.iter().any(|widget| matches!(
+                    widget,
+                    AgUiWidget::WorkflowPlan(card) if card.standing == PlanStanding::Approved
+                )))
+        )),
+        "{sent:?}"
+    );
+    desk.with(cx, |window, _| {
+        no_answers(window, "approved");
+        assert_eq!(
+            label(window, whole("workflow-plan-standing")),
+            "You pressed Build it. Sovra's helper is building it."
+        );
+        assert_eq!(label(window, part("assumption", 0)), "As left");
+    });
+
+    // The reply ended with nothing made. That is said, with a way on.
+    let session_id = desk.session(cx);
+    desk.tell(cx, Event::AgentCompleted { session_id });
+    let _ = desk.sent();
+    desk.with(cx, |window, _| {
+        assert!(label(window, whole("workflow-plan-standing")).contains("has not been made yet"));
+    });
+    desk.click(cx, whole("workflow-plan-carry-on"));
+    assert_eq!(builds(&desk.sent()), 1);
+
+    // Not now closes a plan and starts nothing.
+    let desk = self::desk(cx, (1280., 820., 100), ThemeMode::Light);
+    desk.shows(cx, "b", &LINES, &[]);
+    desk.click(cx, whole("workflow-plan-not-now"));
+    let session_id = desk.session(cx);
+    assert_eq!(
+        desk.answers(),
+        [PlanCommand::NotNow {
+            session_id,
+            plan: PlanId::new("b"),
+        }]
+    );
+    desk.stands(cx, "b", PlanStanding::Declined);
+    assert!(
+        !desk
+            .sent()
+            .iter()
+            .any(|command| matches!(command, Command::RunPrompt { .. }))
+    );
+    desk.with(cx, |window, _| {
+        no_answers(window, "declined");
+        assert_eq!(
+            label(window, whole("workflow-plan-standing")),
+            "You pressed Not now. Ask for it whenever you want it."
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn change_the_plan_starts_a_message_and_loses_nothing_that_was_written(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1280., 820., 100), ThemeMode::Dark);
+    desk.shows(cx, "a", &LINES, &ASSUMED);
+    desk.click(cx, part("change", 0));
+    desk.with(cx, |window, cx| {
+        window.press("ctrl-a", cx);
+        window.input("Invoices are any files", cx);
+    });
+    let shell = desk.shell.clone();
+    desk.with(cx, |window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("on Fridays too", window, cx);
+        });
+    });
+    for _ in 0..2 {
+        desk.click(cx, whole("workflow-plan-change-plan"));
+        desk.with(cx, |window, _| {
+            assert_eq!(
+                message_box(window),
+                "Change the plan: Invoices are any files. on Fridays too"
+            );
+            assert_eq!(window.find_by_label("Message Sovra").focused(), Some(true));
+        });
+    }
+    // It answers nothing: the plan can still be built, or changed again.
+    assert_eq!(desk.answers(), []);
+    desk.with(cx, |window, _| {
+        assert!(there(window, whole("workflow-plan-build")));
+    });
+
+    // A change that names a program to write stays with the helper, and is not
+    // carried off to Code.
+    desk.with(cx, |window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft(
+                "Change the plan: build a website in HTML with the numbers",
+                window,
+                cx,
+            );
+            shell.submit_composer(window, cx);
+        });
+    });
+    assert_eq!(desk.tab(cx), NavTab::Chat);
+    assert!(desk.sent().iter().any(|command| matches!(
+        command,
+        Command::RunPrompt { prompt, .. } if prompt.starts_with("Change the plan: build a website")
+    )));
+}
+
+#[gpui_kit::test]
+fn a_card_that_can_no_longer_be_answered_says_why_and_has_no_buttons_for_it(
+    cx: &mut TestAppContext,
+) {
+    for size in SIZES {
+        for mode in MODES {
+            let where_ = format!("{size:?} {mode:?}");
+            let desk = desk(cx, size, mode);
+            // Replaced by a newer plan. Its card is the second message's.
+            desk.shows(cx, "a", &LINES, &ASSUMED);
+            desk.stands(cx, "a", PlanStanding::Replaced);
+            desk.with(cx, |window, cx| {
+                no_answers(window, &where_);
+                reveal(window, whole("workflow-plan-standing"), cx);
+                assert_eq!(
+                    label(window, whole("workflow-plan-standing")),
+                    "A newer plan has taken this one's place.",
+                    "{where_}"
+                );
+                assert_eq!(
+                    label(window, part("assumption", 0)),
+                    ASSUMED[0],
+                    "{where_}: it can still be read"
+                );
+                assert!(!there(window, whole("workflow-plan-again")), "{where_}");
+            });
+            desk.with(cx, |window, _| window.remove_window());
+        }
+    }
+
+    // Read back from a chat that was saved before Sovra was closed.
+    let desk = desk(cx, (640., 420., 200), ThemeMode::Light);
+    let mut thread = ChatThread::new("chat-old".to_owned(), Timestamp(1));
+    thread.messages.push(sovra_core::ChatMessage::assistant(
+        "m1",
+        "The plan is on the card.",
+        "Earlier",
+        vec![AgUiWidget::WorkflowPlan(card("a", &LINES, &ASSUMED))],
+    ));
+    desk.tell(
+        cx,
+        Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        },
+    );
+    let shell = desk.shell.clone();
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_thread("chat-old", cx)));
+    let _ = desk.sent();
+    desk.with(cx, |window, cx| {
+        no_answers(window, "restored");
+        reveal(window, whole("workflow-plan-standing"), cx);
+        assert_eq!(
+            label(window, whole("workflow-plan-standing")),
+            "This plan is from before Sovra was closed. Ask for it again."
+        );
+    });
+    // The one thing it offers does something.
+    desk.click(cx, whole("workflow-plan-again"));
+    desk.with(cx, |window, _| {
+        assert_eq!(message_box(window), "Show me the plan for this again.");
+    });
+    assert_eq!(desk.answers(), []);
+}
+
+#[gpui_kit::test]
+fn what_was_being_changed_on_a_card_is_still_there_after_another_chat(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1280., 820., 100), ThemeMode::Dark);
+    desk.shows(cx, "a", &LINES, &ASSUMED);
+    desk.click(cx, part("take-out", 1));
+    desk.click(cx, part("change", 0));
+    desk.with(cx, |window, cx| window.input(" only", cx));
+    let here = desk.session(cx);
+    let shell = desk.shell.clone();
+    desk.with(cx, |window, cx| {
+        shell.update(cx, |shell, cx| shell.start_new_chat(window, cx));
+    });
+    assert_ne!(desk.session(cx), here);
+    desk.with(cx, |window, _| {
+        assert!(!there(window, whole("workflow-plan")));
+    });
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_thread(&here, cx)));
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            window.find(part("box", 0)).value(),
+            Some("Invoices are PDF files only")
+        );
+        assert_eq!(label(window, part("assumption-mark", 1)), "Taken out");
+    });
+}
+
+fn draft(id: &str) -> Box<WorkflowView> {
+    let definition = Definition::draft(WorkflowId::from(id), "Count my invoices");
+    Box::new(view(
+        &ViewParts {
+            definition: &definition,
+            record: &DeskRecord::default(),
+            versions: &[],
+            proposals: &[],
+            can_undo: false,
+            can_redo: false,
+            created_at: Timestamp(1),
+            updated_at: Timestamp(1),
+        },
+        &builtin_actions(),
+        &LocalZone::utc(),
+    ))
+}
+
+impl Desk {
+    /// The helper makes a draft from the approved plan, as the desk and then
+    /// the runtime tell it.
+    fn helper_builds(&self, cx: &mut TestAppContext, session: &str, plan: &str, workflow: &str) {
+        self.tell(
+            cx,
+            Event::WorkflowDesk(DeskEvent::Created {
+                request_id: helper_request_id(1),
+                by: Proposer::Helper,
+                view: draft(workflow),
+            }),
+        );
+        self.tell(
+            cx,
+            Event::WorkflowPlan(PlanEvent {
+                session_id: session.to_owned(),
+                plan: PlanId::new(plan),
+                standing: PlanStanding::Built {
+                    workflow: WorkflowId::from(workflow),
+                },
+                assumptions: None,
+            }),
+        );
+    }
+
+    fn opened(&self) -> Vec<WorkflowId> {
+        self.sent()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::WorkflowDesk(DeskCommand::Open { id }) => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[gpui_kit::test]
+fn the_draft_opens_beside_the_chat_it_was_asked_for_in_and_moves_nobody(cx: &mut TestAppContext) {
+    let one = WorkflowId::from("w1");
+    // In the chat, in a window with room: it opens beside it, and the
+    // keyboard stays in the message box.
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    desk.shows(cx, "a", &LINES, &[]);
+    desk.click(cx, whole("workflow-plan-build"));
+    desk.stands(cx, "a", PlanStanding::Approved);
+    let here = desk.session(cx);
+    let _ = desk.sent();
+    desk.helper_builds(cx, &here, "a", "w1");
+    assert_eq!(desk.opened(), [one.clone()]);
+    desk.tell(
+        cx,
+        Event::WorkflowDesk(DeskEvent::Opened { view: draft("w1") }),
+    );
+    assert_eq!(desk.session(cx), here, "the same chat");
+    desk.with(cx, |window, _| {
+        assert!(window.find("workflow-pane").visible());
+        assert!(window.find(whole("workflow-plan")).visible());
+        assert_eq!(window.find_by_label("Message Sovra").focused(), Some(true));
+        assert!(label(window, whole("workflow-plan-standing")).contains("the workflow was made"));
+    });
+    // The card opens the workflow like any other: in its own chat.
+    desk.click(cx, whole("workflow-plan-open"));
+    assert_eq!(desk.session(cx), workflow_chat_id(&one));
+
+    // Gone to another page: the page stays, and it is there on coming back.
+    let away = self::desk(cx, (1600., 1000., 100), ThemeMode::Light);
+    away.shows(cx, "a", &LINES, &[]);
+    away.stands(cx, "a", PlanStanding::Approved);
+    let here = away.session(cx);
+    let shell = away.shell.clone();
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_tab(NavTab::Settings, cx)));
+    away.helper_builds(cx, &here, "a", "w1");
+    assert_eq!(away.tab(cx), NavTab::Settings);
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx)));
+    away.with(cx, |window, _| {
+        assert!(window.find("workflow-pane").visible());
+    });
+
+    // In another chat with another workflow open: that one stays.
+    let busy = self::desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    busy.shows(cx, "a", &LINES, &[]);
+    busy.stands(cx, "a", PlanStanding::Approved);
+    let here = busy.session(cx);
+    busy.tell(
+        cx,
+        Event::WorkflowDesk(DeskEvent::Listed {
+            workflows: vec![WorkflowRow::of(&draft("mine"))],
+        }),
+    );
+    let shell = busy.shell.clone();
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.select_tab(NavTab::Workflows, cx)));
+    busy.with(cx, |window, cx| {
+        window.click(("workflows-row", 0usize), cx);
+    });
+    busy.tell(
+        cx,
+        Event::WorkflowDesk(DeskEvent::Opened {
+            view: draft("mine"),
+        }),
+    );
+    let mine = busy.session(cx);
+    assert_ne!(mine, here);
+    let _ = busy.sent();
+    busy.helper_builds(cx, &here, "a", "w1");
+    assert_eq!(
+        busy.opened(),
+        [],
+        "what they are looking at is not replaced"
+    );
+    assert_eq!(busy.session(cx), mine);
+
+    // Where a pane would cover the chat, the chat stays in view, and the card
+    // has the way to open it.
+    let small = self::desk(cx, (640., 420., 100), ThemeMode::Dark);
+    small.shows(cx, "a", &LINES, &[]);
+    small.stands(cx, "a", PlanStanding::Approved);
+    let here = small.session(cx);
+    small.helper_builds(cx, &here, "a", "w1");
+    assert_eq!(small.opened(), []);
+    small.with(cx, |window, _| {
+        assert!(!there(window, "workflow-pane"));
+    });
+    small.click(cx, whole("workflow-plan-open"));
+    assert_eq!(small.opened(), [one]);
+    small.with(cx, |window, _| {
+        assert!(window.find("workflow-pane").visible());
+    });
+}

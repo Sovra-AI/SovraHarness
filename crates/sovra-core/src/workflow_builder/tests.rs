@@ -249,80 +249,6 @@ fn the_guide_is_bounded_and_says_how_to_ask_for_the_rest() {
 }
 
 // ---------------------------------------------------------------------------
-// The plan, and the order it is held to
-// ---------------------------------------------------------------------------
-
-fn lines(count: usize) -> Vec<String> {
-    (1..=count).map(|n| format!("Do thing {n}")).collect()
-}
-
-#[test]
-fn a_plan_is_three_to_seven_lines_with_its_assumptions_apart() {
-    let plan = Plan::checked(
-        &lines(3),
-        &["Invoices are\n PDF files".to_owned(), "  ".to_owned()],
-    )
-    .expect("three lines are a plan");
-    assert_eq!(plan.assumptions, ["Invoices are PDF files"]);
-    let words = plan.words();
-    assert!(words.contains("1. Do thing 1\n") && words.contains("3. Do thing 3\n"));
-    assert!(words.contains("What I assumed:\n- Invoices are PDF files\n"));
-    assert!(
-        Plan::checked(&lines(4), &[])
-            .expect("none is allowed")
-            .words()
-            .contains("- Nothing")
-    );
-
-    for count in [0, 2, 8] {
-        let refused = Plan::checked(&lines(count), &[]).expect_err("too short or too long");
-        assert!(refused.reasons[0].contains(&format!("this one has {count}")));
-        assert!(refused.fix.is_some());
-    }
-    let refused =
-        Plan::checked(&lines(3), &lines(MAX_ASSUMPTIONS + 1)).expect_err("too many assumptions");
-    assert!(refused.reasons[0].contains("at most 10 assumptions"));
-    let long = vec!["x".repeat(MAX_PLAN_LINE_CHARS + 1), "b".into(), "c".into()];
-    let refused = Plan::checked(&long, &[]).expect_err("a line is too long");
-    assert!(refused.reasons[0].contains("longer than 200 letters"));
-}
-
-#[test]
-fn a_workflow_is_made_no_sooner_than_the_turn_after_its_plan() {
-    let mut planning = Planning::default();
-    let none = planning.may_create(4).expect_err("nothing was planned");
-    assert!(none.reasons[0].contains("has not been shown a plan"));
-    assert!(
-        none.fix
-            .as_ref()
-            .is_some_and(|fix| fix.contains("workflow_plan"))
-    );
-
-    planning.planned(4);
-    let same = planning
-        .may_create(4)
-        .expect_err("the person has not written since");
-    assert!(same.reasons[0].contains("has not answered since"));
-    assert!(
-        same.fix
-            .as_ref()
-            .is_some_and(|fix| fix.contains("end your reply"))
-    );
-    // A turn number that is not later is never enough, whatever it is.
-    assert!(planning.may_create(3).is_err());
-
-    assert_eq!(planning.may_create(5), Ok(()));
-    // A new plan is answered before it is built, like the first.
-    planning.planned(5);
-    assert!(planning.may_create(5).is_err());
-    assert_eq!(planning.may_create(6), Ok(()));
-    // One plan makes one workflow.
-    planning.used();
-    assert!(planning.may_create(7).is_err());
-    assert_eq!(planning.planned_in(), None);
-}
-
-// ---------------------------------------------------------------------------
 // Reading the edits a model wrote
 // ---------------------------------------------------------------------------
 
@@ -848,7 +774,10 @@ fn the_desks_answer_is_passed_on_as_it_is() {
     let seen = Box::new(seen(&built(&[])));
     assert_eq!(
         BuilderAnswer::from_desk(HelperAnswer::Created { view: seen.clone() }),
-        BuilderAnswer::Created { view: seen.clone() }
+        BuilderAnswer::Created {
+            view: seen.clone(),
+            from: None,
+        }
     );
     assert_eq!(
         BuilderAnswer::from_desk(HelperAnswer::Opened { view: seen.clone() }),

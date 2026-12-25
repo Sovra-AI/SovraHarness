@@ -1768,14 +1768,14 @@ plan, makes an empty draft and proposes small edits. The desk makes each
 change, refuses it with a reason and a fix, or keeps it for the person.
 
 There is no tool, and no other way, for the helper to turn a workflow on,
-accept its own change, undo, redo, restore, delete or run anything. There is
-no plan card: the plan is shown as words in the reply.
+approve its own plan, accept its own change, undo, redo, restore, delete or run
+anything.
 
 ```mermaid
 flowchart LR
     M["The helper's model<br/>calls a tool"] --> T["A tool in sovra-adk<br/>reads the call strictly"]
-    T -- "BuilderRequest" --> P["The port<br/>one turn of one chat"]
-    P -- "plan order, places" --> R["Refused<br/>before the desk is asked"]
+    T -- "BuilderRequest" --> P["The port<br/>of one chat"]
+    P -- "no approval, places" --> R["Refused<br/>before the desk is asked"]
     P -- "HelperRequest" --> D["The workflow desk<br/>decides"]
     D --> A["Applied, refused,<br/>or waiting for the person"]
     A --> T
@@ -1783,12 +1783,14 @@ flowchart LR
 
 | File | Holds |
 | --- | --- |
-| `crates/sovra-core/src/workflow_builder.rs` | The port (`WorkflowBuilder`), everything the helper may ask (`BuilderRequest`) and what it is told (`BuilderAnswer`), the plan and its order (`Plan`, `Planning`), and the bounds. Pure. |
+| `crates/sovra-core/src/workflow_builder.rs` | The port (`WorkflowBuilder`), everything the helper may ask (`BuilderRequest`) and what it is told (`BuilderAnswer`), and the bounds. Pure. |
+| `crates/sovra-core/src/workflow_builder/plan.rs` | The plan, its approval (`Planning`), the command and event, the card, and what the helper is told before a turn (`TurnFacts`). Pure. |
 | `crates/sovra-core/src/workflow_builder/guide.rs` | What a workflow can be built from, written out from the catalogue and the types (`guide`). |
 | `crates/sovra-core/src/workflow_builder/parse.rs` | Reading the edits a model wrote (`parse_edits`), and refusing a place it made up (`place_faults`). |
 | `crates/sovra-core/src/workflow_builder/reading.rs` | One workflow, and the list, as the helper reads them (`reading`, `listing`). |
 | `crates/sovra-adk/src/workflows.rs` | The six tools, their descriptions, and the advice added to the helper's instruction. |
-| `crates/sovra-runtime/src/workflow_builder.rs` | The port over `DeskReader`: which turn of which chat a call is in, and who is given the tools. |
+| `crates/sovra-runtime/src/workflow_builder.rs` | The port over `DeskReader`: which chat a call is in, what the person approved there, and who is given the tools. |
+| `crates/sovra-ui/src/workflow_plan_card.rs` | The card in the chat. |
 
 ### The tools
 
@@ -1800,8 +1802,8 @@ step list under a reply ("Planning a workflow", "Changing a workflow").
 | `workflow_list` | `find`, if wanted | Each workflow's id and name, whether it is on, whether it could be turned on as it is, and whether a change waits for the person |
 | `workflow_actions` | `find`, if wanted | The kinds of step, every action a person may pick with every input, how a value is given, what an **If** compares, the forms a start time takes, and the exact saved form of every edit |
 | `workflow_read` | `workflow`, and `step` or `skip` if wanted | The steps as the numbered sentences a person sees, the saved form, what is still blank, every finding of the checker with its step, whether it is on or ever was, and what waits for the person |
-| `workflow_plan` | `lines`, and `assumptions` if wanted | The plan as words to show, and as data |
-| `workflow_create` | `name`, and `description` if wanted | The new, empty draft, read as `workflow_read` reads it |
+| `workflow_plan` | `lines`, and `assumptions` if wanted | That the plan is noted, and the card the chat shows |
+| `workflow_create` | `name`, and `description` if wanted | The new, empty draft, read as `workflow_read` reads it, with the approved plan under `quoted` |
 | `workflow_edit` | `workflow`, `edits` | One of `applied`, `refused` or `waiting_for_person` |
 
 `workflow_edit` answers in exactly one of three ways, and reports what the
@@ -1862,51 +1864,143 @@ A call is read strictly:
   given for a private chat) and are narrower than it: a task that runs by
   itself has nobody to show a plan to, and a chat that answers WhatsApp or
   Telegram is not where a workflow is built, so neither has them. A message
-  from someone else gets no tools at all. A chat that has files attached is
-  answered on the files path, which has neither `save_artifact` nor these.
+  from someone else gets no tools at all. A workflow's own chat has them like
+  any other. A chat that has files attached is answered on the files path,
+  which has neither `save_artifact` nor these, except for two messages that
+  need them: one that asks for a workflow by its shortcut, and the one an
+  approved plan sends (`ChatBuilders::takes`). The window starts a new chat for
+  the first, so that what is written next about the plan has them too.
 - **Only while the built-in Automate a task skill (`workflows`) is on.** A
   skill someone wrote under that name is not the switch.
-- **Only a model that can call tools.**
+- **Only a model that can call tools.** Asked for a workflow, one that cannot is
+  not asked at all: the person is told to choose another AI.
 
 The advice on how to use the tools is added to the helper's instruction only
 while it has them.
 
-### Plan before build
+### Approved before built
 
-The helper shows a plan before it makes a workflow, and this is held to by
-order, not by trust:
+A workflow is made in chat only from a plan the person approved, by pressing
+**Build it** on that plan's card in that chat.
 
-1. `workflow_plan` takes three to seven plain lines and, apart from them, up
-   to ten assumptions. It answers with the plan as words to show and tells
-   the helper to show it, ask, and end its reply.
-2. `workflow_create` is refused, with what to do instead, unless a plan was
-   noted in this chat in an earlier turn.
-3. One plan makes one workflow. The next needs a plan of its own.
+```mermaid
+sequenceDiagram
+    participant M as The helper's model
+    participant R as ChatBuilders (runtime)
+    participant W as The window
+    participant P as The person
+    M->>R: workflow_plan
+    R->>W: Event::WorkflowPlan, waiting
+    R-->>M: plan_noted, with the card
+    W->>P: the card
+    P->>W: Build it
+    W->>R: Command::WorkflowPlan, Build
+    R->>W: Event::WorkflowPlan, approved
+    W->>R: Command::RunPrompt "Build it"
+    R->>M: the turn, with the approved plan
+    M->>R: workflow_create, once
+    R->>W: the draft, then built
+```
 
-A turn is one message from the person and everything the helper does before
-the next. A tool cannot see turns by itself, so the runtime hands the tools a
-port for each turn: `ChatBuilders::for_turn` is called where the runtime
-takes a message the person sent, and nowhere else, and the port carries that
-chat and a number later than every turn before it. `Planning` keeps the turn
-a chat's plan was noted in and compares. The closing words Sovra asks a model
-for when a turn ends in silence reuse the turn's port, so they are not a new
-turn.
+**The states of a plan** (`Planning`, one for each chat, in the runtime's
+memory):
 
-**What this guarantees.** The helper cannot plan and build in one go. A
-workflow is made only after the person has sent another message in the same
-chat since the plan was noted.
+| The plan | What `workflow_create` gets |
+| --- | --- |
+| None yet, or forgotten | Refused: call `workflow_plan` |
+| Waiting for the person | Refused: the person has not pressed **Build it** |
+| Approved | One draft |
+| Being made | Refused. The approval was taken before the desk was asked, so two calls at once make one workflow |
+| Built | Refused: the approval is used |
+| Declined with **Not now** | Refused |
+| Replaced by a newer plan | As the newer plan stands |
 
-**What it does not.** It does not show that the person read the plan, or
-that their message said yes: "no, stop" is a message too. It does not check
-that the helper put the plan in its reply, only that it handed one to the
-tool. A message the person queued before the plan was noted counts as
-written after it. A button-based version, where the person presses **Build
-it** on a plan card, is a later piece; `workflow_plan` already answers with
-the plan as data (`plan.lines`, `plan.assumptions`) for that card to draw.
+- **Only `Planning::approve` leads to "approved", and only
+  `Command::WorkflowPlan` leads to it.** The runtime takes that command from a
+  screen. `BuilderRequest`, which is all a tool can send, has no kind for it.
+- **An approval names one plan in one chat.** A plan's name comes from the
+  computer's secure random source. A press on another chat's plan, on an older
+  one, or on one from before a restart approves nothing.
+- **What is built is the plan as the person left it.** The command answers each
+  assumption as `AsItWas`, `Changed` or `TakenOut`. `ApprovedPlan` holds what
+  stands, what was changed and what was taken out. The helper is told it twice:
+  before the turn begins (`TurnFacts`), and in the answer to `workflow_create`.
+- **Stop cannot split an approval.** The draft is made in a task of its own, so
+  a reply that is stopped there still ends with the approval used and the
+  workflow made. If the desk refuses the draft, the approval stands.
+- **The approved turn is a message like any other**, in the person's name. It
+  waits behind a reply that is being written and for an AI when none is ready.
+  It goes to Sovra's own helper even if other helpers now answer in the chat,
+  it is never taken for a request to write a program, and its difficulty is
+  judged by the plan and not by the two words "Build it".
 
-Plans are remembered for at most `MAX_PLANS_KEPT` chats, for one run of
-Sovra. A chat that is forgotten plans again before it builds.
+**What this guarantees.** Nothing a model says, calls or was told makes a
+workflow without a press on that plan's card. One press makes at most one
+workflow.
 
+**What it does not.** It does not show that the person read the plan. It does
+not check that the steps the helper then adds are what the plan said: the person
+sees every step in the pane, and turns the workflow on themselves after reading
+what it can do. Code that can already send this program's commands could send
+this one.
+
+**Typed words are not an approval.** "Yes, build it" goes to the helper, which
+is told that only the button counts and says so. Words in a chat are also what a
+pasted email or page holds, a message can be queued before a plan is shown, and
+telling a yes from "yes, but" would be a guess.
+
+**Changing a workflow needs no plan.** The desk already keeps back a change that
+lets a workflow that has been on do more
+([Who may change what](#who-may-change-what)).
+
+Plans are kept for at most `MAX_PLANS_KEPT` chats, for one run of Sovra. The
+oldest is forgotten first, and its card is told. Deleting a chat forgets its
+plan.
+
+### The card
+
+`workflow_plan` answers with `card`, which the harness turns into the widget
+`AgUiWidget::WorkflowPlan` (`workflows::widgets` in `sovra-adk`), as
+`ask_about_screen` does with its form.
+
+| | |
+| --- | --- |
+| Widget | `WorkflowPlan(PlanCard { plan, lines, assumptions, standing })`, saved with the chat as `"kind": "workflow_plan"` |
+| Command | `Command::WorkflowPlan(PlanCommand)`: `Build { session_id, plan, assumptions }` with one `AssumptionAnswer` for each assumption in order, or `NotNow { session_id, plan }` |
+| Answer | `Event::WorkflowPlan(PlanEvent { session_id, plan, standing, assumptions })`. Every press is answered with where the plan then stands, also one that came too late |
+| Standing | `Waiting`, `Approved`, `Built { workflow }`, `Declined`, `Replaced`, `Forgotten` |
+
+- **`PlansState` is what a window knows of this run's plans.** It is not saved.
+  `PlansState::face` puts it together with the saved card: a card that says
+  `Waiting` and is not known is from before a restart, so it says so and has no
+  answer buttons.
+- **The window hears that a plan waits before it is sent the card**, and hears of
+  a new workflow before it hears which plan it is from.
+- **The text is a model's.** `shown` writes out hidden characters and cuts what
+  is too long, and it is drawn as plain text. Buttons are named by an
+  assumption's number, never by its words.
+- **A paired phone reads the plan as words** (`PlanCard::in_words`), with where
+  to press **Build it**. The phone protocol has no answer to a plan yet.
+- **The draft opens beside the chat it was asked for in** (`Shell::show_draft`)
+  when there is room, without changing the page, the chat or the keyboard. A
+  workflow open beside another chat on screen is left alone.
+
+### What the helper knows of a chat
+
+Earlier turns reach a model as words only: no tool call, no answer to one and no
+card. `WorkflowTurn::facts` therefore says, as each turn begins, what is true:
+
+- the latest plan, and whether it waits, is approved or was declined;
+- that the person asked for a workflow, when they used `/workflows`,
+  `/workflow` or `/automate`;
+- the workflow this chat belongs to, by id and title, in a workflow's own chat
+  (`workflow_chat_id`), so "make it 300 instead of 500" needs no name;
+- the workflow that was made from the plan in this chat.
+
+Sovra's sentences are outside; what a model, a person or a workflow wrote is one
+line of JSON under `quoted`. A line the workflow itself wrote into its chat
+(`is_workflow_line`) sits on the helper's side of the chat, so
+`ConversationContext` marks it as content in the same way.
 ### A place is never made up
 
 The helper leaves a blank with a question for anything it does not know, and
@@ -1994,10 +2088,14 @@ is offered exactly as they were.
 
 ### What is not done
 
-- No plan card. The plan is words in a reply. A change that waits for the
-  person is accepted or declined in the Workflow pane, and a workflow is
-  turned on there: the advice sends the person to the Workflows page for
-  all three ([Workflows](workflows.md)).
+- An approval is not saved, so a plan does not survive a restart.
+- The phone apps have no plan card. A phone is sent the plan as words, and
+  **Build it** is pressed on the computer.
+- In a chat with files attached, a message typed about a plan is answered from
+  the files. This happens only when a file is added after the plan was shown.
+- A change that waits for the person is accepted or declined in the Workflow
+  pane, and a workflow is turned on there: the advice sends the person to the
+  Workflows page for both ([Workflows](workflows.md)).
 - The tools follow the built-in skill's `enabled` mark. The Skills page
   offers **Turn off** only for a skill a person added, so nothing switches
   that mark off today.

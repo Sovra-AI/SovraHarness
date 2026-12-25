@@ -1,6 +1,7 @@
 //! Workflows has a place: a page that says what a workflow is, one way into chat
-//! to describe a task, and the `/workflows` shortcut with its other names. This
-//! version cannot build one from a description or run one, and the page says so.
+//! to describe a task, and the `/workflows` shortcut with its other names. Words
+//! after the shortcut go to Sovra's helper; a workflow cannot run in this version,
+//! and the page says so.
 
 #![allow(
     clippy::unwrap_used,
@@ -136,7 +137,7 @@ fn asked_no_ai(commands: &async_channel::Receiver<Command>) {
             command,
             Command::RunPrompt { .. } | Command::RunWithFiles { .. }
         )),
-        "describing a workflow asks no AI: {sent:?}"
+        "nothing here asks an AI: {sent:?}"
     );
 }
 
@@ -207,11 +208,10 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
                 assert!(
                     status
                         .label()
-                        .is_some_and(|words| words.contains("workflows cannot run yet")),
+                        .is_some_and(|words| words.contains("Workflows cannot run yet")),
                     "{where_}: {:?}",
                     status.label()
                 );
-                assert!(window.try_find("workflows-asked").is_none(), "{where_}");
                 assert!(
                     window.try_find("workflows-open-skills").is_none(),
                     "{where_}"
@@ -314,7 +314,7 @@ fn describe_a_task_is_reached_by_keyboard_and_starts_the_shortcut_in_chat(cx: &m
                 );
                 assert_eq!(message_box(window), "/workflows ", "{where_}");
                 // The keyboard is in the message box: the next words go after
-                // the shortcut, and Enter takes them to the page.
+                // the shortcut, and Enter sends them to Sovra's helper.
                 window.input("file my invoices", cx);
                 window.render_frame(cx);
                 assert_eq!(
@@ -324,21 +324,9 @@ fn describe_a_task_is_reached_by_keyboard_and_starts_the_shortcut_in_chat(cx: &m
                 );
                 shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
                 window.render_frame(cx);
-                assert_eq!(
-                    shell.read(cx).workspace().active_tab,
-                    NavTab::Workflows,
-                    "{where_}"
-                );
-                reveal(window, "workflows-asked-text", cx);
-                assert_eq!(
-                    window.find("workflows-asked-text").label(),
-                    Some("file my invoices"),
-                    "{where_}"
-                );
-                window.remove_window();
             })
             .unwrap();
-            asked_no_ai(&desk.commands);
+            asks_the_helper(&desk, "file my invoices", &where_, cx);
         }
     }
 }
@@ -358,7 +346,7 @@ fn shows_workflows(shell: &Entity<Shell>, window: &mut Window, cx: &mut App, how
 }
 
 #[gpui_kit::test]
-fn the_shortcut_and_its_other_names_open_workflows(cx: &mut TestAppContext) {
+fn the_shortcut_and_its_other_names_open_workflows_or_ask_the_helper(cx: &mut TestAppContext) {
     // The smallest window at the largest text: the hardest place to land.
     let desk = desk(cx, (640., 420., 200), ThemeMode::Dark);
     let shell = desk.shell.clone();
@@ -377,66 +365,165 @@ fn the_shortcut_and_its_other_names_open_workflows(cx: &mut TestAppContext) {
             );
             shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
             shows_workflows(&shell, window, cx, shortcut);
-            assert!(window.try_find("workflows-asked").is_none(), "{shortcut}");
         }
-
-        // With words after it the shortcut goes straight to the page, which
-        // shows the words back. The message box is left empty behind them.
-        for (shortcut, words) in [
-            ("/workflows", "file my invoices"),
-            ("/workflow", "tell me when the washing is done"),
-            (
-                "/automate",
-                "  send me a summary of new emails every morning  ",
-            ),
-        ] {
-            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
-            send(&shell, &format!("{shortcut} {words}"), window, cx);
-            shows_workflows(&shell, window, cx, shortcut);
-            reveal(window, "workflows-asked-text", cx);
-            let asked = window.find("workflows-asked");
-            assert_eq!(asked.role(), Some(Role::Group), "{shortcut}");
-            assert_eq!(asked.label(), Some("You asked for"), "{shortcut}");
-            let heading = window.find("workflows-asked-title");
-            assert_eq!(heading.role(), Some(Role::Heading), "{shortcut}");
-            assert_eq!(heading.label(), Some("You asked for"), "{shortcut}");
-            assert_eq!(
-                window.find("workflows-asked-text").label(),
-                Some(words.trim()),
-                "{shortcut}"
-            );
-            let column = window.find("workflows-column").bounds();
-            for part in ["workflows-asked", "workflows-asked-text"] {
-                within(window.find(part).bounds(), column, part, shortcut);
-            }
-            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Chat, cx));
-            window.render_frame(cx);
-            assert_eq!(message_box(window), "", "{shortcut}");
-        }
-
-        // Opening the page with no words keeps what was asked before.
-        send(&shell, "/workflows", window, cx);
-        shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
-        shows_workflows(&shell, window, cx, "the bare shortcut");
-        reveal(window, "workflows-asked-text", cx);
-        assert_eq!(
-            window.find("workflows-asked-text").label(),
-            Some("send me a summary of new emails every morning")
-        );
-
-        // Change it in chat puts the words back in the message box to edit.
-        reveal(window, "workflows-asked-change", cx);
-        window.click("workflows-asked-change", cx);
-        window.render_frame(cx);
-        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
-        assert_eq!(
-            message_box(window),
-            "/workflows send me a summary of new emails every morning"
-        );
         window.remove_window();
     })
     .unwrap();
     asked_no_ai(&desk.commands);
+
+    // With words after it, each name sends the same message to the helper,
+    // from the chat the person is in, and leaves the message box empty.
+    for (shortcut, words) in [
+        ("/workflows", "file my invoices"),
+        ("/workflow", "tell me when the washing is done"),
+        (
+            "/automate",
+            "  send me a summary of new emails every morning  ",
+        ),
+    ] {
+        let desk = self::desk(cx, (640., 420., 200), ThemeMode::Light);
+        let shell = desk.shell.clone();
+        cx.update_window(desk.window.into(), |_, window, cx| {
+            send(&shell, &format!("{shortcut} {words}"), window, cx);
+        })
+        .unwrap();
+        asks_the_helper(&desk, words.trim(), shortcut, cx);
+    }
+}
+
+/// Every way to describe a task ends here: one message to Sovra's helper with
+/// the person's words, shown in chat as theirs, and an empty message box.
+fn asks_the_helper(desk: &Desk, words: &str, how: &str, cx: &mut TestAppContext) {
+    let expected = format!("/workflows {words}");
+    let sent: Vec<String> = std::iter::from_fn(|| desk.commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::RunPrompt { prompt, .. } | Command::RunWithFiles { prompt, .. } => {
+                Some(prompt)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [expected.clone()], "{how}");
+    let shell = desk.shell.clone();
+    cx.update_window(desk.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat, "{how}");
+        let messages = &shell.read(cx).workspace().messages;
+        assert_eq!(messages.len(), 1, "{how}");
+        assert_eq!(messages[0].text, expected, "{how}");
+        assert_eq!(message_box(window), "", "{how}");
+        window.remove_window();
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn with_no_ai_ready_the_words_stay_and_choosing_one_is_offered(cx: &mut TestAppContext) {
+    use sovra_core::models::{ModelEvent, ModelPreferences};
+    for typed in ["/workflows file my invoices", "/automate file my invoices"] {
+        let desk = desk(cx, (1280., 820., 100), ThemeMode::Dark);
+        desk.events
+            .send_blocking(Event::Models(ModelEvent::Loaded {
+                connections: Vec::new(),
+                preferences: ModelPreferences {
+                    onboarding_completed: true,
+                    ..ModelPreferences::default()
+                },
+            }))
+            .unwrap();
+        settle(cx);
+        let shell = desk.shell.clone();
+        cx.update_window(desk.window.into(), |_, window, cx| {
+            // Asked twice, nothing is lost or doubled.
+            for _ in 0..2 {
+                send(&shell, typed, window, cx);
+                assert_eq!(message_box(window), typed);
+                assert!(
+                    window
+                        .find("skill-command-notice")
+                        .label()
+                        .is_some_and(|said| said.starts_with("Choose an AI first.")),
+                );
+                let state = shell.read(cx).workspace();
+                assert_eq!(state.active_tab, NavTab::Chat);
+                assert_eq!(state.messages.len(), 1, "only the way to choose an AI");
+                assert_eq!(state.messages[0].widgets.len(), 1);
+            }
+            assert!(window.find_by_label("2. Paste my key").visible());
+
+            // From another page the words come along to the message box.
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("", window, cx);
+                shell.select_tab(NavTab::Workflows, cx);
+            });
+            window.render_frame(cx);
+            window.click("workflows-describe", cx);
+            window.render_frame(cx);
+            assert_eq!(message_box(window), "/workflows ");
+            window.remove_window();
+        })
+        .unwrap();
+        asked_no_ai(&desk.commands);
+    }
+}
+
+#[gpui_kit::test]
+fn a_chat_with_files_is_left_for_a_new_one_and_a_draft_is_kept(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1280., 820., 100), ThemeMode::Light);
+    let shell = desk.shell.clone();
+    let mut thread = sovra_core::chat_history::ChatThread::new(
+        "chat-files".to_owned(),
+        sovra_core::Timestamp(1),
+    );
+    let mut asked = sovra_core::ChatMessage::user("u1", "What does this say?", "Earlier");
+    asked.attachments = vec![sovra_core::files::Attachment {
+        id: "file-1".into(),
+        name: "invoice.pdf".into(),
+        mime_type: "application/pdf".into(),
+        size_bytes: 10,
+        purpose: sovra_core::files::ModelPurpose::Documents,
+        sections: 1,
+        note: None,
+        thumbnail: Vec::new(),
+    }];
+    thread.messages.push(asked);
+    desk.events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        })
+        .unwrap();
+    settle(cx);
+    cx.update_window(desk.window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_thread("chat-files", cx));
+        send(&shell, "/workflows file my invoices", window, cx);
+        assert_ne!(shell.read(cx).workspace().session_id, "chat-files");
+        assert!(
+            window
+                .find("skill-command-notice")
+                .label()
+                .is_some_and(|said| said.starts_with("Started a new chat for this"))
+        );
+    })
+    .unwrap();
+    asks_the_helper(&desk, "file my invoices", "a chat with files", cx);
+
+    // Describe a task in chat keeps what was already being written.
+    let desk = self::desk(cx, (1280., 820., 100), ThemeMode::Light);
+    let shell = desk.shell.clone();
+    cx.update_window(desk.window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("file my invoices", window, cx);
+            shell.select_tab(NavTab::Workflows, cx);
+        });
+        window.render_frame(cx);
+        reveal(window, "workflows-describe", cx);
+        window.click("workflows-describe", cx);
+        window.render_frame(cx);
+        assert_eq!(message_box(window), "/workflows file my invoices");
+        shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+    })
+    .unwrap();
+    asks_the_helper(&desk, "file my invoices", "a draft", cx);
 }
 
 #[gpui_kit::test]
@@ -476,9 +563,8 @@ fn the_skills_card_its_example_and_try_in_chat_reach_workflows(cx: &mut TestAppC
         assert!(window.find("chat-skill-help").visible());
         window.click("help-open-action", cx);
         shows_workflows(&shell, window, cx, "Skills, Try in chat");
-        assert!(window.try_find("workflows-asked").is_none());
 
-        // Try the example fills the example in; sending it shows it on the page.
+        // Try the example fills the example in; sending it asks the helper.
         // The search is still there when Skills is opened again.
         shell.update(cx, |shell, cx| {
             shell.fill_composer_draft("", window, cx);
@@ -491,12 +577,10 @@ fn the_skills_card_its_example_and_try_in_chat_reach_workflows(cx: &mut TestAppC
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
         assert_eq!(message_box(window), format!("/workflows {EXAMPLE}"));
         shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
-        shows_workflows(&shell, window, cx, "Skills, Try the example");
-        assert_eq!(window.find("workflows-asked-text").label(), Some(EXAMPLE));
-        window.remove_window();
+        window.render_frame(cx);
     })
     .unwrap();
-    asked_no_ai(&desk.commands);
+    asks_the_helper(&desk, EXAMPLE, "Skills, Try the example", cx);
 }
 
 #[gpui_kit::test]

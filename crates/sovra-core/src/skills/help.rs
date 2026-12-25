@@ -331,9 +331,9 @@ impl Skill {
             // Temporary (plan wave 2): the last line goes once a workflow can be
             // run from the Workflows page.
             "workflows" => &[
-                "Opens the Workflows page, the place for tasks done the same way every time.",
-                "Shows back what you asked for, in your own words, so nothing you typed is lost.",
-                "A workflow can be built there by hand, or drafted by Sovra's helper in chat. It cannot be run in this version yet.",
+                "Turns what you describe into a short plan. Nothing is built until you press Build it.",
+                "Used by itself, it opens the Workflows page, where yours are kept and can be built by hand.",
+                "What it makes is a draft that stays off. A workflow cannot be run in this version yet.",
             ],
             "note" => &[
                 "Save a note in the current project or choose one with @.",

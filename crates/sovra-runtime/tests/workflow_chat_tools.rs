@@ -16,6 +16,9 @@ use sovra_core::models::{
     ModelCommand, ModelConnection, ModelError, ModelEvent, ModelKey, ModelPreferences, ModelSecret,
     ProviderKind,
 };
+use sovra_core::workflow_builder::{
+    AssumptionAnswer, BUILD_IT, PlanCommand, PlanEvent, PlanId, PlanStanding,
+};
 use sovra_core::workflow_desk::{
     DeskCommand, DeskEvent, DeskState, PersonAt, Proposer, WorkflowRow, WorkflowView,
     is_helper_request,
@@ -64,16 +67,18 @@ impl CredentialStore for NoKeys {
 }
 
 /// What the model says next: a call to a tool, or words to the person.
-enum Says {
+pub(crate) enum Says {
     Call(&'static str, Value),
     Words(&'static str),
 }
 
-struct Chat {
-    client: Client,
+pub(crate) struct Chat {
+    pub(crate) client: Client,
     server: Server,
-    script: Arc<Mutex<VecDeque<Says>>>,
+    pub(crate) script: Arc<Mutex<VecDeque<Says>>>,
     folder: std::path::PathBuf,
+    /// The latest plan each chat was told is waiting.
+    plans: Mutex<BTreeMap<String, PlanId>>,
 }
 
 impl Drop for Chat {
@@ -107,7 +112,12 @@ fn result_of(message: &Value) -> Option<Value> {
 }
 
 impl Chat {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
+        Self::start_with(true).await
+    }
+
+    /// [`Self::start`], with an AI that can or cannot call tools.
+    pub(crate) async fn start_with(tools: bool) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let script: Arc<Mutex<VecDeque<Says>>> = Arc::default();
         let scripted = Arc::clone(&script);
@@ -116,7 +126,7 @@ impl Chat {
             if request.path == "/v1/models" {
                 return Reply::json(&json!({"data": [{
                     "id": "wf-model",
-                    "supported_parameters": ["tools"],
+                    "supported_parameters": if tools { vec!["tools"] } else { Vec::new() },
                     "output_modalities": ["text"]
                 }]}));
             }
@@ -191,6 +201,7 @@ impl Chat {
             server,
             script,
             folder,
+            plans: Mutex::default(),
         };
         chat.event(|event| {
             matches!(
@@ -213,10 +224,18 @@ impl Chat {
         chat
     }
 
-    async fn event(&self, wanted: impl Fn(&Event) -> bool) -> Event {
+    pub(crate) async fn event(&self, wanted: impl Fn(&Event) -> bool) -> Event {
         tokio::time::timeout(WAIT, async {
             loop {
                 let event = self.client.events().recv().await.unwrap();
+                if let Event::WorkflowPlan(told) = &event
+                    && told.standing == PlanStanding::Waiting
+                {
+                    self.plans
+                        .lock()
+                        .unwrap()
+                        .insert(told.session_id.clone(), told.plan.clone());
+                }
                 if wanted(&event) {
                     return event;
                 }
@@ -226,10 +245,47 @@ impl Chat {
         .expect("the event arrives in time")
     }
 
+    /// The latest plan the helper showed in this chat.
+    pub(crate) fn plan_in(&self, session: &str) -> PlanId {
+        self.plans.lock().unwrap()[session].clone()
+    }
+
+    /// The person answers a plan on its card. Gives back what the screens are
+    /// then told about it.
+    pub(crate) async fn answers_plan(&self, command: PlanCommand) -> PlanEvent {
+        self.client.send(Command::WorkflowPlan(command)).unwrap();
+        match self
+            .event(|event| matches!(event, Event::WorkflowPlan(_)))
+            .await
+        {
+            Event::WorkflowPlan(told) => told,
+            _ => unreachable!(),
+        }
+    }
+
+    /// The person presses **Build it** on the latest plan in this chat.
+    pub(crate) async fn person_presses_build(
+        &self,
+        session: &str,
+        assumptions: Vec<AssumptionAnswer>,
+    ) -> PlanEvent {
+        self.answers_plan(PlanCommand::Build {
+            session_id: session.into(),
+            plan: self.plan_in(session),
+            assumptions,
+        })
+        .await
+    }
+
     /// The person sends `prompt`, the model says its script, and the turn
     /// ends. Gives back what each workflow tool answered in this turn, in
     /// order, with the tool's name.
-    async fn person_says(&self, session: &str, prompt: &str, script: Vec<Says>) -> Vec<Value> {
+    pub(crate) async fn person_says(
+        &self,
+        session: &str,
+        prompt: &str,
+        script: Vec<Says>,
+    ) -> Vec<Value> {
         self.person_says_seeing(session, prompt, script).await.0
     }
 
@@ -289,7 +345,7 @@ impl Chat {
         (told, seen)
     }
 
-    fn requests(&self) -> Vec<Request> {
+    pub(crate) fn requests(&self) -> Vec<Request> {
         self.server
             .requests
             .lock()
@@ -329,27 +385,27 @@ impl Chat {
         }
     }
 
-    async fn workflows(&self) -> Vec<WorkflowRow> {
+    pub(crate) async fn workflows(&self) -> Vec<WorkflowRow> {
         match self.desk(DeskCommand::List).await {
             DeskEvent::Listed { workflows } => workflows,
             other => panic!("listed: {other:?}"),
         }
     }
 
-    async fn open(&self, id: &WorkflowId) -> Box<WorkflowView> {
+    pub(crate) async fn open(&self, id: &WorkflowId) -> Box<WorkflowView> {
         match self.desk(DeskCommand::Open { id: id.clone() }).await {
             DeskEvent::Opened { view } => view,
             other => panic!("opened: {other:?}"),
         }
     }
 
-    async fn stop(self) {
+    pub(crate) async fn stop(self) {
         self.client.send(Command::Shutdown).unwrap();
         self.event(|event| matches!(event, Event::Stopped)).await;
     }
 }
 
-fn folder(name: &str) -> String {
+pub(crate) fn folder(name: &str) -> String {
     if cfg!(windows) {
         format!("C:\\Users\\Sam\\{name}")
     } else {
@@ -357,11 +413,11 @@ fn folder(name: &str) -> String {
     }
 }
 
-fn top(index: usize) -> Value {
+pub(crate) fn top(index: usize) -> Value {
     json!({"sequence": "top", "index": index})
 }
 
-fn edits(edits: Value) -> Says {
+pub(crate) fn edits(edits: Value) -> Says {
     let mut call = json!({ "workflow": MADE });
     call["edits"] = edits;
     Says::Call("workflow_edit", call)
@@ -408,7 +464,7 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
                     }),
                 ),
                 Says::Call("workflow_create", json!({"name": "Count my invoices"})),
-                Says::Words("Here is the plan. Shall I build it?"),
+                Says::Words("The plan is on the card. Press Build it to start."),
             ],
         )
         .await;
@@ -425,25 +481,28 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
             .is_some_and(|actions| actions.iter().any(|action| action["name"] == "files.list"))
     );
     assert_eq!(told[1]["result"], "plan_noted");
-    assert!(told[1]["show"].as_str().is_some_and(|shown| {
-        shown.contains("1. Every weekday at nine") && shown.contains("- Invoices are the files")
-    }));
-    assert_eq!(told[1]["plan"]["lines"].as_array().map(Vec::len), Some(3));
+    assert_eq!(told[1]["card"]["lines"].as_array().map(Vec::len), Some(3));
     assert_eq!(told[2]["result"], "refused", "planned and built in one go");
     assert!(
         told[2]["reason"]
             .as_str()
-            .is_some_and(|reason| reason.contains("has not answered since"))
+            .is_some_and(|reason| reason.contains("has not pressed Build it"))
     );
     assert_eq!(chat.workflows().await, Vec::new(), "nothing was made yet");
 
-    // The person answers, naming the folder in full. Now it is built: made
-    // empty, then changed in small edits, one of them refused and mended.
+    // The person presses Build it, having named the folder in full. Now it is
+    // built: made empty, then changed in small edits, one of them refused and
+    // mended.
+    let answer = AssumptionAnswer::Changed {
+        to: format!("Invoices are the files in {}", folder("Invoices")),
+    };
+    let approved = chat.person_presses_build(CHAT, vec![answer]).await;
+    assert_eq!(approved.standing, PlanStanding::Approved);
     let invoices = json!({"value": {"text": folder("Invoices")}});
     let told = chat
         .person_says(
             CHAT,
-            &format!("Yes please. The folder is {}.", folder("Invoices")),
+            BUILD_IT,
             vec![
                 Says::Call(
                     "workflow_create",
@@ -557,14 +616,15 @@ async fn a_folder_the_person_did_not_name_is_left_blank_and_a_guess_is_refused()
         "Count my invoices for me every day.",
         vec![
             Says::Call("workflow_plan", plan),
-            Says::Words("Here is the plan. Shall I go ahead?"),
+            Says::Words("The plan is on the card."),
         ],
     )
     .await;
+    chat.person_presses_build(CHAT, Vec::new()).await;
     let told = chat
         .person_says(
             CHAT,
-            "Go ahead.",
+            BUILD_IT,
             vec![
                 Says::Call("workflow_create", json!({"name": "Count my invoices"})),
                 edits(json!([{"add_step": {"at": top(0), "step": list_step(&json!({"value": {"text": "Invoices"}}))}}])),
@@ -885,7 +945,11 @@ async fn a_chat_that_comes_over_a_phone_service_is_not_given_the_tools() {
 }
 
 /// The person makes an empty workflow on the Workflows page.
-async fn persons_draft(chat: &Chat, request_id: u64, title: &str) -> (DeskEvent, WorkflowId) {
+pub(crate) async fn persons_draft(
+    chat: &Chat,
+    request_id: u64,
+    title: &str,
+) -> (DeskEvent, WorkflowId) {
     let made = chat
         .desk(DeskCommand::CreateDraft {
             request_id,
@@ -973,17 +1037,18 @@ async fn what_the_helper_makes_joins_the_list_and_what_it_is_refused_stays_its_o
                     "Stop there"
                 ]}),
             ),
-            Says::Words("Here is the plan. Shall I build it?"),
+            Says::Words("The plan is on the card."),
         ],
     )
     .await;
+    chat.person_presses_build(CHAT, Vec::new()).await;
     let say = json!({"add_step": {"at": top(0), "step": {"do": {
         "id": "hello", "action": "chat.say", "inputs": {"text": {"value": {"text": "Good morning"}}}
     }}}});
     let (told, seen) = chat
         .person_says_seeing(
             CHAT,
-            "Yes, build it.",
+            BUILD_IT,
             vec![
                 Says::Call("workflow_create", json!({"name": "Good morning"})),
                 edits(json!([say])),

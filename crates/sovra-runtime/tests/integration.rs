@@ -35,5 +35,6 @@ mod teams_artifacts;
 mod voice;
 mod workflow_chat_tools;
 mod workflow_desk;
+mod workflow_plan_card;
 mod workflow_runs;
 mod workflows;

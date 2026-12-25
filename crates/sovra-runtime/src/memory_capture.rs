@@ -181,6 +181,7 @@ pub(crate) fn tap(
                     | Event::Terminal(_)
                     | Event::Schedule(_)
                     | Event::WorkflowDesk(_)
+                    | Event::WorkflowPlan(_)
                     | Event::Workflow(_)
                     | Event::Code(_)
                     | Event::Training(_)

@@ -92,7 +92,8 @@ pub enum SkillAction {
     Knowledge,
     ExploreKnowledge,
     Schedules,
-    /// Opens Workflows; words after `/workflows` are shown back on the page.
+    /// `/workflows` opens Workflows; words after it go to Sovra's helper, who
+    /// answers with a plan for a workflow.
     Workflows,
     /// Opens Models at **Your chat AI**: the chat AI, how long it thinks, and an AI
     /// per question difficulty.

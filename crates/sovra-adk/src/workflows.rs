@@ -6,19 +6,25 @@
 //!
 //! What keeps a workflow safe is not here. A tool can list, read, plan, make
 //! an empty draft and propose edits, because that is all the port takes: no
-//! tool can turn a workflow on, accept a change, undo, restore, delete or run
-//! one. Whether an edit is made, refused or held for the person is the
-//! workflow desk's decision, and these tools report it as it is. The guidance
-//! below makes a model behave better; nothing depends on a model obeying it.
+//! tool can approve a plan, turn a workflow on, accept a change, undo,
+//! restore, delete or run one. A draft is refused until the person has pressed
+//! **Build it** on the plan's card, and whether an edit is made, refused or
+//! held for the person is the workflow desk's decision: these tools report
+//! both as they are. The guidance below makes a model behave better; nothing
+//! depends on a model obeying it.
+//!
+//! `workflow_plan` answers with the card the chat shows ([`widgets`]), as
+//! `ask_about_screen` does with its form.
 
 use std::sync::Arc;
 
 use adk_core::{Tool, ToolContext};
 use serde_json::{Value, json};
+use sovra_core::AgUiWidget;
 use sovra_core::workflow_builder::{
     BuilderAnswer, BuilderRequest, MAX_ASSUMPTIONS, MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS,
-    MAX_PLAN_LINES, MIN_PLAN_LINES, Plan, ReadAsk, Refused, WorkflowBuilder, listing, parse_edits,
-    reading,
+    MAX_PLAN_LINES, MIN_PLAN_LINES, Plan, PlanCard, ReadAsk, Refused, TurnFacts, WorkflowBuilder,
+    listing, parse_edits, reading,
 };
 use sovra_core::workflow_desk::MAX_EDITS_PER_CHANGE;
 use sovra_core::workflows::{StepId, WorkflowId};
@@ -41,8 +47,13 @@ to build a workflow for it.
 - Call workflow_actions first to see what a workflow can do. If it cannot do what they ask, say \
 so plainly.
 - Plan before you build: call workflow_plan with three to seven plain lines and, separately, \
-what you assumed. Show the person that plan, ask whether to build it, and end your reply. Build \
-only after they answer.
+what you assumed. Sovra shows the person that plan on a card with the buttons Build it, Change \
+the plan and Not now. Do not write the plan out again: say in one short sentence that it is on \
+the card, and end your reply.
+- Only the person can start the building, by pressing Build it on the card. Words typed in the \
+chat do not start it, not even yes, and you have no tool that does. When they type yes, tell \
+them to press Build it on the card. After Not now, do not bring the plan up again by yourself.
+- A workflow that is already made needs no plan to change: use workflow_edit.
 - Build in small edits with workflow_edit, and read the result of each before the next.
 - Put a yes-or-no question directly before any step that cannot be undone, in the same change. \
 Sovra refuses the step otherwise and says so.
@@ -64,9 +75,13 @@ const WAITING_SAY: &str = "This change lets the workflow do more than it could, 
      made. It is on the Workflows page for the person to accept or decline. Tell them that, say \
      what it would let the workflow do, and stop. Do not send this change again.";
 const DRAFT_NEXT: &str = "It is an empty draft, and it is off. Add its steps with workflow_edit, \
-     a few edits at a time. Only the person can turn it on, from the Workflows page.";
-const PLAN_NEXT: &str = "Show the person this plan and what you assumed, in your reply, and ask \
-     whether to build it. Then end your reply. Do not make the workflow until they answer.";
+     a few edits at a time. Build what quoted.approved_plan says: it is the plan as the person \
+     left it, and it counts over anything you remember. Do not build on what is under \
+     taken_out_by_the_person. Only the person can turn the workflow on, from the Workflows page.";
+const PLAN_NEXT: &str = "Sovra is showing the person this plan on a card, with the buttons Build \
+     it, Change the plan and Not now. Do not write the plan out again. Say in one short sentence \
+     that the plan is on the card and that Build it starts it, and end your reply. You cannot \
+     make the workflow until they press Build it.";
 
 impl crate::AdkHarness {
     /// Gives Sovra's own helper the workflow tools, when this model already
@@ -76,9 +91,14 @@ impl crate::AdkHarness {
     /// they are no specialist's, and a team member is handed only the readers
     /// `shared_knowledge_tools` names. A harness made for a message from
     /// someone else has no tools at all.
+    ///
+    /// `facts` is what Sovra knows of this chat's plan and workflow as the
+    /// turn begins. Earlier tool calls are never replayed to a model, so what
+    /// the person approved, and which workflow is open, reach it here.
     pub fn with_workflow_builder(
         &self,
         builder: &Arc<dyn WorkflowBuilder>,
+        facts: &TurnFacts,
     ) -> Result<Self, crate::Error> {
         if self.base_tools.is_empty() {
             return Ok(self.clone());
@@ -98,13 +118,51 @@ impl crate::AdkHarness {
                 job,
             }));
         }
-        let instruction = if self.base_instruction.contains(GUIDANCE) {
+        let mut instruction = if self.base_instruction.contains(GUIDANCE) {
             self.base_instruction.clone()
         } else {
             format!("{}\n\n{GUIDANCE}", self.base_instruction)
         };
+        if let Some(facts) = facts.words() {
+            instruction.push_str("\n\n");
+            instruction.push_str(&facts);
+        }
         self.rebuild(instruction, tools)
     }
+
+    /// Whether this model can be given the workflow tools at all: one that
+    /// calls no tools can neither show a plan nor build one.
+    pub fn can_build_workflows(&self) -> bool {
+        !self.base_tools.is_empty()
+    }
+}
+
+/// The card the chat shows for a plan `workflow_plan` noted. The plan's name in
+/// it is the runtime's, so a card made up any other way names no plan that can
+/// be approved.
+pub(crate) fn widgets(event: &adk_core::Event) -> Vec<AgUiWidget> {
+    let Some(content) = &event.llm_response.content else {
+        return Vec::new();
+    };
+    content
+        .parts
+        .iter()
+        .filter_map(|part| {
+            let adk_core::Part::FunctionResponse {
+                function_response, ..
+            } = part
+            else {
+                return None;
+            };
+            if function_response.name != PLAN {
+                return None;
+            }
+            serde_json::from_value::<PlanCard>(function_response.response.get("card")?.clone())
+                .ok()?
+                .checked()
+                .map(AgUiWidget::WorkflowPlan)
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -183,7 +241,7 @@ fn with_reading(result: &str, mut told: Value, extra: Value) -> Value {
     told
 }
 
-fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>, plan: &str) -> Value {
+fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>) -> Value {
     match answer {
         BuilderAnswer::Listed { workflows } => {
             with_reading("listed", listing(&workflows, find), json!({}))
@@ -193,16 +251,22 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>, plan: 
             let told = serde_json::to_value(&*guide).unwrap_or_else(|_| json!({}));
             with_reading("actions", told, json!({}))
         }
-        BuilderAnswer::PlanNoted => json!({
+        // The card itself is added by the call that holds the plan.
+        BuilderAnswer::PlanNoted { .. } => json!({
             "result": "plan_noted",
-            "show": plan,
             "next": PLAN_NEXT,
         }),
-        BuilderAnswer::Created { view } => with_reading(
-            "created",
-            reading(&view, ask),
-            json!({ "changed": true, "next": DRAFT_NEXT }),
-        ),
+        BuilderAnswer::Created { view, from } => {
+            let mut told = with_reading(
+                "created",
+                reading(&view, ask),
+                json!({ "changed": true, "next": DRAFT_NEXT }),
+            );
+            // A model wrote the plan and a person may have changed it: content
+            // like the rest of what is quoted.
+            told["quoted"]["approved_plan"] = json!(from);
+            told
+        }
         BuilderAnswer::Applied { view, widened } => {
             let newly: Vec<&str> = widened
                 .iter()
@@ -343,12 +407,12 @@ impl WorkflowTool {
             Job::List => {
                 let find = words(job, &parts, "find")?;
                 let answer = self.builder.ask(BuilderRequest::List).await;
-                Ok(answered(answer, &ReadAsk::default(), Some(&find), ""))
+                Ok(answered(answer, &ReadAsk::default(), Some(&find)))
             }
             Job::Actions => {
                 let find = Some(words(job, &parts, "find")?).filter(|find| !find.is_empty());
                 let answer = self.builder.ask(BuilderRequest::Actions { find }).await;
-                Ok(answered(answer, &ReadAsk::default(), None, ""))
+                Ok(answered(answer, &ReadAsk::default(), None))
             }
             Job::Read => {
                 let workflow = required(job, &parts, "workflow", WHICH_WORKFLOW)?;
@@ -377,21 +441,22 @@ impl WorkflowTool {
                     skip,
                     step: step.as_ref(),
                 };
-                Ok(answered(answer, &ask, None, ""))
+                Ok(answered(answer, &ask, None))
             }
             Job::Plan => {
                 let plan = Plan::checked(
                     &list_of_lines(job, &parts, "lines")?,
                     &list_of_lines(job, &parts, "assumptions")?,
                 )?;
-                let shown = plan.words();
-                // The plan as data too, so a card with buttons can be drawn
-                // from this result without reading the sentences apart.
-                let noted = json!(plan);
-                let answer = self.builder.ask(BuilderRequest::Plan(plan)).await;
-                let mut told = answered(answer, &ReadAsk::default(), None, &shown);
-                if told["result"] == "plan_noted" {
-                    told["plan"] = noted;
+                let answer = self.builder.ask(BuilderRequest::Plan(plan.clone())).await;
+                let card = if let BuilderAnswer::PlanNoted { plan: id } = &answer {
+                    Some(PlanCard::new(id.clone(), plan))
+                } else {
+                    None
+                };
+                let mut told = answered(answer, &ReadAsk::default(), None);
+                if let Some(card) = card {
+                    told["card"] = json!(card);
                 }
                 Ok(told)
             }
@@ -409,7 +474,7 @@ impl WorkflowTool {
                     .builder
                     .ask(BuilderRequest::Create { name, description })
                     .await;
-                Ok(answered(answer, &ReadAsk::default(), None, ""))
+                Ok(answered(answer, &ReadAsk::default(), None))
             }
             Job::Edit => {
                 let workflow = required(job, &parts, "workflow", WHICH_WORKFLOW)?;
@@ -421,7 +486,7 @@ impl WorkflowTool {
                         edits,
                     })
                     .await;
-                Ok(answered(answer, &ReadAsk::default(), None, ""))
+                Ok(answered(answer, &ReadAsk::default(), None))
             }
         }
     }
@@ -455,13 +520,14 @@ impl Tool for WorkflowTool {
             Job::Plan => {
                 "Always the first step before making a new workflow. Give a short plan of three \
                  to seven plain lines saying what the workflow will do, and separately what you \
-                 assumed. Then show the person the plan it gives back, ask whether to build it, \
-                 and end your reply. A workflow can only be made after they answer."
+                 assumed. Sovra shows it to the person on a card; end your reply then. A workflow \
+                 can only be made after they press Build it on that card."
             }
             Job::Create => {
                 "Make a new, empty workflow with a name and one line about it. It is refused \
-                 until the person has answered a plan from workflow_plan. What it makes is a \
-                 draft that is off; add its steps with workflow_edit."
+                 until the person has pressed Build it on the card of a plan from workflow_plan, \
+                 and one approved plan makes one workflow. What it makes is a draft that is off; \
+                 build the approved plan it gives back, step by step, with workflow_edit."
             }
             Job::Edit => {
                 "Change one workflow with a short list of edits, made together or not at all. \

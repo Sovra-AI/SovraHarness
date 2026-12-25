@@ -335,7 +335,8 @@ pub fn messages(
     })
 }
 
-/// The message, with the screen form written out: a phone has no form to press.
+/// The message, with the screen form and the plan for a workflow written out: a
+/// phone has neither to press.
 fn text_for_phone(message: &crate::agui::ChatMessage) -> std::borrow::Cow<'_, str> {
     let mut text = if message.role == MessageRole::Assistant {
         crate::hide_memory_citation_tokens(&message.text)
@@ -343,13 +344,18 @@ fn text_for_phone(message: &crate::agui::ChatMessage) -> std::borrow::Cow<'_, st
         std::borrow::Cow::Borrowed(message.text.as_str())
     };
     for widget in &message.widgets {
-        if let crate::agui::AgUiWidget::ScreenQuestions(form) = widget {
-            let text = text.to_mut();
-            if !text.is_empty() {
-                text.push_str("\n\n");
-            }
-            text.push_str(&form.in_words());
+        let words = if let crate::agui::AgUiWidget::ScreenQuestions(form) = widget {
+            form.in_words()
+        } else if let crate::agui::AgUiWidget::WorkflowPlan(card) = widget {
+            card.in_words()
+        } else {
+            continue;
+        };
+        let text = text.to_mut();
+        if !text.is_empty() {
+            text.push_str("\n\n");
         }
+        text.push_str(&words);
     }
     text
 }
@@ -689,6 +695,26 @@ mod tests {
         let text = page["messages"][1]["text"].as_str().unwrap();
         assert!(text.starts_with("A few questions."));
         assert!(text.contains("- What first? Overdue / This week"));
+
+        // The plan for a workflow, with where to press Build it.
+        let plan = crate::workflow_builder::Plan::checked(
+            &["Look".into(), "Count".into(), "Tell you".into()],
+            &["Invoices are PDF files".into()],
+        )
+        .unwrap();
+        let last = asked.messages.last_mut().unwrap();
+        last.text = "The plan is on the card.".into();
+        last.widgets = vec![AgUiWidget::WorkflowPlan(
+            crate::workflow_builder::PlanCard::new(
+                crate::workflow_builder::PlanId::new("plan-1"),
+                plan,
+            ),
+        )];
+        let page = messages(&asked, None, None, &[]);
+        let text = page["messages"][1]["text"].as_str().unwrap();
+        assert!(text.starts_with("The plan is on the card.\n\nHere is the plan:\n1. Look\n"));
+        assert!(text.contains("- Invoices are PDF files"));
+        assert!(text.contains("Press Build it on this plan in Sovra on your computer."));
     }
 
     #[test]

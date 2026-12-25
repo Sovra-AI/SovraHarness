@@ -1288,6 +1288,12 @@ impl Shell {
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
                         }
+                        // After the fold above, which kept the plan's card in
+                        // its chat true: that chat is saved with it.
+                        if let sovra_core::Event::WorkflowPlan(event) = &event {
+                            threads_to_persist.insert(event.session_id.clone());
+                            shell.workflow_plan_event(event, cx);
+                        }
                         // After the fold above: the page and the pane read the
                         // desk's state with this event already in it.
                         if let sovra_core::Event::WorkflowDesk(event) = &event {
@@ -2715,11 +2721,13 @@ impl Shell {
             return;
         }
         // Building or changing code happens beside the files, so Code takes it.
+        // Words about a workflow, or about the plan for one, stay in its chat.
         let coding_enabled = self
             .skills
             .find(sovra_core::CODING_SKILL)
             .is_some_and(|skill| skill.enabled);
         if self.state.room == sovra_core::teams::TeamRoom::Ordinary
+            && !self.state.talks_about_a_workflow()
             && !self.state.is_local_project_request(&text)
             && !self.state.is_project_document_request(&text)
         {
@@ -4131,6 +4139,7 @@ impl Render for Shell {
         self.side.fit(design::WidthClass::of_window(window));
         self.nav_keys.follow(window);
         self.drawer_keys.follow(window);
+        self.chat.follow_plan_keyboard(window, cx);
         self.short_window = design::is_short_window(window);
         self.window_rems = design::window_room(window);
         if self.history_compact != compact {

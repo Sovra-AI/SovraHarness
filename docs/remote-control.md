@@ -722,8 +722,8 @@ list too long to show at once.
 **Workflows** is a sidebar page, so a phone lists it under **More**, after
 **Schedules**: `nav_tabs` has 15 entries and the entry's `id` and `label` are
 `Workflows`. The page says what a workflow is, lists the person's workflows,
-starts an empty one and offers a way to describe a task. A workflow can be
-built by hand and cannot run in this version, and the page says so. See
+starts an empty one and opens Chat to describe a task. A workflow can be
+built by hand or by Sovra's helper, and cannot run in this version. The page says so. See
 [Workflows](workflows.md).
 
 `crates/sovra-ui/tests/styling/more_pages_phone.rs` opens the page through the
@@ -738,17 +738,43 @@ checked on the desktop by `crates/sovra-ui/tests/styling/workflow_building.rs`.
 | The page's title | `Heading` | `Workflows`, with `active_tab` and `active_tab_title` `Workflows` |
 | What a workflow is | `Note` | `A workflow is a task Sovra does the same way every time. …` |
 | The everyday example | `Note` | `For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”` |
-| Start describing a task | `Button` | `Describe a task in chat`. It opens Chat with `/workflows ` in the message box; a phone follows to its Chat screen |
+| Start describing a task | `Button` | `Describe a task in chat`. It opens Chat with `/workflows ` in the message box; a phone follows to its Chat screen. Sent with words after it, the shortcut asks Sovra's helper, who answers with a [plan](#the-plan-for-a-workflow) |
 | Start an empty workflow | `Button` | `Start an empty workflow`. It opens a `Group` named `A new workflow` in place: a `TextInput` named `Name for the new workflow`, and the buttons `Create the workflow and open it` and `Cancel`. A refusal is an `Alert` under the box |
-| What this version cannot do | `Note` | `You can build and change a workflow by hand here, and Sovra's helper can build a draft when you ask it in an ordinary chat, but workflows cannot run yet. …`, always on the page |
+| What the two ways to begin do, and what this version cannot | `Note` | `Describe a task and Sovra's helper shows you a short plan. … Workflows cannot run yet.`, always on the page |
 | The list | `Group`, `Heading` | `Your workflows` names both |
 | The list is on its way, or empty | `Status`, `Note` | `Looking for your workflows…`, then `You have no workflows yet. …` when there are none |
 | The list could not be read | `Alert`, `Button` | The reason, and `Look for your workflows again` |
 | One workflow | `Button` | `<name>. On.` or `<name>. Off.`, then any of `Changes not in use yet.`, `A change is waiting for you.`, `Not ready yet.` and `Ready.`, then `Open this workflow`. Pressing it opens Chat with the workflow beside it |
 | A workflow that cannot be opened | `Group`, `Note`, `Button` | The group is named `<name>. On.` or `<name>. Off.` and the reason. The note is `This workflow cannot be opened. <reason>`. `Turn off <name>` is there while it is on, and `Delete <name>` becomes `Click again to delete <name>` after the first press |
 | Something happened to a workflow | `Status` | `“<name>” was deleted.`, or the reason a row's own button was refused |
-| What the person asked for | `Group`, `Heading`, `Note`, `Button` | `You asked for` names the group and its heading, the note is the person's own words, and `Change what you asked for in chat` puts them back in the message box. Present only after `/workflows` was sent with words |
-| The skill is switched off | `Note`, `Button` | `The “Automate a task” skill is switched off, …` and `Open Skills to turn on Automate a task`, in place of `Describe a task in chat` and `Change what you asked for in chat` |
+| The skill is switched off | `Note`, `Button` | `The “Automate a task” skill is switched off, …` and `Open Skills to turn on Automate a task`, in place of `Describe a task in chat` |
+
+### The plan for a workflow
+
+Sovra's helper answers a described task with a plan on a card in the chat. A
+phone is not sent the card. A chat's messages carry the plan as words after the
+reply: `Here is the plan:` with its numbered lines, `What I assumed:`, and then
+where it stands. While it waits that is `Press Build it on this plan in Sovra on
+your computer. Nothing is built until you do.` Typing yes on a phone does not
+build it: the helper answers that the button does.
+
+The phone protocol has no request that answers a plan. These are the names the
+desktop reports, with `<n>` counting the assumptions from 1. The command and
+event behind them are in
+[Workflow internals](workflow-internals.md#the-card).
+
+| What | Role | Name |
+| --- | --- | --- |
+| The card | `Group`, `Heading` | `The plan for a workflow`; the heading is `Here is the plan` |
+| Its lines | `List`, `ListItem` | `What it will do`; each line is `<number>. <text>` |
+| What was assumed | `Group`, `Heading`, `Note` | `What I assumed` names both; each assumption is a note of its text alone, with a `Changed by you` or `Taken out` label beside it |
+| Change an assumption | `Button`, `TextInput` | `Change assumption <n>` puts the box `Assumption <n>` in its place, with `Save assumption <n>` and `Leave assumption <n> as it was` |
+| Take one out | `Button` | `Take out assumption <n>`, then `Put back assumption <n>` |
+| The answers | `Button` | `Build it`, `Change the plan`, `Not now`, only while the plan can be answered |
+| Where it stands | `Note`, `Status` | `Nothing is built until you press Build it. …` while it waits, then what became of it, such as `A newer plan has taken this one's place.` or `This plan is from before Sovra was closed. Ask for it again.` |
+| The next step afterwards | `Button` | `Open the workflow` once it is made, `Carry on building this workflow` when the reply ended first, `Ask for it again` for a plan that is no longer kept |
+| Hidden characters | `Note` | `This plan has hidden characters, …`, only when it has |
+| What could not be kept | `Alert` | The reason, such as `That is too long. Keep it under 500 letters.` |
 
 ### An open workflow
 
