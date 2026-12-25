@@ -11,6 +11,7 @@
 //! artifacts and **Keep a copy** on shared ones. Which saved artifact belongs to
 //! which shared one is decided by `sovra_core::group::sharing_state`.
 
+mod projects;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
@@ -24,6 +25,7 @@ use gpui_kit::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
     TestSupportExt as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
+use sovra_core::artifacts::library::Section;
 use sovra_core::artifacts::{
     Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactFilter, ArtifactKind,
     ArtifactSort, ArtifactSource, KINDS, source_card_lines,
@@ -273,7 +275,7 @@ fn open_piece_body(
 fn render_card_blurb(
     id: impl Into<gpui_kit::ElementId>,
     blurb: &CardBlurb,
-    cx: &mut Context<ArtifactsView>,
+    cx: &Context<ArtifactsView>,
 ) -> gpui_kit::AnyElement {
     let t = design::tokens(cx);
     let name = blurb_name(blurb);
@@ -401,6 +403,7 @@ pub(crate) struct ArtifactsView {
     shell: WeakEntity<Shell>,
     search: Entity<InputState>,
     filter: ArtifactFilter,
+    projects: projects::Browser,
     page: usize,
     folder: Entity<InputState>,
     project_file: Option<String>,
@@ -448,8 +451,8 @@ impl ArtifactsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search your saved work…"));
+        let search = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Search by name, text or project…"));
         let search_events = cx.subscribe(&search, |view, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 view.page = 0;
@@ -460,6 +463,7 @@ impl ArtifactsView {
             shell,
             search,
             filter: ArtifactFilter::default(),
+            projects: projects::Browser::default(),
             page: 0,
             folder: cx.new(|cx| InputState::new(window, cx).placeholder("Folder name")),
             project_file: None,
@@ -497,6 +501,7 @@ impl ArtifactsView {
             return;
         }
         self.project_file = None;
+        self.projects.clear_link();
         self.open = Some(id.to_owned());
         self.open_shared = None;
         self.editing = false;
@@ -1130,7 +1135,11 @@ const PAGE_SIZE: usize = 24;
 #[derive(Default)]
 struct ListData {
     /// The artifacts on the current page only.
-    shown: Vec<Artifact>,
+    shown: Vec<gpui_kit::AnyElement>,
+    project_names: Vec<(String, String)>,
+    sections: std::collections::BTreeMap<Section, usize>,
+    recording_problem: Option<String>,
+    with_projects: bool,
     /// How many match the search and filters, across every page.
     matching: usize,
     /// The current page, already kept inside the pages that exist.
@@ -1149,25 +1158,49 @@ impl ArtifactsView {
             sort: self.filter.sort,
             query: self.search.read(cx).value().to_string(),
         };
-        self.with_library(cx, |library| {
-            let matches = library.filtered(&filter);
-            let matching = matches.len();
-            let page = self.page.min(matching.div_ceil(PAGE_SIZE).max(1) - 1);
-            ListData {
-                shown: matches
-                    .into_iter()
-                    .skip(page * PAGE_SIZE)
-                    .take(PAGE_SIZE)
-                    .cloned()
-                    .collect(),
-                matching,
-                page,
-                collections: library.collections(),
-                kind_counts: library.kind_counts(),
-                total: library.artifacts.len(),
-            }
-        })
-        .unwrap_or_default()
+        let Some(shell) = self.shell.upgrade() else {
+            return ListData::default();
+        };
+        let state = shell.read(cx).workspace();
+        let library = &state.artifacts;
+        let projects = &state.projects;
+        let project_names: Vec<_> = projects
+            .book
+            .active()
+            .into_iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        let results = library.browse(
+            projects,
+            self.projects.scope.as_deref(),
+            self.projects.section,
+            &filter,
+            &state.local_zone_or_utc(),
+        );
+        let matching = results.items.len();
+        let page = self.page.min(matching.div_ceil(PAGE_SIZE).max(1) - 1);
+        let now = now();
+        ListData {
+            shown: results
+                .items
+                .into_iter()
+                .enumerate()
+                .skip(page * PAGE_SIZE)
+                .take(PAGE_SIZE)
+                .map(|(index, entry)| projects::card(entry, index, now, cx))
+                .collect(),
+            matching,
+            page,
+            collections: library.collections(),
+            kind_counts: library.kind_counts(),
+            total: results.total,
+            sections: results.counts,
+            recording_problem: projects.recording_notice.clone(),
+            with_projects: !project_names.is_empty()
+                || self.projects.scope.is_some()
+                || self.projects.section.is_some(),
+            project_names,
+        }
     }
 
     fn list(&self, data: ListData, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1178,6 +1211,10 @@ impl ArtifactsView {
             page,
             collections,
             kind_counts,
+            project_names,
+            sections,
+            with_projects,
+            recording_problem,
             total,
         } = data;
         let page_count = matching.div_ceil(PAGE_SIZE).max(1);
@@ -1201,7 +1238,8 @@ impl ArtifactsView {
             .child(
                 library_control("artifact-favorites", "Favorites", cx)
                     .selected(self.filter.favorites_only)
-                    .on_click(cx.listener(|view, _, _, cx| {
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.projects.section = with_projects.then_some(Section::Saved);
                         view.filter.favorites_only = !view.filter.favorites_only;
                         view.page = 0;
                         cx.notify();
@@ -1217,6 +1255,7 @@ impl ArtifactsView {
                 library_control(("artifact-folder", index), format!("{label} ({count})"), cx)
                     .selected(self.filter.collection.as_ref() == Some(&folder))
                     .on_click(cx.listener(move |view, _, _, cx| {
+                        view.projects.section = with_projects.then_some(Section::Saved);
                         view.filter.collection = Some(folder.clone());
                         view.page = 0;
                         cx.notify();
@@ -1274,8 +1313,13 @@ impl ArtifactsView {
                     })),
             );
         let now = now();
+        let kinds_label = if with_projects {
+            "All types".to_owned()
+        } else {
+            format!("All ({total})")
+        };
         filters = filters.child(
-            library_control("artifact-kind-all", format!("All ({total})"), cx)
+            library_control("artifact-kind-all", kinds_label, cx)
                 .selected(self.filter.kind.is_none())
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.filter.kind = None;
@@ -1297,6 +1341,7 @@ impl ArtifactsView {
                 .icon(Icon::new(kind_icon(kind)))
                 .selected(self.filter.kind == Some(kind))
                 .on_click(cx.listener(move |view, _, _, cx| {
+                    view.projects.section = with_projects.then_some(Section::Saved);
                     view.filter.kind = Some(kind);
                     view.page = 0;
                     cx.notify();
@@ -1330,6 +1375,7 @@ impl ArtifactsView {
                 .child(h_flex().w_full().min_w_0().flex_wrap().child(
                     design::button("artifact-clear-filters", "Show all saved work", cx).on_click(
                         cx.listener(|view, _, window, cx| {
+                            view.projects.reset_scope();
                             view.filter.kind = None;
                             view.filter.collection = None;
                             view.filter.favorites_only = false;
@@ -1348,10 +1394,8 @@ impl ArtifactsView {
                 .w_full()
                 .flex_wrap()
                 .gap(t.space.medium)
-                .children(shown.iter().enumerate().map(|(index, artifact)| {
-                    // Cards keep their place in the whole list as their id.
-                    artifact_card(artifact, page * PAGE_SIZE + index, now, cx)
-                }))
+                .items_start()
+                .children(shown)
                 .into_any_element()
         };
         let tools = (total > 0).then(|| {
@@ -1372,7 +1416,12 @@ impl ArtifactsView {
                                 .aria_label("Search your saved work"),
                         ),
                 )
-                .child(filters)
+                .when(with_projects, |tools| {
+                    tools.child(self.library_navigation(&project_names, &sections, cx))
+                })
+                .when(!with_projects || self.projects.filters, |tools| {
+                    tools.child(filters)
+                })
         });
         v_flex()
             .w_full()
@@ -1380,7 +1429,13 @@ impl ArtifactsView {
             .gap(t.space.small)
             .child(library_header(cx))
             .children(tools)
-            .children(shared_section)
+            .children(recording_problem.map(|message| Self::recording_error(message, cx)))
+            .when(
+                self.projects.scope.is_none()
+                    && self.projects.section.is_none()
+                    && self.search.read(cx).value().trim().is_empty(),
+                |page| page.children(shared_section),
+            )
             .children((page_count > 1).then_some(paging))
             .child(content)
     }
@@ -1904,6 +1959,7 @@ impl ArtifactsView {
                         info.label
                     ))),
             )
+            .when(!self.editing, |detail| detail.child(self.project_links(artifact,cx)))
             .child(body)
             .when(!self.editing, |detail| {
                 detail.child(
@@ -2280,7 +2336,7 @@ fn library_header(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
                 .text_color(t.text_secondary)
                 .child(
                     design::paragraph(
-                        "Everything you and your AI made and kept — letters, lists, tables, code, diagrams and more. Open one to read it, copy it or save it to your computer.",
+                        "Find saved work, project documents, notes, meetings and recordings.",
                     )
                     .id("page-description"),
                 ),
@@ -2315,7 +2371,7 @@ fn empty_state(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
                 .sovra_text(TextRole::Body, cx)
                 .text_color(t.text_secondary)
                 .child(design::paragraph(
-                    "When Sovra or your team writes something worth keeping, press Save under the answer. You can also ask: “save this as a document”.",
+                    "Press Save under a reply, or add a file, note or recording in Projects. It will appear here.",
                 )),
         )
         .child(
@@ -2332,9 +2388,10 @@ fn empty_state(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
 
 fn artifact_card(
     artifact: &Artifact,
+    projects: &[&sovra_core::projects::Project],
     index: usize,
     now: Timestamp,
-    cx: &mut Context<ArtifactsView>,
+    cx: &Context<ArtifactsView>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let id = artifact.id.clone();
@@ -2385,6 +2442,7 @@ fn artifact_card(
                     format_relative_time(artifact.updated_at, now)
                 )),
         )
+        .children(projects::project_caption(projects, index, cx))
         .child(render_card_blurb(
             ("artifact-blurb", index),
             &card_blurb(artifact.kind, &artifact.language, &artifact.content, || {

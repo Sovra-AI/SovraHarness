@@ -7,8 +7,8 @@ Two features that work together:
 
 - **Teams:** a group of AI helpers, each with a different speciality, who answer
   together in chat.
-- **Artifacts:** a library of everything the user kept from chats — documents,
-  checklists, tables, code, diagrams, web pages, pictures, data and notes.
+- **Artifacts** brings work saved from chats together with project files,
+  folders, notes, meetings and local recordings.
 
 Both run inside the single desktop binary, on whichever AI the user picked in Models,
 and are designed for someone with no technical experience.
@@ -69,6 +69,29 @@ See the website section below for browser previews and build requirements.
 **Artifacts → Records → Decisions** keeps a company decision as its own record, with
 criteria, cited wording, a second person's acceptance and retained versions.
 Chat replies also offer **Record a decision**. See [Decision records](decisions.md).
+
+## Organize project work
+
+Open **Artifacts** in the main navigation. Use **All projects** to pick one,
+or choose **Recordings**, **Files**, **Notes**, **Meetings** or **Saved work**
+to narrow the list. Categories appear when they contain items. Search by
+name. To look inside the files of a folder, use **Ask files** in its project.
+Use **Sort & filter** for more choices. Favorites, folders and document types
+apply to saved work. Open a recording with **Play** in your computer's player.
+
+A reply saved in a project chat appears in that project automatically.
+To use a saved document in another project, open it here, choose **Add to project**
+or **Manage projects**, then **Add** by the project name. Review and confirm.
+Its chats can now use this document, including future edits. There is one
+original and one version history. The original chat stays where it was.
+Linking does not send a copy to a group.
+
+To disconnect it, choose **Manage projects → Remove link** and confirm.
+The original and previous chat replies stay in place. Work saved in a
+project chat stays associated with that chat. For attached files, notes
+and folders, manage access from the project itself. Turning off a source
+removes it from this list. A folder appears once, with its contents available
+through the project.
 
 ## Places, pictures and charts in replies
 
@@ -151,7 +174,7 @@ The compiler lists every `match` that needs the new variant.
 - **One obvious action per place.**
   - The Team page leads with the helpers. **Ask my team** and **Start a group chat** stay on the page. Chat, on/off, edit, remove, and group pick are on the opened helper.
   - Each reply has **Save**.
-  - Each artifact has **Copy**, **Save to my computer** and, for web pages, diagrams
+  - Each saved chat artifact has **Copy**, **Save to my computer** and, for web pages, diagrams
     and pictures, **Open in browser**.
 - **Never lose work.**
   - Editing an artifact keeps the old content as a version.

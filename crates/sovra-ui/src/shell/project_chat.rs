@@ -1,5 +1,7 @@
 //! Navigation belongs to the person submitting the composer. Model output,
 //! scheduled work and text read from documents never enter this path.
+mod source_review;
+
 use super::*;
 use sovra_core::projects::{
     ProjectAction as Action, ProjectCommand, RecordingCommand, project_action,
@@ -37,13 +39,64 @@ impl Shell {
         }
     }
 
-    pub(super) fn project_navigation(
+    pub(crate) fn project_team_command(
+        &mut self,
+        arguments: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let request = arguments.trim();
+        if request.is_empty() {
+            self.project_navigation("open agents", window, cx);
+            return;
+        }
+        // A project command addressed to the team still belongs to this
+        // computer. In particular, never pass a pasted source path to a model.
+        if self.project_navigation(request, window, cx) {
+            return;
+        }
+        if self
+            .state
+            .file_drafts
+            .get(&self.state.session_id)
+            .is_some_and(|d| !d.files.is_empty())
+        {
+            self.project_draft_notice(
+                "Send or remove your attachments before asking the team.",
+                window,
+                cx,
+            );
+            return;
+        }
+        if !self.link_project_draft(cx) {
+            return;
+        }
+        if self.state.room.is_ordinary() {
+            self.state
+                .set_room(sovra_core::teams::TeamRoom::all_helpers());
+        }
+        self.send_prompt_text(request, window, cx);
+        self.clear_composer(window, cx);
+    }
+
+    pub(crate) fn project_navigation(
         &mut self,
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(action) = project_action(text) else {
+        // Only the literal /agents is a project shortcut. /my-ais and the
+        // other aliases still lead to model settings.
+        let action = if text.trim().eq_ignore_ascii_case("/agents")
+            && self
+                .skills
+                .find("agents")
+                .is_some_and(|skill| skill.enabled && skill.builtin)
+        {
+            Action::Agents
+        } else if let Some(action) = project_action(text) {
+            action
+        } else {
             return false;
         };
         let Some(project) = self.state.chat_project().filter(|p| p.is_active()).cloned() else {
@@ -64,6 +117,25 @@ impl Shell {
             return true;
         }
         match action {
+            Action::ReviewSource(path) => self.review_source(&project, path, window, cx),
+            Action::OpenSource(kind, name) => match project.named_source(&name) {
+                Ok(source) if source.kind == kind && source.on => {
+                    self.clear_composer(window, cx);
+                    self.open_project(id, cx);
+                    self.read_project_source(id, &source.path, cx);
+                }
+                Ok(source) if source.kind != kind => self.project_draft_notice(
+                    "That name matches a different kind of item. Check the name under Sources.",
+                    window,
+                    cx,
+                ),
+                Ok(_) => self.project_draft_notice(
+                    "That source is off. Turn it on under Sources first.",
+                    window,
+                    cx,
+                ),
+                Err(error) => self.skill_menu.notice = Some(error.to_string()),
+            },
             Action::Draft(prefix) => {
                 self.fill_composer_draft(prefix, window, cx);
                 self.composer_input
@@ -92,6 +164,10 @@ impl Shell {
                 self.clear_composer(window, cx);
                 self.start_project_chat(id, window, cx);
             }
+            Action::Recordings => {
+                self.clear_composer(window, cx);
+                self.open_project_recordings(id, cx);
+            }
             Action::Artifact(name) => {
                 let key = name.to_lowercase();
                 let matched = unique(
@@ -99,15 +175,22 @@ impl Shell {
                         .artifacts
                         .artifacts
                         .iter()
-                        .filter(|a| {
-                            project.chats.contains(&a.source.session_id)
-                                && a.title.to_lowercase() == key
-                        })
+                        .filter(|a| project.includes_artifact(a) && a.title.to_lowercase() == key)
                         .map(|a| a.id.clone()),
                 );
                 if let Some(item) = matched {
                     self.clear_composer(window, cx);
-                    self.open_artifact(&item, cx);
+                    if self.state.artifacts.get(&item).is_some_and(|a| {
+                        !a.kind.previews_as_source()
+                            && a.kind != sovra_core::artifacts::ArtifactKind::Screen
+                    }) {
+                        self.reveal_project_tools();
+                        self.projects_view.update(cx, |view, cx| {
+                            view.read_project_artifact(&project, &item, cx);
+                        });
+                    } else {
+                        self.open_artifact(&item, cx);
+                    }
                 } else {
                     self.skill_menu.notice=Some("I couldn’t find just one saved item with that title. Try “Show artifacts”.".into());
                 }

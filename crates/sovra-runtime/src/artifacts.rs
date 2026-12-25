@@ -146,8 +146,8 @@ impl ArtifactRuntime {
                 let library=library.as_ref().ok_or(COULD_NOT_OPEN)?;
                 let book=gate.book().await?;
                 results.retain(|r|{
-                    let sovra_core::knowledge_analysis::Citation::Artifact{id,..}=&r.citation else {return false};
-                    library.get(id).is_some_and(|a|book.allows_artifact(&chat,&a.source.session_id))
+                    let sovra_core::knowledge_analysis::Citation::Artifact{id,updated}=&r.citation else {return false};
+                    library.get(id).is_some_and(|a|a.updated_at==*updated && book.may_read_artifact(&chat,a))
                 });
                 Ok(results)
             }

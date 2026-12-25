@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, WindowExt as _,
     button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
@@ -24,6 +24,7 @@ use gpui_kit::{
 };
 use sovra_core::artifacts::ArtifactKind;
 use sovra_core::file_index::IndexStatus;
+use sovra_core::projects::SavedRecording;
 use sovra_core::projects::{
     MAX_PROJECT_ABOUT, MAX_PROJECT_NAME, MAX_PROJECT_NOTE, OfferedProject, Project, ProjectCommand,
     ProjectSource, RecordingSource, SourceKind, offered_projects,
@@ -37,9 +38,11 @@ use crate::widgets::record_fields::{input, textarea};
 
 mod actions;
 mod board;
-mod chat;
+pub(crate) mod chat;
 mod code;
+mod library;
 mod meetings;
+mod reader;
 mod recording;
 pub(crate) use recording::recording_banner;
 mod sharing;
@@ -55,6 +58,9 @@ const ROW_PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Panel {
     Closed,
+    Agents,
+    Reader,
+    Saved,
     Add,
     Note,
     Coding,
@@ -81,20 +87,22 @@ pub(crate) struct ProjectsView {
     shell: WeakEntity<Shell>,
     name: Entity<InputState>,
     rename: Entity<InputState>,
+    find_chat: Entity<InputState>,
+    library: library::Library,
     about: Entity<TextareaState>,
     note: Entity<TextareaState>,
     /// Rename, Instructions and Delete are showing.
     more: bool,
     panel: Panel,
     board: board::BoardState,
-    messages: BTreeMap<String, Entity<chat::Composer>>,
+    reader: reader::Reader,
     meetings: meetings::MeetingsState,
     recording_source: RecordingSource,
     /// The project being created; the typed name stays until it exists.
     creating: Option<String>,
     /// The page itself. When the page changes, the control that was pressed
     /// is gone; focus moves here so Tab and Escape still have a place to start.
-    page_focus: gpui_kit::FocusHandle,
+    pub(crate) page_focus: gpui_kit::FocusHandle,
     focus: PageFocus,
     /// The panel on the last frame, to notice one closing.
     panel_shown: Panel,
@@ -116,7 +124,7 @@ pub(crate) struct ProjectsView {
     moved: Vec<String>,
     row_pressed: Option<std::time::Instant>,
     scroll: gpui_kit::ScrollHandle,
-    _events: [Subscription; 2],
+    _events: [Subscription; 3],
 }
 
 fn things(count: usize) -> String {
@@ -141,6 +149,8 @@ struct ChatRow {
     title: String,
     updated_at: Timestamp,
     in_project: bool,
+    pinned: bool,
+    current: bool,
 }
 
 struct SavedRow {
@@ -160,8 +170,10 @@ struct Shown {
     /// Chats with something in them, newest first.
     chats: Vec<ChatRow>,
     saved: Vec<SavedRow>,
+    last_recording: Option<SavedRecording>,
+    recording_notice: Option<String>,
+    recordings_loaded: bool,
     reading: BTreeMap<PathBuf, Reading>,
-    chat_project: Option<String>,
     groups: Vec<sharing::Target>,
     offers: Vec<(String, OfferedProject)>,
     /// What sharing the open project would send.
@@ -182,6 +194,8 @@ impl Shown {
                 id: thread.id.clone(),
                 title: thread.title.clone(),
                 updated_at: thread.updated_at,
+                pinned: thread.pinned,
+                current: state.session_id == thread.id,
                 in_project: book.of_chat(&thread.id).is_some(),
             })
             .collect();
@@ -197,7 +211,12 @@ impl Shown {
                 .artifacts
                 .artifacts
                 .iter()
-                .filter(|artifact| book.of_chat(&artifact.source.session_id).is_some())
+                .filter(|artifact| {
+                    state
+                        .projects
+                        .opened()
+                        .is_some_and(|project| project.includes_artifact(artifact))
+                })
                 .map(|artifact| SavedRow {
                     id: artifact.id.clone(),
                     title: artifact.title.clone(),
@@ -205,8 +224,15 @@ impl Shown {
                     session_id: artifact.source.session_id.clone(),
                 })
                 .collect(),
+            last_recording: state
+                .projects
+                .recordings
+                .iter()
+                .find(|r| state.projects.open.as_ref() == Some(&r.project_id))
+                .cloned(),
+            recording_notice: state.projects.recording_notice.clone(),
+            recordings_loaded: state.projects.recordings_loaded,
             reading: source_statuses(shell),
-            chat_project: state.chat_project().map(|p| p.id.clone()),
             groups: groups
                 .iter()
                 .map(|group| sharing::Target::of(group, groups, state.projects.open.as_deref()))
@@ -285,22 +311,7 @@ fn source_icon(kind: SourceKind) -> IconName {
 }
 
 /// What a note is called: its first line, cut short between words.
-fn note_title(text: &str) -> String {
-    const LONGEST: usize = 48;
-    let line = text
-        .lines()
-        .map(|line| line.trim().trim_start_matches('#').trim())
-        .find(|line| !line.is_empty())
-        .unwrap_or("Note");
-    if line.chars().count() <= LONGEST {
-        return line.to_owned();
-    }
-    let start: String = line.chars().take(LONGEST).collect();
-    start
-        .rsplit_once(' ')
-        .map_or(start.as_str(), |(words, _)| words)
-        .to_owned()
-}
+use sovra_core::projects::note_title;
 
 fn section_title(id: &'static str, text: &'static str, cx: &App) -> impl IntoElement + use<> {
     div()
@@ -337,7 +348,6 @@ fn source_row(
     project: &Project,
     source: &ProjectSource,
     index: usize,
-    opens: bool,
     cx: &App,
 ) -> impl IntoElement + gpui_kit::ParentElement + use<> {
     let t = design::tokens(cx);
@@ -393,26 +403,24 @@ fn source_row(
         .min_w_0()
         .items_center()
         .gap(t.space.small)
-        .child(if opens {
+        .child({
             let path = source.path.clone();
+            let view = shell.clone();
+            let project_id = project.id.clone();
             design::button(("project-source-open", index), "", cx)
                 .ghost()
                 .flex_1()
                 .min_w_0()
                 .justify_start()
                 .accessibility_label(format!("Open {label}"))
-                .tooltip("Opens it in the app your computer uses for it")
+                .tooltip("Read in this project")
                 .child(icon)
                 .child(name.text_left())
-                .on_click(move |_, _, cx| cx.open_with_system(&path))
-                .into_any_element()
-        } else {
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(t.space.small)
-                .child(icon)
-                .child(name)
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |shell, cx| {
+                        shell.read_project_source(&project_id, &path, cx);
+                    });
+                })
                 .into_any_element()
         })
         .child(
@@ -445,7 +453,7 @@ fn source_row(
                     shell.refresh_project_source(
                         refresh_id.clone(),
                         refresh_path.clone(),
-                        !opens,
+                        false,
                         cx,
                     );
                 });
@@ -489,13 +497,11 @@ fn send(command: ProjectCommand, cx: &mut App) {
 pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let t = design::tokens(cx);
     let project = shell.state.chat_project().filter(|p| p.is_active())?;
-    let id = project.id.clone();
     let using = match project.in_use() {
         0 if project.sources.is_empty() => "Add files or notes".to_owned(),
         0 => "File sources are off".to_owned(),
         count => format!("{count} switched on"),
     };
-    let open = shell.project_uses_open;
     let add_id = project.id.clone();
     let adding = shell.state.projects.adding.as_ref() == Some(&project.id);
     // A file dropped on this chat is answered here, where the person is looking.
@@ -511,38 +517,15 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
         .aria_label(format!("In the project {}. {using}", project.name))
         .w_full()
         .min_w_0()
-        .flex_wrap()
         .items_center()
         .gap(t.space.compact)
-        .child(
-            design::button("chat-project-open", "", cx)
-                .ghost()
-                .xsmall()
-                .min_h(t.layout.compact_control_height)
-                .max_w_full()
-                .accessibility_label(format!("Open the project {}", project.name))
-                .tooltip("Open this project")
-                .child(
-                    Icon::new(IconName::Folder)
-                        .xsmall()
-                        .flex_shrink_0()
-                        .text_color(cx.theme().link),
-                )
-                .child(div().min_w_0().truncate().child(project.name.clone()))
-                .on_click(cx.listener(move |shell, _, _, cx| shell.open_project(&id, cx))),
-        )
         .child(
             design::button("chat-project-using", using, cx)
                 .ghost()
                 .xsmall()
                 .min_h(t.layout.compact_control_height)
-                .icon(if open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .selected(open)
-                .toggled(open)
+                .icon(IconName::Folder)
+                .min_w_0()
                 .tooltip("Choose what Sovra reads for its answers here")
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     let nothing_yet = shell
@@ -552,30 +535,11 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
                     if nothing_yet {
                         shell.open_project_adding(&add_id, cx);
                     } else {
-                        shell.project_uses_open = !shell.project_uses_open;
-                        cx.notify();
+                        shell.open_project_sources(cx);
                     }
                 })),
         )
-        .child(
-            design::button("chat-project-board", "Board", cx)
-                .ghost()
-                .xsmall()
-                .icon(IconName::LayoutGrid)
-                .min_h(t.layout.compact_control_height)
-                .accessibility_label(format!("Open the board for {}", project.name))
-                .tooltip("See and update this project's tasks")
-                .on_click(cx.listener(|shell, _, _, cx| shell.open_chat_board(cx))),
-        )
-        .child(
-            design::button("chat-project-meetings", "Meetings", cx)
-                .ghost()
-                .xsmall()
-                .min_h(t.layout.compact_control_height)
-                .accessibility_label(format!("Open meetings for {}", project.name))
-                .tooltip("Take meeting notes and check actions")
-                .on_click(cx.listener(|shell, _, _, cx| shell.meetings_from_skill("", cx))),
-        )
+        .child(div().flex_1().min_w_0())
         .child(
             design::button("chat-project-help", "Help", cx)
                 .ghost()
@@ -585,35 +549,11 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
                 .tooltip("Project help")
                 .on_click(cx.listener(|shell, _, window, cx| shell.project_chat_help(window, cx))),
         );
-    let list = (open && !project.sources.is_empty()).then(|| {
-        let reading = source_statuses(shell);
-        v_flex()
-            .id("chat-project-sources")
-            .test_support()
-            .w_full()
-            .max_h(t.layout.composer_menu_compact_max_height)
-            .overflow_y_scroll()
-            .gap(t.space.compact)
-            .p(t.space.small)
-            .sovra_surface(Surface::Subtle, cx)
-            .children(project.sources.iter().enumerate().map(|(index, source)| {
-                source_row(
-                    cx.weak_entity(),
-                    &reading,
-                    project,
-                    source,
-                    index,
-                    false,
-                    cx,
-                )
-            }))
-    });
     Some(
         v_flex()
             .w_full()
             .min_w_0()
             .gap(t.space.compact)
-            .children(list)
             .children(notice.map(|message| {
                 h_flex()
                     .w_full()
@@ -646,9 +586,11 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
                             })),
                     )
             }))
-            .child(bar.when(adding, |bar| {
-                bar.child(caption("chat-project-adding", "Adding to the project…", cx))
-            }))
+            .when(!shell.short_window || adding, |view| {
+                view.child(bar.when(adding, |bar| {
+                    bar.child(caption("chat-project-adding", "Adding to the project…", cx))
+                }))
+            })
             .into_any_element(),
     )
 }
@@ -670,7 +612,12 @@ impl ProjectsView {
         let name =
             cx.new(|cx| InputState::new(window, cx).placeholder("For example: Kitchen refit"));
         let rename = input("", window, cx);
+        let find_chat =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search project chats"));
         let events = [
+            cx.subscribe_in(&find_chat, window, |_, _, _: &InputEvent, _, cx| {
+                cx.notify();
+            }),
             cx.subscribe_in(&name, window, |view, _, event, _, cx| match event {
                 InputEvent::PressEnter { .. } => view.create(cx),
                 InputEvent::Change => cx.notify(),
@@ -686,6 +633,8 @@ impl ProjectsView {
             shell,
             name,
             rename,
+            find_chat,
+            library: library::Library::new(window, cx),
             about: textarea("", window, cx),
             note: cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -695,7 +644,7 @@ impl ProjectsView {
             more: false,
             panel: Panel::Closed,
             board: board::BoardState::default(),
-            messages: BTreeMap::new(),
+            reader: reader::Reader::default(),
             meetings: meetings::MeetingsState::default(),
             recording_source: RecordingSource::Microphone,
             creating: None,
@@ -718,8 +667,26 @@ impl ProjectsView {
         }
     }
 
+    pub(crate) fn filing_chat(&self) -> bool {
+        self.filing.is_some()
+    }
+
+    pub(crate) fn sources_now(&mut self, cx: &mut Context<Self>) {
+        self.panel = Panel::Sources;
+        self.focus = PageFocus::Wanted;
+        cx.notify();
+    }
+
+    pub(crate) fn agents_now(&mut self, cx: &mut Context<Self>) {
+        self.panel = Panel::Agents;
+        self.more = false;
+        self.scroll.set_offset(gpui_kit::Point::default());
+        cx.notify();
+    }
+
     /// Back to a quiet page: nothing open, scrolled to the top.
     pub(crate) fn settle(&mut self, cx: &mut Context<Self>) {
+        self.reader.clear();
         self.panel = Panel::Closed;
         self.more = false;
         self.moved.clear();
@@ -1449,7 +1416,7 @@ impl ProjectsView {
         let t = design::tokens(cx);
         let delete_key = PendingDelete::project(&project.id);
         let armed = PendingDelete::is(cx, &delete_key);
-        let (new_chat_id, delete_id) = (project.id.clone(), project.id.clone());
+        let delete_id = project.id.clone();
         let (old_name, old_about) = (project.name.clone(), project.about.clone());
         let adding = shown.adding.as_deref() == Some(&project.id);
         let name = if self.panel == Panel::Name {
@@ -1476,92 +1443,89 @@ impl ProjectsView {
                 )
                 .into_any_element()
         } else {
-            div()
-                .id("project-title")
-                .test_support()
-                .role(Role::Heading)
-                .aria_label(project.name.clone())
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .sovra_text(TextRole::PageTitle, cx)
-                .child(design::paragraph(project.name.clone()))
-                .into_any_element()
+            div().into_any_element()
         };
         v_flex()
             .w_full()
             .min_w_0()
             .gap(t.space.small)
+            .when(self.panel == Panel::Name, |header| header.child(name))
             .child(
                 h_flex()
+                    .w_full()
                     .flex_wrap()
-                    .gap(t.space.small)
+                    .items_center()
+                    .gap(t.space.compact)
                     .child(
-                        design::button("project-back", "All projects", cx)
-                            .ghost()
+                        design::button("project-overview", "Overview", cx)
                             .small()
-                            // Lines up with the title below it.
-                            .px_0()
-                            .icon(IconName::ArrowLeft)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                if let Some(shell) = view.shell.upgrade() {
-                                    shell.update(cx, Shell::close_project);
-                                }
-                                view.settle(cx);
-                            })),
+                            .ghost()
+                            .selected(self.panel == Panel::Closed)
+                            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Closed, cx))),
                     )
-                    .when(shown.chat_project.as_ref() == Some(&project.id), |row| {
-                        row.child(
-                            design::button("project-back-to-chat", "Back to chat", cx)
-                                .ghost()
-                                .small()
-                                .icon(IconName::MessageCircle)
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    let _ = view.shell.update(cx, |shell, cx| {
-                                        shell.select_tab(sovra_core::NavTab::Chat, cx);
-                                    });
-                                })),
-                        )
-                    })
-                    .child(div().flex_1())
                     .child(
-                        design::button("project-new-chat", "New chat", cx)
+                        design::button("project-history", "Chats", cx)
                             .small()
                             .ghost()
-                            .icon(IconName::Plus)
-                            .tooltip("Start a separate conversation in this project")
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                if let Some(shell) = view.shell.upgrade() {
-                                    let id = new_chat_id.clone();
-                                    shell.update(cx, |shell, cx| {
-                                        shell.start_project_chat(&id, window, cx);
-                                    });
-                                }
-                            })),
+                            .selected(self.panel == Panel::Conversations)
+                            .on_click(
+                                cx.listener(|view, _, _, cx| view.toggle(Panel::Conversations, cx)),
+                            ),
+                    )
+                    .child(
+                        design::button("project-context", "Context", cx)
+                            .small()
+                            .ghost()
+                            .tooltip("Files, folders and project notes")
+                            .selected(
+                                self.panel == Panel::Sources
+                                    || (self.panel == Panel::Reader && !self.reader.library),
+                            )
+                            .on_click(
+                                cx.listener(|view, _, _, cx| view.toggle(Panel::Sources, cx)),
+                            ),
+                    )
+                    .child(
+                        design::button("project-saved-tab", "Artifacts", cx)
+                            .small()
+                            .ghost()
+                            .tooltip("Recordings, files, notes, meetings and saved work")
+                            .selected(
+                                self.panel == Panel::Saved
+                                    || (self.panel == Panel::Reader && self.reader.library),
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Saved, cx))),
                     ),
-            )
-            .child(name)
-            .when(
-                matches!(
-                    self.panel,
-                    Panel::Closed
-                        | Panel::Board
-                        | Panel::Meetings
-                        | Panel::Sources
-                        | Panel::Conversations
-                ),
-                |header| header.children(self.messages.get(&project.id).cloned()),
             )
             .child(
                 h_flex()
                     .w_full()
                     .flex_wrap()
                     .items_center()
-                    .gap(t.space.small)
+                    .gap(t.space.compact)
                     .child(self.board_button(project, cx))
                     .child(self.meetings_button(project, cx))
+                    .when(
+                        self.shell
+                            .upgrade()
+                            .is_some_and(|s| s.read(cx).compact_project_header()),
+                        |row| {
+                            row.child(
+                                design::button("project-agents", "Agents", cx)
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::Bot)
+                                    .selected(self.panel == Panel::Agents)
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.toggle(Panel::Agents, cx);
+                                    })),
+                            )
+                        },
+                    )
                     .child(
                         design::button("project-record", "Record", cx)
+                            .ghost()
+                            .small()
                             .icon(IconName::Video)
                             .tooltip("Choose what to record for this project")
                             .selected(self.panel == Panel::Record)
@@ -1570,6 +1534,8 @@ impl ProjectsView {
                     )
                     .child(
                         design::button("project-add", if adding { "Adding…" } else { "Add" }, cx)
+                            .ghost()
+                            .small()
                             .icon(IconName::Paperclip)
                             .tooltip("Add files, a folder, a note or a chat")
                             .selected(self.panel == Panel::Add)
@@ -1588,6 +1554,8 @@ impl ProjectsView {
                             },
                             cx,
                         )
+                        .ghost()
+                        .small()
                         .icon(IconName::Users)
                         .tooltip("Share this project with your group")
                         .selected(self.panel == Panel::Share)
@@ -1600,6 +1568,7 @@ impl ProjectsView {
                     })
                     .child(
                         design::button("project-more", "More", cx)
+                            .small()
                             .ghost()
                             .icon(if self.more {
                                 IconName::ChevronDown
@@ -1772,7 +1741,7 @@ impl ProjectsView {
                         let key = PendingDelete::project_thing(&project.id, &source.path);
                         let armed = PendingDelete::is(cx, &key);
                         let (id, path) = (project.id.clone(), source.path.clone());
-                        source_row(self.shell.clone(),&shown.reading, project, source, index, true, cx).child(
+                        source_row(self.shell.clone(),&shown.reading, project, source, index, cx).child(
                             design::button(
                                 ("project-source-remove", index),
                                 if armed { "Remove?" } else { "" },
@@ -1811,7 +1780,21 @@ impl ProjectsView {
             .into_any_element()
     }
 
-    fn chat_rows(chats: Vec<&ChatRow>, cx: &Context<Self>) -> AnyElement {
+    fn chat_rows(&self, mut chats: Vec<&ChatRow>, cx: &Context<Self>) -> AnyElement {
+        let history = self.panel == Panel::Conversations;
+        let shell = self.shell.upgrade();
+        let rename = shell.as_ref().and_then(|s| {
+            let shell = s.read(cx);
+            Some((
+                shell.state.renaming_thread_id.clone()?,
+                shell.rename_thread_input.clone(),
+            ))
+        });
+        chats.sort_by_key(|row| !row.pinned);
+        if history {
+            let filter = self.find_chat.read(cx).value().trim().to_lowercase();
+            chats.retain(|row| row.title.to_lowercase().contains(&filter));
+        }
         let t = design::tokens(cx);
         let now = wall_time();
         v_flex()
@@ -1821,7 +1804,22 @@ impl ProjectsView {
                     .min_w_0()
                     .gap(t.space.compact)
                     .child(section_title("project-chats-title", "Chats", cx))
+                    .when(history, |list| list.child(Input::new(&self.find_chat).id("project-find-chat").aria_label("Search project chats")))
+                    .when(chats.is_empty(), |list| list.child(caption("project-no-match","No chats match this search.",cx)))
                     .children(chats.into_iter().enumerate().map(|(index, thread)| {
+                        let (pin_id, rename_id) = (thread.id.clone(), thread.id.clone());
+                        if let Some((_,input)) = rename.as_ref().filter(|(id,_)| *id == thread.id) {
+                            return h_flex().w_full().min_w_0().gap(t.space.compact)
+                                .child(div().min_w_0().flex_1().child(Input::new(input).id("project-rename-chat-input").aria_label("Chat title")))
+                                .child(design::button("project-rename-chat-save","Save",cx).small()
+                                    .on_click(cx.listener(move |view,_,_,cx|{
+                                        let _ = view.shell.update(cx, |shell,cx| shell.commit_rename_thread(&rename_id,cx));
+                                    })))
+                                .child(design::button("project-rename-chat-cancel","Cancel",cx).ghost().small()
+                                    .on_click(cx.listener(|view,_,_,cx|{
+                                        let _ = view.shell.update(cx, Shell::cancel_rename_thread);
+                                    })));
+                        }
                         let (open_id, remove_id) = (thread.id.clone(), thread.id.clone());
                         h_flex()
                             .w_full()
@@ -1830,7 +1828,7 @@ impl ProjectsView {
                             .gap(t.space.compact)
                             .child(
                                 design::button(("project-chat", index), "", cx)
-                                    .ghost()
+                                    .ghost().selected(thread.current)
                                     .flex_1()
                                     .min_w_0()
                                     .justify_start()
@@ -1865,6 +1863,18 @@ impl ProjectsView {
                                         }
                                     })),
                             )
+                            .when(history, |row| row
+                                .child(design::button(("project-chat-pin",index),"",cx).ghost().xsmall().icon(IconName::Pin)
+                                    .selected(thread.pinned).accessibility_label(format!("{} {}",if thread.pinned {"Unpin"} else {"Pin"},thread.title))
+                                    .tooltip(if thread.pinned {"Unpin"} else {"Pin to top"})
+                                    .on_click(cx.listener(move |view,_,_,cx| {
+                                        let _ = view.shell.update(cx,|shell,cx|shell.toggle_thread_pin(&pin_id,cx));
+                                    })))
+                                .child(design::button(("project-chat-rename",index),"",cx).ghost().xsmall().icon(IconName::Pencil)
+                                    .accessibility_label(format!("Rename {}",thread.title)).tooltip("Rename chat")
+                                    .on_click(cx.listener(move |view,_,window,cx| {
+                                        let _ = view.shell.update(cx,|shell,cx|shell.begin_rename_thread(&rename_id,window,cx));
+                                    }))))
                             .child(
                                 design::button(("project-chat-out", index), "", cx)
                                     .ghost()
@@ -1894,14 +1904,10 @@ impl ProjectsView {
     fn detail(&self, shown: &Shown, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let chats = shown.chats_of(project);
-        let saved: Vec<_> = shown
-            .saved
-            .iter()
-            .filter(|saved| project.chats.contains(&saved.session_id))
-            .collect();
         let nothing = project.sources.is_empty()
             && chats.is_empty()
-            && saved.is_empty()
+            && shown.saved.is_empty()
+            && shown.last_recording.is_none()
             && project.code_projects.is_empty()
             && project.meetings.is_empty();
         let mut page = v_flex()
@@ -1910,6 +1916,20 @@ impl ProjectsView {
             .gap(t.space.large)
             .child(self.header(shown, project, cx));
         page = match self.panel {
+            Panel::Reader => {
+                return page
+                    .child(self.reader_panel(project, cx))
+                    .into_any_element();
+            }
+            Panel::Agents => {
+                let team = self.shell.upgrade().map(|s| s.read(cx).team_view.clone());
+                return page.child(caption("project-team-help","Choose a helper or a group to answer in this project chat. New helpers join your team across Sovra.",cx)).children(team).into_any_element();
+            }
+            Panel::Saved => {
+                return page
+                    .child(self.library_panel(shown, project, cx))
+                    .into_any_element();
+            }
             Panel::Add => page.child(Self::add_panel(cx)),
             Panel::Note => page.child(self.note_panel(cx)),
             Panel::Board => return page.child(self.board_panel(project, cx)).into_any_element(),
@@ -1920,6 +1940,11 @@ impl ProjectsView {
             }
             Panel::Record => {
                 return page
+                    .children(
+                        shown.recording_notice.as_ref().map(|message| {
+                            caption("project-recording-notice", message.clone(), cx)
+                        }),
+                    )
                     .child(self.recording_panel(project, cx))
                     .into_any_element();
             }
@@ -1935,11 +1960,11 @@ impl ProjectsView {
                 } else if chats.is_empty() {
                     caption(
                         "project-no-chats",
-                        "Send a message above to start the first chat.",
+                        "Send a message in this project to start its first chat.",
                         cx,
                     )
                 } else {
-                    Self::chat_rows(chats, cx)
+                    self.chat_rows(chats, cx)
                 };
                 return page
                     .child(rows)
@@ -1954,14 +1979,14 @@ impl ProjectsView {
             Panel::Share => page.child(self.share_panel(shown, project, cx)),
             Panel::Closed | Panel::Name => page,
         };
-        if let Some((group, offer)) = shown
-            .offers
-            .iter()
-            .find(|(_, offer)| offer.joined.as_ref() == Some(&project.id) && offer.newer)
-        {
-            let offer = offer.clone();
-            page =
-                page.child(
+        if self.panel == Panel::Closed {
+            if let Some((group, offer)) = shown
+                .offers
+                .iter()
+                .find(|(_, offer)| offer.joined.as_ref() == Some(&project.id) && offer.newer)
+            {
+                let offer = offer.clone();
+                page = page.child(
                     h_flex()
                         .id("project-newer")
                         .test_support()
@@ -1984,68 +2009,35 @@ impl ProjectsView {
                                 .on_click(cx.listener(move |view, _, _, cx| view.join(&offer, cx))),
                         ),
                 );
+            }
+            if !project.about.is_empty() && self.panel != Panel::About {
+                page = page.child(caption(
+                    "project-about-shown",
+                    format!("Every chat here knows: {}", project.about),
+                    cx,
+                ));
+            }
+            if nothing && project.board.cards.is_empty() && self.panel == Panel::Closed {
+                page = page.child(caption(
+                    "project-empty",
+                    "Drag files or folders here, or use Add to choose them.",
+                    cx,
+                ));
+            }
+            if !project.code_projects.is_empty() {
+                page = page.child(Self::linked_code(project, cx));
+            }
+            if !chats.is_empty() {
+                page = page.child(self.chat_rows(chats, cx));
+            }
+            if !project.sources.is_empty() {
+                page = page.child(self.sources(shown, project, cx));
+            }
         }
-        if !project.about.is_empty() && self.panel != Panel::About {
-            page = page.child(caption(
-                "project-about-shown",
-                format!("Every chat here knows: {}", project.about),
-                cx,
-            ));
-        }
-        if nothing && project.board.cards.is_empty() && self.panel == Panel::Closed {
-            page = page.child(caption(
-                "project-empty",
-                "Start with a message above. You can also drag files and folders here.",
-                cx,
-            ));
-        }
-        if !project.code_projects.is_empty() {
-            page = page.child(Self::linked_code(project, cx));
-        }
-        if !chats.is_empty() {
-            page = page.child(Self::chat_rows(chats, cx));
-        }
-        if !project.sources.is_empty() {
-            page = page.child(self.sources(shown, project, cx));
-        }
-        if !saved.is_empty() {
-            page = page.child(
-                v_flex()
-                    .id("project-saved")
-                    .test_support()
-                    .w_full()
-                    .min_w_0()
-                    .gap(t.space.compact)
-                    .child(section_title("project-saved-title", "Saved work", cx))
-                    .children(saved.into_iter().enumerate().map(|(index, artifact)| {
-                        let id = artifact.id.clone();
-                        design::button(("project-artifact", index), "", cx)
-                            .ghost()
-                            .w_full()
-                            .justify_start()
-                            .accessibility_label(format!("Open {}", artifact.title))
-                            .child(
-                                Icon::new(crate::artifacts_view::kind_icon(artifact.kind))
-                                    .small()
-                                    .flex_shrink_0()
-                                    .text_color(t.text_secondary),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_left()
-                                    .child(artifact.title.clone()),
-                            )
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                if let Some(shell) = view.shell.upgrade() {
-                                    let id = id.clone();
-                                    shell.update(cx, |shell, cx| shell.open_artifact(&id, cx));
-                                }
-                            }))
-                    })),
-            );
+        if self.panel == Panel::Closed
+            && (!shown.saved.is_empty() || shown.last_recording.is_some())
+        {
+            page = page.child(self.recent_artifacts(shown, project, cx));
         }
         page.into_any_element()
     }
@@ -2092,7 +2084,11 @@ impl Render for ProjectsView {
                 answered,
             )
         };
+        self.library.scope(open.as_deref(), window, cx);
         if open != self.seen {
+            self.find_chat
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.reader.clear();
             self.seen = open;
             self.board.archived = false;
             self.recording_source = RecordingSource::Microphone;
@@ -2104,6 +2100,9 @@ impl Render for ProjectsView {
         // A panel that closes takes the pressed control with it, and so does a
         // row that is removed. The keyboard keeps a place to go on from.
         let closed = self.panel == Panel::Closed && self.panel_shown != Panel::Closed;
+        if self.panel_shown != self.panel {
+            self.scroll.set_offset(gpui_kit::Point::default());
+        }
         self.panel_shown = self.panel;
         if closed || window.focused(cx).is_none() {
             self.focus = PageFocus::Wanted;
@@ -2113,7 +2112,7 @@ impl Render for ProjectsView {
             // which filing a chat does even while a project is open.
             let naming = (self.seen.is_none() || self.filing.is_some())
                 && gpui_kit::Focusable::focus_handle(self.name.read(cx), cx).is_focused(window);
-            if !naming {
+            if !naming && !window.has_active_dialog(cx) {
                 self.page_focus.focus(window, cx);
             }
         }
@@ -2128,10 +2127,16 @@ impl Render for ProjectsView {
                 self.panel = Panel::Note;
             }
         }
-        let notice = shell.read(cx).state.projects.notice.clone();
+        let notice = shell
+            .read(cx)
+            .state
+            .projects
+            .notice
+            .clone()
+            .filter(|_| shell.read(cx).project_drop.is_none());
         let shown = Shown::of(shell.read(cx), cx);
         let project = shown.opened.as_ref().filter(|_| self.filing.is_none());
-        self.prepare_composer(project, window, cx);
+
         self.board
             .sync(project, shell.read(cx).state.projects.failed_updates);
         let body = match project {
@@ -2151,7 +2156,7 @@ impl Render for ProjectsView {
             .test_support()
             .role(Role::Group)
             .aria_label(place)
-            .track_focus(&self.page_focus)
+            .when(project.is_none(), |page| page.track_focus(&self.page_focus))
             .tab_stop(false)
             .flex_1()
             .min_w_0()
@@ -2159,7 +2164,11 @@ impl Render for ProjectsView {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .p(t.space.large)
+            .p(if accepts {
+                t.space.medium
+            } else {
+                t.space.large
+            })
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && (view.panel != Panel::Closed || view.more) {
                     // What was typed stays for the next time the panel opens.

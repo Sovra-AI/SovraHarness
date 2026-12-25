@@ -22,6 +22,7 @@ pub use meetings::{
 };
 pub use reminders::{parse_reminder, task_with_reminder};
 
+mod artifacts;
 mod board;
 pub use board::{BoardAction, BoardCard, BoardColumn, ProjectBoard};
 
@@ -90,10 +91,23 @@ impl ProjectSource {
             SourceKind::Note => self.path.file_stem(),
             SourceKind::Folder | SourceKind::File => self.path.file_name(),
         };
-        name.map_or_else(
+        let name = name.map_or_else(
             || self.path.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
-        )
+        );
+        // Titles from older chat exports included an internal ID. Show the
+        // words that follow without renaming the file or touching its text.
+        if self.kind == SourceKind::Note
+            && name.starts_with("## ")
+            && let Some(words) = without_message_id(&name)
+        {
+            return if words.is_empty() {
+                "Conversation notes".into()
+            } else {
+                words.to_owned()
+            };
+        }
+        name
     }
 }
 
@@ -109,6 +123,10 @@ pub struct Project {
     /// Local Code workspace identifiers, never file grants or shared contents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub code_projects: Vec<String>,
+    /// Explicit links to saved work. Work from the project's own chats
+    /// follows those chats automatically and does not need a second entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifact_ids: Vec<String>,
     #[serde(default)]
     pub sources: Vec<ProjectSource>,
     /// A project owns this board even before its first chat.
@@ -172,6 +190,29 @@ impl Project {
     }
 }
 
+/// Project source browsing is read-only. File pages refer to a saved version,
+/// never a filesystem path supplied by the renderer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SourcePage {
+    #[default]
+    Open,
+    More(crate::file_index::CatalogCursor),
+    Part {
+        reference: crate::file_index::PassageRef,
+        count: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceView {
+    Note(String),
+    Folder(Box<crate::file_index::CatalogPage>),
+    Part {
+        passage: Box<crate::file_index::IndexPassage>,
+        count: u64,
+    },
+}
+
 /// What the person asks for. Every path and ID is checked again by the book.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectCommand {
@@ -187,6 +228,11 @@ pub enum ProjectCommand {
     Rename {
         id: String,
         name: String,
+    },
+    SetArtifactLink {
+        id: String,
+        artifact_id: String,
+        linked: bool,
     },
     SetCodeLink {
         id: String,
@@ -215,6 +261,12 @@ pub enum ProjectCommand {
         id: String,
         title: String,
         text: String,
+    },
+    ReadSource {
+        id: String,
+        path: PathBuf,
+        request: u64,
+        page: Box<SourcePage>,
     },
     /// Re-read this attached folder or the project’s folder of local copies.
     RefreshSource {
@@ -272,7 +324,18 @@ pub enum ProjectCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectEvent {
+    SourceRead {
+        id: String,
+        path: PathBuf,
+        request: u64,
+        result: Result<Box<SourceView>, String>,
+    },
     Recording(RecordingStatus),
+    Recordings {
+        items: Vec<SavedRecording>,
+        notice: Option<String>,
+    },
+    RecordingProblem(String),
     /// Local coding workspace keys, for the picker only.
     CodingProjects(Result<Vec<String>, String>),
     /// Every saved project, sent once they are read.
@@ -450,6 +513,7 @@ impl ProjectBook {
             name: clean_name(name)?,
             about: String::new(),
             code_projects: Vec::new(),
+            artifact_ids: Vec::new(),
             sources: Vec::new(),
             meetings: Vec::new(),
             board: ProjectBoard::default(),
@@ -704,15 +768,7 @@ impl ProjectBook {
             None => FileScope::Ordinary {
                 private: self.private_folders(),
             },
-            Some(project) => FileScope::Project {
-                name: project.name.clone(),
-                home: project.home.clone(),
-                sources: project
-                    .sources
-                    .iter()
-                    .map(|source| (source.path.clone(), source.on))
-                    .collect(),
-            },
+            Some(project) => project.file_scope(),
         }
     }
 
@@ -755,6 +811,21 @@ impl ProjectBook {
             guidance.push_str(&project.about);
         }
         Some(guidance)
+    }
+}
+
+impl Project {
+    /// One policy for the reader and chat, even in a project without chats.
+    pub fn file_scope(&self) -> FileScope {
+        FileScope::Project {
+            name: self.name.clone(),
+            home: self.home.clone(),
+            sources: self
+                .sources
+                .iter()
+                .map(|source| (source.path.clone(), source.on))
+                .collect(),
+        }
     }
 }
 
@@ -819,6 +890,9 @@ impl FileScope {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectsState {
     pub recording: Option<RecordingStatus>,
+    pub recordings: Vec<SavedRecording>,
+    pub recordings_loaded: bool,
+    pub recording_notice: Option<String>,
     pub book: ProjectBook,
     pub loaded: bool,
     /// The project on the Projects page; `None` shows the list.
@@ -844,11 +918,27 @@ pub struct ProjectsState {
 impl ProjectsState {
     pub fn apply(&mut self, event: &ProjectEvent) {
         match event {
+            // The project reader owns the one active request and its lifetime.
+            ProjectEvent::SourceRead { .. } => {}
             ProjectEvent::Recording(status) => self.recording = Some(status.clone()),
+            ProjectEvent::Recordings { items, notice } => {
+                self.recordings_loaded = true;
+                self.recording_notice.clone_from(notice);
+                self.recordings.clone_from(items);
+                if self.loaded {
+                    self.retain_recordings();
+                }
+            }
+            ProjectEvent::RecordingProblem(message) => {
+                // The library owns this error and clears it on refresh.
+                self.recording_notice = Some(message.clone());
+                self.recordings_loaded = true;
+            }
             ProjectEvent::CodingProjects(choices) => self.coding_choices = Some(choices.clone()),
             ProjectEvent::Loaded(projects) => {
                 self.book = ProjectBook::new(projects.clone());
                 self.loaded = true;
+                self.retain_recordings();
                 self.forget_missing();
             }
             ProjectEvent::Changed(project) => {
@@ -867,6 +957,9 @@ impl ProjectsState {
                     .is_none_or(|known| known.revision <= project.revision)
                 {
                     self.book.put((**project).clone());
+                    if !project.is_active() {
+                        self.retain_recordings();
+                    }
                 }
                 // Another project changing says nothing about the open one,
                 // which may be new and not answered for yet.
@@ -915,6 +1008,14 @@ impl ProjectsState {
         }
     }
 
+    fn retain_recordings(&mut self) {
+        self.recordings.retain(|item| {
+            self.book
+                .get(&item.project_id)
+                .is_some_and(Project::is_active)
+        });
+    }
+
     fn forget_missing(&mut self) {
         if let Some(open) = &self.open
             && !self.book.get(open).is_some_and(Project::is_active)
@@ -935,6 +1036,40 @@ impl ProjectsState {
             .of_chat(session_id)
             .is_some_and(|project| !project.is_active())
     }
+}
+
+/// Extract words from the first meaningful line. Exported conversations use
+/// headings like `## 1. msg-user-3` which describe the format, not the subject.
+pub fn note_title(text: &str) -> String {
+    const LIMIT: usize = 48;
+    let Some(line) = text.lines().find_map(|line| {
+        let line = line.trim().trim_start_matches('#').trim();
+        let line = without_message_id(line).unwrap_or(line);
+        (!line.is_empty()).then_some(line)
+    }) else {
+        return "Note".into();
+    };
+    let start: String = line.chars().take(LIMIT).collect();
+    if line.len() > start.len()
+        && !line[start.len()..].starts_with(char::is_whitespace)
+        && let Some((words, _)) = start.rsplit_once(' ')
+    {
+        return words.trim().to_owned();
+    }
+    start.trim().to_owned()
+}
+
+fn without_message_id(line: &str) -> Option<&str> {
+    let line = line.strip_prefix("## ").unwrap_or(line);
+    let line = match line.split_once(". ") {
+        Some((number, rest)) if number.parse::<u64>().is_ok() => rest,
+        _ => line,
+    };
+    let (id, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let suffix = id
+        .strip_prefix("msg-user-")
+        .or_else(|| id.strip_prefix("msg-assistant-"))?;
+    suffix.parse::<u64>().ok().map(|_| rest.trim())
 }
 
 /// A file name that is safe on every system, from a note's title.

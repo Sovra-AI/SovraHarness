@@ -209,8 +209,96 @@ async fn closing_the_window_finishes_a_project_recording_before_background_work(
     .expect("recording ends without shutting down the runtime");
     assert_eq!(audio.active.load(Ordering::SeqCst), 0);
     let folder = root.path().join("recordings/project-kitchen");
-    assert_eq!(std::fs::read(folder.join(name)).unwrap(), b"test audio");
+    assert_eq!(std::fs::read(folder.join(&name)).unwrap(), b"test audio");
     assert_eq!(folder.read_dir().unwrap().count(), 1);
+    // Stopping through the window lifecycle publishes the same catalogue
+    // entry as the Stop button, even without a second request from the UI.
+    let items = saved_recordings(&client).await;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].project_id, "kitchen");
+    assert_eq!(items[0].name, name);
+    assert_eq!(items[0].source, RecordingSource::Microphone);
+    assert_eq!(items[0].bytes, 10);
+    shutdown(&client).await;
+}
+
+async fn saved_recordings(client: &Client) -> Vec<sovra_core::projects::SavedRecording> {
+    use sovra_core::projects::ProjectEvent;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Event::Projects(ProjectEvent::Recordings { items, notice }) =
+                client.events().recv().await.unwrap()
+            {
+                assert_eq!(notice, None);
+                return items;
+            }
+        }
+    })
+    .await
+    .expect("recording catalogue")
+}
+
+#[tokio::test]
+async fn recording_catalogue_reopens_refreshes_and_rejects_unknown_files() {
+    use sovra_core::projects::{ProjectCommand, ProjectEvent, RecordingCommand, RecordingSource};
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("recordings/project-kitchen");
+    // Match the recorder's private directories even under a shared umask.
+    let mut dirs = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut dirs, 0o700);
+    dirs.recursive(true).create(&folder).unwrap();
+    let name = "2026-12-23T11-12-09.018 UTC - Screen.mkv";
+    std::fs::write(folder.join(name), b"test video").unwrap();
+    let client = sovra_runtime::start_with_services(
+        "recordings",
+        AgentConfig::default(),
+        RuntimeServices {
+            projects: Some(root.path().join("projects")),
+            ..RuntimeServices::default()
+        },
+    )
+    .unwrap();
+    let project = |command| client.send(Command::Projects(command)).unwrap();
+    project(ProjectCommand::Create {
+        id: "kitchen".into(),
+        name: "Kitchen refit".into(),
+        chat: None,
+    });
+    project(ProjectCommand::Load);
+    let items = saved_recordings(&client).await;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].source, RecordingSource::Screen);
+    assert_eq!(items[0].name, name);
+    let refresh = || project(ProjectCommand::Recording(RecordingCommand::Refresh));
+    project(ProjectCommand::Delete {
+        id: "kitchen".into(),
+    });
+    refresh();
+    assert_eq!(saved_recordings(&client).await.len(), 0);
+    project(ProjectCommand::Restore {
+        id: "kitchen".into(),
+    });
+    assert_eq!(saved_recordings(&client).await, items);
+    project(ProjectCommand::Recording(RecordingCommand::Open {
+        id: "kitchen".into(),
+        name: "../other-file.mkv".into(),
+    }));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Event::Projects(ProjectEvent::RecordingProblem(message)) =
+                client.events().recv().await.unwrap()
+            {
+                assert!(message.contains("Refresh"));
+                break;
+            }
+        }
+    })
+    .await
+    .expect("invalid path refused");
+    std::fs::remove_file(folder.join(name)).unwrap();
+    refresh();
+    assert_eq!(saved_recordings(&client).await.len(), 0);
     shutdown(&client).await;
 }
 

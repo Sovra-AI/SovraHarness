@@ -50,7 +50,7 @@ fn linked_layout_preserves_neighbours_in_a_large_scene() {
         }
     }
     let scene = Scene::build(&page, true);
-    assert_eq!(scene.nodes.len(), 10_007);
+    assert_eq!(scene.nodes.len(), 10_000 + Layer::ALL.len());
     assert_eq!(scene.edges.len(), 19_999);
     assert!(
         scene
@@ -233,6 +233,8 @@ fn knowledge_map_fits_the_pane_and_expands_through_the_native_controls(cx: &mut 
                 check_hover(shell, window, cx);
             }
             let map = &shell.read(cx).knowledge_map;
+            let projects = map.scene.by_id[&Layer::Projects.hub()];
+            assert!(map.shown[projects], "projects are visible by default");
             let label = (0..map.scene.nodes.len())
                 .find(|&i| {
                     window

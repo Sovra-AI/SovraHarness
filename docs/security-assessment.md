@@ -598,6 +598,15 @@ requires the result ID, session and current version to fetch its contents.
 
 ### Projects
 
+Typing a file or folder path into the project chat opens a local review.
+The user must confirm the path and project on the computer before scanning.
+The project reader checks source membership and its switch before showing
+notes or indexed text. Changing the source invalidates an open reading.
+
+The owner's Knowledge map and search include active project records, such as
+meeting notes and board cards. This local view does not grant another chat,
+a group or a model access to project documents.
+
 Explicit project chat commands can change notes, meetings, reminders, board
 cards and enabled sources within the active project. Linking a note copies
 its current text into the meeting. Later changes to the source do not revoke
@@ -616,9 +625,20 @@ are local, unencrypted media in a separate per-project directory. They are
 not added to the index, sent to a model or included in a project share by
 the recorder. Local programs with file access can still read them.
 
+The desktop Artifacts library lists recordings by project without indexing
+their media or sending it to a model or group. **Play** hands the local file
+to the computer's media player. Sovra checks the project, generated file
+name and media header and rejects symbolic links before opening a recording.
+
+Confirming **Add to project** lets that project's chats read the current saved
+document and future edits. This grants no access to the source conversation,
+older versions or other documents. Removing a link leaves prior replies and
+any independent access through a project chat intact. The link does not
+publish the document to a group.
+
 A [project](projects.md) limits what Sovra's own look-ups may return in a chat.
-Files, notes and folders added to a project, and details learned from its chats, are
-returned only in that project's chats, unless the folder is also connected in
+For chat retrieval, files, notes, folders and details learned in a project are
+restricted to its chats, unless the folder is also connected in
 **Knowledge**. The runtime checks this on every read, in `sovra-core` rules that do not
 depend on the AI's instructions. If the saved projects cannot be read, look-ups are
 refused. Deleting a project keeps its contents held back until it is restored; it does

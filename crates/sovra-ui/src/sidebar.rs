@@ -440,8 +440,9 @@ fn nav_context_badge(
             let waiting = crate::code_view::waiting_for_you(&state.code.board);
             (waiting > 0).then(|| (waiting.to_string(), true))
         }
-        NavTab::Artifacts if !state.artifacts.artifacts.is_empty() => {
-            Some((state.artifacts.artifacts.len().to_string(), false))
+        NavTab::Artifacts => {
+            let count = state.artifacts.library_count(&state.projects);
+            (count > 0).then(|| (count.to_string(), false))
         }
         NavTab::Schedules if !state.schedules.is_empty() => {
             Some((state.schedules.len().to_string(), false))

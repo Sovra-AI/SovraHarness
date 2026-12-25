@@ -4,7 +4,7 @@ use super::{CHANGED, Session, Shared, literal};
 use crate::projects::{Request, meetings::Pending};
 use sovra_core::projects::{
     MAX_PROJECT_NOTE, MeetingDraft, NoteRequest, Project, ProjectBook, ProjectMeeting,
-    ProjectSource, SourceKind, note_file_name,
+    ProjectSource, SourceKind, note_file_name, note_title,
 };
 use std::{path::Path, sync::Arc};
 
@@ -242,10 +242,7 @@ impl Shared {
         text: String,
     ) -> Result<String, String> {
         let label = if title.is_empty() {
-            text.split_whitespace()
-                .take(6)
-                .collect::<Vec<_>>()
-                .join(" ")
+            note_title(&text)
         } else {
             title
         };
@@ -348,7 +345,7 @@ impl Shared {
         }
     }
 
-    async fn note_text(
+    pub(in crate::projects) async fn note_text(
         self: &Arc<Self>,
         p: &Project,
         source: &ProjectSource,

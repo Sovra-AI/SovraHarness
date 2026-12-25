@@ -495,6 +495,9 @@ pub struct WorkspaceState {
     pub records: std::sync::Arc<crate::records::RecordBook>,
     /// Projects and which one the Projects page shows.
     pub projects: crate::projects::ProjectsState,
+    /// Empty, unfiled conversations reserved for project pages. Opening a view
+    /// must not write a chat or change a project's saved revision.
+    project_previews: std::collections::BTreeMap<String, String>,
     /// Personal channel connections (`WhatsApp` Personal companion state, QR pairing, bridged messages).
     pub connections: crate::connections::ConnectionsState,
     /// The Google account, folded from [`Event::Google`].
@@ -596,6 +599,7 @@ impl WorkspaceState {
             decisions: std::sync::Arc::default(),
             records: std::sync::Arc::default(),
             projects: crate::projects::ProjectsState::default(),
+            project_previews: std::collections::BTreeMap::new(),
             connections: crate::connections::ConnectionsState::default(),
             google: crate::google::GoogleConnection::default(),
             github: crate::github::GitHubConnection::default(),
@@ -841,7 +845,10 @@ impl WorkspaceState {
         self.active_tab = NavTab::Chat;
         self.renaming_thread_id = None;
         if let Some(existing_draft) = self.threads.iter().find(|t| {
-            t.is_active() && t.is_untouched_draft() && self.projects.book.of_chat(&t.id).is_none()
+            t.is_active()
+                && t.is_untouched_draft()
+                && self.projects.book.of_chat(&t.id).is_none()
+                && !self.project_previews.contains_key(&t.id)
         }) {
             let draft = existing_draft.clone();
             self.focus_conversation(&draft);
@@ -855,31 +862,75 @@ impl WorkspaceState {
         thread
     }
 
-    /// Opens an empty chat in a project: the one already waiting there, or a new one.
+    /// Resume the most recent conversation or reserve a draft scoped to
+    /// this project. Never adopt another project's or a regular chat's input.
+    pub fn visit_project_chat(&mut self, id: &str) -> bool {
+        let Some(project) = self.projects.book.get(id).filter(|p| p.is_active()) else {
+            return false;
+        };
+        if self.chat_project().is_some_and(|p| p.id == id) {
+            return true;
+        }
+        let recent = self
+            .threads
+            .iter()
+            .filter(|chat| {
+                chat.is_active()
+                    && (project.chats.contains(&chat.id)
+                        || self.project_previews.get(&chat.id).is_some_and(|p| p == id))
+            })
+            .max_by_key(|chat| chat.updated_at)
+            .map(|chat| chat.id.clone());
+        if let Some(recent) = recent {
+            return self.select_thread(&recent);
+        }
+        let draft = self.open_another_chat();
+        self.project_previews.insert(draft.id, id.to_owned());
+        true
+    }
+
+    /// Opens an empty chat in a project, committing its reserved draft first.
     pub fn start_project_chat(&mut self, project_id: &str) -> Option<ChatThread> {
         let project = self
             .projects
             .book
             .get(project_id)
-            .filter(|project| project.is_active())?;
+            .filter(|p| p.is_active())?;
         let waiting = self
             .threads
             .iter()
             .find(|thread| {
                 thread.is_active()
-                    && thread.is_untouched_draft()
-                    && project.chats.contains(&thread.id)
+                    && self
+                        .project_previews
+                        .get(&thread.id)
+                        .is_some_and(|p| p == project_id)
             })
-            .map(|thread| thread.id.clone());
-        if let Some(waiting) = waiting {
+            .or_else(|| {
+                self.threads.iter().find(|thread| {
+                    thread.is_active()
+                        && thread.is_untouched_draft()
+                        && project.chats.contains(&thread.id)
+                })
+            })
+            .map(|t| t.id.clone());
+        let thread = if let Some(waiting) = waiting {
             self.select_thread(&waiting);
-            return self.active_thread().cloned();
-        }
-        let thread = self.open_another_chat();
-        let _ = self
+            self.active_thread()?.clone()
+        } else {
+            self.open_another_chat()
+        };
+        if let Err(error) = self
             .projects
             .book
-            .add_chat(project_id, &thread.id, self.observed_at);
+            .add_chat(project_id, &thread.id, self.observed_at)
+        {
+            self.projects.notice = Some(error.to_string());
+            self.project_previews
+                .insert(thread.id, project_id.to_owned());
+            return None;
+        }
+        self.project_previews.remove(&thread.id);
         Some(thread)
     }
 
@@ -897,7 +948,23 @@ impl WorkspaceState {
 
     /// The project the open chat is in.
     pub fn chat_project(&self) -> Option<&crate::projects::Project> {
-        self.projects.book.of_chat(&self.session_id)
+        self.projects.book.of_chat(&self.session_id).or_else(|| {
+            let id = self.project_previews.get(&self.session_id)?;
+            self.projects
+                .book
+                .get(id)
+                .filter(|project| project.is_active())
+        })
+    }
+
+    /// The shared chat input and its panels also live inside a project.
+    pub fn showing_chat(&self) -> bool {
+        self.active_tab == NavTab::Chat
+            || (self.active_tab == NavTab::Projects
+                && self.projects.opened().is_some_and(|project| {
+                    self.chat_project()
+                        .is_some_and(|chat| chat.id == project.id)
+                }))
     }
 
     /// Switches the active conversation to `session_id`.

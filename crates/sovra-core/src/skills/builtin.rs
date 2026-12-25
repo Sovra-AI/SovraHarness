@@ -183,7 +183,7 @@ impl Skill {
                     .to_owned(),
                 "/files ".to_owned(),
             ),
-            "explore-knowledge" => ("Open the knowledge map and follow a connection, or find a measurement across your folders, statements and saved tables.".into(),"/explore-knowledge".into()),
+            "explore-knowledge" => ("Find a project meeting, board task or measurement and follow its connections to the original sources.".into(),"/explore-knowledge".into()),
             "index-folder" => (
                 "Pick a folder and watch Sovra read it: you'll see how far along it is, about how long is left, and what it finds — photos, letters, bills — sorted into everyday groups like Money, Health and Travel."
                     .to_owned(),
@@ -198,7 +198,7 @@ impl Skill {
             "project-meeting" => ("Create a meeting called Weekly and keep the first decision.".into(), "/project-meeting Weekly: The quote is approved.".into()),
             "project-help" => ("Show what I can do in this project.".into(), "/project-help".into()),
             "record" => ("Review microphone recording options for this project.".into(), "/record microphone".into()),
-            "meetings" => ("Open Kitchen refit and write “Action: Call Malik”. Save the meeting to add the card.".into(),"/meetings Kitchen refit".into()),
+            "meetings" => ("Open Kitchen refit and write “Action: Call Malik”. Choose to add actions and save the meeting to add the card.".into(),"/meetings Kitchen refit".into()),
             "projects" => (
                 "Add your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a card: Check delivery dates”.".to_owned(),
                 "/projects Kitchen refit".to_owned(),
@@ -313,7 +313,7 @@ impl Skill {
                 "/record-language".to_owned(),
             ),
             "artifacts" => (
-                "Opens your saved documents, checklists, tables, code and website projects. Use folders, favorites, search and sorting to find your work.".to_owned(),
+                "Find project files, notes, meetings, recordings and saved replies. Open a saved reply and choose Add to project to reuse it.".to_owned(),
                 "/artifacts ".to_owned(),
             ),
             "install-plugin" => (
@@ -629,14 +629,14 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "record",
             "Record a project meeting",
-            "Review recording options for your microphone, computer audio or screen. Availability depends on your computer. Get everyone’s permission before you confirm and start.",
+            "Review recording options for your microphone, computer audio or screen. Recordings appear in Artifacts and your project. Get everyone’s permission before you confirm and start.",
             SkillAction::ProjectRecord,
             &["project-record"],
         ),
         action(
             "projects",
             "Projects",
-            "Keep chats, files, notes and saved work together. Ask for answers with document references. Open Board to track tasks or type “Show board” and “Move card 1 to Done” in a project chat. Link a coding project with Add. Share lets you choose a group and review a copy. From regular chat, try @project Kitchen refit: What files are in this project?",
+            "Keep chats, notes and saved work together. Try “Bring up my board”, “Add an agent” or “Add this folder” followed by its full path. Use Add to link a coding project and Share to review a group copy. In regular chat try @project Kitchen refit: What files are in this project?",
             SkillAction::Projects,
             &["new-project", "my-projects"],
         ),
@@ -766,7 +766,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "index-folder",
             "Index folders",
-            "Let Sovra read folders on your computer so you can ask about them. It shows what it's finding as it goes and sorts everything into plain groups like photos, bills and letters.",
+            "Choose a folder to read. Inside a project, review the folder for that project. It shows what it's finding as it goes and sorts everything into plain groups like photos, bills and letters.",
             SkillAction::IndexFolder,
             &["index-file-system", "index-files"],
         ),
@@ -815,7 +815,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "explore-knowledge",
             "Explore your connected sources",
-            "Open one map of your local knowledge, follow connections back to their sources, or search for matching wording and measurements.",
+            "Explore your project meetings, tasks, saved details and connected files together. Follow links back to their sources or search for matching words and measurements.",
             SkillAction::ExploreKnowledge,
             &[],
         ),
@@ -941,14 +941,14 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "team",
             "Chat with one helper or a chosen group",
-            "Opens a new chat with your helpers and leaves this conversation as it is. A question can ask one helper or several, and the same helper can answer two parts at once. Ask everyone when you want the whole group.",
+            "Choose helpers for the current project chat, or start a separate helper conversation in regular Chat. A question can ask one helper or several, and the same helper can answer two parts at once. Ask everyone when you want the whole group.",
             SkillAction::TeamChat,
             &["ask-team"],
         ),
         action(
             "artifacts",
             "Artifacts",
-            "Find saved documents, code and website projects using folders, favorites, search and sorting.",
+            "Search saved work, documents, meeting notes and recordings by project. In a project chat, try “Show artifacts” or “Show recordings”.",
             SkillAction::Artifacts,
             &["saved-work"],
         ),

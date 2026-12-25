@@ -1,0 +1,3 @@
+- **Work inside a project.** Use the full chat box and slash suggestions, choose helpers, and open the board, meetings, files or saved views beside your conversation. Each project has its own chat history.
+- **Read project notes and scanned text in Sovra.** Review a pasted folder path before adding it. Long messages fit inside chat, and desktop meeting notes create cards only when you choose to.
+- **Find projects in Knowledge.** Follow connections between projects, their sources, chats, meetings and tasks, or search for a phrase and open its project.

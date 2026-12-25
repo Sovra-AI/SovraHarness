@@ -1,6 +1,7 @@
 //! Own one foreground capture. The capture thread writes into private staging
 //! space. Only a finished recording is published, never as a project source.
 mod external;
+mod library;
 
 use super::{ProjectsRuntime, Shared};
 use sovra_core::projects::{
@@ -21,8 +22,8 @@ use std::{
 
 type Device = Arc<dyn AudioDevice>;
 
-#[derive(Default)]
 pub(super) struct Recorder {
+    refresh: tokio::sync::mpsc::Sender<()>,
     audio: Option<Device>,
     selector: Option<String>,
     active: Option<Active>,
@@ -49,6 +50,10 @@ const STORAGE: &str =
     "Can’t save recordings here. Check free space and folder permissions, then try again.";
 
 fn folder(root: &Path, id: &str) -> Result<PathBuf, String> {
+    recording_dir(root, id, true)?.ok_or_else(|| STORAGE.to_owned())
+}
+
+fn recording_dir(root: &Path, id: &str, create: bool) -> Result<Option<PathBuf>, String> {
     let mut dir = root
         .parent()
         .filter(|_| valid_id(id))
@@ -56,19 +61,33 @@ fn folder(root: &Path, id: &str) -> Result<PathBuf, String> {
         .to_owned();
     for name in ["recordings", &format!("project-{id}")] {
         dir.push(name);
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        if let Err(e) = builder.create(&dir)
-            && e.kind() != std::io::ErrorKind::AlreadyExists
-        {
-            return Err(STORAGE.into());
+        if create {
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            if let Err(e) = builder.create(&dir)
+                && e.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                return Err(STORAGE.into());
+            }
         }
-        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            return Err(STORAGE.into());
+        match dir.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    if meta.permissions().mode() & 0o022 != 0 {
+                        return Err(STORAGE.into());
+                    }
+                }
+            }
+            Err(error) if !create && error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            _ => return Err(STORAGE.into()),
         }
     }
-    Ok(dir)
+    Ok(Some(dir))
 }
 
 struct Capture {
@@ -86,21 +105,7 @@ impl Capture {
     ) -> Result<String, String> {
         let dir = folder(&self.root, &self.id)?;
         let stage = tempfile::tempdir_in(&dir).map_err(|_| STORAGE)?;
-        let ext = if self.source == Source::Screen {
-            "mkv"
-        } else {
-            "wav"
-        };
-        let time = crate::now();
-        let stamp = sovra_core::LocalZone::utc()
-            .rfc3339(time)
-            .replace("+00:00", "")
-            .replace(':', "-");
-        let name = format!(
-            "{stamp}.{:03} UTC - {}.{ext}",
-            time.0.rem_euclid(1000),
-            self.source.label()
-        );
+        let name = self.source.file_name(crate::now());
         let path = stage.path().join(&name);
         let status = Box::new(move |s| {
             if matches!(s, AudioInputStatus::Ready { .. }) {
@@ -135,6 +140,7 @@ impl Capture {
         self,
         shared: Arc<Shared>,
         mut control: tokio::sync::oneshot::Receiver<AudioControl>,
+        refresh: tokio::sync::mpsc::Sender<()>,
     ) {
         let id = self.id.clone();
         let source = self.source;
@@ -181,11 +187,34 @@ impl Capture {
                 }
             }
         };
+        let saved = matches!(phase, Phase::Saved(_));
         shared.say(event(phase)).await;
+        if saved {
+            let _ = refresh.try_send(());
+        }
     }
 }
 
 impl Recorder {
+    pub(super) fn new(
+        shared: Arc<Shared>,
+        jobs: &mut tokio::task::JoinSet<()>,
+        handle: &tokio::runtime::Handle,
+    ) -> Self {
+        let (refresh, requests) = tokio::sync::mpsc::channel(1);
+        jobs.spawn_on(library::watch(shared, requests), handle);
+        Self {
+            refresh,
+            active: None,
+            audio: None,
+            selector: None,
+        }
+    }
+
+    pub(super) fn refresh(&self) {
+        let _ = self.refresh.try_send(());
+    }
+
     fn finish(&mut self, action: AudioControl) {
         if let Some(tx) = self.active.as_mut().and_then(|a| a.control.take()) {
             let _ = tx.send(action);
@@ -210,7 +239,10 @@ impl Recorder {
         let id = match &action {
             RecordingCommand::Stop => return self.finish(AudioControl::Finish),
             RecordingCommand::Cancel => return self.finish(AudioControl::Cancel),
-            RecordingCommand::Start { id, .. } | RecordingCommand::OpenFolder { id } => id,
+            RecordingCommand::Refresh => return self.refresh(),
+            RecordingCommand::Start { id, .. }
+            | RecordingCommand::Open { id, .. }
+            | RecordingCommand::OpenFolder { id } => id,
         };
         if !valid_id(id)
             || !shared
@@ -242,17 +274,25 @@ impl Recorder {
             let (tx, rx) = tokio::sync::oneshot::channel();
             self.active = Some(Active {
                 control: Some(tx),
-                job: handle.spawn(capture.run(shared, rx)),
+                job: handle.spawn(capture.run(shared, rx, self.refresh.clone())),
             });
         } else {
             let key = id.clone();
             let result = tokio::task::spawn_blocking(move || {
-                open::that_detached(folder(&root, &key)?)
-                    .map_err(|_| "Couldn’t open the recordings folder.".to_owned())
+                if let RecordingCommand::Open { name, .. } = action {
+                    let path = library::media_path(&root, &key, &name)?;
+                    open::that_detached(path).map_err(|_| {
+                        "Couldn’t open the recording. Choose a media player on this computer."
+                            .to_owned()
+                    })
+                } else {
+                    open::that_detached(folder(&root, &key)?)
+                        .map_err(|_| "Couldn’t open the recordings folder.".to_owned())
+                }
             })
             .await;
             if let Err(message) = result.unwrap_or_else(|_| Err(STORAGE.into())) {
-                shared.failed(Some(id), message).await;
+                shared.say(ProjectEvent::RecordingProblem(message)).await;
             }
         }
     }

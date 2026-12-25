@@ -53,7 +53,7 @@ are excluded from the latest-release lookup. The desktop only hands off the link
 and cannot confirm whether the phone completed the install.
 
 A paired phone can submit messages in [project chats](projects.md#run-the-project-from-chat).
-Start recordings and manage their local folder on the computer. Pairing
+Confirm new file or folder paths on the computer. Start recordings and manage their local folder there too. Pairing
 does not grant a phone permission to start desktop capture.
 
 ## Enable and stop access

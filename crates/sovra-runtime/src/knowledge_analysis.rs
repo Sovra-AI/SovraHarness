@@ -7,6 +7,7 @@ use sovra_core::{
     file_index::{FileIndex, IndexError, IndexPassage, IndexQuery},
     files::FileStore,
     knowledge_analysis::{Citation, Excerpt, Exploration, ExploreRequest, Language},
+    projects::ProjectBook,
 };
 use std::sync::Arc;
 
@@ -76,11 +77,12 @@ impl Sources {
             limit: 6,
         };
         query.validate().map_err(|e| e.0)?;
+        let book = self.control.projects().book().await?;
         let revision = (self.control.pause_epoch(), self.control.recall_revision());
         let language = request.options.language;
         let (files, personal, artifacts) = tokio::join!(
-            self.folders(query, language),
-            self.personal(&request.query, language),
+            self.folders(query, language, book.clone()),
+            self.personal(&request.query, language, &book),
             self.artifacts.excerpts(request.query.clone(), language)
         );
         let mut excerpts = Vec::new();
@@ -105,8 +107,10 @@ impl Sources {
             .map_err(|_| "Analysis stopped.".to_owned())?;
         // Read now, so readings count on the person's clock even after a move.
         let zone = crate::user_zone();
+        let projects = book.clone();
         let result = tokio::task::spawn_blocking(move || {
             let _permit = permit;
+            excerpts.extend(projects.project_excerpts(&request.query));
             if let Some(media) = self.media {
                 for excerpt in &mut excerpts {
                     if matches!(excerpt.citation, Citation::Artifact { .. })
@@ -122,6 +126,16 @@ impl Sources {
         .await
         .map_err(|_| "Analysis was interrupted.".to_owned())?
         .map_err(str::to_owned)?;
+        if !self
+            .control
+            .projects()
+            .current()
+            .is_some_and(|current| Arc::ptr_eq(&book, &current))
+        {
+            return Err(
+                "Projects changed during this search. Search again for current wording.".into(),
+            );
+        }
         if revision != (self.control.pause_epoch(), self.control.recall_revision()) {
             return Err(
                 "Saved details changed during this search. Search again for current wording."
@@ -134,6 +148,7 @@ impl Sources {
         &self,
         query: IndexQuery,
         language: Language,
+        book: Arc<ProjectBook>,
     ) -> Result<(Vec<Excerpt>, Vec<String>), String> {
         let Some(store) = self.files.clone() else {
             return Ok((vec![], vec![]));
@@ -160,7 +175,24 @@ impl Sources {
                 (store.search_language(&query, language)?, vec![])
             };
             let references: Vec<_> = hits.into_iter().map(|hit| hit.reference).collect();
+            let roots = if book.all().is_empty() {
+                None
+            } else {
+                Some(store.list()?)
+            };
             for hit in store.read_distinct(&references)? {
+                let projects = if let Some(roots) = &roots {
+                    let Some(names) = roots
+                        .iter()
+                        .find(|root| root.id == hit.reference.root_id)
+                        .and_then(|root| book.file_projects(&root.path, &hit.path))
+                    else {
+                        continue;
+                    };
+                    names
+                } else {
+                    Vec::new()
+                };
                 let extension = hit.path.rsplit_once('.').map(|(_, ext)| ext);
                 let tabular = extension
                     .is_some_and(|ext| ["csv", "tsv"].iter().any(|v| ext.eq_ignore_ascii_case(v)));
@@ -189,6 +221,9 @@ impl Sources {
                     );
                     source.wording = whole;
                 }
+                if !projects.is_empty() {
+                    source.provenance = format!("{} · {}", projects.join(", "), source.provenance);
+                }
                 source.mask = mask;
                 sources.push(source);
             }
@@ -198,7 +233,12 @@ impl Sources {
         .map_err(|_| "Folder search was interrupted.".to_owned())?
         .map_err(|e| e.0)
     }
-    async fn personal(&self, text: &str, language: Language) -> Result<Vec<Excerpt>, String> {
+    async fn personal(
+        &self,
+        text: &str,
+        language: Language,
+        book: &ProjectBook,
+    ) -> Result<Vec<Excerpt>, String> {
         let Some(reader) = recalling::reader(
             self.memory.as_ref(),
             &self.control,
@@ -231,19 +271,27 @@ impl Sources {
         {
             return Err(notice);
         }
+        let from = |session: &str| match book.of_chat(session) {
+            None => Some(String::new()),
+            Some(project) if project.is_active() => Some(format!("{} · ", project.name)),
+            Some(_) => None,
+        };
         let mut excerpts = Vec::new();
         for item in recalled
             .sources
             .into_iter()
             .filter(|s| s.origin == MemorySourceOrigin::UserStatement)
         {
+            let Some(project) = from(&item.conversation) else {
+                continue;
+            };
             let standing = if item.support_changed {
                 " · supporting details changed"
             } else {
                 ""
             };
             let provenance = format!(
-                "Original statement · {} · version {} · bytes {}–{}{standing}",
+                "{project}Original statement · {} · version {} · bytes {}–{}{standing}",
                 item.citation, item.version, item.start, item.end
             );
             excerpts.push(Excerpt {
@@ -263,13 +311,16 @@ impl Sources {
             if excerpts.iter().any(|e| e.wording == item.quote && matches!(&e.citation, Citation::User { source_id, .. } if source_id.0 == item.source_id)) {
                 continue;
             }
+            let Some(project) = from(&item.conversation) else {
+                continue;
+            };
             let standing = if item.interpretation {
                 "model interpretation"
             } else {
                 "saved claim"
             };
             let provenance = format!(
-                "Quoted source for {} · {standing} · learned {}",
+                "{project}Quoted source for {} · {standing} · learned {}",
                 item.citation,
                 iso_time(item.learned_at)
             );

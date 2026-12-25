@@ -26,6 +26,7 @@ pub(crate) use meetings::Meetings;
 use meetings::Write;
 mod chat;
 mod files;
+mod reader;
 #[cfg(test)]
 mod tests;
 
@@ -398,10 +399,7 @@ impl Shared {
                 }
                 let home = self.home(id)?;
                 let title = if title.trim().is_empty() {
-                    text.split_whitespace()
-                        .take(6)
-                        .collect::<Vec<_>>()
-                        .join(" ")
+                    sovra_core::projects::note_title(&text)
                 } else {
                     title
                 };
@@ -613,6 +611,8 @@ impl Shared {
         let (mut saved, mut spoken) = (Vec::new(), Vec::new());
         if let Some(store) = &self.services.store {
             if with_saved {
+                // A personal link grants this project's chats read access only.
+                // Group snapshots may include work created in the project's chats.
                 saved = store
                     .list_artifacts()
                     .await
@@ -928,12 +928,14 @@ impl ProjectsRuntime {
             shared.gate.publish(None);
         }
         let saver = handle.spawn(keep_saved(shared.clone(), queue));
+        let mut jobs = tokio::task::JoinSet::new();
+        let recorder = recording::Recorder::new(shared.clone(), &mut jobs, handle);
         Self {
             shared,
             saves,
-            recorder: recording::Recorder::default(),
+            recorder,
             saver,
-            jobs: tokio::task::JoinSet::new(),
+            jobs,
             handle: handle.clone(),
         }
     }
@@ -949,17 +951,24 @@ impl ProjectsRuntime {
                 .say(ProjectEvent::Loaded(book.all().to_vec()))
                 .await;
         }
+        self.recorder.refresh();
     }
 
     /// Returns once the change holds for everything that runs after it.
-    pub(crate) async fn handle(&mut self, command: ProjectCommand) {
+    pub(crate) async fn handle(
+        &mut self,
+        command: ProjectCommand,
+        artifacts: &crate::artifacts::ArtifactRuntime,
+    ) {
         while self.jobs.try_join_next().is_some() {}
         if command == ProjectCommand::Load {
             return self.load().await;
         }
         if !matches!(
             &command,
-            ProjectCommand::SaveMeeting { .. } | ProjectCommand::Recording(_)
+            ProjectCommand::SaveMeeting { .. }
+                | ProjectCommand::Recording(_)
+                | ProjectCommand::ReadSource { .. }
         ) && let Err(message) = self.shared.gate.book().await
         {
             return self.shared.failed(None, message).await;
@@ -986,6 +995,32 @@ impl ProjectsRuntime {
                 shared
                     .run(Some(&id), |book| Ok(vec![book.rename(&id, &name, now)?]))
                     .await;
+            }
+            ProjectCommand::SetArtifactLink {
+                id,
+                artifact_id,
+                linked,
+            } => {
+                // A retry may already have succeeded. Acknowledge it without
+                // queuing another write or leaving the confirmation pending.
+                let _in_order = shared.telling.lock().await;
+                let mut result = shared.apply(|book| {
+                    Ok(vec![artifacts.set_project_link(
+                        book,
+                        &id,
+                        &artifact_id,
+                        linked,
+                        now,
+                    )?])
+                });
+                if let Ok(changed) = &mut result
+                    && changed.is_empty()
+                    && let Some(current) = shared.gate.current()
+                    && let Some(project) = current.get(&id)
+                {
+                    changed.push(project.clone());
+                }
+                shared.report_change(Some(&id), result).await;
             }
             ProjectCommand::SetCodeLink { id, folder, linked } => {
                 shared
@@ -1033,6 +1068,27 @@ impl ProjectsRuntime {
                         Ok(vec![book.change_board(&id, revision, action, now)?])
                     })
                     .await;
+            }
+            ProjectCommand::ReadSource {
+                id,
+                path,
+                request,
+                page,
+            } => {
+                self.jobs.spawn_on(
+                    async move {
+                        let result = shared.read_source(&id, &path, *page).await.map(Box::new);
+                        shared
+                            .say(ProjectEvent::SourceRead {
+                                id,
+                                path,
+                                request,
+                                result,
+                            })
+                            .await;
+                    },
+                    &self.handle,
+                );
             }
             ProjectCommand::RefreshSource { id, path } => {
                 self.jobs.spawn_on(
@@ -1084,6 +1140,7 @@ impl ProjectsRuntime {
                 shared
                     .run(Some(&id), |book| Ok(vec![book.restore(&id, now)?]))
                     .await;
+                self.recorder.refresh();
             }
             ProjectCommand::AddPaths { id, paths } => {
                 self.jobs

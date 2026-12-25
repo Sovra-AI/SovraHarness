@@ -232,6 +232,11 @@ fn board_columns_and_controls_fit_at_both_extremes_in_both_themes(cx: &mut TestA
             window.render_frame(cx);
             window.click(("project-card", 0usize), cx);
             window.render_frame(cx);
+            if window.try_find("project-inspector").is_none() {
+                window.click("project-tools", cx);
+                window.render_frame(cx);
+            }
+            window.render_frame(cx);
             window.click("project-board", cx);
             window.render_frame(cx);
         })
@@ -263,6 +268,8 @@ fn board_columns_and_controls_fit_at_both_extremes_in_both_themes(cx: &mut TestA
                     );
                 }
                 if width >= 2560. {
+                    assert_eq!(lanes[0].top(), lanes[1].top());
+                    assert_eq!(lanes[0].top(), lanes[2].top());
                     assert!(
                         lanes[0].right() <= lanes[1].left() && lanes[1].right() <= lanes[2].left()
                     );

@@ -1977,3 +1977,142 @@ fn a_team_turn_that_failed_does_not_dock_its_board_over_later_answers(cx: &mut T
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn artifact_library_project_recording_routes_to_its_owner(cx: &mut TestAppContext) {
+    use sovra_core::projects::{
+        ProjectBook, ProjectCommand, ProjectEvent, RecordingCommand, RecordingSource,
+        SavedRecording,
+    };
+    let mut book = ProjectBook::default();
+    let project = book.create("demo", "Kitchen", Timestamp(1)).unwrap();
+    let name = RecordingSource::Screen.file_name(Timestamp(1_670_000_000_000));
+    let clip = SavedRecording::from_file("demo", &name, 5400).unwrap();
+    for (width, height, scale) in [(640., 420., 200), (2560., 1440., 100)] {
+        let (window, shell, commands, events) = open(cx, width, height);
+        events
+            .send_blocking(Event::Projects(ProjectEvent::Loaded(vec![project.clone()])))
+            .unwrap();
+        events
+            .send_blocking(Event::Projects(ProjectEvent::Recordings {
+                items: vec![clip.clone()],
+                notice: None,
+            }))
+            .unwrap();
+        events
+            .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![artifact(
+                "plan",
+                ArtifactKind::Checklist,
+                "List",
+                1,
+            )])))
+            .unwrap();
+        settle(cx);
+        for theme in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|cx| {
+                Theme::change(theme, None, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
+                window.render_frame(cx);
+                let page = window.find("sovra-artifacts-view").bounds();
+                for bounds in [
+                    window.find("library-scope").bounds(),
+                    window.find(("library-item", 0usize)).bounds(),
+                    window.find(("library-play", 0usize)).bounds(),
+                ] {
+                    assert!(
+                        bounds.left() >= page.left() && bounds.right() <= page.right(),
+                        "{bounds:?} in {page:?}"
+                    );
+                }
+                if width > 1000. {
+                    window.click("library-scope", cx);
+                    window.render_frame(cx);
+                    window.click(("library-scope-project", 0usize), cx);
+                    window.render_frame(cx);
+                    assert!(window.try_find(("artifact-card", 1usize)).is_none());
+                    window.click("library-recordings", cx);
+                    window.render_frame(cx);
+                    window.click(("library-play", 0usize), cx);
+                }
+            })
+            .unwrap();
+            if width > 1000. {
+                assert!(drain(&commands).iter().any(|c|matches!(c,Command::Projects(ProjectCommand::Recording(RecordingCommand::Open{id,name:found})) if id=="demo" && found==&name)));
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn artifact_link_confirm_cancel_and_remove(cx: &mut TestAppContext) {
+    use sovra_core::projects::{ProjectBook, ProjectCommand, ProjectEvent};
+    let (window, shell, commands, events) = open(cx, 1500., 1050.);
+    let mut project = ProjectBook::default()
+        .create("demo", "Kitchen", Timestamp(10))
+        .unwrap();
+    events
+        .send_blocking(Event::Projects(ProjectEvent::Loaded(vec![project.clone()])))
+        .unwrap();
+    events
+        .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![artifact(
+            "plan",
+            ArtifactKind::Checklist,
+            "List",
+            1,
+        )])))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
+        window.render_frame(cx);
+        window.click(("artifact-open", 0usize), cx);
+        window.render_frame(cx);
+        window.click("artifact-link-project", cx);
+        window.render_frame(cx);
+        window.click(("artifact-link-choice", 0usize), cx);
+        window.render_frame(cx);
+        window.click("artifact-link-cancel", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("artifact-link-confirm").is_none());
+    })
+    .unwrap();
+    assert!(
+        !drain(&commands)
+            .iter()
+            .any(|c| matches!(c, Command::Projects(ProjectCommand::SetArtifactLink { .. })))
+    );
+    for linked in [true, false] {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            if window.try_find(("artifact-link-choice", 0usize)).is_none() {
+                window.click("artifact-link-project", cx);
+                window.render_frame(cx);
+            }
+            window.click(("artifact-link-choice", 0usize), cx);
+            window.render_frame(cx);
+            window.click("artifact-link-confirm", cx);
+        })
+        .unwrap();
+        assert!(drain(&commands).iter().any(|c|matches!(c,Command::Projects(ProjectCommand::SetArtifactLink{id,artifact_id,linked:flag}) if id=="demo" && artifact_id=="plan" && *flag==linked)));
+        project.revision += 1;
+        project.artifact_ids = if linked { vec!["plan".into()] } else { vec![] };
+        events
+            .send_blocking(Event::Projects(ProjectEvent::Changed(Box::new(
+                project.clone(),
+            ))))
+            .unwrap();
+        settle(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.try_find(("artifact-origin", 0usize)).is_some(),
+                linked
+            );
+            assert!(window.find("artifact-link-message").visible());
+        })
+        .unwrap();
+    }
+}

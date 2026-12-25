@@ -4,7 +4,7 @@ use sovra_core::projects::{
     RecordingCommand as Action, RecordingPhase as Phase, RecordingSource as Source,
 };
 
-fn local(action: Action, cx: &mut App) {
+pub(super) fn local(action: Action, cx: &mut App) {
     if !crate::remote_control_view::is_remote_input(cx) {
         send(ProjectCommand::Recording(action), cx);
     }
@@ -21,6 +21,7 @@ impl ProjectsView {
         let selected = self.recording_source;
         let id = project.id.clone();
         let open = id.clone();
+        let library = id.clone();
         let explanation = match selected {
             Source::Microphone => "Records voices and sounds near your default microphone.",
             Source::System => {
@@ -33,7 +34,7 @@ impl ProjectsView {
         let result = status
             .filter(|s| s.id == project.id)
             .and_then(|s| match s.phase {
-                Phase::Saved(name) => Some(format!("Saved {name} on this computer.")),
+                Phase::Saved(_) => Some("Saved in this project’s Artifacts.".to_owned()),
                 Phase::Cancelled => Some("Recording discarded.".to_owned()),
                 Phase::Failed(error) => Some(format!("{} · {error}", s.source.label())),
                 _ => None,
@@ -52,7 +53,7 @@ impl ProjectsView {
                     }))
             })))
             .child(caption("record-description",explanation,cx))
-            .child(caption("record-consent","Get everyone’s permission first. The recording stays on this computer, outside project files and sharing. It stops and saves when you close the window or reach 2 hours or 1 GB.",cx))
+            .child(caption("record-consent","Get everyone’s permission first. The recording stays on this computer in Artifacts. Chats and groups can’t access it. Recording stops and saves when you close the window or reach 2 hours or 1 GB.",cx))
             .children(result.map(|message|caption("record-result",message,cx)))
             .when(active,|panel|panel.child(caption("record-in-use","Use Stop and save at the top of the window before starting another recording.",cx)))
             .child(h_flex().flex_wrap().gap(t.space.small)
@@ -62,7 +63,9 @@ impl ProjectsView {
                             local(Action::Start{id:id.clone(),source:selected},cx);
                         }
                     })))
-                .child(design::button("record-folder","Open recordings",cx)
+                .child(design::button("record-library","View recordings",cx)
+                    .on_click(cx.listener(move|view,_,_,cx| view.recordings_now(&library,cx))))
+                .child(design::button("record-folder","Open folder",cx).ghost()
                     .on_click(cx.listener(move|_,_,_,cx| local(Action::OpenFolder{id:open.clone()},cx)))))
             .into_any_element()
     }
@@ -77,7 +80,21 @@ pub(crate) fn recording_banner(shell: &Shell, cx: &mut Context<Shell>) -> Option
         Phase::Cancelled => return None,
         Phase::Saved(_) | Phase::Failed(_) => {
             let (message, saved) = match &status.phase {
-                Phase::Saved(name) => (format!("Saved {name}"), true),
+                Phase::Saved(_) => {
+                    let project = shell
+                        .state
+                        .projects
+                        .book
+                        .get(&status.id)
+                        .filter(|p| p.is_active());
+                    (
+                        project.map_or_else(
+                            || "Recording saved on this computer.".to_owned(),
+                            |p| format!("Recording saved in {} · Artifacts", p.name),
+                        ),
+                        project.is_some(),
+                    )
+                }
                 Phase::Failed(error) => (error.clone(), false),
                 _ => return None,
             };
@@ -86,6 +103,7 @@ pub(crate) fn recording_banner(shell: &Shell, cx: &mut Context<Shell>) -> Option
             return Some(
                 h_flex()
                     .id("recording-outcome")
+                    .flex_wrap()
                     .test_support()
                     .w_full()
                     .flex_shrink_0()
@@ -105,11 +123,19 @@ pub(crate) fn recording_banner(shell: &Shell, cx: &mut Context<Shell>) -> Option
                     )
                     .when(saved, |row| {
                         row.child(
-                            design::button("recording-open", "Open recordings", cx).on_click(
-                                cx.listener(move |_, _, _, cx| {
-                                    local(Action::OpenFolder { id: id.clone() }, cx);
-                                }),
-                            ),
+                            design::button("recording-open", "View in Artifacts", cx)
+                                .small()
+                                .on_click(cx.listener(move |shell, _, _, cx| {
+                                    if !crate::remote_control_view::is_remote_input(cx)
+                                        && shell.state.projects.recording.as_ref().is_some_and(
+                                            |s| s.id == id && matches!(s.phase, Phase::Saved(_)),
+                                        )
+                                    {
+                                        shell.open_project_recordings(&id, cx);
+                                        shell.state.projects.recording = None;
+                                        cx.notify();
+                                    }
+                                })),
                         )
                     })
                     .child(

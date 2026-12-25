@@ -455,7 +455,7 @@ pub(crate) fn execute(
                 let state = &shell.read(cx).state;
                 let chat = state.session_id.clone();
                 let code = state.code.active_session().map(|s| s.id.clone());
-                if state.active_tab == NavTab::Chat {
+                if state.showing_chat() {
                     snapshot["photo_input"] = true.into();
                     if let Some(elements) = snapshot["elements"].as_array_mut() {
                         let mut activity =
@@ -592,7 +592,7 @@ pub(crate) fn execute(
                     .iter()
                     .any(|e| e["composer_action"] == "send" && e["visible"] == true)
             }) || shell.read(cx).state.session_id != chat
-                || shell.read(cx).state.active_tab != NavTab::Chat
+                || !shell.read(cx).state.showing_chat()
             {
                 return Err(failure(
                     ErrorCode::InvalidRequest,

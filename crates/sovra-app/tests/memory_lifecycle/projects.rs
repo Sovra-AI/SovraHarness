@@ -855,3 +855,199 @@ fn project_chat_note_meeting_card_and_reminder_survive_reopening() {
     );
     driver.close();
 }
+
+#[test]
+fn project_reader_opens_saved_notes_and_only_granted_indexed_files() {
+    use sovra_core::projects::{SourcePage, SourceView};
+    let fixture = Fixture::with_tools();
+    let folder = fixture.root.join("Documents");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("Plan.txt"), "Plan for Monday").unwrap();
+    let mut driver = fixture.start_with_index(Some(fixture.index()));
+    driver.project(ProjectCommand::Create {
+        id: "test".into(),
+        name: "Test".into(),
+        chat: None,
+    });
+    let added = driver.add(ProjectCommand::AddPaths {
+        id: "test".into(),
+        paths: vec![folder.clone(), folder.join("Plan.txt")],
+    });
+    driver.read(&folder, 1);
+    driver.read(added.home.as_deref().unwrap(), 1);
+    let body = "## 1. msg-user-3\n\nKitchen plans\nAction: Buy tiles";
+    let project = driver.add(ProjectCommand::AddNote {
+        id: "test".into(),
+        title: String::new(),
+        text: body.into(),
+    });
+    driver.read(added.home.as_deref().unwrap(), 2);
+    assert_eq!(project.board.cards.len(), 0);
+    let path = |kind| {
+        project
+            .sources
+            .iter()
+            .find(|s| s.kind == kind)
+            .unwrap()
+            .path
+            .clone()
+    };
+    let note = path(SourceKind::Note);
+    assert_eq!(note.file_stem().unwrap(), "Kitchen plans");
+    // Exclude startup and indexing requests from the preview assertion.
+    fixture.sent();
+    let read = |driver: &mut Driver, path, page| {
+        driver.send(Command::Projects(ProjectCommand::ReadSource {
+            id: "test".into(),
+            path,
+            request: 3,
+            page: Box::new(page),
+        }));
+        let Event::Projects(ProjectEvent::SourceRead { result, .. }) = driver.wait(|event| {
+            matches!(
+                event,
+                Event::Projects(ProjectEvent::SourceRead { request: 3, .. })
+            )
+        }) else {
+            unreachable!()
+        };
+        result.map(|page| *page)
+    };
+    assert_eq!(
+        read(&mut driver, note.clone(), SourcePage::Open).unwrap(),
+        SourceView::Note(body.into())
+    );
+    assert!(read(&mut driver, fixture.root.clone(), SourcePage::Open).is_err());
+    let SourceView::Folder(list) =
+        read(&mut driver, path(SourceKind::Folder), SourcePage::Open).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(list.files.len(), 1);
+    let file = &list.files[0];
+    let page = SourcePage::Part {
+        reference: file.passage_at(0).unwrap(),
+        count: file.passage_count,
+    };
+    assert!(read(&mut driver, path(SourceKind::File), page.clone()).is_err());
+    for (kind, page) in [
+        (SourceKind::File, SourcePage::Open),
+        (SourceKind::Folder, page),
+    ] {
+        let SourceView::Part { passage, .. } = read(&mut driver, path(kind), page).unwrap() else {
+            panic!()
+        };
+        assert!(passage.text.contains("Plan for Monday"));
+    }
+    driver.project(ProjectCommand::SetSourceOn {
+        id: "test".into(),
+        path: note.clone(),
+        on: false,
+    });
+    assert!(read(&mut driver, note, SourcePage::Open).is_err());
+    assert!(
+        fixture.sent().is_empty(),
+        "previewing must not contact an AI"
+    );
+    driver.close();
+}
+
+#[test]
+fn a_linked_artifact_reopens_live_without_sharing_its_chat_or_earlier_versions() {
+    use sovra_core::artifacts::{
+        ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
+    };
+    let fixture = Fixture::with_tools();
+    let mut driver = fixture.start();
+    for (id, chat) in [("home", "personal"), ("studio", "review")] {
+        driver.project(ProjectCommand::Create {
+            id: id.into(),
+            name: id.into(),
+            chat: Some(chat.into()),
+        });
+    }
+    let save = |driver: &mut Driver, content: &str| {
+        driver.send(Command::Artifacts(ArtifactCommand::Save(ArtifactDraft {
+            title: "Brief".into(),
+            content: content.into(),
+            kind: ArtifactKind::Document,
+            language: String::new(),
+            source: ArtifactSource {
+                session_id: "personal".into(),
+                ..ArtifactSource::default()
+            },
+        })));
+        let Event::Artifacts(ArtifactEvent::Saved(artifact)) = driver.wait(
+            |e| matches!(e, Event::Artifacts(ArtifactEvent::Saved(a)) if a.content == content),
+        ) else {
+            unreachable!()
+        };
+        artifact.id
+    };
+    let id = save(&mut driver, "BEFORE-EDIT");
+    save(&mut driver, "PRIVATE-SIBLING");
+    let link = |linked| ProjectCommand::SetArtifactLink {
+        id: "studio".into(),
+        artifact_id: id.clone(),
+        linked,
+    };
+    let linked = driver.project(link(true));
+    assert_eq!(linked.artifact_ids, [id.as_str()]);
+    assert_eq!(driver.project(link(true)), linked);
+    assert_eq!(linked.chats, ["review"]);
+    driver.send(Command::Artifacts(ArtifactCommand::Edit {
+        id: id.clone(),
+        title: "Updated brief".into(),
+        content: "CURRENT-WORDS".into(),
+    }));
+    driver.wait(|e| matches!(e, Event::Artifacts(ArtifactEvent::Saved(a)) if a.id==id && a.content=="CURRENT-WORDS"));
+    driver.close();
+
+    let mut driver = fixture.start();
+    fixture.sent();
+    driver.ask("review", "What do we have to work with?");
+    let sent = fixture.sent();
+    assert!(sent.contains("CURRENT-WORDS"));
+    assert!(!sent.contains("BEFORE-EDIT"));
+    assert!(!sent.contains("PRIVATE-SIBLING"));
+    driver.send(Command::Projects(ProjectCommand::PrepareShare {
+        request: 5,
+        board: false,
+        id: "studio".into(),
+        person: "Ann".into(),
+        saved: true,
+        chats: Vec::new(),
+    }));
+    let Event::Projects(ProjectEvent::ShareReady { text, .. }) = driver.wait(|e| {
+        matches!(
+            e,
+            Event::Projects(ProjectEvent::ShareReady { request: 5, .. })
+        )
+    }) else {
+        unreachable!()
+    };
+    assert!(!text.contains("Updated brief"));
+    assert!(!text.contains("CURRENT-WORDS"));
+
+    let removed = driver.project(link(false));
+    assert_eq!(driver.project(link(false)), removed);
+    driver.project(ProjectCommand::AddChat {
+        id: "studio".into(),
+        session_id: "fresh".into(),
+    });
+    driver.ask("fresh", "What do we have to work with?");
+    assert!(!fixture.sent().contains("CURRENT-WORDS"));
+    driver.ask("personal", "What's available to help me?");
+    let sent = fixture.sent();
+    assert!(sent.contains("CURRENT-WORDS"));
+    assert!(sent.contains("PRIVATE-SIBLING"));
+    driver.send(Command::Projects(ProjectCommand::SetArtifactLink {
+        id: "studio".into(),
+        artifact_id: "art-missing".into(),
+        linked: true,
+    }));
+    driver.wait(
+        |e| matches!(e, Event::Projects(ProjectEvent::Failed { id: Some(p), .. }) if p=="studio"),
+    );
+    driver.close();
+}

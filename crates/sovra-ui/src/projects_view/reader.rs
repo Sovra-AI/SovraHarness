@@ -1,0 +1,491 @@
+//! Read only the selected project's saved words. No document URL, external
+//! editor, embedded image or other active content is opened by the reader.
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui_kit::component::text::TextView;
+use gpui_kit::{ClipboardItem, ImageSource};
+use sovra_core::projects::{FileScope, ProjectEvent, SourcePage, SourceView};
+
+use super::*;
+
+#[derive(Default)]
+pub(super) struct Reader {
+    id: String,
+    pub(super) library: bool,
+    artifact: Option<String>,
+    path: PathBuf,
+    scope: Option<FileScope>,
+    request: u64,
+    page: SourcePage,
+    folders: Vec<SourcePage>,
+    result: Option<Result<Box<SourceView>, String>>,
+    plain: bool,
+    copied: bool,
+}
+
+impl Reader {
+    pub(super) fn clear(&mut self) {
+        // Keep the counter across closes. A late response cannot fill a
+        // reopened reader for the same item.
+        *self = Self {
+            request: self.request,
+            ..Default::default()
+        };
+    }
+}
+
+impl ProjectsView {
+    pub(crate) fn read_source(&mut self, project: &Project, path: &Path, cx: &mut Context<Self>) {
+        self.reader = Reader {
+            id: project.id.clone(),
+            library: self.panel == Panel::Saved,
+            path: path.to_owned(),
+            request: self.reader.request,
+            scope: Some(project.file_scope()),
+            ..Default::default()
+        };
+        self.panel = Panel::Reader;
+        self.seen = Some(project.id.clone());
+        self.read_page(SourcePage::Open, cx);
+    }
+
+    pub(crate) fn read_project_artifact(
+        &mut self,
+        project: &Project,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.reader = Reader {
+            id: project.id.clone(),
+            request: self.reader.request + 1,
+            library: true,
+            artifact: Some(id.to_owned()),
+            ..Default::default()
+        };
+        self.panel = Panel::Reader;
+        self.seen = Some(project.id.clone());
+        self.scroll.set_offset(gpui_kit::Point::default());
+        self.focus = PageFocus::Wanted;
+        cx.notify();
+    }
+
+    fn read_page(&mut self, page: SourcePage, cx: &mut Context<Self>) {
+        self.scroll.set_offset(gpui_kit::Point::default());
+        self.focus = PageFocus::Wanted;
+        let reader = &mut self.reader;
+        reader.request += 1;
+        reader.page = page;
+        reader.copied = false;
+        reader.result = None;
+        let command = ProjectCommand::ReadSource {
+            id: reader.id.clone(),
+            path: reader.path.clone(),
+            request: reader.request,
+            page: Box::new(reader.page.clone()),
+        };
+        if cx
+            .global::<RuntimeClient>()
+            .0
+            .send(Command::Projects(command))
+            .is_err()
+        {
+            reader.result = Some(Err("The reader is busy. Try again in a moment.".into()));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn reader_event(&mut self, event: &ProjectEvent, cx: &mut Context<Self>) {
+        let reader = &mut self.reader;
+        let Some(scope) = &reader.scope else { return };
+        match event {
+            ProjectEvent::SourceRead {
+                id,
+                path,
+                request,
+                result,
+            } if self.panel == Panel::Reader
+                && reader.id == *id
+                && reader.path == *path
+                && reader.request == *request
+                && reader.result.is_none() =>
+            {
+                reader.result = Some(result.clone());
+            }
+            ProjectEvent::Changed(project)
+                if reader.id == project.id
+                    && (!project.is_active() || &project.file_scope() != scope) =>
+            {
+                reader.scope = None;
+                reader.result = None;
+            }
+            ProjectEvent::Loaded(all)
+                if !all
+                    .iter()
+                    .any(|p| p.id == reader.id && p.is_active() && &p.file_scope() == scope) =>
+            {
+                reader.scope = None;
+                reader.result = None;
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    pub(super) fn reader_panel(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let reader = &self.reader;
+        let mut panel = v_flex()
+            .id("project-reader")
+            .test_support()
+            .w_full()
+            .max_w(t.chat.column_width)
+            .min_w_0()
+            .gap(t.space.small)
+            .child(
+                h_flex().flex_wrap().gap(t.space.small).child(
+                    design::button(
+                        "project-reader-back",
+                        if reader.library {
+                            "Artifacts"
+                        } else {
+                            "Context"
+                        },
+                        cx,
+                    )
+                    .small()
+                    .ghost()
+                    .icon(IconName::ArrowLeft)
+                    .accessibility_label(if reader.library {
+                        "Back to project artifacts"
+                    } else {
+                        "Back to project sources"
+                    })
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        let library = view.reader.library;
+                        view.reader.clear();
+                        if library {
+                            view.panel = Panel::Saved;
+                            view.focus = PageFocus::Wanted;
+                            cx.notify();
+                        } else {
+                            view.sources_now(cx);
+                        }
+                    })),
+                ),
+            );
+        if let Some(id) = reader.artifact.as_ref() {
+            let Some(shell) = self.shell.upgrade() else {
+                return panel.into_any_element();
+            };
+            // Recheck the live relationship every frame so a removed link or
+            // deleted item cannot leave a stale copy of the text on screen.
+            let Some(artifact) = shell
+                .read(cx)
+                .state
+                .artifacts
+                .get(id)
+                .filter(|a| reader.id == project.id && project.includes_artifact(a))
+            else {
+                return panel
+                    .child(caption(
+                        "project-reader-changed",
+                        "This item is no longer in this project.",
+                        cx,
+                    ))
+                    .into_any_element();
+            };
+            let title = artifact.title.clone();
+            let content = artifact.content.clone();
+            let id = id.clone();
+            return panel
+                .child(
+                    div()
+                        .id("project-reader-title")
+                        .test_support()
+                        .role(Role::Heading)
+                        .aria_label(title.clone())
+                        .sovra_text(TextRole::SectionTitle, cx)
+                        .w_full()
+                        .min_w_0()
+                        .child(design::paragraph(title)),
+                )
+                .child(
+                    h_flex().child(
+                        design::button("project-artifact-manage", "Open in Artifacts", cx)
+                            .small()
+                            .tooltip("Edit, organise or view previous versions")
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                let _ = view
+                                    .shell
+                                    .update(cx, |shell, cx| shell.open_artifact(&id, cx));
+                            })),
+                    ),
+                )
+                .child(self.reader_text(&content, true, cx))
+                .into_any_element();
+        }
+        let Some(source) = project.sources.iter().find(|s| {
+            s.path == reader.path && s.on && project.id == reader.id && reader.scope.is_some()
+        }) else {
+            return panel.child(caption("project-reader-changed", "The project’s sources changed or this item is off. Check Sources and open it again.", cx)).into_any_element();
+        };
+        let title = source.label();
+        panel = panel.child(
+            div()
+                .id("project-reader-title")
+                .test_support()
+                .role(Role::Heading)
+                .aria_label(title.clone())
+                .sovra_text(TextRole::SectionTitle, cx)
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .child(design::paragraph(title)),
+        );
+        if source.kind == SourceKind::Folder && matches!(reader.page, SourcePage::Part { .. }) {
+            panel = panel.child(
+                h_flex().child(
+                    design::button("project-reader-files", "Back to files", cx)
+                        .small()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            let page = view.reader.folders.last().cloned().unwrap_or_default();
+                            view.read_page(page, cx);
+                        })),
+                ),
+            );
+        }
+        let content = match reader.result.as_ref() {
+            None => caption("project-reader-loading", "Opening…", cx),
+            Some(Err(message)) => v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(caption("project-reader-problem", message.clone(), cx))
+                .child(
+                    h_flex().child(
+                        design::button("project-reader-retry", "Try again", cx)
+                            .small()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                // A rescan invalidates file versions and cursors.
+                                view.reader.folders.clear();
+                                view.read_page(SourcePage::Open, cx);
+                            })),
+                    ),
+                )
+                .into_any_element(),
+            Some(Ok(result)) => match result.as_ref() {
+                SourceView::Note(text) => self.reader_text(text, true, cx),
+                SourceView::Folder(list) => self.reader_files(list, cx),
+                SourceView::Part { passage, count } => {
+                    let reference = passage.reference.clone();
+                    let n = reference.ordinal;
+                    let count = *count;
+                    let mut controls = h_flex().w_full().flex_wrap().gap(t.space.small);
+                    for (id, label, ordinal) in [
+                        ("project-reader-prev", "Previous", n.checked_sub(1)),
+                        (
+                            "project-reader-next",
+                            "Next",
+                            n.checked_add(1).filter(|i| u64::from(*i) < count),
+                        ),
+                    ] {
+                        if let Some(ordinal) = ordinal {
+                            let page = SourcePage::Part {
+                                reference: sovra_core::file_index::PassageRef {
+                                    ordinal,
+                                    ..reference.clone()
+                                },
+                                count,
+                            };
+                            controls = controls.child(
+                                design::button(id, label, cx).small().on_click(cx.listener(
+                                    move |view, _, _, cx| view.read_page(page.clone(), cx),
+                                )),
+                            );
+                        }
+                    }
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap(t.space.small)
+                        .child(caption(
+                            "project-reader-part",
+                            format!(
+                                "{} · Part {} of {count} · Lines {}–{}",
+                                passage.path,
+                                u64::from(n) + 1,
+                                passage.start_line,
+                                passage.end_line
+                            ),
+                            cx,
+                        ))
+                        .when_some(passage.note.as_ref(), |list, note| {
+                            list.child(caption("project-reader-caveat", note.clone(), cx))
+                        })
+                        .child(controls)
+                        .child(self.reader_text(
+                            &passage.text,
+                            passage.path.to_ascii_lowercase().ends_with(".md"),
+                            cx,
+                        ))
+                        .into_any_element()
+                }
+            },
+        };
+        panel.child(content).into_any_element()
+    }
+
+    fn reader_text(&self, text: &str, formatted: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let words = SharedString::from(text.to_owned());
+        let copy = words.clone();
+        let copy_label = if self.reader.copied {
+            "Copied"
+        } else {
+            "Copy text"
+        };
+        let plain = !formatted || self.reader.plain;
+        v_flex()
+            .id("project-reader-body")
+            .test_support()
+            .role(Role::Article)
+            .aria_label(words.chars().take(320).collect::<String>())
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .when(formatted, |row| {
+                        row.child(
+                            design::button(
+                                "project-reader-format",
+                                if plain { "Formatted" } else { "Plain text" },
+                                cx,
+                            )
+                            .small()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.reader.plain = !view.reader.plain;
+                                cx.notify();
+                            })),
+                        )
+                    })
+                    .child(
+                        design::button("project-reader-copy", copy_label, cx)
+                            .small()
+                            .ghost()
+                            .icon(IconName::Copy)
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy.to_string()));
+                                view.reader.copied = true;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .sovra_text(TextRole::Reading, cx)
+                    .child(if plain {
+                        div()
+                            .id("project-reader-plain")
+                            .test_support()
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .child(design::paragraph(words))
+                            .into_any_element()
+                    } else {
+                        TextView::markdown(("project-reader-markdown", self.reader.request), words)
+                            .w_full()
+                            .min_w_0()
+                            .style(design::markdown_style(cx))
+                            .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
+                            .on_link_click(|_, _, _, _| {})
+                            .selectable(true)
+                            .scrollable(false)
+                            .into_any_element()
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn reader_files(
+        &self,
+        list: &sovra_core::file_index::CatalogPage,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let mut rows = v_flex().w_full().min_w_0().gap(t.space.small);
+        if list.files.is_empty() {
+            rows = rows.child(caption("project-reader-empty", "No files to show here. If you just added this folder, wait for the scan to finish and reopen it.", cx));
+        }
+        for (index, file) in list.files.iter().enumerate() {
+            let name = file.path.clone();
+            if let Some(reference) = file.passage_at(0) {
+                let page = SourcePage::Part {
+                    reference,
+                    count: file.passage_count,
+                };
+                rows = rows.child(
+                    design::button(("project-reader-file", index), "", cx)
+                        .ghost()
+                        .w_full()
+                        .min_w_0()
+                        .justify_start()
+                        .accessibility_label(format!("Read {name}"))
+                        .tooltip(name.clone())
+                        .child(div().min_w_0().truncate().child(name))
+                        .on_click(
+                            cx.listener(move |view, _, _, cx| view.read_page(page.clone(), cx)),
+                        ),
+                );
+            } else {
+                rows = rows.child(
+                    div()
+                        .min_w_0()
+                        .w_full()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(design::paragraph(format!("{name} · No readable text"))),
+                );
+            }
+        }
+        rows.child(
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .gap(t.space.small)
+                .when(!self.reader.folders.is_empty(), |row| {
+                    row.child(
+                        design::button("project-reader-previous-files", "Previous", cx)
+                            .small()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.reader.folders.pop();
+                                view.read_page(
+                                    view.reader.folders.last().cloned().unwrap_or_default(),
+                                    cx,
+                                );
+                            })),
+                    )
+                })
+                .when_some(list.next_cursor.clone(), |row, cursor| {
+                    row.child(
+                        design::button("project-reader-more", "Next files", cx)
+                            .small()
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                let page = SourcePage::More(cursor.clone());
+                                view.reader.folders.push(page.clone());
+                                view.read_page(page, cx);
+                            })),
+                    )
+                }),
+        )
+        .into_any_element()
+    }
+}

@@ -111,7 +111,10 @@ impl ExplorerView {
         }
         let changed = matches!(
             event,
-            Event::Artifacts(ArtifactEvent::Saved(_) | ArtifactEvent::Deleted { .. })
+            Event::Projects(
+                sovra_core::projects::ProjectEvent::Changed(_)
+                    | sovra_core::projects::ProjectEvent::Loaded(_)
+            ) | Event::Artifacts(ArtifactEvent::Saved(_) | ArtifactEvent::Deleted { .. })
                 | Event::Memory(MemoryEvent::Status(
                     MemoryStatus::Paused | MemoryStatus::Unavailable
                 ))
@@ -501,7 +504,9 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 card = card.child(
                     div()
                         .sovra_text(TextRole::Body, cx)
-                        .child(excerpt.wording.clone()),
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(design::paragraph(excerpt.wording.clone())),
                 );
             }
             match &excerpt.citation {
@@ -516,6 +521,14 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                                 );
                                 shell.explorer.reading_personal_source = true;
                             }),
+                        ),
+                    );
+                }
+                Citation::Project { id, .. } => {
+                    let id = id.clone();
+                    card = card.child(
+                        design::button(("explore-project", i), "Open project", cx).on_click(
+                            cx.listener(move |shell, _, _, cx| shell.open_project(&id, cx)),
                         ),
                     );
                 }

@@ -1,21 +1,27 @@
 //! User-initiated navigation and reviews. Commands here can open a picker,
 //! never accept its result, grant access, send a copy or run a program.
+use super::notes::{after, after_any};
+use crate::projects::SourceKind;
+use std::path::{Component, PathBuf};
+
 pub const PROJECT_HELP: &str = "\
 **Capture an idea**\n\
 • `Add note Budget: The limit is 500` · `Show notes` · `Show note Budget`\n\
-• `Append to note Budget: Include delivery`\n\n\
+• `Append to note Budget: Include delivery` · `Open note Budget`\n\n\
 **Run a meeting**\n\
 • `Create meeting: Weekly` · `Add note to meeting Weekly: Action: Call Malik`\n\
 • `Link note Budget to meeting Weekly` copies the note.\n\
 • `Show meeting Weekly` · `Add actions from meeting Weekly` · `Open meetings`\n\
 • `Record microphone` · `Record computer audio` · `Record screen` open recording options.\n\n\
 **Manage work**\n\
+• `Open agents` · `Bring up my board`\n\
 • `Show project status` · `Add todo to call Malik tomorrow at 9am` · `Show board`\n\
 • `Move card 1 to In progress` · `Set reminder for card 1 at 14:30` · `Mark card 1 done`\n\
 • `Rename card 1 to Check quote` · `Archive card 1` · `Restore card 1`\n\n\
 **Manage the project**\n\
-• `Add files` · `Add folder` · `Show sources` · `Turn off source Plan.pdf` · `Refresh source Plan.pdf`\n\
-• `Add chat` · `Show chats` · `Show artifacts` · `Open artifact Plan` · `Link coding project`\n\
+• `Add files` · `Add folder` or paste a full path after it to review on this computer.\n\
+• `Show sources` · `Open file Plan.pdf` · `Turn off source Plan.pdf` · `Refresh source Plan.pdf`\n\
+• `Add chat` · `Show chats` · `Show artifacts` · `Show recordings` · `Open artifact Plan` · `Link coding project`\n\
 • `Project instructions` · `Rename project` · `Share project` to choose a group and review a copy.\n\n\
 In any chat, type @ and choose your project before the request.";
 
@@ -23,11 +29,14 @@ In any chat, type @ and choose your project before the request.";
 pub enum ProjectAction {
     Home,
     Board,
+    Agents,
     Card(u64),
     Meetings,
     EditMeeting(String),
     Files,
     Folder,
+    ReviewSource(Result<PathBuf, &'static str>),
+    OpenSource(SourceKind, String),
     Sources,
     Add,
     Remove(String),
@@ -37,6 +46,8 @@ pub enum ProjectAction {
     Chats,
     OpenChat(String),
     NewChat,
+    Saved,
+    Recordings,
     Artifact(String),
     Share(String),
     Rename,
@@ -47,10 +58,78 @@ pub enum ProjectAction {
     Draft(&'static str),
 }
 
+/// A pasted location never goes to the chat AI, even when it needs correction.
+/// Leave the actual type and readability checks to the regular runtime importer.
+fn source_action(raw: &str) -> Option<ProjectAction> {
+    let raw = after(raw, "please").unwrap_or(raw);
+    let rest = after_any(raw, &["add", "attach", "link", "upload"])?;
+    let noun = after_any(rest, &["this", "the", "a", "my"]).unwrap_or(rest);
+    // Strip punctuation only for a picker command. A pasted filename can
+    // itself end in punctuation and must be reviewed exactly as written.
+    let noun = if noun.contains(char::is_whitespace) || noun.contains(':') {
+        noun
+    } else {
+        noun.trim_end_matches(['.', '!', '?'])
+    };
+    let (picker, path) = if let Some(path) = after_any(noun, &["file", "files"]) {
+        (ProjectAction::Files, path)
+    } else {
+        (
+            ProjectAction::Folder,
+            after_any(noun, &["folder", "directory"])?,
+        )
+    };
+    let path = path.strip_prefix(':').unwrap_or(path).trim();
+    if matches!(path, "" | "!" | "." | "?") {
+        return Some(picker);
+    }
+    Some(ProjectAction::ReviewSource(review_path(path)))
+}
+
+fn review_path(text: &str) -> Result<PathBuf, &'static str> {
+    const FULL_PATH: &str =
+        "Paste the full path to one file or folder on this computer, or use Add to choose it.";
+    let text = match text.chars().next() {
+        Some(quote @ ('"' | '\'' | '`')) => text[1..]
+            .strip_suffix(quote)
+            .filter(|s| !s.contains(quote))
+            .ok_or(FULL_PATH)?,
+        _ => text,
+    };
+    let path = PathBuf::from(text);
+    if text.len() > 4096
+        || text.starts_with("//")
+        || text.starts_with(r"\\")
+        || text.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        || !path.is_absolute()
+        || path.parent().is_none()
+        || path.components().any(|c| c == Component::ParentDir)
+    {
+        return Err(FULL_PATH);
+    }
+    Ok(path)
+}
+
+fn opens_board(text: &str) -> bool {
+    let Some(rest) = after_any(text, &["open", "bring up", "show me", "pull up"]) else {
+        return false;
+    };
+    let name = after_any(rest, &["the", "my", "this"]).unwrap_or(rest);
+    matches!(
+        name,
+        "board" | "project board" | "kanban" | "kanban board" | "camban board" | "kanban view"
+    )
+}
+
 pub fn project_action(input: &str) -> Option<ProjectAction> {
     use crate::projects::RecordingSource as R;
     use ProjectAction as A;
     let raw = input.trim();
+    if let Some(action) = source_action(raw) {
+        return Some(action);
+    }
     if raw.len() > 512 || raw.contains(['\n', '\r']) {
         return None;
     }
@@ -58,7 +137,17 @@ pub fn project_action(input: &str) -> Option<ProjectAction> {
     let q = lower.strip_prefix("please ").unwrap_or(&lower);
     let action = match q.trim_end_matches(['.', '!', '?']) {
         "open project" | "open this project" | "manage project" => A::Home,
-        "open board" | "open the board" | "open kanban" | "open project board" => A::Board,
+        command if opens_board(command) => A::Board,
+        "show my kanban board" | "show kanban board" | "show my camban board" => A::Board,
+        "open agents" | "show agents" | "show my agents" | "add an agent" | "add agent"
+        | "add agents" | "manage agents" | "open helpers" | "add a helper" | "show helpers" => {
+            A::Agents
+        }
+        "open artifacts" | "open saved work" | "show artifacts" | "show saved work" => A::Saved,
+        "open recordings"
+        | "show recordings"
+        | "show my recordings"
+        | "open project recordings" => A::Recordings,
         "open meetings" | "open meeting notes" | "manage meetings" => A::Meetings,
         "add new note" | "new note" | "add a note" | "add note" | "create note"
         | "create a note" | "create new note" | "add a new note" | "add note:"
@@ -67,11 +156,6 @@ pub fn project_action(input: &str) -> Option<ProjectAction> {
         | "add new meeting" | "start meeting" | "start a meeting" => A::Draft("Create meeting: "),
         "new task" | "add card" | "add a task" | "new todo" | "add todo" | "add todo to"
         | "add task" | "add to-do" | "add a to-do" => A::Draft("Add todo to "),
-        "add file" | "add files" | "attach file" | "attach files" | "add a file"
-        | "attach a file" | "upload files" => A::Files,
-        "attach folder" | "add folder" | "attach a folder" | "add a folder" | "link folder" => {
-            A::Folder
-        }
         "manage sources" | "open sources" | "manage files" => A::Sources,
         "add to project" | "add to this project" => A::Add,
         "add coding project"
@@ -107,6 +191,16 @@ pub fn project_action(input: &str) -> Option<ProjectAction> {
         }
         "record screen" | "record my screen" | "record the screen" => A::Record(Some(R::Screen)),
         _ => {
+            for (prefix, kind) in [
+                ("open note ", SourceKind::Note),
+                ("open file ", SourceKind::File),
+                ("open folder ", SourceKind::Folder),
+            ] {
+                if let Some(rest) = q.strip_prefix(prefix) {
+                    let name = raw[raw.len() - rest.len()..].trim();
+                    return Some(A::OpenSource(kind, name.into()));
+                }
+            }
             for (prefix, constructor) in [
                 ("open meeting ", A::EditMeeting as fn(String) -> A),
                 ("edit meeting ", A::EditMeeting),
@@ -161,6 +255,111 @@ mod tests {
             "open meeting A\nopen board",
         ] {
             assert_eq!(project_action(q), None);
+        }
+    }
+
+    #[test]
+    fn opens_only_the_requested_source_kind_and_preserves_the_name() {
+        for (request, kind, name) in [
+            ("Open note Budget", SourceKind::Note, "Budget"),
+            ("Open folder Design Docs", SourceKind::Folder, "Design Docs"),
+            ("Please open file Plan.pdf", SourceKind::File, "Plan.pdf"),
+        ] {
+            assert_eq!(
+                project_action(request),
+                Some(ProjectAction::OpenSource(kind, name.into()))
+            );
+        }
+        assert_eq!(project_action("Show note Budget"), None);
+        assert_eq!(project_action("Add note: open file Plan.pdf"), None);
+    }
+
+    #[test]
+    fn a_source_path_is_for_review_only_and_keeps_spelling_and_spaces() {
+        let path = if cfg!(windows) {
+            r"C:\Users\Ann\Design docs"
+        } else {
+            "/home/Ann/Design docs"
+        };
+        for query in [
+            format!("add this folder {path}"),
+            format!("Please attach a file: \"{path}\""),
+            format!("link the folder '{path}'"),
+            format!("add file `{path}`"),
+        ] {
+            assert_eq!(
+                project_action(&query),
+                Some(ProjectAction::ReviewSource(Ok(path.into()))),
+                "{query}"
+            );
+        }
+        assert_eq!(
+            project_action("add this folder"),
+            Some(ProjectAction::Folder)
+        );
+        assert_eq!(project_action("attach a file"), Some(ProjectAction::Files));
+        assert_eq!(project_action("Add note: add folder /tmp/private"), None);
+        assert_eq!(project_action("Don't add this folder /tmp/private"), None);
+        assert_eq!(project_action("add filetype checks to the code"), None);
+    }
+
+    #[test]
+    fn unsafe_or_incomplete_paths_stay_local_for_correction() {
+        for query in [
+            "Add folder /",
+            "Add folder //server/share",
+            r"Attach file \\server\share",
+            "Add folder /tmp/../other",
+            "Add this folder ./reports",
+            "Add file \"/path",
+            "Attach file /tmp/check\nAdd file /etc/hosts",
+            "Add folder /tmp/\u{202E}hidden",
+            "Add file https://example.com",
+        ] {
+            assert!(
+                matches!(
+                    project_action(query),
+                    Some(ProjectAction::ReviewSource(Err(_)))
+                ),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn open_project_tools_from_chat_without_hijacking_questions_or_note_contents() {
+        for query in [
+            "Bring up my camban board",
+            "Please bring up the Kanban board.",
+            "open my board",
+            "show me the project board",
+            "Open kanban",
+        ] {
+            assert_eq!(project_action(query), Some(ProjectAction::Board), "{query}");
+        }
+        assert_eq!(
+            project_action("Open saved work"),
+            Some(ProjectAction::Saved)
+        );
+        assert_eq!(
+            project_action("show recordings"),
+            Some(ProjectAction::Recordings)
+        );
+        assert_eq!(project_action("show artifacts"), Some(ProjectAction::Saved));
+        for query in ["Open agents", "add an agent", "show agents", "add agents"] {
+            assert_eq!(
+                project_action(query),
+                Some(ProjectAction::Agents),
+                "{query}"
+            );
+        }
+        for query in [
+            "Show board",
+            "Add note: Open my board",
+            "Do not add agents",
+            "Open board and remove tasks",
+        ] {
+            assert_eq!(project_action(query), None, "{query}");
         }
     }
 }
