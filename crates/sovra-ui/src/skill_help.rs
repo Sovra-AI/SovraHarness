@@ -444,7 +444,7 @@ pub(crate) fn render(
                                 if !staged.contains(char::is_whitespace) {
                                     staged.push(' ');
                                 }
-                                shell.fill_composer_draft(&staged, window, cx);
+                                shell.offer_words(&staged, window, cx);
                                 shell
                                     .composer_input
                                     .read(cx)

@@ -265,6 +265,14 @@ signature checks and installation. Pairing requires a separate invitation.
 
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 
+A paired phone can send a Chat or Code message in one request (`send_chat`
+or `send_code`) with up to 32 KiB of text without NUL bytes. Both require an
+active authenticated session, a matching observation revision, no active pairing
+invitation and an open desktop window. Both use the normal desktop submit
+path, including project, skill and navigation checks. A text-only message
+cannot send staged files. To send chat attachments, the phone must request
+them explicitly and identify the open chat.
+
 A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
 
 A paired phone can read the exact sender, recipient and body of a waiting WhatsApp or Telegram draft and reopen expired drafts in the same chat. Reopening creates a new review with a new ID and never sends. Send consumes one live review after checking its chat, deadline and linked session. A phone cannot grant ongoing trust through this operation. Neither phone app automatically retries an approval after a lost reply.

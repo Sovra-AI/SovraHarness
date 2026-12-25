@@ -246,6 +246,22 @@ fn phone_photo_targets_the_open_chat_and_appears_in_the_draft(cx: &mut TestAppCo
     request(cx, &events, &commands, revision, photo(chat)).unwrap();
     let draft = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
     assert_eq!(draft["attachment_notice"], "Getting attachments ready…");
+    // A text-only send must not submit a file the phone didn't request.
+    let error = request(
+        cx,
+        &events,
+        &commands,
+        draft["revision"].as_str(),
+        UiRequest::SendChat {
+            chat: Some(chat.into()),
+            text: "Only these words".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    let draft = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    assert_eq!(draft["attachment_notice"], "Getting attachments ready…");
     assert!(
         draft["elements"]
             .as_array()
@@ -865,4 +881,522 @@ fn phone_bare_skill_commands_open_desktop_pages_while_local_bare_commands_show_h
         assert!(window.find("chat-skill-help").visible());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn atomic_send_chat_submits_multiline_and_bare_skill_with_guards(cx: &mut TestAppContext) {
+    use sovra_core::NavTab;
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    deliver(cx, &events, RemoteEvent::State(active()));
+
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    let chat_id = snapshot["chat_session"].as_str().unwrap().to_owned();
+
+    // Stale revision is rejected.
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some("stale"),
+            UiRequest::SendChat {
+                chat: Some(chat_id.clone()),
+                text: "Hello".into(),
+                expect_attachments: false,
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::StaleObservation
+    );
+
+    // Wrong chat session id is rejected.
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::SendChat {
+                chat: Some("other-chat".into()),
+                text: "Hello".into(),
+                expect_attachments: false,
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+
+    // Expecting attachments with none staged is rejected.
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::SendChat {
+                chat: Some(chat_id.clone()),
+                text: "See photo".into(),
+                expect_attachments: true,
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+
+    // A phone's snapshot never includes what someone is typing on the computer.
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("Unsent on the computer", window, cx);
+        });
+    })
+    .unwrap();
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let conflict = request(
+        cx,
+        &events,
+        &commands,
+        snapshot["revision"].as_str(),
+        UiRequest::SendChat {
+            chat: Some(chat_id.clone()),
+            text: "A different message".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(conflict.code, ErrorCode::InvalidRequest);
+    assert!(conflict.message.contains("draft"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message Sovra").value(),
+            Some("Unsent on the computer")
+        );
+        shell.update(cx, |shell, cx| shell.fill_composer_draft("", window, cx));
+    })
+    .unwrap();
+
+    // Multi-line message submits in one round-trip with no notice.
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    let reply = request(
+        cx,
+        &events,
+        &commands,
+        Some(&rev),
+        UiRequest::SendChat {
+            chat: Some(chat_id.clone()),
+            text: "Line one\nLine two".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(reply["delivered"], true);
+    assert_eq!(reply["chat_session"], chat_id);
+    assert!(reply.get("notice").is_none());
+    cx.update(|cx| {
+        assert!(
+            shell
+                .read(cx)
+                .workspace()
+                .messages
+                .iter()
+                .any(|message| message.text == "Line one\nLine two")
+        );
+    });
+
+    // An invalid @project mention returns delivered: true with a refusal notice.
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    let missing = request(
+        cx,
+        &events,
+        &commands,
+        Some(&rev),
+        UiRequest::SendChat {
+            chat: Some(chat_id.clone()),
+            text: "@project Missing: hello".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(missing["delivered"], true);
+    assert!(missing["notice"].as_str().is_some_and(|n| !n.is_empty()));
+    // The person clears the refused message before the next request.
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.fill_composer_draft("", window, cx));
+    })
+    .unwrap();
+
+    // A phone cannot run /remote-control to change phone access settings.
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    let remote_reply = request(
+        cx,
+        &events,
+        &commands,
+        Some(&rev),
+        UiRequest::SendChat {
+            chat: None,
+            text: "/remote-control".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(remote_reply["delivered"], true);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.fill_composer_draft("", window, cx));
+    })
+    .unwrap();
+
+    // A bare /skill allowed from a phone runs immediately instead of only staging a chip.
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    let skill_reply = request(
+        cx,
+        &events,
+        &commands,
+        Some(&rev),
+        UiRequest::SendChat {
+            chat: None,
+            text: "/projects".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(skill_reply["delivered"], true);
+    assert!(skill_reply.get("notice").is_none());
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Projects));
+
+    // Return to Chat, leave for Settings locally, and verify PhoneNavigation guards SendChat.
+    cx.update_window(window.into(), |_, window, cx| {
+        crate::nav::click_in_sidebar(window, "nav-chat", cx);
+        window.render_frame(cx);
+        crate::nav::click_in_sidebar(window, "nav-settings", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    // Neither a mismatched chat nor an attachment check may consume the
+    // navigation guard protecting the computer's newly opened Settings page.
+    let wrong_chat = request(
+        cx,
+        &events,
+        &commands,
+        Some(&rev),
+        UiRequest::SendChat {
+            chat: Some("another-chat".into()),
+            text: "Still on Settings".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(wrong_chat.code, ErrorCode::InvalidRequest);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings));
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::SendChat {
+                chat: Some(chat_id.clone()),
+                text: "With file".into(),
+                expect_attachments: true,
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+    // First normal SendChat is declined by PhoneNavigation guard; second switches back.
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::SendChat {
+                chat: Some(chat_id.clone()),
+                text: "Come back".into(),
+                expect_attachments: false,
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings));
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    let second = request(
+        cx,
+        &events,
+        &commands,
+        Some(&rev),
+        UiRequest::SendChat {
+            chat: Some(chat_id),
+            text: "Come back".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(second["delivered"], true);
+    cx.update(|cx| {
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+        assert!(
+            shell
+                .read(cx)
+                .workspace()
+                .queued_prompts
+                .iter()
+                .any(|prompt| prompt == "Come back")
+        );
+    });
+}
+
+/// A phone asks for a workflow in one message: the Workflows page opens and shows the
+/// words back. The page's own way into Chat, pressed here at the computer, leaves the
+/// shortcut waiting in the message box, which is a draft like any other: a message sent
+/// over it is refused in words, and sending the shortcut itself again goes through.
+/// Pressed on the phone it is no draft, which `styling/phone_words.rs` goes through.
+#[gpui_kit::test]
+fn a_phone_asks_for_a_workflow_in_one_message(cx: &mut TestAppContext) {
+    use sovra_core::NavTab;
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    deliver(cx, &events, RemoteEvent::State(active()));
+    let send = |cx: &mut TestAppContext, text: &str| {
+        let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+        request(
+            cx,
+            &events,
+            &commands,
+            snapshot["revision"].as_str(),
+            UiRequest::SendChat {
+                chat: None,
+                text: text.into(),
+                expect_attachments: false,
+            },
+        )
+    };
+
+    let wanted = "Every Monday, read the sales report and tell me what changed";
+    let reply = send(cx, &format!("/workflows {wanted}")).unwrap();
+    assert_eq!(reply["delivered"], true);
+    assert!(reply.get("notice").is_none(), "{reply}");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Workflows);
+        assert_eq!(window.find("workflows-asked-text").label(), Some(wanted));
+        window.click("workflows-describe", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+    })
+    .unwrap();
+
+    let refused = send(cx, "Every Friday, tidy my downloads").unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidRequest);
+    assert!(refused.message.contains("draft"), "{}", refused.message);
+    let reply = send(cx, "/workflows ").unwrap();
+    assert_eq!(reply["delivered"], true);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Workflows));
+}
+
+#[gpui_kit::test]
+fn atomic_send_code_submits_to_active_session_and_rejects_mismatch(cx: &mut TestAppContext) {
+    use sovra_core::code::{CodeCommand, CodeEvent, CodeSessionSummary, PermissionMode};
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let _window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+    });
+    deliver(cx, &events, RemoteEvent::State(active()));
+
+    // Without an open code session, SendCode is refused.
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::SendCode {
+                session: None,
+                text: "Run tests".into(),
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+
+    let after = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    assert_eq!(after["active_tab"], snapshot["active_tab"]);
+
+    let session = CodeSessionSummary {
+        feature: None,
+        last_active: None,
+        number: None,
+        thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+        id: "code-1".into(),
+        title: "Demo".into(),
+        folder: "/tmp/demo".into(),
+        mode: PermissionMode::Manual,
+        model: None,
+        draft: String::new(),
+        archived: false,
+        device: None,
+        language: None,
+        worktree_root: None,
+        project: None,
+        engine: None,
+        agent: None,
+    };
+    let with_draft = CodeSessionSummary {
+        id: "code-draft".into(),
+        draft: "Work in progress".into(),
+        ..session.clone()
+    };
+    events
+        .send_blocking(Event::Code(CodeEvent::Loaded {
+            sessions: vec![session.clone(), with_draft.clone()],
+            sandboxed: false,
+        }))
+        .unwrap();
+    events
+        .send_blocking(Event::Code(CodeEvent::Opened(with_draft)))
+        .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let conflict = request(
+        cx,
+        &events,
+        &commands,
+        snapshot["revision"].as_str(),
+        UiRequest::SendCode {
+            session: Some("code-draft".into()),
+            text: "A different message".into(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(conflict.code, ErrorCode::InvalidRequest);
+    assert!(conflict.message.contains("draft"));
+    let after = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    assert_eq!(after["active_tab"], snapshot["active_tab"]);
+
+    events
+        .send_blocking(Event::Code(CodeEvent::Opened(session)))
+        .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::SendCode {
+                session: Some("wrong-code".into()),
+                text: "Run tests".into(),
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+
+    while commands.try_recv().is_ok() {}
+    deliver(
+        cx,
+        &events,
+        RemoteEvent::UiRequest {
+            generation: ID,
+            phone: ID,
+            session: ID,
+            request_id: 2,
+            revision: Some(rev),
+            request: UiRequest::SendCode {
+                session: Some("code-1".into()),
+                text: "Run the test suite".into(),
+            },
+            deadline: Instant::now() + Duration::from_secs(3),
+        },
+    );
+    let mut sent = Vec::new();
+    let mut reply = None;
+    while let Ok(command) = commands.try_recv() {
+        if let Command::RemoteControl(RemoteCommand::UiReply { result, .. }) = command {
+            reply = Some(result.unwrap());
+            break;
+        }
+        sent.push(command);
+    }
+    let reply = reply.expect("SendCode reply");
+    assert_eq!(reply["delivered"], true);
+    assert_eq!(reply["code_session"], "code-1");
+    assert!(reply.get("notice").is_none());
+    assert!(
+        sent.contains(&Command::Code(CodeCommand::Send {
+            session_id: "code-1".into(),
+            prompt: "Run the test suite".into(),
+        })),
+        "expected CodeCommand::Send, saw {sent:?}"
+    );
+
+    events
+        .send_blocking(Event::Code(CodeEvent::Attached {
+            session_id: "code-1".into(),
+            items: vec![sovra_core::code::attach::AttachedItem {
+                id: 1,
+                name: "local-notes.txt".into(),
+                picture: false,
+                bytes: 12,
+            }],
+        }))
+        .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let error = request(
+        cx,
+        &events,
+        &commands,
+        snapshot["revision"].as_str(),
+        UiRequest::SendCode {
+            session: Some("code-1".into()),
+            text: "Just text".into(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert!(error.message.contains("attachments"));
 }

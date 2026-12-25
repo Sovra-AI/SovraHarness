@@ -293,6 +293,8 @@ struct Carried {
     /// The board the chat said the project is for. A new project starts with it; a
     /// project that already has a board keeps its own.
     device: Option<sovra_core::code::DeviceTarget>,
+    /// A press on a phone put these words here, and nobody typed them.
+    by_phone: bool,
 }
 
 struct Snapshot {
@@ -579,6 +581,8 @@ pub(crate) struct CodeView {
     files_cache: std::cell::RefCell<Option<(String, u64, std::rc::Rc<files::FilesView>)>>,
     /// A request carried over from chat, placed in the next open session's composer.
     carried: Option<Carried>,
+    /// What a press on a phone put into each session's box. Nobody typed it.
+    phone_words: crate::phone_words::PhoneWords,
     /// Who asked for the command in `pending`.
     asked: Asked,
     /// Who asked for the command in `retry`, so Retry repeats it the same way.
@@ -997,6 +1001,7 @@ impl CodeView {
             waiting: std::cell::RefCell::default(),
             files_cache: std::cell::RefCell::new(None),
             carried: None,
+            phone_words: crate::phone_words::PhoneWords::default(),
             asked: Asked::Person,
             retry_asked: Asked::Person,
             wanted_folder: None,
@@ -1211,12 +1216,13 @@ impl CodeView {
     }
 
     /// Puts a request from chat into the composer of the session that is open, or
-    /// the next one opened.
-    pub(crate) fn prefill(&mut self, prompt: String, cx: &mut Context<Self>) {
+    /// the next one opened. `by_phone`: a press on a phone did, and nobody typed it.
+    pub(crate) fn prefill(&mut self, prompt: String, by_phone: bool, cx: &mut Context<Self>) {
         self.carried = Some(Carried {
             prompt,
             send: false,
             device: None,
+            by_phone,
         });
         cx.notify();
     }
@@ -1243,6 +1249,7 @@ impl CodeView {
             prompt: request,
             send: true,
             device,
+            by_phone: false,
         });
         self.wanted_folder = Some(name.clone());
         // Not a session control: it never holds up the Start page's buttons.
@@ -1763,6 +1770,44 @@ impl CodeView {
         self.submit_as(session_id, prompt, false, window, cx);
     }
 
+    /// A keystroke can be newer than the saved session, and a session that has
+    /// never been displayed here may only have its saved draft.
+    pub(crate) fn would_replace_draft(
+        &self,
+        session: &CodeSessionSummary,
+        text: &str,
+        cx: &App,
+    ) -> bool {
+        let live = self
+            .drafts
+            .get(&session.id)
+            .map(|draft| draft.input.read(cx).value());
+        let draft = live.as_deref().unwrap_or(&session.draft);
+        draft != text && !self.phone_words.free(&session.id, draft)
+    }
+
+    /// Submits a phone message through the active Code session's normal send path
+    /// and returns any immediate refusal notice.
+    /// The words a shortcut brought here that wait in the box for somebody to send.
+    pub(crate) fn words_to_send(&self) -> Option<&str> {
+        self.carried
+            .as_ref()
+            .filter(|carried| !carried.send && !carried.prompt.is_empty())
+            .map(|carried| carried.prompt.as_str())
+    }
+
+    pub(crate) fn submit_phone_code(
+        &mut self,
+        session_id: &str,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        self.notice = None;
+        self.submit(session_id, text, window, cx);
+        self.notice.clone()
+    }
+
     /// `queue`: while the helper works, the message waits until it finishes
     /// (⌘Enter) instead of going in at the next step.
     fn submit_as(
@@ -2182,6 +2227,7 @@ impl CodeView {
     /// Empties the box and the saved copy of it. Emptying the box alone leaves
     /// the sent words on disk, and the next start would offer them again.
     fn clear_draft(&mut self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.phone_words.forget(session_id);
         if let Some(draft) = self.drafts.get(session_id) {
             draft
                 .input
@@ -2976,6 +3022,7 @@ impl CodeView {
                 }
                 if matches!(event, InputEvent::Change) {
                     let draft = input.read(cx).value().to_string();
+                    view.phone_words.changed(&session_id, &draft);
                     // One edit can raise several change events; save each text once.
                     if draft == sent {
                         return;
@@ -4148,6 +4195,9 @@ impl CodeView {
                 );
             }
             if !carried.prompt.is_empty() {
+                let held = draft.read(cx).value();
+                let free = carried.by_phone && self.phone_words.free(&session.id, &held);
+                self.phone_words.put(&session.id, &carried.prompt, free);
                 draft.update(cx, |input, cx| {
                     input.set_value(carried.prompt.clone(), window, cx);
                 });

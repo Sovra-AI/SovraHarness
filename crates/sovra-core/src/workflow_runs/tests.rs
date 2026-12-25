@@ -342,9 +342,8 @@ fn a_yes_or_no_question_shows_what_a_yes_lets_through_and_when_it_runs_out() {
 
 #[test]
 fn a_question_says_so_when_there_was_no_file_to_look_at() {
-    let step = StepId::from("move");
     let moving = Covered {
-        step: step.clone(),
+        step: StepId::from("move"),
         occurrence: Occurrence::default(),
         action: ActionName::from("files.move"),
         connection: None,

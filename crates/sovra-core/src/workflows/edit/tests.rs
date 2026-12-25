@@ -1545,6 +1545,7 @@ fn the_step_that_cannot_be_undone_is_read_from_the_finding_and_never_from_its_wo
         kind: FindingKind::AfterFinal,
         step: Some(id("file")),
         other: Some(id("tell")),
+        input: None,
         message: "Worded another way, with step 9 and step 1 in it.".to_owned(),
     };
     let refusal = refusal_for(&finding, &definition, &definition, &catalogue());
@@ -1574,6 +1575,7 @@ fn the_step_that_cannot_be_undone_is_read_from_the_finding_and_never_from_its_wo
         kind: FindingKind::AfterFinal,
         step: Some(id("file")),
         other: None,
+        input: None,
         message: "Worded another way.".to_owned(),
     };
     let refusal = refusal_for(&finding, &definition, &definition, &catalogue());
@@ -1610,6 +1612,30 @@ fn a_step_may_not_use_the_answer_to_its_own_approval() {
         )
     );
     assert_eq!(refusal.steps, [id("only")]);
+}
+
+/// Regression: the checker made one finding for a whole step, so once a step
+/// from a file held such text in one field, an edit could bring more of it
+/// into another.
+#[test]
+fn text_that_may_not_be_there_is_refused_in_a_second_field_too() {
+    for (words, kind) in [
+        ("Pa\u{200B}id", RefusalKind::HiddenCharacters),
+        ("Paid\nand sent", RefusalKind::LineBreak),
+        ("sk-abcdefghijklmnop1234", RefusalKind::SecretLooking),
+    ] {
+        let mut definition = one_step("mail.move");
+        let Step::Do(step) = &mut definition.steps[0] else {
+            panic!("expected a Do step");
+        };
+        step.inputs.insert("subject".to_owned(), text(words));
+        let refusal = refused(&definition, &[give("only", "label", text(words))]);
+        assert_eq!(refusal.kind, kind);
+        assert_eq!(refusal.steps, [id("only")]);
+        // What was there already stops neither another edit nor its mending.
+        applied(&definition, &give("only", "label", text("Invoices")));
+        applied(&definition, &give("only", "subject", text("Invoice 12")));
+    }
 }
 
 #[test]

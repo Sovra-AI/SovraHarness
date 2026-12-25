@@ -676,6 +676,31 @@ fn words_from_every_part_of_a_workflow_are_quoted() {
 }
 
 #[test]
+fn one_fault_in_many_fields_hides_no_other_from_the_helper() {
+    let mut definition = built(&[]);
+    let names: Vec<String> = (0..MAX_FINDINGS_SHOWN + 4)
+        .map(|n| format!("field{n}"))
+        .collect();
+    let hidden: Vec<(&str, Input)> = names
+        .iter()
+        .map(|name| (name.as_str(), text("x\u{200B}")))
+        .collect();
+    definition.steps = vec![
+        act("first", "no.such.action", &hidden),
+        act("second", "chat.say", &[]),
+    ];
+    let told = reading(&seen(&definition), &ReadAsk::default());
+    let findings = told["quoted"]["findings"].as_array().expect("the findings");
+    assert_eq!(findings.len(), MAX_FINDINGS_SHOWN);
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding["step"] == "second" && finding["kind"] == "input"),
+        "{findings:#?}"
+    );
+}
+
+#[test]
 fn a_large_workflow_is_cut_with_how_to_ask_for_the_rest() {
     let long = "word ".repeat(200);
     let mut limits = crate::workflows::Limits::starter();

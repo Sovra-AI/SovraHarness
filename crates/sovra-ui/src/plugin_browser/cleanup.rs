@@ -89,7 +89,7 @@ pub(super) fn review(
                         .state
                         .set_room(sovra_core::teams::TeamRoom::ordinary());
                     shell.select_tab(sovra_core::NavTab::Chat, cx);
-                    shell.fill_composer_draft(&request, window, cx);
+                    shell.offer_words(&request, window, cx);
                     }
                 })),
         )

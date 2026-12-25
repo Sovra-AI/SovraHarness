@@ -1020,18 +1020,31 @@ step the change would have added is named as new:
 > nobody answers. This change would leave it without one. Put a yes-or-no
 > question directly before the new step "send".
 
-Three things to know:
+Five things to know:
 
 - **Only the result of a batch is judged.** A question and the step it covers
   are added together with `apply_edits`, in either order, when the step could
   not be added alone.
-- **Swapping one secret for another on the same step is not seen as new.** The
-  checker reports one finding for a step however many secrets it holds. The
-  workflow stays not ready either way.
+- **Swapping one secret for another in the same step is not seen as new.** The
+  checker reports one finding for each input that holds one, however many it
+  holds, and the findings of a step are counted. A secret in a second input is
+  one more, so it is refused. The workflow stays not ready either way. The same
+  goes for characters that do not show and for line breaks.
 - **A refusal about two steps reads both from the finding.** An `AfterFinal`
   finding carries the later step and, in `other`, the step that cannot be
   undone. The refusal names both by the numbers the person sees now. Nothing
   is read out of the checker's sentence.
+- **A finding names its field.** `Finding::input` is the saved name of the input
+  a finding is about, and it is left out when it is about none, or about more
+  than one. A screen that shows a finding beside its field goes by this. It
+  never looks for the field's label in the sentence, which may quote a file, a
+  step or a question that is called the same.
+- **A short list names another fault before it repeats one.** What stops a
+  workflow being turned on or tried, and what the helper reads of it, are
+  findings cut off at a number, with a count of the rest. `that_fit` picks them:
+  each kind of fault is named once, then on every step it is on, and only then
+  for a second field of the same step. They stay in the order the checker made
+  them.
 
 ### The way back
 

@@ -137,18 +137,10 @@ impl StepEditor {
         let t = design::tokens(cx);
         let catalogue = self.catalogue.clone();
         let spec = catalogue.get(&step.action);
-        let mut names: FieldNames = step
-            .inputs
-            .keys()
-            .map(|name| (name.clone(), label_of(name, "")))
-            .collect();
-        if let Some(spec) = spec {
-            names.extend(
-                spec.inputs
-                    .iter()
-                    .map(|(name, input)| (name.clone(), label_of(name, &input.label))),
-            );
-        }
+        // Something the action does not take has no field to say it beside.
+        let names: FieldNames = spec
+            .map(|spec| spec.inputs.keys().cloned().collect())
+            .unwrap_or_default();
         let mut parts = self.top_notes(&names, cx);
 
         // What is still blank, in one line.

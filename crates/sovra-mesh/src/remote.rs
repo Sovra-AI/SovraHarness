@@ -24,8 +24,8 @@ use sovra_core::{
     group::{DeviceId, PeerAddress, TransportError},
     remote_control::{
         ErrorCode, IncomingRequest, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, PairingTicket,
-        REMOTE_ALPN, RemoteConnection, RemoteEndpoint, RemoteHandshake, RemoteReply, RemoteRequest,
-        RemoteResponse,
+        REMOTE_ALPN, RelayHealth, RemoteConnection, RemoteEndpoint, RemoteHandshake, RemoteReply,
+        RemoteRequest, RemoteResponse,
     },
 };
 
@@ -172,20 +172,11 @@ impl RemoteMesh {
             }
         }))
         .await;
-        let mut endpoints = Vec::with_capacity(opened.len());
-        let mut failed = None;
-        for endpoint in opened {
-            match endpoint {
-                Ok(endpoint) => endpoints.push(endpoint),
-                Err(error) => failed = failed.or(Some(error)),
-            }
-        }
-        if let Some(error) = failed {
-            // The ones that did open are closed, not left half running.
-            n0_future::join_all(endpoints.iter().map(Endpoint::close)).await;
-            return Err(error);
-        }
-        Ok(Self { endpoints, relays })
+        let (endpoints, connected_relays) = partition_bound_endpoints(relays, opened)?;
+        Ok(Self {
+            endpoints,
+            relays: connected_relays,
+        })
     }
 
     /// The first endpoint publishes the address record. The others are stand-ins on
@@ -274,8 +265,8 @@ impl RemoteMesh {
                 endpoint::QuicTransportConfig::builder()
                     .max_concurrent_uni_streams(0u32.into())
                     .max_concurrent_bidi_streams(1u32.into())
-                    .stream_receive_window(32768u32.into())
-                    .receive_window(32768u32.into())
+                    .stream_receive_window(262_144u32.into())
+                    .receive_window(262_144u32.into())
                     .keep_alive_interval(KEEP_ALIVE)
                     .max_idle_timeout(Some(idle))
                     .build(),
@@ -319,6 +310,9 @@ impl RemoteMesh {
     /// The first relay this computer is connected to right now, in endpoint order.
     fn connected_relay(&self) -> Option<RelayUrl> {
         self.endpoints.iter().find_map(|endpoint| {
+            if endpoint.is_closed() {
+                return None;
+            }
             endpoint
                 .home_relay_status()
                 .get()
@@ -396,6 +390,57 @@ impl RemoteEndpoint for RemoteMesh {
         (!self.relays.is_empty()).then(|| self.connected_relay().is_some())
     }
 
+    fn relay_health(&self) -> Option<RelayHealth> {
+        if self.relays.is_empty() {
+            return None;
+        }
+        let is_up = |endpoint: &Endpoint| {
+            !endpoint.is_closed()
+                && endpoint
+                    .home_relay_status()
+                    .get()
+                    .into_iter()
+                    .any(|status| status.is_connected())
+        };
+        let connected = self
+            .endpoints
+            .iter()
+            .filter(|endpoint| is_up(endpoint))
+            .count();
+        let primary_connected = self.endpoints.first().is_some_and(is_up);
+        Some(RelayHealth {
+            total: self.relays.len(),
+            connected,
+            primary_connected,
+        })
+    }
+
+    async fn notify_network_change(&self) {
+        n0_future::join_all(
+            self.endpoints
+                .iter()
+                .filter(|endpoint| !endpoint.is_closed())
+                .map(Endpoint::network_change),
+        )
+        .await;
+    }
+
+    fn network_fingerprint(&self) -> Option<u64> {
+        let interfaces = if_addrs::get_if_addrs().ok()?;
+        let mut addrs: Vec<IpAddr> = interfaces
+            .into_iter()
+            .filter(|interface| !interface.is_loopback() && interface.is_oper_up())
+            .map(|interface| interface.ip())
+            .collect();
+        addrs.sort();
+        addrs.dedup();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for addr in addrs {
+            std::hash::Hash::hash(&addr, &mut hasher);
+        }
+        Some(std::hash::Hasher::finish(&hasher))
+    }
+
     fn address(&self) -> PeerAddress {
         let mut address = peer_address(self.primary());
         // macOS can reach a connected phone on a point-to-point IPv6 interface
@@ -421,18 +466,24 @@ impl RemoteEndpoint for RemoteMesh {
         address
     }
 
-    /// The next phone arriving at any endpoint. Dropping the other endpoints' pending
-    /// accepts loses nothing: an incoming handshake is only taken once it is returned.
+    /// The next phone arriving at any endpoint. One endpoint closing does not tear
+    /// down phone access; `Closed` is returned only once every endpoint has closed.
     async fn accept(&self) -> Result<Box<dyn RemoteHandshake>, TransportError> {
         let mut accepts = n0_future::FuturesUnorderedBounded::from_iter(
-            self.endpoints.iter().map(Endpoint::accept),
+            self.endpoints
+                .iter()
+                .filter(|endpoint| !endpoint.is_closed())
+                .map(Endpoint::accept),
         );
-        accepts
-            .next()
-            .await
-            .flatten()
-            .map(|incoming| Box::new(Handshake(incoming)) as Box<dyn RemoteHandshake>)
-            .ok_or(TransportError::Closed)
+        while let Some(incoming) = accepts.next().await {
+            if let Some(incoming) = incoming {
+                return Ok(Box::new(Handshake(incoming)));
+            }
+            tracing::warn!(
+                "a phone relay endpoint stopped accepting; continuing on remaining endpoints"
+            );
+        }
+        Err(TransportError::Closed)
     }
 
     async fn connect(
@@ -635,6 +686,33 @@ fn remember_relay(relays: &mut Vec<RelayUrl>, preserve: Option<&PeerAddress>) {
     if !relays.contains(&relay) {
         relays.insert(0, relay);
     }
+}
+
+/// Keeps every endpoint that bound, aligned with its relay, and fails only when
+/// none could bind.
+fn partition_bound_endpoints<T>(
+    relays: Vec<RelayUrl>,
+    opened: Vec<Result<T, MeshError>>,
+) -> Result<(Vec<T>, Vec<RelayUrl>), MeshError> {
+    let mut endpoints = Vec::with_capacity(opened.len());
+    let mut bound_relays = Vec::with_capacity(opened.len());
+    let mut last_error = None;
+    for (relay, result) in relays.into_iter().zip(opened) {
+        match result {
+            Ok(endpoint) => {
+                endpoints.push(endpoint);
+                bound_relays.push(relay);
+            }
+            Err(error) => {
+                tracing::warn!(%relay, %error, "could not bind phone endpoint for relay; continuing with remaining relays");
+                last_error = last_error.or(Some(error));
+            }
+        }
+    }
+    if endpoints.is_empty() {
+        return Err(last_error.unwrap_or_else(|| MeshError::Bind("no relay endpoint bound".into())));
+    }
+    Ok((endpoints, bound_relays))
 }
 
 #[cfg(test)]

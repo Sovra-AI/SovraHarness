@@ -27,7 +27,9 @@ async fn one_run(rig: &Rig, driver: &WorkflowDriver, workflow: &str, press: &str
 async fn one_try(rig: &Rig, driver: &WorkflowDriver, workflow: &str, press: &str) -> RunId {
     let run = rig.try_it(driver, workflow, press).await;
     let asked = question(driver, &run).await;
-    say(driver, &run, &asked, Answer::Yes).await.unwrap();
+    say(driver, &run, &asked, Answer::Yes)
+        .await
+        .expect("a try takes its answer");
     ended(driver, &run).await;
     rig.advance(1_000);
     run

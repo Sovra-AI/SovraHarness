@@ -19,7 +19,7 @@ mod parts;
 mod start;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -40,7 +40,7 @@ use gpui_kit::{
 use sovra_core::workflow_desk::DeskRefusal;
 use sovra_core::workflows::{
     ActionCatalogue, Definition, Edit, Finding, FindingKind, Report, Slot, Step, StepId,
-    apply_edits, in_quotes, sentences,
+    apply_edits, sentences,
 };
 use sovra_core::{LocalZone, Timestamp};
 
@@ -285,9 +285,8 @@ struct Refused {
 
 type Key = (String, FieldId);
 
-/// The inputs a step may have, each by the name it is saved under, with the
-/// label over its field.
-pub(super) type FieldNames = BTreeMap<String, String>;
+/// The inputs that have a field on screen, by the name they are saved under.
+pub(super) type FieldNames = BTreeSet<String>;
 
 /// The part a new step is chosen in, as a [`Key`] names it.
 const NEW: &str = "new";
@@ -1589,17 +1588,14 @@ impl StepEditor {
             .collect()
     }
 
-    /// The input of a **Do** step a finding is about, when its words name one.
-    /// They call it by its label, and by the name it is saved under when the
-    /// action does not take it.
-    fn input_named<'a>(finding: &Finding, inputs: &'a FieldNames) -> Option<&'a str> {
-        inputs
-            .iter()
-            .find(|(name, label)| {
-                finding.message.contains(&in_quotes(label))
-                    || finding.message.contains(&in_quotes(name))
-            })
-            .map(|(name, _)| name.as_str())
+    /// The input of a **Do** step a finding is about, when it has a field. The
+    /// finding names it; its words may quote a file or a step that is called
+    /// like another field.
+    fn input_named<'a>(finding: &'a Finding, inputs: &FieldNames) -> Option<&'a str> {
+        finding
+            .input
+            .as_deref()
+            .filter(|name| inputs.contains(*name))
     }
 
     /// The findings to show beside the input called `input`.
