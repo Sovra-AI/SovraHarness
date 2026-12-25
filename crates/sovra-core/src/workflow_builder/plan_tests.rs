@@ -365,7 +365,10 @@ fn an_approval_sends_the_helper_on_once_and_only_in_its_own_chat() {
 #[test]
 fn what_a_model_wrote_is_shown_plain_with_nothing_hidden_and_never_too_long() {
     assert_eq!(shown("**Bold** <b>"), "**Bold** <b>");
-    assert_eq!(shown("a\u{202E}b\u{200B}"), "a\\u{202E}b\\u{200B}");
+    assert_eq!(
+        shown("a\u{202E}b\u{200B}"),
+        "a[hidden character]b[hidden character]"
+    );
     let long = shown(&"é".repeat(MAX_LEFT_ASSUMPTION_CHARS + 1));
     assert_eq!(long.chars().count(), MAX_LEFT_ASSUMPTION_CHARS + 1);
     assert!(long.ends_with('…'));
@@ -380,7 +383,7 @@ fn what_a_model_wrote_is_shown_plain_with_nothing_hidden_and_never_too_long() {
     card.lines = lines(3);
     let words = card.in_words();
     assert!(words.starts_with("Here is the plan:\n1. Do thing 1\n"));
-    assert!(words.contains("What I assumed:\n- One\\u{200B}\n"));
+    assert!(words.contains("What I assumed:\n- One[hidden character]\n"));
     assert!(words.contains("Press Build it on this plan in Sovra on your computer."));
     card.standing = PlanStanding::Replaced;
     assert!(

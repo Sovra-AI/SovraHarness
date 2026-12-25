@@ -62,6 +62,7 @@ mod schedules;
 pub mod screens;
 pub mod secrets;
 pub mod server;
+pub mod shown_words;
 pub mod skills;
 pub mod specialists;
 mod status;

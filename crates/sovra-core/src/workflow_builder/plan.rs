@@ -29,7 +29,7 @@ use super::{
     MAX_ASSUMPTIONS, MAX_LINE_CHARS, MAX_PLAN_LINE_CHARS, MAX_PLAN_LINES, MAX_PLANS_KEPT,
     MIN_PLAN_LINES, QUOTED_NOTICE, Refused,
 };
-use crate::code::visible::visible;
+use crate::shown_words::visible;
 use crate::workflows::WorkflowId;
 
 /// The longest a person may make one assumption. Longer than the helper may
@@ -139,7 +139,7 @@ pub fn within_bounds(text: &str) -> String {
 }
 
 /// Text a model wrote, as [`PlanCard::in_words`] writes it for a phone: plain,
-/// with every character that hides written out.
+/// with a mark where a character does not show.
 fn shown(text: &str) -> String {
     visible(&within_bounds(text)).into_owned()
 }
