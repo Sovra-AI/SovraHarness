@@ -40,6 +40,8 @@ mod file_knowledge;
 mod help_hint;
 #[path = "styling/history_skill_pill.rs"]
 mod history_skill_pill;
+#[path = "styling/keyboard_in_sight.rs"]
+mod keyboard_in_sight;
 #[path = "styling/knowledge_profile.rs"]
 mod knowledge_profile;
 #[path = "styling/memory_citations.rs"]
