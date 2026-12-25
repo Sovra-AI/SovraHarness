@@ -52,7 +52,10 @@ async fn in_its_first_step(rig: &Rig, driver: &WorkflowDriver) -> RunId {
 }
 
 async fn stop(driver: &WorkflowDriver, run: &RunId) {
-    driver.stop_run(run, Who::Me, HERE).await.unwrap();
+    driver
+        .stop_run(run, Who::Me, HERE)
+        .await
+        .expect("a run can be stopped");
 }
 
 /// Presses **Run** a moment later and gives back the run that waits.
@@ -66,7 +69,10 @@ async fn run_and_wait(rig: &Rig, driver: &WorkflowDriver, press: &str) -> RunId 
 
 /// Long enough for a run that may begin to have begun.
 async fn a_moment_later(driver: &WorkflowDriver) {
-    driver.look_at_timers().await.unwrap();
+    driver
+        .look_at_timers()
+        .await
+        .expect("the driver is still there");
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
 }
 
@@ -170,20 +176,16 @@ async fn stop_and_run_at_the_same_moment_are_both_done() {
 #[derive(Debug, Clone, Copy)]
 enum Again {
     /// On the run that was stopped, as on a screen that still shows it.
-    TheStoppedRun,
+    StoppedRun,
     /// On the one that waits.
-    TheWaitingRun,
+    WaitingRun,
     /// On the whole workflow.
-    TheWorkflow,
+    WholeWorkflow,
 }
 
 #[tokio::test]
 async fn a_second_stop_takes_the_waiting_start_away() {
-    for again in [
-        Again::TheStoppedRun,
-        Again::TheWaitingRun,
-        Again::TheWorkflow,
-    ] {
+    for again in [Again::StoppedRun, Again::WaitingRun, Again::WholeWorkflow] {
         let rig = Rig::with(two_steps());
         rig.world.cue("test.tell", [Cue::Hold]);
         let driver = rig.driver().await;
@@ -192,9 +194,9 @@ async fn a_second_stop_takes_the_waiting_start_away() {
         let second = run_and_wait(&rig, &driver, "press-2").await;
 
         match again {
-            Again::TheStoppedRun => stop(&driver, &first).await,
-            Again::TheWaitingRun => stop(&driver, &second).await,
-            Again::TheWorkflow => {
+            Again::StoppedRun => stop(&driver, &first).await,
+            Again::WaitingRun => stop(&driver, &second).await,
+            Again::WholeWorkflow => {
                 let stopped = driver
                     .stop_workflow(&WorkflowId::from("two"), Who::Me, HERE)
                     .await
