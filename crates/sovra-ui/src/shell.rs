@@ -4893,55 +4893,56 @@ impl Shell {
                 if design::is_rtl(cx) {
                     body = body.flex_row_reverse();
                 }
+                // One pane at most sits beside the chat; `side_pane.rs` says which and how.
+                let pane = self.side_pane(cx);
+                // What a pane covers is not drawn. Under it, it would still take the
+                // Tab key and be read out, though nobody can see it.
+                let uncovered = !self.side.covers_chat();
+                let drawer = uncovered && self.history_compact && self.history_overlay_open;
                 body = body
-                    .child(
+                    .children(uncovered.then(|| {
                         self.sidebar
                             .clone()
-                            .cached(crate::sidebar::Sidebar::area(sidebar_collapsed, cx)),
-                    )
-                    .child(center)
+                            .cached(crate::sidebar::Sidebar::area(sidebar_collapsed, cx))
+                    }))
+                    .children(uncovered.then_some(center))
                     // Pressing anywhere beside the drawer puts it away. A plugin page
                     // steps aside for the drawer, so a stuck one would hide the page.
-                    .children(
-                        (self.history_compact && self.history_overlay_open).then(|| {
-                            div()
-                                .id("sidebar-drawer-backdrop")
-                                .test_support()
-                                .absolute()
-                                .inset_0()
-                                .occlude()
-                                .on_click(cx.listener(|shell, _, _, cx| {
-                                    shell.history_overlay_open = false;
-                                    shell.refresh(cx);
-                                }))
-                        }),
-                    )
-                    .children(
-                        (self.history_compact && self.history_overlay_open).then(|| {
-                            let mut overlay = div().absolute().top_0().h_full().occlude();
-                            overlay = if design::is_rtl(cx) {
-                                overlay.right_0()
-                            } else {
-                                overlay.left_0()
-                            };
-                            overlay.child(render_sidebar(
-                                &self.state,
-                                &self.skills,
-                                connections_summary.as_deref(),
-                                &crate::sidebar::HistoryInputs {
-                                    search: &self.history_search_input,
-                                    rename: &self.rename_thread_input,
-                                },
-                                // A drawer scrolls as one list so conversation history
-                                // cannot squeeze its navigation out of a small window.
-                                SidebarChrome::Short,
-                                &self.drawer_keys,
-                                cx,
-                            ))
-                        }),
-                    );
-                // One pane at most sits beside the chat; `side_pane.rs` says which and how.
-                body = body.children(self.side_pane(cx));
+                    .children(drawer.then(|| {
+                        div()
+                            .id("sidebar-drawer-backdrop")
+                            .test_support()
+                            .absolute()
+                            .inset_0()
+                            .occlude()
+                            .on_click(cx.listener(|shell, _, _, cx| {
+                                shell.history_overlay_open = false;
+                                shell.refresh(cx);
+                            }))
+                    }))
+                    .children(drawer.then(|| {
+                        let mut overlay = div().absolute().top_0().h_full().occlude();
+                        overlay = if design::is_rtl(cx) {
+                            overlay.right_0()
+                        } else {
+                            overlay.left_0()
+                        };
+                        overlay.child(render_sidebar(
+                            &self.state,
+                            &self.skills,
+                            connections_summary.as_deref(),
+                            &crate::sidebar::HistoryInputs {
+                                search: &self.history_search_input,
+                                rename: &self.rename_thread_input,
+                            },
+                            // A drawer scrolls as one list so conversation history
+                            // cannot squeeze its navigation out of a small window.
+                            SidebarChrome::Short,
+                            &self.drawer_keys,
+                            cx,
+                        ))
+                    }));
+                body = body.children(pane);
                 v_flex()
                     .flex_1()
                     .min_h_0()
