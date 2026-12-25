@@ -3,10 +3,12 @@
 
 use std::time::Duration;
 
-use sovra_core::workflows::{ActedFrom, Outcome, Who};
-use sovra_runtime::workflows::DriverError;
+use sovra_core::workflows::{ActedFrom, Outcome, RunId, Who};
+use sovra_runtime::workflows::{DriverError, Notice, Notices, RunChange, WorkflowDriver};
 
-use super::support::{Cue, Fault, MINUTE, Rig, count, ended, kinds, read, tell, until, workflow};
+use super::support::{
+    Cue, Fault, MINUTE, Rig, ask, count, ended, kinds, read, tell, until, workflow,
+};
 
 fn two_steps() -> Rig {
     Rig::with(workflow("two", vec![tell("first"), tell("second")]))
@@ -131,4 +133,100 @@ async fn shutting_down_stops_the_tasks_at_once_and_writes_nothing() {
     let calls = rig.world.calls_of("test.tell");
     assert_eq!(calls.len(), 3);
     assert_eq!(calls[0].key, calls[1].key);
+}
+
+/// What is said of `run` until nothing more is, each with how far the journal
+/// had got.
+async fn heard(notices: &mut Notices, run: &RunId) -> Vec<(u64, RunChange)> {
+    let mut heard = Vec::new();
+    while let Ok(notice) = tokio::time::timeout(Duration::from_millis(150), notices.next()).await {
+        let Some(Notice::Run {
+            run: of,
+            entries,
+            what,
+            ..
+        }) = notice
+        else {
+            panic!("not a notice about a run: {notice:?}");
+        };
+        assert_eq!(of, *run);
+        heard.push((entries, what));
+    }
+    heard
+}
+
+/// Returns once the run's last entry is `kind` and the driver has given up on
+/// the store, which says that this entry was not written and hands no journal
+/// over. Then the store works again.
+async fn lost(rig: &Rig, driver: &WorkflowDriver, run: &RunId, kind: &str) {
+    until("the driver to give up on the store", async || {
+        let report = driver.report().await.unwrap();
+        let written = kinds(&rig.disk.events(run)).last() == Some(&kind);
+        (written && report.run_tasks == 0).then_some(())
+    })
+    .await;
+    rig.disk.break_loads(false);
+}
+
+#[tokio::test]
+async fn an_end_the_store_kept_and_called_a_fault_is_told_when_it_is_found() {
+    let rig = Rig::with(workflow("one", vec![tell("only")]));
+    let driver = rig.driver().await;
+    let mut notices = driver.subscribe();
+    rig.disk.lose_the_next_end();
+    let run = rig.press(&driver, "one", "press-1").await;
+    lost(&rig, &driver, &run, "ended").await;
+
+    // Once, and as the end it is.
+    assert_eq!(
+        heard(&mut notices, &run).await,
+        [
+            (1, RunChange::Started),
+            (2, RunChange::Entry),
+            (3, RunChange::Entry),
+            (4, RunChange::Ended),
+        ]
+    );
+    assert_eq!(rig.world.calls_of("test.tell").len(), 1);
+    assert_eq!(driver.report().await.unwrap().runs_known, 0);
+}
+
+#[tokio::test]
+async fn a_question_the_store_kept_and_called_a_fault_is_told_when_it_is_found() {
+    let rig = Rig::with(workflow("asks", vec![ask("ask")]));
+    let driver = rig.driver().await;
+    let mut notices = driver.subscribe();
+    rig.disk.lose_the_next_question();
+    let run = rig.press(&driver, "asks", "press-1").await;
+    lost(&rig, &driver, &run, "asked").await;
+
+    assert_eq!(
+        heard(&mut notices, &run).await,
+        [(1, RunChange::Started), (2, RunChange::NeedsYou)]
+    );
+    // It is asked once, however often its run is looked at.
+    assert_eq!(count(&rig.disk.events(&run), "asked"), 1);
+}
+
+#[tokio::test]
+async fn an_entry_the_store_did_not_keep_is_told_when_it_is_written_and_not_before() {
+    let rig = Rig::with(workflow("one", vec![tell("only")]));
+    let driver = rig.driver().await;
+    let mut notices = driver.subscribe();
+    rig.disk.break_appends(true);
+    let run = rig.press(&driver, "one", "press-1").await;
+    // The driver has given up at least once, and read the run back.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    rig.disk.break_appends(false);
+    assert_eq!(ended(&driver, &run).await, Outcome::Done);
+
+    assert_eq!(
+        heard(&mut notices, &run).await,
+        [
+            (1, RunChange::Started),
+            (2, RunChange::Entry),
+            (3, RunChange::Entry),
+            (4, RunChange::Ended),
+        ]
+    );
 }

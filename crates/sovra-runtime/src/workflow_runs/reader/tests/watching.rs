@@ -269,3 +269,30 @@ async fn a_run_that_is_not_there_is_said_to_be_gone_and_is_not_asked_for_again()
     tokio::time::sleep(GATHER * 2).await;
     assert_eq!(window.sovra.told_so_far(), []);
 }
+
+#[tokio::test]
+async fn the_end_of_the_watched_run_is_told_when_the_store_called_it_a_fault() {
+    let window = Window::open().await;
+    window.presses_run(&window.first, "press-1");
+    let run = window.starts("press-1").await;
+    window.store.ends.shut();
+    window.sends(WorkflowCommand::StopRun {
+        run: run.clone(),
+        by: PersonAt::ThisComputer,
+    });
+    window.store.ends.holds_somebody().await;
+    // The window has been told all there is to tell so far: the run stops,
+    // and has not ended.
+    tokio::time::sleep(GATHER * 3).await;
+    let told = window.sovra.told_so_far();
+    let over =
+        |event: &WorkflowEvent| matches!(event, WorkflowEvent::Run { run, .. } if !run.in_progress);
+    assert!(!told.iter().any(over));
+
+    // Its end is written, and the driver is told that it is not. The run is
+    // over from now on, and nothing else happens to it.
+    window.store.ends.open();
+    tokio::time::sleep(GATHER).await;
+    window.store.works_again();
+    assert_eq!(window.shown().await, (run, false));
+}

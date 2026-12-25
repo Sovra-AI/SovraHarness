@@ -1429,6 +1429,12 @@ A run has a task only while it has something to do. The task:
 
 - **The state is kept by applying each entry that was written.** The journal
   is read again only when the store says another writer got there first.
+- **An entry the store kept and called a fault is told when it is found.** A
+  store may write an entry and still say that it failed. When the driver gives
+  up on it, it remembers which entry nobody was told of. The run's next task
+  reads the journal, and when the entry is there it sends the notice that is
+  due: the run has ended, or it asks something. An entry that is not there is
+  written later and told then.
 - **The deadline is kept.** The task waits for the runner until the step's
   deadline and no longer. Then it stops waiting, and `next` says to write
   that no answer came. A runner that never answers holds up nothing.
@@ -3655,7 +3661,7 @@ off.
   says; a try a restart cut short never counts, and one that worked still does
   after a restart; twenty-four tries that end together, through a driver that
   keeps one notice, are all heard of; so is one whose store failed on its last
-  entry, which ends with no notice at all; a try that ends while no run can be
+  entry; a try that ends while no run can be
   read is shown and noted once runs can be; a try the desk cannot save does
   not count, and the person is told.
 - **The turn-on rule, through `Client`** (`tests/workflow_desk.rs`): never

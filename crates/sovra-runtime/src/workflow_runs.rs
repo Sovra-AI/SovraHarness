@@ -732,8 +732,8 @@ impl Service {
                 }
             }
             self.look_at_tries();
-            // No notice is relied on alone: a run whose store failed on its
-            // very last entry ends with none.
+            // No notice is relied on alone: a try whose end is not heard of
+            // would never count.
             if self.untold.is_empty() {
                 look_over = None;
             } else if look_over.is_none() {

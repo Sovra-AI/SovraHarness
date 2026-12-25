@@ -2601,14 +2601,14 @@ fn the_end_of_a_try_that_nobody_was_told_of_reaches_the_desk_all_the_same() {
 }
 
 #[test]
-fn a_try_whose_store_failed_on_its_last_entry_is_heard_of_without_any_notice() {
+fn a_try_whose_store_failed_on_its_last_entry_is_heard_of() {
     let computer = Computer::new();
     let mut screen = computer.start();
     let made = screen.build("Ends in silence", asking_steps());
     let run = screen.tried(&made, "try-1");
     let question = screen.question(&run);
     // The end is written, the store says it was not, and then nothing can be
-    // read. The driver finds the run ended later on, and tells nobody.
+    // read. The driver finds the run ended later on.
     computer.disk.lose_the_next_end();
     screen.answer(&question, Answer::Yes);
     wait_for("the try to end", || {

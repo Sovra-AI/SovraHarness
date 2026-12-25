@@ -138,6 +138,8 @@ pub(super) struct RunExit {
     pub(super) held: bool,
     /// What arrived too late for this task to look at.
     pub(super) left: Pending,
+    /// See [`Carrier::untold`].
+    pub(super) untold: Option<u64>,
 }
 
 /// Why the task stops what it is doing.
@@ -184,6 +186,7 @@ pub(super) async fn carry(
     seed: Seed,
     turn: Turn,
     mail: Arc<Mailbox>,
+    untold: Option<u64>,
 ) -> RunExit {
     let mut carrier = Carrier {
         shared,
@@ -195,6 +198,7 @@ pub(super) async fn carry(
         asked_runner: BTreeSet::new(),
         facts: None,
         stop: None,
+        untold,
     };
     let end = carrier.work(seed, turn).await;
     if let Some(stop) = carrier.stop.take() {
@@ -207,6 +211,7 @@ pub(super) async fn carry(
         facts,
         held: carrier.held,
         left: mail.close(),
+        untold: carrier.untold,
     }
 }
 
@@ -226,6 +231,10 @@ struct Carrier {
     /// before anything else the run does, and again each time the run is
     /// read back, until the journal has it.
     stop: Option<StopAsk>,
+    /// The number of an entry the store may have kept although it called it a
+    /// fault, and that nobody has been told of. Once the run can be read
+    /// again it is told, if it is there.
+    untold: Option<u64>,
 }
 
 impl Carrier {
@@ -326,6 +335,13 @@ impl Carrier {
                         reason: sentence(&damage.to_string()),
                     })
                 })?;
+                if self
+                    .untold
+                    .take()
+                    .is_some_and(|seq| seq < self.state.position())
+                {
+                    self.tell(self.stands());
+                }
                 begun
             }
         };
@@ -733,7 +749,6 @@ impl Carrier {
             return Err(Halt::fault(why));
         }
         let index = RunIndex::of(&self.state);
-        let earliest = index.timers.iter().map(|(_, due)| *due).min();
         let what = match &entry.event {
             RunEvent::WaitOpened(_) => RunChange::NeedsYou,
             RunEvent::Finished { .. } => RunChange::Ended,
@@ -757,9 +772,19 @@ impl Carrier {
             | RunEvent::Stopped { .. } => RunChange::Entry,
         };
         let seq = entry.seq;
+        self.untold = Some(seq);
         self.save(entry, index).await?;
+        self.untold = None;
         tracing::debug!(run = %self.run, seq, kind, owner = self.shared.owner, "workflow entry written");
-        if let Some(due) = earliest {
+        self.tell(what);
+        Ok(())
+    }
+
+    /// Lets the timer know what the run waits for now, and says to whoever
+    /// listens that its journal has grown.
+    fn tell(&self, what: RunChange) {
+        let timers = RunIndex::of(&self.state).timers;
+        if let Some(due) = timers.iter().map(|(_, due)| *due).min() {
             self.shared.bell.waits_for(due);
         }
         if let Some(workflow) = self.state.workflow() {
@@ -770,7 +795,17 @@ impl Carrier {
                 what,
             });
         }
-        Ok(())
+    }
+
+    /// Where the run stands, for whoever was not told how it got there.
+    fn stands(&self) -> RunChange {
+        if !self.state.is_in_progress() {
+            RunChange::Ended
+        } else if self.state.open_waits().is_empty() {
+            RunChange::Entry
+        } else {
+            RunChange::NeedsYou
+        }
     }
 
     /// Hands the entry to the store. A store that fails without saying
