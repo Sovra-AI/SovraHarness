@@ -1080,8 +1080,16 @@ impl Service {
                     return;
                 };
                 let parts = self.parts.clone();
+                let from_the_window = reply.is_none();
                 self.jobs.spawn(async move {
-                    carry_out(&parts, &driver, store.as_ref(), command, reply).await
+                    let mut after =
+                        carry_out(&parts, &driver, store.as_ref(), command, reply).await;
+                    // A press at the window opens its run there. One made
+                    // elsewhere does not change what the window shows.
+                    if !from_the_window {
+                        after.watch = None;
+                    }
+                    after
                 });
             }
         }

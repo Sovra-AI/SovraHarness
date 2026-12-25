@@ -191,7 +191,7 @@ pub(crate) const COUNT_RUNS: &str = "SELECT count() AS total FROM workflow_run W
 /// no number, and held nothing a list of runs needs; the second did not say
 /// who or what started a run. Raise it whenever what a row holds changes, and
 /// every older row is worked out again at the next open.
-const INDEX_FORM: i64 = 3;
+pub(crate) const INDEX_FORM: i64 = 3;
 
 /// How many runs are looked up at a time when rows are brought up to date.
 const REINDEX_BATCH: usize = 100;
@@ -626,7 +626,7 @@ const LATEST_AT_ONCE: usize = 50;
 
 /// [`LIST_RUNS`] for the newest run of the workflow bound as `workflow_`
 /// and `place`.
-fn latest_run(place: usize) -> String {
+pub(crate) fn latest_run(place: usize) -> String {
     let statement = LIST_RUNS
         .replace("$workflow", &format!("$workflow_{place}"))
         .replace("$limit", "1");
