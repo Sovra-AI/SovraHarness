@@ -1130,6 +1130,39 @@ fn the_chat_shows_the_card_when_the_pane_does_not_and_the_bell_opens_it(cx: &mut
     });
 }
 
+/// The workflow is read again when it is opened, which takes a moment. The
+/// question is brought into view when it comes, not lost with the wait.
+#[gpui_kit::test]
+fn the_bell_opens_the_question_itself_in_a_small_window(cx: &mut TestAppContext) {
+    let desk = desk(cx, (640., 420., 200), ThemeMode::Light);
+    let model = morning();
+    let asks = question(&model, "r1", "sure", QuestionKind::YesOrNo);
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    desk.events.send_blocking(bell(&asks)).unwrap();
+    desk.with(cx, |_, _| ());
+    desk.with(cx, |window, cx| window.click("notifications-bell", cx));
+    desk.with(cx, |window, cx| {
+        reveal(window, "notifications-panel", "notification-action-0", cx);
+        window.click("notification-action-0", cx);
+        frames(window, cx);
+    });
+    desk.with(cx, |window, _| {
+        assert!(!there(window, part(0, "title")), "it is not read yet");
+    });
+    desk.tell(cx, model.opened());
+    hear(&desk, cx, opened(&model, watch(&model, "r1", false)));
+    desk.with(cx, |window, cx| {
+        frames(window, cx);
+        let pane = window.find("workflow-pane").bounds();
+        let title = window.find(part(0, "title")).bounds();
+        assert!(
+            title.top() >= pane.top() - px(1.) && title.top() < pane.bottom(),
+            "{title:?} in {pane:?}"
+        );
+    });
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+}
+
 /// The bell as the runtime fills it when `question` is the one that is open.
 fn bell(question: &QuestionRow) -> Event {
     let open = Event::Workflow(WorkflowEvent::Questions {

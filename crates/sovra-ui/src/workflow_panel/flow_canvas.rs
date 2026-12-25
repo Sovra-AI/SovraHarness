@@ -173,6 +173,9 @@ pub struct FlowCanvas {
     pane: Option<Pane>,
     /// Where the picture is looking. `None` until the pane is measured.
     view: Option<FlowView>,
+    /// Whether a person chose where the picture looks, or how large it is.
+    /// Until then it is placed again when its pane becomes wider.
+    looked: bool,
     /// The box the keyboard is on: a position in [`FlowScene::boxes`].
     cursor: Option<usize>,
     /// The keyboard moved last, so the words of the box it is on are shown in full.
@@ -217,6 +220,7 @@ impl FlowCanvas {
             width_class: WidthClass::Expanded,
             pane: None,
             view: None,
+            looked: false,
             cursor: None,
             by_keyboard: false,
             gesture: Gesture::None,
@@ -300,6 +304,7 @@ impl FlowCanvas {
         let smallest = design::tokens(cx).workflow.zoom_min;
         if let Some(pane) = self.pane {
             self.view = Some(self.fitted(pane, smallest, cx));
+            self.looked = true;
             cx.notify();
         }
     }
@@ -347,6 +352,27 @@ impl FlowCanvas {
         self.fitted(pane, smallest, cx)
     }
 
+    /// The view after something beside the picture came or went. It stays as
+    /// it is, so that no box moves under the pointer, unless that would cut
+    /// off steps that were in sight. A picture nobody has moved also takes
+    /// the middle of a wider pane.
+    fn resized(&self, before: Pane, pane: Pane, view: FlowView, cx: &App) -> FlowView {
+        let steps = self.scene.steps_bounds;
+        let cut = before.holds_across(view, steps) && !pane.holds_across(view, steps);
+        let wider = pane.bounds.size.width > before.bounds.size.width;
+        if self.looked {
+            if cut {
+                pane.centred_across(view, steps)
+            } else {
+                view
+            }
+        } else if cut || wider {
+            self.opening(pane, cx)
+        } else {
+            view
+        }
+    }
+
     fn selected_box(&self) -> Option<usize> {
         self.selected
             .as_ref()
@@ -364,6 +390,7 @@ impl FlowCanvas {
         let next = pane.within_reach(view, self.scene.bounds, units(FLOW_BOX_HEIGHT));
         if self.view != Some(next) {
             self.view = Some(next);
+            self.looked = true;
             cx.notify();
         }
     }
@@ -902,10 +929,11 @@ impl FlowCanvas {
                         if this.pane == Some(pane) {
                             return;
                         }
-                        this.pane = Some(pane);
-                        if this.view.is_none() {
-                            this.view = Some(this.opening(pane, cx));
-                        }
+                        let before = this.pane.replace(pane);
+                        this.view = Some(match (before, this.view) {
+                            (Some(before), Some(view)) => this.resized(before, pane, view, cx),
+                            (None, _) | (_, None) => this.opening(pane, cx),
+                        });
                         // A notify during prepaint is dropped. The boxes are
                         // elements laid out before the pane is measured, so
                         // build them against the new bounds after this frame.

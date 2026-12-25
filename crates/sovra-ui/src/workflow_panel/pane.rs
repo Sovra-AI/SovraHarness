@@ -437,6 +437,7 @@ impl WorkflowPane {
             self.more_open = false;
             self.renaming = false;
             self.happened = None;
+            self.reveal.set(None);
             self.leave_runs_tab();
             self.running.start_over();
             self.title.clear();
@@ -1310,6 +1311,7 @@ impl Render for WorkflowPane {
         let t = design::tokens(cx);
         let view = this.open_view(cx).filter(|_| this.stage == Stage::Open);
         let refusal = this.refusal(cx);
+        let is_open = view.is_some();
         let parts = match view {
             Some(view) => this.parts(view, refusal, cx),
             None => vec![(None, this.opening(cx))],
@@ -1317,8 +1319,10 @@ impl Render for WorkflowPane {
         // What the person just caused to appear is brought into view: a line
         // under the picture is out of sight in a short pane, and a sheet is
         // above the fold once the pane has been scrolled down. The probe and
-        // the header are the pane's first two children.
-        if let Some(wanted) = this.reveal.take()
+        // the header are the pane's first two children. While the workflow is
+        // still being read there is nothing to bring, and the wish is kept.
+        if is_open
+            && let Some(wanted) = this.reveal.take()
             && let Some(at) = parts.iter().position(|(mark, _)| *mark == Some(wanted))
         {
             this.scroll.scroll_to_item(at + 2);

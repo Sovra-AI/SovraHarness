@@ -1181,6 +1181,56 @@ fn a_run_on_screen_fits_every_size_in_both_themes(cx: &mut TestAppContext) {
     }
 }
 
+/// What a run did stands beside the picture, which leaves the picture less
+/// room. The steps and how each went are then still in sight.
+#[gpui_kit::test]
+fn no_step_is_cut_off_when_a_run_opens_beside_the_picture(cx: &mut TestAppContext) {
+    let desk = desk(cx, (2560., 1440., 100), ThemeMode::Light);
+    // Nothing stands beside these steps, so they are in the middle.
+    let model = never_tried(&[add(0, ask("sure", "Go on?")), add(1, say("tell", "Done"))]);
+    desk.open(cx, &model);
+    let ended = RunRow {
+        in_progress: false,
+        ended_at: Some(Timestamp(200)),
+        ..row("r1", 100)
+    };
+    hear(&desk, cx, page(&model, vec![ended]));
+    let places = |desk: &Desk, cx: &mut TestAppContext| {
+        desk.with(cx, |window, cx| frames(window, cx));
+        desk.with(cx, |window, _| {
+            let canvas = window.find("workflow-flow-canvas").bounds();
+            let boxes: Vec<_> = (0..)
+                .map_while(|at| window.try_find(("workflow-flow-box", at as usize)))
+                .map(|one| one.bounds())
+                .collect();
+            assert!(boxes.len() > 2, "{boxes:?}");
+            for one in &boxes {
+                assert!(
+                    one.left() >= canvas.left() && one.right() <= canvas.right(),
+                    "{one:?} in {canvas:?}"
+                );
+            }
+            (canvas, boxes)
+        })
+    };
+    let (wide, at_first) = places(&desk, cx);
+    asked(&desk);
+    click(&desk, cx, "workflow-tab-runs");
+    desk.with(cx, |window, cx| {
+        window.click(("workflow-run-row", 0_usize), cx);
+    });
+    let mut run = watch(&model, "r1", false);
+    run.in_progress = false;
+    hear(&desk, cx, opened(&model, run));
+    let (narrow, _) = places(&desk, cx);
+    assert!(narrow.size.width < wide.size.width, "{narrow:?} {wide:?}");
+    // Back to editing, the picture is where it was.
+    click(&desk, cx, "workflow-run-close");
+    let (again, boxes) = places(&desk, cx);
+    assert_eq!(again.size.width, wide.size.width);
+    assert_eq!(boxes[0].left(), at_first[0].left());
+}
+
 // ---------------------------------------------------------------------------
 // While something runs
 // ---------------------------------------------------------------------------
