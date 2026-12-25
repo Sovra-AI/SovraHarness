@@ -640,6 +640,8 @@ pub enum Who {
 }
 
 impl Who {
+    /// The name as the workflow holds it, to fill in a box or to compare. A
+    /// sentence of Sovra's puts it in quotes instead (`summary::named_in`).
     pub fn words(&self) -> &str {
         match self {
             Self::Me => "me",

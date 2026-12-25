@@ -133,19 +133,20 @@ phone with the name the person gave it.
   hashes. A test holds entries saved then, with their hashes from then.
 - **A phone's name comes from another device** (`PhoneName`). It is put on one
   line, loses characters that do not show, and is cut to
-  `MAX_PHONE_NAME_CHARS` (60) letters. It is never refused.
+  `MAX_PHONE_NAME_CHARS` (60) letters. It is never refused. A sentence puts it
+  in quotes; what is saved has none.
 - **A sentence says it only when there is something to say.**
 
 | What happened | The sentence | From a phone |
 | --- | --- | --- |
-| You stopped it | "You stopped it." | "You stopped it, from Sam's phone." |
-| Someone else did | `It was stopped by "Sam".` | `It was stopped by "Sam", from Sam's phone.` |
-| You said no | "You said no, so it ended." | "You said no from Sam's phone, so it ended." |
-| Someone else did | `It ended because "Sam" said no.` | `It ended because "Sam" said no, from Sam's phone.` |
+| You stopped it | "You stopped it." | `You stopped it, from "Sam's phone".` |
+| Someone else did | `It was stopped by "Sam".` | `It was stopped by "Sam", from "Sam's phone".` |
+| You said no | "You said no, so it ended." | `You said no from "Sam's phone", so it ended.` |
+| Someone else did | `It ended because "Sam" said no.` | `It ended because "Sam" said no, from "Sam's phone".` |
 
 **Turning a workflow off is recorded with it.** The desk writes down where a
 workflow was turned off (`DeskRecord::turned_off`), and the runs that stops
-say so: "You stopped it, from Sam's phone.", also when Sovra was closed before
+say so: `You stopped it, from "Sam's phone".`, also when Sovra was closed before
 the stop could be saved.
 
 ## Everything in an entry is bounded
@@ -493,10 +494,15 @@ when it holds its default, for the same reason.
   Every number in it is bounded before any arithmetic, so an absurd date is
   refused in plain words and never overflows. A one-off time is written one
   way, `2026-12-08T09:00`.
-- **A workflow's own words stand in quotes** in every sentence about it
-  (`shown::in_quotes`), so that nothing it holds reads as Sovra's. A blank reads
-  `(to fill in: "Which folder?")`, and someone who may answer reads `"Sam"`. A
-  test in `hostile_words.rs` walks every piece of text a stored workflow has.
+- **The rule: every word in a sentence that is not Sovra's own stands in
+  quotes** (`shown::in_quotes`), whether it comes from the workflow, from a
+  person's name or from another device. Nothing inside can end the quotes or
+  start a line. A blank reads `(to fill in: "Which folder?")`, someone who may
+  answer reads `"Sam"`, and a phone reads `"Sam's phone"`. A test in
+  `hostile_words.rs` walks every piece of text a stored workflow has, and others
+  there cover who acted, from where, and what is refused. **Not held yet:** the
+  reason a file action gives when it does not work has file and folder names in
+  quotes, and a name that holds a quote or a line break can still end them.
 - **A blank** (`Input::Blank`) is a value whoever built the workflow could not
   know, with the question to put to the person. It is part of the stored form
   and of the hash. A workflow that holds one is never ready and never starts.
@@ -1628,7 +1634,7 @@ longer start a step.
   (`WorkflowError::Backend`). Only a store that is not there at all
   (`Unavailable`) is said to be that. A marker that was whole is then put aside
   too, which lifts the stop the person chose to lift.
-- **A marker whose row is gone cannot be missed.** The Sovra that was told to
+- **A marker whose row is gone cannot be noticed after a restart.** The Sovra that was told to
   stop holds to it. The next one finds nothing that says so, and workflows run.
 
 ### What is logged

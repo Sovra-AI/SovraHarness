@@ -3019,7 +3019,7 @@ fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
     // Its history says where the workflow was turned off, also across the
     // restart.
     screen.send(WorkflowCommand::OpenRun { run: run.clone() });
-    assert_eq!(screen.ended(&run), "You stopped it, from Sam's phone.");
+    assert_eq!(screen.ended(&run), "You stopped it, from \"Sam's phone\".");
 
     // Everything else works: turned on again, it runs from the start.
     let now = opened(&mut screen, &id);
@@ -3138,7 +3138,10 @@ fn a_row_and_an_opened_run_say_who_started_it_from_where_and_when_it_ended() {
 
     let watched = screen.runs.watched.clone().unwrap();
     let words = watched.started_by.as_ref().map(StartedBy::words);
-    assert_eq!(words.as_deref(), Some("You started it, from Sam's phone."));
+    assert_eq!(
+        words.as_deref(),
+        Some("You started it, from \"Sam's phone\".")
+    );
     assert!(watched.ended_at >= watched.started_at && watched.ended_at.is_some());
     // The step says why nothing came after it.
     let whys: Vec<Option<&str>> = watched
@@ -3315,7 +3318,7 @@ fn workflows_run_again_only_for_whoever_saw_the_stop_that_is_in_force() {
     };
     assert_eq!(
         second.words(),
-        "Every workflow is stopped. You stopped them, from Sam's phone."
+        "Every workflow is stopped. You stopped them, from \"Sam's phone\"."
     );
 
     screen.read = screen.told.len();

@@ -11,6 +11,6 @@
   so and asks once more, and a second press at this computer lets workflows run
   again. Runs that were stopped stay stopped.
 - **What a workflow says is always in quotes.** The question of a blank, the
-  words beside a box to fill in, the name of someone who may answer and the
-  message of a stop now stand in quotes in every sentence about a workflow, so
-  they cannot read as Sovra's own.
+  words beside a box to fill in, the name of someone who may answer, the name
+  of a phone and the message of a stop now stand in quotes in every sentence
+  about a workflow, so they cannot read as Sovra's own.

@@ -1214,7 +1214,7 @@ mod tests {
         );
         assert_eq!(
             no_from(Who::Me, ActedFrom::phone("Sam's phone")),
-            [Some("You said no from Sam's phone.".to_owned()), None]
+            [Some("You said no from \"Sam's phone\".".to_owned()), None]
         );
 
         let mut trial = Trial::new(asked_first("notify.show"));

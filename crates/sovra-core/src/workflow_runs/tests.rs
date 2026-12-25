@@ -1242,11 +1242,11 @@ fn the_stop_of_everything_says_who_did_it_and_from_where() {
     );
     assert_eq!(
         words(Who::Me, Some(phone())),
-        "Every workflow is stopped. You stopped them, from Sam's phone."
+        "Every workflow is stopped. You stopped them, from \"Sam's phone\"."
     );
     assert_eq!(
         words(sam(), Some(phone())),
-        "Every workflow is stopped. Sam stopped them, from Sam's phone."
+        "Every workflow is stopped. \"Sam\" stopped them, from \"Sam's phone\"."
     );
     // Nothing is claimed that Sovra no longer knows.
     assert_eq!(

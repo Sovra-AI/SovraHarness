@@ -1074,34 +1074,47 @@ fn whoever_acted_and_what_a_stop_says_stand_in_quotes_in_what_became_of_a_run() 
     let named = || Who::Person {
         name: PUT_IN_ITS_MOUTH.to_owned(),
     };
-    let here = ActedFrom::ThisComputer;
-    let why = StopReason::ByPerson {
-        by: named(),
-        from: here.clone(),
-    };
-    let started = StartedBy::ByHand {
-        by: named(),
-        from: here.clone(),
-    };
-    let mut said = vec![started.words(), why.words()];
-    for outcome in [
-        Outcome::StoppedByStep {
-            step: step("end"),
-            message: PUT_IN_ITS_MOUTH.to_owned(),
-        },
-        Outcome::Refused {
-            step: step("ask"),
-            by: named(),
-            from: here,
-        },
-        Outcome::Stopped { why },
+    // A phone says itself what it is called.
+    let phone = || ActedFrom::phone(PUT_IN_ITS_MOUTH);
+    let mut said = Vec::new();
+    for (by, from) in [
+        (named(), ActedFrom::ThisComputer),
+        (named(), phone()),
+        (Who::Me, phone()),
     ] {
-        said.push(outcome.words());
-        let tried = Outcome::Trial {
-            end: Box::new(outcome),
-            would_stop_at: 0,
+        let why = StopReason::ByPerson {
+            by: by.clone(),
+            from: from.clone(),
         };
-        said.push(tried.words());
+        let started = StartedBy::ByHand {
+            by: by.clone(),
+            from: from.clone(),
+        };
+        let everything = crate::workflow_runs::EverythingStopped {
+            stop: RunId::from("stop-1"),
+            by: by.clone(),
+            from: Some(from.clone()),
+        };
+        said.extend([started.words(), why.words(), everything.words()]);
+        for outcome in [
+            Outcome::StoppedByStep {
+                step: step("end"),
+                message: PUT_IN_ITS_MOUTH.to_owned(),
+            },
+            Outcome::Refused {
+                step: step("ask"),
+                by,
+                from,
+            },
+            Outcome::Stopped { why },
+        ] {
+            said.push(outcome.words());
+            let tried = Outcome::Trial {
+                end: Box::new(outcome),
+                would_stop_at: 0,
+            };
+            said.push(tried.words());
+        }
     }
     for line in said {
         assert!(line.contains(SWEARS), "{line}");

@@ -1037,6 +1037,10 @@ Three of these only put another back and cannot be steps.
   `stopping_everything_stops_every_run_and_refuses_starts_until_resumed`,
   `stopping_everything_holds_after_sovra_is_closed_and_opened_again`,
   `a_stop_that_sovra_died_on_still_holds_after_the_restart`.
+  Two limits. When the record of a stop of everything is gone altogether, Sovra cannot
+  notice that after a restart, and workflows run again. And Sovra cannot tell a record it
+  failed to read from one that is damaged, so in both cases everything stays stopped and
+  the person at this computer is asked whether to let workflows run again.
 - **Off holds after a restart.** Nothing carries runs on until every run of a workflow that
   is off has its stop saved. Tests:
   `a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart`,
@@ -1078,7 +1082,9 @@ Three of these only put another back and cannot be steps.
   no double quote inside quoted words
   ([`shown.rs`](../crates/sovra-core/src/workflows/shown.rs)). Whatever a workflow holds
   stands inside such quotes: a value, a blank's question, the words beside a box, the name
-  of someone who may answer, the message of a stop, and any name the checker refuses. One
+  of someone who may answer, the message of a stop, and any name the checker refuses. So
+  does the name of a phone, which comes from another device. The reasons file actions give
+  do not hold to this yet: a file's name with a quote in it can end its quotes there. One
   test puts words that speak as Sovra in every piece of text a stored workflow has, one at
   a time, and reads every sentence about it. Tests:
   `whatever_a_workflow_holds_stands_in_quotes_in_every_sentence_about_it`,

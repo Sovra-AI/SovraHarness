@@ -243,7 +243,7 @@ pub enum StartedBy {
 
 impl StartedBy {
     /// Who or what started the run, and from where, in a sentence on one
-    /// line: "You started it, from Sam's phone."
+    /// line: `You started it, from "Sam's phone".`
     pub fn words(&self) -> String {
         let said = match self {
             Self::ByHand { by, from } => {

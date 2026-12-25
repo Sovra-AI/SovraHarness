@@ -105,7 +105,7 @@ async fn an_answer_from_a_phone_counts_and_the_run_says_where_it_came_from() {
     ended(&driver, &run).await;
     assert_eq!(
         driver.run(&run).await.unwrap().status_words(),
-        "You said no from Sam's phone, so it ended."
+        "You said no from \"Sam's phone\", so it ended."
     );
 }
 
@@ -120,7 +120,7 @@ async fn a_stop_from_a_phone_says_so_whether_it_stops_one_run_or_a_workflow() {
     assert_eq!(ended(&driver, &run).await, stopped_from(phone()));
     assert_eq!(
         driver.run(&run).await.unwrap().status_words(),
-        "You stopped it, from Sam's phone."
+        "You stopped it, from \"Sam's phone\"."
     );
 
     let run = rig.press(&driver, "hello", "press-2").await;

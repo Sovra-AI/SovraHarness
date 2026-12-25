@@ -211,7 +211,7 @@ fn a_no_from_a_phone_ends_the_run_and_says_so() {
     );
     assert_eq!(
         ends(Who::Me, sams_phone(), false),
-        "You said no from Sam's phone, so it ended."
+        "You said no from \"Sam's phone\", so it ended."
     );
     assert_eq!(
         ends(sam(), here.clone(), false),
@@ -219,7 +219,7 @@ fn a_no_from_a_phone_ends_the_run_and_says_so() {
     );
     assert_eq!(
         ends(sam(), sams_phone(), false),
-        "It ended because \"Sam\" said no, from Sam's phone."
+        "It ended because \"Sam\" said no, from \"Sam's phone\"."
     );
     assert_eq!(
         ends(Who::Me, here.clone(), true),
@@ -227,7 +227,7 @@ fn a_no_from_a_phone_ends_the_run_and_says_so() {
     );
     assert_eq!(
         ends(Who::Me, sams_phone(), true),
-        "You said no from Sam's phone, so it ended. Nothing was changed."
+        "You said no from \"Sam's phone\", so it ended. Nothing was changed."
     );
     assert_eq!(
         ends(sam(), here, true),
@@ -235,7 +235,7 @@ fn a_no_from_a_phone_ends_the_run_and_says_so() {
     );
     assert_eq!(
         ends(sam(), sams_phone(), true),
-        "Ended because \"Sam\" said no, from Sam's phone. Nothing was changed."
+        "Ended because \"Sam\" said no, from \"Sam's phone\". Nothing was changed."
     );
 }
 
@@ -253,7 +253,7 @@ fn a_stop_from_a_phone_is_the_stop_the_run_ends_with() {
     assert_eq!(run.state().stopped(), Some(&why));
     assert_eq!(
         run_view(&run.state(), &run.definition).status,
-        "Stopping. You stopped it, from Sam's phone."
+        "Stopping. You stopped it, from \"Sam's phone\"."
     );
     // It ends for the reason it was stopped, the place included: an ending
     // that leaves the phone out is not this run's ending.
@@ -274,7 +274,7 @@ fn a_stop_from_a_phone_is_the_stop_the_run_ends_with() {
     assert_eq!(run.state().outcome(), Some(&Outcome::Stopped { why }));
     assert_eq!(
         run_view(&run.state(), &run.definition).status,
-        "You stopped it, from Sam's phone."
+        "You stopped it, from \"Sam's phone\"."
     );
 
     // Every sentence for a stop, at this computer and not.
@@ -296,7 +296,7 @@ fn a_stop_from_a_phone_is_the_stop_the_run_ends_with() {
     assert_eq!(words(sam(), here), "It was stopped by \"Sam\".");
     assert_eq!(
         words(sam(), sams_phone()),
-        "It was stopped by \"Sam\", from Sam's phone."
+        "It was stopped by \"Sam\", from \"Sam's phone\"."
     );
 }
 
