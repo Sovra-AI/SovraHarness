@@ -21,9 +21,9 @@ use sovra_core::artifacts::ArtifactVersion;
 use sovra_core::models::InterfaceScale;
 use sovra_core::skills::{SkillEvent, builtin_skills};
 use sovra_core::workflow_desk::{
-    Asked, ChangeKind, DeskCommand, DeskEvent, DeskRecord, DeskRefusal, KeptWhy, PersonAt,
-    Proposal, Proposer, Settled, Tried, ViewParts, WorkflowRow, WorkflowView, evaluate_proposal,
-    saved_text, view, widened_words,
+    Asked, ChangeKind, DeskCommand, DeskEvent, DeskFailure, DeskRecord, DeskRefusal, KeptWhy,
+    PersonAt, Proposal, Proposer, Settled, Tried, ViewParts, WorkflowRow, WorkflowView,
+    evaluate_proposal, saved_text, view, widened_words,
 };
 use sovra_core::workflows::{
     ActionName, AskKind, Definition, DoStep, Edit, FlowRect, FlowScene, IfStep, Input, Place,
@@ -843,6 +843,7 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                 DeskEvent::Failed {
                     id: None,
                     request_id: None,
+                    kind: DeskFailure::NotDone,
                     message: "Sovra could not open your workflows.".to_owned(),
                 },
             );
@@ -2785,6 +2786,7 @@ fn the_pane_closes_when_its_workflow_is_deleted_somewhere_else(cx: &mut TestAppC
         DeskEvent::Failed {
             id: Some(model.id()),
             request_id: None,
+            kind: DeskFailure::NotDone,
             message: "Sovra cannot read this workflow's file.".to_owned(),
         },
     );

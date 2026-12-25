@@ -22,7 +22,9 @@ use sovra_core::development::UiRequest;
 use sovra_core::group::DeviceId;
 use sovra_core::models::InterfaceScale;
 use sovra_core::remote_control::{PairedPhone, RemoteCommand, RemoteEvent, RemoteState};
-use sovra_core::workflow_desk::{Asked, DeskCommand, DeskEvent, DeskRefusal, PersonAt, Proposer};
+use sovra_core::workflow_desk::{
+    Asked, DeskCommand, DeskEvent, DeskFailure, DeskRefusal, PersonAt, Proposer,
+};
 use sovra_core::workflows::{
     BuiltinAction, Comparison, Edit, Input, Reference, SequenceRef, Slot, Step, Template, Value,
     WaitFor, When,
@@ -1440,6 +1442,7 @@ fn a_save_that_fails_says_so_and_the_same_box_can_be_saved_again(cx: &mut TestAp
         DeskEvent::Failed {
             id: Some(model.id()),
             request_id: None,
+            kind: DeskFailure::NotDone,
             message: "Sovra could not save that. Try again.".to_owned(),
         },
     );

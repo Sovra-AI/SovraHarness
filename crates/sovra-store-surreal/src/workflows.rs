@@ -191,7 +191,7 @@ pub(crate) const COUNT_RUNS: &str = "SELECT count() AS total FROM workflow_run W
 /// no number, and held nothing a list of runs needs; the second did not say
 /// who or what started a run. Raise it whenever what a row holds changes, and
 /// every older row is worked out again at the next open.
-const INDEX_FORM: i64 = 3;
+pub(crate) const INDEX_FORM: i64 = 3;
 
 /// How many runs are looked up at a time when rows are brought up to date.
 const REINDEX_BATCH: usize = 100;
@@ -435,6 +435,15 @@ struct ReadRows {
 }
 
 impl ReadRows {
+    /// The entry the run started with, when that one can be read, whatever
+    /// became of the rest.
+    fn first_entry(&self) -> Option<JournalEntry> {
+        self.entries
+            .first()
+            .filter(|row| row.position == 0)
+            .and_then(|row| serde_json::from_str(&row.json).ok())
+    }
+
     /// The journal these rows hold. Refused when an entry's text is no
     /// longer an entry, or the head's hash is no longer a hash.
     fn journal(self) -> Result<StoredJournal, WorkflowError> {
@@ -626,7 +635,7 @@ const LATEST_AT_ONCE: usize = 50;
 
 /// [`LIST_RUNS`] for the newest run of the workflow bound as `workflow_`
 /// and `place`.
-fn latest_run(place: usize) -> String {
+pub(crate) fn latest_run(place: usize) -> String {
     let statement = LIST_RUNS
         .replace("$workflow", &format!("$workflow_{place}"))
         .replace("$limit", "1");
@@ -791,6 +800,7 @@ impl SurrealStore {
             };
             let count = rows.count;
             let last = rows.last.clone();
+            let first = rows.first_entry();
             // Sound means what it means to a driver: every entry reads, and
             // the core's own `load` takes the journal with its head.
             let state = rows.journal().ok().map(|journal| {
@@ -804,8 +814,11 @@ impl SurrealStore {
                     // list says so in the core's own word for it. What its
                     // entries still show of how the run started is kept, and
                     // failing that what the row has held since the run began.
-                    let entries = unsound.map(|(journal, _)| journal.entries);
-                    let mut index = RunIndex::of(&fold(entries.as_deref().unwrap_or_default()));
+                    let entries = unsound.map_or_else(
+                        || first.into_iter().collect(),
+                        |(journal, _)| journal.entries,
+                    );
+                    let mut index = RunIndex::of(&fold(&entries));
                     index.summary = RunSummary::Damaged;
                     index.trigger = index
                         .trigger

@@ -1639,6 +1639,7 @@ fn a_new_workflow_is_listed_opened_and_matched_to_its_request() {
     state.apply(&DeskEvent::Failed {
         id: None,
         request_id: Some(3),
+        kind: DeskFailure::NotDone,
         message: "Sovra could not save this workflow.".into(),
     });
     assert_eq!(
@@ -1731,6 +1732,7 @@ fn what_the_helper_made_or_was_refused_is_never_taken_for_the_persons() {
     state.apply(&DeskEvent::Failed {
         id: None,
         request_id: Some(helper_request_id(6)),
+        kind: DeskFailure::NotDone,
         message: "Sovra could not save this workflow.".into(),
     });
     assert_eq!(state.refusal, None);
@@ -1996,9 +1998,11 @@ fn the_helper_is_told_what_the_event_says() {
         HelperAnswer::from_event(DeskEvent::Failed {
             id: None,
             request_id: None,
+            kind: DeskFailure::Gone,
             message: "Sovra could not save this change.".into()
         }),
         HelperAnswer::Failed {
+            kind: DeskFailure::Gone,
             message: "Sovra could not save this change.".into()
         }
     );
