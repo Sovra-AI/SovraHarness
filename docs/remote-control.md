@@ -985,7 +985,7 @@ workflows yet. Make one on your computer, or describe a task in a chat."
 | `under` | Null, or the **If** a step stands in and which of its two lists. `part` is `then` or `otherwise`. Write `words` once above the first step of each list, for another value too |
 | `text` | The step as a sentence. One over 2,000 characters ends in `…` and `cut` is true |
 | `marks` | `cannot_be_undone`, `leaves_this_computer` or `asks_you_first`. Show `words` beside the step, for another value too. Never a colour alone |
-| `notes` | What is to be known about that step. `kind` is `fill_in` ("To fill in"), `fix` ("To fix") or `worth_knowing` ("Worth knowing"); for another value show the text alone. The first two stop the workflow being tried and turned on. The outer `notes` are about no one step: the start, a limit, the workflow as a whole |
+| `notes` | What is to be known about that step. `kind` is `fill_in` ("To fill in"), `fix` ("To fix") or `worth_knowing` ("Worth knowing"); for another value show the text alone. The first two stop the workflow being tried and turned on. The outer `notes` are about no one step: the start, a limit, the workflow as a whole. **Neither list has a fixed length**: a step can have several for each of its fields, and none is left out. `to_fix` and `turn_on.reasons` are short lists of the same: five at most, then one that says how many more there are |
 | `can_do` | **What this can do.** Show all four lists under "It reads", "It can change", "It can send to" and "It will ask", and write "Nothing", "Nothing", "Nowhere" and "Never" for an empty one. It is never cut |
 | `can_now_do_more` | What it can do now that the version in use could not. Empty when that is nothing, and when `in_use.not_read` says why nobody knows |
 | `helper_built` | It was never on, and Sovra's helper made or changed parts of it |
@@ -1510,6 +1510,7 @@ What was done from a phone says so, in Sovra's sentences:
 | A text in a form | 4,000 characters |
 | `to` of an assumption | 500 characters |
 | Tries of one workflow | 3 at once, 100 a day |
+| `notes` of a workflow | No fixed number. The largest workflow Sovra reads, full of them, is an answer of about 4 MB, under the 8 MiB of every answer |
 
 ### What a phone app has to get right
 

@@ -693,6 +693,82 @@ fn a_workflows_own_words_are_marked_as_such_wherever_they_are() {
     );
 }
 
+/// `notes` holds every finding, and a workflow can have one for each field and
+/// each fault of it. The largest workflows Sovra reads, full of them, are
+/// still answers a phone can be sent, with room for the envelope around them.
+#[test]
+fn the_largest_workflows_full_of_faults_fit_in_one_answer() {
+    let size = |definition: &Definition| serde_json::to_string(definition).unwrap().len();
+    let of = |fields: &dyn Fn(usize) -> (String, Input), steps: usize| {
+        let mut definition = Definition::draft(id("b"), "Full of faults");
+        definition.steps = (0..steps)
+            .map(|step| act(&format!("s{step}"), "chat.say", &[]))
+            .collect();
+        for at in 0.. {
+            let (name, give) = fields(at);
+            let Step::Do(step) = &mut definition.steps[at % steps] else {
+                panic!("a Do")
+            };
+            step.inputs.insert(name.clone(), give);
+            // Counting the whole of it for every field takes too long.
+            if at % 64 == 0 || steps == 1 {
+                let so_far = size(&definition);
+                if so_far > crate::workflows::MAX_DEFINITION_BYTES - 4 * 1024 {
+                    let Step::Do(step) = &mut definition.steps[at % steps] else {
+                        panic!("a Do")
+                    };
+                    step.inputs.remove(&name);
+                    break;
+                }
+            }
+        }
+        definition
+    };
+    let hidden = |many: usize| "\u{200b}".repeat(many);
+    let cases = [
+        (
+            "many small fields",
+            of(&|at| (format!("f{at}"), text(&hidden(1))), 200),
+        ),
+        (
+            "many fields that sound like a secret",
+            of(&|at| (format!("token{at}"), text(&hidden(1))), 200),
+        ),
+        (
+            "a few fields with names nobody can read",
+            of(&|at| (format!("token{at}{}", hidden(20_000)), text("x")), 1),
+        ),
+        (
+            "one field with a name of line breaks, each written out as a mark",
+            of(
+                &|at| (format!("token{at}{}", "\n".repeat(120_000)), text("x")),
+                1,
+            ),
+        ),
+        (
+            "one field with a name as long as a workflow",
+            of(&|at| (format!("token{at}{}", hidden(80_000)), text("x")), 1),
+        ),
+    ];
+    for (case, definition) in cases {
+        let kept = size(&definition);
+        assert!(kept <= crate::workflows::MAX_DEFINITION_BYTES, "{case}");
+        let page = with_view(shown(&seen(&definition, &DeskRecord::default())), None);
+        let notes: usize = page["workflow"]["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|step| step["notes"].as_array().unwrap().len())
+            .sum();
+        let sent = page.to_string().len();
+        assert!(notes > 0, "{case}");
+        assert!(
+            sent < super::super::MAX_RESPONSE_BYTES - 64 * 1024,
+            "{case}: {sent} bytes with {notes} notes"
+        );
+    }
+}
+
 #[test]
 fn something_that_is_gone_says_so_in_place_of_itself() {
     let page = gone(
