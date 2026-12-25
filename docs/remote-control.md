@@ -800,6 +800,10 @@ at any time.
 - **Something that is gone is not an error.** `workflow`, `runs`, `run` or `question`
   is then null, and `gone` says why in a sentence.
 - **`busy`** means Sovra is still starting up or is busy reading. Ask again shortly.
+  `workflows` and `workflow` are answered while Sovra starts, with `runs.state` or the
+  buttons' reasons saying so; the others are `busy` until it has.
+- **`storage_unavailable`** means it could not be read, or that this computer cannot run
+  workflows. Show the message. For a read, `outcome_unknown` means that it took too long.
 - **How often to ask:** every 2 seconds while something in progress is open on
   screen, every 15 seconds for anything else on screen, and never in the background.
 - Times are milliseconds since 1970 in fields that end in `_ms`.
@@ -843,7 +847,8 @@ page.
 ```
 
 Workflows with an open question come first, then the one changed last. All of them
-are in the one answer. Sovra keeps at most 500.
+are in the one answer. Sovra keeps at most 500. When there are none, say "You have no
+workflows yet. Make one on your computer, or describe a task in a chat."
 
 | Field | Meaning, and what to show |
 | --- | --- |
@@ -951,7 +956,8 @@ are in the one answer. Sovra keeps at most 500.
 
 `run` starts the version **in use**. When `changes_not_in_use` is true, what is on
 screen is not that version, so `run.can` is false and `reason` says to turn it on as
-it is first.
+it is first. While everything is stopped neither `try` nor `run` can be pressed, and
+`overall.stopped` in the list has the stop to end.
 
 #### `workflow_runs`
 
@@ -984,8 +990,8 @@ it is first.
 
 Send `next` as `after` for the page that follows. Null means nothing is older.
 `older` counts what comes after this page. `not_started` lists starts that did not
-happen, the newest first, at most 50, and is empty on every page but the first.
-`started_at_ms` is null for a run that waits its turn.
+happen, the newest first, at most 50, and is empty on every page but the first. A run
+with `waiting_its_turn` has not begun: `started_at_ms` is when it was asked for.
 
 #### `workflow_run`
 
@@ -1031,7 +1037,9 @@ happen, the newest first, at most 50, and is empty on every page but the first.
 
 **The steps are those of the version the run was made from.** An older run shows its
 own steps, never today's. `same_as_now` says whether the workflow is still that
-version. When Sovra no longer has the version, `steps` is empty and `trouble` says so.
+version. When Sovra no longer has the version, `steps` is empty, `trouble` says so, and
+the text in `name` can be empty: show "A workflow". When the beginning of a run's history
+can no longer be read, `workflow`, `started` and `started_at_ms` are null.
 
 | `state` | `words` |
 | --- | --- |
@@ -1105,7 +1113,8 @@ arrives.
 #### `workflow_questions` and `workflow_question`
 
 `workflow_questions` answers `{"view", "questions", "more"}`: at most 100, the one
-that runs out of time first at the top, and how many are not in the list.
+that runs out of time first at the top, and how many are not in the list. Those cannot
+be read by name either until others are answered: say "3 more on your computer".
 `workflow_question` answers `{"view", "question", "gone"}`. One question:
 
 ```json
@@ -1149,7 +1158,7 @@ that runs out of time first at the top, and how many are not in the list.
 | `about.leaves_this_computer` | "Leaves this computer" |
 | `simulated` | A try asks it. Head it "Simulated". The answer counts only for the try and changes nothing |
 | `you_may_answer` | When false, show `who_may_answer` and no buttons |
-| `expires_at_ms`, `then` | When it runs out of time, and what happens then: `refuse`, `carry_on` or `ask_someone_else`. Show `then.words`, for another value too: it also says who is asked next. Both are null for a step that went wrong, which waits as long as it takes |
+| `expires_at_ms`, `then` | When it runs out of time, by the computer's clock, so show the day and time and do not count down. What happens then: `refuse`, `carry_on` or `ask_someone_else`. Show `then.words`, for another value too: it also says who is asked next. Both are null for a step that went wrong, which waits as long as it takes |
 
 **Show all of `about` above the buttons.** Head it "If you say yes" beside `asks`, and
 "What this step does" beside `trouble`. The workflow's own question can say anything;
@@ -1304,10 +1313,16 @@ An `error` instead of a `result` means what it means for every other request:
 | `code` | Here |
 | --- | --- |
 | `invalid_request` | The request does not have the form written here. Nothing was done |
-| `stale_session` | Nothing was done. Say Hello again |
-| `busy` | Nothing was done. Ask again shortly |
+| `stale_session` | Nothing was done. Say Hello again, and let the person press again |
+| `busy` | Nothing was done. Let the person press again shortly |
+| `storage_unavailable` | Nothing was done. Show the message |
 | `disabled` with `detail.window_closed` | Only for `approve_plan`. Nothing was approved, and the plan still waits |
+| `disabled` without it | Phone control was switched off on the computer. Nothing was done |
 | `outcome_unknown` | No answer in 12 seconds. It may have been done, so read before the person presses again |
+
+After any of these but `outcome_unknown`, the `press` was not used up. The next press can
+have the same name or a new one. After `outcome_unknown`, as after no answer at all, it
+has to be the same.
 
 ### The plan on a phone
 
@@ -1346,7 +1361,7 @@ with a plan. In the [`messages`](#record-reads-data) read, that message has a fi
 | `standing.kind` | Meaning |
 | --- | --- |
 | `waiting` | It waits for the person |
-| `approved` | **Build it** was pressed, and the workflow is not made yet |
+| `approved` | **Build it** was pressed, and the workflow is not made yet. Read the chat every 2 seconds while it is written |
 | `built` | Its workflow was made. `workflow` is its `id`: offer **Open the workflow** |
 | `declined` | **Not now** was pressed |
 | `replaced` | A newer plan in this chat took its place |
@@ -1368,7 +1383,7 @@ with a plan. In the [`messages`](#record-reads-data) read, that message has a fi
 }
 ```
 
-`to` is one line of 1 to 500 characters. One approval makes one workflow. Only this
+`chat` is the `chat` of the `messages` answer. `to` is one line of 1 to 500 characters. One approval makes one workflow. Only this
 act, or the button on the computer, approves a plan. Writing "yes" or "Build it" in
 the chat does not.
 
@@ -1378,7 +1393,16 @@ helper. While it is closed, `approve_plan` is answered `disabled` with
 build this." The plan can still be read, and `decline_plan` still works. **Change the
 plan** begins a message with `Change the plan: ` for the person to finish and send.
 
-What is built is a draft, and it is off.
+Two more of the card's buttons send an ordinary message in that chat, so they need the
+window too:
+
+| When | Button | The message |
+| --- | --- | --- |
+| It is still `approved` and nothing is being written in the chat | **Carry on** | `Build it` |
+| It is `forgotten` | **Ask for it again** | `Show me the plan for this again.` |
+
+What is built is a draft, and it is off. Once `standing.kind` is `built`, the helper goes
+on filling in its steps: read `workflow` every 2 seconds while the chat is being written.
 
 ### Where something was done
 

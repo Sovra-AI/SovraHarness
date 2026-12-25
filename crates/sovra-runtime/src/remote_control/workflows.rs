@@ -798,7 +798,9 @@ impl Shared {
 
     async fn turn_off(&self, id: WorkflowId, by: PersonAt) -> Went {
         match self.person.carry_out(DeskCommand::TurnOff { id, by }).await {
-            DeskEvent::TurnedOff { .. } => Went::done("It is off."),
+            // The desk has nothing to show of one whose file cannot be read,
+            // and answers with the list. It is off all the same.
+            DeskEvent::TurnedOff { .. } | DeskEvent::Listed { .. } => Went::done("It is off."),
             DeskEvent::Refused { refusal, .. } => Went::refused(WhyNot::Gone, refusal.words()),
             other => desk_failed(other),
         }

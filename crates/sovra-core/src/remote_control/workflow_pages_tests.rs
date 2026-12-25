@@ -571,6 +571,23 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
         assert_eq!(starting["workflow"][button]["reason"], STILL_STARTING);
     }
     assert_eq!(starting["workflow"]["questions"], json!([]));
+
+    // While everything is stopped neither would start, so neither is offered.
+    // Turning on is another thing, and is judged as it always is.
+    let mut stopped = overview();
+    stopped.standing.everything_stopped = Some(EverythingStopped {
+        stop: RunId::from("run-stop-1"),
+        by: Who::Me,
+        from: Some(ActedFrom::ThisComputer),
+    });
+    let page = workflow(
+        &seen(&definition, &tried(&definition)),
+        RunsNow::Ready(&stopped),
+        &builtin_actions(),
+        &LocalZone::utc(),
+    );
+    assert_eq!(page["workflow"]["try"]["reason"], ALL_STOPPED);
+    assert_eq!(page["workflow"]["turn_on"]["can"], true);
 }
 
 #[test]

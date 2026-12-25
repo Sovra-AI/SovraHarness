@@ -238,6 +238,8 @@ pub struct RunsBeside {
 
 /// What a phone says while Sovra reads its runs back.
 pub const STILL_STARTING: &str = crate::workflow_runs::STARTING_UP;
+/// Why nothing starts while everything is stopped.
+pub const ALL_STOPPED: &str = "Every workflow is stopped until you let them run again.";
 
 impl RunsNow<'_> {
     fn overview(&self) -> Option<&RunsBeside> {
@@ -253,6 +255,18 @@ impl RunsNow<'_> {
             Self::Ready(_) => None,
             Self::Starting => Some(STILL_STARTING),
             Self::Unavailable(why) => Some(why),
+        }
+    }
+
+    /// Why neither a run nor a try would start now, when neither would.
+    fn nothing_starts(&self) -> Option<&str> {
+        let stopped = self
+            .overview()
+            .is_some_and(|overview| overview.standing.everything_stopped.is_some());
+        if stopped {
+            Some(ALL_STOPPED)
+        } else {
+            self.cannot()
         }
     }
 
@@ -455,7 +469,7 @@ pub fn on_as_it_is(view: &WorkflowView) -> bool {
 fn may_be_pressed(view: &WorkflowView, runs: RunsNow<'_>) -> (Value, Value, Value) {
     let refused = |reason: &str, to_fix: &[String]| json!({ "can": false, "reason": reason, "to_fix": to_fix });
     let allowed = || json!({ "can": true, "reason": null, "to_fix": [] });
-    let may = |judged: Result<(), Value>| match (judged, runs.cannot()) {
+    let may = |judged: Result<(), Value>| match (judged, runs.nothing_starts()) {
         (Err(refused), _) => refused,
         (Ok(()), Some(why)) => refused(why, &[]),
         (Ok(()), None) => allowed(),
