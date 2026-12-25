@@ -1670,9 +1670,11 @@ fn unsaved_text_survives_opening_another_step(cx: &mut TestAppContext) {
     stage.show(cx, of("read"));
     stage.nothing(cx, |window, _| {
         assert_eq!(value(window, "workflow-step-input-file"), "a/b");
+        // Enter would only refuse the same words again, so nothing says that it
+        // saves them.
         assert_eq!(
             label(window, "workflow-step-input-file-unsaved"),
-            "Not saved yet. Press Enter or leave this box to save it."
+            "Not saved. Change it, then press Enter or leave this box to save it."
         );
         assert!(there(window, "workflow-step-input-file-problem"));
     });
