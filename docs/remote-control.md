@@ -819,7 +819,7 @@ page.
       "id": "art-1765350000000-4",
       "name": {"quoted": "File my invoices"},
       "on": true,
-      "ready": true,
+      "next": null,
       "changes_not_in_use": false,
       "suggestions": 0,
       "questions": 1,
@@ -848,7 +848,7 @@ are in the one answer. Sovra keeps at most 500.
 | --- | --- |
 | `name` | Two workflows with one name are told apart by a number after it |
 | `on` | "On" or "Off", as a word |
-| `ready` | It could be turned on as it is: nothing is left to fill in or fix, it was tried, and no suggestion waits. When false: "Not ready yet" |
+| `next` | What is left to do before it is in use as it is, `{"kind": "try", "words": "Ready to try"}`, or null when it is on and unchanged. `kind` is `finish` ("Not ready yet"), `try` ("Ready to try") or `turn_on` ("Ready to turn on"). Show `words`, for another kind too |
 | `changes_not_in_use` | On, and changed since. "Changes not in use yet" |
 | `suggestions` | 0, or 1 when any change Sovra's helper suggests waits for an answer: "A change is waiting for you on your computer". The answer about one workflow has their number |
 | `questions` | Open questions, those of tries included. Above 0: "Needs you" |

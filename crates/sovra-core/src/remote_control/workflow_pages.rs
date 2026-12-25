@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::workflows::is_name;
@@ -317,8 +318,53 @@ impl RunsOverview {
 // The list
 // ---------------------------------------------------------------------------
 
-/// Every workflow as a row, the ones that need the person first.
-pub fn workflows(rows: &[WorkflowRow], runs: RunsNow<'_>) -> Value {
+/// What is left to do before a workflow is in use as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NextStep {
+    /// Something is still to fill in or fix.
+    Finish,
+    /// It has not been tried as it is, or the try did not work.
+    Try,
+    TurnOn,
+}
+
+impl NextStep {
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Finish => "Not ready yet",
+            Self::Try => "Ready to try",
+            Self::TurnOn => "Ready to turn on",
+        }
+    }
+
+    /// The next step for the workflow in `view`, or `None` when it is on as
+    /// it is.
+    pub fn of(view: &WorkflowView) -> Option<Self> {
+        if on_as_it_is(view) {
+            None
+        } else if !view.report.is_ready() {
+            Some(Self::Finish)
+        } else if view
+            .in_use
+            .as_ref()
+            .is_some_and(|used| used.hash == view.hash)
+            || view.tried.as_ref().is_some_and(|tried| tried.worked)
+        {
+            Some(Self::TurnOn)
+        } else {
+            Some(Self::Try)
+        }
+    }
+}
+
+/// Every workflow as a row, the ones that need the person first. `next` holds
+/// what is left to do for each that is not on as it is.
+pub fn workflows(
+    rows: &[WorkflowRow],
+    next: &BTreeMap<WorkflowId, NextStep>,
+    runs: RunsNow<'_>,
+) -> Value {
     let overview = runs.overview();
     let open = |row: &WorkflowRow| overview.map_or(0, |overview| overview.count_of(&row.id));
     let mut ordered: Vec<&WorkflowRow> = rows.iter().collect();
@@ -336,7 +382,10 @@ pub fn workflows(rows: &[WorkflowRow], runs: RunsNow<'_>) -> Value {
                 "id": row.id,
                 "name": name(&row.shown_as),
                 "on": row.on,
-                "ready": row.ready,
+                "next": next.get(&row.id).map(|next| json!({
+                    "kind": next,
+                    "words": next.words(),
+                })),
                 "changes_not_in_use": row.changes_not_in_use,
                 "suggestions": usize::from(row.proposal_waiting),
                 "questions": open(row),
