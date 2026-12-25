@@ -36,5 +36,8 @@
   `sovra --stop-agents` says the same.
 - **A workflow on the Artifacts page reads as its steps.** It is shown in the
   sentences its own page uses, and **Open workflow** takes you there.
+- **Before a workflow is deleted, Sovra says what goes with it.** The history of
+  its runs is deleted too. The files, folders and notes they made stay, and so
+  does its chat.
 - **A long step can be closed from its end.** **Done** is beside **Remove this
   step**, and a question about unsaved text is brought into view.

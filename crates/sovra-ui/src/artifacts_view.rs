@@ -2090,6 +2090,17 @@ impl ArtifactsView {
             })
             .when(!self.editing, |detail| detail.child(actions))
             .children(
+                (self.confirm_delete && artifact.kind == ArtifactKind::Workflow).then(|| {
+                    crate::workflow_panel::parts::said(
+                        "artifact-delete-history",
+                        crate::workflow_panel::words::DELETES_THE_HISTORY,
+                        gpui_kit::Role::Note,
+                        crate::workflow_panel::parts::Tone::Plain,
+                        cx,
+                    )
+                }),
+            )
+            .children(
                 self.build_status(&artifact.id, cx)
                     .map(|message| {
                         div()

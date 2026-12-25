@@ -217,7 +217,7 @@ fn a_saved_workflow_reads_as_its_steps_and_opens_in_its_own_place(cx: &mut TestA
 /// A workflow Sovra cannot read is not hidden: it shows the text it was saved as.
 #[gpui_kit::test]
 fn a_workflow_sovra_cannot_read_shows_its_saved_text(cx: &mut TestAppContext) {
-    let (client, _commands, events) = Client::loopback();
+    let (client, commands, events) = Client::loopback();
     cx.update(|cx| {
         sovra_ui::init(client, cx);
         Theme::change(ThemeMode::Dark, None, cx);
@@ -247,6 +247,25 @@ fn a_workflow_sovra_cannot_read_shows_its_saved_text(cx: &mut TestAppContext) {
         assert_eq!(preview.label(), Some("{ \"half\": a file"));
         // Its own page says what is wrong with it.
         assert!(window.try_find("artifact-open-workflow").is_some());
+
+        // Before the last press of Delete, what goes with it is said.
+        assert!(window.try_find("artifact-delete-history").is_none());
+        window.click("artifact-delete", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("artifact-delete-history").label(),
+            Some(
+                "The history of its runs is deleted too. The files, folders and notes they made \
+                 stay, and so does its chat."
+            )
+        );
+        window.click("artifact-delete", cx);
     })
     .expect("the window is open");
+    let deletes = std::iter::from_fn(|| commands.try_recv().ok())
+        .filter(|command| {
+            matches!(command, Command::Artifacts(ArtifactCommand::Delete { id }) if id == "art-2-0")
+        })
+        .count();
+    assert_eq!(deletes, 1, "the first press deletes nothing");
 }

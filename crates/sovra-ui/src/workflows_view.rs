@@ -1045,6 +1045,15 @@ fn row(
                     })),
                 ),
         )
+        .children(armed.then(|| {
+            parts::said(
+                ("workflows-row-history", at),
+                words::DELETES_THE_HISTORY,
+                Role::Note,
+                Tone::Plain,
+                cx,
+            )
+        }))
         .into_any_element()
 }
 

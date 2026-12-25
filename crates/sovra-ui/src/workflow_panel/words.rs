@@ -16,6 +16,11 @@ use sovra_core::workflow_runs::LatestRun;
 use sovra_core::workflows::{Sentence, StepId, in_quotes};
 use sovra_core::{LocalZone, Timestamp};
 
+/// Said wherever a workflow can be deleted, before the last press.
+pub(crate) const DELETES_THE_HISTORY: &str = "The history of its runs is deleted too. The files, \
+                                              folders and notes they made stay, and so does its \
+                                              chat.";
+
 /// What a line break inside a workflow's own text is shown as.
 const BREAK: &str = " \u{21b5} ";
 

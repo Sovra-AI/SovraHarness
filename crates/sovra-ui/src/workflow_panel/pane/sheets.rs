@@ -509,6 +509,15 @@ impl WorkflowPane {
                 Tone::Plain,
                 cx,
             ))
+            // At both questions: this is what the person cannot get back, and
+            // what they need not fear for.
+            .child(parts::said(
+                "workflow-delete-runs",
+                words::DELETES_THE_HISTORY,
+                Role::Note,
+                Tone::Plain,
+                cx,
+            ))
             .child(
                 row.child(
                     design::button("workflow-delete-yes", yes, cx)

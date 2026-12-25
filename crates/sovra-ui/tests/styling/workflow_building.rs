@@ -860,6 +860,11 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                     "Click again to delete An old one",
                     "{where_}"
                 );
+                assert_eq!(
+                    label(window, ("workflows-row-history", 0usize)),
+                    HISTORY,
+                    "{where_}"
+                );
                 window.click(("workflows-row-delete", 0usize), cx);
             });
             assert_eq!(
@@ -2681,6 +2686,9 @@ fn versions_are_listed_newest_first_and_one_is_restored_after_asking(cx: &mut Te
     });
 }
 
+const HISTORY: &str = "The history of its runs is deleted too. The files, folders and notes they \
+                       made stay, and so does its chat.";
+
 #[gpui_kit::test]
 fn delete_asks_twice_and_a_workflow_that_is_on_is_turned_off_first(cx: &mut TestAppContext) {
     for size in [(1600., 1000., 100), (640., 420., 200)] {
@@ -2724,12 +2732,14 @@ fn delete_asks_twice_and_a_workflow_that_is_on_is_turned_off_first(cx: &mut Test
                 "{where_}: {ask}"
             );
             assert_eq!(label(window, "workflow-delete-yes"), "Delete", "{where_}");
+            assert_eq!(label(window, "workflow-delete-runs"), HISTORY, "{where_}");
             press(window, "workflow-delete-yes", cx);
         });
         assert_eq!(desk.sent(), [], "the first yes deletes nothing at {where_}");
         desk.with(cx, |window, cx| {
             let sure = label(window, "workflow-delete-sure");
             assert!(sure.starts_with("Are you sure?"), "{where_}: {sure}");
+            assert_eq!(label(window, "workflow-delete-runs"), HISTORY, "{where_}");
             assert_eq!(
                 label(window, "workflow-delete-yes"),
                 "Yes, delete it",
