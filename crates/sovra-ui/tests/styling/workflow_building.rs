@@ -729,7 +729,7 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
             let draft = Model::new("d", "Water the plants", &[add(0, unfinished("tell"))]);
             let broken = WorkflowRow {
                 on: true,
-                ready: false,
+                next: None,
                 problem: Some("Sovra cannot read this workflow's file.".to_owned()),
                 ..Model::new("e", "An old one", &[]).row()
             };
@@ -751,8 +751,8 @@ fn the_list_is_looked_for_then_empty_then_shows_every_workflow_and_its_state(
                 for (at, name) in [
                     "An old one. On. Sovra cannot read this workflow's file.",
                     "File my invoices. On. Changes not in use yet. Open this workflow",
-                    "Morning summary. Off. Ready. Open this workflow",
-                    "Tell me about the washing. Off. A change is waiting for you. Not ready yet. \
+                    "Morning summary. Off. Ready to turn on. Open this workflow",
+                    "Tell me about the washing. Off. A change is waiting for you. Ready to turn on. \
                      Open this workflow",
                     "Water the plants. Off. Not ready yet. Open this workflow",
                 ]
@@ -1338,7 +1338,12 @@ fn turning_on_is_blocked_with_its_reasons_then_allowed(cx: &mut TestAppContext) 
     let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
     let mut model = Model::new("w1", "Tell me", &[add(0, unfinished("tell"))]);
     desk.open(cx, &model);
-    let blockers = model.view().turn_on_blockers.clone();
+    let blockers = model
+        .view()
+        .turn_on_words()
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
     assert_eq!(blockers.len(), 2, "one for each blank: {blockers:?}");
     desk.with(cx, |window, cx| {
         assert_eq!(
@@ -2802,9 +2807,9 @@ fn a_workflow_opens_in_its_own_chat_and_no_other_chat_shows_it(cx: &mut TestAppC
 #[test]
 fn the_fixture_workflows_are_what_the_tests_say_they_are() {
     let ready = Model::new("a", "A", &[add(0, wait("pause")), add(1, stop("end"))]);
-    assert_eq!(ready.view().turn_on_blockers, Vec::<String>::new());
+    assert_eq!(ready.view().turn_on_words(), Vec::<String>::new());
     let said = Model::new("n", "N", &[add(0, notify("tell"))]);
-    assert_eq!(said.view().turn_on_blockers, Vec::<String>::new());
+    assert_eq!(said.view().turn_on_words(), Vec::<String>::new());
     let draft = Model::new("b", "B", &[add(0, unfinished("tell"))]);
     assert_eq!(draft.view().report.errors().count(), 2);
     let empty = Model::new("c", "C", &[]);

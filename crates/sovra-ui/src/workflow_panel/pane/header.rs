@@ -365,7 +365,12 @@ impl WorkflowPane {
                         .iter()
                         .enumerate()
                         .map(|(at, reason)| {
-                            parts::signed(("workflow-blocker", at), Sign::ToFix, reason.clone(), cx)
+                            parts::signed(
+                                ("workflow-blocker", at),
+                                Sign::ToFix,
+                                reason.text.clone(),
+                                cx,
+                            )
                         }),
                 )
                 .into_any_element(),

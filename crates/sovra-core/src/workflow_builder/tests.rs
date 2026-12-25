@@ -622,7 +622,7 @@ fn words_from_every_part_of_a_workflow_are_quoted() {
     ]);
     let seen = seen(&definition);
     assert!(
-        seen.turn_on_blockers
+        seen.turn_on_words()
             .iter()
             .any(|blocker| blocker.contains(SAID)),
         "the checker repeats the question: {:?}",

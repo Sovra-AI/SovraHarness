@@ -530,7 +530,7 @@ impl Sovra {
     fn build_of(&mut self, title: &str, steps: Vec<Step>) -> Box<WorkflowView> {
         let view = self.make(title, steps);
         let view = self.try_it(&view);
-        assert_eq!(view.turn_on_blockers, Vec::<String>::new());
+        assert_eq!(view.turn_on_words(), Vec::<String>::new());
         assert!(view.tried.as_ref().is_some_and(|tried| tried.worked));
         let turned_on = self.desk(DeskCommand::TurnOn {
             id: view.id.clone(),
@@ -571,7 +571,7 @@ impl Sovra {
             panic!("the steps are added: {changed:?}");
         };
         // It is finished, and a workflow is tried before it is turned on.
-        assert_eq!(view.turn_on_blockers, [TRY_IT_FIRST]);
+        assert_eq!(view.turn_on_words(), [TRY_IT_FIRST]);
         view
     }
 
@@ -1392,7 +1392,7 @@ fn trying_a_workflow_that_changes_files_changes_nothing_on_the_real_disk() {
     assert_eq!(sovra.said, Vec::<(String, String)>::new());
 
     // The desk has noted the try: the workflow may be turned on now.
-    assert_eq!(tried.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
     assert!(tried.tried.as_ref().is_some_and(|tried| tried.worked));
     sovra.close();
 }

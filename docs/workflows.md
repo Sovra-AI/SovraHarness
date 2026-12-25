@@ -42,7 +42,9 @@ The page lists your workflows under **Your workflows**, by name. Each row
 says:
 
 - **On** or **Off**;
-- **Ready** when it could be turned on, or **Not ready yet**;
+- **Not ready yet** while something is still to fill in or fix, **Ready to
+  try** once it is finished, and **Ready to turn on** after a try of it has
+  worked;
 - **Changes not in use yet** when it is on and you have changed it since;
 - **A change is waiting for you** when Sovra's helper has suggested a change
   that needs your answer.
@@ -108,7 +110,8 @@ Under the name one line says where the workflow stands:
 | The line | Means |
 | --- | --- |
 | Draft: 2 things to fill in | It has never been on, and two things stop it being turned on |
-| Ready to turn on | It is finished: nothing is left to fill in. When it still has to be tried first, that is said under the switch |
+| Ready to try | It is finished: nothing is left to fill in, and it has to be tried once before it is turned on |
+| Ready to turn on | It is finished, and a try of it as it is now worked |
 | On | It is on, as you see it |
 | On. Changes not in use yet | It is on, and you have changed it since |
 | Off | It was on before and is off now |

@@ -613,7 +613,7 @@ fn blockers_with(
     in_use: Option<DefinitionHash>,
 ) -> Vec<String> {
     let report = check(definition, &builtin_actions());
-    turn_on_blockers(&TurnOnFacts {
+    texts(turn_on_blockers(&TurnOnFacts {
         report: &report,
         proposals_waiting: waiting,
         working: definition.hash(),
@@ -621,7 +621,11 @@ fn blockers_with(
         tried,
         in_use,
         can_try: true,
-    })
+    }))
+}
+
+fn texts(reasons: Vec<TurnOnReason>) -> Vec<String> {
+    reasons.into_iter().map(|reason| reason.text).collect()
 }
 
 /// One row of the turn-on table: what it is called, the try on record, the
@@ -709,7 +713,7 @@ fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
     // needs no try is not held up by it.
     let report = check(&working, &builtin_actions());
     let without = |tried: Option<&Tried>, in_use: Option<DefinitionHash>| {
-        turn_on_blockers(&TurnOnFacts {
+        texts(turn_on_blockers(&TurnOnFacts {
             report: &report,
             proposals_waiting: 0,
             working: hash,
@@ -717,7 +721,7 @@ fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
             tried,
             in_use,
             can_try: false,
-        })
+        }))
     };
     assert_eq!(without(None, None), [CANNOT_TRY]);
     assert_eq!(without(Some(&of_another), Some(other)), [CANNOT_TRY]);
@@ -745,7 +749,7 @@ fn a_try_is_kept_only_for_the_workflow_as_it_was_tried() {
     let mut record = DeskRecord::default();
     assert!(view_of(&working, &record, &[]).tried.is_none());
     assert_eq!(
-        view_of(&working, &record, &[]).turn_on_blockers,
+        view_of(&working, &record, &[]).turn_on_words(),
         [TRY_IT_FIRST]
     );
 
@@ -760,7 +764,7 @@ fn a_try_is_kept_only_for_the_workflow_as_it_was_tried() {
     assert!(!record.note_try(tried.clone()), "the same try is no news");
     let seen = view_of(&working, &record, &[]);
     assert_eq!(seen.tried, Some(tried.clone()));
-    assert_eq!(seen.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(seen.turn_on_words(), Vec::<String>::new());
 
     // It survives being written down and read back.
     let read = DeskRecord::from_json(&serde_json::to_string(&record).unwrap()).unwrap();
@@ -775,7 +779,7 @@ fn a_try_is_kept_only_for_the_workflow_as_it_was_tried() {
     assert_eq!(record.tried, None);
     assert!(!record.keep_try_only_of(hash));
     assert_eq!(
-        view_of(&working, &record, &[]).turn_on_blockers,
+        view_of(&working, &record, &[]).turn_on_words(),
         [TRY_IT_FIRST]
     );
 
@@ -784,7 +788,7 @@ fn a_try_is_kept_only_for_the_workflow_as_it_was_tried() {
     record.note_try(Tried::new(changed.hash(), Timestamp(5), true, None));
     let seen = view_of(&working, &record, &[]);
     assert_eq!(seen.tried, None);
-    assert_eq!(seen.turn_on_blockers, [TRY_IT_FIRST]);
+    assert_eq!(seen.turn_on_words(), [TRY_IT_FIRST]);
 
     // A long problem is cut to what is kept.
     let long = Tried::new(hash, Timestamp(6), false, Some(&"x".repeat(5_000)));
@@ -792,6 +796,132 @@ fn a_try_is_kept_only_for_the_workflow_as_it_was_tried() {
         long.problem.map(|problem| problem.chars().count()),
         Some(MAX_TRY_PROBLEM_CHARS)
     );
+}
+
+#[test]
+fn each_reason_a_workflow_stays_off_has_a_kind_and_the_kinds_say_what_comes_next() {
+    let working = says_hello();
+    let hash = working.hash();
+    let report = check(&working, &builtin_actions());
+    let facts = TurnOnFacts {
+        report: &report,
+        proposals_waiting: 0,
+        working: hash,
+        seen: Some(hash),
+        tried: None,
+        in_use: None,
+        can_try: true,
+    };
+    let kinds = |facts: &TurnOnFacts<'_>| -> Vec<StaysOff> {
+        turn_on_blockers(facts)
+            .into_iter()
+            .map(|reason| reason.kind)
+            .collect()
+    };
+    let next = |facts: &TurnOnFacts<'_>| NextStep::after(&turn_on_blockers(facts));
+    let failed = Tried::new(hash, Timestamp(1), false, Some("It broke."));
+    let worked = Tried::new(hash, Timestamp(1), true, None);
+
+    assert_eq!(kinds(&facts), [StaysOff::NotTried]);
+    assert_eq!(next(&facts), NextStep::Try);
+    let tried = TurnOnFacts {
+        tried: Some(&failed),
+        ..facts
+    };
+    assert_eq!(kinds(&tried), [StaysOff::TryFailed]);
+    assert_eq!(next(&tried), NextStep::Try);
+    let cannot = TurnOnFacts {
+        can_try: false,
+        ..facts
+    };
+    assert_eq!(kinds(&cannot), [StaysOff::CannotTry]);
+
+    // Nothing is left, and a suggestion that waits does not change that. It
+    // does stop the workflow being turned on, and says so by its kind.
+    let ready = TurnOnFacts {
+        tried: Some(&worked),
+        ..facts
+    };
+    assert_eq!(kinds(&ready), []);
+    assert_eq!(next(&ready), NextStep::TurnOn);
+    let waiting = TurnOnFacts {
+        proposals_waiting: 2,
+        ..ready
+    };
+    assert_eq!(kinds(&waiting), [StaysOff::SuggestionWaiting]);
+    assert_eq!(next(&waiting), NextStep::TurnOn);
+    let other = Definition::draft(WorkflowId::from("w"), "Another").hash();
+    let looked_at_another = TurnOnFacts {
+        seen: Some(other),
+        ..ready
+    };
+    assert_eq!(kinds(&looked_at_another), [StaysOff::Changed]);
+
+    // What is to fix names what was found and the step it is about, so a
+    // button can lead there. Past a few, the rest is one reason more.
+    let blanks: Vec<Step> = (0..BLOCKERS_SHOWN + 2)
+        .map(|index| {
+            Step::Do(DoStep {
+                id: StepId::from(format!("s{index}").as_str()),
+                action: ActionName::from("chat.say"),
+                connection: None,
+                inputs: [(
+                    "text".to_owned(),
+                    Input::Blank {
+                        ask: "What shall it say?".into(),
+                    },
+                )]
+                .into(),
+            })
+        })
+        .collect();
+    let unfinished = Definition {
+        steps: blanks,
+        ..working
+    };
+    let report = check(&unfinished, &builtin_actions());
+    let unfinished = TurnOnFacts {
+        report: &report,
+        working: unfinished.hash(),
+        seen: None,
+        ..facts
+    };
+    let found = kinds(&unfinished);
+    assert_eq!(
+        found[0],
+        StaysOff::ToFix {
+            finding: FindingKind::Blank,
+            step: Some(StepId::from("s0")),
+        }
+    );
+    assert_eq!(found.last(), Some(&StaysOff::MoreToFix));
+    assert_eq!(found.len(), BLOCKERS_SHOWN + 1);
+    assert_eq!(next(&unfinished), NextStep::Finish);
+
+    // The words are the same everywhere a workflow is listed.
+    assert_eq!(
+        [NextStep::Finish, NextStep::Try, NextStep::TurnOn].map(NextStep::words),
+        ["Not ready yet", "Ready to try", "Ready to turn on"]
+    );
+}
+
+#[test]
+fn a_workflow_that_is_on_as_it_is_has_nothing_left_to_do_and_a_changed_one_has() {
+    let working = says_hello();
+    let mut record = DeskRecord::default();
+    record.turn_on(working.hash(), 0, PersonAt::ThisComputer, Timestamp(1));
+    let versions = [kept(&working, 1)];
+    let on = view_of(&working, &record, &versions);
+    assert_eq!((on.next, NextStep::of(&on)), (None, None));
+    let mut changed = working.clone();
+    changed.title = "Changed".into();
+    let seen = view_of(&changed, &record, &versions);
+    assert!(seen.on && seen.changes_not_in_use);
+    assert_eq!(seen.next, Some(NextStep::Try));
+    // Turned off as it was, it can be turned on again as it is.
+    record.turn_off(PersonAt::ThisComputer, Timestamp(2));
+    let off = view_of(&working, &record, &versions);
+    assert_eq!(off.next, Some(NextStep::TurnOn));
 }
 
 #[test]
@@ -1100,7 +1230,7 @@ fn a_workflow_that_was_never_on_has_nothing_in_use_and_nothing_to_compare() {
     assert!(!seen.changes_not_in_use);
     assert_eq!(seen.widened_since_on, []);
     // It is finished, and has not been tried yet.
-    assert_eq!(seen.turn_on_blockers, [TRY_IT_FIRST]);
+    assert_eq!(seen.turn_on_words(), [TRY_IT_FIRST]);
     assert_eq!(seen.hash, working.hash());
     assert_eq!(seen.sentences.len(), 2, "when it starts, and its one step");
     assert_eq!(
@@ -1108,14 +1238,15 @@ fn a_workflow_that_was_never_on_has_nothing_in_use_and_nothing_to_compare() {
         can_do_card(&working, &builtin_actions(), &LocalZone::utc()).text()
     );
     let row = WorkflowRow::of(&seen);
-    assert!(!row.ready && !row.on && !row.changes_not_in_use && !row.proposal_waiting);
+    assert_eq!(row.next, Some(NextStep::Try));
+    assert!(!row.on && !row.changes_not_in_use && !row.proposal_waiting);
 
     // Once a try of it as it is has worked, it could be turned on.
     let mut record = DeskRecord::default();
     record.note_try(Tried::new(working.hash(), Timestamp(3), true, None));
     let seen = view_of(&working, &record, &[]);
-    assert_eq!(seen.turn_on_blockers, Vec::<String>::new());
-    assert!(WorkflowRow::of(&seen).ready);
+    assert_eq!(seen.turn_on_words(), Vec::<String>::new());
+    assert_eq!(WorkflowRow::of(&seen).next, Some(NextStep::TurnOn));
 }
 
 #[test]
@@ -1275,7 +1406,7 @@ fn a_waiting_suggestion_is_shown_with_what_it_widens_and_both_readings() {
         "it waits, so the workflow is not ready"
     );
     let row = WorkflowRow::of(&seen);
-    assert!(row.proposal_waiting && !row.ready);
+    assert!(row.proposal_waiting);
 }
 
 #[test]
@@ -1307,7 +1438,7 @@ fn row(id: &str, title: &str, created: i64) -> WorkflowRow {
         on: false,
         changes_not_in_use: false,
         proposal_waiting: false,
-        ready: false,
+        next: None,
         created_at: Timestamp(created),
         updated_at: Timestamp(created),
         problem: None,
