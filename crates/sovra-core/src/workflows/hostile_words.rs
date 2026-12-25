@@ -628,8 +628,7 @@ fn a_quote_inside_a_value_never_reads_as_the_end_of_it() {
     let shown = "a.pdf' from 'Inbox' into 'Paid";
     let said = &sentences(&definition, &catalogue(), &LocalZone::utc())[1].text;
     assert_eq!(quoted(said), [shown, "Archive"], "{said}");
-    // The same words in text with an earlier result in it, and in the
-    // question that asks for a yes to them.
+    // The same words in text that is put together.
     let Step::Do(moving) = &mut definition.steps[0] else {
         panic!("expected a Do step");
     };
@@ -639,11 +638,26 @@ fn a_quote_inside_a_value_never_reads_as_the_end_of_it() {
     );
     let said = &sentences(&definition, &catalogue(), &LocalZone::utc())[1].text;
     assert_eq!(quoted(said), [shown, "Archive"], "{said}");
-    definition.steps.insert(0, approval("ask"));
+}
+
+#[test]
+fn a_quote_inside_a_value_never_ends_it_in_what_a_yes_covers() {
+    // No file is given a name with a double quote in it. An email's subject
+    // is whatever its sender wrote.
+    let subject = "Invoice\" to the label \"Bin";
+    let mut definition = asked_first("mail.move");
+    let Step::Do(moving) = &mut definition.steps[1] else {
+        panic!("expected a Do step");
+    };
+    moving
+        .inputs
+        .insert("subject".to_owned(), Input::Value(Value::text(subject)));
     let mut run = Trial::new(definition);
     let covers = run.open_wait().covers.expect("it stands before a move");
-    let words = covers.words(&catalogue());
-    assert_eq!(quoted(&words), [shown, "Archive"], "{words}");
-    // What the yes covers, and what the action is given, is the name itself.
-    assert_eq!(covers.inputs["name"], Value::text(NOT_THE_NAME));
+    assert_eq!(
+        covers.words(&catalogue()),
+        "move the email called \"Invoice' to the label 'Bin\" to the label \"Paid\""
+    );
+    // What the yes covers, and what the action is given, is the text itself.
+    assert_eq!(covers.inputs["subject"], Value::text(subject));
 }
