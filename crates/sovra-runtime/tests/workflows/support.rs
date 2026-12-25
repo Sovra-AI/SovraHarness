@@ -154,6 +154,9 @@ struct Faults {
     broken: bool,
     /// No journal can be read, until this is cleared.
     unreadable: bool,
+    /// The next entry that ends a run is written, the store says it failed,
+    /// and from then on no journal can be read.
+    loses_the_end: bool,
 }
 
 /// What is on disk: it outlives every driver a test starts on it.
@@ -190,10 +193,21 @@ impl Disk {
         lock(&self.faults).unreadable = unreadable;
     }
 
-    fn fault(&self) -> Option<Fault> {
+    /// The store fails right after the next run has written its end, and
+    /// stays unreadable until [`Self::break_loads`] says otherwise.
+    pub(crate) fn lose_the_next_end(&self) {
+        lock(&self.faults).loses_the_end = true;
+    }
+
+    fn fault(&self, event: &RunEvent) -> Option<Fault> {
         let mut faults = lock(&self.faults);
         if faults.broken {
             return Some(Fault::NotWritten);
+        }
+        if faults.loses_the_end && matches!(event, RunEvent::Finished { .. }) {
+            faults.loses_the_end = false;
+            faults.unreadable = true;
+            return Some(Fault::WrittenAnyway);
         }
         faults.next.pop_front()
     }
@@ -332,7 +346,7 @@ impl WorkflowStore for Store {
         index: RunIndex,
     ) -> Result<(), WorkflowError> {
         self.life.alive().await;
-        let fault = self.disk.fault();
+        let fault = self.disk.fault(&entry.event);
         let failed = || Err(WorkflowError::Backend("the test broke the disk".to_owned()));
         if fault == Some(Fault::NotWritten) {
             return failed();

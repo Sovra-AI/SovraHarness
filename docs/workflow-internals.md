@@ -2893,10 +2893,12 @@ off, one that was never on and one that is on are all tried the same way.
 - **A try stays on a list until the desk has been told** (`untold` in
   `workflow_runs.rs`). It is put there when it starts, and when Sovra starts
   and finds it going or finds that it ended as the driver took it up. It is
-  looked at when the driver says it ended. When notices were missed, every try
-  on the list is looked at again, so an end nobody announced is still heard
-  of. A try that cannot be read is looked at again after a pause. One task
-  does the looking, so many missed notices are one more look.
+  looked at when the driver says it ended. When notices were missed, and once a
+  minute in any case, every try on the list is looked at again, so an end
+  nobody announced is still heard of. (The driver announces none when the
+  store fails on a run's very last entry and the run is found ended later.) A
+  try that cannot be read is looked at again after a pause. One task does the
+  looking, so many missed notices are one more look.
 
 | A press of **Try it** | Answer |
 | --- | --- |
@@ -3063,9 +3065,10 @@ progress and says so (`Stopped` with `StopWhat::TurnedOff`).
   waiting for an answer has not worked, and silence counts as the workflow
   says; a try a restart cut short never counts, and one that worked still does
   after a restart; twenty-four tries that end together, through a driver that
-  keeps one notice, are all heard of; a try that ends while no run can be read
-  is shown and noted once runs can be; a try the desk cannot save does not
-  count, and the person is told.
+  keeps one notice, are all heard of; so is one whose store failed on its last
+  entry, which ends with no notice at all; a try that ends while no run can be
+  read is shown and noted once runs can be; a try the desk cannot save does
+  not count, and the person is told.
 - **The turn-on rule, through `Client`** (`tests/workflow_desk.rs`): never
   tried, tried and worked, tried and failed, changed since the try, gone
   back to what was tried, already on, turned off and on again, and a Sovra

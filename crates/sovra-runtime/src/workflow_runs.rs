@@ -22,8 +22,8 @@
 //!   moment. It is watched, answered and stopped like any run. When one ends,
 //!   the desk is told whether it worked, because a workflow is turned on only
 //!   after a try of it that did. The service keeps a list of the tries it has
-//!   not told the desk of, and looks at them again after missed notices, so
-//!   an end nobody announced is heard of all the same.
+//!   not told the desk of, and looks at them again after missed notices and
+//!   once a minute, so an end nobody announced is heard of all the same.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -494,6 +494,7 @@ impl Service {
     ) {
         let mut notices: Option<Notices> = None;
         let mut tell_at: Option<tokio::time::Instant> = None;
+        let mut look_over: Option<tokio::time::Instant> = None;
         let mut desk_open = true;
         loop {
             tokio::select! {
@@ -516,6 +517,10 @@ impl Service {
                     tell_at = None;
                     self.tell_what_changed().await;
                 }
+                () = wait_until(look_over), if look_over.is_some() => {
+                    look_over = None;
+                    self.look_at.extend(self.untold.keys().cloned());
+                }
                 Some(done) = self.jobs.join_next(), if !self.jobs.is_empty() => {
                     if let Ok(after) = done {
                         self.done(after);
@@ -524,12 +529,21 @@ impl Service {
                 Some(looked) = self.looking.join_next(), if !self.looking.is_empty() => {
                     let looked = looked.unwrap_or_default();
                     for run in looked.dealt_with {
-                        self.untold.remove(&run);
+                        // It has ended, whether or not anyone was told.
+                        self.marked.workflows.extend(self.untold.remove(&run));
+                        self.marked.runs.insert(run);
                     }
                     self.look_at.extend(looked.unread);
                 }
             }
             self.look_at_tries();
+            // No notice is relied on alone: a run whose store failed on its
+            // very last entry ends with none.
+            if self.untold.is_empty() {
+                look_over = None;
+            } else if look_over.is_none() {
+                look_over = Some(tokio::time::Instant::now() + self.settings.longest_nap);
+            }
             if self.marked.any() {
                 let now = tokio::time::Instant::now();
                 let unread = std::mem::take(&mut self.marked.unread);

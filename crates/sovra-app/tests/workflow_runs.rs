@@ -29,7 +29,8 @@ use sovra_core::workflow_desk::{
 };
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
-    QuestionKind, QuestionRow, RunWatch, RunsState, StartAnswer, WorkflowCommand, WorkflowEvent,
+    MAX_RUNS_SHOWN, QuestionKind, QuestionRow, RunRow, RunWatch, RunsState, StartAnswer,
+    WorkflowCommand, WorkflowEvent,
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Choice, DoStep,
@@ -687,6 +688,84 @@ impl Sovra {
         }
     }
 
+    /// Presses **Try it** and gives back the trial run that started.
+    fn trying(&mut self, view: &WorkflowView, press: &str) -> RunId {
+        self.send(WorkflowCommand::TryNow {
+            workflow: view.id.clone(),
+            seen: view.hash,
+            press: press.into(),
+            by: PersonAt::ThisComputer,
+        });
+        let press = press.to_owned();
+        self.until("the try to start", move |event, _| match event {
+            Event::Workflow(WorkflowEvent::TryAnswered {
+                press: answered,
+                answer,
+                ..
+            }) if *answered == press => Some(answer.run().clone()),
+            _ => None,
+        })
+    }
+
+    /// Answers `question` with a yes that was given to `other`, and says why
+    /// it was refused.
+    fn yes_meant_for(&mut self, question: &QuestionRow, other: &QuestionRow) -> String {
+        let refused = self.refused.len();
+        self.send(WorkflowCommand::Answer {
+            run: question.run.clone(),
+            wait: question.wait.clone(),
+            answer: Answer::Yes,
+            content: other.content,
+            by: PersonAt::ThisComputer,
+        });
+        self.until("the answer to be refused", |_, sovra| {
+            sovra.refused.get(refused).cloned()
+        })
+    }
+
+    /// Every run of a workflow, asked for page by page, once none is going.
+    fn every_run(&mut self, view: &WorkflowView, all: usize) -> Vec<RunRow> {
+        self.runs.close_runs();
+        self.send(WorkflowCommand::ListRuns {
+            workflow: view.id.clone(),
+        });
+        loop {
+            let id = view.id.clone();
+            let listed = self.until("the runs to be listed", move |_, sovra| {
+                sovra
+                    .runs
+                    .listed
+                    .as_ref()
+                    .filter(|listed| {
+                        listed.workflow == id && listed.runs.iter().all(|row| !row.in_progress)
+                    })
+                    .map(|listed| (**listed).clone())
+            });
+            let shown = u64::try_from(listed.runs.len()).unwrap();
+            assert_eq!(shown + listed.older, u64::try_from(all).unwrap());
+            let Some(after) = listed.cursor() else {
+                return listed.runs;
+            };
+            self.send(WorkflowCommand::MoreRuns {
+                workflow: view.id.clone(),
+                after,
+            });
+            let had = listed.runs.len();
+            self.until("the next page", move |_, sovra| {
+                sovra
+                    .runs
+                    .listed
+                    .as_ref()
+                    .is_some_and(|listed| listed.runs.len() > had)
+                    .then_some(())
+            });
+            // Read again whole, in case the page came with the last event.
+            self.send(WorkflowCommand::ListRuns {
+                workflow: view.id.clone(),
+            });
+        }
+    }
+
     fn question(&self, run: &RunId) -> Option<QuestionRow> {
         self.runs
             .questions
@@ -1315,5 +1394,91 @@ fn trying_a_workflow_that_changes_files_changes_nothing_on_the_real_disk() {
     // The desk has noted the try: the workflow may be turned on now.
     assert_eq!(tried.turn_on_blockers, Vec::<String>::new());
     assert!(tried.tried.as_ref().is_some_and(|tried| tried.worked));
+    sovra.close();
+}
+
+#[test]
+fn a_yes_given_to_a_try_lets_nothing_through_in_a_real_run_on_the_real_database() {
+    let computer = Computer::new("two-yeses");
+    let mut sovra = computer.start();
+    let on = sovra.build();
+    let StartAnswer::Started { run: real } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    let real_question = sovra.until("the run to ask", |_, sovra| sovra.question(&real));
+    let run = sovra.trying(&on, "try-beside");
+    let question = sovra.until("the try to ask", |_, sovra| sovra.question(&run));
+    assert!(question.trial && !real_question.trial);
+    // The same workflow asks the same thing, and it is not the same question.
+    assert_eq!(question.words, real_question.words);
+    assert_eq!(question.covers, real_question.covers);
+
+    sovra.yes_meant_for(&real_question, &question);
+    sovra.yes_meant_for(&question, &real_question);
+    assert_eq!(computer.world.calls("note.save"), 0, "neither yes counted");
+
+    // The try's own yes shows the save and does not make it.
+    let watched = sovra.see_through(&run);
+    assert!(watched.trial);
+    assert!(watched.trial_result.is_some_and(|result| result.worked));
+    assert_eq!(computer.world.calls("note.save"), 0);
+    // The real run is still asking, and its own yes makes the save.
+    all_done(&sovra.see_through(&real));
+    assert_eq!(computer.world.calls("note.save"), 1);
+    sovra.close();
+}
+
+#[test]
+fn tries_and_runs_are_listed_page_by_page_on_the_real_database_and_after_a_restart() {
+    let computer = Computer::new("pages");
+    let mut sovra = computer.start();
+    // Tried once and turned on, run once, and tried until there is more than
+    // a page of them.
+    let on = sovra.build_of(
+        "Say hello",
+        vec![act("hello", "chat.say", &[("text", "Hello")])],
+    );
+    let StartAnswer::Started { run: real } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    sovra.see_through(&real);
+    let tries: Vec<RunId> = (0..MAX_RUNS_SHOWN + 2)
+        .map(|index| sovra.trying(&on, &format!("try-{index}")))
+        .collect();
+    let all = tries.len() + 2;
+    sovra.until("every try to end", |_, sovra| {
+        (sovra.runs.standing.in_progress == 0).then_some(())
+    });
+    let rows = sovra.every_run(&on, all);
+    assert_eq!(rows.len(), all);
+    let marked: Vec<&RunId> = rows
+        .iter()
+        .filter(|row| !row.trial)
+        .map(|row| &row.run)
+        .collect();
+    assert_eq!(marked, [&real], "every run but the real one is a try");
+    for run in &tries {
+        assert_eq!(rows.iter().filter(|row| row.run == *run).count(), 1);
+    }
+    assert!(
+        rows.iter().all(|row| row.ended_at.is_some())
+            && rows
+                .windows(2)
+                .all(|pair| pair[0].started_at >= pair[1].started_at),
+        "each ended, and the newest is first"
+    );
+    sovra.close();
+
+    // The database gives the same list to the next Sovra.
+    let mut sovra = computer.start();
+    sovra.until("the driver to be up", |event, _| {
+        matches!(event, Event::Workflow(WorkflowEvent::Standing(_))).then_some(())
+    });
+    assert_eq!(sovra.every_run(&on, all), rows);
+    assert_eq!(
+        computer.world.done("chat.say"),
+        1,
+        "only the real run spoke"
+    );
     sovra.close();
 }

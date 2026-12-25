@@ -2451,9 +2451,11 @@ fn a_try_that_worked_still_counts_after_a_restart() {
 fn the_end_of_a_try_that_nobody_was_told_of_reaches_the_desk_all_the_same() {
     // A driver that keeps one notice. Many tries that end together push each
     // other's ends out before anyone has read them. There are more of them
-    // than the driver keeps copies of, too.
+    // than the driver keeps copies of, too. The look that is made once in a
+    // while is put off, so that only having missed something brings one.
     let mut computer = Computer::new();
     computer.settings.notices_kept = 1;
+    computer.settings.longest_nap = Duration::from_secs(600);
     let mut screen = computer.start();
     let made: Vec<Box<WorkflowView>> = (0..24)
         .map(|index| screen.build(&format!("Workflow {index}"), asking_steps()))
@@ -2475,6 +2477,32 @@ fn the_end_of_a_try_that_nobody_was_told_of_reaches_the_desk_all_the_same() {
             .then_some(())
     });
     assert_eq!(computer.script.calls(), Vec::new());
+    screen.close();
+}
+
+#[test]
+fn a_try_whose_store_failed_on_its_last_entry_is_heard_of_without_any_notice() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let made = screen.build("Ends in silence", asking_steps());
+    let run = screen.tried(&made, "try-1");
+    let question = screen.question(&run);
+    // The end is written, the store says it was not, and then nothing can be
+    // read. The driver finds the run ended later on, and tells nobody.
+    computer.disk.lose_the_next_end();
+    screen.answer(&question, Answer::Yes);
+    wait_for("the try to end", || {
+        kinds(&computer.disk, &run).last() == Some(&"ended")
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    computer.disk.break_loads(false);
+
+    let watched = ended_watch(&mut screen, &run);
+    assert!(watched.trial_result.is_some_and(|result| result.worked));
+    let id = made.id.clone();
+    screen.until("the desk to note the try", move |screen| {
+        screen.desk.row(&id).filter(|row| row.ready).map(|_| ())
+    });
     screen.close();
 }
 
