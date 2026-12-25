@@ -5,5 +5,3 @@
   chat. Each press is done once, and what you did says that it was done from
   your phone. The phone apps do not show this yet. See
   [Workflows by message](docs/remote-control.md#workflows-by-message).
-- **A finished workflow that was not tried says so to a phone.** It is "Ready
-  to try", and not "Not ready yet".

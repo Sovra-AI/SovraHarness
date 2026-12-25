@@ -456,7 +456,7 @@ fn ask(id: &str) -> Step {
         question: Template::plain("Shall I say it?"),
         answer: AskKind::Approval,
         who: vec![Who::Me],
-        expires_after_ms: 86_400_000,
+        expires_after_ms: 1_800_000,
         on_expiry: OnExpiry::Refuse,
     })
 }

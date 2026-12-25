@@ -52,7 +52,7 @@ fn invoices() -> Definition {
             "files.read_text",
             &[
                 ("folder", text("/home/sam/Invoices")),
-                ("name", text("a.pdf")),
+                ("file", text("a.pdf")),
             ],
         ),
         Step::If(IfStep {
@@ -67,7 +67,7 @@ fn invoices() -> Definition {
                     question: Template::plain("Is this invoice paid?"),
                     answer: AskKind::Approval,
                     who: vec![Who::Me],
-                    expires_after_ms: 86_400_000,
+                    expires_after_ms: 1_800_000,
                     on_expiry: OnExpiry::Refuse,
                 }),
                 act(
@@ -75,8 +75,8 @@ fn invoices() -> Definition {
                     "files.move",
                     &[
                         ("from", text("/home/sam/Invoices")),
-                        ("name", text("a.pdf")),
-                        ("to", text("/home/sam/Paid")),
+                        ("file", text("a.pdf")),
+                        ("into", text("/home/sam/Paid")),
                     ],
                 ),
             ],
@@ -96,7 +96,7 @@ fn invoices() -> Definition {
         }),
         Step::Wait(WaitStep {
             id: StepId::from("pause"),
-            wait: WaitFor::Duration { ms: 3_600_000 },
+            wait: WaitFor::Duration { ms: 60_000 },
         }),
         Step::Stop(StopStep {
             id: StepId::from("end"),
