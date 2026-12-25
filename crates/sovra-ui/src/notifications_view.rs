@@ -16,7 +16,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Anchor, AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _,
 };
 use sovra_core::notifications::{
@@ -31,9 +31,19 @@ use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 
 /// Shown while the list is open; closing it marks what was seen as read.
-#[derive(Default)]
 pub(crate) struct NotificationsUi {
     pub(crate) open: bool,
+    /// Has the keyboard when the button that had it went with its item.
+    focus: gpui_kit::FocusHandle,
+}
+
+impl NotificationsUi {
+    pub(crate) fn new(cx: &App) -> Self {
+        Self {
+            open: false,
+            focus: cx.focus_handle(),
+        }
+    }
 }
 
 impl Shell {
@@ -351,6 +361,9 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     v_flex()
         .id("notifications-panel")
         .test_support()
+        .role(Role::Group)
+        .aria_label("Notifications")
+        .track_focus(&shell.notifications_ui.focus)
         .w(design::fit_within(
             shell.window_rems.0,
             t.layout.popover_reserve,
@@ -483,7 +496,7 @@ fn row(
                 .child("A helper is still answering. Restarting stops it.")
         });
     let key = item.key.clone();
-    h_flex()
+    let line = h_flex()
         .id(gpui_kit::SharedString::from(format!(
             "notification-{index}"
         )))
@@ -570,7 +583,13 @@ fn row(
             .on_click(cx.listener(move |_, _, _, cx| {
                 Shell::notification_command(NotificationCommand::Dismiss { key: key.clone() }, cx);
             })),
-        )
+        );
+    // The next item comes to the place of one that is dismissed. Its buttons are
+    // others, so a second Enter does not dismiss it as well.
+    div()
+        .id(gpui_kit::SharedString::from(format!("item {}", item.key)))
+        .w_full()
+        .child(line)
 }
 
 #[cfg(test)]

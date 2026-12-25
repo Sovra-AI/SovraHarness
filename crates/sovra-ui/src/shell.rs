@@ -138,6 +138,7 @@ pub struct Shell {
     pub(crate) chat: ChatPresentation,
     pub(crate) preparation: crate::project_prep::PreparationView,
     focus_handle: FocusHandle,
+    pub(crate) keyboard: crate::keyboard::KeyboardPlace,
     history_compact: bool,
     history_overlay_open: bool,
     /// The pane beside the chat: which one shows, docked or over the chat.
@@ -304,6 +305,8 @@ impl Shell {
         // has been clicked. The shell itself stays outside the tab order.
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
+        // Before the pages, so that one that knows a better place has the last word.
+        let keyboard = crate::keyboard::KeyboardPlace::new(window, cx);
         let composer_placeholder = design::chrome(cx, ChromeKey::ChatComposerPlaceholder);
         let login_name_placeholder = design::chrome(cx, ChromeKey::LoginNamePlaceholder);
         let login_email_placeholder = design::chrome(cx, ChromeKey::LoginEmailPlaceholder);
@@ -1663,6 +1666,7 @@ impl Shell {
             _open_groups: open_groups,
             _install_phone: install_phone,
             focus_handle,
+            keyboard,
             history_compact: Self::sidebar_rail(window),
             history_overlay_open: false,
             side: crate::side_pane::SideSlot::new(design::WidthClass::of_window(window), cx),
@@ -1688,7 +1692,7 @@ impl Shell {
             workflow_pane,
             workflow_questions,
             voice: crate::voice_view::VoiceUi::default(),
-            notifications_ui: crate::notifications_view::NotificationsUi::default(),
+            notifications_ui: crate::notifications_view::NotificationsUi::new(cx),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
             explorer,
             file_index,
@@ -1775,6 +1779,7 @@ impl Shell {
         self.window_title.clear();
         // Root's Tab bindings need a focus path, as in `new`.
         self.focus_handle.focus(window, cx);
+        self.keyboard = crate::keyboard::KeyboardPlace::new(window, cx);
         // The old window went without telling the box it lost the keyboard.
         self.chat.composer_focused = false;
         if std::mem::take(&mut self.forget_password) {
@@ -1792,6 +1797,11 @@ impl Shell {
                 WebPage::Screen(id) => self.reopen_screen(id, cx),
             }
         }
+    }
+
+    /// What takes the keyboard when no smaller area can.
+    pub(crate) fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
     }
 
     /// The window is about to go and this shell stays. Everything that lives inside
@@ -4355,6 +4365,9 @@ impl Render for Shell {
         });
         v_flex()
             .id("sovra-shell")
+            // What a screen reader says when the keyboard is on the page itself.
+            .role(Role::Group)
+            .aria_label(self.state.active_tab.label())
             .track_focus(&self.focus_handle)
             .tab_stop(false)
             .size_full()

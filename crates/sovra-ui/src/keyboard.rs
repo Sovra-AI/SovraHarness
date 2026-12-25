@@ -1,0 +1,148 @@
+//! Where the keyboard goes when what had it is gone, such as a button that has
+//! done its work.
+//!
+//! With the keyboard nowhere, the Tab key does nothing at all until a click. So the
+//! area around what is gone takes it, and never a button beside it: a person who
+//! presses Enter twice would set that one off as well. The next Tab goes on from
+//! the place where the button was.
+
+use gpui_kit::{App, Context, FocusHandle, KeystrokeEvent, Subscription, Window};
+
+use crate::shell::Shell;
+
+/// Held by the shell for the window it is in.
+pub(crate) struct KeyboardPlace {
+    /// What the Tab key went through at the last press of a key that can take a
+    /// control away, in its order.
+    order: Vec<FocusHandle>,
+    /// Set while the keyboard waits in an area for the next Tab.
+    waits: Option<Waits>,
+    _listeners: [Subscription; 2],
+}
+
+/// The keyboard is in an area because a control in it is gone.
+struct Waits {
+    around: FocusHandle,
+    before: Vec<FocusHandle>,
+    after: Vec<FocusHandle>,
+}
+
+impl KeyboardPlace {
+    /// Listens in `window`. A page that knows a better place for its own controls
+    /// listens later, and so has the last word.
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        let mine = window.window_handle();
+        let shell = cx.weak_entity();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() == mine {
+                shell
+                    .update(cx, |shell, cx| {
+                        shell.keyboard.before_key(event, window, cx);
+                    })
+                    .ok();
+            }
+        });
+        let lost = cx.on_focus_lost(window, |shell, window, cx| {
+            let whole = shell.focus_handle();
+            shell.keyboard.lost(whole, window, cx);
+        });
+        Self {
+            order: Vec::new(),
+            waits: None,
+            _listeners: [keys, lost],
+        }
+    }
+
+    fn before_key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+        // The second key of a shortcut is no Tab and no Enter.
+        if window.has_pending_keystrokes() {
+            return;
+        }
+        let held = &event.keystroke.modifiers;
+        match event.keystroke.key.as_str() {
+            "tab" if !(held.control || held.alt || held.platform || held.function) => {
+                if let Some(waits) = self.waits.take() {
+                    waits.go_on(held.shift, window, cx);
+                }
+            }
+            "enter" if !held.modified() => {}
+            // A space in a sentence that is being written takes nothing away.
+            "space"
+                if !held.modified()
+                    && !event.context_stack.iter().any(|one| one.contains("Input")) => {}
+            _ => return,
+        }
+        self.order = tab_order(window, cx);
+    }
+
+    fn lost(&mut self, whole: FocusHandle, window: &mut Window, cx: &mut App) {
+        let gone = window.focused(cx);
+        let mut around = window
+            .focus_lost_restore_target(cx)
+            .unwrap_or_else(|| whole.clone());
+        around.focus(window, cx);
+        if around.tab_stop {
+            // A control itself, such as a row with buttons in it. What holds the
+            // keyboard in a dialog is an area as well, and it is not left.
+            around = gpui_kit::base::active_focus_trap(window, cx).unwrap_or(whole);
+            around.focus(window, cx);
+        }
+        let waited = self.waits.take();
+        let at = self.order.iter().position(|one| Some(one) == gone.as_ref());
+        self.waits = match (at, waited) {
+            (Some(at), _) => Some(Waits {
+                around,
+                before: self.order[..at].to_vec(),
+                after: self.order[at + 1..].to_vec(),
+            }),
+            // Now the area is gone as well, and the place is still the same.
+            (None, Some(waited)) if Some(&waited.around) == gone.as_ref() => {
+                Some(Waits { around, ..waited })
+            }
+            (None, _) => None,
+        };
+    }
+}
+
+impl Waits {
+    /// Puts the keyboard beside the place, so that the key itself goes to it. What
+    /// has come there in the meantime is the next one.
+    fn go_on(self, back: bool, window: &mut Window, cx: &mut App) {
+        if !self.around.is_focused(window) {
+            return;
+        }
+        let still_there = |one: &&FocusHandle| self.around.contains(one, window);
+        let before = self.before.iter().rev().find(still_there);
+        let after = self.after.iter().find(still_there);
+        if !back {
+            // With nothing before it, the area itself is what comes before.
+            if let Some(before) = before {
+                before.focus(window, cx);
+            }
+        } else if let Some(after) = after {
+            after.focus(window, cx);
+        } else if let Some(before) = before {
+            before.focus(window, cx);
+            cx.stop_propagation();
+        }
+    }
+}
+
+/// Everything the Tab key goes through in the window now. GPUI has a way to go
+/// through it and none to list it. Nothing is drawn meanwhile.
+fn tab_order(window: &mut Window, cx: &mut App) -> Vec<FocusHandle> {
+    let Some(now) = window.focused(cx) else {
+        return Vec::new();
+    };
+    let mut order: Vec<FocusHandle> = Vec::new();
+    window.blur(cx);
+    loop {
+        window.focus_next(cx);
+        match window.focused(cx) {
+            Some(next) if !order.contains(&next) => order.push(next),
+            Some(_) | None => break,
+        }
+    }
+    now.focus(window, cx);
+    order
+}

@@ -26,6 +26,7 @@ mod follow_end;
 mod github_card;
 mod google_card;
 mod groups_view;
+mod keyboard;
 mod knowledge_explorer;
 mod knowledge_map;
 mod knowledge_review;

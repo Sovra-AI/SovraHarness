@@ -641,6 +641,21 @@ div()
 - `design::mark_in_sight` is for a picture or a list that holds the keyboard as a whole and moves a
   mark with the arrow keys. It says where the marked part is.
 
+### When the control with the keyboard goes away
+
+Many buttons are gone once they are pressed: **Dismiss**, **Turn on**, an answer. `keyboard.rs`
+looks after this for the whole window. The area around the button gets the keyboard, never the
+button beside it, so a second Enter sets nothing off. The next Tab goes on from where the button
+was. A view does two things for it:
+
+- An area whose buttons go away tracks a focus handle that is no tab stop, and has an `id`, a role
+  and a name. A screen reader then says the name, for example “Notifications”.
+- Items that take each other’s place, such as the next question where the last one was, are each
+  inside an element with an `id` made from what the item is, not from its place in the list. With
+  the place alone the next item’s button counts as the one that was just pressed, keeps the
+  keyboard, and a second Enter presses it. The rule in short: a row whose button removes it needs
+  an identity of its own.
+
 ### Verification
 
 `crates/sovra-ui/tests/styling.rs` covers:
