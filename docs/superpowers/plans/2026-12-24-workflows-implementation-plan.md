@@ -1029,18 +1029,21 @@ version.
 | The building screens | `feat/workflows` | Merged and checked in a running build: the Workflows page lists and creates workflows; a pane beside the chat shows the picture wired to real edits, undo and redo, what it can do, versions, on and off, and a change the helper suggests |
 | Changing every step by hand | `feat/workflows` | Merged and checked in a running build: the pane has **Flow** and **Steps**, and every kind of step, the start and a real folder are filled in by hand |
 | **Try it**, below the screen | `feat/workflows` | Merged: a try goes through a workflow as it is open and changes nothing, and a workflow is turned on only after a try of exactly that version has worked. No screen has the button yet, so a new workflow cannot be turned on until the run screens land |
-| Security read-through | `feat/workflows` | 17 findings from reading the code. The two most serious that were confirmed in the code are fixed, with most of the rest; what is still open is in the [security assessment](../../security-assessment.md#workflows) and is being fixed before anything reaches `main` |
+| What a screen is told about runs | `feat/workflows` | Merged: every run and open question with the words a screen shows, what became of each press, and what is still kept when Sovra closes. No screen uses it on this branch yet |
+| Security read-through | `feat/workflows`, `feat/workflows-hardening` | 17 findings from reading the code. The two most serious that were confirmed in the code are fixed, with most of the rest. A first round of further fixes is merged: every name or word that is not Sovra's own stands in quotes, notices name their workflow, a stop that was damaged on disk can be lifted, and more of Sovra's and the system's folders are closed. A second round is written and is being compiled and tested: a yes covers what is in the file, a move never removes an original that changed meanwhile, and the history of runs is deleted with its workflow and limited in number. What is still open is in the [security assessment](../../security-assessment.md#workflows) and is fixed before anything reaches `main` |
 | The plan card | `feat/workflows-plan-card` | Written: a plan with **Build it**, which only a person can press. Most tests have run; its live check has not |
-| The run screens; what a screen is told about runs; messages for the phones | `feat/workflows-run-screens`, `feat/workflows-run-contract`, `feat/workflows-phone-wire` | In progress |
-| The phone apps | `feat/workflows` in each phone repository | In progress, from the agreed page of messages. The iPhone app cannot be built or run on this computer |
+| The run screens | `feat/workflows-run-screens` | Built. The whole journey was gone through once in a running build and worked; the improvements found there are made and their tests pass. The whole interface suite and a second look are still to come |
+| Messages for the phones | `feat/workflows-phone-wire` | Built and tested below the screen, with example messages that both phone apps read. The last fixes for news of a run that got lost are being built |
+| The phone apps | `feat/workflows` in each phone repository | Draft pull requests [Android #48](https://github.com/Sovra-AI/SovraAndroid/pull/48) and [iPhone #37](https://github.com/Sovra-AI/SovraiOSNative/pull/37). Android was tested on an emulator at three sizes against a test computer, never against a real desktop. The iPhone app cannot be built or run on this computer: only what compiles on Linux was tested. Both take the final words once the messages are finished |
 
 The table records each piece as it stands. On `feat/workflows` a person can
 build a whole workflow by hand, and Sovra's helper can draft one in chat.
 Nothing on screen tries or runs one yet, and because a try has to work first,
 a new workflow cannot be turned on until that button is there. The last full
-check of the branch was 5,423 tests on 25 December: 5,421 passed, one test
-expected older wording and is corrected, and one slow test of the Code page
-failed under load and passed when it ran alone. Nothing of the engine is on
+check of the branch, on 25 December, was the tests of the seven crates that
+workflows touch: 5,487 run, all passed, in one run with nothing repeated. The
+tests of the other crates, `cargo xtask ci` and a check in the running app
+have not been done on this version. Nothing of the engine is on
 `main`.
 
 ## 14. What cannot be proven on this computer
