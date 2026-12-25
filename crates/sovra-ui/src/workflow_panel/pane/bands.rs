@@ -27,22 +27,18 @@ impl WorkflowPane {
             design::button(name, label, cx)
                 .flex_1()
                 .on_click(cx.listener(move |pane, _, _, cx| {
-                    pane.ask(
-                        |workflow| {
-                            if accept {
-                                DeskCommand::AcceptProposal {
-                                    id: workflow,
-                                    proposal: id,
-                                }
-                            } else {
-                                DeskCommand::DeclineProposal {
-                                    id: workflow,
-                                    proposal: id,
-                                }
-                            }
-                        },
-                        cx,
-                    );
+                    if accept {
+                        pane.accept(id, cx);
+                    } else {
+                        // A no changes nothing, whatever was read.
+                        pane.ask(
+                            |workflow| DeskCommand::DeclineProposal {
+                                id: workflow,
+                                proposal: id,
+                            },
+                            cx,
+                        );
+                    }
                 }))
         };
         Some(
@@ -260,7 +256,7 @@ impl WorkflowPane {
                     h_flex().w_full().min_w_0().flex_wrap().child(
                         design::primary_button("workflow-use-version", "Use this version", cx)
                             .disabled(blocked)
-                            .on_click(cx.listener(|pane, _, _, cx| pane.turn_on(false, cx))),
+                            .on_click(cx.listener(|pane, _, _, cx| pane.use_this_version(cx))),
                     ),
                 )
                 .children(blocked.then(|| {

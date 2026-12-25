@@ -218,6 +218,8 @@ impl WorkflowPane {
         let short = self.width_class == WidthClass::Compact;
         let blocked = !view.on && !view.turn_on_blockers.is_empty();
         let on = view.on;
+        // The switch is pressed for the workflow that was drawn with it.
+        let read = view.hash;
         let switch = Switch::new("workflow-on")
             .checked(on)
             .label(words::on_word(on))
@@ -231,7 +233,7 @@ impl WorkflowPane {
             .disabled(blocked)
             .on_click(cx.listener(move |pane, wanted: &bool, _, cx| {
                 if *wanted {
-                    pane.turn_on(false, cx);
+                    pane.turn_on(read, false, cx);
                 } else {
                     pane.ask(|id| DeskCommand::TurnOff { id }, cx);
                 }

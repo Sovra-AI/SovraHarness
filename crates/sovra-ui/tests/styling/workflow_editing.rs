@@ -22,7 +22,7 @@ use sovra_core::development::UiRequest;
 use sovra_core::group::DeviceId;
 use sovra_core::models::InterfaceScale;
 use sovra_core::remote_control::{PairedPhone, RemoteCommand, RemoteEvent, RemoteState};
-use sovra_core::workflow_desk::{Asked, DeskCommand, DeskEvent, DeskRefusal, Proposer};
+use sovra_core::workflow_desk::{Asked, DeskCommand, DeskEvent, DeskRefusal, PersonAt, Proposer};
 use sovra_core::workflows::{
     BuiltinAction, Comparison, Edit, Input, Reference, SequenceRef, Slot, Step, Template, Value,
     WaitFor, When,
@@ -1256,7 +1256,7 @@ fn two_folders_can_be_looked_for_at_once_and_only_the_last_choice_counts(cx: &mu
     // Leaving it for later while it is being looked for is the last choice.
     let given_up = choose(&desk, cx, "into", "/media/slow/Old");
     desk.with(cx, |window, cx| {
-        window.click("workflow-step-later-into", cx)
+        window.click("workflow-step-later-into", cx);
     });
     let edits = sent_edits(&desk, &model);
     desk.tell(cx, model.edit(&edits));
@@ -1531,7 +1531,7 @@ fn closing_the_workflow_asks_about_words_that_are_not_saved(cx: &mut TestAppCont
     });
     let edits = sent_edits(&desk, &model);
     desk.with(cx, |window, _| {
-        assert!(there(window, "workflow-step-closing"))
+        assert!(there(window, "workflow-step-closing"));
     });
     desk.tell(cx, model.edit(&edits));
     desk.with(cx, |window, _| assert!(!there(window, "workflow-pane")));
@@ -1595,8 +1595,14 @@ fn a_folder_found_after_the_workflow_was_closed_changes_nothing(cx: &mut TestApp
 
 const PHONE: DeviceId = DeviceId([9; 32]);
 
-/// One request from a paired phone, answered the way the phone receives it.
-fn phone(desk: &Desk, cx: &mut TestAppContext, revision: Option<&str>, request: UiRequest) -> Json {
+/// One request from a paired phone, answered the way the phone receives it,
+/// and what the window sent to the desk before it answered.
+fn phone(
+    desk: &Desk,
+    cx: &mut TestAppContext,
+    revision: Option<&str>,
+    request: UiRequest,
+) -> (Json, Vec<DeskCommand>) {
     desk.events
         .send_blocking(Event::RemoteControl(Box::new(RemoteEvent::UiRequest {
             generation: PHONE,
@@ -1609,18 +1615,24 @@ fn phone(desk: &Desk, cx: &mut TestAppContext, revision: Option<&str>, request: 
         })))
         .unwrap();
     settle(cx);
+    let mut sent = Vec::new();
     loop {
-        if let Command::RemoteControl(RemoteCommand::UiReply { result, .. }) =
-            desk.commands.try_recv().expect("a reply to the phone")
-        {
-            return result.unwrap_or_else(|failure| panic!("the phone was refused: {failure:?}"));
+        match desk.commands.try_recv().expect("a reply to the phone") {
+            Command::RemoteControl(RemoteCommand::UiReply { result, .. }) => {
+                let reply =
+                    result.unwrap_or_else(|failure| panic!("the phone was refused: {failure:?}"));
+                return (reply, sent);
+            }
+            Command::WorkflowDesk(command) => sent.push(command),
+            _ => {}
         }
     }
 }
 
 /// The phone presses the control with this name, against a fresh look.
-fn phone_presses(desk: &Desk, cx: &mut TestAppContext, name: &str) {
-    let look = phone(desk, cx, None, UiRequest::Inspect {});
+/// Returns what that sent to the desk.
+fn phone_presses(desk: &Desk, cx: &mut TestAppContext, name: &str) -> Vec<DeskCommand> {
+    let (look, _) = phone(desk, cx, None, UiRequest::Inspect {});
     let target = look["elements"]
         .as_array()
         .unwrap()
@@ -1630,12 +1642,14 @@ fn phone_presses(desk: &Desk, cx: &mut TestAppContext, name: &str) {
         .as_str()
         .unwrap()
         .to_owned();
-    phone(
+    let (_, mut sent) = phone(
         desk,
         cx,
         look["revision"].as_str(),
         UiRequest::Click { target },
     );
+    sent.extend(desk.sent());
+    sent
 }
 
 /// The phone called "Test phone" connects.
@@ -1658,6 +1672,39 @@ fn connect_phone(desk: &Desk, cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_workflow_turned_on_from_a_phone_is_recorded_as_turned_on_there(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Light);
+    connect_phone(&desk, cx);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    desk.open(cx, &model);
+    let turn_on = |model: &Model, by: PersonAt| DeskCommand::TurnOn {
+        id: model.id(),
+        seen: model.view().hash,
+        by,
+    };
+    let phone = PersonAt::Phone {
+        device: "Test phone".to_owned(),
+    };
+    assert_eq!(
+        phone_presses(&desk, cx, "This workflow is off. Turn it on"),
+        [turn_on(&model, phone.clone())]
+    );
+    desk.tell(cx, model.turned_on());
+
+    // So is a changed version that is put into use from there, and the same
+    // press at the computer is the computer's, with the phone still connected.
+    desk.tell(cx, model.edit(&[add(1, wait("again"))]));
+    assert_eq!(
+        phone_presses(&desk, cx, "Use this version"),
+        [turn_on(&model, phone)]
+    );
+    desk.with(cx, |window, cx| {
+        press(window, "workflow-use-version", cx);
+    });
+    assert_eq!(desk.sent(), [turn_on(&model, PersonAt::ThisComputer)]);
+}
+
+#[gpui_kit::test]
 fn from_a_phone_the_folder_window_never_opens_and_the_location_is_typed(cx: &mut TestAppContext) {
     let desk = desk(cx, TALL, ThemeMode::Dark);
     connect_phone(&desk, cx);
@@ -1667,7 +1714,7 @@ fn from_a_phone_the_folder_window_never_opens_and_the_location_is_typed(cx: &mut
     open_from_list(&desk, cx, "list");
     let _ = desk.sent();
 
-    phone_presses(&desk, cx, "Choose a folder…");
+    assert_eq!(phone_presses(&desk, cx, "Choose a folder…"), []);
     assert!(
         !cx.did_prompt_for_paths(),
         "a window nobody at the phone could see or close"

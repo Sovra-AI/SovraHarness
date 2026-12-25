@@ -32,12 +32,12 @@ use gpui_kit::{
 };
 use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_thread};
 use sovra_core::workflow_desk::{
-    Asked, ChangeKind, DeskCommand, DeskEvent, DeskRefusal, DeskState, PersonAt, Proposer, Settled,
-    WorkflowView,
+    Asked, ChangeKind, DeskCommand, DeskEvent, DeskRefusal, DeskState, PersonAt, ProposalId,
+    Proposer, Settled, WorkflowView,
 };
 use sovra_core::workflows::{
-    ActionCatalogue, Definition, Edit, Place, StepId, WorkflowId, apply_edits, builtin_actions,
-    layout, sentences,
+    ActionCatalogue, Definition, DefinitionHash, Edit, Place, StepId, WorkflowId, apply_edits,
+    builtin_actions, layout, sentences,
 };
 use sovra_core::{Command, LocalZone};
 
@@ -79,12 +79,54 @@ enum Sheet {
         sure: bool,
     },
     /// This version can do more than the one in use: show that, and ask once.
-    UseVersion,
+    /// `read` is the version that is shown, and a yes counts for it alone.
+    UseVersion {
+        read: DefinitionHash,
+    },
     /// Sovra's helper built parts of a workflow that has never been on, and
     /// nobody was asked about those changes one by one: show what it can do
     /// before it is turned on for the first time, and ask once.
-    HelperBuilt,
+    HelperBuilt {
+        read: DefinitionHash,
+    },
 }
+
+impl Sheet {
+    /// Whether a yes on this sheet puts the workflow into use.
+    const fn asks_to_turn_on(&self) -> bool {
+        match self {
+            Self::UseVersion { .. } | Self::HelperBuilt { .. } => true,
+            Self::None | Self::CanDo | Self::Versions { .. } | Self::Delete { .. } => false,
+        }
+    }
+}
+
+/// Which version of the workflow each band on screen was first shown with. A
+/// yes in a band counts for that version alone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct BandsRead {
+    /// The suggestion that is shown, and the workflow it was shown beside.
+    suggestion: Option<(ProposalId, DefinitionHash)>,
+    /// The version the changes that are not in use yet were shown for.
+    changes: Option<DefinitionHash>,
+}
+
+impl BandsRead {
+    /// The person changed the workflow from `before` to `now` themselves, so
+    /// what they read of it still holds for them.
+    fn follow(&mut self, before: DefinitionHash, now: DefinitionHash) {
+        if let Some((_, read)) = &mut self.suggestion
+            && *read == before
+        {
+            *read = now;
+        }
+        if self.changes == Some(before) {
+            self.changes = Some(now);
+        }
+    }
+}
+
+const LOOK_AGAIN: &str = "This workflow changed while you were reading. Look again.";
 
 /// Where the reason a change was refused is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,6 +227,9 @@ pub(crate) struct WorkflowPane {
     title: String,
     stage: Stage,
     sheet: Sheet,
+    /// The version of the workflow the pane last took in.
+    shown: Option<DefinitionHash>,
+    bands: BandsRead,
     /// The tab the person chose. `None` until they choose: the pane then
     /// shows the one that reads best at its width and text size. It is kept
     /// for as long as Sovra is open, whichever workflow is shown.
@@ -270,6 +315,8 @@ impl WorkflowPane {
             title: String::new(),
             stage: Stage::Opening,
             sheet: Sheet::None,
+            shown: None,
+            bands: BandsRead::default(),
             tab: None,
             selected: None,
             in_flight: VecDeque::new(),
@@ -351,6 +398,8 @@ impl WorkflowPane {
             self.in_flight.clear();
             self.refused = Refused::UnderTheTab;
             self.part_gone = None;
+            self.shown = None;
+            self.bands = BandsRead::default();
             self.looking.clear();
             self.more_open = false;
             self.renaming = false;
@@ -440,7 +489,11 @@ impl WorkflowPane {
                 } else {
                     News::Changed
                 };
+                let before = self.shown;
                 self.follow(desk, news, cx);
+                if let (Proposer::Person, Some(before)) = (by, before) {
+                    self.bands.follow(before, view.hash);
+                }
                 let mut said = match (change, by) {
                     (ChangeKind::Edited, Proposer::Person) => "Saved.".to_owned(),
                     (ChangeKind::Edited, Proposer::Helper) => {
@@ -484,7 +537,11 @@ impl WorkflowPane {
             }
             DeskEvent::ProposalSettled { view, outcome, .. } if about(&view.id) => {
                 self.problem = None;
+                let before = self.shown;
                 self.follow(desk, News::Changed, cx);
+                if let (Settled::Accepted, Some(before)) = (outcome, before) {
+                    self.bands.follow(before, view.hash);
+                }
                 let mut said = match outcome {
                     Settled::Accepted => "Change accepted. Saved.".to_owned(),
                     Settled::Declined => "Change declined. Nothing was changed.".to_owned(),
@@ -516,7 +573,7 @@ impl WorkflowPane {
             } if about(id) => {
                 // Whatever was tried is not so: the picture and the list
                 // show the workflow as it is.
-                if matches!(self.sheet, Sheet::UseVersion | Sheet::HelperBuilt) {
+                if self.sheet.asks_to_turn_on() {
                     self.sheet = Sheet::None;
                 }
                 let edit = refusal.asked == Asked::Edit && refusal.by == Proposer::Person;
@@ -622,6 +679,7 @@ impl WorkflowPane {
             return false;
         };
         self.title.clone_from(&view.definition.title);
+        self.shown = Some(view.hash);
         let scene = layout(&view.definition, &self.catalogue, &self.zone);
         let there = |step: &StepId| view.definition.find(step).is_some();
         if self.selected.as_ref().is_some_and(|step| !there(step)) {
@@ -637,8 +695,8 @@ impl WorkflowPane {
             | Sheet::CanDo
             | Sheet::Versions { .. }
             | Sheet::Delete { .. }
-            | Sheet::UseVersion
-            | Sheet::HelperBuilt => {}
+            | Sheet::UseVersion { .. }
+            | Sheet::HelperBuilt { .. } => {}
         }
         let selected = self.selected.clone();
         let places = scene
@@ -918,37 +976,120 @@ impl WorkflowPane {
         );
     }
 
-    /// Puts the workflow as it is on screen into use. Two things are shown
-    /// first, and the person asked once: what Sovra's helper built into a
-    /// workflow that has never been on, and what a version can do that the
-    /// one in use cannot.
-    fn turn_on(&mut self, asked: bool, cx: &mut Context<Self>) {
+    /// Puts the version of the workflow the person `read` into use. Two
+    /// things are shown first, and the person asked once: what Sovra's helper
+    /// built into a workflow that has never been on, and what a version can
+    /// do that the one in use cannot. `asked` is whether that was done.
+    fn turn_on(&mut self, read: DefinitionHash, asked: bool, cx: &mut Context<Self>) {
         let Some(view) = self.open_view(cx) else {
             return;
         };
+        if view.hash != read {
+            self.look_again(cx);
+            return;
+        }
         if !view.turn_on_blockers.is_empty() {
             return;
         }
-        if !asked && view.helper_built {
-            self.open_sheet(Sheet::HelperBuilt, cx);
+        let sheet = if asked {
+            None
+        } else if view.helper_built {
+            Some(Sheet::HelperBuilt { read })
+        } else if view.widened_since_on.is_empty() {
+            None
+        } else {
+            Some(Sheet::UseVersion { read })
+        };
+        let id = view.id.clone();
+        self.problem = None;
+        if let Some(sheet) = sheet {
+            self.open_sheet(sheet, cx);
             return;
         }
-        if !asked && !view.widened_since_on.is_empty() {
-            self.open_sheet(Sheet::UseVersion, cx);
-            return;
-        }
-        let (id, seen) = (view.id.clone(), view.hash);
-        if matches!(self.sheet, Sheet::UseVersion | Sheet::HelperBuilt) {
+        if self.sheet.asks_to_turn_on() {
             self.close_sheet(cx);
         }
-        self.send(
-            DeskCommand::TurnOn {
-                id,
-                seen,
-                by: PersonAt::ThisComputer,
-            },
-            cx,
-        );
+        let by = self.person_at(cx);
+        self.send(DeskCommand::TurnOn { id, seen: read, by }, cx);
+    }
+
+    /// **Use this version** in the band of changes that are not in use yet:
+    /// it puts the version the band was shown with into use.
+    fn use_this_version(&mut self, cx: &mut Context<Self>) {
+        if let Some(read) = self.bands.changes {
+            self.turn_on(read, false, cx);
+        }
+    }
+
+    /// The workflow is not the one the person read when they pressed yes.
+    /// Nothing is done. What they were reading is put away, or drawn again as
+    /// it is now, and a line says to look again.
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        if self.sheet.asks_to_turn_on() {
+            self.close_sheet(cx);
+        }
+        // The bands are read anew from here on.
+        self.bands = BandsRead::default();
+        self.problem = Some(LOOK_AGAIN.to_owned());
+        cx.notify();
+    }
+
+    /// The person says yes to the suggestion `proposal`. It counts only when
+    /// the workflow is the one the suggestion was shown beside.
+    fn accept(&mut self, proposal: ProposalId, cx: &mut Context<Self>) {
+        let Some(now) = self.open_view(cx).map(|view| view.hash) else {
+            return;
+        };
+        if self.bands.suggestion != Some((proposal, now)) {
+            self.look_again(cx);
+            return;
+        }
+        self.problem = None;
+        self.ask(|id| DeskCommand::AcceptProposal { id, proposal }, cx);
+    }
+
+    /// Where the person who is pressing something is: at this computer, or
+    /// at the paired phone whose press this is, by the name they gave it.
+    fn person_at(&self, cx: &App) -> PersonAt {
+        if !crate::remote_control_view::is_remote_input(cx) {
+            return PersonAt::ThisComputer;
+        }
+        let named = self.shell.upgrade().and_then(|shell| {
+            let remote = &shell.read(cx).workspace().remote_control;
+            let phone = remote.connected_phone?;
+            remote
+                .phones
+                .iter()
+                .find(|paired| paired.device == phone)
+                .map(|paired| paired.name.clone())
+        });
+        PersonAt::Phone {
+            device: named.unwrap_or_else(|| "A paired phone".to_owned()),
+        }
+    }
+
+    /// Notes which version of the workflow each band is first shown with. A
+    /// band that is not on screen is read anew when it is there again.
+    fn note_bands(&mut self, cx: &App) {
+        let shown = if self.sheet == Sheet::None {
+            self.open_view(cx)
+        } else {
+            None
+        };
+        let (suggestion, changes) = shown.map_or((None, None), |view| {
+            (
+                view.proposals.first().map(|first| (first.id, view.hash)),
+                view.changes_not_in_use.then_some(view.hash),
+            )
+        });
+        self.bands.suggestion = match (self.bands.suggestion, suggestion) {
+            (Some(read), Some(now)) if read.0 == now.0 => Some(read),
+            (Some(_) | None, now) => now,
+        };
+        self.bands.changes = match (self.bands.changes, changes) {
+            (Some(read), Some(_)) => Some(read),
+            (Some(_) | None, now) => now,
+        };
     }
 
     // -----------------------------------------------------------------------
@@ -1061,6 +1202,7 @@ impl Render for WorkflowPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.place_keyboard(window, cx);
         self.fit_editor(cx);
+        self.note_bands(cx);
         let this = &*self;
         let cx = &*cx;
         let t = design::tokens(cx);
@@ -1181,6 +1323,7 @@ impl Shell {
                 .row(id)
                 .map(|row| row.title.clone())
                 .unwrap_or_default();
+            let title = visible(&title);
             let thread = workflow_chat_thread(id, &title, crate::shell::wall_time());
             let _ = self
                 .state
@@ -1191,6 +1334,14 @@ impl Shell {
         // A chat the person deleted stays deleted: the workflow then opens
         // beside the chat they are already in.
         self.select_thread(&chat, cx);
+    }
+
+    /// Close and Back to chat: puts the workflow away, now or once what the
+    /// person typed is saved or let go by them.
+    pub(crate) fn leave_workflow(&mut self, cx: &mut Context<Self>) {
+        if self.workflow_pane.update(cx, WorkflowPane::may_leave) {
+            self.close_workflow(cx);
+        }
     }
 
     /// Puts the workflow away at once. Every change was saved when it was
@@ -1211,12 +1362,3 @@ impl Shell {
             .then(|| self.workflow_pane.clone().into_any_element())
     }
 }
-            let title = visible(&title);
-    /// Close and Back to chat: puts the workflow away, now or once what the
-    /// person typed is saved or let go by them.
-    pub(crate) fn leave_workflow(&mut self, cx: &mut Context<Self>) {
-        if self.workflow_pane.update(cx, WorkflowPane::may_leave) {
-            self.close_workflow(cx);
-        }
-    }
-

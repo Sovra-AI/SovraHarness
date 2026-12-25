@@ -1949,6 +1949,179 @@ fn a_change_that_was_not_counted_is_never_called_no_change(cx: &mut TestAppConte
     });
 }
 
+const LOOK_AGAIN: &str = "This workflow changed while you were reading. Look again.";
+
+/// Sovra's helper gives the notice other words. It lets the workflow do no
+/// more, so it is made at once.
+fn helper_rewords(model: &mut Model, words: &str) -> DeskEvent {
+    let edit = Edit::SetInput {
+        step: step("tell"),
+        input: "text".to_owned(),
+        give: Input::Value(sovra_core::workflows::Value::text(words)),
+    };
+    let DeskEvent::Changed {
+        view,
+        change,
+        widened,
+        ..
+    } = model.edit(&[edit])
+    else {
+        panic!("an edit is told as a change");
+    };
+    model.record.note_change(Proposer::Helper);
+    DeskEvent::Changed {
+        view,
+        change,
+        by: Proposer::Helper,
+        widened,
+    }
+}
+
+#[gpui_kit::test]
+fn a_yes_counts_only_for_the_version_that_was_read(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    // Never on, and built by the helper: what it can do is read first.
+    let mut model = Model::new("w1", "Morning summary", &[add(0, notify("tell"))]);
+    model.record.note_change(Proposer::Helper);
+    desk.open(cx, &model);
+    desk.with(cx, |window, cx| press(window, "workflow-on", cx));
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-first-sheet"));
+    });
+    let changed = helper_rewords(&mut model, "Something else");
+    desk.tell(cx, changed);
+    desk.with(cx, |window, cx| press(window, "workflow-first-yes", cx));
+    assert_eq!(desk.sent(), [], "nobody read this version");
+    desk.with(cx, |window, cx| {
+        assert!(!there(window, "workflow-first-sheet"));
+        assert_eq!(label(window, "workflow-problem"), LOOK_AGAIN);
+        // Looked at again, it is turned on.
+        press(window, "workflow-on", cx);
+    });
+    desk.with(cx, |window, cx| {
+        assert!(!there(window, "workflow-problem"));
+        press(window, "workflow-first-yes", cx);
+    });
+    assert_eq!(
+        desk.sent(),
+        [DeskCommand::TurnOn {
+            id: model.id(),
+            seen: model.view().hash,
+            by: PersonAt::ThisComputer,
+        }]
+    );
+    desk.tell(cx, model.turned_on());
+
+    // The band of changes that are not in use yet, the same.
+    let changed = helper_rewords(&mut model, "First");
+    desk.tell(cx, changed);
+    desk.with(cx, |window, _| assert!(there(window, "workflow-changes")));
+    let changed = helper_rewords(&mut model, "Second");
+    desk.tell(cx, changed);
+    desk.with(cx, |window, cx| press(window, "workflow-use-version", cx));
+    assert_eq!(desk.sent(), []);
+    desk.with(cx, |window, cx| {
+        assert_eq!(label(window, "workflow-problem"), LOOK_AGAIN);
+        press(window, "workflow-use-version", cx);
+    });
+    assert_eq!(
+        desk.sent(),
+        [DeskCommand::TurnOn {
+            id: model.id(),
+            seen: model.view().hash,
+            by: PersonAt::ThisComputer,
+        }]
+    );
+    desk.tell(cx, model.turned_on());
+
+    // A version that can do more is asked about on a sheet of its own.
+    desk.tell(cx, one_more_folder(&mut model));
+    desk.with(cx, |window, cx| press(window, "workflow-use-version", cx));
+    desk.with(cx, |window, _| assert!(there(window, "workflow-use-sheet")));
+    let changed = helper_rewords(&mut model, "Third");
+    desk.tell(cx, changed);
+    desk.with(cx, |window, cx| press(window, "workflow-use-yes", cx));
+    assert_eq!(desk.sent(), [], "nobody read this version");
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-use-sheet"));
+        assert_eq!(label(window, "workflow-problem"), LOOK_AGAIN);
+    });
+}
+
+/// The person lets the workflow do more by their own hand: one more folder.
+fn one_more_folder(model: &mut Model) -> DeskEvent {
+    let edit = Edit::AddStep {
+        at: Slot::new(SequenceRef::Top, 1),
+        step: super::workflow_sample::act(
+            "list",
+            sovra_core::workflows::BuiltinAction::FilesList,
+            &[("folder", super::workflow_sample::text("/home/sam/Inbox"))],
+        ),
+    };
+    let changed = model.edit(&[edit]);
+    assert!(
+        !model.view().widened_since_on.is_empty(),
+        "a folder lets it do more"
+    );
+    changed
+}
+
+#[gpui_kit::test]
+fn a_suggestion_is_answered_only_as_it_was_read(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
+    let mut model = Model::new(
+        "w1",
+        "Morning summary",
+        &[add(0, notify("tell")), add(1, stop("end"))],
+    );
+    model.turned_on();
+    desk.open(cx, &model);
+    let waiting = model.proposed(vec![Edit::RemoveStep { step: step("end") }]);
+    desk.tell(cx, waiting);
+    let proposal = model.view().proposals[0].id;
+    desk.with(cx, |window, _| assert!(there(window, "workflow-proposal")));
+
+    // The workflow it would change is another by the time of the press.
+    let changed = helper_rewords(&mut model, "Something else");
+    desk.tell(cx, changed);
+    desk.with(cx, |window, cx| {
+        press(window, "workflow-proposal-accept", cx);
+    });
+    assert_eq!(desk.sent(), [], "this is not what was read");
+    desk.with(cx, |window, cx| {
+        assert_eq!(label(window, "workflow-problem"), LOOK_AGAIN);
+        // It is there to read again, and to answer.
+        press(window, "workflow-proposal-accept", cx);
+    });
+    assert_eq!(
+        desk.sent(),
+        [DeskCommand::AcceptProposal {
+            id: model.id(),
+            proposal,
+        }]
+    );
+
+    // The person's own change is one they know about: it asks nothing more.
+    desk.tell(
+        cx,
+        model.edit(&[Edit::SetInput {
+            step: step("tell"),
+            input: "text".to_owned(),
+            give: Input::Value(sovra_core::workflows::Value::text("Mine")),
+        }]),
+    );
+    desk.with(cx, |window, cx| {
+        press(window, "workflow-proposal-decline", cx);
+    });
+    assert_eq!(
+        desk.sent(),
+        [DeskCommand::DeclineProposal {
+            id: model.id(),
+            proposal,
+        }]
+    );
+}
+
 #[gpui_kit::test]
 fn what_this_can_do_is_the_cards_own_words_and_the_checkers(cx: &mut TestAppContext) {
     let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);

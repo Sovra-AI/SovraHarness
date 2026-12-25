@@ -1525,7 +1525,7 @@ workflow, so both live here:
 | In the record | Means |
 | --- | --- |
 | `on` | Whether the workflow is on. Off until a person turns it on. |
-| `in_use` | The version last turned on: its hash, its number among the versions, who turned it on and when. The record can name a phone, but the pane always says this computer, for a press from a paired phone too. It stays after turning off. |
+| `in_use` | The version last turned on: its hash, its number among the versions, who turned it on (at this computer, or on which phone, by the name the person gave it) and when. It stays after turning off. |
 | `since_version` | Whether the person, the helper or both have changed the working copy since the last version. |
 | `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before, what it can do that the version before could not (as sentences), and why it was kept. |
 | `proposals` | The helper's suggestions that wait: the edits, and when. |
@@ -1994,7 +1994,8 @@ hold whatever the model does:
 - **Only a person turns a workflow on.** The pane shows what it can do first
   when the helper built parts of a workflow that has never been on, and when
   the version can do more than the one in use. Otherwise it turns on at the
-  press.
+  press. It sends the hash of the version it showed, never of the one that is
+  there at the press, and asks the person to look again when the two differ.
 
 A scripted model that tries, in one conversation, to turn a workflow on,
 accept its own change, delete, restore, undo, run, write a whole workflow,

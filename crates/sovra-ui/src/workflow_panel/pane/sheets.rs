@@ -55,16 +55,16 @@ impl WorkflowPane {
                 Self::delete(view, *sure, cx),
                 cx,
             ),
-            Sheet::UseVersion => self.frame(
+            Sheet::UseVersion { read } => self.frame(
                 "workflow-use-sheet",
                 "This version can do more than the one in use",
-                Self::use_version(view, cx),
+                Self::use_version(view, *read, cx),
                 cx,
             ),
-            Sheet::HelperBuilt => self.frame(
+            Sheet::HelperBuilt { read } => self.frame(
                 "workflow-first-sheet",
                 "Read what this can do before you turn it on",
-                Self::helper_built(view, cx),
+                Self::helper_built(view, *read, cx),
                 cx,
             ),
         }
@@ -469,7 +469,7 @@ impl WorkflowPane {
 
     /// What this version can do that the one in use cannot, shown before it
     /// is put into use, and asked once.
-    fn use_version(view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
+    fn use_version(view: &WorkflowView, read: DefinitionHash, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         v_flex()
             .w_full()
@@ -491,7 +491,9 @@ impl WorkflowPane {
                     .gap(t.space.small)
                     .child(
                         design::primary_button("workflow-use-yes", "Use this version", cx)
-                            .on_click(cx.listener(|pane, _, _, cx| pane.turn_on(true, cx))),
+                            .on_click(cx.listener(move |pane, _, _, cx| {
+                                pane.turn_on(read, true, cx);
+                            })),
                     )
                     .child(
                         design::button("workflow-use-no", "Not now", cx)
@@ -504,7 +506,7 @@ impl WorkflowPane {
     /// Sovra's helper built parts of this workflow and it has never been on.
     /// Nobody was asked about those changes one by one, so everything the
     /// workflow can do is shown before the first turn-on, and asked once.
-    fn helper_built(view: &WorkflowView, cx: &Context<Self>) -> AnyElement {
+    fn helper_built(view: &WorkflowView, read: DefinitionHash, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         v_flex()
             .w_full()
@@ -525,8 +527,11 @@ impl WorkflowPane {
                     .flex_wrap()
                     .gap(t.space.small)
                     .child(
-                        design::primary_button("workflow-first-yes", "Turn it on", cx)
-                            .on_click(cx.listener(|pane, _, _, cx| pane.turn_on(true, cx))),
+                        design::primary_button("workflow-first-yes", "Turn it on", cx).on_click(
+                            cx.listener(move |pane, _, _, cx| {
+                                pane.turn_on(read, true, cx);
+                            }),
+                        ),
                     )
                     .child(
                         design::button("workflow-first-no", "Not now", cx)

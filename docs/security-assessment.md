@@ -960,6 +960,19 @@ Three of these only put another back and cannot be steps.
   its hash and never the copy being edited. Tests:
   `a_press_is_refused_unless_the_workflow_is_on_and_is_what_the_person_sees`,
   `a_run_finishes_on_the_version_it_started_with_when_a_new_one_is_turned_on`.
+- **A yes counts for what was read.** The sheets shown before a workflow is turned on, the
+  band of changes not in use and the band of a suggestion each keep the hash of the
+  version they were shown with. A yes for another version does nothing and says to look
+  again, and the desk compares the hash once more when a workflow is turned on
+  ([`pane.rs`](../crates/sovra-ui/src/workflow_panel/pane.rs)). Tests:
+  `a_yes_counts_only_for_the_version_that_was_read`,
+  `a_suggestion_is_answered_only_as_it_was_read`.
+- **A workflow's own words cannot pass for the pane's.** The card is drawn from its own
+  fields under four fixed headings, and every line of the pane, the picture, the step
+  list and the step editor shows a line break and a character that does not show as a
+  mark ([`words.rs`](../crates/sovra-ui/src/workflow_panel/words.rs)). Tests:
+  `a_workflows_own_words_never_pass_for_a_heading_of_the_card`,
+  `nothing_in_a_workflows_own_words_is_hidden_and_ordinary_words_are_left_alone`.
 - **A folder is written in the workflow.** The checker, the edits and the run each refuse
   a folder that comes from an earlier step. Tests:
   `a_folder_is_written_in_the_workflow_and_never_handed_on_by_a_step`,
@@ -1049,8 +1062,12 @@ folder is treated as an ordinary folder.
 - A stop that the store cannot take is not tried again, and the run can go on. A failure
   to stop the runs of a workflow that was turned off is only written in the log. After a
   restart, a run of a workflow that is off can go on until Sovra has read its runs back.
-- A paired phone can do what the pane offers, turning on and deleting included, and it
-  is recorded as this computer.
+- A paired phone can do what the pane offers, turning on and deleting included. Turning a
+  workflow on is recorded with the phone's name (test:
+  `a_workflow_turned_on_from_a_phone_is_recorded_as_turned_on_there`). Where a change,
+  turning off, a yes to a suggestion or a delete was made is not recorded.
+- The desk is not told which version a yes to a suggestion was given for. The pane checks
+  it before it sends the yes, so a change that is saved in the same moment is not caught.
 - A copy has the default permissions for new files until those of the original are set on
   it. On Linux and macOS it can then still be run as a program if the original could.
 - The records of file actions have owner-only permissions on Linux and macOS, not on
