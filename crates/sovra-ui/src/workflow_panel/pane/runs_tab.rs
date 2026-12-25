@@ -275,6 +275,17 @@ impl WorkflowPane {
         let mut lines = vec![
             parts::heading("workflow-not-run-title", "Starts that did not happen", cx)
                 .into_any_element(),
+            // They are not kept on the disk, unlike the runs above them. A list
+            // that is empty after a restart would say that all went well.
+            parts::words(
+                "workflow-not-run-kept",
+                "Sovra keeps this list until it is closed.",
+                Role::Note,
+                TextRole::Caption,
+                Tone::Quiet,
+                cx,
+            )
+            .into_any_element(),
         ];
         lines.extend(not_run.iter().enumerate().map(|(at, one)| {
             parts::signed(

@@ -67,6 +67,8 @@ pub(crate) struct WorkflowsPage {
     /// **Stop everything** or **Let workflows run again** was pressed here
     /// and has no answer yet.
     asked_of_all: bool,
+    /// Workflows were let run again here, and nothing was done since.
+    resumed: bool,
     /// What could not be stopped, or why nothing was.
     stop_problem: Option<String>,
     _events: Subscription,
@@ -90,6 +92,7 @@ impl WorkflowsPage {
             list_problem: None,
             notice: None,
             asked_of_all: false,
+            resumed: false,
             stop_problem: None,
             _events: events,
         }
@@ -109,6 +112,7 @@ impl WorkflowsPage {
         self.list_problem = None;
         self.notice = None;
         self.asked_of_all = false;
+        self.resumed = false;
         self.stop_problem = None;
     }
 
@@ -140,9 +144,9 @@ impl WorkflowsPage {
                 self.stop_problem = (!wrong.is_empty()).then(|| wrong.join(" "));
             }
             WorkflowEvent::Resumed => {
-                self.asked_of_all = false;
+                self.resumed = std::mem::take(&mut self.asked_of_all);
                 self.stop_problem = None;
-                self.notice = Some(RESUMED.to_owned());
+                self.notice = None;
             }
             WorkflowEvent::Refused(refusal)
                 if self.asked_of_all
@@ -195,6 +199,7 @@ impl Shell {
 
     /// Asks for the list of workflows. The page shows what it has meanwhile.
     pub(crate) fn list_workflows(&mut self, cx: &mut Context<Self>) {
+        self.workflows.resumed = false;
         self.workflows.list_problem = (!send(DeskCommand::List, cx)).then(|| NOT_READY.to_owned());
         cx.notify();
     }
@@ -246,6 +251,7 @@ impl Shell {
     fn ask_of_all_workflows(&mut self, command: WorkflowCommand, cx: &mut Context<Self>) {
         self.workflows.notice = None;
         self.workflows.stop_problem = None;
+        self.workflows.resumed = false;
         self.workflows.asked_of_all = cx
             .global::<RuntimeClient>()
             .0
@@ -658,7 +664,23 @@ fn list(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .w_full()
         .min_w_0()
         .gap(t.space.small)
-        .child(parts::heading("workflows-list-title", "Your workflows", cx))
+        // Stopping them all stands beside the heading, apart from the button
+        // that lets them run again: a second press there would stop them.
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
+                .child(
+                    parts::heading("workflows-list-title", "Your workflows", cx)
+                        .w_auto()
+                        .flex_1(),
+                )
+                .children(stop_everything(shell, cx)),
+        )
+        .children(all_of_them(shell, cx))
         .children(page.notice.as_ref().map(|notice| {
             parts::said(
                 "workflows-notice",
@@ -702,7 +724,6 @@ fn list(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             cx,
         ));
     }
-    list = list.children(stop_or_go(shell, cx));
     let zone = shell.state.local_zone_or_utc();
     for (at, one) in desk.workflows.iter().enumerate() {
         let latest = shell.state.workflow_runs.latest.get(&one.id);
@@ -711,38 +732,71 @@ fn list(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     list.into_any_element()
 }
 
-/// Over the list: that everything is stopped, by whom, and the way to go on,
-/// or the one button that stops them all.
-fn stop_or_go(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    let t = design::tokens(cx);
-    let page = &shell.workflows;
-    let standing = &shell.state.workflow_runs.standing;
-    if standing.everything_stopped.is_none()
-        && shell.state.workflow_desk.workflows.is_empty()
-        && standing.in_progress == 0
-    {
+/// **Stop everything**, while there is anything that runs or could. It keeps
+/// its place at the end of the heading while everything is stopped, and
+/// cannot be pressed then.
+fn stop_everything(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let (page, standing) = (&shell.workflows, &shell.state.workflow_runs.standing);
+    let stopped = standing.everything_stopped.is_some();
+    let could_run = standing.in_progress > 0
+        || shell
+            .state
+            .workflow_desk
+            .workflows
+            .iter()
+            .any(|one| one.on);
+    if !stopped && !could_run {
         return None;
     }
-    let part = v_flex()
-        .id("workflows-all")
-        .test_support()
-        .role(Role::Group)
-        .aria_label("All workflows")
-        .w_full()
-        .min_w_0()
-        .items_start()
-        .gap(t.space.compact);
-    let part = if let Some(stopped) = &standing.everything_stopped {
-        let stop = stopped.stop.clone();
-        part.p(t.space.medium)
-            .sovra_surface(Surface::Matte, cx)
-            .child(parts::said(
-                "workflows-stopped",
-                stopped.words(),
-                Role::Status,
-                Tone::Plain,
-                cx,
-            ))
+    Some(
+        design::button(
+            "workflows-stop-everything",
+            if page.asked_of_all && !stopped {
+                "Stopping…"
+            } else {
+                "Stop everything"
+            },
+            cx,
+        )
+        .icon(IconName::Square)
+        .disabled(page.asked_of_all || stopped)
+        .accessibility_label("Stop everything: every run, and no new ones until you say so")
+        .tooltip("Stops every run, and starts none until you let them run again")
+        .on_click(cx.listener(|shell, _, _, cx| {
+            let by = crate::workflow_panel::person_at(shell.workspace(), cx);
+            shell.ask_of_all_workflows(WorkflowCommand::StopEverything { by }, cx);
+        }))
+        .into_any_element(),
+    )
+}
+
+/// Over the list: that everything is stopped, by whom, with the button that
+/// lets workflows run again, and what could not be stopped. The button comes
+/// first and stays where it is once it was pressed, so nothing takes its
+/// place under the pointer.
+fn all_of_them(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let t = design::tokens(cx);
+    let page = &shell.workflows;
+    let stopped = shell.state.workflow_runs.standing.everything_stopped.as_ref();
+    let resumed = page.resumed && stopped.is_none();
+    if stopped.is_none() && !resumed && page.stop_problem.is_none() {
+        return None;
+    }
+    let line = |id: &'static str, words: String, role: Role| {
+        parts::said(id, words, role, Tone::Plain, cx)
+    };
+    let words = match stopped {
+        Some(stopped) => Some(line("workflows-stopped", stopped.words(), Role::Status)),
+        None => resumed.then(|| line("workflows-resumed", RESUMED.to_owned(), Role::Status)),
+    };
+    let stop = stopped.map(|stopped| stopped.stop.clone());
+    let again = words.map(|words| {
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_start()
+            .gap(t.space.small)
             .child(
                 design::button(
                     "workflows-run-again",
@@ -753,44 +807,43 @@ fn stop_or_go(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
                     },
                     cx,
                 )
-                .disabled(page.asked_of_all)
+                .flex_shrink_0()
+                .disabled(page.asked_of_all || stop.is_none())
                 .on_click(cx.listener(move |shell, _, _, cx| {
+                    let Some(stop) = stop.clone() else {
+                        return;
+                    };
                     let by = crate::workflow_panel::person_at(shell.workspace(), cx);
-                    let stop = stop.clone();
                     shell.ask_of_all_workflows(WorkflowCommand::ResumeEverything { stop, by }, cx);
                 })),
             )
-    } else {
-        part.child(
-            design::button(
-                "workflows-stop-everything",
-                if page.asked_of_all {
-                    "Stopping…"
-                } else {
-                    "Stop everything"
-                },
-                cx,
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_basis(t.layout.card_min_width)
+                    .child(words),
             )
-            .icon(IconName::Square)
-            .accessibility_label("Stop everything: every run, and no new ones until you say so")
-            .tooltip("Stops every run, and starts none until you let them run again")
-            .on_click(cx.listener(|shell, _, _, cx| {
-                let by = crate::workflow_panel::person_at(shell.workspace(), cx);
-                shell.ask_of_all_workflows(WorkflowCommand::StopEverything { by }, cx);
-            })),
-        )
-    };
+    });
     Some(
-        part.children(page.stop_problem.as_ref().map(|problem| {
-            parts::said(
-                "workflows-stop-problem",
-                problem.clone(),
-                Role::Alert,
-                Tone::Plain,
-                cx,
+        v_flex()
+            .id("workflows-all")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("All workflows")
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .gap(t.space.compact)
+            .p(t.space.medium)
+            .sovra_surface(Surface::Matte, cx)
+            .children(again)
+            .children(
+                page.stop_problem.clone().map(|problem| {
+                    line("workflows-stop-problem", problem, Role::Alert)
+                }),
             )
-        }))
-        .into_any_element(),
+            .into_any_element(),
     )
 }
 

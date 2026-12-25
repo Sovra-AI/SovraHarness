@@ -8,7 +8,7 @@
 
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Role, TestAppContext, px};
+use gpui_kit::{Bounds, Pixels, Role, TestAppContext, px};
 use sovra_core::Timestamp;
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::PersonAt;
@@ -110,6 +110,10 @@ fn runs_are_listed_newest_first_a_page_at_a_time_and_opened_as_they_were(cx: &mu
         assert_eq!(
             label(window, ("workflow-not-run", 0usize)),
             "Worth knowing: 15 January 2027 · 08:00. Sovra was closed at that time."
+        );
+        assert_eq!(
+            label(window, "workflow-not-run-kept"),
+            "Sovra keeps this list until it is closed."
         );
     });
 
@@ -292,17 +296,30 @@ fn a_stop_of_everything_says_who_and_is_lifted_by_its_own_name(cx: &mut TestAppC
             label(window, "workflow-run-refused"),
             "Everything was stopped again."
         );
+    });
+    let pressed = desk.with(cx, |window, cx| {
+        let at = window.find("workflow-run-again").bounds();
         window.click("workflow-run-again", cx);
+        at
     });
     hear(&desk, cx, WorkflowEvent::Resumed);
     hear(&desk, cx, standing(None));
-    desk.with(cx, |window, _| {
+    asked(&desk);
+    desk.with(cx, |window, cx| {
         assert!(!there(window, "workflow-everything-stopped"));
         assert_eq!(
-            label(window, "workflow-happened"),
+            label(window, "workflow-resumed"),
             "Workflows may run again. Runs that were stopped stay stopped."
         );
+        // It stays where it was pressed, so a second press lands on nothing.
+        let again = window.find("workflow-run-again");
+        assert_eq!(again.bounds().origin, pressed.origin);
+        assert_eq!(again.disabled(), Some(true));
+        window.click("workflow-run-again", cx);
+        window.click("workflow-run", cx);
     });
+    assert_eq!(asked(&desk).len(), 1, "only the run");
+    desk.with(cx, |window, _| assert!(!there(window, "workflow-resumed")));
 }
 
 #[gpui_kit::test]
@@ -363,6 +380,7 @@ fn the_page_says_how_each_workflow_stands_and_stops_them_all(cx: &mut TestAppCon
 
     // One press stops everything. What came of it is said, with what could
     // not be stopped.
+    let stops_at = place(&desk, cx, "workflows-stop-everything");
     click_on_page(&desk, cx, "workflows-stop-everything");
     assert_eq!(
         asked(&desk),
@@ -388,10 +406,18 @@ fn the_page_says_how_each_workflow_stands_and_stops_them_all(cx: &mut TestAppCon
             "1 run could not be stopped. It would not stop. Sovra could not write this down yet."
         );
         assert_eq!(label(window, "workflows-stopped"), stopped().words());
-        assert!(!there(window, "workflows-stop-everything"));
+        // It keeps its place and cannot be pressed again.
+        let stop = window.find("workflows-stop-everything");
+        assert_eq!(stop.disabled(), Some(true));
+        assert_eq!(stop.bounds().origin, stops_at.origin);
     });
 
     // Letting them run again names the stop that was on screen.
+    let again_at = place(&desk, cx, "workflows-run-again");
+    assert!(
+        !again_at.intersects(&stops_at),
+        "{again_at:?} {stops_at:?}: neither is under the pointer of the other"
+    );
     click_on_page(&desk, cx, "workflows-run-again");
     assert_eq!(
         asked(&desk),
@@ -402,14 +428,57 @@ fn the_page_says_how_each_workflow_stands_and_stops_them_all(cx: &mut TestAppCon
     );
     hear(&desk, cx, WorkflowEvent::Resumed);
     hear(&desk, cx, standing(None));
-    desk.with(cx, |window, _| {
+    desk.with(cx, |window, cx| {
         assert_eq!(
-            label(window, "workflows-notice"),
+            label(window, "workflows-resumed"),
             "Workflows may run again. Runs that were stopped stay stopped."
         );
-        assert!(there(window, "workflows-stop-everything"));
         assert!(!there(window, "workflows-stop-problem"));
+        // Both are where they were: a second press lands on nothing.
+        let again = window.find("workflows-run-again");
+        assert_eq!(again.disabled(), Some(true));
+        assert_eq!(again.bounds().origin, again_at.origin);
+        let stop = window.find("workflows-stop-everything");
+        assert_eq!(stop.disabled(), Some(false));
+        assert_eq!(stop.bounds().origin, stops_at.origin);
+        window.click("workflows-run-again", cx);
     });
+    assert_eq!(asked(&desk), []);
+}
+
+#[gpui_kit::test]
+fn stopping_everything_is_offered_once_something_could_run(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    desk.list(cx, vec![model.row()]);
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflows-stop-everything"), "it is off");
+    });
+    // A try can be going while a workflow is off.
+    let going = |in_progress| {
+        WorkflowEvent::Standing(RunsStanding {
+            in_progress,
+            ..RunsStanding::default()
+        })
+    };
+    hear(&desk, cx, going(1));
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflows-stop-everything"));
+    });
+    hear(&desk, cx, going(0));
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflows-stop-everything"));
+    });
+    model.turned_on();
+    desk.list(cx, vec![model.row()]);
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflows-stop-everything"));
+    });
+}
+
+/// Where a part of the page is.
+fn place(desk: &Desk, cx: &mut TestAppContext, id: &'static str) -> Bounds<Pixels> {
+    desk.with(cx, |window, _| window.find(id).bounds())
 }
 
 fn click_on_page(desk: &Desk, cx: &mut TestAppContext, id: &'static str) {

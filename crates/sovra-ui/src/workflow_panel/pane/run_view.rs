@@ -181,7 +181,8 @@ impl WorkflowPane {
                     cx,
                 )
             }))
-            .children(watched.trial.then(|| {
+            // Once it has ended, what it did not do is said with how it went.
+            .children((watched.trial && watched.in_progress).then(|| {
                 parts::words(
                     "workflow-run-simulated",
                     "This is a try. Nothing is changed and nothing is sent.",

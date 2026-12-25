@@ -210,6 +210,8 @@ enum Reveal {
     Editor,
     /// The change Sovra's helper suggests.
     Suggestion,
+    /// The changes that are not in use yet.
+    Changes,
     /// How the run that just started stands.
     Run,
     /// A question the person came here to answer.
@@ -1260,7 +1262,10 @@ impl WorkflowPane {
         if !self.watching_one_go(cx) {
             parts
                 .extend(Self::proposal_band(view, cx).map(|band| (Some(Reveal::Suggestion), band)));
-            parts.extend(Self::changes_band(view, cx).map(|band| (None, band)));
+            parts.extend(
+                self.changes_band(view, cx)
+                    .map(|band| (Some(Reveal::Changes), band)),
+            );
         }
         let editing = self.editing(cx);
         if self.has_steps_to_show(cx) {
@@ -1354,21 +1359,33 @@ impl Render for WorkflowPane {
             )
             .child(this.header(view, refusal, cx))
             .children(parts.into_iter().map(|(_, part)| part))
-            .child(
-                // Says in one short line what the pane is, for a first look.
-                div()
+            // Says in one short line what the pane is, for a first look. A run
+            // and the list of runs are not changed here.
+            .children(
+                (!this.looking_at_a_run() && this.tab(cx) != Tab::Runs).then(|| {
+                    parts::words(
+                        "workflow-saved-as-you-go",
+                        "Every change here is saved as you make it.",
+                        Role::Note,
+                        TextRole::Caption,
+                        Tone::Quiet,
+                        cx,
+                    )
                     .flex_shrink_0()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
-                    .whitespace_normal()
-                    .child("Every change here is saved as you make it."),
-            );
+                }),
+            )
+            // Reading on is something the person did: a question that comes
+            // later does not take them away from it.
+            .on_scroll(cx.listener(|pane, _: &gpui_kit::ScrollEvent, _, _| {
+                pane.running.read_on();
+            }));
         v_flex()
             .size_full()
             .min_w_0()
             .min_h_0()
             // The pane's keys work from the bar over it as well.
             .on_key_down(cx.listener(|pane, event: &KeyDownEvent, _, cx| {
+                pane.running.read_on();
                 let held = event.keystroke.modifiers;
                 let key = event.keystroke.key.as_str();
                 if key == "escape" && !held.modified() {
@@ -1426,6 +1443,8 @@ impl Shell {
         // The chat that is open now is the one the pane sits beside. That is
         // the workflow's own, unless the person deleted that chat.
         let beside = self.state.session_id.clone();
+        self.workflow_questions
+            .update(cx, |questions, _| questions.opened(&id));
         self.workflow_pane
             .update(cx, |pane, cx| pane.show(id, beside, sent, desk, &zone, cx));
         cx.notify();

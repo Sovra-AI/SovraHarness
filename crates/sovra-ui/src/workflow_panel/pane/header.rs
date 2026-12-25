@@ -199,7 +199,11 @@ impl WorkflowPane {
             .gap(t.space.hair)
             .child(parts::said(
                 "workflow-status",
-                words::status_line(view),
+                if self.is_being_tried(cx) && running::next(view) == Next::Try {
+                    "Being tried now".to_owned()
+                } else {
+                    words::status_line(view)
+                },
                 Role::Status,
                 Tone::Plain,
                 cx,
@@ -352,7 +356,17 @@ impl WorkflowPane {
     /// beside it, with the way to put it right. A tooltip alone would hide them
     /// from a keyboard and a phone.
     fn blockers(&self, view: &WorkflowView, cx: &Context<Self>) -> Option<AnyElement> {
-        if view.on || view.turn_on_blockers.is_empty() {
+        // A try that is going is what one of the reasons asks for.
+        let trying = self.is_being_tried(cx);
+        let reasons: Vec<(usize, &TurnOnReason)> = view
+            .turn_on_blockers
+            .iter()
+            .enumerate()
+            .filter(|(_, reason)| {
+                !(trying && matches!(reason.kind, StaysOff::NotTried | StaysOff::TryFailed))
+            })
+            .collect();
+        if view.on || reasons.is_empty() {
             return None;
         }
         let t = design::tokens(cx);
@@ -374,9 +388,8 @@ impl WorkflowPane {
                     cx,
                 ))
                 .children(
-                    view.turn_on_blockers
-                        .iter()
-                        .enumerate()
+                    reasons
+                        .into_iter()
                         .flat_map(|(at, reason)| {
                             let line = parts::signed(
                                 ("workflow-blocker", at),

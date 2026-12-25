@@ -19,7 +19,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, div,
 };
@@ -36,6 +36,7 @@ use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use crate::shell::Shell;
 use crate::workflow_panel::parts::{self, Sign, Tone};
+use crate::workflow_panel::questions::Place;
 use crate::workflow_panel::words;
 use crate::workflow_panel::{EditorSubject, StepEditor};
 
@@ -59,8 +60,10 @@ pub(super) enum Next {
     /// The way to the change that waits for an answer: nothing else is left.
     Answer,
     TurnOn,
+    /// The way to the changes that can be put into use.
+    Use,
     Run,
-    /// Nothing here: it runs by itself, or what it needs has its own band.
+    /// Nothing: it is on, and it runs by itself.
     Nothing,
 }
 
@@ -79,11 +82,26 @@ pub(super) fn next(view: &WorkflowView) -> Next {
         Some(NextStep::Finish) => Next::Finish,
         Some(NextStep::Try) => Next::Try,
         Some(NextStep::TurnOn) if !view.on => Next::TurnOn,
-        // The band of changes that are not in use has its own way to use them.
-        Some(NextStep::TurnOn) => Next::Nothing,
+        Some(NextStep::TurnOn) => Next::Use,
         // Nothing is left to do but to answer.
         None if suggestion_waits(view) => Next::Answer,
         None => Next::Nothing,
+    }
+}
+
+/// The button of the header that stands out. While everything is stopped
+/// neither a try nor a run can start, and the one that lets workflows run
+/// again stands out in its place.
+const fn stands_out(next: Next, all_stopped: bool) -> Next {
+    match next {
+        Next::Try | Next::Run if all_stopped => Next::Nothing,
+        Next::Finish
+        | Next::Try
+        | Next::Answer
+        | Next::TurnOn
+        | Next::Use
+        | Next::Run
+        | Next::Nothing => next,
     }
 }
 
@@ -157,6 +175,17 @@ enum Goes {
     ToWhatIsGoing,
     /// **Try it** or **Run** was pressed: to what that starts.
     ToWhatStarts,
+    /// What was started is on screen: to the first question it asks.
+    ToItsQuestion,
+}
+
+/// What the line under the workflow's state says about a run, so that it can
+/// go once it is no longer so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Said {
+    words: String,
+    /// The run that started. `None` for a stop.
+    started: Option<RunId>,
 }
 
 /// What the pane keeps about running its workflow.
@@ -171,6 +200,9 @@ pub(super) struct Running {
     refused: Option<NotDone>,
     pub(super) shown: Option<Shown>,
     goes: Goes,
+    said: Option<Said>,
+    /// Workflows were let run again here, and nothing was done since.
+    resumed: bool,
     /// The list of runs was refused, because Sovra was starting up. It is
     /// asked for again once runs are heard of.
     unlisted: bool,
@@ -190,6 +222,8 @@ impl Running {
             refused: None,
             shown: None,
             goes: Goes::Nowhere,
+            said: None,
+            resumed: false,
             unlisted: false,
             older: None,
             older_problem: None,
@@ -243,6 +277,14 @@ impl Running {
     /// The person opened something here, so the pane stays with that.
     pub(super) fn stay(&mut self) {
         self.goes = Goes::Nowhere;
+    }
+
+    /// The person reads on: a question that is asked later does not take them
+    /// away from where they are. What they started is still shown.
+    pub(super) fn read_on(&mut self) {
+        if self.goes == Goes::ToItsQuestion {
+            self.stay();
+        }
     }
 
     /// What was refused is over: something about the workflow changed.
@@ -317,6 +359,26 @@ impl WorkflowPane {
             .unwrap_or_default()
     }
 
+    /// Whether a try of this workflow is being started or is going, on
+    /// screen or not.
+    pub(super) fn is_being_tried(&self, cx: &App) -> bool {
+        let starting = self
+            .running
+            .press
+            .as_ref()
+            .is_some_and(|press| press.start == Start::Try);
+        starting
+            || self.runs(cx).is_some_and(|runs| {
+                self.shown_in(runs)
+                    .is_some_and(|run| run.trial && run.in_progress)
+                    || self.others_going(runs).iter().any(|run| run.trial)
+            })
+    }
+
+    fn all_stopped<'a>(&self, cx: &'a App) -> Option<&'a EverythingStopped> {
+        self.runs(cx)?.standing.everything_stopped.as_ref()
+    }
+
     /// The run that is looked at.
     pub(crate) fn run_on_screen(&self) -> Option<RunId> {
         self.running.shown.as_ref().map(|shown| shown.run.clone())
@@ -329,7 +391,11 @@ impl WorkflowPane {
         let questions = &shell.workflow_questions;
         questions
             .read(cx)
-            .has_any(self.wanted.as_ref()?, &shell.workspace().workflow_runs)
+            .has_any(
+                self.wanted.as_ref()?,
+                &shell.workspace().workflow_runs,
+                Place::Pane(self.running.shown.as_ref().map(|shown| &shown.run)),
+            )
             .then(|| {
                 div()
                     .w_full()
@@ -376,6 +442,7 @@ impl WorkflowPane {
         let saving = editing || !self.in_flight.is_empty();
         let name = self.running.name_a_press(start);
         self.running.refused = None;
+        self.running.resumed = false;
         self.problem = None;
         self.more_open = false;
         self.sheet = Sheet::None;
@@ -480,6 +547,12 @@ impl WorkflowPane {
         self.asked_for(Waits::Resume, sent);
     }
 
+    /// Holds the keyboard for the pane as a whole.
+    pub(crate) fn take_keyboard(&mut self, cx: &mut Context<Self>) {
+        self.keyboard = Some(Keyboard::Pane);
+        cx.notify();
+    }
+
     /// Shows the run that asks a question, with the question in sight.
     pub(crate) fn show_question(&mut self, run: RunId, trial: bool, cx: &mut Context<Self>) {
         if self.run_on_screen().as_ref() != Some(&run) {
@@ -498,6 +571,8 @@ impl WorkflowPane {
         let run = shown.run.clone();
         self.leave_runs_tab();
         self.running.stay();
+        self.unsay();
+        self.running.resumed = false;
         self.running.shown = Some(shown);
         self.sheet = Sheet::None;
         self.more_open = false;
@@ -509,10 +584,69 @@ impl WorkflowPane {
     /// else since. Otherwise it is in the list of runs, and what they look at
     /// stays.
     fn started(&mut self, run: Shown, words: String, cx: &mut Context<Self>) {
-        self.happened = Some(words);
+        let started = Some(run.run.clone());
         if self.running.goes == Goes::ToWhatStarts {
             self.reveal.set(Some(Reveal::Run));
             self.show_run(run, cx);
+            self.running.goes = Goes::ToItsQuestion;
+        }
+        self.say(words, started);
+    }
+
+    /// Says something about a run under the workflow's state.
+    fn say(&mut self, words: String, started: Option<RunId>) {
+        self.happened = Some(words.clone());
+        self.running.said = Some(Said { words, started });
+    }
+
+    /// Takes back what was said about a run, unless something else was said
+    /// since.
+    fn unsay(&mut self) {
+        if let Some(said) = self.running.said.take()
+            && self.happened.as_ref() == Some(&said.words)
+        {
+            self.happened = None;
+        }
+    }
+
+    /// "It has started" goes once that run has ended: how it ended is said on
+    /// its card and in the list.
+    fn unsay_what_ended(&mut self, runs: &RunsState) {
+        let Some(run) = self
+            .running
+            .said
+            .as_ref()
+            .and_then(|said| said.started.as_ref())
+        else {
+            return;
+        };
+        let watched = runs
+            .watched
+            .as_deref()
+            .is_some_and(|watched| watched.run == *run && !watched.in_progress);
+        let listed = runs.listed.as_deref().is_some_and(|listed| {
+            listed
+                .runs
+                .iter()
+                .any(|row| row.run == *run && !row.in_progress)
+        });
+        if watched || listed {
+            self.unsay();
+        }
+    }
+
+    /// What the person started asks its first question: it is brought into
+    /// view, when they did nothing else since.
+    fn go_to_its_question(&mut self, runs: &RunsState) {
+        if self.running.goes != Goes::ToItsQuestion {
+            return;
+        }
+        let Some(run) = self.run_on_screen() else {
+            return;
+        };
+        if runs.questions.iter().any(|question| question.run == run) {
+            self.running.stay();
+            self.reveal.set(Some(Reveal::Questions));
         }
     }
 
@@ -522,6 +656,7 @@ impl WorkflowPane {
             return;
         }
         self.running.stay();
+        self.unsay();
         self.keyboard = Some(Keyboard::Pane);
         // Nothing holds the shell here: this is always a press in the pane.
         self.shell
@@ -601,7 +736,7 @@ impl WorkflowPane {
                 self.running.waits = Waits::Nothing;
                 self.running.refused = None;
                 if !stopped.is_empty() && !matches!(what, StopWhat::TurnedOff(_)) {
-                    self.happened = Some("Stopped.".to_owned());
+                    self.say("Stopped.".to_owned(), None);
                 }
                 if let Some((_, why)) = not_stopped.first() {
                     self.running.refused = Some(NotDone::because(why.clone()));
@@ -617,9 +752,7 @@ impl WorkflowPane {
                 self.running.older_not_read(message.clone());
             }
             WorkflowEvent::Resumed => {
-                if self.running.waits == Waits::Resume {
-                    self.happened = Some(RESUMED.to_owned());
-                }
+                self.running.resumed = self.running.waits == Waits::Resume;
                 self.running.waits = Waits::Nothing;
                 self.running.refused = None;
             }
@@ -636,6 +769,8 @@ impl WorkflowPane {
             | WorkflowEvent::FinishedNow { .. }
             | WorkflowEvent::Failed { .. } => {}
         }
+        self.unsay_what_ended(runs);
+        self.go_to_its_question(runs);
         self.draw_run(runs, cx);
         cx.notify();
     }
@@ -720,7 +855,7 @@ impl WorkflowPane {
 
     /// **Try it**, **Turn on** and **Run**, for the row that holds the switch.
     pub(super) fn run_buttons(&self, view: &WorkflowView, cx: &Context<Self>) -> Vec<AnyElement> {
-        let next = next(view);
+        let next = stands_out(next(view), self.all_stopped(cx).is_some());
         let read = view.hash;
         let pressed = self.running.press.as_ref().map(|press| press.start);
         // While a run is looked at that is still going, the bar over the pane
@@ -741,7 +876,12 @@ impl WorkflowPane {
             .disabled(busy)
             .accessibility_label("Try it. Nothing is changed or sent")
             .tooltip("Shows what each step would do. Nothing is changed or sent.")
-            .on_click(cx.listener(move |pane, _, _, cx| pane.press(Start::Try, read, cx)))
+            .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
+                // A double click is one press, however soon the first is over.
+                if event.click_count() == 1 {
+                    pane.press(Start::Try, read, cx);
+                }
+            }))
             .into_any_element(),
         ];
         if next == Next::TurnOn {
@@ -759,6 +899,21 @@ impl WorkflowPane {
                 Self::see_the_change(cx)
                     .primary()
                     .disabled(busy)
+                    .into_any_element(),
+            );
+        }
+        // The changes stand right under this row, with their own button. A run
+        // on screen comes between.
+        if next == Next::Use && self.looking_at_a_run() {
+            row.push(
+                design::button("workflow-see-changes", "See your changes", cx)
+                    .primary()
+                    .disabled(busy)
+                    .accessibility_label("See your changes, and use them")
+                    .on_click(cx.listener(|pane, _, _, cx| {
+                        pane.leave_run(cx);
+                        pane.reveal.set(Some(Reveal::Changes));
+                    }))
                     .into_any_element(),
             );
         }
@@ -785,7 +940,11 @@ impl WorkflowPane {
                 } else {
                     "Run this workflow"
                 })
-                .on_click(cx.listener(move |pane, _, _, cx| pane.press(start, read, cx)))
+                .on_click(cx.listener(move |pane, event: &ClickEvent, _, cx| {
+                    if event.click_count() == 1 {
+                        pane.press(start, read, cx);
+                    }
+                }))
                 .into_any_element(),
             );
         }
@@ -798,9 +957,9 @@ impl WorkflowPane {
         let t = design::tokens(cx);
         let refused = self.running.refused.as_ref();
         let run_waits = view.on && view.changes_not_in_use;
-        let stopped = self
-            .runs(cx)
-            .and_then(|runs| runs.standing.everything_stopped.as_ref());
+        // While only a stop is in the way, lifting it is what comes next.
+        let stopped =
+            self.everything_stopped(matches!(next(view), Next::Try | Next::Run), cx);
         let set_time = view.on && !by_hand(view);
         if refused.is_none() && !run_waits && !set_time && stopped.is_none() {
             return None;
@@ -816,7 +975,7 @@ impl WorkflowPane {
                 .w_full()
                 .min_w_0()
                 .gap(t.space.hair)
-                .children(stopped.map(|stopped| self.everything_stopped(stopped, cx)))
+                .children(stopped)
                 .children(refused.map(|refused| {
                     parts::said(
                         "workflow-run-refused",
@@ -967,37 +1126,63 @@ impl WorkflowPane {
         )
     }
 
-    /// That nothing runs until the person says so, who stopped it all, and
-    /// the way to start again.
-    fn everything_stopped(&self, stopped: &EverythingStopped, cx: &Context<Self>) -> AnyElement {
+    /// That nothing runs until the person says so and who stopped it all, with
+    /// the way to start again. The button comes first and stays where it is
+    /// once it was pressed, so nothing takes its place under the pointer.
+    fn everything_stopped(&self, first: bool, cx: &Context<Self>) -> Option<AnyElement> {
+        let stopped = self.all_stopped(cx);
+        if stopped.is_none() && !self.running.resumed {
+            return None;
+        }
         let t = design::tokens(cx);
-        let stop = stopped.stop.clone();
+        let stop = stopped.map(|stopped| stopped.stop.clone());
         let resuming = self.running.waits == Waits::Resume;
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .items_start()
-            .gap(t.space.compact)
-            .child(parts::signed(
+        let words = match stopped {
+            Some(stopped) => parts::signed(
                 "workflow-everything-stopped",
                 Sign::WorthKnowing,
                 stopped.words(),
                 cx,
-            ))
-            .child(
-                design::button(
-                    "workflow-run-again",
-                    if resuming {
-                        "Letting them run…"
-                    } else {
-                        "Let workflows run again"
-                    },
-                    cx,
-                )
-                .disabled(resuming)
-                .on_click(cx.listener(move |pane, _, _, cx| pane.resume(stop.clone(), cx))),
             )
-            .into_any_element()
+            .into_any_element(),
+            None => parts::said("workflow-resumed", RESUMED, Role::Status, Tone::Plain, cx)
+                .into_any_element(),
+        };
+        Some(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_start()
+                .gap(t.space.small)
+                .child(
+                    design::button(
+                        "workflow-run-again",
+                        if resuming {
+                            "Letting them run…"
+                        } else {
+                            "Let workflows run again"
+                        },
+                        cx,
+                    )
+                    .when(first && stop.is_some(), ButtonVariants::primary)
+                    .flex_shrink_0()
+                    .disabled(resuming || stop.is_none())
+                    .on_click(cx.listener(move |pane, _, _, cx| {
+                        if let Some(stop) = stop.clone() {
+                            pane.resume(stop, cx);
+                        }
+                    })),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex_basis(t.layout.card_min_width)
+                        .child(words),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The bar over the pane, while something of this workflow is going and
@@ -1154,6 +1339,7 @@ impl Shell {
             .update(cx, |pane, cx| pane.run_event(event, runs, cx));
         self.workflow_questions
             .update(cx, |questions, cx| questions.run_event(event, runs, cx));
+        self.keep_keyboard_near_questions(cx);
         self.workflows.run_event(event);
         cx.notify();
     }
@@ -1221,12 +1407,11 @@ mod tests {
         record.turn_on(made.hash(), 0, PersonAt::ThisComputer, Timestamp(2));
         assert_eq!(next(&seen(&made, &record)), Next::Run);
 
-        // Changed while it is on: the changes are tried, and the band about
-        // them is where they are put into use.
+        // Changed while it is on: the changes are tried, then used.
         let changed = waits(2, When::ByHand);
         assert_eq!(next(&seen(&changed, &record)), Next::Try);
         tried(&mut record, &changed, true);
-        assert_eq!(next(&seen(&changed, &record)), Next::Nothing);
+        assert_eq!(next(&seen(&changed, &record)), Next::Use);
 
         // One that starts by itself needs nothing once it is on.
         let nine = When::AtATime {
@@ -1235,6 +1420,18 @@ mod tests {
         let by_itself = waits(1, nine);
         record.turn_on(by_itself.hash(), 1, PersonAt::ThisComputer, Timestamp(3));
         assert_eq!(next(&seen(&by_itself, &record)), Next::Nothing);
+    }
+
+    #[test]
+    fn nothing_that_would_be_refused_stands_out_while_everything_is_stopped() {
+        for next in [Next::Try, Next::Run] {
+            assert_eq!(stands_out(next, true), Next::Nothing);
+            assert_eq!(stands_out(next, false), next);
+        }
+        // What a stop has nothing to do with is still what comes next.
+        for next in [Next::Finish, Next::Answer, Next::TurnOn, Next::Use] {
+            assert_eq!(stands_out(next, true), next);
+        }
     }
 
     #[test]

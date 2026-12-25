@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{ClickOptions, TestWindowExt as _};
 use gpui_kit::{App, ElementId, Role, TestAppContext, Window, px};
 use sovra_core::group::ContentHash;
 use sovra_core::models::InterfaceScale;
@@ -17,7 +17,8 @@ use sovra_core::notifications::{Derived, Deriver, Inbox, NotificationEvent};
 use sovra_core::workflow_chat::workflow_chat_thread;
 use sovra_core::workflow_desk::PersonAt;
 use sovra_core::workflow_runs::{
-    CoveredRow, DecisionChoice, QuestionKind, QuestionRow, WhyNot, WorkflowCommand, WorkflowEvent,
+    CoveredRow, DecisionChoice, LatestRun, QuestionKind, QuestionRow, RunRow, StartAnswer, WhyNot,
+    WorkflowCommand, WorkflowEvent,
 };
 use sovra_core::workflows::{
     Answer, Choice, FieldKind, FormField, Occurrence, RunId, Value, WaitAbout, WaitId, WhenExpired,
@@ -31,7 +32,7 @@ use super::workflow_building::{
     wait, wheel,
 };
 use super::workflow_editing::{connect_phone, phone_sends};
-use super::workflow_running::{asked, hear, open, opened, watch};
+use super::workflow_running::{asked, hear, open, opened, row, watch};
 
 const TALL: (f32, f32, u16) = (2560., 3000., 100);
 /// The smallest window, at the usual and at twice the text size.
@@ -777,6 +778,262 @@ fn only_someone_who_may_answer_gets_the_buttons(cx: &mut TestAppContext) {
             "{until}"
         );
     });
+}
+
+/// A question of one line, and the news that this window's answer to it was
+/// taken.
+fn short(model: &Model, run: &str, of: &str) -> QuestionRow {
+    QuestionRow {
+        words: "Move the invoice?".to_owned(),
+        ..question(model, run, of, QuestionKind::YesOrNo)
+    }
+}
+
+fn taken(question: &QuestionRow) -> WorkflowEvent {
+    WorkflowEvent::Answered {
+        run: question.run.clone(),
+        wait: question.wait.clone(),
+    }
+}
+
+/// How `run` stands, as the list of workflows is told of it.
+fn stands(model: &Model, last: RunRow) -> WorkflowEvent {
+    WorkflowEvent::Latest {
+        rows: vec![LatestRun {
+            workflow: model.id(),
+            going: usize::from(last.in_progress),
+            needs_you: false,
+            last,
+        }],
+        all: false,
+    }
+}
+
+/// Opens the workflow's own chat with no pane beside it.
+fn chat_alone(desk: &Desk, cx: &mut TestAppContext, model: &Model) {
+    let thread = workflow_chat_thread(&model.id(), "Morning summary", Timestamp(1));
+    let chat = thread.id.clone();
+    desk.events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        })
+        .unwrap();
+    desk.with(cx, |_, _| ());
+    let shell = desk.shell.clone();
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(NavTab::Chat, cx);
+            shell.select_thread(&chat, cx);
+        });
+    });
+    desk.with(cx, |_, _| ());
+}
+
+#[gpui_kit::test]
+fn a_line_stays_where_the_card_was_and_says_what_happens_now(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
+    let model = morning();
+    let asks = short(&model, "r1", "sure");
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    hear(&desk, cx, stands(&model, row("r1", 100)));
+    chat_alone(&desk, cx, &model);
+    click(&desk, cx, part(0, "yes"));
+    // The card is there until the answer was taken, whichever is told first.
+    ask(&desk, cx, &[]);
+    hear(&desk, cx, taken(&asks));
+    let words = |window: &Window| label(window, "workflow-answered-words");
+    desk.with(cx, |window, _| {
+        assert!(!there(window, part(0, "yes")));
+        assert_eq!(
+            words(window),
+            "You answered Yes to “Move the invoice?”. The workflow goes on."
+        );
+        assert_eq!(label(window, "workflow-answered-show"), "Show the run");
+    });
+    let ended = RunRow {
+        in_progress: false,
+        status: "It ran to its end.".to_owned(),
+        ..row("r1", 100)
+    };
+    hear(&desk, cx, stands(&model, ended));
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            words(window),
+            "You answered Yes to “Move the invoice?”. It ran to its end."
+        );
+    });
+    asked(&desk);
+    desk.with(cx, |window, cx| window.click("workflow-answered-show", cx));
+    assert!(
+        asked(&desk).contains(&WorkflowCommand::OpenRun {
+            run: asks.run.clone()
+        }),
+        "the way to the run"
+    );
+    desk.tell(cx, model.opened());
+    hear(&desk, cx, opened(&model, watch(&model, "r1", false)));
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-run-card"));
+        assert!(!there(window, "workflow-answered"), "it is there itself");
+    });
+
+    // In the pane it stands over the run, which says how it stands.
+    let again = short(&model, "r1", "again");
+    ask(&desk, cx, std::slice::from_ref(&again));
+    click(&desk, cx, part(0, "no"));
+    hear(&desk, cx, taken(&again));
+    ask(&desk, cx, &[]);
+    desk.with(cx, |window, cx| {
+        assert_eq!(words(window), "You answered No to “Move the invoice?”.");
+        assert!(!there(window, "workflow-answered-show"), "it is on screen");
+        // It goes with the run.
+        window.click("workflow-run-close", cx);
+    });
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-answered"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_question_that_goes_by_itself_says_so_in_the_chat(cx: &mut TestAppContext) {
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    let model = morning();
+    let asks = short(&model, "r1", "sure");
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    chat_alone(&desk, cx, &model);
+    // It was answered on a phone, which this computer is not told apart from
+    // a question whose time ran out. The run's own words say which.
+    let ended = RunRow {
+        in_progress: false,
+        status: "You said no from Sam's phone, so it ended.".to_owned(),
+        ..row("r1", 100)
+    };
+    hear(&desk, cx, stands(&model, ended));
+    ask(&desk, cx, &[]);
+    desk.with(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-answered-words"),
+            "This question no longer waits for an answer. You said no from Sam's phone, so it \
+             ended."
+        );
+        window.click("workflow-answered-close", cx);
+    });
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "chat-workflow-questions"));
+    });
+}
+
+#[gpui_kit::test]
+fn the_second_press_of_a_double_click_answers_nothing(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Light);
+    let model = morning();
+    open(&desk, cx, &model);
+    let (first, second) = (
+        short(&model, "r1", "sure"),
+        short(&model, "r2", "really-sure"),
+    );
+    ask(&desk, cx, &[first.clone(), second.clone()]);
+    click(&desk, cx, part(0, "yes"));
+    assert_eq!(asked(&desk), [answer(&first, Answer::Yes)]);
+    hear(&desk, cx, taken(&first));
+    ask(&desk, cx, std::slice::from_ref(&second));
+    // The other card moved up to where the first one was.
+    desk.with(cx, |window, cx| {
+        window.click_with_options(part(0, "yes"), ClickOptions::new().with_count(2), cx);
+    });
+    assert_eq!(asked(&desk), []);
+    click(&desk, cx, part(0, "yes"));
+    assert_eq!(asked(&desk), [answer(&second, Answer::Yes)]);
+}
+
+#[gpui_kit::test]
+fn the_keyboard_stays_where_the_card_was(cx: &mut TestAppContext) {
+    // In the pane, the next Tab goes on in the pane.
+    let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
+    let model = morning();
+    open(&desk, cx, &model);
+    let asks = short(&model, "r1", "sure");
+    ask(&desk, cx, std::slice::from_ref(&asks));
+    let answer_by_key = |window: &mut Window, cx: &mut App| {
+        for _ in 0..80 {
+            window.press("tab", cx);
+            window.render_frame(cx);
+            if window.find(part(0, "no")).focused() == Some(true) {
+                window.press("space", cx);
+                frames(window, cx);
+                return;
+            }
+        }
+        panic!("Tab reaches No");
+    };
+    desk.with(cx, answer_by_key);
+    assert_eq!(asked(&desk), [answer(&asks, Answer::No)]);
+    hear(&desk, cx, taken(&asks));
+    ask(&desk, cx, &[]);
+    desk.with(cx, |window, cx| {
+        frames(window, cx);
+        assert_eq!(window.find("workflow-pane").focused(), Some(true));
+    });
+
+    // In the chat, it is in the message box.
+    let more = short(&model, "r2", "sure");
+    desk.with(cx, |window, cx| window.click("workflow-close", cx));
+    chat_alone(&desk, cx, &model);
+    ask(&desk, cx, std::slice::from_ref(&more));
+    desk.with(cx, answer_by_key);
+    assert_eq!(asked(&desk), [answer(&more, Answer::No)]);
+    hear(&desk, cx, taken(&more));
+    ask(&desk, cx, &[]);
+    desk.with(cx, |window, cx| {
+        frames(window, cx);
+        assert_eq!(window.find("chat-composer-input").focused(), Some(true));
+    });
+}
+
+#[gpui_kit::test]
+fn what_a_press_started_brings_its_question_into_view_unless_the_person_read_on(
+    cx: &mut TestAppContext,
+) {
+    for reads_on in [false, true] {
+        let desk = desk(cx, (640., 420., 200), ThemeMode::Light);
+        let model = morning();
+        open(&desk, cx, &model);
+        desk.with(cx, |window, cx| press(window, "workflow-run", cx));
+        let press = match asked(&desk).as_slice() {
+            [WorkflowCommand::RunNow { press, .. }] => press.clone(),
+            other => panic!("{other:?}"),
+        };
+        hear(
+            &desk,
+            cx,
+            WorkflowEvent::StartAnswered {
+                workflow: model.id(),
+                press,
+                answer: StartAnswer::Started {
+                    run: RunId::from("r1"),
+                },
+            },
+        );
+        hear(&desk, cx, opened(&model, watch(&model, "r1", false)));
+        if reads_on {
+            desk.with(cx, |window, cx| {
+                wheel(window, "workflow-pane", px(5000.), cx);
+            });
+        }
+        // Another run's question is not what was started.
+        let asks = short(&model, "r1", "sure");
+        ask(&desk, cx, &[short(&model, "r9", "other")]);
+        ask(&desk, cx, &[asks]);
+        desk.with(cx, |window, cx| {
+            frames(window, cx);
+            let pane = window.find("workflow-pane").bounds();
+            let title = window.find(part(0, "title")).bounds();
+            let in_view = title.top() >= pane.top() - px(1.) && title.top() < pane.bottom();
+            assert_eq!(in_view, !reads_on, "{title:?} in {pane:?}");
+            window.remove_window();
+        });
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
 }
 
 #[gpui_kit::test]

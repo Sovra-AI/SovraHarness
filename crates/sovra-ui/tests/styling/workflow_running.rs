@@ -9,7 +9,7 @@
 )]
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{ClickOptions, TestWindowExt as _};
 use gpui_kit::{Role, TestAppContext, Window, px};
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::{
@@ -297,6 +297,9 @@ fn a_workflow_is_tried_then_turned_on_then_run_each_with_one_press(cx: &mut Test
         assert_eq!(label(window, "workflow-run-bar-words"), "Simulated");
         assert_eq!(label(window, "workflow-stop"), "Stop this try");
         assert!(disabled(window, "workflow-try"));
+        // It is being tried, so nothing here asks for a try.
+        assert_eq!(label(window, "workflow-status"), "Being tried now");
+        assert!(!there(window, "workflow-blockers"));
     });
     assert_eq!(asked(&desk), [open_run("t1")]);
 
@@ -319,6 +322,10 @@ fn a_workflow_is_tried_then_turned_on_then_run_each_with_one_press(cx: &mut Test
     desk.with(cx, |window, cx| {
         assert_eq!(label(window, "workflow-run-bar-words"), "Simulated");
         assert!(!there(window, "workflow-stop"));
+        assert_eq!(label(window, "workflow-status"), "Ready to turn on");
+        assert!(!there(window, "workflow-happened"), "it is over");
+        assert!(!there(window, "workflow-run-simulated"), "said once");
+        assert!(!there(window, "workflow-saved-as-you-go"), "not here");
         assert_eq!(label(window, "workflow-turn-on"), "Turn on this workflow");
         window.click("workflow-turn-on", cx);
     });
@@ -351,6 +358,45 @@ fn a_workflow_is_tried_then_turned_on_then_run_each_with_one_press(cx: &mut Test
         assert_eq!(label(window, "workflow-run-bar-words"), "Running");
         assert_eq!(label(window, "workflow-stop"), "Stop this run");
     });
+    // How it ended is said on its card, and nothing says any more that it has
+    // started.
+    let ended = RunWatch {
+        in_progress: false,
+        status: "It ran to its end.".to_owned(),
+        ..watch(&model, "r1", false)
+    };
+    news(&desk, cx, ended);
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-happened"));
+        assert_eq!(label(window, "workflow-run-status"), "It ran to its end.");
+    });
+    click(&desk, cx, "workflow-run-close");
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-saved-as-you-go"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_double_click_starts_one_run_however_soon_it_ends(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Light);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    model.turned_on();
+    open(&desk, cx, &model);
+    click(&desk, cx, "workflow-run");
+    assert_eq!(asked(&desk), [run_now(&model, 1, false)]);
+    hear(&desk, cx, started(&model, &named("run", 1), "r1"));
+    let ended = RunWatch {
+        in_progress: false,
+        status: "It ran to its end.".to_owned(),
+        ..watch(&model, "r1", false)
+    };
+    hear(&desk, cx, opened(&model, ended));
+    asked(&desk);
+    desk.with(cx, |window, cx| {
+        assert!(!disabled(window, "workflow-run"));
+        window.click_with_options("workflow-run", ClickOptions::new().with_count(2), cx);
+    });
+    assert_eq!(asked(&desk), []);
 }
 
 #[gpui_kit::test]
@@ -405,6 +451,68 @@ fn run_waits_while_there_are_changes_that_are_not_in_use(cx: &mut TestAppContext
         window.click("workflow-try", cx);
     });
     assert_eq!(asked(&desk), [try_now(&model, model.definition.hash(), 1)]);
+}
+
+#[gpui_kit::test]
+fn changes_that_were_tried_lead_to_where_they_are_put_into_use(cx: &mut TestAppContext) {
+    // Too short for the run and the changes under it.
+    let desk = desk(cx, (1600., 420., 100), ThemeMode::Dark);
+    let mut model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    model.turned_on();
+    model.tried = false;
+    open(&desk, cx, &model);
+    desk.tell(cx, model.edit(&[add(1, wait("again"))]));
+    desk.with(cx, |window, _| {
+        assert!(disabled(window, "workflow-use-version"));
+        assert_eq!(
+            label(window, "workflow-changes-blocked"),
+            "Try it once before you use this version. Press Try it."
+        );
+        assert!(!there(window, "workflow-see-changes"));
+    });
+    // A try that did not work says so in the same place.
+    desk.tell(cx, tried(&mut model, false));
+    desk.with(cx, |window, _| {
+        assert!(
+            label(window, "workflow-changes-blocked").starts_with("The last try did not work"),
+        );
+    });
+
+    click(&desk, cx, "workflow-try");
+    hear(&desk, cx, started(&model, &named("try", 1), "t1"));
+    let ended = RunWatch {
+        in_progress: false,
+        status: "The try went through.".to_owned(),
+        trial_notes: (0..12)
+            .map(|n| TrialNote {
+                kind: TrialNoteKind::NotDone,
+                steps: Vec::new(),
+                text: format!("Note {n}."),
+            })
+            .collect(),
+        ..watch(&model, "t1", true)
+    };
+    hear(&desk, cx, opened(&model, ended));
+    desk.tell(cx, tried(&mut model, true));
+    desk.with(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-see-changes"),
+            "See your changes, and use them"
+        );
+        window.click("workflow-see-changes", cx);
+    });
+    desk.with(cx, |window, cx| {
+        frames(window, cx);
+        assert!(!there(window, "workflow-run-card"), "the try is put away");
+        assert!(!there(window, "workflow-see-changes"));
+        assert!(!disabled(window, "workflow-use-version"));
+        let pane = window.find("workflow-pane").bounds();
+        let title = window.find("workflow-changes-title").bounds();
+        assert!(
+            title.top() >= pane.top() - px(1.) && title.bottom() <= pane.bottom() + px(1.),
+            "{title:?} in {pane:?}"
+        );
+    });
 }
 
 #[gpui_kit::test]
@@ -1189,6 +1297,14 @@ fn stop_stops_the_run_on_screen_or_all_of_them_and_says_what_came_of_it(cx: &mut
             "Sovra could not write down that it stopped."
         );
     });
+    // It was about the run on screen. Another one was not stopped.
+    click(&desk, cx, "workflow-tab-runs");
+    desk.with(cx, |window, cx| {
+        window.click(("workflow-run-row", 1usize), cx);
+    });
+    assert_eq!(asked(&desk), [open_run("a")]);
+    desk.with(cx, |window, _| assert!(!there(window, "workflow-happened")));
+    hear(&desk, cx, opened(&model, watch(&model, "a", false)));
     // A stop of some other workflow's run is not this one's news.
     let mut other = watch(&model, "b", false);
     other.in_progress = false;
