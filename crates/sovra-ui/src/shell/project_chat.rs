@@ -11,13 +11,15 @@ fn unique(mut ids: impl Iterator<Item = String>) -> Option<String> {
 }
 
 impl Shell {
-    // Wait until the input's Change event clears notices for the old text.
+    // Said at once for a phone that waits for its answer, and again after the
+    // input's Change event, which clears notices for the old text.
     pub(crate) fn project_draft_notice(
-        &self,
+        &mut self,
         notice: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.skill_menu.notice = Some(notice.into());
         let session = self.state.session_id.clone();
         let draft = self.composer_input.read(cx).value().to_string();
         cx.defer_in(window, move |shell, _, cx| {

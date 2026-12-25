@@ -162,7 +162,7 @@ impl Shell {
         let draft = format!("{draft}{rest}");
         if matches!(self.state.projects.book.reference(&draft), Some(Ok((id, question))) if question == rest.trim() && self.state.projects.book.get(&id).is_some_and(|p| p.name == name))
         {
-            self.fill_composer_draft(&format!("{shortcut}{draft}"), window, cx);
+            self.offer_words(&format!("{shortcut}{draft}"), window, cx);
         } else {
             self.skill_menu.dismissed = true;
             self.skill_menu.notice = Some(
@@ -806,6 +806,8 @@ impl Shell {
                     self.plugins.begin_chrome_install();
                     cx.notify();
                 } else {
+                    // The words are sent, so they leave the message box.
+                    self.clear_composer(window, cx);
                     self.select_tab(NavTab::Chat, cx);
                     self.send_prompt_text(request, window, cx);
                 }

@@ -1788,6 +1788,14 @@ impl CodeView {
 
     /// Submits a phone message through the active Code session's normal send path
     /// and returns any immediate refusal notice.
+    /// The words a shortcut brought here that wait in the box for somebody to send.
+    pub(crate) fn words_to_send(&self) -> Option<&str> {
+        self.carried
+            .as_ref()
+            .filter(|carried| !carried.send && !carried.prompt.is_empty())
+            .map(|carried| carried.prompt.as_str())
+    }
+
     pub(crate) fn submit_phone_code(
         &mut self,
         session_id: &str,

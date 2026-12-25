@@ -2539,11 +2539,12 @@ impl Shell {
                 cx.notify();
                 return;
             }
+            let free = self.free_for_a_phone(cx);
             if self.state.chat_project().is_none_or(|p| p.id != id) {
                 self.clear_composer(window, cx);
                 self.start_project_chat(&id, window, cx);
                 if self.state.chat_project().is_none_or(|p| p.id != id) {
-                    self.fill_composer_draft(&text, window, cx);
+                    self.put_words(&text, free, window, cx);
                     self.skill_menu.notice = Some(
                         "I couldn’t open that project. Your message hasn’t been sent. Open Projects and choose it there.".into(),
                     );
@@ -2552,7 +2553,8 @@ impl Shell {
                 }
                 let draft = self.composer_input.read(cx).value().to_string();
                 if !draft.is_empty() && !question.is_empty() {
-                    self.fill_composer_draft(&format!("{draft}\n{question}"), window, cx);
+                    let free = free && self.nobody_typed_the_draft(cx);
+                    self.put_words(&format!("{draft}\n{question}"), free, window, cx);
                     self.project_draft_notice(
                         "This project already had a draft. Review both parts before sending.",
                         window,
@@ -2564,7 +2566,7 @@ impl Shell {
                     return;
                 }
             }
-            self.fill_composer_draft(question, window, cx);
+            self.put_words(question, free, window, cx);
             text = question.into();
         }
         if self.project_navigation(&text, window, cx) {
@@ -3010,6 +3012,11 @@ impl Shell {
     /// sends next takes their place, unless the box held somebody's words before.
     pub(crate) fn offer_words(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
         let free = self.free_for_a_phone(cx);
+        self.put_words(words, free, window, cx);
+    }
+
+    /// Fills the message box, and says whether nobody at the computer typed the words.
+    fn put_words(&mut self, words: &str, free: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.fill_composer_draft(words, window, cx);
         self.phone_words.put(&self.state.session_id, words, free);
     }
@@ -3036,16 +3043,52 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (String, Option<String>) {
+        // Whatever Sovra leaves of the message in the box is the phone's, unless the
+        // very same words were typed here before.
+        let free = self.nobody_typed_the_draft(cx);
         // The message takes the place of a draft that was still to be drawn, too.
         self.pending_composer_text = None;
-        self.fill_composer_draft(text, window, cx);
+        self.put_words(text, free, window, cx);
         self.skill_menu.dismissed = true;
         self.skill_menu.notice = None;
+        let asked_in = self.state.session_id.clone();
+        let said = self.state.messages.len() + self.state.queued_prompts.len();
         self.submit_composer(window, cx);
-        (
-            self.state.session_id.clone(),
-            self.skill_menu.notice.clone(),
-        )
+        let notice = self
+            .skill_menu
+            .notice
+            .clone()
+            .or_else(|| self.left_unsent(&asked_in, said, cx));
+        (self.state.session_id.clone(), notice)
+    }
+
+    /// What a phone is told when words of its message still wait here and nothing
+    /// else said so. It keeps the message then, so nothing of it is lost.
+    fn left_unsent(&self, asked_in: &str, said: usize, cx: &App) -> Option<String> {
+        let live = self.composer_input.read(cx).value();
+        let left = if self.state.session_id != asked_in {
+            self.text_drafts.get(asked_in).map_or("", String::as_str)
+        } else if self.state.messages.len() + self.state.queued_prompts.len() > said {
+            return None;
+        } else {
+            self.pending_composer_text.as_deref().unwrap_or(&live)
+        };
+        if left.trim().is_empty() || !self.phone_words.free(asked_in, left) {
+            return None;
+        }
+        let code = (self.state.active_tab == NavTab::Code)
+            .then(|| self.code_view.read(cx).words_to_send())
+            .flatten();
+        Some(match code {
+            Some(words) => format!(
+                "Nothing was sent yet. “{}” is in the message box on Code. Open Code and send it there.",
+                crate::phone_words::quoted(words)
+            ),
+            None => format!(
+                "Nothing was sent. “{}” is still in the message box on your computer.",
+                crate::phone_words::quoted(left)
+            ),
+        })
     }
 
     fn say_enabled(&self) -> bool {

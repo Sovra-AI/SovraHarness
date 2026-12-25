@@ -1,8 +1,10 @@
-//! What a press on a phone puts into a message box, and the phone's next message.
+//! What a phone leaves in a message box, and the phone's next message.
 //!
 //! A button such as **Try in chat** leaves an example or a shortcut's name in the
 //! computer's message box. Pressed on a phone, nobody typed those words, so they do not
-//! stand in the way of what the phone sends next. Anything somebody typed does.
+//! stand in the way of what the phone sends next. The same goes for what is left of a
+//! message that the phone sent and Sovra did not carry out. Anything somebody typed at
+//! the computer does stand in the way.
 
 use super::code_phone::{Desk, project};
 use super::knowledge_profile::settle;
@@ -240,4 +242,113 @@ fn the_same_holds_for_the_box_on_code(cx: &mut TestAppContext) {
     assert_eq!(held(&desk, cx, CODE_BOX), format!("{put}x"));
     at_the_computer(&desk, cx, "code-draft", "", "backspace");
     refused_for_a_draft(code(&mut desk, cx, "Run the tests"));
+}
+
+/// What a phone sent and Sovra did not carry out stays in the box. Nobody at the
+/// computer typed that either, so it gives way too, and the phone hears about it.
+#[gpui_kit::test]
+fn a_message_that_was_not_carried_out_gives_way_too(cx: &mut TestAppContext) {
+    let cases = [
+        (
+            "/goal pause",
+            "/goal pause",
+            "“/goal pause” is in the message box on Code",
+        ),
+        (
+            "/code-review",
+            "/code-review",
+            "“/review” is in the message box on Code",
+        ),
+        (
+            "/knowledge garden",
+            "garden",
+            "Nothing was sent. “garden” is still in the message box",
+        ),
+        ("/review", "/review", "Unknown skill /review"),
+        (
+            "@project Missing: hello",
+            "@project Missing: hello",
+            "couldn’t find that project",
+        ),
+        (
+            "/project-task buy milk",
+            "@ Add todo to buy milk",
+            "Choose a project",
+        ),
+    ];
+    for (sent, left, told) in cases {
+        let mut desk = Desk::open(cx, 1280., 900.);
+        let reply =
+            chat(&mut desk, cx, sent).unwrap_or_else(|failure| panic!("{sent}: {failure:?}"));
+        let notice = reply["notice"].as_str().unwrap_or_default();
+        assert!(notice.contains(told), "{sent}: {reply}");
+        let shell = desk.shell.clone();
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.select_tab(sovra_core::NavTab::Chat, cx)
+            });
+        });
+        assert_eq!(held(&desk, cx, "Message Sovra"), left, "{sent}");
+
+        let reply = chat(&mut desk, cx, OTHER_WORDS)
+            .unwrap_or_else(|failure| panic!("after {sent}: {failure:?}"));
+        assert!(reply.get("notice").is_none(), "after {sent}: {reply}");
+        assert!(took(&desk, cx, OTHER_WORDS), "after {sent}");
+        assert_eq!(held(&desk, cx, "Message Sovra"), "", "after {sent}");
+    }
+}
+
+#[gpui_kit::test]
+fn one_letter_typed_after_a_sent_message_makes_it_a_draft(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    chat(&mut desk, cx, "/review").expect("the desktop handled it");
+    at_the_computer(&desk, cx, "chat-composer-input", "x", "");
+    refused_for_a_draft(chat(&mut desk, cx, OTHER_WORDS));
+    assert_eq!(held(&desk, cx, "Message Sovra"), "/reviewx");
+
+    // The same words, typed at the computer first, were somebody's all along.
+    let mut desk = Desk::open(cx, 1280., 900.);
+    at_the_computer(&desk, cx, "chat-composer-input", "/review ", "");
+    chat(&mut desk, cx, "/review ").expect("the phone sends the very same words");
+    refused_for_a_draft(chat(&mut desk, cx, OTHER_WORDS));
+    assert_eq!(held(&desk, cx, "Message Sovra"), "/review ");
+}
+
+/// The other way round: these words were sent, so nothing waits and nothing is said.
+#[gpui_kit::test]
+fn a_message_that_was_sent_leaves_the_box(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    let reply = chat(
+        &mut desk,
+        cx,
+        "/browse-the-web opening hours of the library",
+    )
+    .expect("the desktop takes it");
+    assert!(reply.get("notice").is_none(), "{reply}");
+    assert!(took(&desk, cx, "opening hours of the library"));
+    assert_eq!(held(&desk, cx, "Message Sovra"), "");
+}
+
+/// Words that stay behind in the chat the phone just left are told to it as well.
+#[gpui_kit::test]
+fn words_left_in_the_chat_before_are_told_too(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    chat(&mut desk, cx, "Hello").expect("a first message");
+    let first = cx.update(|cx| desk.shell.read(cx).workspace().session_id.clone());
+    let reply = chat(&mut desk, cx, "/new-chat plan the party").expect("the desktop takes it");
+    assert_eq!(
+        reply["notice"],
+        "Nothing was sent. “plan the party” is still in the message box on your computer."
+    );
+    assert_ne!(reply["chat_session"], first.as_str());
+
+    let shell = desk.shell.clone();
+    cx.update_window(desk.window, |_, _, cx| {
+        shell.update(cx, |shell, cx| shell.select_thread(&first, cx));
+    })
+    .expect("the window is open");
+    settle(cx);
+    assert_eq!(held(&desk, cx, "Message Sovra"), "plan the party");
+    chat(&mut desk, cx, OTHER_WORDS).expect("nobody here typed it");
+    assert!(took(&desk, cx, OTHER_WORDS));
 }

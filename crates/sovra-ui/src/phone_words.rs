@@ -1,6 +1,7 @@
-//! Words a press on a paired phone put into a message box: an example, or the name of a
-//! shortcut. Nobody typed them, so they are no draft, and the next message from a phone
-//! may take their place. Which phone pressed does not matter.
+//! Words a paired phone left in a message box: an example or the name of a shortcut
+//! after a press, or what Sovra did not carry out of a message the phone sent. Nobody
+//! at the computer typed them, so they are no draft, and the next message from a phone
+//! may take their place. Which phone it was does not matter.
 
 use std::collections::HashMap;
 
@@ -12,12 +13,12 @@ pub(crate) struct PhoneWords(HashMap<String, String>);
 
 impl PhoneWords {
     /// Whether nobody typed what the box of `conversation` holds: nothing at all, or
-    /// what a press on a phone put there and nobody has touched since.
+    /// what a phone left there and nobody has touched since.
     pub(crate) fn free(&self, conversation: &str, held: &str) -> bool {
         held.is_empty() || self.0.get(conversation).is_some_and(|words| words == held)
     }
 
-    /// Notes what a press just put into the box. `free` is false for a press at the
+    /// Notes what was just put into the box. `free` is false for a press at the
     /// computer, and when the box held somebody's words, which may be part of the new
     /// text: it is their draft then.
     pub(crate) fn put(&mut self, conversation: &str, words: &str, free: bool) {
@@ -41,6 +42,17 @@ impl PhoneWords {
     }
 }
 
+/// The beginning of `words` on one line, for a sentence that names them.
+pub(crate) fn quoted(words: &str) -> String {
+    const SHOWN: usize = 60;
+    let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= SHOWN {
+        return line;
+    }
+    let start: String = line.chars().take(SHOWN).collect();
+    format!("{}…", start.trim_end())
+}
+
 #[cfg(test)]
 mod tests {
     use super::PhoneWords;
@@ -62,6 +74,18 @@ mod tests {
         assert!(
             !words.free("a", "/write "),
             "taking the letter out again does not give it back"
+        );
+    }
+
+    #[test]
+    fn a_long_message_is_named_by_its_beginning() {
+        assert_eq!(super::quoted(" /goal   pause\n"), "/goal pause");
+        let long = "plant ".repeat(40);
+        assert_eq!(super::quoted(&long).chars().count(), 60);
+        assert!(
+            super::quoted(&long).ends_with("plant…"),
+            "{}",
+            super::quoted(&long)
         );
     }
 
