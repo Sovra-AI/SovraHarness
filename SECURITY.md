@@ -107,9 +107,11 @@ permissions already given. Steps that need permission still wait for the person,
 or on a paired phone: a computer notice only opens the agent and cannot allow anything.
 Sovra saves the computer name locally and shares it in pairing codes and with paired phones when they connect. Choose a name you are comfortable sharing. Renaming grants no access.
 Phone access that is on keeps Sovra running and reachable by paired phones with no window
-open, until it is turned off or Sovra quits. **Settings → When you close Sovra** shows what is
+open, until it is turned off or Sovra quits. So does a workflow that is on with a set time
+still to come, and it starts then with no window open. **Settings → When you close Sovra** shows what is
 running. **Quit Sovra** there lists what will stop, and what goes on by itself when Sovra is
-opened again: phone access that was on, and the workflows that were running. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
+opened again: phone access that was on, the workflows that were running, and those that
+start at a set time. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
 
 When Sovra stops while a coding agent works (a quit, a crash or being ended), a small
 record per agent under `code/unfinished/` keeps its request, its steps and its waiting

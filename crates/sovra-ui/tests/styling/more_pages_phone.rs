@@ -267,11 +267,11 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
                     .as_array()
                     .is_some_and(|els| els.iter().any(|el| {
                         el["role"] == "Note"
-                            && el["label"]
-                                .as_str()
-                                .is_some_and(|label| label.contains("does not start by itself yet"))
+                            && el["label"].as_str().is_some_and(|label| {
+                                label.contains("starts by itself once it is on")
+                            })
                     })),
-                "Workflows does not say what this version cannot do: {}",
+                "Workflows does not say what this version can do: {}",
                 names(&view)
             );
             assert!(

@@ -418,12 +418,6 @@ fn a_workflow_that_starts_at_a_time_is_run_now_only_when_that_is_pressed(cx: &mu
     open(&desk, cx, &model);
     desk.with(cx, |window, cx| {
         assert_eq!(label(window, "workflow-run"), "Run this workflow now");
-        // Nothing starts it at nine yet, and the pane does not hide that.
-        assert_eq!(
-            label(window, "workflow-run-not-by-itself"),
-            "This version does not start it at that time yet. Press Run now when you want it to \
-             run."
-        );
         window.click("workflow-run", cx);
     });
     assert_eq!(asked(&desk), [run_now(&model, 1, true)]);
@@ -1046,9 +1040,7 @@ fn a_run_is_shown_on_the_version_it_was_made_from_and_editing_comes_back(cx: &mu
     desk.with(cx, |window, _| {
         assert_eq!(label(window, "workflow-run-card"), "This run");
         assert!(!there(window, "workflow-run-simulated"));
-        assert!(
-            label(window, "workflow-run-about").starts_with("It started by itself at its time. ")
-        );
+        assert!(label(window, "workflow-run-about").starts_with("Started by itself at 8:00. "));
         assert_eq!(
             label(window, "workflow-run-other-version"),
             "The workflow is not the same any more. The steps of this run are shown as they \

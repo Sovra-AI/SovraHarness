@@ -1246,6 +1246,16 @@ impl RunsState {
         }
     }
 
+    /// When `workflow` starts next by itself. `None` for one that starts at no
+    /// set time or is off, and while everything is stopped: no time is the
+    /// right one to name until workflows are let run again.
+    pub fn next_start(&self, workflow: &WorkflowId) -> Option<NextStart> {
+        if self.standing.everything_stopped.is_some() {
+            return None;
+        }
+        self.set_times.get(workflow).map(|row| row.next)
+    }
+
     /// The workflow the watched run was made from: what a screen draws it
     /// from. `None` while no run is watched.
     pub fn made_from(&self) -> Option<&MadeFrom> {

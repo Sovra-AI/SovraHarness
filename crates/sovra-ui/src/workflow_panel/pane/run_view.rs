@@ -14,7 +14,7 @@ use gpui_kit::{
 use sovra_core::workflow_desk::WorkflowView;
 use sovra_core::workflow_runs::{MadeFrom, RunWatch, RunsState};
 use sovra_core::workflows::{
-    FlowScene, Report, RunId, Sentence, StartedBy, StepId, StepView, layout, sentences,
+    FlowScene, Report, RunId, Sentence, StepId, StepView, layout, sentences,
 };
 
 use super::{Tab, WorkflowPane};
@@ -388,16 +388,12 @@ fn find<'a>(steps: &'a [StepView], step: &StepId) -> Option<&'a StepView> {
     steps.iter().find(|one| one.step == *step)
 }
 
-/// Who started a run, when, and how long it took: "You started it. Today ·
-/// 14:05. It took 3 seconds."
 fn about_words(watched: &RunWatch, zone: &sovra_core::LocalZone) -> Option<String> {
-    let mut said: Vec<String> = Vec::new();
-    said.extend(watched.started_by.as_ref().map(StartedBy::words));
-    if let Some(started) = watched.started_at {
-        said.push(format!("{}.", words::when_words(zone, started)));
-        if let Some(ended) = watched.ended_at {
-            said.push(format!("It took {}.", words::took_words(started, ended)));
-        }
-    }
-    (!said.is_empty()).then(|| said.join(" "))
+    let said = words::run_words(
+        watched.started_by.as_ref(),
+        watched.started_at,
+        watched.ended_at,
+        zone,
+    );
+    (!said.is_empty()).then_some(said)
 }

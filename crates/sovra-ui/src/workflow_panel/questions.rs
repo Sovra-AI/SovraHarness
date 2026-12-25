@@ -391,6 +391,7 @@ impl Questions {
             | WorkflowEvent::TryAnswered { .. }
             | WorkflowEvent::Run { .. }
             | WorkflowEvent::Latest { .. }
+            | WorkflowEvent::SetTimes { .. }
             | WorkflowEvent::Runs { .. }
             | WorkflowEvent::MoreRuns { .. }
             | WorkflowEvent::Standing(_)

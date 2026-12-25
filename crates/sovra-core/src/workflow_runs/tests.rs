@@ -1390,4 +1390,15 @@ fn the_set_times_are_told_whole_and_one_that_is_gone_goes() {
         state.set_times,
         BTreeMap::from([(WorkflowId::from("b"), row(9))])
     );
+
+    let b = WorkflowId::from("b");
+    assert_eq!(state.next_start(&b), Some(row(9).next));
+    assert_eq!(state.next_start(&WorkflowId::from("a")), None);
+    // It would name a time at which nothing starts.
+    state.standing.everything_stopped = Some(EverythingStopped {
+        stop: RunId::from("stop"),
+        by: Who::Me,
+        from: None,
+    });
+    assert_eq!(state.next_start(&b), None);
 }

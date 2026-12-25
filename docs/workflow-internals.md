@@ -4,7 +4,7 @@ This page is for people working on Sovra's code. It describes the pure core of
 the workflow engine in `crates/sovra-core/src/workflows/`.
 
 **A person can build a workflow, try it, turn it on, run it and answer it from
-the app.** Nothing starts one at its time yet. Five parts are wired in.
+the app, and one that is on starts at its set time.** Five parts are wired in.
 [The workflow desk](#the-workflow-desk) keeps workflows and changes them
 through `Command::WorkflowDesk`. The [Workflows page](workflows.md) and the
 Workflow pane beside the chat send those commands, so a person can make a
@@ -3248,8 +3248,8 @@ it, through `Command::Workflow` and `Event::Workflow`. The contract and the
 state a screen folds are in `crates/sovra-core/src/workflow_runs.rs`.
 
 The runtime starts the driver when it is handed a store for runs and something
-that carries actions out. The app hands over both. Nothing starts a workflow
-at its time.
+that carries actions out. The app hands over both. A workflow with a set time
+is started by the same service ([Starting at a set time](#starting-at-a-set-time)).
 
 ```mermaid
 flowchart LR
@@ -3706,7 +3706,9 @@ did not happen while that is news. It is sent whole, and only when it differs.
 The words are the core's, one function each: `NextStart::words`,
 `started_by_itself_words` (through `StartedBy::words_at`) and
 `NotStarted::words`. The starts that did not happen are in the list of the
-workflow's runs, with the presses the driver remembers.
+workflow's runs, with the presses the driver remembers. The row on the
+Workflows page and the line under an open workflow's name read the next start
+from `RunsState::next_start`, which names none while everything is stopped.
 
 Measured once on the development computer, in a debug build, with 500 workflows
 that came due while Sovra was closed for two weeks, and stores that are files
@@ -3761,15 +3763,20 @@ off.
   whose question is no longer in the list is taken away: it was answered, it
   ran out of time, or its run ended. `NotificationKind::Workflow` is the
   kind.
-- **A run keeps Sovra when its window closes.** `Residency` has two more
-  counts, folded from `Standing`: runs in progress that are not waiting for
-  the person, and runs that are. Either keeps Sovra running. Schedules and
-  messaging are not counted there themselves; only what they start is, such
-  as a reply being written. A workflow run is counted directly, because it
-  can wait for days with nothing else running. A run does not end when Sovra
+- **A run and a set time keep Sovra when its window closes.** `Residency` has
+  three more counts. Two are folded from `Standing`: runs in progress that are
+  not waiting for the person, and runs that are. The third is folded from
+  `SetTimes`: workflows with a start still to come
+  (`NextStart::is_to_come`), and none while everything is stopped. Any of them
+  keeps Sovra running. Schedules and messaging are not counted there
+  themselves; only what they start is, such as a reply being written. A set
+  time is counted, unlike a schedule, because a person who turned a workflow on
+  expects it at its time with the window closed. A run is counted directly,
+  because it can wait for days with nothing else running. A run does not end when Sovra
   quits, so it is not in the list of what quitting stops (`will_stop`). It is
   in the second list, what goes on when Sovra is opened again (`will_go_on`),
-  and an update does not ask about it.
+  and an update does not ask about it. The same holds for a set time: one start
+  makes up for what is missed meanwhile.
 
 ### What is proven, and what is not
 

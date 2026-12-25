@@ -240,7 +240,10 @@ Closing the window while something runs leaves Sovra running with the access it
 already had. It gives agents nothing new: a step that needs permission waits, and the
 computer's notice about it has no buttons and only opens that agent. Phone
 access that is on keeps Sovra running with no time limit, so paired phones can reach
-this computer with no window open. They keep the same typed actions, allowing a step
+this computer with no window open. A workflow that is on with a set time still to come
+keeps it running too, and starts then as the person turned it on. While every workflow
+is stopped, none keeps it running (test:
+`while_everything_is_stopped_no_set_time_keeps_sovra`). The phones keep the same typed actions, allowing a step
 included, and screen control is refused while no window is open. A password
 typed but not sent is cleared when the person signs in or out with the window closed.
 Plugin and screen pages end with the window, and so does listening through the
