@@ -125,7 +125,7 @@ fn what_a_button_put_there_gives_way_to_the_phones_next_message(cx: &mut TestApp
     let mut desk = Desk::open(cx, 1280., 900.);
     desk.press(cx, "Button", "Draft an email");
     let starter = held(&desk, cx, "Message Sovra");
-    assert!(!starter.is_empty());
+    assert_ne!(starter, "");
     let put = try_in_chat(&mut desk, cx, SKILL);
     assert!(put.ends_with(&starter), "{put}");
     chat(&mut desk, cx, OTHER_WORDS).expect("nobody typed the starter");
@@ -285,7 +285,7 @@ fn a_message_that_was_not_carried_out_gives_way_too(cx: &mut TestAppContext) {
         let shell = desk.shell.clone();
         cx.update(|cx| {
             shell.update(cx, |shell, cx| {
-                shell.select_tab(sovra_core::NavTab::Chat, cx)
+                shell.select_tab(sovra_core::NavTab::Chat, cx);
             });
         });
         assert_eq!(held(&desk, cx, "Message Sovra"), left, "{sent}");
