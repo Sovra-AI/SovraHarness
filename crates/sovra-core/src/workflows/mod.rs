@@ -10,6 +10,8 @@
 //!   started one ([`ActedFrom`]): at this computer, or on a paired phone;
 //! - `address.rs`: where a step can go ([`Slot`]): a list of steps and a gap
 //!   in it, named the same way by the picture, the step list and every edit;
+//! - `shown.rs`: text as a person sees it: what a workflow's words may not
+//!   hold, and how a sentence writes them on one line;
 //! - `start_time.rs`: when a workflow starts by the clock, in a stored form
 //!   of its own ([`StartTime`]);
 //! - `effects.rs`: what an action declares about itself ([`ActionSpec`],
@@ -70,6 +72,7 @@ mod edit;
 mod effects;
 mod flow;
 mod run;
+mod shown;
 mod start_time;
 mod store;
 mod summary;
@@ -77,6 +80,10 @@ mod summary;
 mod testing;
 mod trial_report;
 mod view;
+
+// What a workflow's own words could do to what Sovra says of it.
+#[cfg(test)]
+mod hostile_words;
 
 // The tests a review of this module left behind, one for each fault it found.
 #[cfg(test)]

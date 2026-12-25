@@ -20,10 +20,13 @@ use super::definition::{
     Part, Reference, SCHEMA_VERSION, Shape, Step, StepId, StopStep, Template, WaitFor, WaitStep,
     When, Who, references_of,
 };
-use super::effects::{ActionCatalogue, ActionSpec, EffectClass, InputSpec, TextRule};
+use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, TextRule};
+use super::shown::{Unseen, on_one_line, unseen_in};
 use super::summary::{field_words, span_words};
+use texts::{Place, Places, Reader};
 
 mod passwords;
+mod texts;
 
 /// The most choices or boxes one question may hold.
 const MAX_ANSWER_PARTS: usize = 10;
@@ -73,6 +76,12 @@ pub enum FindingKind {
     Question,
     Waiting,
     SecretLooking,
+    /// Text holds characters that do not show, so what a person reads is
+    /// not all there is.
+    HiddenCharacters,
+    /// Text that Sovra shows on one line goes on to another. What came after
+    /// the break could be taken for Sovra's own words.
+    LineBreak,
     /// A step that cannot be put back has no **Ask me first** that asks yes or
     /// no directly before it.
     NeedsAskFirst,
@@ -134,15 +143,18 @@ impl Report {
 pub fn check(definition: &Definition, catalogue: &ActionCatalogue) -> Report {
     let mut checker = Checker::new(definition, catalogue);
     checker.format_and_names();
-    checker.secrets();
+    checker.texts();
     checker.limits();
     checker.start_time();
     checker.size();
     checker.walk();
     checker.fits_its_own_limits();
-    Report {
-        findings: checker.findings,
+    let mut findings = checker.findings;
+    for finding in &mut findings {
+        // It can hold words of the workflow.
+        finding.message = on_one_line(&finding.message);
     }
+    Report { findings }
 }
 
 /// What is true where one step stands, read off the walk that checks the
@@ -324,32 +336,6 @@ impl<'a> Scope<'a> {
     }
 }
 
-/// Where a piece of text sits in a workflow's file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Place<'t> {
-    Title,
-    Description,
-    Step(&'t str),
-    Note(&'t str),
-    Label(&'t str),
-    Elsewhere,
-}
-
-/// The places that hold secret-looking text, each once, in reading order.
-#[derive(Debug, Default)]
-struct Found<'t> {
-    seen: BTreeSet<Place<'t>>,
-    order: Vec<Place<'t>>,
-}
-
-impl<'t> Found<'t> {
-    fn add(&mut self, place: Place<'t>) {
-        if self.seen.insert(place) {
-            self.order.push(place);
-        }
-    }
-}
-
 struct Checker<'a> {
     definition: &'a Definition,
     catalogue: &'a ActionCatalogue,
@@ -490,83 +476,93 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Looks for a password or a key in every piece of text the file holds.
-    ///
-    /// It reads the saved form itself and not a list of fields, so a place
-    /// that is added to the format later is looked at without anyone
-    /// remembering to: notes and labels, people's names, the words beside a
-    /// box, the names of fields, the names of steps.
-    fn secrets(&mut self) {
+    /// Looks at every piece of text the file holds for what may not stand in
+    /// one: a password or a key, characters that do not show, and a line
+    /// break where Sovra shows the words on one line.
+    fn texts(&mut self) {
         let Ok(saved) = serde_json::to_value(self.definition) else {
             return;
         };
-        let mut found = Found::default();
-        let serde_json::Value::Object(parts) = &saved else {
-            return;
-        };
-        for (name, part) in parts {
-            match name.as_str() {
-                "title" => texts_in(part, Place::Title, &mut found),
-                "description" => texts_in(part, Place::Description, &mut found),
-                "editor" => {
-                    let pinned = |kind: &str| part.get(kind).and_then(serde_json::Value::as_object);
-                    for (step, note) in pinned("notes").into_iter().flatten() {
-                        texts_in(note, Place::Note(step), &mut found);
-                    }
-                    for (step, label) in pinned("labels").into_iter().flatten() {
-                        texts_in(label, Place::Label(step), &mut found);
-                    }
-                    // A step's name is looked at where the step is; a note
-                    // can be pinned to a name no step has.
-                    for kind in ["notes", "labels", "places"] {
-                        for step in pinned(kind).into_iter().flatten().map(|(step, _)| step) {
-                            if looks_like_a_secret(step) {
-                                found.add(Place::Elsewhere);
-                            }
-                        }
-                    }
+        let (mut secret, mut hidden, mut broken) =
+            (Places::default(), Places::default(), Places::default());
+        let catalogue = self.catalogue;
+        let mut reader = Reader {
+            several_lines: &|action, input| {
+                catalogue
+                    .get(&ActionName::from(action))
+                    .and_then(|spec| spec.inputs.get(input))
+                    .is_some_and(|input| input.several_lines)
+            },
+            look: &mut |piece| {
+                if looks_like_a_secret(piece.text) {
+                    secret.add(piece.place);
                 }
-                _ => texts_in(part, Place::Elsewhere, &mut found),
+                match unseen_in(piece.text, piece.several_lines) {
+                    None => {}
+                    Some(Unseen::Hidden) => hidden.add(piece.place),
+                    Some(Unseen::LineBreak) => broken.add(piece.place),
+                }
+            },
+        };
+        reader.workflow(&saved);
+        let faults = [
+            (
+                FindingKind::SecretLooking,
+                secret,
+                "holds text that looks like a password or a key. A workflow never holds one. \
+                 Link the account instead.",
+            ),
+            (
+                FindingKind::HiddenCharacters,
+                hidden,
+                "holds characters that do not show, so what you read is not all there is. Type \
+                 those words again.",
+            ),
+            (
+                FindingKind::LineBreak,
+                broken,
+                "holds a line break, and those words are shown on one line. Write them on one \
+                 line.",
+            ),
+        ];
+        for (kind, places, says) in faults {
+            for place in places.order {
+                let (step, what) = self.whose(place);
+                self.error(kind, step.as_ref(), format!("{what} {says}"));
             }
         }
-        for place in found.order {
-            let numbered = |step: &str| self.everywhere.get(&StepId::from(step)).cloned();
-            let (step, what) = match place {
-                Place::Title => (None, "This workflow's name".to_owned()),
-                Place::Description => (None, "This workflow's description".to_owned()),
-                Place::Elsewhere => (None, "This workflow".to_owned()),
-                Place::Step(step) => (
-                    Some(step),
-                    numbered(step).map_or_else(
-                        || "This workflow".to_owned(),
-                        |number| format!("Step {number}"),
-                    ),
+    }
+
+    /// The step a piece of text belongs to, and what to call where it sits.
+    fn whose(&self, place: Place<'_>) -> (Option<StepId>, String) {
+        let numbered = |step: &str| self.everywhere.get(&StepId::from(step)).cloned();
+        let (step, what) = match place {
+            Place::Title => (None, "This workflow's name".to_owned()),
+            Place::Description => (None, "This workflow's description".to_owned()),
+            Place::Elsewhere => (None, "This workflow".to_owned()),
+            Place::Step(step) => (
+                Some(step),
+                numbered(step).map_or_else(
+                    || "This workflow".to_owned(),
+                    |number| format!("Step {number}"),
                 ),
-                Place::Note(step) => (
-                    Some(step),
-                    numbered(step).map_or_else(
-                        || "A note in this workflow".to_owned(),
-                        |number| format!("The note on step {number}"),
-                    ),
+            ),
+            Place::Note(step) => (
+                Some(step),
+                numbered(step).map_or_else(
+                    || "A note in this workflow".to_owned(),
+                    |number| format!("The note on step {number}"),
                 ),
-                Place::Label(step) => (
-                    Some(step),
-                    numbered(step).map_or_else(
-                        || "A label in this workflow".to_owned(),
-                        |number| format!("The label on step {number}"),
-                    ),
+            ),
+            Place::Label(step) => (
+                Some(step),
+                numbered(step).map_or_else(
+                    || "A label in this workflow".to_owned(),
+                    |number| format!("The label on step {number}"),
                 ),
-            };
-            let step = step.map(StepId::from);
-            self.error(
-                FindingKind::SecretLooking,
-                step.as_ref(),
-                format!(
-                    "{what} holds text that looks like a password or a key. A workflow never \
-                     holds one. Link the account instead."
-                ),
-            );
-        }
+            ),
+        };
+        (step.map(StepId::from), what)
     }
 
     fn limits(&mut self) {
@@ -1727,46 +1723,6 @@ fn is_short_name(name: &str, most: usize) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_".contains(&byte))
 }
 
-/// Every place under `value` that holds secret-looking text, names of fields
-/// included. A step inside `value` is named as the place of what it holds.
-fn texts_in<'t>(value: &'t serde_json::Value, place: Place<'t>, found: &mut Found<'t>) {
-    match value {
-        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {}
-        serde_json::Value::String(text) => {
-            if looks_like_a_secret(text) {
-                found.add(place);
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                texts_in(item, place, found);
-            }
-        }
-        serde_json::Value::Object(fields) => {
-            // A step is saved as its kind's name around it, with its own name
-            // inside: from here down, text belongs to that step.
-            let place = step_saved_as(fields).map_or(place, Place::Step);
-            for (name, field) in fields {
-                if looks_like_a_secret(name) {
-                    found.add(place);
-                }
-                texts_in(field, place, found);
-            }
-        }
-    }
-}
-
-/// The name of the step `fields` is the saved form of, when it is one.
-fn step_saved_as(fields: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
-    const KINDS: [&str; 5] = ["do", "ask_me_first", "if", "wait", "stop"];
-    let mut only = fields.iter();
-    let (kind, inside) = only.next()?;
-    if only.next().is_some() || !KINDS.contains(&kind.as_str()) {
-        return None;
-    }
-    inside.get("id")?.as_str()
-}
-
 fn looks_like_a_secret_name(name: &str) -> bool {
     const WORDS: [&str; 9] = [
         "password",
@@ -1893,7 +1849,6 @@ mod tests {
     use crate::workflows::definition::{
         ConnectionKind, FieldKind, FormField, Number, Value, WorkflowId,
     };
-    use crate::workflows::effects::ActionName;
     use crate::workflows::start_time::{ClockTime, StartTime};
     use crate::workflows::testing::{
         approval, asked_first, catalogue, invoices, morning, morning_with_a_yes, one_step,

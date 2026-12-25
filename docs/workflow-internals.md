@@ -41,6 +41,7 @@ Every file in the module, and what it owns.
 | `definition.rs` | A workflow as data: one **When**, a tree of steps, limits, the canonical form and its hash. Values and their shapes. The limits every other file shares |
 | `acted_from.rs` | Where a person was when they answered, stopped a run or started one: at this computer, or on a paired phone (`ActedFrom`) |
 | `address.rs` | Where a step can go: a list of steps and a gap in it (`Slot`). The picture, the step list and every edit name a place this way |
+| `shown.rs` | Text as a person sees it: what a workflow's words may not hold, and how a sentence writes them |
 | `start_time.rs` | When a workflow starts by the clock, in a stored form of its own |
 | `effects.rs` | What an action declares: its sentence, its inputs and which of them are places, its result, its class, its undo. What text with a meaning must be. How an undo is filled in. The catalogue of actions |
 | `builtin.rs` | The first actions a **Do** step can use, declared as data, and which of them a person may pick |
@@ -285,6 +286,9 @@ number. Among other things it refuses:
   is seen after "key=", in brackets or quotes, in any mix of capitals, and
   inside a web address. A password is seen after a word that names one
   ([Passwords in a sentence](#passwords-in-a-sentence));
+- characters that do not show, in any text at all, and a line break where
+  the words are shown on one line
+  ([A workflow's words are not Sovra's](#a-workflows-words-are-not-sovras));
 - a workflow that cannot fit inside its own limits: more steps on its shortest
   way through than it allows itself, a step that sends with nothing allowed
   out, waits that are certain to outlast the run;
@@ -380,6 +384,37 @@ An action declares its sentence as pieces (`Phrase`):
   input, changing the input changes the sentence. The inputs left out on
   purpose are listed in that test, each with its reason: today the mark by
   which a runner knows the file its own step made.
+
+## A workflow's words are not Sovra's
+
+A question, a title or a value read from a file can say anything. It must
+never read as a sentence of Sovra's own: with a line break in it, a question
+could draw a second "It can change:" on the card. This is held twice, and
+neither relies on the other.
+
+- **The checker refuses the text**, in every piece of text the file holds:
+  the title, the description, questions, choices, the words beside a box,
+  people's names, messages, labels, notes, and what is written in an input or
+  between earlier results. It refuses characters that do not show
+  (`HiddenCharacters`), and a line break where one line is wanted
+  (`LineBreak`). An edit that brings either in is refused, like text that
+  looks like a key.
+- **A line break may stand where a person really writes several lines**: a
+  step's note, the text of `note.save` and the text of `chat.say`. An action
+  says so of an input (`InputSpec::several_lines`). A run does not record it,
+  so it never changes a journal.
+- **Every sentence is one line** (`shown.rs`), whatever is in it: the step
+  list, the card, what a yes covers, a box of the picture, the undo lane, what
+  a change widens, a finding, and how a run ended. A line break is shown as
+  "↵" and any other character that does not show as "\u{FFFD}". This also
+  holds for what a step read, which no checker has seen.
+- **Some marks that do not show are ordinary writing**, and pass: the ones that
+  make a small picture out of the signs beside them ("☀️"), and the ones
+  Persian and the scripts of India write between two letters. A file name, an
+  address and a folder take none of them.
+
+`CanDoCard` gives its four lists as they are, one string for each line, so a
+screen draws its headings from its own words and never from the text.
 
 ## Places a workflow reaches
 
@@ -864,6 +899,8 @@ another edit, or the edit that mends it.
   | `UndoOnlyAction` | A step uses an action that exists only to put another step back |
   | `PlaceFromEarlierStep` | A place a step reads from, changes or sends to is taken from an earlier step |
   | `SecretLooking` | Text that looks like a password or a key |
+  | `HiddenCharacters` | Text that holds characters that do not show |
+  | `LineBreak` | A line break in words that are shown on one line |
 
 - A result that could not be saved and read back, such as one too large to
   keep.

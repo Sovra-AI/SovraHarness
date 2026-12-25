@@ -324,6 +324,11 @@ pub struct InputSpec {
     /// it before they turn it on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<PlaceKind>,
+    /// A person really writes several lines here: the text of a note, a line
+    /// in a chat. The words of every other input stand on one line, and the
+    /// checker refuses a line break in them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub several_lines: bool,
     /// A few words for a picker: "Folder to move into".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
@@ -340,6 +345,7 @@ impl InputSpec {
             required: true,
             rule: None,
             place: None,
+            several_lines: false,
             label: String::new(),
             help: String::new(),
         }
@@ -351,6 +357,7 @@ impl InputSpec {
             required: false,
             rule: None,
             place: None,
+            several_lines: false,
             label: String::new(),
             help: String::new(),
         }
@@ -369,6 +376,13 @@ impl InputSpec {
         self
     }
 
+    /// Says that a person really writes several lines here.
+    #[must_use]
+    pub const fn with_several_lines(mut self) -> Self {
+        self.several_lines = true;
+        self
+    }
+
     /// Gives the input its label and its one line of help.
     #[must_use]
     pub fn described(mut self, label: &str, help: &str) -> Self {
@@ -378,14 +392,16 @@ impl InputSpec {
     }
 
     /// This input as a run records it: what it must be and whether it is a
-    /// place, without the words a picker shows. Those are no part of what a
-    /// run keeps to, so rewording one never changes a journal.
+    /// place, without the words a picker shows and without what only the
+    /// checker asks of the words in a workflow. Those are no part of what a
+    /// run keeps to, so changing one never changes a journal.
     fn as_recorded(&self) -> Self {
         Self {
             shape: self.shape.clone(),
             required: self.required,
             rule: self.rule,
             place: self.place,
+            several_lines: false,
             label: String::new(),
             help: String::new(),
         }

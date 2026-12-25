@@ -1,0 +1,199 @@
+//! Text as a person sees it.
+//!
+//! Much of what Sovra says about a workflow has the workflow's own words in
+//! it: a question, a title, a file's name. Those words must never read as
+//! Sovra's. Two things could make them: a line break, after which they stand
+//! where a line of Sovra's would, and characters that do not show, which
+//! make what is read another thing than what is there.
+//!
+//! This is held twice, each without the other. The checker refuses a workflow
+//! that holds such text ([`unseen_in`]), and every sentence is written so
+//! that none of it can do harm ([`on_one_line`], [`in_quotes`]), because a
+//! sentence also holds what a step read, which no checker has seen.
+
+use super::effects::does_not_show;
+
+/// The mark that stands where a line break was.
+const LINE_BREAK: char = '\u{21B5}';
+
+/// What is wrong with a piece of text a workflow holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Unseen {
+    /// It holds characters that do not show, or that no text needs.
+    Hidden,
+    /// It goes on to another line where one line is wanted.
+    LineBreak,
+}
+
+/// Why `text` may not stand in a workflow, when it may not. `several_lines`
+/// says that a person really writes several lines there.
+pub(super) fn unseen_in(text: &str, several_lines: bool) -> Option<Unseen> {
+    let mut broken = false;
+    let mut before = None;
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        match kind_of(before, letter, letters.peek().copied()) {
+            Letter::Shows => {}
+            Letter::LineBreak => broken = true,
+            Letter::Hidden => return Some(Unseen::Hidden),
+        }
+        before = Some(letter);
+    }
+    (broken && !several_lines).then_some(Unseen::LineBreak)
+}
+
+/// `text` on one line, with a mark that shows where each line ended and where
+/// each character was that does not show. Text that is on one line already
+/// comes back as it is.
+pub(super) fn on_one_line(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    let mut before = None;
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        match (kind_of(before, letter, letters.peek().copied()), letter) {
+            (Letter::Shows, letter) => line.push(letter),
+            // The first half of a line break; the second writes the mark.
+            (Letter::LineBreak, '\r') => {}
+            (Letter::Hidden, '\t') => line.push(' '),
+            (Letter::LineBreak, _)
+            | (Letter::Hidden, '\r' | '\u{B}' | '\u{C}' | '\u{85}' | '\u{2028}' | '\u{2029}') => {
+                line.push(' ');
+                line.push(LINE_BREAK);
+                line.push(' ');
+            }
+            (Letter::Hidden, _) => line.push(char::REPLACEMENT_CHARACTER),
+        }
+        before = Some(letter);
+    }
+    line
+}
+
+/// `text` as it stands inside the quotes of a sentence: on one line.
+pub(super) fn inside_quotes(text: &str) -> String {
+    on_one_line(text)
+}
+
+/// `text` in quotes, as a sentence shows it: see [`inside_quotes`].
+pub(super) fn in_quotes(text: &str) -> String {
+    format!("\"{}\"", inside_quotes(text))
+}
+
+enum Letter {
+    Shows,
+    /// "\n", or the "\r" of "\r\n".
+    LineBreak,
+    Hidden,
+}
+
+fn kind_of(before: Option<char>, letter: char, after: Option<char>) -> Letter {
+    match letter {
+        '\n' => Letter::LineBreak,
+        '\r' if after == Some('\n') => Letter::LineBreak,
+        letter if letter.is_control() => Letter::Hidden,
+        letter if does_not_show(letter) && !belongs(before, letter, after) => Letter::Hidden,
+        _ => Letter::Shows,
+    }
+}
+
+/// Whether a character that does not show by itself is an ordinary part of
+/// the text around it: what makes a small picture (a sun, a family) out of
+/// the signs beside it, and what Persian and the scripts of India write
+/// between two letters. Refusing those would refuse "Morning ☀️" for a title
+/// and much of ordinary Persian, and none of them can move, hide or end
+/// anything a person reads.
+fn belongs(before: Option<char>, letter: char, after: Option<char>) -> bool {
+    let sign = |letter: Option<char>| {
+        letter.is_some_and(|letter| {
+            letter == '\u{FE0F}'
+                || (!does_not_show(letter)
+                    && matches!(
+                        u32::from(letter),
+                        0xA9 | 0xAE | 0x203C..=0x3299 | 0x1F000..=0x1FAFF
+                    ))
+        })
+    };
+    let joined = |letter: Option<char>| {
+        letter.is_some_and(|letter| {
+            !does_not_show(letter)
+                && matches!(
+                    u32::from(letter),
+                    0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0x0900..=0x0DFF
+                )
+        })
+    };
+    match letter {
+        // Shows the sign before it as a picture. "1️⃣" is a digit, this and a
+        // keycap.
+        '\u{FE0F}' => {
+            (sign(before) && before != Some('\u{FE0F}'))
+                || (before
+                    .is_some_and(|before| before.is_ascii_digit() || matches!(before, '#' | '*'))
+                    && after == Some('\u{20E3}'))
+        }
+        // Joins two pictures into one, or two letters.
+        '\u{200D}' => (sign(before) && sign(after)) || (joined(before) && joined(after)),
+        // Keeps two letters apart.
+        '\u{200C}' => joined(before) && joined(after),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_that_hides_or_breaks_a_line_is_told_apart_from_text_that_does_not() {
+        for text in [
+            "Pay Acme 500?",
+            "Déjà vu – «ça va»",
+            "فاتورة جديدة من سام",
+            "می\u{200C}خواهم",
+            "क\u{94D}\u{200D}ष",
+            "Morning \u{2600}\u{FE0F}",
+            "Family \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{2764}\u{FE0F}\u{200D}\u{1F525}",
+            "Step 1\u{FE0F}\u{20E3}",
+            "",
+        ] {
+            assert_eq!(unseen_in(text, false), None, "{text:?}");
+            assert_eq!(on_one_line(text), text);
+        }
+        for text in [
+            "Pay\u{202E}emca",
+            "a\u{200B}b",
+            "a\u{200D}b",
+            "a\u{FE0F}b",
+            "\u{200D}\u{1F469}",
+            "\u{2600}\u{FE0F}\u{FE0F}",
+            "a\tb",
+            "a\u{0}b",
+            "a\u{1B}[2Jb",
+            "a\rb",
+            "a\u{2028}b",
+            "a\u{85}b",
+            "one\ntwo\u{2066}",
+        ] {
+            assert_eq!(unseen_in(text, false), Some(Unseen::Hidden), "{text:?}");
+            assert_eq!(unseen_in(text, true), Some(Unseen::Hidden), "{text:?}");
+        }
+        for text in ["one\ntwo", "one\r\ntwo", "\n"] {
+            assert_eq!(unseen_in(text, false), Some(Unseen::LineBreak), "{text:?}");
+            assert_eq!(unseen_in(text, true), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn whatever_text_holds_it_is_shown_on_one_line_with_nothing_hidden() {
+        assert_eq!(on_one_line("one\ntwo"), "one ↵ two");
+        assert_eq!(on_one_line("one\r\ntwo\r"), "one ↵ two ↵ ");
+        assert_eq!(on_one_line("a\u{2028}b\u{85}c"), "a ↵ b ↵ c");
+        assert_eq!(on_one_line("a\tb\u{202E}c\u{0}"), "a b\u{FFFD}c\u{FFFD}");
+        // Written once more, it is the same line.
+        for text in ["one\ntwo", "a\tb\u{202E}c", "Morning \u{2600}\u{FE0F}"] {
+            let line = on_one_line(text);
+            assert_eq!(unseen_in(&line, false), None, "{line:?}");
+            assert_eq!(on_one_line(&line), line);
+        }
+    }
+}

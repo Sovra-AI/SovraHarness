@@ -15,6 +15,7 @@ use super::run::{
     Assumption, AttemptOutcome, NotDone, Outcome, RunState, WaitEnd, WaitId, Would, WouldDo,
     WouldEnd, WouldStep, cut_to,
 };
+use super::shown::in_quotes;
 use super::summary::{all_of_words, span_words, when_phrase};
 use super::view::assumption_words;
 
@@ -349,7 +350,7 @@ impl Found {
             let Some(super::definition::Value::Text(place)) = call.inputs.get(name) else {
                 continue;
             };
-            let place = format!("\"{}\"", cut_to(place.clone(), MAX_PLACE_BYTES));
+            let place = in_quotes(&cut_to(place.clone(), MAX_PLACE_BYTES));
             if !self.places.contains(&place) {
                 self.places.push(place);
             }

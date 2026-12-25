@@ -1007,6 +1007,19 @@ Three of these only put another back and cannot be steps.
   `the_log_names_the_action_and_how_it_ended_and_nothing_a_person_wrote`,
   `what_an_entry_holds_is_never_written_to_the_log`. The first is a check of known forms.
   It does not look at what a run reads.
+- **A workflow's words cannot draw a line of Sovra's.** A workflow that holds characters
+  that do not show, or a line break in words that are shown on one line, cannot be turned
+  on, and an edit that brings either in is refused
+  ([`check/texts.rs`](../crates/sovra-core/src/workflows/check/texts.rs)). Apart from
+  that, every sentence, every line of the **What this can do** card and every line about
+  what a yes covers is written on one line, with a mark where a line break was
+  ([`shown.rs`](../crates/sovra-core/src/workflows/shown.rs)). Tests:
+  `no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences`,
+  `no_word_of_a_workflow_starts_a_line_in_its_picture_or_its_undo_lane`,
+  `what_a_yes_covers_is_one_line_whatever_a_step_read`,
+  `the_checker_refuses_what_does_not_show_wherever_it_is`,
+  `an_edit_that_brings_such_text_in_is_refused_and_not_repeated`. The marks that emoji,
+  Persian and the scripts of India need are let through.
 - **Damaged history is found.** A run whose history lost or changed an entry is set aside
   and does nothing more. Tests:
   `a_journal_that_lost_an_entry_is_listed_as_damaged_and_not_driven`,
@@ -1029,10 +1042,9 @@ folder is treated as an ordinary folder.
 
 **Not protected in this version:**
 
-- The words of a question, a message and a notice are the workflow's own. They are not
-  checked for characters that change how text looks, and they are not marked as the
-  workflow's own words on the **What this can do** card, in a question or in a notice.
-  A notice does not name the workflow that showed it.
+- The words of a question, a message and a notice are the workflow's own, and nothing
+  judges what they say. They are not marked as the workflow's own words in a question or
+  in a notice, and a notice does not name the workflow that showed it.
 - Not every change by the helper that matters is counted as doing more. The words of a
   question, a file name inside the same folder, a second use of an action that names no
   folder, and a step moved ahead of a question that did not stand directly before it

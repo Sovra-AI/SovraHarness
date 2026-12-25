@@ -209,7 +209,8 @@ impl BuiltinAction {
             Self::ChatSay => ActionSpec {
                 inputs: inputs([(
                     "text",
-                    text("What to say", "The line written into this workflow's chat."),
+                    text("What to say", "The line written into this workflow's chat.")
+                        .with_several_lines(),
                 )]),
                 ..local(
                     self,
@@ -227,7 +228,10 @@ impl BuiltinAction {
             Self::NoteSave => ActionSpec {
                 inputs: inputs([
                     ("title", text("Title", "What the note is called.")),
-                    ("text", text("Text", "What the note says.")),
+                    (
+                        "text",
+                        text("Text", "What the note says.").with_several_lines(),
+                    ),
                 ]),
                 output: shapes([("note", Shape::Text)]),
                 undo: Some(undo(Self::NoteRemove, [("note", from_result("note"))])),

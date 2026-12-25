@@ -42,6 +42,7 @@ use super::definition::{
     unique_map,
 };
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
+use super::shown::on_one_line;
 use super::summary::field_words;
 use crate::Timestamp;
 use crate::group::ContentHash;
@@ -738,7 +739,12 @@ pub enum StopReason {
 }
 
 impl StopReason {
+    /// Why it was stopped, in a sentence on one line.
     pub fn words(&self) -> String {
+        on_one_line(&self.said())
+    }
+
+    fn said(&self) -> String {
         match self {
             Self::ByPerson { by, from } => {
                 let from = from
@@ -928,8 +934,14 @@ impl Outcome {
         words
     }
 
-    /// How the run ended, in one or two sentences a person can read.
+    /// How the run ended, in one or two sentences a person can read, on one
+    /// line. The message of a **Stop** and the reason a step gave can hold
+    /// what a step read; the whole of either is in the outcome itself.
     pub fn words(&self) -> String {
+        on_one_line(&self.said())
+    }
+
+    fn said(&self) -> String {
         match self {
             Self::Trial { end, would_stop_at } => Self::trial_words(end, *would_stop_at),
             Self::Done => "It finished. Every step that should run has run.".to_owned(),

@@ -11,3 +11,7 @@
   never write one in.
 - **File names that work on every computer.** A workflow can no longer give a
   file a name with `*`, `?`, `"`, `<`, `>` or `|` in it, and says why.
+- **A workflow's words cannot pass for Sovra's.** A workflow that holds hidden
+  characters, or a line break in words shown on one line, cannot be turned on.
+  Whatever a file or a question says, **What this can do** shows each thing it
+  says on one line, with a mark where a line break was.

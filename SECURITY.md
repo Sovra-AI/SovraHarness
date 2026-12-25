@@ -380,8 +380,9 @@ Other programs running under your account can read it and change it.
 
 - Choose a folder that holds only what the workflow needs.
 - Read the steps, not only **What this can do**. The words of a question, a message
-  and a notice are the workflow's own words. Sovra does not check them and does not
-  mark them as the workflow's, on that card or in a notice.
+  and a notice are the workflow's own words. Sovra refuses hidden characters in them,
+  and line breaks where they are shown on one line. It does not judge what they say,
+  and a notice does not mark them as the workflow's.
 - A yes covers the step and the names in it. It does not cover what is inside the
   file, which can change before you answer.
 - "This can be put back" means a way back is known. Nothing in this version puts it back.

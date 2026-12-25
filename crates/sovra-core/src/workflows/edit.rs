@@ -20,8 +20,8 @@
 //!   be undone with no yes-or-no question directly before it, something that
 //!   can end the run after such a step, a step that uses its own approval, a
 //!   step that uses an action which only puts another back, a place taken
-//!   from an earlier step, or text that looks like a password. The checker
-//!   decides; nothing here copies its rules. Findings are compared before and
+//!   from an earlier step, text that looks like a password, or text that
+//!   hides something or breaks a line. The checker decides; nothing here copies its rules. Findings are compared before and
 //!   after, so a fault that was already there never blocks another edit, or
 //!   the edit that mends it.
 //! - **What a change widens is said apart.** [`widenings`] lists everything a
@@ -43,6 +43,7 @@ use super::definition::{
     Overlap, Part, Place, SCHEMA_VERSION, Step, StepId, Template, When, Who, WorkflowId,
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, PlaceKind};
+use super::shown::{inside_quotes, on_one_line};
 use super::summary::{action_outline, place_words, span_words, when_phrase};
 
 // ---------------------------------------------------------------------------
@@ -275,6 +276,10 @@ pub enum RefusalKind {
     /// earlier step, where a place is written in the workflow.
     PlaceFromEarlierStep,
     SecretLooking,
+    /// Text holds characters that do not show.
+    HiddenCharacters,
+    /// Text that is shown on one line goes on to another.
+    LineBreak,
     TooLarge,
     CannotBeSaved,
     /// The change could not be taken back exactly, which happens only in a
@@ -1017,7 +1022,9 @@ const fn refuses(kind: FindingKind) -> bool {
         | FindingKind::UsesOwnApproval
         | FindingKind::UndoOnlyAction
         | FindingKind::PlaceFromEarlierStep
-        | FindingKind::SecretLooking => true,
+        | FindingKind::SecretLooking
+        | FindingKind::HiddenCharacters
+        | FindingKind::LineBreak => true,
         // Not finished yet.
         FindingKind::Format
         | FindingKind::Names
@@ -1125,6 +1132,19 @@ fn refusal_for(
                 .to_owned(),
         )
         .with_fix("Leave it out, and link the account instead.".to_owned()),
+        // The words are not repeated: they are what cannot be shown.
+        FindingKind::HiddenCharacters => Refusal::new(
+            RefusalKind::HiddenCharacters,
+            "This change holds characters that do not show, so what you read would not be all \
+             there is."
+                .to_owned(),
+        )
+        .with_fix("Type those words again.".to_owned()),
+        FindingKind::LineBreak => Refusal::new(
+            RefusalKind::LineBreak,
+            "This change puts a line break in words that are shown on one line.".to_owned(),
+        )
+        .with_fix("Write them on one line.".to_owned()),
         FindingKind::NeedsAskFirst => Refusal::new(
             RefusalKind::NeedsAskFirst,
             format!(
@@ -1667,6 +1687,10 @@ pub fn widenings(
             ),
         });
     }
+    // Whatever words of the workflow are in one, it is one line.
+    for widening in &mut found {
+        widening.words = on_one_line(&widening.words);
+    }
     found
 }
 
@@ -2137,7 +2161,7 @@ fn asked(question: &Template) -> String {
     let mut text = String::from("\"");
     for part in &question.0 {
         match part {
-            Part::Text(words) => text.push_str(words),
+            Part::Text(words) => text.push_str(&inside_quotes(words)),
             Part::From(_) => text.push('…'),
         }
     }

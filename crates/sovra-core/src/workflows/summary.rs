@@ -4,6 +4,10 @@
 //! Both are written from the definition and the action catalogue by fixed rules.
 //! No model is involved, so the words a person reads before turning a workflow
 //! on are exactly what the steps say and cannot be talked round.
+//!
+//! A sentence is one line, whatever is in it. The words a workflow holds, and
+//! what a step read, stand in quotes with a mark where a line break was, so
+//! nothing in them can start a line that reads as Sovra's own.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -19,6 +23,7 @@ use super::effects::{
     folder_name,
 };
 use super::run::{Covered, StandIn};
+use super::shown::{in_quotes, inside_quotes, on_one_line};
 use crate::time_zone::LocalZone;
 use crate::{ScheduleCadence, Weekday};
 
@@ -131,6 +136,7 @@ pub fn can_do_card(
     let writer = Writer::new(definition, catalogue, zone);
     let mut card = CanDoCard::default();
     let add = |lines: &mut Vec<String>, line: String| {
+        let line = on_one_line(&line);
         if !lines.contains(&line) {
             lines.push(line);
         }
@@ -257,14 +263,14 @@ pub(super) fn reference_words(
     reference: &Reference,
 ) -> String {
     let from = numbers.get(&reference.step).map_or_else(
-        || format!("\"{}\"", reference.step),
+        || in_quotes(reference.step.as_str()),
         |number| format!("step {number}"),
     );
     match reference.field.as_slice() {
         [field] if asked && field == APPROVED => format!("the answer from {from}"),
         [field] if asked && field == CHOICE => format!("the choice from {from}"),
         [field] if asked && field == ANSWERED => format!("whether {from} was answered"),
-        field => format!("{} from {from}", field_words(field)),
+        field => format!("{} from {from}", on_one_line(&field_words(field))),
     }
 }
 
@@ -315,7 +321,7 @@ fn any_of(who: &[Who]) -> String {
 }
 
 fn quoted(items: &[String]) -> Vec<String> {
-    items.iter().map(|item| format!("\"{item}\"")).collect()
+    items.iter().map(|item| in_quotes(item)).collect()
 }
 
 /// `text` with a capital first letter. Text that starts with anything but a
@@ -430,7 +436,12 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// A step in one sentence, on one line.
     fn step(&self, step: &Step) -> String {
+        on_one_line(&self.said(step))
+    }
+
+    fn said(&self, step: &Step) -> String {
         match step {
             Step::Do(step) => self.do_words(step),
             Step::AskMeFirst(step) => self.ask_words(step),
@@ -552,7 +563,7 @@ impl<'a> Writer<'a> {
             Input::From(reference) => format!("[{}]", self.reference(reference)),
             Input::Template(template) => self.template(template),
             // A blank reads as the question that fills it in.
-            Input::Blank { ask } => format!("({})", ask.trim()),
+            Input::Blank { ask } => format!("({})", on_one_line(ask.trim())),
         }
     }
 
@@ -561,7 +572,7 @@ impl<'a> Writer<'a> {
         let mut text = String::from("\"");
         for part in &template.0 {
             match part {
-                Part::Text(words) => text.push_str(words),
+                Part::Text(words) => text.push_str(&inside_quotes(words)),
                 Part::From(reference) => {
                     text.push('[');
                     text.push_str(&self.reference(reference));
@@ -649,9 +660,7 @@ pub(super) fn call_words(
 /// calls it; where it is in full is on the card and beside a question.
 pub(super) fn value_in(value: &Value, spec: Option<&InputSpec>) -> String {
     match (value, spec.and_then(|spec| spec.rule)) {
-        (Value::Text(location), Some(TextRule::FolderLocation)) => {
-            format!("\"{}\"", folder_name(location))
-        }
+        (Value::Text(location), Some(TextRule::FolderLocation)) => in_quotes(folder_name(location)),
         (Value::Text(_), Some(TextRule::FileName | TextRule::EmailAddress) | None)
         | (
             Value::Number(_) | Value::YesNo(_) | Value::List(_) | Value::Record(_),
@@ -686,7 +695,10 @@ pub(super) fn place_words(input: &Input) -> String {
 
 /// How an action Sovra does not have is named in place of its sentence.
 pub(super) fn not_known(action: &ActionName) -> String {
-    format!("use \"{action}\", which this Sovra does not have")
+    format!(
+        "use {}, which this Sovra does not have",
+        in_quotes(action.as_str())
+    )
 }
 
 /// One input of an action, as a sentence needs it.
@@ -730,7 +742,7 @@ pub(super) fn action_words(sentence: &[Phrase], said: impl Fn(&str) -> Option<Sa
             join(&mut text, &piece);
         }
     }
-    text
+    on_one_line(&text)
 }
 
 /// Adds `piece` to a sentence: after one space, or directly when it starts
@@ -756,7 +768,7 @@ pub(super) fn action_outline(sentence: &[Phrase]) -> String {
 
 pub(super) fn value_words(value: &Value) -> String {
     match value {
-        Value::Text(text) => format!("\"{text}\""),
+        Value::Text(text) => in_quotes(text),
         Value::Number(number) => number.words(),
         Value::YesNo(true) => "yes".to_owned(),
         Value::YesNo(false) => "no".to_owned(),

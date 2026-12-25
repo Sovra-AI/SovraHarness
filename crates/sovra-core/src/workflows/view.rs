@@ -17,6 +17,7 @@ use super::run::{
     RunState, RunStatus, StandIn, UndoEnd, WaitEnd, WaitId, Walk, WhenExpired, Would, WouldDo,
     WouldEnd, WouldRecord, WouldStep, cut_to,
 };
+use super::shown::{in_quotes, on_one_line};
 use super::summary::{all_of_words, any_of_words, call_words, span_words, value_words};
 use crate::Timestamp;
 
@@ -280,8 +281,10 @@ fn steps_behind(numbers: &BTreeMap<StepId, String>, stand_in: &StandIn) -> Strin
     all_of_words(&steps)
 }
 
-/// `text` cut to `most` bytes, noting in `shortened` when anything went.
-fn shown(text: String, most: usize, shortened: &mut bool) -> String {
+/// `text` on one line and cut to `most` bytes, noting in `shortened` when
+/// anything went.
+fn shown(text: &str, most: usize, shortened: &mut bool) -> String {
+    let text = on_one_line(text);
     if text.len() > most {
         *shortened = true;
     }
@@ -326,7 +329,7 @@ fn would_view(
             view.put_back = call
                 .put_back
                 .clone()
-                .map(|words| shown(words, MAX_WOULD_TEXT_BYTES, &mut shortened));
+                .map(|words| shown(&words, MAX_WOULD_TEXT_BYTES, &mut shortened));
             format!("Would {}.", call.sentence)
         }
         Would::Ask(ask) => {
@@ -349,7 +352,7 @@ fn would_view(
                         },
                     );
                 shown(
-                    format!("A yes would let Sovra {words}."),
+                    &format!("A yes would let Sovra {words}."),
                     MAX_WOULD_TEXT_BYTES,
                     &mut shortened,
                 )
@@ -359,7 +362,7 @@ fn would_view(
                 .iter()
                 .map(|who| who_words(who).to_owned())
                 .collect();
-            format!("Would ask {}: \"{}\"", any_of_words(&who), ask.text)
+            format!("Would ask {}: {}", any_of_words(&who), in_quotes(&ask.text))
         }
         Would::Wait(wait) => {
             view.kind = WouldKind::Wait;
@@ -376,7 +379,7 @@ fn would_view(
         }
         Would::Stop { message } => {
             view.kind = WouldKind::Stop;
-            format!("Would stop and say: \"{message}\".")
+            format!("Would stop and say: {}.", in_quotes(message))
         }
         Would::EitherWay { because } => {
             view.kind = WouldKind::EitherWay;
@@ -401,7 +404,7 @@ fn would_view(
             }
         }
     };
-    view.sentence = shown(sentence, MAX_WOULD_TEXT_BYTES, &mut shortened);
+    view.sentence = shown(&sentence, MAX_WOULD_TEXT_BYTES, &mut shortened);
     view.shortened = shortened;
     view
 }
@@ -455,8 +458,8 @@ fn given(
                 .and_then(|stand_in| stand_in.shown_as.clone())
                 .unwrap_or_else(|| value_words(value));
             WouldInput {
-                name: shown(name.replace('_', " "), 100, shortened),
-                shown: shown(words, MAX_WOULD_VALUE_BYTES, shortened),
+                name: shown(&name.replace('_', " "), 100, shortened),
+                shown: shown(&words, MAX_WOULD_VALUE_BYTES, shortened),
                 comes_from: stand_in.map(|stand_in| {
                     let steps = steps_behind(numbers, stand_in);
                     if stand_in.shown_as.is_some() {
