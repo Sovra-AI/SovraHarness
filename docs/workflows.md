@@ -173,7 +173,7 @@ marked **Would do**. Press it to read:
 
 A question in the workflow is asked for real, and [its
 card](#answer-a-question) says **Simulated**. Your answer counts for that try
-only. **Carry on without waiting** shows what happens when nobody answers.
+only. **See what happens if nobody answers** goes on as if nobody had.
 
 At the end the pane says **The try worked** or **The try did not work**, why
 not, and what the try could not check. A try that worked means nothing went

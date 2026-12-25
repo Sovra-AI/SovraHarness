@@ -731,6 +731,10 @@ fn a_question_of_a_try_says_so_and_only_there_can_the_wait_be_skipped(cx: &mut T
             says(window, 0, "trial"),
             "Your answer counts for this try only. Nothing is changed, whatever you say."
         );
+        assert_eq!(
+            says(window, 0, "skip"),
+            "See what happens if nobody answers"
+        );
     });
     click(&desk, cx, part(0, "skip"));
     assert_eq!(

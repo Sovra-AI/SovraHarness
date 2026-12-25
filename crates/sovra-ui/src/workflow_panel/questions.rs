@@ -948,10 +948,10 @@ impl Questions {
                 .flex_wrap()
                 .gap(t.space.small)
                 .children(skips.then(|| {
-                    design::button(id_of(at, "skip"), "Carry on without waiting", cx)
+                    design::button(id_of(at, "skip"), "See what happens if nobody answers", cx)
                         .ghost()
                         .disabled(waiting)
-                        .tooltip("Shows what happens when nobody answers in time")
+                        .tooltip("The try goes on as if the time to answer had run out")
                         .on_click(cx.listener(move |view, _, _, cx| {
                             let command = WorkflowCommand::FinishWaitNow {
                                 run: skipped.run.clone(),
