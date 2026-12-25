@@ -6,3 +6,7 @@
   Sovra's, such as: From your workflow "Morning note". What the workflow wrote
   stands under it. One workflow keeps at most five notifications, so it cannot
   push out others.
+- **A stop of every workflow can always be lifted.** When Sovra can no longer
+  read what it kept of the stop, everything still stays stopped. Sovra now says
+  so and asks once more, and a second press at this computer lets workflows run
+  again. Runs that were stopped stay stopped.

@@ -482,6 +482,7 @@ fn let_run_again() -> WorkflowCommand {
     WorkflowCommand::ResumeEverything {
         stop: run("stop-1"),
         by: PersonAt::ThisComputer,
+        unreadable_too: false,
     }
 }
 

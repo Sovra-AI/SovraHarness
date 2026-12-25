@@ -19,7 +19,7 @@ use sovra_core::workflows::{
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 
-use super::control::EveryStop;
+use super::control::{Damaged, EveryStop};
 use super::copies::TrialCopies;
 use super::run::{RunEnd, RunExit, RunFacts, Seed, Shared, Turn, carry, sentence};
 use super::signals::{AnswerAsk, Mailbox, Pending, Said, StoppedBy};
@@ -75,6 +75,7 @@ enum Request {
     ResumeEverything {
         stop: RunId,
         by: StoppedBy,
+        damaged: Damaged,
         reply: oneshot::Sender<Result<(), DriverError>>,
     },
     Recovered {
@@ -375,15 +376,44 @@ impl WorkflowDriver {
     /// Refused with [`DriverError::AnotherStop`], and nothing starts, when it
     /// is not the one in force. Nothing being stopped is no fault. `by` and
     /// `from` say who lets them run, and where they were.
+    ///
+    /// Refused with [`DriverError::StopNotReadable`] when what was kept of a
+    /// stop cannot be read any more: see [`Self::resume_without_the_record`].
     pub async fn resume_everything(
         &self,
         stop: &RunId,
         by: Who,
         from: ActedFrom,
     ) -> Result<(), DriverError> {
-        let (stop, by) = (stop.clone(), StoppedBy { who: by, from });
-        self.ask(|reply| Request::ResumeEverything { stop, by, reply })
-            .await?
+        self.lift(stop, StoppedBy { who: by, from }, Damaged::Say)
+            .await
+    }
+
+    /// [`Self::resume_everything`] for a person who was told that what was
+    /// kept of a stop cannot be read, and chose to go on without it. The
+    /// damaged record stays in the store as it is and counts no more.
+    ///
+    /// Refused with [`DriverError::LiftedOnlyHere`] from anywhere but the
+    /// computer Sovra runs on.
+    pub async fn resume_without_the_record(
+        &self,
+        stop: &RunId,
+        by: Who,
+        from: ActedFrom,
+    ) -> Result<(), DriverError> {
+        self.lift(stop, StoppedBy { who: by, from }, Damaged::PutAside)
+            .await
+    }
+
+    async fn lift(&self, stop: &RunId, by: StoppedBy, damaged: Damaged) -> Result<(), DriverError> {
+        let stop = stop.clone();
+        self.ask(|reply| Request::ResumeEverything {
+            stop,
+            by,
+            damaged,
+            reply,
+        })
+        .await?
     }
 
     /// One run, read back from its journal: its state, and step by step.
@@ -662,8 +692,13 @@ impl Supervisor {
             Request::StopEverything { by, reply } => {
                 let _ = reply.send(self.stop_everything(by).await);
             }
-            Request::ResumeEverything { stop, by, reply } => {
-                let _ = reply.send(self.resume_everything(&stop, &by).await);
+            Request::ResumeEverything {
+                stop,
+                by,
+                damaged,
+                reply,
+            } => {
+                let _ = reply.send(self.resume_everything(&stop, &by, damaged).await);
             }
             Request::Recovered { reply } => {
                 if self.recovering.is_empty() {
@@ -1438,7 +1473,12 @@ impl Supervisor {
         written
     }
 
-    async fn resume_everything(&mut self, stop: &RunId, by: &StoppedBy) -> Result<(), DriverError> {
+    async fn resume_everything(
+        &mut self,
+        stop: &RunId,
+        by: &StoppedBy,
+        damaged: Damaged,
+    ) -> Result<(), DriverError> {
         let Some(in_force) = &self.stopped else {
             return Ok(());
         };
@@ -1450,6 +1490,7 @@ impl Supervisor {
             self.shared.owner,
             self.shared.now(),
             by,
+            damaged,
         )
         .await?;
         self.stopped = None;

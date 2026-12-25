@@ -522,11 +522,16 @@ impl Screen {
 
     /// Lets workflows run again, by the stop this screen was shown.
     fn let_run_again(&mut self) {
+        self.lift(PersonAt::ThisComputer, false);
+    }
+
+    fn lift(&mut self, by: PersonAt, unreadable_too: bool) {
         let stopped = self.runs.standing.everything_stopped.clone();
         let stop = stopped.expect("the screen shows a stop").stop;
         self.send(WorkflowCommand::ResumeEverything {
             stop,
-            by: PersonAt::ThisComputer,
+            by,
+            unreadable_too,
         });
     }
 
@@ -1402,6 +1407,7 @@ fn a_command_that_arrives_before_the_driver_is_up_is_told_to_try_again() {
         WorkflowCommand::ResumeEverything {
             stop: RunId::from("r"),
             by: PersonAt::ThisComputer,
+            unreadable_too: false,
         },
         WorkflowCommand::OpenRun {
             run: RunId::from("r"),
@@ -1927,6 +1933,53 @@ fn a_workflow_is_not_tried_when_it_changed_is_not_ready_or_everything_is_stopped
     let run = screen.tried(&changed, "try-stopped");
     let watched = ended_watch(&mut screen, &run);
     assert!(watched.trial_result.is_some_and(|result| result.worked));
+    screen.close();
+}
+
+#[test]
+fn a_stop_that_cannot_be_read_is_lifted_by_a_second_press_at_this_computer() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    screen.send(WorkflowCommand::StopEverything {
+        by: PersonAt::ThisComputer,
+    });
+    let stop = screen.until("everything to be stopped", |screen| {
+        screen.runs.standing.everything_stopped.clone()
+    });
+    computer.disk.change_entry(&stop.stop, 0);
+
+    // The first press asks, and changes nothing.
+    screen.read = screen.told.len();
+    screen.let_run_again();
+    let refusal = screen.refusal();
+    assert_eq!(refusal.asked, RunAsked::ResumeEverything);
+    assert_eq!(refusal.kind, WhyNot::Confirm);
+    assert_eq!(
+        refusal.reason,
+        "Sovra can no longer read what it kept of this stop, so it cannot tell who stopped every \
+         workflow, or from where. Everything stays stopped until you choose otherwise. If you \
+         let workflows run again, runs that were stopped stay stopped, and what Sovra kept is \
+         put aside and not deleted."
+    );
+    // A phone is told where to go, whatever it says it was told.
+    for unreadable_too in [false, true] {
+        let device = "Sam's phone".into();
+        screen.lift(PersonAt::Phone { device }, unreadable_too);
+        let refusal = screen.refusal();
+        assert_eq!(refusal.kind, WhyNot::Stopped);
+        assert_eq!(
+            refusal.reason,
+            "Sovra can no longer read what it kept of this stop, so workflows can be let run \
+             again only at the computer Sovra runs on. Until then everything stays stopped."
+        );
+    }
+    // The second press here lifts it.
+    screen.lift(PersonAt::ThisComputer, true);
+    screen.next(|event| matches!(event, WorkflowEvent::Resumed).then_some(()));
+    screen.until("workflows to run again", |screen| {
+        let stopped = &screen.runs.standing.everything_stopped;
+        stopped.is_none().then_some(())
+    });
     screen.close();
 }
 
@@ -3269,6 +3322,7 @@ fn workflows_run_again_only_for_whoever_saw_the_stop_that_is_in_force() {
     screen.send(WorkflowCommand::ResumeEverything {
         stop: first.stop,
         by: PersonAt::ThisComputer,
+        unreadable_too: false,
     });
     let refusal = screen.refusal();
     assert_eq!(refusal.kind, WhyNot::Changed);

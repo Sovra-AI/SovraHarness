@@ -96,6 +96,11 @@ pub enum WorkflowCommand {
         /// one they decided about.
         stop: RunId,
         by: PersonAt,
+        /// The person was told that what Sovra kept of this stop cannot be
+        /// read any more ([`WhyNot::Confirm`]), and chose to go on without
+        /// it. Without this, such a stop stays in force. From a phone it is
+        /// refused either way.
+        unreadable_too: bool,
     },
     /// Answer an open question.
     Answer {

@@ -1609,7 +1609,23 @@ longer start a step.
 - **A marker that cannot be read keeps everything stopped**, and counts as the
   newest. It still has its name, and `from` is then missing, so what is said is
   "Every workflow is stopped. Sovra can no longer read where that was done."
-  Letting workflows run again is refused with the reason.
+- **A person at this computer can go on without it.** `resume_everything` is
+  refused with the reason (`StopNotReadable`, kind `confirm`) and writes
+  nothing. A second press, `resume_without_the_record`, leaves the damaged
+  marker exactly as it is and starts a second note, a run of
+  `sovra.stop-put-aside` whose id is `aside-` and the marker's id. A marker with
+  such a note counts no more, and stays in the store for looking at. Other
+  markers are then ended as always. The note is written first, so when Sovra
+  dies half-way the other markers still hold. Runs that were stopped have
+  ended, and nothing starts them again. From a phone both are refused
+  (`LiftedOnlyHere`, kind `stopped`).
+- **What cannot be read includes a read that failed.** The store says the same
+  of an entry it cannot make sense of as of a failing database
+  (`WorkflowError::Backend`). Only a store that is not there at all
+  (`Unavailable`) is said to be that. A marker that was whole is then put aside
+  too, which lifts the stop the person chose to lift.
+- **A marker whose row is gone cannot be missed.** The Sovra that was told to
+  stop holds to it. The next one finds nothing that says so, and workflows run.
 
 ### What is logged
 
@@ -3057,7 +3073,7 @@ phone, and the run's history keeps it
 | `StopRun { run, by }` | Stops one run | `Stopped` |
 | `StopWorkflow { workflow, by }` | Stops every run of one workflow | `Stopped` |
 | `StopEverything { by }` | Stops every run and refuses every start | `Stopped`, then `Standing` |
-| `ResumeEverything { stop, by }` | Lets workflows start again, by the stop the person was shown | `Resumed`, then `Standing`, or `Refused` |
+| `ResumeEverything { stop, by, unreadable_too }` | Lets workflows start again, by the stop the person was shown. `unreadable_too` is the second press, after a refusal of kind `confirm` said that what was kept of the stop cannot be read | `Resumed`, then `Standing`, or `Refused` |
 | `TryNow { workflow, seen, press, by }` | One press of **Try it**: a trial run of the workflow as it is now | `TryAnswered`, or `Refused` |
 | `Answer { run, wait, answer, content, by }` | Answers an open question, of a real run or of a try | `Answered` |
 | `FinishWaitNow { run, wait }` | Treats an open question of a try as unanswered now | `FinishedNow`, or `Refused` |
@@ -3098,7 +3114,7 @@ phone to act on. A person reads the sentence.
 | `changed` | What the person was looking at is not what is there now: another version, another question, another stop |
 | `not_ready` | Something is still to fill in or fix, listed in `to_fix` |
 | `off` | The workflow is off, or was turned off meanwhile |
-| `confirm` | It starts by itself at a time, and the person has not said to run it now as well |
+| `confirm` | It starts by itself at a time, and the person has not said to run it now as well. Or a stop of everything cannot be read any more, and the person has not said to go on without it |
 | `stopped` | Everything is stopped |
 | `limit` | A limit on runs or tries is reached, or a run is still going and this one was skipped (`StartAnswer::why_not`) |
 | `gone` | The workflow, the run or the question is not there, or is over, or Sovra does nothing more with the run |
