@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use super::WorkflowError;
 use super::definition::WorkflowId;
 use super::run::{
-    JournalEntry, JournalHead, Outcome, RunId, RunState, RunStatus, StopReason, TimerRef,
-    TriggerEventId, WaitOpened, cut_to, load,
+    JournalEntry, JournalHead, Outcome, RunId, RunState, RunStatus, StartedBy, StopReason,
+    TimerRef, TriggerEventId, WaitOpened, cut_to, load,
 };
 use crate::Timestamp;
 
@@ -167,6 +167,9 @@ pub struct RunIndex {
     /// The event that started the run. `None` only for a journal that never
     /// started.
     pub trigger: Option<TriggerEventId>,
+    /// Who or what started the run, and from where. `None` only for a journal
+    /// that never started.
+    pub started_by: Option<StartedBy>,
     /// When the run started.
     pub started_at: Option<Timestamp>,
     /// When the run ended, once it has.
@@ -183,6 +186,7 @@ impl RunIndex {
             timers: state.pending_timers(),
             trial: state.is_trial(),
             trigger: state.trigger().cloned(),
+            started_by: state.started_by().cloned(),
             started_at: state.started_at(),
             ended_at: state.ended_at(),
             summary: RunSummary::of(state),
@@ -213,6 +217,10 @@ pub struct RunListing {
     pub run: RunId,
     /// The event that started it.
     pub trigger: TriggerEventId,
+    /// Who or what started it, and from where. `None` only for a run whose
+    /// first entry could no longer be read when its row was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<StartedBy>,
     pub started_at: Timestamp,
     pub in_progress: bool,
     /// A trial run. A screen shows it as **Simulated**.
@@ -229,6 +237,7 @@ impl RunListing {
         Some(Self {
             run: run.clone(),
             trigger: index.trigger.clone()?,
+            started_by: index.started_by.clone(),
             started_at: index.started_at?,
             in_progress: index.in_progress,
             trial: index.trial,
@@ -394,6 +403,24 @@ pub trait WorkflowStore: Send + Sync {
         limit: usize,
         before: Option<&RunCursor>,
     ) -> Result<Vec<RunListing>, WorkflowError>;
+
+    /// The newest run of each of `workflows`, trial runs included and
+    /// marked: what [`Self::list_runs`] would list first. A workflow with no
+    /// run is left out. In the order of `workflows`.
+    ///
+    /// Like a list, it is answered from each run's [`RunIndex`]. **No journal
+    /// is read.** A store that can look several up at once does so.
+    async fn latest_runs(
+        &self,
+        workflows: &[WorkflowId],
+    ) -> Result<Vec<(WorkflowId, RunListing)>, WorkflowError> {
+        let mut latest = Vec::with_capacity(workflows.len());
+        for workflow in workflows {
+            let newest = self.list_runs(workflow, 1, None).await?;
+            latest.extend(newest.into_iter().map(|run| (workflow.clone(), run)));
+        }
+        Ok(latest)
+    }
 
     /// How many runs of `workflow` the store holds: every run
     /// [`Self::list_runs`] would list over all its pages, trial runs

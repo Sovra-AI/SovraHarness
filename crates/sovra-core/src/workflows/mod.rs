@@ -134,11 +134,11 @@ pub use store::{
     DueTimer, MAX_LISTED_WORDS_BYTES, MAX_RUNS_LISTED, OpenWait, RunCursor, RunEnding, RunIndex,
     RunListing, RunProgress, RunSummary, StartClaim, StoredJournal, WorkflowStore,
 };
-pub use summary::{CanDoCard, Sentence, can_do_card, result_words, sentences};
+pub use summary::{CanDoCard, Sentence, can_do_card, people_words, result_words, sentences};
 pub use trial_report::{TrialNote, TrialNoteKind, TrialResult, trial_notes, trial_result};
 pub use view::{
-    MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, RunView, StepState, StepView,
-    WouldInput, WouldKind, WouldView, run_view,
+    MAX_WHY_BYTES, MAX_WOULD_INPUTS, MAX_WOULD_TEXT_BYTES, MAX_WOULD_VALUE_BYTES, RunView,
+    StepState, StepView, WouldInput, WouldKind, WouldView, run_view,
 };
 
 /// Everything in this module that can be refused: a workflow that cannot be read,

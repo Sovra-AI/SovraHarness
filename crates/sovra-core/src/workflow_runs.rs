@@ -22,13 +22,16 @@
 //! Pure. What a question or a step holds is never copied here beyond the
 //! sentences a person is shown.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use crate::Timestamp;
 use crate::group::ContentHash;
 use crate::workflow_desk::{PersonAt, WorkflowStanding};
 use crate::workflows::{
-    ActionCatalogue, Answer, AskKind, Asked, Choice, DefinitionHash, EffectClass, FormField,
-    OpenWait, Report, RunCursor, RunId, StepView, TrialNote, TrialResult, WaitId, When,
-    WhenExpired, Who, WorkflowId,
+    ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash, EffectClass,
+    FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView, TrialNote, TrialResult,
+    WaitId, When, WhenExpired, Who, WorkflowId, people_words,
 };
 
 /// What a person is told when they ask for something before the part of
@@ -47,6 +50,9 @@ pub const MAX_TO_FIX_SHOWN: usize = 5;
 pub const MAX_NOT_RUN_SHOWN: usize = 50;
 /// How many open questions a screen is given.
 pub const MAX_QUESTIONS_SHOWN: usize = 100;
+/// How many workflows a screen is given a row about the latest run of: as
+/// many as there can be.
+pub const MAX_LATEST_SHOWN: usize = crate::workflow_desk::MAX_WORKFLOWS;
 /// The longest name one press of **Run** may carry.
 pub const MAX_PRESS_BYTES: usize = 128;
 /// How many tries of one workflow may be going at once.
@@ -437,8 +443,12 @@ pub struct RunRow {
     /// Where it stands or how it ended, in one sentence. For a try, the
     /// sentence reads rightly under the word "Simulated".
     pub status: String,
+    /// Who or what started it, and from where; [`StartedBy::words`] says it.
+    /// `None` only when the start of its history can no longer be read.
+    pub started_by: Option<StartedBy>,
     pub started_at: Option<Timestamp>,
-    /// When it ended, once it has.
+    /// When it ended, once it has. With `started_at` it says how long the
+    /// run took, the time it waited for a person or its turn included.
     pub ended_at: Option<Timestamp>,
     /// Started and not ended.
     pub in_progress: bool,
@@ -463,6 +473,22 @@ impl RunRow {
     fn is_after(&self, other: &Self) -> bool {
         (self.started_at, &self.run) < (other.started_at, &other.run)
     }
+}
+
+/// How the runs of one workflow stand, in one small row, so a list of
+/// workflows can say it beside each of them. It is worked out from what is
+/// kept beside each run, and no run's history is read for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestRun {
+    pub workflow: WorkflowId,
+    /// Its newest run, a try included and marked: when it started, who or
+    /// what started it, and where it stands or how it ended.
+    pub last: RunRow,
+    /// How many of its runs have started and not ended, tries and runs that
+    /// wait their turn included. One is running now when this is not 0.
+    pub going: usize,
+    /// One of its runs waits for a person, which need not be the newest.
+    pub needs_you: bool,
 }
 
 /// A start that did not happen.
@@ -583,7 +609,13 @@ pub struct RunWatch {
     pub steps: Vec<StepView>,
     /// How many entries the run's history holds.
     pub entries: u64,
+    /// Who or what started it, and from where; [`StartedBy::words`] says it.
+    /// `None` only when the start of its history can no longer be read.
+    pub started_by: Option<StartedBy>,
     pub started_at: Option<Timestamp>,
+    /// When it ended, once it has. With `started_at` it says how long the
+    /// run took, the time it waited for a person or its turn included.
+    pub ended_at: Option<Timestamp>,
     pub waiting_its_turn: bool,
     /// Why the run's history cannot be trusted, when it cannot.
     pub damage: Option<String>,
@@ -603,6 +635,48 @@ pub struct RunWatch {
     /// For a try that has ended: what it did and did not check, one sentence
     /// of each kind, in the order to show them. Empty otherwise.
     pub trial_notes: Vec<TrialNote>,
+}
+
+/// The workflow a run was made from: the version it started with and keeps
+/// to, whatever is changed later, or for a try the copy it is run on. A
+/// screen draws an opened run from this and never from the workflow as it is
+/// now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MadeFrom {
+    Kept(Arc<Definition>),
+    /// Sovra no longer has it, so the run has no picture and no steps to
+    /// show, only how it ended. Why, in plain words.
+    NotKept {
+        words: String,
+    },
+}
+
+impl MadeFrom {
+    /// `definition` when it is still kept. `trial` says the run is a try,
+    /// whose copy is kept for a while only.
+    pub fn of(definition: Option<Arc<Definition>>, trial: bool) -> Self {
+        definition.map_or_else(
+            || Self::NotKept {
+                words: if trial {
+                    "Sovra no longer has the copy of the workflow this try was run on, so it \
+                     cannot show its steps. Try the workflow again to see them."
+                } else {
+                    "Sovra no longer has the version of the workflow this run was made from, so \
+                     it cannot show its steps."
+                }
+                .to_owned(),
+            },
+            Self::Kept,
+        )
+    }
+
+    /// The workflow, when it is still kept.
+    pub fn definition(&self) -> Option<&Definition> {
+        match self {
+            Self::Kept(definition) => Some(definition),
+            Self::NotKept { .. } => None,
+        }
+    }
 }
 
 /// The action a question is about: what a yes lets through, or what the step
@@ -660,6 +734,11 @@ pub struct QuestionRow {
     pub expires_at: Option<Timestamp>,
     /// What happens when it runs out of time.
     pub when_expired: Option<WhenExpired>,
+    /// Who may answer. A screen offers the buttons only when
+    /// [`Who::Me`] is among them.
+    pub who: Vec<Who>,
+    /// Who is asked next when nobody answers in time. Empty when nobody is.
+    pub asked_next: Vec<Who>,
     /// The hash an answer must name ([`WorkflowCommand::Answer`]).
     pub content: ContentHash,
     /// Asked while the workflow is being tried. A card and the bell say so
@@ -710,9 +789,49 @@ impl QuestionRow {
             }),
             expires_at: open.wait.expiry.map(|expiry| expiry.at),
             when_expired: open.wait.expiry.map(|expiry| expiry.then),
+            who: open.wait.who.clone(),
+            asked_next: Vec::new(),
             content: open.wait.content,
             trial,
         }
+    }
+
+    /// Says who the workflow asks next when nobody answers this in time.
+    #[must_use]
+    pub fn then_asks(mut self, next: Vec<Who>) -> Self {
+        self.asked_next = next;
+        self
+    }
+
+    /// Who may answer, in a sentence: "You or Sam can answer."
+    pub fn who_words(&self) -> String {
+        let people = people_words(&self.who);
+        match people.strip_prefix("you") {
+            Some(rest) if self.who.first() == Some(&Who::Me) => format!("You{rest} can answer."),
+            Some(_) | None => format!("{people} can answer."),
+        }
+    }
+
+    /// What happens when nobody answers in time, in a sentence. `None` for a
+    /// question that waits however long it takes.
+    pub fn if_nobody_words(&self) -> Option<String> {
+        Some(match self.when_expired? {
+            WhenExpired::Refuse => "If nobody answers in time, the workflow stops.".to_owned(),
+            WhenExpired::CarryOn => {
+                "If nobody answers in time, it carries on without an answer.".to_owned()
+            }
+            WhenExpired::AskSomeoneElse => {
+                let next = if self.asked_next.is_empty() {
+                    "someone else".to_owned()
+                } else {
+                    people_words(&self.asked_next)
+                };
+                format!(
+                    "If nobody answers in time, it asks {next}. If there is still no answer, the \
+                     workflow stops."
+                )
+            }
+        })
     }
 
     /// The name this question is kept under wherever one is needed: a bell
@@ -752,7 +871,23 @@ pub enum WorkflowEvent {
     },
     /// The watched run as it stands now: the answer to
     /// [`WorkflowCommand::OpenRun`], and news of it afterwards.
-    Run { run: Box<RunWatch> },
+    Run {
+        run: Box<RunWatch>,
+        /// The workflow the run was made from. It never changes, so it comes
+        /// with the first of these for a run that is opened, and is `None`
+        /// in the news that follows. [`RunsState`] keeps it meanwhile.
+        made_from: Option<MadeFrom>,
+    },
+    /// How the runs of each workflow stand. Told once for every workflow when
+    /// the part of Sovra that runs them is up, and after that only the rows
+    /// that changed, a few times a second at most.
+    Latest {
+        /// At most [`MAX_LATEST_SHOWN`]. A workflow that never ran has none.
+        rows: Vec<LatestRun>,
+        /// These are the rows of every workflow: a row that is not among
+        /// them is gone. Otherwise the others are as they were.
+        all: bool,
+    },
     /// The newest page of the listed workflow's runs: the answer to
     /// [`WorkflowCommand::ListRuns`], and news of it afterwards.
     Runs { runs: Box<WorkflowRuns> },
@@ -814,6 +949,12 @@ pub struct RunsState {
     pub listed: Option<Box<WorkflowRuns>>,
     /// The run being watched.
     pub watched: Option<Box<RunWatch>>,
+    /// The workflow a run was made from, and which run: see
+    /// [`Self::made_from`].
+    pub watched_from: Option<(RunId, MadeFrom)>,
+    /// How the runs of each workflow that ever ran stand, at most
+    /// [`MAX_LATEST_SHOWN`] of them.
+    pub latest: BTreeMap<WorkflowId, LatestRun>,
     pub questions: Vec<QuestionRow>,
     /// How many open questions are not in `questions`.
     pub more_questions: usize,
@@ -846,7 +987,32 @@ impl RunsState {
                 self.last_try = Some((workflow.clone(), press.clone(), answer.clone()));
                 self.done();
             }
-            WorkflowEvent::Run { run } => self.watched = Some(run.clone()),
+            WorkflowEvent::Run { run, made_from } => {
+                if let Some(made_from) = made_from {
+                    self.watched_from = Some((run.run.clone(), made_from.clone()));
+                } else if self
+                    .watched_from
+                    .as_ref()
+                    .is_some_and(|(of, _)| *of != run.run)
+                {
+                    // What is kept is another run's, and never shown for this.
+                    self.watched_from = None;
+                }
+                self.watched = Some(run.clone());
+            }
+            WorkflowEvent::Latest { rows, all } => {
+                if *all {
+                    self.latest.clear();
+                }
+                for row in rows {
+                    // One that is there already is always brought up to date.
+                    if self.latest.len() < MAX_LATEST_SHOWN
+                        || self.latest.contains_key(&row.workflow)
+                    {
+                        self.latest.insert(row.workflow.clone(), row.clone());
+                    }
+                }
+            }
             WorkflowEvent::Runs { runs } => {
                 // The first page there is starts the list. A later one
                 // replaces the newest page and keeps the older ones.
@@ -891,9 +1057,20 @@ impl RunsState {
         }
     }
 
+    /// The workflow the watched run was made from: what a screen draws it
+    /// from. `None` while no run is watched.
+    pub fn made_from(&self) -> Option<&MadeFrom> {
+        let watched = self.watched.as_ref()?;
+        self.watched_from
+            .as_ref()
+            .filter(|(run, _)| *run == watched.run)
+            .map(|(_, made_from)| made_from)
+    }
+
     /// Stops showing the watched run. Nothing is sent.
     pub fn close_run(&mut self) {
         self.watched = None;
+        self.watched_from = None;
     }
 
     /// Stops showing the listed workflow's runs. Nothing is sent.

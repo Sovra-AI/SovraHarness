@@ -397,6 +397,7 @@ impl WorkflowDriver {
             trial: state.is_trial(),
             state,
             view,
+            definition,
             damage,
             waiting_its_turn: standing.waiting_its_turn,
             set_aside: standing.set_aside,

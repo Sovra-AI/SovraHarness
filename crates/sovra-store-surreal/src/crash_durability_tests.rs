@@ -1281,6 +1281,7 @@ async fn read_journals(store: &SurrealStore, context: &str) -> Journals {
                 .collect(),
             trial: listing.is_some_and(|listing| listing.trial),
             trigger: listing.map(|listing| listing.trigger.clone()),
+            started_by: listing.and_then(|listing| listing.started_by.clone()),
             started_at: listing.map(|listing| listing.started_at),
             ended_at: listing.and_then(|listing| listing.ended_at),
             summary: listing.map_or(RunSummary::NotStarted, |listing| listing.summary.clone()),

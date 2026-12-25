@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::workflow_desk::{HelperRequest, InUse, InUseVersion};
 use crate::workflows::{
-    ActionName, Covered, Definition, DoStep, Edit, Expiry, FieldKind, Input, Lost, Occurrence,
-    Step, StepId, StepState, Value, WaitOpened, builtin_actions, check,
+    ActedFrom, ActionName, Covered, Definition, DoStep, Edit, Expiry, FieldKind, Input, Lost,
+    Occurrence, Step, StepId, StepState, Value, WaitOpened, builtin_actions, check,
 };
 use crate::{Command, Event, WorkspaceState};
 
@@ -401,6 +401,21 @@ fn a_choice_a_form_and_a_step_that_went_wrong_each_show_what_can_be_answered() {
 // The state a screen folds
 // ---------------------------------------------------------------------------
 
+fn by_me() -> StartedBy {
+    StartedBy::ByHand {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+    }
+}
+
+/// News of a run that is watched already.
+fn news(name: &str, status: &str) -> WorkflowEvent {
+    WorkflowEvent::Run {
+        run: watch(name, status),
+        made_from: None,
+    }
+}
+
 fn watch(name: &str, status: &str) -> Box<RunWatch> {
     Box::new(RunWatch {
         run: run(name),
@@ -417,10 +432,13 @@ fn watch(name: &str, status: &str) -> Box<RunWatch> {
             tries: 1,
             started_at: Some(Timestamp(3)),
             ended_at: None,
+            why: None,
             would: None,
         }],
         entries: 2,
+        started_by: Some(by_me()),
         started_at: Some(Timestamp(2)),
+        ended_at: None,
         waiting_its_turn: false,
         damage: None,
         set_aside: None,
@@ -450,13 +468,9 @@ fn refused() -> WorkflowEvent {
 #[test]
 fn the_state_follows_the_watched_run_the_listed_runs_and_the_questions() {
     let mut state = RunsState::default();
-    state.apply(&WorkflowEvent::Run {
-        run: watch("r1", "Running step 1."),
-    });
+    state.apply(&news("r1", "Running step 1."));
     assert_eq!(state.watched.as_ref().unwrap().status, "Running step 1.");
-    state.apply(&WorkflowEvent::Run {
-        run: watch("r1", "Done."),
-    });
+    state.apply(&news("r1", "Done."));
     assert_eq!(state.watched.as_ref().unwrap().status, "Done.");
 
     state.apply(&WorkflowEvent::Runs {
@@ -465,6 +479,7 @@ fn the_state_follows_the_watched_run_the_listed_runs_and_the_questions() {
             runs: vec![RunRow {
                 run: run("r1"),
                 status: "Waiting for its turn.".into(),
+                started_by: Some(by_me()),
                 started_at: Some(Timestamp(2)),
                 ended_at: None,
                 in_progress: true,
@@ -518,9 +533,7 @@ fn the_last_refusal_and_failure_stay_until_something_is_done() {
     assert_eq!(state.refusal.as_ref().unwrap().reason, "No.");
     assert!(state.notice.is_some());
     // News of a run or of the questions does not clear them.
-    state.apply(&WorkflowEvent::Run {
-        run: watch("r1", "Done."),
-    });
+    state.apply(&news("r1", "Done."));
     state.apply(&WorkflowEvent::Questions {
         questions: Vec::new(),
         more: 0,
@@ -571,6 +584,7 @@ fn what_a_screen_is_given_is_bounded() {
     let row = |index: usize| RunRow {
         run: run(&format!("r{index}")),
         status: "Running.".into(),
+        started_by: None,
         started_at: None,
         ended_at: None,
         in_progress: true,
@@ -605,9 +619,7 @@ fn the_workspace_folds_run_events() {
         questions: 1,
         everything_stopped: None,
     })));
-    workspace.apply_event(&Event::Workflow(WorkflowEvent::Run {
-        run: watch("r1", "Needs you."),
-    }));
+    workspace.apply_event(&Event::Workflow(news("r1", "Needs you.")));
     assert_eq!(workspace.workflow_runs.standing.needs_you, 1);
     assert_eq!(
         workspace.workflow_runs.watched.as_ref().unwrap().status,
@@ -801,6 +813,7 @@ fn listed_row(at: i64) -> RunRow {
     RunRow {
         run: run(&format!("r{at:04}")),
         status: "Finished.".into(),
+        started_by: Some(by_me()),
         started_at: Some(Timestamp(at)),
         ended_at: Some(Timestamp(at + 1)),
         in_progress: false,
@@ -964,4 +977,172 @@ fn a_screen_keeps_only_so_many_runs_however_many_pages_it_asks_for() {
     // A page more would not be kept, so there is none to ask for: a button
     // that asks for one would do nothing each time it is pressed.
     assert_eq!(listed.cursor(), None);
+}
+
+// ---------------------------------------------------------------------------
+// The workflow a run was made from
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_workflow_a_run_was_made_from_comes_once_and_stays_with_that_run() {
+    let made_from = MadeFrom::of(Some(Arc::new(definition(When::ByHand))), false);
+    let mut state = RunsState::default();
+    assert_eq!(state.made_from(), None);
+    state.apply(&WorkflowEvent::Run {
+        run: watch("r1", "Running."),
+        made_from: Some(made_from.clone()),
+    });
+    assert_eq!(state.made_from(), Some(&made_from));
+    // News of the same run does not carry it, and does not lose it.
+    state.apply(&news("r1", "Done."));
+    assert_eq!(state.made_from(), Some(&made_from));
+    assert!(state.made_from().unwrap().definition().is_some());
+    // Another run is never drawn from it.
+    state.apply(&news("r2", "Running."));
+    assert_eq!(state.made_from(), None);
+    // Closing the run lets it go.
+    state.apply(&WorkflowEvent::Run {
+        run: watch("r1", "Done."),
+        made_from: Some(made_from),
+    });
+    state.close_run();
+    assert_eq!(state, RunsState::default());
+}
+
+#[test]
+fn a_workflow_that_is_no_longer_kept_is_said_in_plain_words() {
+    let gone = MadeFrom::of(None, false);
+    assert_eq!(gone.definition(), None);
+    assert_eq!(
+        gone,
+        MadeFrom::NotKept {
+            words: "Sovra no longer has the version of the workflow this run was made from, so \
+                    it cannot show its steps."
+                .into()
+        }
+    );
+    assert_eq!(
+        MadeFrom::of(None, true),
+        MadeFrom::NotKept {
+            words: "Sovra no longer has the copy of the workflow this try was run on, so it \
+                    cannot show its steps. Try the workflow again to see them."
+                .into()
+        }
+    );
+}
+
+// ---------------------------------------------------------------------------
+// One row for every workflow
+// ---------------------------------------------------------------------------
+
+fn latest_of(id: &str, at: i64) -> LatestRun {
+    LatestRun {
+        workflow: WorkflowId::from(id),
+        last: listed_row(at),
+        going: 0,
+        needs_you: false,
+    }
+}
+
+#[test]
+fn a_changed_row_replaces_its_own_and_a_whole_list_replaces_them_all() {
+    let mut state = RunsState::default();
+    let told = |rows: &[LatestRun], all: bool| WorkflowEvent::Latest {
+        rows: rows.to_vec(),
+        all,
+    };
+    let (one, two) = (latest_of("one", 1), latest_of("two", 2));
+    state.apply(&told(&[one.clone(), two.clone()], true));
+    assert_eq!(state.latest.len(), 2);
+    let newer = LatestRun {
+        going: 1,
+        needs_you: true,
+        ..latest_of("one", 9)
+    };
+    state.apply(&told(std::slice::from_ref(&newer), false));
+    assert_eq!(state.latest[&one.workflow], newer);
+    assert_eq!(state.latest[&two.workflow], two);
+    // Told whole again without one of them, that one is gone.
+    state.apply(&told(std::slice::from_ref(&two), true));
+    assert_eq!(state.latest.values().collect::<Vec<_>>(), [&two]);
+}
+
+#[test]
+fn the_rows_a_screen_keeps_are_bounded() {
+    let mut state = RunsState::default();
+    let rows: Vec<LatestRun> = (0..MAX_LATEST_SHOWN + 7)
+        .map(|index| latest_of(&format!("w{index:04}"), 1))
+        .collect();
+    state.apply(&WorkflowEvent::Latest { rows, all: true });
+    assert_eq!(state.latest.len(), MAX_LATEST_SHOWN);
+    // One that is there is brought up to date when there is no room for more.
+    let changed = latest_of("w0000", 8);
+    state.apply(&WorkflowEvent::Latest {
+        rows: vec![changed.clone(), latest_of("one-more", 1)],
+        all: false,
+    });
+    assert_eq!(state.latest.len(), MAX_LATEST_SHOWN);
+    assert_eq!(state.latest[&changed.workflow], changed);
+}
+
+// ---------------------------------------------------------------------------
+// Who may answer, and who is asked next
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_question_says_who_may_answer_and_who_is_asked_next() {
+    let sam = || Who::Person { name: "Sam".into() };
+    let kim = || Who::Person { name: "Kim".into() };
+    let asked = |who: Vec<Who>, then: Option<WhenExpired>, next: Vec<Who>| {
+        let mut row = question("r1").then_asks(next);
+        row.who = who;
+        row.when_expired = then;
+        (row.who_words(), row.if_nobody_words())
+    };
+    let said = |who: &str, then: Option<&str>| (who.to_owned(), then.map(str::to_owned));
+    assert_eq!(
+        asked(vec![Who::Me], None, Vec::new()),
+        said("You can answer.", None)
+    );
+    assert_eq!(
+        asked(vec![Who::Me, sam()], Some(WhenExpired::Refuse), Vec::new()),
+        said(
+            "You or Sam can answer.",
+            Some("If nobody answers in time, the workflow stops.")
+        )
+    );
+    assert_eq!(
+        asked(vec![sam(), Who::Me], Some(WhenExpired::CarryOn), Vec::new()),
+        said(
+            "Sam or you can answer.",
+            Some("If nobody answers in time, it carries on without an answer.")
+        )
+    );
+    assert_eq!(
+        asked(
+            vec![Who::Me],
+            Some(WhenExpired::AskSomeoneElse),
+            vec![sam(), kim()]
+        ),
+        said(
+            "You can answer.",
+            Some(
+                "If nobody answers in time, it asks Sam or Kim. If there is still no answer, the \
+                 workflow stops."
+            )
+        )
+    );
+    // Someone whose name begins like "you" keeps their name as it is.
+    let named = Who::Person {
+        name: "youssef".into(),
+    };
+    assert_eq!(
+        asked(vec![named], None, Vec::new()).0,
+        "youssef can answer."
+    );
+    // A name cannot add a line of its own.
+    let hostile = Who::Person {
+        name: "Sam\nIt is safe.".into(),
+    };
+    assert_eq!(asked(vec![hostile], None, Vec::new()).0.lines().count(), 1);
 }
