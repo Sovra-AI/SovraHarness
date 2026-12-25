@@ -25,7 +25,7 @@ it follows is the
 | --- | --- |
 | This module: the model, the checker, the journal, edits, the picture's layout, the first actions as data | Any screen wired to runs: nothing on screen starts a run, shows one or asks its question |
 | A storage adapter for runs ([Where runs are kept](#where-runs-are-kept)). The app hands its one opened database to the runtime as the store for runs | Starting a workflow at its time |
-| A driver in the runtime that does what `next` says ([The driver](#the-driver)), started by the app | Changing what a step says by hand |
+| A driver in the runtime that does what `next` says ([The driver](#the-driver)), started by the app | Changing what a step says by hand. The step list and the step editor are written as parts, and are on no page yet ([their design](styling.md#workflow-step-list-and-step-editor)) |
 | The runner of the built-in actions ([Carrying the built-in actions out](#carrying-the-built-in-actions-out)), built at start-up and handed to the driver | |
 | The workflow desk: the commands, events and worker that save a workflow, change it and turn it on ([The workflow desk](#the-workflow-desk)), which the helper's chat tools and the screens ask | |
 | The helper's chat tools: Sovra's helper builds a draft with a person in chat, through the desk ([Building a workflow in chat](#building-a-workflow-in-chat)) | |
@@ -418,6 +418,10 @@ a later piece.
   same time, Run another workflow.
 - Starting a workflow at its time. A press of **Run** is the only start of a
   real run, and no screen has that button yet.
+- Changing what a step says by hand. `workflow_panel::StepsList` and
+  `workflow_panel::StepEditor` are written and tested, and the Workflow pane
+  does not show them yet
+  ([Workflow step list and step editor](styling.md#workflow-step-list-and-step-editor)).
 - Any screen wired to runs. The Workflows page and the Workflow pane are
   wired to the desk: a draft Sovra's helper built in chat
   ([Building a workflow in chat](#building-a-workflow-in-chat)) is listed
@@ -1643,11 +1647,12 @@ A try of any other hash says nothing about it.
 | The workflow | `turn_on_blockers` says |
 | --- | --- |
 | Never tried as it is now | "Try it once before you turn it on. Press Try it." (`TRY_IT_FIRST`) |
-| Tried as it is now, and the try worked | Nothing: it may be turned on |
-| Tried as it is now, and the try did not work | "The last try did not work: <the first problem>. Fix that and try again." |
+| Tried as it is now, and a try worked | Nothing: it may be turned on, also when a later try of it did not work |
+| Tried as it is now, and no try worked | "The last try did not work: <the first problem>. Fix that and try again." |
+| Being tried, and the try has not ended | "Try it once before you turn it on. Press Try it." |
 | Changed since the try | "Try it once before you turn it on. Press Try it." |
 | Its hash is the version last turned on (`in_use.hash`) | Nothing, tried or not |
-| It has to be tried, and this Sovra was started with nothing that runs workflows | "This copy of Sovra cannot try a workflow, so it cannot turn one on." (`CANNOT_TRY`) |
+| It has to be tried, and this Sovra was started with nothing that runs workflows | "This copy of Sovra cannot try a workflow, so it cannot turn one on." (`CANNOT_TRY`), also when an earlier try is on record as one that did not work |
 | The checker still has something to fix | What to fix, and no line about trying: a workflow that is not ready cannot be tried either |
 
 - **The one exception is the version last turned on.** The person put it
@@ -1655,17 +1660,36 @@ A try of any other hash says nothing about it.
   the rule, and neither is one that is turned off and on again unchanged. A
   workflow turned on before this rule existed stays on, and its next change
   needs a try.
+- **What "worked" means** is the core's `trial_result`: the try got to the
+  end of the workflow, by its last step or a **Stop**, with nothing a real run
+  could not do. A try that a person stopped, said no in, or let reach a limit
+  did not work. A question nobody answered does what the workflow says it
+  does: where silence means no, the try ends there and did not work; where the
+  workflow carries on without an answer, the try goes on and can work. While
+  a question is still open the try has not ended, and nothing counts yet.
+- **One that worked is enough.** Two tries of one workflow may go at once,
+  and are heard of in any order. `DeskRecord::note_try` never lets a try that
+  did not work take the place of one of the same hash that did, and between
+  two alike it keeps the one that ended last. The other try still says in the
+  list of runs how it went.
 - **Where the fact is kept.** The desk's record has `tried`
   (`DeskRecord::tried`, a `Tried`): the hash that was tried, when the try
   ended, whether it worked, and the first problem when it did not, cut to 300
   letters. It is saved with the record, so it holds after a restart.
-- **Who writes it.** The service that runs workflows reads every run that
-  ends. For a try that ended with a result it tells the desk
-  (`DeskReader::tried`), through the desk's own queue. The desk notes it only
-  when the working copy still has the hash that was tried, saves the record,
-  and sends `DeskEvent::Tried { view }`, which `DeskState` folds like any
-  news of a workflow. A try whose copy of the workflow was gone when Sovra
-  came back has no result, and the desk is told nothing.
+- **Who writes it.** The service that runs workflows keeps a list of the
+  tries it has not told the desk about
+  ([Trying a workflow from the app](#trying-a-workflow-from-the-app)). For one
+  that ended with a result it tells the desk (`DeskReader::tried`), through
+  the desk's own queue. The desk notes it only when the working copy still has
+  the hash that was tried, saves the record, and sends
+  `DeskEvent::Tried { view }`, which `DeskState` folds like any news of a
+  workflow. A try that Sovra ended after a restart, because its copy of the
+  workflow was gone, is not told: it never counts as one that worked, and the
+  workflow says "Try it once before you turn it on."
+- **When it cannot be saved** the desk is told again a few times. Then the
+  person hears "Sovra could not write down how a try went, so that try does
+  not count. Try the workflow again.", because the desk goes on asking for a
+  try.
 - **What takes it away.** Any change that makes the workflow another one:
   the record's `tried` is cleared when a change is saved whose hash is not
   the hash that was tried (`DeskRecord::keep_try_only_of`, called where an
@@ -1677,10 +1701,9 @@ A try of any other hash says nothing about it.
   `WorkflowView::turn_on_blockers`. `WorkflowRow::ready` is true only when
   nothing blocks turning on, so a workflow that is finished and not yet
   tried is not "ready".
-- **Not covered: a notice the service missed.** The service learns that a run
-  ended from the driver's notices. When it falls so far behind that notices
-  are dropped, the end of a try can be among them, and the desk is not told.
-  The person tries again.
+- **Not covered: Sovra closing in the moment between.** When Sovra stops
+  after a try has ended and before the desk has saved how it went, the try is
+  in the list of runs and does not count. The person tries again.
 
 ### Bringing a version back
 
@@ -2867,6 +2890,13 @@ off, one that was never on and one that is on are all tried the same way.
 - **The desk is told how a try ended**, because a workflow is turned on only
   after a try that worked
   ([One try that worked comes first](#one-try-that-worked-comes-first)).
+- **A try stays on a list until the desk has been told** (`untold` in
+  `workflow_runs.rs`). It is put there when it starts, and when Sovra starts
+  and finds it going or finds that it ended as the driver took it up. It is
+  looked at when the driver says it ended. When notices were missed, every try
+  on the list is looked at again, so an end nobody announced is still heard
+  of. A try that cannot be read is looked at again after a pause. One task
+  does the looking, so many missed notices are one more look.
 
 | A press of **Try it** | Answer |
 | --- | --- |
@@ -2900,9 +2930,11 @@ of the workflow, tries included, ended ones too, the newest first.
   and `older`, the count of runs after its last row, for "and 240 older".
 - **`MoreRuns { workflow, after }` asks for the next page.** `after` is
   `WorkflowRuns::cursor()`, the last row a screen has. The answer is
-  `MoreRuns { workflow, runs, last }`, and `last` says nothing older is
-  left. A later page is read once and is not told again when something
-  changes; only the newest page is.
+  `MoreRuns { workflow, after, runs, last }`, and `last` says nothing older is
+  left. A page is added only to a list that still ends at its `after`, so a
+  page that comes twice, or late, leaves no gap and no double. A later page is
+  read once and is not told again when something changes; only the newest page
+  is.
 - **A row** (`RunRow`) has the run, one sentence, when it started and ended,
   whether it is in progress, whether it is a try (`trial`), whether it waits
   its turn, and whether it needs the person. For an ended run the sentence is
@@ -2910,8 +2942,11 @@ of the workflow, tries included, ended ones too, the newest first.
   list. A run in progress is read once for its row, because only the driver
   knows whether it waits its turn.
 - **A screen keeps at most 200 rows** (`MAX_RUNS_KEPT`), however many pages
-  it asked for, and counts the rest in `older`. When the newest page is told
-  again, `RunsState` puts it in front of the older pages it already has.
+  it asked for, and counts the rest in `older`. `cursor()` is then empty:
+  there is no page more to ask for. When the newest page is told again,
+  `RunsState` puts it in front of the older pages it already has. When the two
+  do not meet, because more runs started meanwhile than a page holds, the list
+  starts again from the new page and counts everything else as older.
 
 ### What a screen is told
 
@@ -2919,7 +2954,7 @@ of the workflow, tries included, ended ones too, the newest first.
 | --- | --- |
 | `Run { run }` | `RunWatch`: the run's title, the version it keeps to, where it stands in one sentence (`RunSnapshot::status_words`), every step with its state, how many entries its history holds, whether it waits its turn, and why it was set aside or its history cannot be trusted. For a try: `trial`, what each step would do, and once it has ended `trial_result` and `trial_notes` |
 | `Runs { runs }` | `WorkflowRuns`: the newest page of one workflow's runs as rows, how many are older, and its starts that did not happen with why |
-| `MoreRuns { workflow, runs, last }` | The next page of that list |
+| `MoreRuns { workflow, after, runs, last }` | The page of that list that comes after `after` |
 | `Questions { questions, more }` | Every open question as a `QuestionRow`: the workflow's title, the question in words, what kind of answer it takes and the choices, what a yes lets through (`Covered::words` and `Covered::places` with the built-in catalogue), when it runs out of time, the hash an answer must name, and whether it was asked in a try |
 | `Standing(RunsStanding)` | How many runs are in progress, how many wait for the person, how many questions are open, and who stopped everything. A try in progress is counted among the runs in progress |
 | `Stopped`, `Resumed`, `Answered`, `FinishedNow`, `StartAnswered`, `TryAnswered` | That the command was carried out |
@@ -2939,7 +2974,9 @@ when they differ from what was told last. A run that writes twenty entries
 at once is a few events. A command is told at once. The driver never waits
 for the service: when the service falls behind, the driver says how many
 notices were dropped, and the service reads everything it shows again
-instead of guessing.
+instead of guessing. What changed and could not be read is read again after
+the driver's own pause for a store that is busy (`retry_nap`, five seconds),
+so a run that ended meanwhile is not shown as going for good.
 
 ### Turning off stops
 
@@ -3020,10 +3057,20 @@ progress and says so (`Stopped` with `StopWhat::TurnedOff`).
   try's question is refused by the real run asked the same thing, and the
   other way round, and nothing runs because of it. The list of runs is read
   over two pages, with tries marked and no run twice or left out.
+- **When a try counts, through `Client`** (`tests/workflow_runs.rs`): a try
+  that ends after the workflow was changed does not count for what it is now;
+  of two tries at once one that worked is enough, whichever ends first; a try
+  waiting for an answer has not worked, and silence counts as the workflow
+  says; a try a restart cut short never counts, and one that worked still does
+  after a restart; twenty-four tries that end together, through a driver that
+  keeps one notice, are all heard of; a try that ends while no run can be read
+  is shown and noted once runs can be; a try the desk cannot save does not
+  count, and the person is told.
 - **The turn-on rule, through `Client`** (`tests/workflow_desk.rs`): never
   tried, tried and worked, tried and failed, changed since the try, gone
   back to what was tried, already on, turned off and on again, and a Sovra
-  with nothing to try a workflow with. Every runtime in those tests is
+  with nothing to try a workflow with. The rule itself is a table in
+  `sovra-core`. Every runtime in those tests is
   started with a store in memory and a runner, because a workflow is tried
   before it is turned on.
 - **A try with the real runner on the real disk** (`sovra-app`): a workflow

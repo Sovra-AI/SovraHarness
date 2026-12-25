@@ -804,6 +804,16 @@ fn newest_page(newest: i64, oldest: i64, older: u64) -> WorkflowEvent {
     }
 }
 
+/// The page that comes after the run just newer than `newest`.
+fn next_page(newest: i64, oldest: i64, last: bool) -> WorkflowEvent {
+    WorkflowEvent::MoreRuns {
+        workflow: workflow(),
+        after: listed_row(newest + 1).cursor().unwrap(),
+        runs: page(newest, oldest),
+        last,
+    }
+}
+
 fn starts(state: &RunsState) -> Vec<i64> {
     state
         .listed
@@ -836,36 +846,25 @@ fn the_list_of_runs_grows_a_page_at_a_time_and_says_how_many_are_older() {
         })
     );
 
-    state.apply(&WorkflowEvent::MoreRuns {
-        workflow: workflow(),
-        runs: page(6, 3),
-        last: false,
-    });
+    state.apply(&next_page(6, 3, false));
     assert_eq!(starts(&state), [10, 9, 8, 7, 6, 5, 4, 3]);
     assert_eq!(state.listed.as_ref().unwrap().older, 2);
 
     // The same page delivered twice adds nothing.
-    state.apply(&WorkflowEvent::MoreRuns {
-        workflow: workflow(),
-        runs: page(6, 3),
-        last: false,
-    });
+    state.apply(&next_page(6, 3, false));
     assert_eq!(starts(&state).len(), 8);
 
     // A page of another workflow is not this list's.
     state.apply(&WorkflowEvent::MoreRuns {
         workflow: WorkflowId::from("another"),
+        after: listed_row(3).cursor().unwrap(),
         runs: page(2, 1),
         last: true,
     });
     assert_eq!(starts(&state).len(), 8);
 
     // The last page: nothing older is left, and nothing more to ask for.
-    state.apply(&WorkflowEvent::MoreRuns {
-        workflow: workflow(),
-        runs: page(2, 1),
-        last: true,
-    });
+    state.apply(&next_page(2, 1, true));
     assert_eq!(starts(&state), [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
     let listed = state.listed.as_ref().unwrap();
     assert_eq!(listed.older, 0);
@@ -876,11 +875,7 @@ fn the_list_of_runs_grows_a_page_at_a_time_and_says_how_many_are_older() {
 fn news_of_the_newest_runs_keeps_the_older_pages_a_screen_asked_for() {
     let mut state = RunsState::default();
     state.apply(&newest_page(10, 7, 6));
-    state.apply(&WorkflowEvent::MoreRuns {
-        workflow: workflow(),
-        runs: page(6, 3),
-        last: false,
-    });
+    state.apply(&next_page(6, 3, false));
     assert_eq!(state.listed.as_ref().unwrap().older, 2);
 
     // Two new runs start. The newest page is told again: four rows, and
@@ -892,6 +887,21 @@ fn news_of_the_newest_runs_keeps_the_older_pages_a_screen_asked_for() {
         2,
         "the two oldest are still the only ones not shown"
     );
+
+    // More runs start than a page holds, and the new page does not reach the
+    // runs that were here. What lies between is not left out without a word:
+    // the list starts again, and counts it all as older.
+    state.apply(&newest_page(20, 17, 16));
+    assert_eq!(starts(&state), [20, 19, 18, 17]);
+    assert_eq!(state.listed.as_ref().unwrap().older, 16);
+    // A page asked for before that has no place in the new list.
+    state.apply(&next_page(2, 1, true));
+    assert_eq!(starts(&state), [20, 19, 18, 17]);
+    assert_eq!(state.listed.as_ref().unwrap().older, 16);
+    // The one that carries on from it does.
+    state.apply(&next_page(16, 13, false));
+    assert_eq!(starts(&state), [20, 19, 18, 17, 16, 15, 14, 13]);
+    assert_eq!(state.listed.as_ref().unwrap().older, 12);
 
     // The runs of another workflow are listed: the old list is gone whole.
     state.apply(&WorkflowEvent::Runs {
@@ -919,18 +929,17 @@ fn a_screen_keeps_only_so_many_runs_however_many_pages_it_asks_for() {
     newest -= size;
     while newest > 0 {
         let oldest = (newest - size + 1).max(1);
-        state.apply(&WorkflowEvent::MoreRuns {
-            workflow: workflow(),
-            runs: page(newest, oldest),
-            last: oldest == 1,
-        });
+        state.apply(&next_page(newest, oldest, oldest == 1));
         newest = oldest - 1;
     }
     let listed = state.listed.as_ref().unwrap();
     assert_eq!(listed.runs.len(), MAX_RUNS_KEPT);
     assert_eq!(starts(&state)[0], all, "the newest are the ones kept");
-    assert!(
-        listed.older > 0,
+    assert_eq!(
+        listed.older, 120,
         "what was not kept is still counted as older"
     );
+    // A page more would not be kept, so there is none to ask for: a button
+    // that asks for one would do nothing each time it is pressed.
+    assert_eq!(listed.cursor(), None);
 }

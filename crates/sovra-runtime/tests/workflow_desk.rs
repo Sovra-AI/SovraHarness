@@ -50,6 +50,11 @@ impl DiskStore {
         })
     }
 
+    /// Every write fails from now on, or works again.
+    pub(crate) fn break_writes(&self, broken: bool) {
+        self.broken.store(broken, Ordering::SeqCst);
+    }
+
     fn artifact_path(dir: &Path, id: &str) -> PathBuf {
         dir.join("artifacts").join(format!("{id}.json"))
     }
@@ -297,7 +302,6 @@ pub(crate) fn wait_ready(events: &Events) {
     while !matches!(recv(events), Event::Ready { .. }) {}
 }
 
-/// A runtime with no storage: everything is kept for the run.
 /// A runner that says every action happened. A try carries out nothing but
 /// a read, so it is only ever asked for one of those.
 struct SaysDone;
@@ -343,6 +347,7 @@ pub(crate) fn something_to_try_with() -> sovra_runtime::WorkflowServices {
     )
 }
 
+/// A runtime with no storage: everything is kept for the run.
 fn started() -> (Client, Events) {
     let client = sovra_runtime::start_with_services(
         "9.9.9",
@@ -1341,7 +1346,7 @@ fn a_change_that_cannot_be_saved_is_not_made_and_says_so_plainly() {
     let id = base.id.clone();
     let before = on_disk(dir.path(), &id);
 
-    store.broken.store(true, Ordering::SeqCst);
+    store.break_writes(true);
     let event = edit_as(
         &client,
         &events,
@@ -1373,7 +1378,7 @@ fn a_change_that_cannot_be_saved_is_not_made_and_says_so_plainly() {
             ..
         }
     ));
-    store.broken.store(false, Ordering::SeqCst);
+    store.break_writes(false);
 
     assert_eq!(on_disk(dir.path(), &id), before);
     let seen = open(&client, &events, &id);

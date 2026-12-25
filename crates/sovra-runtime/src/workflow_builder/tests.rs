@@ -88,7 +88,8 @@ impl Fixture {
                     None,
                 ),
             )
-            .await;
+            .await
+            .expect("the desk takes the news of a try");
         loop {
             let event = tokio::time::timeout(Duration::from_secs(10), self.events.recv())
                 .await

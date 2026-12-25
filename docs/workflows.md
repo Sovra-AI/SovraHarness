@@ -104,7 +104,7 @@ Under the name one line says where the workflow stands:
 | The line | Means |
 | --- | --- |
 | Draft: 2 things to fill in | It has never been on, and two things stop it being turned on |
-| Ready to turn on | Nothing stops it: it is finished, and a try of it as it is now worked |
+| Ready to turn on | It is finished: nothing is left to fill in. When it still has to be tried first, that is said under the switch |
 | On | It is on, as you see it |
 | On. Changes not in use yet | It is on, and you have changed it since |
 | Off | It was on before and is off now |

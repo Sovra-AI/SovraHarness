@@ -104,6 +104,7 @@ enum Message {
     Tried {
         id: WorkflowId,
         tried: Tried,
+        reply: oneshot::Sender<Result<(), String>>,
     },
     /// **Delete** was pressed on the Artifacts page. A workflow is deleted by
     /// the desk's rules wherever the request comes from.
@@ -443,16 +444,19 @@ impl DeskReader {
 
     /// Tells the desk that a try of a workflow ended, and how. The desk
     /// notes it when the workflow is still exactly what was tried, and tells
-    /// the screens. Nothing comes back: whoever ran the try has no part in
-    /// what the desk makes of it.
-    pub(crate) async fn tried(&self, id: &WorkflowId, tried: Tried) {
-        let _ = self
-            .messages
-            .send(Message::Tried {
-                id: id.clone(),
-                tried,
-            })
-            .await;
+    /// the screens.
+    ///
+    /// `Ok` says the desk has dealt with it, whatever it made of it: a try
+    /// of a workflow that has changed or been deleted since needs no note.
+    /// An error says the note could not be read or saved, so it is worth
+    /// telling the desk again.
+    pub(crate) async fn tried(&self, id: &WorkflowId, tried: Tried) -> Result<(), String> {
+        self.asked(|reply| Message::Tried {
+            id: id.clone(),
+            tried,
+            reply,
+        })
+        .await?
     }
 
     /// Every workflow that is on, with the version in use and what starts it.
@@ -697,7 +701,9 @@ impl Worker {
                 Message::OnList { reply } => {
                     let _ = reply.send(self.on_workflows().await);
                 }
-                Message::Tried { id, tried } => self.tried(&id, tried).await,
+                Message::Tried { id, tried, reply } => {
+                    let _ = reply.send(self.tried(&id, tried).await.map_err(Stop::words));
+                }
             }
         }
     }
@@ -725,26 +731,24 @@ impl Worker {
     /// Notes a try that ended, when the workflow is still what was tried,
     /// and tells the screens. A try of a workflow that has changed since
     /// says nothing about the workflow as it is now, and is not noted.
-    async fn tried(&mut self, id: &WorkflowId, tried: Tried) {
-        let noted: Result<(), Stop> = async {
-            self.load().await?;
-            let (artifact, working) = self.working(id).await?;
-            if working.hash() != tried.hash {
-                return Ok(());
-            }
-            let mut record = self.entry(id)?.record.clone();
-            if !record.note_try(tried) {
-                return Ok(());
-            }
-            self.write_record(id, record).await?;
-            let seen = self.view(&artifact, &working)?;
-            self.emit(DeskEvent::Tried { view: seen }).await;
-            Ok(())
+    async fn tried(&mut self, id: &WorkflowId, tried: Tried) -> Result<(), Stop> {
+        self.load().await?;
+        // Deleted while it was being tried: there is nothing to note.
+        if self.entry(id).is_err() {
+            return Ok(());
         }
-        .await;
-        if let Err(stop) = noted {
-            tracing::warn!(workflow = %id, why = %stop.words(), "a try that ended could not be noted");
+        let (artifact, working) = self.working(id).await?;
+        if working.hash() != tried.hash {
+            return Ok(());
         }
+        let mut record = self.entry(id)?.record.clone();
+        if !record.note_try(tried) {
+            return Ok(());
+        }
+        self.write_record(id, record).await?;
+        let seen = self.view(&artifact, &working)?;
+        self.emit(DeskEvent::Tried { view: seen }).await;
+        Ok(())
     }
 
     /// Whether a workflow is on, and the version runs start with. For a
@@ -1873,7 +1877,8 @@ mod tests {
             self.desk
                 .reader()
                 .tried(&view.id, Tried::new(view.hash, Timestamp(7), true, None))
-                .await;
+                .await
+                .expect("the desk takes the news of a try");
             match self.told().await {
                 DeskEvent::Tried { view } => view,
                 other => panic!("the try is noted: {other:?}"),

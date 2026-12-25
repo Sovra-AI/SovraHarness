@@ -680,6 +680,9 @@ fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
     };
     assert_eq!(without(None, None), [CANNOT_TRY]);
     assert_eq!(without(Some(&of_another), Some(other)), [CANNOT_TRY]);
+    // Not even when one did fail, in a Sovra that could try: "try again"
+    // would be no help here.
+    assert_eq!(without(Some(&failed), None), [CANNOT_TRY]);
     assert_eq!(without(None, Some(hash)), Vec::<String>::new());
     assert_eq!(without(Some(&worked), None), Vec::<String>::new());
 
@@ -748,6 +751,41 @@ fn a_try_is_kept_only_for_the_workflow_as_it_was_tried() {
         long.problem.map(|problem| problem.chars().count()),
         Some(MAX_TRY_PROBLEM_CHARS)
     );
+}
+
+#[test]
+fn of_two_tries_of_one_workflow_the_one_that_worked_counts_whichever_is_heard_first() {
+    let working = says_hello();
+    let hash = working.hash();
+    let try_at = |at: i64, worked: bool| Tried::new(hash, Timestamp(at), worked, Some("It broke."));
+    // Two tries, in the order the desk hears of them, and the one it keeps.
+    // They may go at once, so the one that ended first may be heard last.
+    let table = [
+        (try_at(1, true), try_at(2, false), try_at(1, true)),
+        (try_at(2, true), try_at(1, false), try_at(2, true)),
+        (try_at(1, false), try_at(2, true), try_at(2, true)),
+        (try_at(2, false), try_at(1, true), try_at(1, true)),
+        (try_at(1, false), try_at(2, false), try_at(2, false)),
+        (try_at(2, false), try_at(1, false), try_at(2, false)),
+        (try_at(1, true), try_at(2, true), try_at(2, true)),
+        (try_at(2, true), try_at(1, true), try_at(2, true)),
+    ];
+    for (first, second, kept) in table {
+        let mut record = DeskRecord::default();
+        assert!(record.note_try(first.clone()));
+        let news = record.note_try(second.clone());
+        assert_eq!(record.tried.as_ref(), Some(&kept), "{first:?}, {second:?}");
+        assert_eq!(news, kept == second, "{first:?}, {second:?}");
+    }
+
+    // A try of another workflow says nothing about this one, so it does not
+    // hold its place.
+    let mut record = DeskRecord::default();
+    let mut other = working.clone();
+    other.title = "Another workflow".into();
+    record.note_try(Tried::new(other.hash(), Timestamp(9), true, None));
+    assert!(record.note_try(try_at(1, false)));
+    assert_eq!(record.tried, Some(try_at(1, false)));
 }
 
 #[test]

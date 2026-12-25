@@ -457,9 +457,11 @@ pub struct WorkflowRuns {
 
 impl WorkflowRuns {
     /// What [`WorkflowCommand::MoreRuns`] is asked with for the next page.
-    /// `None` when there is nothing older to ask for.
+    /// `None` when there is nothing more to ask for: nothing is older, or
+    /// the list already holds the [`MAX_RUNS_KEPT`] it can, and `older` then
+    /// only counts the rest.
     pub fn cursor(&self) -> Option<RunCursor> {
-        if self.older == 0 {
+        if self.older == 0 || self.runs.len() >= MAX_RUNS_KEPT {
             return None;
         }
         self.runs.last().and_then(RunRow::cursor)
@@ -467,6 +469,11 @@ impl WorkflowRuns {
 
     /// Takes in the newest page again, sent because something changed, and
     /// keeps the older pages a screen had already asked for.
+    ///
+    /// They are kept only when the two lists meet: a run of the new page was
+    /// already here. When none was, more runs have started since than a page
+    /// holds, and the ones between would be left out without a word, so the
+    /// list starts again from the new page.
     fn refresh(&mut self, mut newest: Self) {
         newest.runs.truncate(MAX_RUNS_SHOWN);
         newest.not_run.truncate(MAX_NOT_RUN_SHOWN);
@@ -474,14 +481,18 @@ impl WorkflowRuns {
             *self = newest;
             return;
         }
+        let meet = self
+            .runs
+            .first()
+            .is_some_and(|first| newest.runs.iter().any(|row| row.run == first.run));
         // Everything that comes after the new page's last row was on a later
         // page, and is still what it was.
         let kept: Vec<RunRow> = match newest.runs.last() {
-            Some(last) => std::mem::take(&mut self.runs)
+            Some(last) if meet => std::mem::take(&mut self.runs)
                 .into_iter()
                 .filter(|row| row.is_after(last))
                 .collect(),
-            None => Vec::new(),
+            Some(_) | None => Vec::new(),
         };
         let had = u64::try_from(kept.len()).unwrap_or(u64::MAX);
         newest.older = newest.older.saturating_sub(had);
@@ -490,16 +501,16 @@ impl WorkflowRuns {
         self.bound();
     }
 
-    /// Adds the next page. `last` says nothing older is left after it.
-    fn add_page(&mut self, rows: &[RunRow], last: bool) {
-        let Some(end) = self.runs.last().cloned() else {
+    /// Adds the page that comes after `after`. `last` says nothing older is
+    /// left after it. A page that does not carry on from the last row here,
+    /// because it came twice or the list started again meanwhile, adds
+    /// nothing.
+    fn add_page(&mut self, after: &RunCursor, rows: &[RunRow], last: bool) {
+        if self.runs.last().and_then(RunRow::cursor).as_ref() != Some(after) {
             return;
-        };
-        // Only what carries the list on: a page asked for twice adds nothing.
-        let before = self.runs.len();
-        self.runs
-            .extend(rows.iter().filter(|row| row.is_after(&end)).cloned());
-        let added = u64::try_from(self.runs.len() - before).unwrap_or(u64::MAX);
+        }
+        self.runs.extend(rows.iter().take(MAX_RUNS_SHOWN).cloned());
+        let added = u64::try_from(rows.len().min(MAX_RUNS_SHOWN)).unwrap_or(u64::MAX);
         // No run is ever taken out of the list, so what is older than this
         // page is what was older before, less the page.
         self.older = if last {
@@ -713,6 +724,9 @@ pub enum WorkflowEvent {
     /// [`WorkflowCommand::MoreRuns`].
     MoreRuns {
         workflow: WorkflowId,
+        /// The run this page comes after, as it was asked for. A list that no
+        /// longer ends there has no place for the page.
+        after: RunCursor,
         /// At most [`MAX_RUNS_SHOWN`], the newest first.
         runs: Vec<RunRow>,
         /// Nothing older is left after these.
@@ -812,13 +826,14 @@ impl RunsState {
             }
             WorkflowEvent::MoreRuns {
                 workflow,
+                after,
                 runs,
                 last,
             } => {
                 if let Some(listed) = &mut self.listed
                     && listed.workflow == *workflow
                 {
-                    listed.add_page(runs, *last);
+                    listed.add_page(after, runs, *last);
                 }
             }
             WorkflowEvent::Questions { questions, more } => {
