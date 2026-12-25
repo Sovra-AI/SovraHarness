@@ -1,0 +1,1 @@
+- **Choose a model in a small window.** The first suggested model’s button stays fully visible at the minimum window size.
