@@ -20,7 +20,7 @@ use sovra_core::workflows::{
     TriggerEventId, Value, WaitFor, WaitOpened, WaitStep, Who, WorkflowError, WorkflowId,
     WorkflowStore, fold, next, run_view, start, start_trial,
 };
-use sovra_core::{MemoryError, Timestamp};
+use sovra_core::{LocalZone, MemoryError, Timestamp};
 use surrealdb::types::SurrealValue;
 use tokio::time::Instant;
 
@@ -457,7 +457,7 @@ async fn a_listed_run_says_what_the_run_read_back_says() {
             (None, Some(outcome)) => {
                 // The sentence is the core's own, and is what the run read
                 // back says of itself.
-                let words = run_view(&state, &journal.definition).status;
+                let words = run_view(&state, &journal.definition, &LocalZone::utc()).status;
                 assert_eq!(words, outcome.words(), "{run}");
                 assert_eq!(
                     listing.summary,

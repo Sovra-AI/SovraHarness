@@ -38,9 +38,10 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use sovra_core::Timestamp;
-use sovra_core::workflow_files::{CallWatch, WorkflowFiles, inputs_refused};
+use sovra_core::workflow_files::{CallWatch, WorkflowFiles, inputs_refused, is_held_to_its_file};
 use sovra_core::workflows::{
-    ActionCall, ActionOutcome, ActionSpec, BuiltinAction, RepeatKey, Value, in_quotes,
+    ActionCall, ActionOutcome, ActionSpec, BuiltinAction, Covered, FileSeen, FilesSeen, RepeatKey,
+    Value, in_quotes,
 };
 
 use self::faults::Faults;
@@ -443,6 +444,23 @@ impl WorkflowFiles for LocalWorkflowFiles {
             FileAction::Change(kind) => self.change(kind, call, &given, watch),
         };
         outcome(&spec, ended)
+    }
+
+    fn look(&self, covers: &Covered, watch: &CallWatch) -> Option<FilesSeen> {
+        let action = BuiltinAction::named(&covers.action).filter(|it| is_held_to_its_file(*it))?;
+        // What a step would be refused is not looked at for a question either.
+        if inputs_refused(&action.spec(), &covers.inputs).is_some() {
+            return Some(FilesSeen::NOT_READ);
+        }
+        let given = Given(&covers.inputs);
+        let seen = |folder| {
+            self.seen(&given, folder, watch)
+                .unwrap_or(FileSeen::NotRead)
+        };
+        Some(FilesSeen {
+            file: Some(seen("from")),
+            replaces: given.yes("replace").then(|| seen("into")),
+        })
     }
 
     fn real_folder(&self, location: &str) -> Result<String, String> {

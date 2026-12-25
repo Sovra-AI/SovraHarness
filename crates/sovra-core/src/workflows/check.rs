@@ -22,7 +22,7 @@ use super::definition::{
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, TextRule};
 use super::shown::{Unseen, in_quotes, on_one_line, unseen_in};
-use super::summary::{field_words, span_words};
+use super::summary::{Called, MadeBy, input_name, span_words};
 use texts::{Place, Places, Reader};
 
 mod passwords;
@@ -342,6 +342,10 @@ struct Checker<'a> {
     findings: Vec<Finding>,
     /// Every step's number, the first one winning when a name is used twice.
     everywhere: BTreeMap<&'a StepId, String>,
+    /// The step behind each of those numbers. A large workflow is full of
+    /// earlier results, and looking through all its steps for each of them
+    /// took seconds.
+    steps: BTreeMap<&'a StepId, &'a Step>,
     branches: Branches<'a>,
     /// Steps the walk has passed, whether or not they always run.
     seen: BTreeSet<&'a StepId>,
@@ -364,6 +368,12 @@ impl<'a> Checker<'a> {
                 .outline()
                 .into_iter()
                 .map(|row| (row.step.id(), row.number))
+                .rev()
+                .collect(),
+            steps: definition
+                .outline()
+                .into_iter()
+                .map(|row| (row.step.id(), row.step))
                 .rev()
                 .collect(),
             branches,
@@ -1126,7 +1136,7 @@ impl<'a> Checker<'a> {
                         "Step {number} is given its {what} ({}) by an earlier step. Type \
                          or pick the {what} for step {number}; a {what} cannot come from an \
                          earlier step.",
-                        in_quotes(name)
+                        in_quotes(&input_name(name, Some(wanted)))
                     ),
                 );
                 continue;
@@ -1150,7 +1160,7 @@ impl<'a> Checker<'a> {
                     id,
                     format!(
                         "Step {number} cannot use what it is given for {}: {why}.",
-                        in_quotes(name)
+                        in_quotes(&input_name(name, Some(wanted)))
                     ),
                 );
             }
@@ -1160,7 +1170,10 @@ impl<'a> Checker<'a> {
                 self.error(
                     FindingKind::Input,
                     id,
-                    format!("Step {number} is missing its {}.", in_quotes(name)),
+                    format!(
+                        "Step {number} is missing its {}.",
+                        in_quotes(&input_name(name, Some(wanted)))
+                    ),
                 );
             }
         }
@@ -1257,6 +1270,7 @@ impl<'a> Checker<'a> {
             || in_quotes(from.as_str()),
             |theirs| format!("step {theirs}"),
         );
+        let called = self.called(reference).with_step(&theirs);
         let (found, gone_when_unanswered) = match gives.part(&reference.field) {
             Looked::GivesNothing => {
                 self.error(
@@ -1273,11 +1287,7 @@ impl<'a> Checker<'a> {
                 self.error(
                     FindingKind::Reference,
                     Some(id),
-                    format!(
-                        "Step {number} uses {} from {theirs}, and {theirs} does not give that \
-                         back.",
-                        field_words(&reference.field)
-                    ),
+                    format!("Step {number} uses {called}, and {theirs} does not give that back."),
                 );
                 return None;
             }
@@ -1291,13 +1301,20 @@ impl<'a> Checker<'a> {
                 FindingKind::Reference,
                 Some(id),
                 format!(
-                    "Step {number} uses {} from {theirs}, but {theirs} carries on when nobody \
-                     answers, and then there is nothing to use.",
-                    field_words(&reference.field)
+                    "Step {number} uses {called}, but {theirs} carries on when nobody answers, \
+                     and then there is nothing to use."
                 ),
             );
         }
         Some(found.clone())
+    }
+
+    /// What the earlier result `reference` names is called.
+    fn called(&self, reference: &Reference) -> Called {
+        Called::of(
+            MadeBy::step(self.steps.get(&reference.step).copied()),
+            &reference.field,
+        )
     }
 
     fn template(&mut self, template: &Template, id: &StepId, number: &str, scope: &Scope<'a>) {
@@ -1313,7 +1330,7 @@ impl<'a> Checker<'a> {
                             format!(
                                 "Step {number} puts {} into a sentence, and it is {}, not one \
                                  piece of text.",
-                                field_words(&reference.field),
+                                self.called(reference).alone(),
                                 shape.words()
                             ),
                         );

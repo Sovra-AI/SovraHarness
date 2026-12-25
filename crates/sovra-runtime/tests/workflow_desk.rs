@@ -2410,6 +2410,14 @@ impl sovra_core::workflow_files::WorkflowFiles for FourFolders {
         }
     }
 
+    fn look(
+        &self,
+        _: &sovra_core::workflows::Covered,
+        _: &sovra_core::workflow_files::CallWatch,
+    ) -> Option<sovra_core::workflows::FilesSeen> {
+        None
+    }
+
     fn already_happened(
         &self,
         _: &sovra_core::workflows::ActionCall,

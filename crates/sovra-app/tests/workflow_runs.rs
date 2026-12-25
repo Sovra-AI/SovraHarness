@@ -4,9 +4,10 @@
 //! driver are the real ones, driven through `Client`, and one opened store on
 //! disk serves memory, the desk's records and the runs' journals, the way the
 //! app wires it. In most tests the runner is a script, which keeps a record of
-//! what it was asked to do and does each thing once for each key. The last two
+//! what it was asked to do and does each thing once for each key. The others
 //! use the runner the app uses, on real folders: a folder is made, a note is
-//! saved and a line is written, and Sovra's own folder is closed to a workflow.
+//! saved and a line is written, Sovra's own folder is closed to a workflow, and
+//! a yes covers the file that was there when it was asked.
 //!
 //! "Sovra stopped dead" is the store and the runner going away at an exact
 //! entry of a run's journal: from then on nothing reaches the disk and nothing
@@ -34,9 +35,10 @@ use sovra_core::workflow_runs::{
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Choice, DoStep,
-    DueTimer, Edit, Input, JournalEntry, OnExpiry, OpenWait, RepeatKey, RunCursor, RunId, RunIndex,
-    RunListing, SequenceRef, Slot, StartClaim, Step, StepId, StepState, StoredJournal, Template,
-    TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore, builtin_actions,
+    DueTimer, Edit, EndedRun, Forget, Forgotten, Input, JournalEntry, OnExpiry, OpenWait,
+    RepeatKey, RunCursor, RunId, RunIndex, RunListing, SequenceRef, Slot, StartClaim, Step, StepId,
+    StepState, StoredJournal, Template, TriggerEventId, Value, Who, WorkflowError, WorkflowId,
+    WorkflowStore, builtin_actions,
 };
 use sovra_core::{AgUiEvent, AgentConfig, Command, Event, MemoryStore, Timestamp};
 use sovra_files::LocalWorkflowFiles;
@@ -173,6 +175,25 @@ impl WorkflowStore for WhileAlive {
     async fn count_runs(&self, workflow: &WorkflowId) -> Result<u64, WorkflowError> {
         self.life.check()?;
         self.store.count_runs(workflow).await
+    }
+
+    async fn workflows_with_runs(&self) -> Result<Vec<(WorkflowId, u64)>, WorkflowError> {
+        self.life.check()?;
+        self.store.workflows_with_runs().await
+    }
+
+    async fn ended_runs(
+        &self,
+        workflow: &WorkflowId,
+        limit: usize,
+    ) -> Result<Vec<EndedRun>, WorkflowError> {
+        self.life.check()?;
+        self.store.ended_runs(workflow, limit).await
+    }
+
+    async fn forget_run(&self, run: &RunId, which: Forget) -> Result<Forgotten, WorkflowError> {
+        self.life.check()?;
+        self.store.forget_run(run, which).await
     }
 
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
@@ -1404,6 +1425,84 @@ fn trying_a_workflow_that_changes_files_changes_nothing_on_the_real_disk() {
     // The desk has noted the try: the workflow may be turned on now.
     assert_eq!(tried.turn_on_words(), Vec::<String>::new());
     assert!(tried.tried.as_ref().is_some_and(|tried| tried.worked));
+    sovra.close();
+}
+
+#[test]
+fn a_yes_covers_the_file_that_was_there_and_no_other_on_the_real_disk() {
+    let computer = Computer::new("same-file");
+    let documents = computer.documents();
+    let (inbox, paid) = (documents.join("Inbox"), documents.join("Paid"));
+    std::fs::create_dir_all(&inbox).unwrap();
+    std::fs::create_dir_all(&paid).unwrap();
+    std::fs::write(inbox.join("a.pdf"), "invoice 93").unwrap();
+    let mut sovra = computer.start_as_the_app_does();
+    let on = sovra.build_of(
+        "File the invoice",
+        vec![
+            Step::AskMeFirst(AskStep {
+                id: StepId::from("ask"),
+                question: Template::plain("File it?"),
+                answer: AskKind::Approval,
+                who: vec![Who::Me],
+                expires_after_ms: 10 * 60_000,
+                on_expiry: OnExpiry::Refuse,
+            }),
+            act(
+                "file-it",
+                "files.move",
+                &[
+                    ("file", "a.pdf"),
+                    ("from", inbox.to_str().unwrap()),
+                    ("into", paid.to_str().unwrap()),
+                ],
+            ),
+        ],
+    );
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    let question = sovra.until("the run to ask", |_, sovra| sovra.question(&run));
+    assert_eq!(question.kind, QuestionKind::YesOrNo);
+
+    // Another file takes the name before the person answers.
+    std::fs::write(inbox.join("a.pdf"), "invoice 94").unwrap();
+    sovra.go_on(&question);
+    let trouble = sovra.until("the run to say the step did not work", |_, sovra| {
+        sovra
+            .question(&run)
+            .filter(|asked| asked.key() != question.key())
+    });
+    assert!(
+        trouble
+            .words
+            .contains("This file has changed since the question was asked."),
+        "{}",
+        trouble.words
+    );
+    assert_eq!(everything_in(&paid), Vec::<String>::new());
+    assert_eq!(
+        std::fs::read_to_string(inbox.join("a.pdf")).unwrap(),
+        "invoice 94"
+    );
+
+    // The person has looked at it and has it tried again.
+    sovra.go_on(&trouble);
+    sovra.send(WorkflowCommand::OpenRun { run: run.clone() });
+    let watched = sovra.until("the run to end", |_, sovra| {
+        sovra
+            .runs
+            .watched
+            .as_ref()
+            .filter(|watched| watched.run == run && !watched.in_progress)
+            .map(|watched| (**watched).clone())
+    });
+    assert_eq!(watched.steps[1].state, StepState::Done);
+    assert_eq!(
+        std::fs::read_to_string(paid.join("a.pdf")).unwrap(),
+        "invoice 94"
+    );
+    assert_eq!(everything_in(&inbox), Vec::<String>::new());
     sovra.close();
 }
 

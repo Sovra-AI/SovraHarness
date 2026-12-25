@@ -12,7 +12,9 @@ use sovra_core::workflows::{BoxKind, Mark};
 /// picture works this out from the run; the picture only shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StepState {
-    /// The run has not got this far.
+    /// The run is going and has not got this far.
+    NotYet,
+    /// The run is over and never got this far.
     NotReached,
     /// Its turn has come and it is waiting, for a time or for something else.
     Waiting,
@@ -27,15 +29,20 @@ pub enum StepState {
     PutBack,
     /// Sovra cannot tell whether this happened.
     CannotTell,
-    /// The person said no, or nobody answered in time.
+    /// Sovra did not allow it.
     Refused,
+    /// A person said no.
+    SaidNo,
+    /// Nobody answered in time.
+    NobodyAnswered,
     /// The run went another way and passed this step by.
     Skipped,
 }
 
 impl StepState {
     /// Every state, in the order a run usually meets them.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
+        Self::NotYet,
         Self::NotReached,
         Self::Waiting,
         Self::Running,
@@ -46,6 +53,8 @@ impl StepState {
         Self::PutBack,
         Self::CannotTell,
         Self::Refused,
+        Self::SaidNo,
+        Self::NobodyAnswered,
         Self::Skipped,
     ];
 
@@ -61,6 +70,7 @@ impl StepState {
     /// one there: "would do" is the state of a step a trial run only showed.
     const fn in_a_run(self) -> RunStepState {
         match self {
+            Self::NotYet => RunStepState::NotYet,
             Self::NotReached => RunStepState::NotReached,
             Self::Waiting => RunStepState::Waiting,
             Self::Running => RunStepState::Running,
@@ -71,13 +81,15 @@ impl StepState {
             Self::PutBack => RunStepState::PutBack,
             Self::CannotTell => RunStepState::CannotTell,
             Self::Refused => RunStepState::Refused,
+            Self::SaidNo => RunStepState::SaidNo,
+            Self::NobodyAnswered => RunStepState::NobodyAnswered,
             Self::Skipped => RunStepState::Skipped,
         }
     }
 
     pub(super) const fn icon(self) -> IconName {
         match self {
-            Self::NotReached => IconName::CircleDashed,
+            Self::NotYet | Self::NotReached => IconName::CircleDashed,
             Self::Waiting => IconName::Clock,
             // The turning loader means "busy" everywhere in Sovra.
             Self::Running => IconName::LoaderCircle,
@@ -88,6 +100,8 @@ impl StepState {
             Self::PutBack => IconName::Undo2,
             Self::CannotTell => IconName::CircleQuestionMark,
             Self::Refused => IconName::Ban,
+            Self::SaidNo => IconName::ThumbsDown,
+            Self::NobodyAnswered => IconName::MessageCircleOff,
             Self::Skipped => IconName::SkipForward,
         }
     }
@@ -96,11 +110,17 @@ impl StepState {
     /// beside it always says the same thing in plain text.
     pub(super) const fn tone(self) -> Tone {
         match self {
-            Self::NotReached | Self::Skipped | Self::WouldDo | Self::PutBack => Tone::Quiet,
+            // A person's own no is their choice and no fault.
+            Self::NotYet
+            | Self::NotReached
+            | Self::Skipped
+            | Self::WouldDo
+            | Self::PutBack
+            | Self::SaidNo => Tone::Quiet,
             Self::Waiting | Self::Running => Tone::Active,
             Self::Done => Tone::Good,
             Self::Failed | Self::Refused => Tone::Bad,
-            Self::NeedsYou | Self::CannotTell => Tone::Attention,
+            Self::NeedsYou | Self::CannotTell | Self::NobodyAnswered => Tone::Attention,
         }
     }
 }
@@ -110,6 +130,7 @@ impl StepState {
 impl From<RunStepState> for StepState {
     fn from(state: RunStepState) -> Self {
         match state {
+            RunStepState::NotYet => Self::NotYet,
             RunStepState::NotReached => Self::NotReached,
             RunStepState::Waiting => Self::Waiting,
             RunStepState::Running => Self::Running,
@@ -120,6 +141,8 @@ impl From<RunStepState> for StepState {
             RunStepState::PutBack => Self::PutBack,
             RunStepState::CannotTell => Self::CannotTell,
             RunStepState::Refused => Self::Refused,
+            RunStepState::SaidNo => Self::SaidNo,
+            RunStepState::NobodyAnswered => Self::NobodyAnswered,
             RunStepState::Skipped => Self::Skipped,
         }
     }
@@ -160,20 +183,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_state_has_its_own_word_and_its_own_icon() {
+    fn every_state_has_its_own_word_and_every_two_seen_together_their_own_icon() {
         let words: HashSet<&str> = StepState::ALL.iter().map(|state| state.words()).collect();
         assert_eq!(words.len(), StepState::ALL.len());
         let icons: HashSet<String> = StepState::ALL
             .iter()
             .map(|state| state.icon().path().to_string())
             .collect();
-        assert_eq!(icons.len(), StepState::ALL.len());
+        // One icon stands for a step the run has not come to, whether it
+        // still may or never will. A run is going or it is over, so the two
+        // are never in one picture.
+        let path = |state: StepState| state.icon().path().to_string();
+        assert_eq!(path(StepState::NotYet), path(StepState::NotReached));
+        assert_eq!(icons.len(), StepState::ALL.len() - 1);
         assert!(words.iter().all(|word| !word.is_empty()));
     }
 
     #[test]
     fn every_state_of_a_run_is_shown_as_the_state_with_the_same_words() {
         let of_a_run = [
+            RunStepState::NotYet,
             RunStepState::NotReached,
             RunStepState::Waiting,
             RunStepState::Running,
@@ -185,6 +214,8 @@ mod tests {
             RunStepState::PutBack,
             RunStepState::CannotTell,
             RunStepState::Refused,
+            RunStepState::SaidNo,
+            RunStepState::NobodyAnswered,
             RunStepState::Skipped,
         ];
         let mut shown = HashSet::new();
@@ -194,8 +225,8 @@ mod tests {
             assert_eq!(here.in_a_run(), state);
             shown.insert(here);
         }
-        // Eleven states of a run, each shown as its own, and the picture has
-        // no state a run cannot be in.
+        // Each state of a run is shown as its own, and the picture has no
+        // state a run cannot be in.
         assert_eq!(shown.len(), of_a_run.len());
         let only_here: Vec<StepState> = StepState::ALL
             .into_iter()

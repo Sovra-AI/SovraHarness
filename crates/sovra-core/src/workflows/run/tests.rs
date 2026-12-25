@@ -2255,8 +2255,112 @@ fn the_same_event_delivered_twice_carries_the_same_keys() {
     assert_eq!(other.iter().collect::<BTreeSet<_>>().len(), 3);
 }
 
+/// Someone who presses **Stop** and then **Run** means both. The second press
+/// was skipped for a run that was already on its way out.
+#[test]
+fn a_start_by_hand_waits_for_a_stopped_run_and_one_by_itself_keeps_to_the_setting() {
+    let limits = |overlap: Overlap| Limits {
+        overlap,
+        queue_at_most: 1,
+        runs_per_day: 5,
+        ..Limits::starter()
+    };
+    let load = |in_progress: u32, queued: u32, stopped: u32| StartLoad {
+        in_progress,
+        queued,
+        stopped,
+        started_today: 1,
+    };
+    let by_hand = StartedBy::ByHand {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+    };
+    let by_itself = StartedBy::AtATime {
+        due_at: Timestamp(0),
+    };
+    let (skip, queue) = (limits(Overlap::Skip), limits(Overlap::Queue));
+
+    // The only run in the way was stopped, or every one of them was.
+    for in_the_way in [load(1, 0, 1), load(1, 1, 2), load(0, 1, 1)] {
+        assert_eq!(may_start(&skip, in_the_way, &by_hand), StartDecision::Queue);
+        assert_eq!(
+            may_start(&queue, in_the_way, &by_hand),
+            StartDecision::Queue
+        );
+        assert_eq!(
+            may_start(&skip, in_the_way, &by_itself),
+            StartDecision::Skip
+        );
+    }
+    // A second press while the first one waits finds a run that was not
+    // stopped, and so does a press while nothing was stopped at all.
+    for in_the_way in [load(1, 1, 1), load(1, 0, 0), load(0, 1, 0)] {
+        assert_eq!(may_start(&skip, in_the_way, &by_hand), StartDecision::Skip);
+    }
+    // A workflow that queues still has room for no more than it says.
+    let full = StartDecision::NotRun {
+        why: NotRunReason::QueueFull,
+    };
+    assert_eq!(may_start(&queue, load(1, 1, 1), &by_hand), full);
+    assert_eq!(may_start(&queue, load(1, 1, 2), &by_itself), full);
+    // The day's limit still comes first.
+    let used_up = StartLoad {
+        started_today: 5,
+        ..load(1, 0, 1)
+    };
+    assert_eq!(
+        may_start(&skip, used_up, &by_hand),
+        StartDecision::NotRun {
+            why: NotRunReason::DailyLimit
+        }
+    );
+
+    // A stopped run is counted as one until it is over.
+    let mut sim = Sim::new(asked_first("notify.show"));
+    sim.open_wait();
+    let day_start = Timestamp(0);
+    let going = StartLoad::default().counting(&sim.state(), false, day_start);
+    assert_eq!((going.in_progress, going.stopped), (1, 0));
+    sim.push(RunEvent::Stopped {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+    })
+    .unwrap();
+    let stopping = StartLoad::default().counting(&sim.state(), false, day_start);
+    assert_eq!((stopping.in_progress, stopping.stopped), (1, 1));
+    let end = sim.state().ending(Outcome::Stopped {
+        why: StopReason::ByPerson {
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
+        },
+    });
+    sim.push(end).unwrap();
+    let over = StartLoad::default().counting(&sim.state(), false, day_start);
+    assert_eq!((over.in_progress, over.stopped), (0, 0));
+}
+
 #[test]
 fn a_second_run_skips_queues_or_is_kept_for_the_person() {
+    // With no run stopped, who asked makes no difference.
+    let may_start = |limits: &Limits, load: StartLoad| {
+        let by_itself = may_start(
+            limits,
+            load,
+            &StartedBy::AtATime {
+                due_at: Timestamp(0),
+            },
+        );
+        let by_hand = may_start(
+            limits,
+            load,
+            &StartedBy::ByHand {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            },
+        );
+        assert_eq!(by_itself, by_hand);
+        by_itself
+    };
     let limits = |overlap: Overlap| Limits {
         overlap,
         queue_at_most: 2,
@@ -2266,6 +2370,7 @@ fn a_second_run_skips_queues_or_is_kept_for_the_person() {
     let load = |in_progress: u32, queued: u32, started_today: u32| StartLoad {
         in_progress,
         queued,
+        stopped: 0,
         started_today,
     };
     for overlap in [Overlap::Skip, Overlap::Queue] {
@@ -4248,3 +4353,6 @@ mod workflow_gone;
 
 // What the question about a step that went wrong shows of that step.
 mod trouble;
+
+// What was in a step's file when a person was asked about it.
+mod files_seen;

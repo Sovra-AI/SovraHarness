@@ -19,7 +19,8 @@ use async_trait::async_trait;
 use super::WorkflowError;
 use super::definition::{ConnectionKind, Value, WorkflowId};
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass};
-use super::run::{RepeatKey, RunEvent, RunId, RunState, StepPlanned, UndoStarted};
+use super::run::{Covered, RepeatKey, RunEvent, RunId, RunState, StepPlanned, UndoStarted};
+use super::seen::FilesSeen;
 use super::shown::in_quotes;
 use crate::Timestamp;
 
@@ -58,6 +59,12 @@ pub struct ActionCall {
     /// handed one and would do anything else with it must refuse instead:
     /// see [`Self::refused_in_a_trial`].
     pub trial: bool,
+    /// What was in the files of this step when a person said yes to it. A
+    /// runner compares that with what is there now, before it changes
+    /// anything, and leaves any other file alone
+    /// ([`FilesSeen::refuses`], [`FilesSeen::refuses_replacing`]). `None` for
+    /// a step no yes stands behind, and for one that works on no file.
+    pub asked_about: Option<FilesSeen>,
 }
 
 impl ActionCall {
@@ -85,6 +92,7 @@ impl ActionCall {
             deadline: planned.deadline,
             class: planned.class,
             leaves_computer: planned.leaves_computer,
+            asked_about: state.asked_about(planned),
         })
     }
 
@@ -153,6 +161,8 @@ impl ActionCall {
             key: undo.key,
             deadline,
             trial: false,
+            // An undo knows its file by what the step itself gave back.
+            asked_about: None,
         })
     }
 
@@ -344,6 +354,21 @@ pub trait ActionRunner: Send + Sync {
         ActionOutcome::CannotTell {
             reason: "This action has no way to ask whether it already happened.".to_owned(),
         }
+    }
+
+    /// Looks at the files the step `covers` would work on, before a person is
+    /// asked about it. What is found is written into the question, and the
+    /// step is handed it again with the yes ([`ActionCall::asked_about`]). It
+    /// changes nothing.
+    ///
+    /// `None` at once for a step that is held to no file, so a question about
+    /// anything else waits for nothing; that is every step, unless a runner
+    /// says otherwise. At `deadline` a runner gives up and answers
+    /// [`FilesSeen::NOT_READ`]. A driver that no longer wants the answer
+    /// drops the call, and a look that is still going then stops.
+    async fn look_at(&self, covers: &Covered, deadline: Timestamp) -> Option<FilesSeen> {
+        let _ = (covers, deadline);
+        None
     }
 }
 
@@ -593,6 +618,7 @@ mod tests {
                 class: planned.class,
                 leaves_computer: planned.leaves_computer,
                 trial: false,
+                asked_about: None,
             }
         );
         assert_eq!(call.action.as_str(), "message.send");
@@ -858,6 +884,7 @@ mod tests {
                 class: EffectClass::RepeatSafe,
                 leaves_computer: true,
                 trial: false,
+                asked_about: None,
             }
         );
         assert!(call.connection.is_some());

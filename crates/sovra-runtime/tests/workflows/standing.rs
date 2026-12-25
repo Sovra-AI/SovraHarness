@@ -5,7 +5,7 @@
 use sovra_core::workflows::{ActedFrom, Answer, Outcome, Overlap, Who};
 use sovra_runtime::workflows::{SetAsideWhy, WAITING_ITS_TURN};
 
-use super::support::{Rig, all_waiting, ask, ended, question, say, tell, workflow};
+use super::support::{Rig, all_waiting, ask, ended, pause, question, say, tell, workflow};
 
 /// Asks, then tells, and lets a second run wait its turn.
 fn line() -> Rig {
@@ -64,6 +64,24 @@ async fn a_run_that_waits_its_turn_says_so_until_its_turn_comes() {
     let now_going = driver.run(&second).await.unwrap();
     assert!(!now_going.waiting_its_turn);
     assert_eq!(now_going.status_words(), "Waiting for an answer.");
+}
+
+/// Regression: it said "Waiting for its time." and not which time that is.
+#[tokio::test]
+async fn a_run_that_waits_for_a_time_says_until_when_on_the_persons_own_clock() {
+    let rig = Rig::with(workflow(
+        "pause",
+        vec![pause("pause", 10 * 60_000), tell("tell")],
+    ));
+    let driver = rig.driver().await;
+    let run = rig.press(&driver, "pause", "press-1").await;
+    all_waiting(&driver).await;
+    // Noon in UTC, for a person four hours east of it.
+    let waiting = driver.run(&run).await.unwrap();
+    assert_eq!(
+        waiting.status_words(),
+        "Waiting until 4 October 2024 at 16:10."
+    );
 }
 
 #[tokio::test]

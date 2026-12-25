@@ -14,18 +14,19 @@ use std::fmt;
 
 use serde::Serialize;
 
+use super::builtin::{BuiltinAction, OutputLabel};
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Branch, CHOICE, Comparison, Definition, DoStep, IfStep,
     Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor, When, Who,
 };
 use super::effects::{
     ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, Phrase, PlaceKind, TextRule,
-    folder_name,
+    UndoDeclaration, UndoSource, folder_name,
 };
 use super::run::{Covered, StandIn};
 use super::shown::{in_quotes, inside_quotes, on_one_line};
 use crate::time_zone::LocalZone;
-use crate::{ScheduleCadence, Weekday};
+use crate::{ScheduleCadence, Timestamp, Weekday};
 
 /// One line of a workflow read aloud.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -258,8 +259,98 @@ pub(super) fn way_back_words(phrase: &str) -> String {
     format!("The way back: {phrase}.")
 }
 
-/// "the invoice total": a field of a result, in words. The whole result is
-/// "the result".
+/// What a trial says in that place of a step that changes something and
+/// declares nothing that would put it back.
+pub(super) fn no_way_back_words() -> String {
+    format!("{HAS_NO_WAY_BACK}.")
+}
+
+/// What made an earlier result, as far as that decides what the result is
+/// called.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum MadeBy<'a> {
+    /// An **Ask me first**: its answer, its choice.
+    Question,
+    /// An action, which names what it gives back.
+    Action(&'a ActionName),
+    /// A step that gives nothing back, or one that is not there.
+    Nothing,
+}
+
+impl<'a> MadeBy<'a> {
+    pub(super) fn step(step: Option<&'a Step>) -> Self {
+        match step {
+            Some(Step::AskMeFirst(_)) => Self::Question,
+            Some(Step::Do(step)) => Self::Action(&step.action),
+            Some(Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => Self::Nothing,
+        }
+    }
+}
+
+/// What an earlier result is called, in every sentence about it.
+#[derive(Debug)]
+pub(super) struct Called {
+    before: String,
+    after: &'static str,
+}
+
+impl Called {
+    /// What `field` of a result made by `made_by` is called. A field nobody
+    /// gave a label reads by its own name.
+    pub(super) fn of(made_by: MadeBy<'_>, field: &[String]) -> Self {
+        let label = match (made_by, field) {
+            (MadeBy::Question, [name]) => match name.as_str() {
+                APPROVED => Some(("the answer", "")),
+                CHOICE => Some(("the choice", "")),
+                ANSWERED => Some(("whether it", "was answered")),
+                _ => None,
+            },
+            (MadeBy::Action(action), [name]) => BuiltinAction::named(action)
+                .and_then(|action| action.output_label(name))
+                .map(|OutputLabel { before, after }| (before, after)),
+            (MadeBy::Question | MadeBy::Action(_) | MadeBy::Nothing, _) => None,
+        };
+        let (before, after) = label.map_or_else(
+            || (on_one_line(&field_words(field)), ""),
+            |(before, after)| (before.to_owned(), after),
+        );
+        Self { before, after }
+    }
+
+    /// By itself: "the text", "whether the folder was new".
+    pub(super) fn alone(&self) -> String {
+        self.around("")
+    }
+
+    /// With the step it came from, "step 1": "the text from step 1",
+    /// "whether the folder from step 1 was new".
+    pub(super) fn with_step(&self, step: &str) -> String {
+        self.around(&format!(" from {step}"))
+    }
+
+    /// Of a step that was not really done: "the text step 1 would give back",
+    /// "step 1 would say whether the folder was new".
+    pub(super) fn not_given(&self, step: &str) -> String {
+        if self.after.is_empty() {
+            format!("{} {step} would give back", self.before)
+        } else {
+            format!("{step} would say {}", self.alone())
+        }
+    }
+
+    fn around(&self, middle: &str) -> String {
+        let mut words = format!("{}{middle}", self.before);
+        if !self.after.is_empty() {
+            words.push(' ');
+            words.push_str(self.after);
+        }
+        words
+    }
+}
+
+/// "the invoice total": a field of a result, in words made from its name. The
+/// whole result is "the result". [`Called`] uses this for a field that has no
+/// label of its own.
 ///
 /// A name with anything in it but letters, digits, "_" and "-" is no name a
 /// step gives back. The checker refuses it, and until then it stands in quotes.
@@ -286,31 +377,31 @@ pub(super) fn field_words(field: &[String]) -> String {
     format!("the {}", names.join(" "))
 }
 
-/// What every sentence about `definition` calls an earlier result: "the total
-/// from step 1". What an **Ask me first** gives back is named for what it is:
-/// the answer, the choice. A step's sentence puts the same words in square
-/// brackets, so a picker that shows these shows what the sentence will say.
+/// What every sentence about `definition` calls an earlier result: "the text
+/// from step 1". It is named for what it is: the answer and the choice of an
+/// **Ask me first**, and what an action calls each thing it gives back
+/// ([`BuiltinAction::output_label`]). A step's sentence puts the same words in
+/// square brackets, so a picker that shows these shows what the sentence will
+/// say.
 pub fn result_words(definition: &Definition, reference: &Reference) -> String {
-    let asked = matches!(definition.find(&reference.step), Some(Step::AskMeFirst(_)));
-    reference_words(&definition.numbers(), asked, reference)
+    let made_by = MadeBy::step(definition.find(&reference.step));
+    reference_words(&definition.numbers(), made_by, reference)
 }
 
-/// [`result_words`], for whoever has the numbers already. `asked` says
-/// whether the step is an **Ask me first**.
+/// [`result_words`], for whoever has the numbers and the step already.
 pub(super) fn reference_words(
     numbers: &BTreeMap<StepId, String>,
-    asked: bool,
+    made_by: MadeBy<'_>,
     reference: &Reference,
 ) -> String {
     let from = numbers.get(&reference.step).map_or_else(
         || in_quotes(reference.step.as_str()),
         |number| format!("step {number}"),
     );
-    match reference.field.as_slice() {
-        [field] if asked && field == APPROVED => format!("the answer from {from}"),
-        [field] if asked && field == CHOICE => format!("the choice from {from}"),
-        [field] if asked && field == ANSWERED => format!("whether {from} was answered"),
-        field => format!("{} from {from}", on_one_line(&field_words(field))),
+    match (made_by, reference.field.as_slice()) {
+        // Here the step is what was answered, and nothing came from it.
+        (MadeBy::Question, [field]) if field == ANSWERED => format!("whether {from} was answered"),
+        (made_by, field) => Called::of(made_by, field).with_step(&from),
     }
 }
 
@@ -336,6 +427,17 @@ pub(super) fn span_words(ms: u64) -> String {
     } else {
         parts.join(" and ")
     }
+}
+
+/// "25 December 2026 at 9:05": a moment on the clock of someone in `zone`.
+pub(super) fn moment_words(at: Timestamp, zone: &LocalZone) -> String {
+    let local = zone.local(at);
+    format!(
+        "{} at {}:{:02}",
+        zone.day_words(at),
+        local.hour,
+        local.minute
+    )
 }
 
 /// "a", "a or b", "a, b or c".
@@ -509,16 +611,11 @@ impl<'a> Writer<'a> {
             Step::If(step) => self.if_words(step),
             Step::Wait(step) => match step.wait {
                 WaitFor::Duration { ms } => format!("Wait {}.", span_words(ms)),
-                WaitFor::Until { at, at_most_ms } => {
-                    let local = self.zone.local(at);
-                    format!(
-                        "Wait until {} at {}:{:02}, and no longer than {}.",
-                        self.zone.day_words(at),
-                        local.hour,
-                        local.minute,
-                        span_words(at_most_ms)
-                    )
-                }
+                WaitFor::Until { at, at_most_ms } => format!(
+                    "Wait until {}, and no longer than {}.",
+                    moment_words(at, self.zone),
+                    span_words(at_most_ms)
+                ),
             },
             Step::Stop(step) => format!("Stop and say: {}.", self.template(&step.message)),
         }
@@ -555,25 +652,48 @@ impl<'a> Writer<'a> {
             return not_known(action);
         };
         action_words(&spec.sentence, |name| {
-            let input = inputs.get(name)?;
-            Some(Said {
-                words: match input {
-                    Input::Value(value) => value_in(value, spec.inputs.get(name)),
-                    Input::From(_) | Input::Template(_) | Input::Blank { .. } => self.input(input),
-                },
-                yes: match input {
-                    Input::Value(Value::YesNo(yes)) => Some(*yes),
-                    // Anything else is not a plain yes or no, or is only
-                    // known once the workflow runs.
-                    Input::Value(
-                        Value::Text(_) | Value::Number(_) | Value::List(_) | Value::Record(_),
-                    )
-                    | Input::From(_)
-                    | Input::Template(_)
-                    | Input::Blank { .. } => None,
-                },
-            })
+            Some(self.given(inputs.get(name)?, spec.inputs.get(name)))
         })
+    }
+
+    /// What would put `step` back: the undo it declares, read out with what
+    /// the step is given, and with what the step gives back called by name.
+    pub(super) fn way_back(&self, step: &DoStep, undo: &UndoDeclaration) -> String {
+        let Some(spec) = self.catalogue.get(&undo.action) else {
+            return way_back_words(&not_known(&undo.action));
+        };
+        way_back_words(&action_words(&spec.sentence, |name| {
+            Some(match undo.inputs.get(name)? {
+                UndoSource::Input(given) => {
+                    self.given(step.inputs.get(given)?, spec.inputs.get(name))
+                }
+                UndoSource::Result(field) => Said::gave_back(self.reference(&Reference {
+                    step: step.id.clone(),
+                    field: field.clone(),
+                })),
+            })
+        }))
+    }
+
+    /// How `input` reads when it fills the input `spec` describes.
+    fn given(&self, input: &Input, spec: Option<&InputSpec>) -> Said {
+        Said::given(
+            match input {
+                Input::Value(value) => value_in(value, spec),
+                Input::From(_) | Input::Template(_) | Input::Blank { .. } => self.input(input),
+            },
+            match input {
+                Input::Value(Value::YesNo(yes)) => Some(*yes),
+                // Anything else is not a plain yes or no, or is only known
+                // once the workflow runs.
+                Input::Value(
+                    Value::Text(_) | Value::Number(_) | Value::List(_) | Value::Record(_),
+                )
+                | Input::From(_)
+                | Input::Template(_)
+                | Input::Blank { .. } => None,
+            },
+        )
     }
 
     fn do_words(&self, step: &DoStep) -> String {
@@ -651,8 +771,8 @@ impl<'a> Writer<'a> {
     }
 
     fn reference(&self, reference: &Reference) -> String {
-        let asked = matches!(self.steps.get(&reference.step), Some(Step::AskMeFirst(_)));
-        reference_words(&self.numbers, asked, reference)
+        let made_by = MadeBy::step(self.steps.get(&reference.step).copied());
+        reference_words(&self.numbers, made_by, reference)
     }
 }
 
@@ -712,21 +832,47 @@ pub(super) fn call_words(
 ) -> String {
     action_words(sentence, |name| {
         let value = inputs.get(name)?;
-        let stand_in = stand_ins.get(name);
-        Some(Said {
-            words: stand_in
-                .and_then(|stand_in| stand_in.shown_as.clone())
-                .unwrap_or_else(|| value_in(value, specs.get(name))),
-            yes: match value {
-                Value::YesNo(yes) if stand_in.is_none() => Some(*yes),
-                Value::YesNo(_)
-                | Value::Text(_)
-                | Value::Number(_)
-                | Value::List(_)
-                | Value::Record(_) => None,
-            },
-        })
+        Some(value_said(value, specs.get(name), stand_ins.get(name)))
     })
+}
+
+/// How a value a call is given reads in its sentence. A stand-in reads as the
+/// words that say so, and is no plain yes or no.
+pub(super) fn value_said(
+    value: &Value,
+    spec: Option<&InputSpec>,
+    stand_in: Option<&StandIn>,
+) -> Said {
+    Said::given(
+        stand_in
+            .and_then(|stand_in| stand_in.shown_as.clone())
+            .unwrap_or_else(|| value_in(value, spec)),
+        match value {
+            Value::YesNo(yes) if stand_in.is_none() => Some(*yes),
+            Value::YesNo(_)
+            | Value::Text(_)
+            | Value::Number(_)
+            | Value::List(_)
+            | Value::Record(_) => None,
+        },
+    )
+}
+
+/// What an input is called wherever Sovra speaks of it: the label the editor
+/// shows above its field, so one field has one name. An input with no label
+/// goes by the name it is saved under, with spaces for "_".
+pub(super) fn input_name(name: &str, spec: Option<&InputSpec>) -> String {
+    match spec.map(|spec| spec.label.trim()) {
+        None | Some("") => name.replace('_', " "),
+        Some(label) => label.to_owned(),
+    }
+}
+
+/// [`input_name`] of an input of `action`, for a run. A run does not write
+/// labels down, so they come from the actions built into this Sovra.
+pub(super) fn input_name_in(action: &ActionName, name: &str) -> String {
+    let spec = BuiltinAction::named(action).map(BuiltinAction::spec);
+    input_name(name, spec.as_ref().and_then(|spec| spec.inputs.get(name)))
 }
 
 /// How a fixed value reads in a sentence when it fills the input `spec`
@@ -778,10 +924,37 @@ pub(super) fn not_known(action: &ActionName) -> String {
 /// One input of an action, as a sentence needs it.
 pub(super) struct Said {
     /// How its value reads: `"Paid"`, `[the total from step 1]`.
-    pub(super) words: String,
+    words: String,
     /// Whether it is a plain yes or a plain no. `None` when it is anything
     /// else, or is only known once the workflow runs.
-    pub(super) yes: Option<bool>,
+    yes: Option<bool>,
+    /// Whether the sentence runs on into it, as it does only into what a way
+    /// back takes from its own step.
+    runs_on: bool,
+}
+
+impl Said {
+    /// Something the call is given, in words that stand by themselves: in
+    /// quotes, in brackets, or a number.
+    fn given(words: String, yes: Option<bool>) -> Self {
+        Self {
+            words,
+            yes,
+            runs_on: false,
+        }
+    }
+
+    /// What the step gave back, in the sentence that says what would put that
+    /// step back: "the note from step 3". These are Sovra's own words, so they
+    /// need no brackets, and what the sentence has just said is not said
+    /// again: "remove the note from step 3".
+    pub(super) fn gave_back(words: String) -> Self {
+        Self {
+            words,
+            yes: None,
+            runs_on: true,
+        }
+    }
 }
 
 /// An action's sentence. `said` gives each input the call is given, and
@@ -796,9 +969,11 @@ pub(super) fn action_words(sentence: &[Phrase], said: impl Fn(&str) -> Option<Sa
     for phrase in sentence {
         let piece = match phrase {
             Phrase::Words(words) => Some(words.clone()),
-            Phrase::Input(name) => {
-                Some(said(name).map_or_else(|| "…".to_owned(), |said| said.words))
-            }
+            Phrase::Input(name) => Some(match said(name) {
+                Some(said) if said.runs_on => not_said_twice(&text, &said.words).to_owned(),
+                Some(said) => said.words,
+                None => "…".to_owned(),
+            }),
             Phrase::WhenGiven { input, words } => said(input).map(|said| {
                 let mut piece = words.trim().to_owned();
                 join(&mut piece, &said.words);
@@ -817,6 +992,19 @@ pub(super) fn action_words(sentence: &[Phrase], said: impl Fn(&str) -> Option<Sa
         }
     }
     on_one_line(&text)
+}
+
+/// `next` without the words `text` ends with: "from step 3" is what is left
+/// of "the note from step 3" after "remove the note".
+fn not_said_twice<'a>(text: &str, next: &'a str) -> &'a str {
+    let ends_with = |words: &str| {
+        text.strip_suffix(words)
+            .is_some_and(|before| before.is_empty() || before.ends_with(' '))
+    };
+    next.match_indices(' ')
+        .map(|(at, _)| next.split_at(at))
+        .rfind(|(start, _)| ends_with(start))
+        .map_or(next, |(_, rest)| rest.trim_start())
 }
 
 /// Adds `piece` to a sentence: after one space, or directly when it starts
@@ -857,7 +1045,6 @@ pub(super) fn value_words(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Timestamp;
     use crate::workflows::definition::{Limits, WaitStep};
     use crate::workflows::testing::{catalogue, invoices, morning_with_a_yes, one_step};
 
@@ -1082,10 +1269,7 @@ It will ask:
                 given
                     .iter()
                     .find(|(input, ..)| *input == name)
-                    .map(|(_, words, yes)| Said {
-                        words: (*words).to_owned(),
-                        yes: *yes,
-                    })
+                    .map(|(_, words, yes)| Said::given((*words).to_owned(), *yes))
             })
         };
         // An input that must be given and is not reads as "…".
@@ -1292,6 +1476,138 @@ It will ask:
         assert_eq!(
             field_words(&items(&["invoice", "due_date"])),
             "the invoice due date"
+        );
+    }
+
+    #[test]
+    fn a_result_is_called_the_same_with_its_step_without_it_and_when_it_is_not_there() {
+        let made = ActionName::from("files.make_folder");
+        let mail = ActionName::from("mail.newest");
+        let name = |field: &str| vec![field.to_owned()];
+        let said = |made_by: MadeBy<'_>, field: &[String]| {
+            let called = Called::of(made_by, field);
+            [
+                called.alone(),
+                called.with_step("step 1"),
+                called.not_given("step 1"),
+            ]
+        };
+        assert_eq!(
+            said(MadeBy::Action(&made), &name("folder")),
+            [
+                "the folder",
+                "the folder from step 1",
+                "the folder step 1 would give back"
+            ]
+        );
+        assert_eq!(
+            said(MadeBy::Action(&made), &name("made")),
+            [
+                "whether the folder was new",
+                "whether the folder from step 1 was new",
+                "step 1 would say whether the folder was new"
+            ]
+        );
+        assert_eq!(
+            said(MadeBy::Question, &name(APPROVED)),
+            [
+                "the answer",
+                "the answer from step 1",
+                "the answer step 1 would give back"
+            ]
+        );
+        assert_eq!(
+            said(MadeBy::Question, &name(ANSWERED))[2],
+            "step 1 would say whether it was answered"
+        );
+        // An action from outside and a box of a form go by their own names,
+        // and so does a part of a part.
+        assert_eq!(
+            said(MadeBy::Action(&mail), &name("due_date"))[1],
+            "the due date from step 1"
+        );
+        assert_eq!(
+            said(MadeBy::Question, &name("amount"))[1],
+            "the amount from step 1"
+        );
+        assert_eq!(
+            said(
+                MadeBy::Action(&made),
+                &["made".to_owned(), "year".to_owned()]
+            )[1],
+            "the made year from step 1"
+        );
+        assert_eq!(said(MadeBy::Nothing, &[])[1], "the result from step 1");
+    }
+
+    #[test]
+    fn a_sentence_that_runs_on_says_nothing_twice() {
+        let remove = |before: &str, words: &str| {
+            action_words(
+                &[
+                    Phrase::Words(before.to_owned()),
+                    Phrase::Input("what".to_owned()),
+                ],
+                |_| Some(Said::gave_back(words.to_owned())),
+            )
+        };
+        assert_eq!(
+            remove("remove the note", "the note from step 3"),
+            "remove the note from step 3"
+        );
+        assert_eq!(
+            remove("delete", "the draft from step 2"),
+            "delete the draft from step 2"
+        );
+        assert_eq!(
+            remove("delete the", "the draft from step 2"),
+            "delete the draft from step 2"
+        );
+        // Whole words only.
+        assert_eq!(
+            remove("bathe", "the note from step 3"),
+            "bathe the note from step 3"
+        );
+        // What a workflow says itself is never left out, even said twice.
+        let twice = action_words(
+            &[
+                Phrase::Input("one".to_owned()),
+                Phrase::Input("two".to_owned()),
+            ],
+            |_| Some(Said::given("\"a b\"".to_owned(), None)),
+        );
+        assert_eq!(twice, "\"a b\" \"a b\"");
+    }
+
+    /// Regression: making a folder said "folder" in a try and "Folder to make
+    /// it in" in the editor.
+    #[test]
+    fn a_field_has_the_name_the_editor_gives_it() {
+        let named = |action: BuiltinAction, name: &str| {
+            input_name_in(&ActionName::from(action.name()), name)
+        };
+        assert_eq!(
+            named(BuiltinAction::FilesMakeFolder, "folder"),
+            "Folder to make it in"
+        );
+        assert_eq!(
+            named(BuiltinAction::FilesMove, "into"),
+            "Folder to move into"
+        );
+        for action in BuiltinAction::ALL {
+            for (name, spec) in &action.spec().inputs {
+                assert_eq!(named(action, name), spec.label);
+                assert_eq!(input_name(name, Some(spec)), spec.label);
+            }
+        }
+        // One with no label, and one this Sovra does not know.
+        assert_eq!(
+            named(BuiltinAction::FilesMove, "out_of_reach"),
+            "out of reach"
+        );
+        assert_eq!(
+            input_name_in(&ActionName::from("mail.move"), "back_into"),
+            "back into"
         );
     }
 

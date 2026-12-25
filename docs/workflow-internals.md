@@ -44,6 +44,7 @@ Every file in the module, and what it owns.
 | `definition.rs` | A workflow as data: one **When**, a tree of steps, limits, the canonical form and its hash. Values and their shapes. The limits every other file shares |
 | `acted_from.rs` | Where a person was when they answered, stopped a run or started one: at this computer, or on a paired phone (`ActedFrom`) |
 | `address.rs` | Where a step can go: a list of steps and a gap in it (`Slot`). The picture, the step list and every edit name a place this way |
+| `seen.rs` | What was in a step's files when a person was asked about it, and when a step may still use them |
 | `shown.rs` | Text as a person sees it: what a workflow's words may not hold, and how a sentence writes them |
 | `start_time.rs` | When a workflow starts by the clock, in a stored form of its own |
 | `effects.rs` | What an action declares: its sentence, its inputs and which of them are places, its result, its class, its undo. What text with a meaning must be. How an undo is filled in. The catalogue of actions |
@@ -102,9 +103,9 @@ flowchart LR
   journal, whether or not the entry fitted, so the fold and a store that looks
   only at the entries always name the same one.
 - **A question is one journal entry.** It holds what is asked, the action it
-  covers, a hash of exactly that, who may answer, when it runs out of time and
-  what happens then. An answer names the hash, is used once, and is refused
-  after the time limit. Silence never counts as yes.
+  covers, what was in that action's files, a hash of exactly that, who may
+  answer, when it runs out of time and what happens then. An answer names the
+  hash, is used once, and is refused after the time limit. Silence never counts as yes.
 - **A run is woken by its index.** `RunState::pending_timers` lists every
   moment at which `next` may have something new to say: a running action's
   deadline, a wait, a question's limit and the run's own time limit. A store
@@ -214,6 +215,47 @@ it. A store keeps those to 1,024 bytes.
   covers cannot depend on the yes. The checker says so.
 - A choice or a form before a step covers nothing: it collects something the
   step may use.
+
+### A yes covers what is in the file
+
+A file's name says nothing about what is in it, and hours can pass before
+somebody answers. So the file is looked at when the question is opened
+(`workflows/seen.rs`):
+
+- **Which steps.** `RunState::to_look_at` names the step a yes to a question
+  lets through. The driver asks the runner for it (`ActionRunner::look_at`),
+  and the runner knows which actions are held to a file: `files.copy` and
+  `files.move` (`workflow_files::is_held_to_its_file`). For any other the
+  answer is "none", at once and without a disk or a thread, so such a question
+  is asked exactly as before.
+- **What is kept.** `WaitOpened::files` holds a `FilesSeen`: the mark of the
+  file the step takes, and for a move that replaces the mark of the file it
+  would land on. Each is one of three: there, with its mark; not there; or not
+  read. It is part of what the question's hash covers. The mark is never
+  shown.
+- **The step gets it with the yes.** `ActionCall::asked_about` is read from the
+  journal, so it is the same after a restart. The file actions compare it with
+  what is there now before they change anything, with what they really copied,
+  and once more directly before the step that cannot be taken back. The same
+  content saved again is the same file.
+- **Another file is left alone** and the step "did not happen", with a reason
+  that starts "This file has changed since the question was asked." A file
+  that was not there, or could not be read, when the question was asked is
+  refused as well. A file that would have been replaced and is gone stops
+  nothing: there is nothing left to lose.
+- **Try again is a yes to the file as it is then.** The question about a step
+  that went wrong is given a look of its own when a person had said yes to the
+  step, and the last look counts. Where it found no file the question says so
+  (`FilesSeen::told`, at the end of `CoveredRow::words`), and the next try takes
+  the file that was put there since. What would be replaced is held to even then.
+- **A look may take as long as the step may**, because what cannot be read in
+  that time cannot be moved in it either. Then the question is asked with "not
+  read". It is worked out after the look, so a person has all of its time to
+  answer. A run that is stopped during a look asks nothing.
+
+Held to no file: a step that no question stands directly before, one that went
+ahead because nobody answered, a trial, which changes nothing, and a question
+that was asked before this was recorded.
 
 ## What happens after a crash
 
@@ -388,13 +430,14 @@ An action declares its sentence as pieces (`Phrase`):
   already there`, and never like an ordinary move.
 - **What is only known once the workflow runs is still said.** When a
   yes-or-no input comes from an earlier step or is a blank, the words are
-  followed by what decides it: `… already there if [the replace from step 1]
+  followed by what decides it: `… already there if [the answer from step 1]
   is yes`.
 - **No sentence promises a way back Sovra does not take.** An action declares
   what would put it back, and nothing in this version does it. Everything the
   core says of a way back is written in one place in `summary.rs`
   (`HAS_A_WAY_BACK`, `way_back_words`), to be changed there when **Put it
-  back** exists.
+  back** exists. What a way back takes from its own step stands in it as plain
+  words: "The way back: remove the note from step 3."
 - **Pieces are joined with one space.** A piece that starts with a comma or
   another mark that belongs to the word before it is joined with none.
 - **A test holds every built-in action to it.** For every action and every
@@ -470,6 +513,11 @@ telling a model what the input is.
 - **A run records what each input must be, and not the words for it.** The
   label and the help are left out of what a run writes down when it starts, so
   rewording one never changes a journal.
+- **A field has one name, the editor's.** What is wrong with a workflow, what a
+  try would give a step and why a run could not go on all call it by its label:
+  `Step 2 is missing its "Folder to move into".` `input_name` in `summary.rs` is
+  the one place that decides it. A refusal of one of the helper's own edits
+  keeps the saved name, which is what it has to write; its guide gives both.
 
 Not judged here: a folder on a disk that another computer shares looks like
 any other location. Only whatever opens the folder can tell.
@@ -532,12 +580,26 @@ when it holds its default, for the same reason.
 ## Reading a run back
 
 `run_view` sets a run's journal against its workflow and gives, for every step
-in reading order, where it stands: not reached, waiting, running, done, did not
-work, needs you, put back, cannot tell, refused, skipped because its branch
-was not taken, or, only in a trial run, would do. Each step also has its
-number of tries and its times, and the run has its status in a sentence.
+in reading order, where it stands: not yet, not reached, waiting, running, done,
+did not work, needs you, put back, cannot tell, refused, said no, nobody
+answered, skipped because its branch was not taken, or, only in a trial run,
+would do. A step still ahead says "Not yet" while the run is going and "Not
+reached" once it is over. "Refused" is only for what Sovra did not allow. A
+person's no is "Said no", with who said it and from where under the step, and
+silence that counts as a no is "Nobody answered". Each step also has its number
+of tries and its times, and the run has its status in a sentence. A run that
+waits for a time says which, on the person's own clock: "Waiting until 25
+December 2026 at 9:05." `run_view` is given their time zone for that; the driver
+takes it from `WorkflowClock`, where the runtime puts this computer's zone.
 [Reading a trial back](#reading-a-trial-back) says what a "would do" step
 holds.
+
+**No step of a run that is over waits or asks.** A run is over once it has
+ended, was stopped, or has a damaged history. A **Wait** whose time had not come
+and a question nobody had answered then count as not reached, and the step says
+what the run was waiting for: "The run stopped while it was waiting here." An
+action that was going to be tried again, or that a person was still to decide
+about, stays as its last try left it: it did not work, or Sovra cannot tell.
 
 ## What the journal cannot show
 
@@ -721,6 +783,11 @@ lists the actions. What carries them out is described under
   try nobody could vouch for before it asks a person. Most places cannot be
   asked, so the method says "cannot tell" unless a runner does better. "It is
   not there now" is not "it did not happen".
+- **A runner looks at a file before a person is asked about it.** `look_at`
+  gives back what was in the files of a step
+  ([A yes covers what is in the file](#a-yes-covers-what-is-in-the-file)), and
+  "none" for every action that is held to no file, unless a runner says
+  otherwise. It changes nothing.
 - **For an undo there are two words.** `undo_event` writes `UndoFinished` only
   for "it happened". Anything else is `UndoFailed`, and the step needs fixing by
   hand.
@@ -744,15 +811,15 @@ Actions that send, or that read from outside, wait for the gate.
 | --- | --- | --- | --- | --- |
 | `notify.show` | `title`, `text` | Nothing | Repeat-safe: the same key replaces the same notification | None |
 | `chat.say` | `text` | Nothing | Repeat-safe: the same key is the same line | None |
-| `note.save` | `title`, `text` | `note` | Can be undone | `note.remove` |
+| `note.save` | `title`, `text` | `note` (the note) | Can be undone | `note.remove` |
 | `note.remove` | `note` | Nothing | Repeat-safe | None |
-| `files.list` | `folder`, and `ending` if wanted | `files` (each with `name`, `size`, `changed_time`), `count`, `shortened` | Reads | None |
-| `files.read_text` | `file`, `folder` | `text`, `shortened` | Reads | None |
-| `files.copy` | `file`, `from`, `into`, `name` | `file`, `fingerprint` | Can be undone | `files.remove_copy` |
+| `files.list` | `folder`, and `ending` if wanted | `files` (the files, each with `name`, `size`, `changed_time`), `count` (the number of files), `shortened` (whether the list was cut short) | Reads | None |
+| `files.read_text` | `file`, `folder` | `text` (the text), `shortened` (whether the text was cut short) | Reads | None |
+| `files.copy` | `file`, `from`, `into`, `name` | `file` (the copy), `fingerprint` (the mark of the copy) | Can be undone | `files.remove_copy` |
 | `files.remove_copy` | `file`, `folder`, `fingerprint` | Nothing | Repeat-safe | None |
-| `files.move` | `file`, `from`, `into`, and `replace` if wanted | `file`, `fingerprint` | Can be undone. **Final** when `replace` is yes | `files.move_back`, and none when `replace` is yes |
+| `files.move` | `file`, `from`, `into`, and `replace` if wanted | `file` (the file), `fingerprint` (the mark of the file) | Can be undone. **Final** when `replace` is yes | `files.move_back`, and none when `replace` is yes |
 | `files.move_back` | `file`, `out_of`, `back_into`, `fingerprint` | Nothing | Repeat-safe | None |
-| `files.make_folder` | `name`, `folder` | `made`, `folder` | Repeat-safe | None |
+| `files.make_folder` | `name`, `folder` | `made` (whether the folder was new), `folder` (the folder) | Repeat-safe | None |
 
 `folder`, `from`, `into`, `out_of` and `back_into` are folders: each holds
 the full location of a folder picked for the workflow, and each is a place.
@@ -760,6 +827,14 @@ the full location of a folder picked for the workflow, and each is a place.
 and changes `into`, and every other folder is one the action changes. `file`,
 `name` and `ending` are one name each, with no folder in it.
 
+- **Everything an action gives back has a plain name**, shown in brackets
+  above, as each of its inputs has a label. `BuiltinAction::output_label` is the
+  one place they are written. A step's sentence, the picture, a picker, a try,
+  the checker, a run that could not go on and the guide for Sovra's helper all
+  take the name from there. With its step it reads "the text from step 1". A yes
+  or no has words on both sides: "whether the folder from step 1 was new". A
+  test fails for an output with no name. A box of a form, and an action that is
+  not built in, go by the name the value is saved with, with spaces for "_".
 - **Three actions exist only to put another back**: `note.remove`,
   `files.remove_copy` and `files.move_back`. `BuiltinAction::pick` gives them no
   title, and `pickable_actions()` lists the other eight in the order a picker
@@ -1229,8 +1304,34 @@ How the adapter keeps and answers it:
 
 | Index on `workflow_run` | Answers |
 | --- | --- |
-| `workflow_run_listed (workflow, listed, started_at, run_key)` | `list_runs`, `latest_runs`, `count_runs`, `count_runs_after` |
+| `workflow_run_listed (workflow, listed, started_at, run_key)` | `list_runs`, `latest_runs`, `count_runs`, `count_runs_after`, `ended_runs` |
 | `workflow_run_started (workflow, trial, started_at)` | `runs_started_since` |
+
+### Forgetting a run
+
+| Port method | Gives |
+| --- | --- |
+| `workflows_with_runs()` | Every workflow the store holds a run of, and how many: runs in progress, trials and runs no list shows are all counted |
+| `ended_runs(workflow, limit)` | Runs of a workflow that are over, the ones that started first at the front (`EndedRun::first`), at most `MAX_RUNS_LISTED` at once |
+| `forget_run(run, which)` | Removes everything kept of a run: `Gone`, or `InProgress` and nothing removed |
+
+- **A run goes whole or not at all.** The adapter removes its entries, its
+  questions, its timers and its row in one transaction. No list, count or
+  question knows of it afterwards.
+- **The event that started it stays used.** Its row in `workflow_trigger` is
+  not touched, so the same event never starts a second run. The answer
+  `AlreadyUsed` may name a run nothing is kept of.
+- **A run in progress is not removed** with `Forget::OnlyEnded`. The adapter
+  reads whether it is over from the row every writer of the run also writes,
+  in the transaction that removes it. So a run is never removed under an entry
+  that is being written, and an entry for a run that is gone is refused.
+  `Forget::EvenUnfinished` is for a run nobody can end, because its journal is
+  damaged, of a workflow a person deleted.
+- **Asking twice does no harm.** A run that is not there is `Gone`, so
+  whatever a crash cut short is asked for again.
+
+Which runs go is not the store's to decide
+([What is kept of runs that are over](#what-is-kept-of-runs-that-are-over)).
 
 ### A folder whose runs were written before the list existed
 
@@ -1259,6 +1360,24 @@ earlier form is brought up to date once:
 
 Nothing of workflows is on `main` yet, so such folders exist only on the
 computers of people working on Sovra.
+
+**To settle before the first change of form after workflows are released:
+bringing rows up to date must not hold up opening.** Today the folder opens
+only when every row is done, and that takes as long as there are runs with a
+history. Measured once, in a debug build on a busy computer, with 500
+workflows and 22,000 rows:
+
+| What | Time |
+| --- | --- |
+| Opening the folder with nothing to bring up to date | 0.25 s |
+| The latest run of each of the 500 workflows | 0.11 s |
+| Opening it with 2,000 runs in the form before, once | 12.8 s |
+
+A person with years of runs would wait at a closed door, once for each change
+of form. The measurement is
+`opening_a_folder_with_many_workflows_is_measured` in
+`crates/sovra-store-surreal/src/workflow_list_tests.rs`. It is run by name and
+holds nobody to a number.
 
 ### The tables on a folder that already exists
 
@@ -1323,6 +1442,7 @@ none of its own: in the app that is
 | `driver.rs` | `WorkflowDriver`, the handle, and the one task behind it that decides starts, turns and who gets a stop or an answer |
 | `run.rs` | The task that carries one run: ask `next`, write the entry, act, write how it ended |
 | `timers.rs` | The one timer of the whole driver |
+| `history.rs` | The one task that lets go of runs that are over |
 | `gate.rs` | What the driver refuses by itself until the gate exists |
 | `control.rs` | Where "stop everything" is remembered |
 | `copies.rs` | The copies of workflows that trial runs are run on |
@@ -1348,6 +1468,7 @@ the action catalogue, a `DefinitionSource`, a clock and a few waiting times.
   asks for that one. `MemoryDefinitions` keeps versions in memory for tests;
   the real source is the desk's `DeskDefinitions`
   ([Asking the desk from inside Sovra](#asking-the-desk-from-inside-sovra)).
+  It also says which workflows a person deleted, and when one is.
 - **`WorkflowClock`** says what time it is and where the person's day starts.
   The driver reads no other clock, so a test moves time by hand.
 
@@ -1361,7 +1482,7 @@ does it and `from` is where they are
 | --- | --- |
 | `start_run(StartRequest)` | Starts a run of one version of a workflow for one event: a press by hand with its press id, or a time it was due |
 | `answer(run, wait, by, from, answer, content)` | Answers an open question: who, where they were, what, and the hash of the question they were shown |
-| `stop_run(run, by, from)` | Stops one run |
+| `stop_run(run, by, from)` | Stops one run. For one that was stopped already, also the start by hand that waits for it |
 | `stop_workflow(workflow, by, from)` | Stops every run of one workflow that is in progress |
 | `stop_everything(by, from)` and `resume_everything()` | Stops every run and refuses every start, until told otherwise |
 | `start_trial(TrialRequest)` | Tries a workflow: starts a trial run of the copy it is handed, for one press of **Try it** |
@@ -1373,7 +1494,8 @@ does it and `from` is where they are
 | `recovered()`, `look_at_timers()`, `shutdown()` | Wait until unfinished runs are read back; look at the clock now; stop |
 
 A notice is small: which run, which workflow, how many entries its journal
-now holds, and whether it started, asked, ended or was set aside. It never
+now holds, and whether it started, asked, ended, was set aside or was
+forgotten. It never
 holds what an entry holds. A subscriber that falls more than 256 notices
 behind is told how many it missed and reads again.
 
@@ -1386,6 +1508,7 @@ what only the driver knows said first:
 | Was set aside | The reason it was set aside |
 | Has a journal that cannot be trusted | What is wrong with the journal |
 | Waits behind another run of its workflow | "Waiting for its turn." |
+| Waits, and everything it waits for was stopped | "It starts when the run that was stopped has finished its last step." |
 | Any other | The core's sentence: `RunView::status` |
 
 ### Starting
@@ -1405,6 +1528,22 @@ what only the driver knows said first:
   starting. By its journal it looks like a run that has just started: the
   core has no word for "waiting its turn". Its snapshot says so
   (`waiting_its_turn`), and `report()` lists these runs.
+- **Stop and then Run means both.** A start by hand is not skipped when every
+  run in its way was stopped and is only finishing its last step. It waits its
+  turn as above, whatever the workflow's setting is, and begins when the
+  stopped run is over. That is when its task has ended: the step it was in was
+  heard out, or given up on at its deadline, and its end is in its journal.
+  - A stop counts from the moment the driver has it, a little before it is
+    written down, because the run never goes on without it. Should Sovra die
+    between the two, the run goes on after the restart and the start waits
+    behind it.
+  - One such start waits at a time. The next press is decided by the setting.
+  - A start that comes by itself keeps to the setting.
+  - Stopping the first run again takes the waiting start away too, and so does
+    stopping the one that waits, or the workflow. A run that waited before the
+    first stop stays.
+  - The day's limit counts a start that was taken away, as it counts every
+    start.
 - **Too much is refused before anything is written.** What a run is started
   with is bounded by the core ([Everything in an entry is
   bounded](#everything-in-an-entry-is-bounded)). A start with more is refused
@@ -1439,6 +1578,9 @@ A run has a task only while it has something to do. The task:
   try nobody can vouch for, of a step that is not safe to repeat, the driver
   calls `already_happened` with the same call and waits a short time. A clear
   answer is written. Without one, the question the core opens stands.
+- **Before a person is asked about a step on a file, the runner looks at the
+  file.** Its answer is written into the question. A stop does not wait for the
+  look.
 - **An answer the core refuses is not written.** The caller is told why in
   the core's words, and no step runs because of it.
 - **No undo is run.** `next` asks for none, so the driver has nothing to do
@@ -1562,6 +1704,37 @@ and reads each one back, sixteen at a time.
   cannot hand over is tried again every five seconds and counts as not read
   back until it is.
 
+### What is kept of runs that are over
+
+One task (`history.rs`) holds the history to two rules. It looks when a driver
+starts, when a run ends and when a workflow is deleted, and sleeps in between.
+No run waits for it.
+
+- **At most `MAX_RUNS_KEPT` (1,000) runs of a workflow are kept**, trials
+  included. Beyond it the ones that started first go. `runs_to_forget` in the
+  core is the whole rule. A run in progress is never named by it, and neither
+  is one that started today: what a workflow may still do today is counted
+  from the runs that are kept. So a workflow can hold more than the limit
+  until the day is over, and it is looked at again when its next run ends or
+  when Sovra next starts.
+- **Nothing is kept of the runs of a deleted workflow.** Those in progress are
+  told to stop, end like any stopped run, and go when their end is in the
+  journal. One whose journal is damaged can never end and goes at once.
+
+What it does rests on what is certain:
+
+- **Only a workflow that was deleted counts as deleted.**
+  `DefinitionSource::deleted_among` names a workflow when a person deleted it.
+  One that cannot be found or read is not named, and keeps its history.
+- **Nothing is written down about being half-way.** Each run goes in one
+  transaction. A driver that starts looks at every workflow, so it finds the
+  runs a closed Sovra left and lets go of them. The same look brings a folder
+  from before there was a limit within it, and removes the history of
+  workflows that were deleted before that did so.
+- **A store that fails is asked again**, after `retry_nap`.
+- **Each run that goes is told of** with a notice (`RunChange::Forgotten`), so
+  a list and a count on a screen are read again.
+
 ### Two copies of Sovra on one store
 
 The copy that started later has the higher number and owns every run. The
@@ -1665,6 +1838,15 @@ through its API and read the journal and what the runner saw.
   none is called twice.
 - A step that is given more than a run's history keeps ends the run before
   its action is called. A start with too much is refused and writes nothing.
+- Runs beyond the limit go from the first, and none of today, none in
+  progress and none of another workflow. A deleted workflow leaves no run
+  behind, whether it was over, waiting for an answer, waiting its turn or
+  damaged. Killed after two of five runs had gone, the next driver removes the
+  other three. A workflow that is only missing keeps its history.
+- Run pressed after Stop begins only when the stopped run is over: with a last
+  step that takes nearly all its time, one that never answers, one whose end
+  the disk lost, a second and a third press on Stop, and Sovra killed on the
+  entry that records the waiting start.
 - A start while unfinished runs cannot be read back is told to try again
   after its short wait, and starts nothing. Once they are read back, the
   same start is decided with them counted.
@@ -1734,7 +1916,9 @@ A workflow is an artifact of the kind **Workflow** (`ArtifactKind::Workflow`).
   version holds, and before the helper changes what a person made. An
   ordinary edit adds none. A version whose text is already kept is not kept
   twice.
-- **Deleting** is the artifact's soft delete.
+- **Deleting** is the artifact's soft delete, after the record says that it
+  was deleted. The driver then lets go of the history of its runs
+  ([What is kept of runs that are over](#what-is-kept-of-runs-that-are-over)).
 
 On the Artifacts page a workflow is listed under **Workflows** and opens as
 source. It is not run from there, and **Edit** is not offered: the runtime
@@ -1757,7 +1941,7 @@ workflow, so both live here:
 | `turned_off` | Where and when it was turned off, while it is off: at this computer, or on which phone. |
 | `since_version` | Whether the person, the helper or both have changed the working copy since the last version. |
 | `phones_since_version` | The paired phones the person changed it from since the last version, or accepted a suggestion on, by the names the person gave them. At most five. |
-| `deleted` | Where and when it was deleted. The record stays behind a deleted workflow. The place is missing for one deleted from the Artifacts page. |
+| `deleted` | Where and when it was deleted. The record stays behind a deleted workflow, and the history of its runs is removed because it says so. The place is missing for one deleted from the Artifacts page. It means nothing on a workflow that is still there. |
 | `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before and from which phones, what it can do that the version before could not (as sentences), and why it was kept. |
 | `proposals` | The helper's suggestions that wait: the edits, and when. |
 | `revision` | Counts saves, so an old copy is never written over a newer one. |
@@ -1781,6 +1965,9 @@ between them leaves nothing wrong:
   version that names someone who changed nothing.
 - A version is added to the artifact before the record says it is in use, so
   the version in use can always be found.
+- The record says that a workflow was deleted before the artifact is. The
+  worst case is a workflow that is still there and a note that is not
+  believed. The other way round, the history of its runs would stay for ever.
 - An accepted suggestion is applied before it is taken off the list. If
   Sovra closes in between, the suggestion is found not to fit any more and is
   taken away.
@@ -2092,7 +2279,9 @@ caller.
 - **`DeskDefinitions` is the driver's `DefinitionSource`.** It finds a version
   by hash among the kept versions, so a run that started before the latest
   turn-on still finds its own. A version never changes once kept, so the
-  last 64 asked for stay at hand.
+  last 64 asked for stay at hand. It says a workflow was deleted
+  (`deleted_among`) when the workflow is no longer there and its record says
+  so. A workflow with no record, or one that cannot be read, is not named.
 
 
 
@@ -2146,7 +2335,7 @@ step list under a reply ("Planning a workflow", "Changing a workflow").
 | Tool | Takes | Answers |
 | --- | --- | --- |
 | `workflow_list` | `find`, if wanted | Each workflow's id and name, whether it is on, whether it could be turned on as it is, and whether a change waits for the person |
-| `workflow_actions` | `find`, if wanted | The kinds of step, every action a person may pick with every input, how a value is given, what an **If** compares, the forms a start time takes, and the exact saved form of every edit |
+| `workflow_actions` | `find`, if wanted | The kinds of step, every action a person may pick with every input and what each thing it gives back is called, how a value is given, what an **If** compares, the forms a start time takes, and the exact saved form of every edit |
 | `workflow_read` | `workflow`, and `step` or `skip` if wanted | The steps as the numbered sentences a person sees, the saved form, what is still blank, every finding of the checker with its step, whether it is on or ever was, and what waits for the person |
 | `workflow_plan` | `lines`, and `assumptions` if wanted | The plan as words to show, and as data |
 | `workflow_create` | `name`, and `description` if wanted | The new, empty draft, read as `workflow_read` reads it |
@@ -2464,8 +2653,9 @@ assumed on the way to it (`assuming`), and one of:
   cut to `MAX_SAID_BYTES`; the inputs beside it are whole.
 - **Putting it back is shown and never done.** It reads as the picture's
   undo lane reads: `The way back: remove the copy "b.pdf" from "Paid".` A
-  part that comes from what the step would give back is named in brackets,
-  as there.
+  part that comes from what the step would give back is called by its name,
+  as there. A step that changes something and has no way back says so when it
+  is read back; the journal only leaves `put_back` out.
 - **Why a step was not done** is one of: it would change something
   (`changes`); it only looks something up, on another computer
   (`leaves_computer`); it only reads, and what it would read depends on a
@@ -2482,7 +2672,7 @@ a stand-in built from what its action says it gives back:
 
 | Kind of value | Stand-in |
 | --- | --- |
-| Text | Words in square brackets that say what it stands for: `[the file step 2 would give back]`, or `[what step 2 would give back]` for the whole result |
+| Text | Words in square brackets that say what it stands for: `[the text step 2 would give back]`, or `[what step 2 would give back]` for the whole result. A yes or no put into text reads `[step 2 would say whether the folder was new]` |
 | A number | 0 |
 | A yes or no | no |
 | A list | An empty list |
@@ -2614,8 +2804,8 @@ the state `would_do` with a `WouldView`:
 | `sentence` | `Would move "a.pdf" from "Inbox" into "Paid".` |
 | `because` | Why it was not done, or what the trial could not know |
 | `assuming` | One sentence for each assumed answer: "If the answer to step 2 is yes." |
-| `given` | Each input: its name, what it would be given, and for a stand-in where the real one will come from ("The real one will come from step 2.") |
-| `put_back` | What would put it back |
+| `given` | Each input: what the editor calls it, what it would be given, and for a stand-in where the real one will come from ("The real one will come from step 2.") |
+| `put_back` | What would put it back. An action that changes something and declares no way back, such as making a folder, says "This cannot be put back.", as the card does. Nothing for one that only reads |
 | `covers` | For a question: the action a yes would let through |
 | `marks` | The picture's own marks, judged for this call: cannot be undone, leaves this computer, asks you first |
 | `shortened` | Something was cut |
@@ -2724,7 +2914,7 @@ workflow yet, so nothing reaches it from a window.
 
 | Where | What it holds | Why there |
 | --- | --- | --- |
-| `sovra-core/src/workflow_files.rs` | `WorkflowFiles`, the port the seven file actions cross, with `real_folder` for a folder a person picks; `CallWatch`; `inputs_refused`; `record_may_go` | The runtime may not depend on the crate that owns local files, and that crate may not name an async runtime. A pure port is the only way across |
+| `sovra-core/src/workflow_files.rs` | `WorkflowFiles`, the port the seven file actions cross, with `look` for a question about a file and `real_folder` for a folder a person picks; `CallWatch`; `inputs_refused`; `record_may_go` | The runtime may not depend on the crate that owns local files, and that crate may not name an async runtime. A pure port is the only way across |
 | `sovra-core/src/workflow_chat.rs` | Which chat thread is a workflow's, how it is first made, how one of its lines is marked, which events show a line to an open window, and what is kept when a window saves its copy | The action that writes a line and the screen that opens the chat must find the same thread |
 | `sovra-files/src/workflow_files/` | `LocalWorkflowFiles`: the file actions on this computer's disks | File IO belongs to the adapter that already opens folders without following links |
 | `sovra-runtime/src/workflow_actions/` | `BuiltinActionRunner`: every action, its deadline, and the notification, chat and note actions | The inbox, saved chats and the artifact library are owned by the runtime, and only the runtime may wait |
@@ -2961,13 +3151,25 @@ own records as they were.
   copied under a working name, put on the disk, given its name, and only then
   taken out of the folder it came from. If that last step fails the answer is
   "cannot tell", and the reason says the file is in both folders.
+- **What is removed is what was read.** Directly before the original of such a
+  move is removed, it is compared with what was opened: the same file, the same
+  size and date, and on Linux and macOS the same time of its last change, which
+  no program can set back. When anything differs nothing is removed. Both files
+  stay, the answer is "cannot tell", and the reason says that the first one
+  changed while it was being moved. When an earlier call left the file in both
+  folders, the original is read again first and must still have the fingerprint
+  of what was copied. A copy that is taken back is compared in the same way.
+  Where a move gives the file a second name and then removes the first, the
+  first name must still be that same file.
 - **The fingerprint is `b3-<size in bytes>-<BLAKE3 hash of the content>`.**
   It is the same for the same content wherever the file is and whatever it is
   called, and different as soon as one byte is. Nothing about dates or places
   is in it: a file that was moved to another disk and back is still the file,
   and two invoices of the same size saved in the same second are not. An undo
   reads the whole file again and acts only when the fingerprint matches;
-  otherwise it says the file has changed since.
+  otherwise it says the file has changed since. A step that a person said yes to
+  does the same with the mark the question holds, so such a copy reads its file
+  twice: once before anything is written, and once as it is copied.
 - **`files.list` keeps only the first 500 names in order while it walks the
   folder**, so a folder of a million files costs no more memory than a small
   one. A name that is not text is left out.
@@ -3155,7 +3357,7 @@ sentence (`StartAnswer::words`):
 | The driver said | `StartAnswer` | The sentence |
 | --- | --- | --- |
 | Started | `Started { run }` | "It has started." |
-| Queued | `Queued { run }` | "Waiting for its turn." |
+| Queued | `Queued { run }` | "Waiting for its turn." The run itself says when what it waits for was stopped (`RunWatch::status`) |
 | Already started by this press | `AlreadyStarted { run }` | "This run had already started." |
 | Skipped | `Skipped` | "A run of this workflow is still going, so this one was skipped." |
 | Not run | `NotRun { kind, why }` | The limit that was reached, or "Every workflow is stopped until you let them run again." |

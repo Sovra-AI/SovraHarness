@@ -40,7 +40,7 @@ use crate::workflows::effects::{
 use crate::workflows::run::LimitHit;
 use crate::workflows::shown::in_quotes;
 use crate::workflows::summary::{
-    Said, action_words, call_words, field_words, not_known, value_in, way_back_words,
+    Called, MadeBy, Said, action_words, call_words, not_known, value_said, way_back_words,
 };
 
 /// What a trial run records about one action when it starts: what it needs
@@ -991,7 +991,7 @@ impl Walk<'_> {
 
     /// What putting `step` back would do, as the picture's undo lane words
     /// it: the undo action read out with what the step was given, and with
-    /// each part of what the step would give back named in brackets.
+    /// each part of what the step would give back called by its name.
     fn put_back_words(&self, step: &StepId, undo: &UndoDeclaration, call: &Covered) -> String {
         let known = self
             .head
@@ -1009,27 +1009,14 @@ impl Walk<'_> {
             || not_known(&undo.action),
             |action| {
                 action_words(&action.sentence, |name| match undo.inputs.get(name)? {
-                    UndoSource::Input(given) => {
-                        let value = call.inputs.get(given)?;
-                        let stand_in = call.stand_ins.get(given);
-                        Some(Said {
-                            words: stand_in
-                                .and_then(|stand_in| stand_in.shown_as.clone())
-                                .unwrap_or_else(|| value_in(value, specs.get(name))),
-                            yes: match value {
-                                Value::YesNo(yes) if stand_in.is_none() => Some(*yes),
-                                Value::YesNo(_)
-                                | Value::Text(_)
-                                | Value::Number(_)
-                                | Value::List(_)
-                                | Value::Record(_) => None,
-                            },
-                        })
-                    }
-                    UndoSource::Result(field) => Some(Said {
-                        words: format!("[{} from {}]", field_words(field), self.named(step)),
-                        yes: None,
-                    }),
+                    UndoSource::Input(given) => Some(value_said(
+                        call.inputs.get(given)?,
+                        specs.get(name),
+                        call.stand_ins.get(given),
+                    )),
+                    UndoSource::Result(field) => Some(Said::gave_back(
+                        Called::of(self.made_by(step), field).with_step(&self.named(step)),
+                    )),
                 })
             },
         );
@@ -1269,12 +1256,21 @@ impl Walk<'_> {
     /// The words that stand in for the result `reference` names:
     /// `[the file step 2 would give back]`.
     pub(super) fn stand_in_words(&self, reference: &Reference) -> String {
-        stand_in_text(&self.named(&reference.step), &reference.field)
+        stand_in_text(
+            self.made_by(&reference.step),
+            &self.named(&reference.step),
+            &reference.field,
+        )
     }
 
     /// What stands in for the result of `step`, which would be of `shape`.
     fn stand_in_for(&self, step: &StepId, shape: &Shape) -> Value {
-        stand_in(shape, &self.named(step), &mut Vec::new())
+        stand_in(
+            shape,
+            self.made_by(step),
+            &self.named(step),
+            &mut Vec::new(),
+        )
     }
 
     /// The stand-in `input` rests on, when it rests on one. Always `None`
@@ -1313,9 +1309,9 @@ impl Walk<'_> {
 /// are, which is why a trial tracks stand-ins by step and never lets one be
 /// read out as a value. The result is of the declared shape, so the steps
 /// after it take it as they would take the real one.
-fn stand_in(shape: &Shape, named: &str, field: &mut Vec<String>) -> Value {
+fn stand_in(shape: &Shape, made_by: MadeBy<'_>, named: &str, field: &mut Vec<String>) -> Value {
     match shape {
-        Shape::Text => Value::Text(stand_in_text(named, field)),
+        Shape::Text => Value::Text(stand_in_text(made_by, named, field)),
         Shape::Number => Value::number(0),
         Shape::YesNo => Value::YesNo(false),
         Shape::List(_) => Value::List(Vec::new()),
@@ -1324,7 +1320,7 @@ fn stand_in(shape: &Shape, named: &str, field: &mut Vec<String>) -> Value {
                 .iter()
                 .map(|(name, shape)| {
                     field.push(name.clone());
-                    let value = stand_in(shape, named, field);
+                    let value = stand_in(shape, made_by, named, field);
                     field.pop();
                     (name.clone(), value)
                 })
@@ -1336,10 +1332,10 @@ fn stand_in(shape: &Shape, named: &str, field: &mut Vec<String>) -> Value {
 /// `[the file step 2 would give back]`, and `[what step 2 would give back]`
 /// for the whole result. It holds no letter a file name may not hold, so it
 /// passes for the kind of text it replaces.
-fn stand_in_text(named: &str, field: &[String]) -> String {
+fn stand_in_text(made_by: MadeBy<'_>, named: &str, field: &[String]) -> String {
     if field.is_empty() {
         format!("[what {named} would give back]")
     } else {
-        format!("[{} {named} would give back]", field_words(field))
+        format!("[{}]", Called::of(made_by, field).not_given(named))
     }
 }

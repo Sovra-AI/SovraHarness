@@ -9,7 +9,9 @@
 //! - one timer for the whole driver ([`timers`]), which sleeps until the
 //!   earliest moment any run must be looked at again;
 //! - taking over the runs an earlier Sovra left unfinished;
-//! - stopping one run, every run of one workflow, or everything.
+//! - stopping one run, every run of one workflow, or everything;
+//! - letting go of runs that are over ([`history`]): the oldest of a workflow
+//!   that has more than are kept, and all of one that was deleted.
 //!
 //! Everything it needs arrives through [`DriverPorts`]. It names no database,
 //! carries out no action itself, and reads no clock but the one it is given.
@@ -21,22 +23,24 @@ mod control;
 mod copies;
 mod driver;
 mod gate;
+mod history;
 mod run;
 mod signals;
 mod timers;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sovra_core::workflow_runs::EverythingStopped;
+use sovra_core::workflow_runs::{EverythingStopped, WAITS_FOR_A_STOPPED_RUN};
 use sovra_core::workflows::{
-    ActedFrom, ActionCatalogue, ActionRunner, Definition, DefinitionHash, NotRunReason, RunId,
-    RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult, TriggerEventId, Value, Who,
-    WorkflowError, WorkflowId, WorkflowStore,
+    ActedFrom, ActionCatalogue, ActionRunner, Definition, DefinitionHash, MAX_RUNS_KEPT,
+    NotRunReason, RunId, RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult,
+    TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
 };
 use sovra_core::{LocalZone, Timestamp};
+use tokio::sync::Notify;
 
 pub use driver::{Notices, Stopped, StoppedEverything, WorkflowDriver};
 
@@ -54,12 +58,29 @@ pub trait DefinitionSource: Send + Sync {
         workflow: &WorkflowId,
         hash: DefinitionHash,
     ) -> Result<Option<Arc<Definition>>, WorkflowError>;
+
+    /// Which of `workflows` a person deleted.
+    ///
+    /// Everything kept of the runs of a workflow named here is removed for
+    /// good. So only one that is known to have been deleted is named: one
+    /// that cannot be read, or that was never heard of, is left out, and a
+    /// source that cannot tell just now says so with an error.
+    async fn deleted_among(
+        &self,
+        workflows: BTreeSet<WorkflowId>,
+    ) -> Result<BTreeSet<WorkflowId>, WorkflowError>;
+
+    /// Returns once a workflow was deleted since this last returned. Dropping
+    /// it before then misses nothing. Only the driver listens here.
+    async fn one_was_deleted(&self);
 }
 
 /// Workflow versions kept in memory.
 #[derive(Debug, Default)]
 pub struct MemoryDefinitions {
     kept: Mutex<BTreeMap<(WorkflowId, DefinitionHash), Arc<Definition>>>,
+    deleted: Mutex<BTreeSet<WorkflowId>>,
+    one_was_deleted: Notify,
 }
 
 impl MemoryDefinitions {
@@ -75,6 +96,19 @@ impl MemoryDefinitions {
             .unwrap_or_else(PoisonError::into_inner)
             .insert((definition.id.clone(), hash), Arc::new(definition));
         hash
+    }
+
+    /// Forgets every version of this workflow and says that it was deleted.
+    pub fn delete(&self, workflow: &WorkflowId) {
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(id, _), _| id != workflow);
+        self.deleted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(workflow.clone());
+        self.one_was_deleted.notify_one();
     }
 }
 
@@ -92,6 +126,18 @@ impl DefinitionSource for MemoryDefinitions {
             .get(&(workflow.clone(), hash))
             .cloned())
     }
+
+    async fn deleted_among(
+        &self,
+        workflows: BTreeSet<WorkflowId>,
+    ) -> Result<BTreeSet<WorkflowId>, WorkflowError> {
+        let deleted = self.deleted.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(workflows.intersection(&deleted).cloned().collect())
+    }
+
+    async fn one_was_deleted(&self) {
+        self.one_was_deleted.notified().await;
+    }
 }
 
 /// The time, read once where it is needed and passed down. The core never
@@ -101,6 +147,7 @@ impl DefinitionSource for MemoryDefinitions {
 pub struct WorkflowClock {
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
     day_start: Arc<dyn Fn(Timestamp) -> Timestamp + Send + Sync>,
+    zone: Arc<dyn Fn() -> LocalZone + Send + Sync>,
 }
 
 const DAY_MS: i64 = 86_400_000;
@@ -108,6 +155,7 @@ const DAY_MS: i64 = 86_400_000;
 impl WorkflowClock {
     /// `now` says what time it is. `day_start` gives the first instant of the
     /// person's own day that holds an instant: what "runs per day" counts from.
+    /// Moments are said in UTC until [`Self::in_zone`] says otherwise.
     pub fn new(
         now: impl Fn() -> Timestamp + Send + Sync + 'static,
         day_start: impl Fn(Timestamp) -> Timestamp + Send + Sync + 'static,
@@ -115,19 +163,33 @@ impl WorkflowClock {
         Self {
             now: Arc::new(now),
             day_start: Arc::new(day_start),
+            zone: Arc::new(LocalZone::utc),
+        }
+    }
+
+    /// The same clock, read out to a person in the zone `zone` gives. It is
+    /// asked each time, so a change of zone is seen while Sovra stays open.
+    #[must_use]
+    pub fn in_zone(self, zone: impl Fn() -> LocalZone + Send + Sync + 'static) -> Self {
+        Self {
+            zone: Arc::new(zone),
+            ..self
         }
     }
 
     /// This computer's clock, with a day that starts at midnight in the zone
     /// `zone` finds, or at midnight UTC while it finds none.
     pub fn system(zone: impl Fn() -> Option<LocalZone> + Send + Sync + 'static) -> Self {
-        Self::new(crate::schedules::now, move |at| {
+        let zone = Arc::new(move || zone().unwrap_or_else(|| LocalZone::unknown(0)));
+        let here = Arc::clone(&zone);
+        let day_start = move |at: Timestamp| {
             // Minutes east of UTC at that moment. A day on which the clocks
             // change is an hour out at one end, which a daily count can bear.
-            let east = zone().map_or(0, |zone| i64::from(zone.offset_minutes_at(at))) * 60_000;
+            let east = i64::from(here().offset_minutes_at(at)) * 60_000;
             let local = at.0.saturating_add(east);
             Timestamp(local.saturating_sub(local.rem_euclid(DAY_MS)) - east)
-        })
+        };
+        Self::new(crate::schedules::now, day_start).in_zone(move || zone())
     }
 
     pub(crate) fn now(&self) -> Timestamp {
@@ -136,6 +198,11 @@ impl WorkflowClock {
 
     pub(crate) fn day_start(&self, at: Timestamp) -> Timestamp {
         (self.day_start)(at)
+    }
+
+    /// The person's time zone as it is now.
+    pub(crate) fn zone(&self) -> LocalZone {
+        (self.zone)()
     }
 }
 
@@ -177,6 +244,10 @@ pub struct DriverSettings {
     /// How many notices a subscriber may fall behind before it is told it
     /// missed some.
     pub notices_kept: usize,
+    /// The most runs of one workflow that are kept, tries included. The ones
+    /// that started first go when it has more, and none that started today
+    /// ([`runs_to_forget`](sovra_core::workflows::runs_to_forget)).
+    pub runs_kept: u64,
 }
 
 impl Default for DriverSettings {
@@ -192,6 +263,7 @@ impl Default for DriverSettings {
             not_run_kept: 200,
             set_aside_kept: 500,
             notices_kept: 256,
+            runs_kept: MAX_RUNS_KEPT,
         }
     }
 }
@@ -354,6 +426,9 @@ pub enum RunChange {
     NeedsYou,
     Ended,
     SetAside,
+    /// Nothing is kept of the run any more: its workflow was deleted, or has
+    /// had so many runs since that this one went.
+    Forgotten,
 }
 
 /// A small note that something changed. It never holds what an entry holds:
@@ -394,6 +469,9 @@ pub struct RunSnapshot {
     /// has started nothing. Its journal alone cannot say so: it reads like a
     /// run that has just started.
     pub waiting_its_turn: bool,
+    /// It waits its turn, and everything it waits for was stopped: it starts
+    /// as soon as the last step of that is over.
+    pub after_a_stopped_run: bool,
     /// The driver is not carrying this run forward, and why.
     pub set_aside: Option<SetAside>,
     /// A trial run: the run behind **Try it**. A screen heads the whole of
@@ -414,7 +492,8 @@ impl RunSnapshot {
     /// It is the core's own sentence for the run, with the things only the
     /// driver knows said first: a run that is set aside says why, a journal
     /// that cannot be trusted says so, and a run that waits behind another
-    /// says "Waiting for its turn."
+    /// says "Waiting for its turn.", or what it waits for when that was
+    /// stopped.
     ///
     /// For a trial run every sentence this gives reads rightly under the
     /// word "Simulated": the core words a trial's ending so ("Finished.
@@ -428,7 +507,11 @@ impl RunSnapshot {
             return damage.clone();
         }
         if self.waiting_its_turn {
-            return WAITING_ITS_TURN.to_owned();
+            return if self.after_a_stopped_run {
+                WAITS_FOR_A_STOPPED_RUN.to_owned()
+            } else {
+                WAITING_ITS_TURN.to_owned()
+            };
         }
         if let Some(view) = &self.view {
             return view.status.clone();

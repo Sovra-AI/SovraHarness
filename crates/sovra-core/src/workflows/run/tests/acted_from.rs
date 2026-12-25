@@ -4,6 +4,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::time_zone::LocalZone;
 use crate::workflows::store::{RunEnding, RunIndex, RunSummary};
 use crate::workflows::testing::Trial;
 use crate::workflows::view::run_view;
@@ -194,7 +195,7 @@ fn a_no_from_a_phone_ends_the_run_and_says_so() {
             Some(&Outcome::Refused { step, by, from })
         );
         // The run read back and the list of runs say the same sentence.
-        let words = run_view(&state, &run.definition).status;
+        let words = run_view(&state, &run.definition, &LocalZone::utc()).status;
         assert_eq!(
             RunIndex::of(&state).summary,
             RunSummary::Ended {
@@ -252,7 +253,7 @@ fn a_stop_from_a_phone_is_the_stop_the_run_ends_with() {
     };
     assert_eq!(run.state().stopped(), Some(&why));
     assert_eq!(
-        run_view(&run.state(), &run.definition).status,
+        run_view(&run.state(), &run.definition, &LocalZone::utc()).status,
         "Stopping. You stopped it, from \"Sam's phone\"."
     );
     // It ends for the reason it was stopped, the place included: an ending
@@ -273,7 +274,7 @@ fn a_stop_from_a_phone_is_the_stop_the_run_ends_with() {
     run.act();
     assert_eq!(run.state().outcome(), Some(&Outcome::Stopped { why }));
     assert_eq!(
-        run_view(&run.state(), &run.definition).status,
+        run_view(&run.state(), &run.definition, &LocalZone::utc()).status,
         "You stopped it, from \"Sam's phone\"."
     );
 
