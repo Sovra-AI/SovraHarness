@@ -1,23 +1,27 @@
 //! What the window watches: the run its person opened or started last, and
-//! nothing that was done anywhere else. The orders are forced: what comes
-//! late here comes late every time, and not only on a busy computer.
+//! nothing that was done anywhere else. Whatever it watches, it is told how
+//! that ends. The orders are forced: what comes late here comes late every
+//! time, and not only on a busy computer.
 
 use super::*;
 
 /// A Sovra with two workflows that are on, and a window.
 struct Window {
     sovra: Sovra,
+    store: Arc<InMemory>,
     first: Box<WorkflowView>,
     second: Box<WorkflowView>,
 }
 
 impl Window {
     async fn open() -> Self {
-        let sovra = Sovra::ready().await;
+        let store = Arc::<InMemory>::default();
+        let sovra = Sovra::ready_with(Arc::clone(&store)).await;
         let first = sovra.asking().await;
         let second = sovra.asking().await;
         Self {
             sovra,
+            store,
             first,
             second,
         }
@@ -198,4 +202,70 @@ async fn a_start_on_a_phone_never_changes_what_the_window_watches() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     window.hears_the_end_of(&watched).await;
+}
+
+#[tokio::test]
+async fn a_run_opened_while_the_store_is_busy_is_shown_as_soon_as_it_can_be_read() {
+    for busy in [Down::Runs, Down::Questions] {
+        let window = Window::open().await;
+        window.presses_run(&window.first, "press-1");
+        let first = window.starts("press-1").await;
+        window.presses_run(&window.second, "press-2");
+        let second = window.starts("press-2").await;
+        while window.shown().await.0 != second {}
+        // Both wait for an answer, so neither has any news of its own.
+        tokio::time::sleep(GATHER * 2).await;
+
+        window.store.goes_down(busy);
+        window.sends(open(&first));
+        let not_read = window
+            .sovra
+            .told(|event| match event {
+                Event::Workflow(WorkflowEvent::Failed { message }) => Some(message.clone()),
+                _ => None,
+            })
+            .await;
+        assert!(not_read.contains("just now"), "{busy:?}: {not_read}");
+
+        // It is asked for again and again, and not more often than a store
+        // that is busy is ever asked. The person has been told once.
+        let before = window.store.rows().asked_in_vain;
+        let since = tokio::time::Instant::now();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let asked = window.store.rows().asked_in_vain - before;
+        let most = since.elapsed().as_millis() / 20 + 1;
+        assert!(asked > 0, "{busy:?}: it is given up on");
+        assert!(asked as u128 <= most, "{busy:?}: asked {asked} times");
+        assert_eq!(window.sovra.told_so_far(), [], "{busy:?}");
+
+        window.store.works_again();
+        // With the workflow it was made from, as whenever a run is opened.
+        let shown = window
+            .sovra
+            .told(|event| match event {
+                Event::Workflow(WorkflowEvent::Run { run, made_from }) => {
+                    Some((run.run.clone(), made_from.is_some()))
+                }
+                _ => None,
+            })
+            .await;
+        assert_eq!(shown, (first.clone(), true), "{busy:?}");
+        window.hears_the_end_of(&first).await;
+    }
+}
+
+#[tokio::test]
+async fn a_run_that_is_not_there_is_said_to_be_gone_and_is_not_asked_for_again() {
+    let window = Window::open().await;
+    window.sends(open(&RunId::from("run-nobody-made")));
+    let refusal = window
+        .sovra
+        .told(|event| match event {
+            Event::Workflow(WorkflowEvent::Refused(refusal)) => Some(refusal.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(refusal.kind, WhyNot::Gone);
+    tokio::time::sleep(GATHER * 2).await;
+    assert_eq!(window.sovra.told_so_far(), []);
 }

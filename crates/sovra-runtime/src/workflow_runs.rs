@@ -1137,6 +1137,11 @@ impl Service {
         let driver = driver.clone();
         let mut again = Marked::default();
         let asked = |shown| marked.asked.contains(&shown);
+        // A run that is opened comes with the workflow it was made from, also
+        // when it can only be read later.
+        if asked(Shown::Run) {
+            self.told_from = None;
+        }
         let open = match driver.open_questions().await {
             Ok(open) => open,
             Err(error) => {
@@ -1148,10 +1153,19 @@ impl Service {
                         })
                         .await;
                 }
-                self.read_again(Marked {
-                    asked: BTreeSet::new(),
-                    ..marked
-                });
+                // Whoever asked has been told, and is not told so again. What
+                // they asked for is still wanted.
+                if asked(Shown::Run) {
+                    again.runs.extend(self.watched.run().cloned());
+                }
+                if asked(Shown::Runs) {
+                    again.workflows.extend(self.listed.clone());
+                }
+                again.runs.extend(marked.runs);
+                again.workflows.extend(marked.workflows);
+                again.everything = marked.everything;
+                again.every_workflow = marked.every_workflow;
+                self.read_again(again);
                 return;
             }
         };
@@ -1164,7 +1178,7 @@ impl Service {
                 Ok((watched, made_from)) => {
                     // The workflow it was made from never changes, so it is
                     // sent with the answer and not with every bit of news.
-                    let first = asked(Shown::Run) || self.told_from.as_ref() != Some(&run);
+                    let first = self.told_from.as_ref() != Some(&run);
                     self.told_from = Some(run);
                     self.parts
                         .tell(WorkflowEvent::Run {
@@ -1173,17 +1187,19 @@ impl Service {
                         })
                         .await;
                 }
-                Err(error) if asked(Shown::Run) => {
-                    self.watched.gone();
-                    let command = WorkflowCommand::OpenRun { run };
-                    self.parts.tell(not_done(&command, &error, false)).await;
-                }
-                // Nobody is waiting to hear, and a run that is not there
-                // will not be there next time either.
-                Err(DriverError::Workflow(WorkflowError::NotFound(_))) => self.watched.gone(),
                 Err(error) => {
-                    tracing::warn!(%error, "the watched run could not be read");
-                    again.runs.insert(run);
+                    // A run that is not there will not be there next time
+                    // either. Any other stays the one that is watched.
+                    if matches!(&error, DriverError::Workflow(WorkflowError::NotFound(_))) {
+                        self.watched.gone();
+                    } else {
+                        tracing::warn!(%error, "the watched run could not be read");
+                        again.runs.insert(run.clone());
+                    }
+                    if asked(Shown::Run) {
+                        let command = WorkflowCommand::OpenRun { run };
+                        self.parts.tell(not_done(&command, &error, false)).await;
+                    }
                 }
             }
         }
@@ -1200,13 +1216,13 @@ impl Service {
                         })
                         .await;
                 }
-                Err(error) if asked(Shown::Runs) => {
-                    let command = WorkflowCommand::ListRuns { workflow };
-                    self.parts.tell(not_done(&command, &error, false)).await;
-                }
                 Err(error) => {
                     tracing::warn!(%error, "a workflow's runs could not be read");
-                    again.workflows.insert(workflow);
+                    again.workflows.insert(workflow.clone());
+                    if asked(Shown::Runs) {
+                        let command = WorkflowCommand::ListRuns { workflow };
+                        self.parts.tell(not_done(&command, &error, false)).await;
+                    }
                 }
             }
         }

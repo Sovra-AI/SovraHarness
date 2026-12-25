@@ -3452,6 +3452,11 @@ instead of guessing. What changed and could not be read is read again after
 the driver's own pause for a store that is busy (`retry_nap`, five seconds),
 so a run that ended meanwhile is not shown as going for good.
 
+**Whatever the window watches, it is told how that ends.** A run that was opened
+stays the one that is watched when it cannot be read just now, or when the open
+questions cannot. The person is told once that it could not be read, and it is
+shown as soon as it can be. Only a run that Sovra does not have is given up on.
+
 ### For whoever asks without a window
 
 `WorkflowRuns::reader()` gives a `RunsReader`: the same service, for whoever

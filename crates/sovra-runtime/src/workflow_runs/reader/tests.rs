@@ -2,7 +2,7 @@
 //! memory: the answer goes to whoever asked, the screens hear what they
 //! always hear, and nothing the window watches is moved.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -22,7 +22,7 @@ use super::*;
 use crate::artifacts::ArtifactRuntime;
 use crate::workflow_desk::WorkflowDesk;
 use crate::workflow_runs::{
-    BringUp, WorkflowRuns, WorkflowStoreGiver, WorkflowStoreTaker, workflow_store_handoff,
+    BringUp, GATHER, WorkflowRuns, WorkflowStoreGiver, WorkflowStoreTaker, workflow_store_handoff,
 };
 use crate::workflows::DriverSettings;
 
@@ -39,8 +39,20 @@ struct Kept {
     index: RunIndex,
 }
 
+/// What the store cannot do, until the test says that it can again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Down {
+    /// No run can be read.
+    Runs,
+    /// Nobody can be told which questions are open.
+    Questions,
+}
+
 #[derive(Default)]
 struct Rows {
+    down: BTreeSet<Down>,
+    /// How often somebody asked for what the store could not give.
+    asked_in_vain: usize,
     owners: u64,
     runs: BTreeMap<RunId, Kept>,
     used: BTreeMap<(WorkflowId, TriggerEventId), RunId>,
@@ -53,6 +65,24 @@ struct InMemory(Mutex<Rows>);
 impl InMemory {
     fn rows(&self) -> MutexGuard<'_, Rows> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn goes_down(&self, what: Down) {
+        self.rows().down.insert(what);
+    }
+
+    fn works_again(&self) {
+        self.rows().down.clear();
+    }
+
+    /// Fails while `what` is down.
+    fn give(&self, what: Down) -> Result<(), WorkflowError> {
+        let mut rows = self.rows();
+        if rows.down.contains(&what) {
+            rows.asked_in_vain += 1;
+            return Err(WorkflowError::Backend("the test broke it".to_owned()));
+        }
+        Ok(())
     }
 
     fn listed(&self, workflow: &WorkflowId) -> Vec<RunListing> {
@@ -128,6 +158,7 @@ impl WorkflowStore for InMemory {
     }
 
     async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
+        self.give(Down::Runs)?;
         self.rows()
             .runs
             .get(run)
@@ -175,6 +206,7 @@ impl WorkflowStore for InMemory {
     }
 
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
+        self.give(Down::Questions)?;
         Ok(self
             .rows()
             .runs
@@ -290,9 +322,12 @@ impl Sovra {
 
     /// One that has read back what was left, which is nothing.
     async fn ready() -> Self {
-        let sovra = Self::start(Some(WorkflowStoreTaker::ready(Arc::new(
-            InMemory::default(),
-        ))));
+        Self::ready_with(Arc::default()).await
+    }
+
+    /// The same, with a store the test holds too.
+    async fn ready_with(store: Arc<InMemory>) -> Self {
+        let sovra = Self::start(Some(WorkflowStoreTaker::ready(store)));
         sovra
             .told(|event| {
                 matches!(event, Event::Workflow(WorkflowEvent::Standing(_))).then_some(())
