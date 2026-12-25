@@ -1305,7 +1305,7 @@ mod tests {
                 ask: "Replace a file that is there?".to_owned()
             })),
             "1. Do: move \"a.pdf\" from \"Inbox\" into \"Paid\", replacing any file of that name \
-             already there if (Replace a file that is there?) is yes."
+             already there if (to fill in: \"Replace a file that is there?\") is yes."
         );
 
         assert_eq!(

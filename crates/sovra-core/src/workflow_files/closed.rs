@@ -421,7 +421,7 @@ mod tests {
                 assert_eq!(closed_by_name(&location), Some(closed), "{location}");
             }
             assert!(some, "{os:?} has closed folders");
-            assert!(!closed_on_the_whole_computer(os).is_empty());
+            assert_ne!(closed_on_the_whole_computer(os), [""; 0]);
         }
         for (name, closed) in ONLY_IN_A_HOME_FOLDER {
             assert_eq!(closed_by_name(name), Some(closed), "{name}");
