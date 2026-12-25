@@ -11,11 +11,13 @@
 //! ([`FlowCanvas`]) under **Flow** and the step list ([`StepsList`]) under
 //! **Steps**, the step editor ([`StepEditor`]) that opens beside them or in
 //! their place (`editing.rs`), the sheets that open inside the pane
-//! (`sheets.rs`), and trying, running and stopping the workflow (`running.rs`).
+//! (`sheets.rs`), trying, running and stopping the workflow (`running.rs`), and a run on
+//! screen, live or over (`run_view.rs`).
 
 mod bands;
 mod editing;
 mod header;
+mod run_view;
 mod running;
 mod sheets;
 
@@ -202,6 +204,10 @@ enum Reveal {
     Refusal,
     /// The step editor, which just opened or just said why not.
     Editor,
+    /// How the run that just started stands.
+    Run,
+    /// The step of a run that was just picked in the picture.
+    RunStep,
 }
 
 /// What the shell does after the pane has seen an event.
@@ -260,6 +266,8 @@ pub(crate) struct WorkflowPane {
     renaming: bool,
     /// Trying and running it: the press that waits, the run on screen.
     running: running::Running,
+    /// What the picture and the list show now.
+    drawn: run_view::Drawn,
     name_input: Entity<InputState>,
     /// What just happened, said quietly: "Saved".
     happened: Option<String>,
@@ -334,6 +342,7 @@ impl WorkflowPane {
             more_open: false,
             renaming: false,
             running: running::Running::new(launch),
+            drawn: run_view::Drawn::default(),
             name_input,
             happened: None,
             problem: None,
@@ -704,9 +713,6 @@ impl WorkflowPane {
         self.shown = Some(view.hash);
         let scene = layout(&view.definition, &self.catalogue, &self.zone);
         let there = |step: &StepId| view.definition.find(step).is_some();
-        if self.selected.as_ref().is_some_and(|step| !there(step)) {
-            self.selected = None;
-        }
         match &self.sheet {
             Sheet::Versions {
                 restore: Some(version),
@@ -720,16 +726,16 @@ impl WorkflowPane {
             | Sheet::UseVersion { .. }
             | Sheet::HelperBuilt { .. } => {}
         }
-        let selected = self.selected.clone();
         let places = scene
             .drop_targets
             .iter()
             .map(|target| (target.slot.clone(), target.name.clone()))
             .collect();
-        self.list.update(cx, |list, cx| {
-            list.set_workflow(&view.definition, &view.sentences, &view.report, &scene, cx);
-            list.set_selected(selected.clone(), cx);
-        });
+        // A run that is looked at stays where it is: it shows the workflow it
+        // was made from.
+        if self.drawn == run_view::Drawn::Working {
+            self.draw_working(view, scene, cx);
+        }
         let zone = self.zone.clone();
         let unfinished = self.unfinished.remove(&view.id);
         let taken_up = unfinished.is_some();
@@ -776,10 +782,6 @@ impl WorkflowPane {
             self.part_gone = gone;
             self.keyboard = Some(self.tab_keyboard(cx));
         }
-        self.canvas.update(cx, |canvas, cx| {
-            canvas.set_scene(scene, cx);
-            canvas.set_selected(selected, cx);
-        });
         if taken_up && let Some(EditorSubject::Step(step)) = self.editor.read(cx).subject().cloned()
         {
             // The step that is open again is marked again.
@@ -880,7 +882,9 @@ impl WorkflowPane {
             return;
         }
         self.in_flight.push_back(InFlight { from_editor, adds });
-        if let Some((applied, lines, scene)) = ahead {
+        if let Some((applied, lines, scene)) =
+            ahead.filter(|_| self.drawn == run_view::Drawn::Working)
+        {
             self.list.update(cx, |list, cx| {
                 list.set_workflow(&applied.definition, &lines, &applied.report, &scene, cx);
             });
@@ -890,6 +894,14 @@ impl WorkflowPane {
     }
 
     fn picture_event(&mut self, event: &FlowCanvasEvent, cx: &mut Context<Self>) {
+        if self.looking_at_a_run() {
+            // A run is looked at and not worked on: a step says what it did.
+            if let FlowCanvasEvent::OpenStep { step } = event {
+                self.select(Some(step.clone()), cx);
+                self.reveal.set(Some(Reveal::RunStep));
+            }
+            return;
+        }
         match event {
             FlowCanvasEvent::MoveStep { step, to } => self.edit(
                 vec![Edit::MoveStep {
@@ -1203,11 +1215,25 @@ impl WorkflowPane {
             parts.push((Some(Reveal::Sheet), self.sheet(view, cx)));
             return parts;
         }
-        parts.extend(Self::proposal_band(view, cx).map(|band| (None, band)));
-        parts.extend(Self::changes_band(view, cx).map(|band| (None, band)));
+        parts.extend(
+            self.run_card(view, cx)
+                .map(|card| (Some(Reveal::Run), card)),
+        );
+        // What waits for an answer about the workflow itself waits until the
+        // run on screen is over.
+        if !self.watching_one_go(cx) {
+            parts.extend(Self::proposal_band(view, cx).map(|band| (None, band)));
+            parts.extend(Self::changes_band(view, cx).map(|band| (None, band)));
+        }
         let editing = self.editing(cx);
-        parts.push((None, self.tab_row(cx)));
-        parts.push((editing.then_some(Reveal::Editor), self.tab_body(cx)));
+        if self.has_steps_to_show(cx) {
+            parts.push((None, self.tab_row(cx)));
+            parts.push((editing.then_some(Reveal::Editor), self.tab_body(cx)));
+            // Beside the picture where there is room, and under it here.
+            if !self.has_room_beside() {
+                parts.extend(self.run_step(cx).map(|step| (Some(Reveal::RunStep), step)));
+            }
+        }
         // A refusal the editor shows beside its field is not said twice.
         if let Some(refusal) = refusal
             .filter(|refusal| refusal.asked == Asked::Edit && self.refused == Refused::UnderTheTab)
@@ -1233,6 +1259,7 @@ impl WorkflowPane {
 
 impl Render for WorkflowPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.settle_drawing(cx);
         self.place_keyboard(window, cx);
         self.fit_editor(cx);
         self.note_bands(cx);
@@ -1314,7 +1341,7 @@ impl Render for WorkflowPane {
                     return;
                 }
                 // A name being typed has its own Undo.
-                if pane.renaming || held.alt || !held.secondary(cx) {
+                if pane.renaming || pane.looking_at_a_run() || held.alt || !held.secondary(cx) {
                     return;
                 }
                 let can = pane

@@ -96,7 +96,7 @@ impl WorkflowPane {
 
     /// Whether the pane has room for the editor beside the picture or the
     /// list. Where it has not, the editor takes their place.
-    fn has_room_beside(&self) -> bool {
+    pub(super) fn has_room_beside(&self) -> bool {
         self.width_class >= WidthClass::Expanded
     }
 
@@ -140,6 +140,13 @@ impl WorkflowPane {
     }
 
     pub(super) fn list_event(&mut self, event: &StepsListEvent, cx: &mut Context<Self>) {
+        if self.looking_at_a_run() {
+            // The list says everything about a step of a run under it.
+            if let StepsListEvent::SelectStep { step } | StepsListEvent::OpenStep { step } = event {
+                self.select(Some(step.clone()), cx);
+            }
+            return;
+        }
         match event {
             StepsListEvent::SelectStep { step } => {
                 // The picture marks the same step, and an editor that is open
@@ -494,6 +501,7 @@ impl WorkflowPane {
             .flex_basis(t.workflow.pane_picture_min_height)
             .children(looked_at)
             .children(editor)
+            .children(beside.then(|| self.run_step(cx)).flatten())
             .into_any_element()
     }
 }

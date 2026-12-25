@@ -57,6 +57,11 @@ pub(super) const fn mark_icon(mark: Mark) -> IconName {
     state::mark_icon(mark)
 }
 
+/// The colour of a state's icon. The word beside it says the same.
+pub(super) fn state_ink(state: StepState, cx: &App) -> Hsla {
+    boxes::tone_ink(state.tone(), cx)
+}
+
 /// What the person did in the picture. The picture has changed nothing: the
 /// page that owns it makes the edit, then gives the picture the new scene.
 #[derive(Debug, Clone, PartialEq, Eq)]

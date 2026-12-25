@@ -75,7 +75,7 @@ impl StepState {
         }
     }
 
-    pub(super) const fn icon(self) -> IconName {
+    pub(in crate::workflow_panel) const fn icon(self) -> IconName {
         match self {
             Self::NotReached => IconName::CircleDashed,
             Self::Waiting => IconName::Clock,

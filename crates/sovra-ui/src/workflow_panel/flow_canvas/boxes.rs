@@ -97,7 +97,7 @@ impl Sizes {
     }
 }
 
-fn tone_ink(tone: Tone, cx: &App) -> Hsla {
+pub(super) fn tone_ink(tone: Tone, cx: &App) -> Hsla {
     let theme = cx.theme();
     match tone {
         Tone::Quiet => design::tokens(cx).text_secondary,

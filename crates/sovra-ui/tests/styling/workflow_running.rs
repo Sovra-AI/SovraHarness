@@ -17,11 +17,12 @@ use sovra_core::workflow_desk::{
 };
 use sovra_core::workflow_runs::{
     MadeFrom, NotTried, RunRow, RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat,
-    TryAnswer, WorkflowCommand, WorkflowEvent, WorkflowRuns, may_try_now,
+    TryAnswer, WhyNot, WorkflowCommand, WorkflowEvent, WorkflowRuns, may_try_now,
 };
 use sovra_core::workflows::{
-    ClockTime, DefinitionHash, Edit, RunId, StartTime, StepState, StepView, When, builtin_actions,
-    check,
+    BuiltinAction, ClockTime, DefinitionHash, Edit, Mark, RunId, StartTime, StartedBy, StepState,
+    StepView, TrialNote, TrialNoteKind, TrialResult, When, WouldInput, WouldKind, WouldView,
+    builtin_actions, check,
 };
 use sovra_core::{Command, Event, Timestamp};
 use sovra_ui::design;
@@ -31,7 +32,7 @@ use super::workflow_building::{
     tab_reaches, there, unfinished, wait, wheel,
 };
 use super::workflow_editing::{connect_phone, phone_sends};
-use super::workflow_sample::say;
+use super::workflow_sample::{INBOX, PAID, act, ask, say, text};
 
 const WIDE: (f32, f32, u16) = (1600., 1000., 100);
 
@@ -404,7 +405,7 @@ fn what_is_typed_is_saved_before_it_is_tried(cx: &mut TestAppContext) {
     let edit = Edit::SetInput {
         step: step("hello"),
         input: "text".to_owned(),
-        give: super::workflow_sample::text("Good evening"),
+        give: text("Good evening"),
     };
     assert_eq!(
         everything(&desk),
@@ -428,7 +429,9 @@ fn what_is_typed_is_saved_before_it_is_tried(cx: &mut TestAppContext) {
     hear(
         &desk,
         cx,
-        WorkflowEvent::Refused(try_now(&model, before, 1).refused("Try again tomorrow.")),
+        WorkflowEvent::Refused(
+            try_now(&model, before, 1).refused(WhyNot::Limit, "Try again tomorrow."),
+        ),
     );
 
     // A change that is refused is not tried behind the person's back.
@@ -482,6 +485,7 @@ fn a_try_that_is_refused_says_why_and_what_to_fix_once(cx: &mut TestAppContext) 
         &desk,
         cx,
         WorkflowEvent::Refused(try_now(&model, hash, 2).refused_until(NotTried {
+            kind: WhyNot::NotReady,
             reason: "This workflow is not ready to be tried.".to_owned(),
             to_fix: vec!["Step 9 is upside down.".to_owned()],
         })),
@@ -515,6 +519,7 @@ fn a_run_that_did_not_start_says_so_beside_the_button(cx: &mut TestAppContext) {
     for (n, answer) in [
         StartAnswer::Skipped,
         StartAnswer::NotRun {
+            kind: WhyNot::Limit,
             why: "It has run 50 times today, which is its limit.".to_owned(),
         },
     ]
@@ -555,6 +560,376 @@ fn a_run_that_did_not_start_says_so_beside_the_button(cx: &mut TestAppContext) {
         );
         assert!(!disabled(window, "workflow-run"));
     });
+}
+
+// ---------------------------------------------------------------------------
+// A run on screen
+// ---------------------------------------------------------------------------
+
+/// Lists a folder, asks, moves a file, and says so.
+fn mover() -> Model {
+    never_tried(&[
+        add(
+            0,
+            act("look", BuiltinAction::FilesList, &[("folder", text(INBOX))]),
+        ),
+        add(1, ask("sure", "Move it?")),
+        add(
+            2,
+            act(
+                "move",
+                BuiltinAction::FilesMove,
+                &[
+                    ("file", text("a.pdf")),
+                    ("from", text(INBOX)),
+                    ("into", text(PAID)),
+                ],
+            ),
+        ),
+        add(3, say("tell", "All moved")),
+    ])
+}
+
+/// The try of [`mover`] once its question was answered: the folder was really
+/// listed, and the move was shown.
+fn tried_mover(model: &Model) -> RunWatch {
+    let mut run = watch(model, "t1", true);
+    run.steps[0].state = StepState::Done;
+    run.steps[0].tries = 1;
+    run.steps[0].started_at = Some(Timestamp(1_800_000_000_000));
+    run.steps[0].ended_at = Some(Timestamp(1_800_000_002_000));
+    run.steps[1].state = StepState::Done;
+    run.steps[2].state = StepState::WouldDo;
+    run.steps[2].would = Some(WouldView {
+        kind: WouldKind::Do,
+        sentence: "Would move \"a.pdf\" from \"Inbox\" into \"Paid\".".to_owned(),
+        because: "A try changes nothing.".to_owned(),
+        assuming: vec!["If the answer to step 2 is yes.".to_owned()],
+        given: vec![
+            WouldInput {
+                name: "file".to_owned(),
+                shown: "[a stand-in]".to_owned(),
+                comes_from: Some("The real one will come from step 1.".to_owned()),
+            },
+            WouldInput {
+                name: "into".to_owned(),
+                shown: PAID.to_owned(),
+                comes_from: None,
+            },
+        ],
+        put_back: Some(
+            "The way back: move \"a.pdf\" back out of \"Paid\" into \"Inbox\".".to_owned(),
+        ),
+        covers: None,
+        marks: vec![Mark::AsksYouFirst],
+        shortened: true,
+    });
+    run
+}
+
+/// Starts looking at `run`, as opening its workflow does for one that is going.
+fn look_at(desk: &Desk, cx: &mut TestAppContext, model: &Model, run: RunWatch) {
+    let going = RunRow {
+        trial: run.trial,
+        ..row(run.run.as_str(), 100)
+    };
+    desk.open(cx, model);
+    hear(desk, cx, page(model, vec![going]));
+    assert_eq!(
+        asked(desk),
+        [WorkflowCommand::OpenRun {
+            run: run.run.clone()
+        }]
+    );
+    hear(desk, cx, opened(model, run));
+}
+
+fn news(desk: &Desk, cx: &mut TestAppContext, run: RunWatch) {
+    hear(
+        desk,
+        cx,
+        WorkflowEvent::Run {
+            run: Box::new(run),
+            made_from: None,
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn a_try_shows_what_each_step_would_do_in_the_list_and_beside_the_picture(cx: &mut TestAppContext) {
+    // Wide enough for a step beside the picture, and tall enough for the
+    // whole of any step.
+    let desk = desk(cx, (2560., 3000., 100), ThemeMode::Dark);
+    let model = mover();
+    let mut run = watch(&model, "t1", true);
+    run.steps[0].state = StepState::Running;
+    look_at(&desk, cx, &model, run);
+    click(&desk, cx, "workflow-tab-steps");
+    let states = |window: &Window| {
+        ["look", "sure", "move", "tell"]
+            .map(|step| label(window, format!("workflow-steps-state-{step}")))
+    };
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-run"), "Simulated");
+        assert_eq!(label(window, "workflow-run-status"), "Running.");
+        assert_eq!(
+            label(window, "workflow-run-simulated"),
+            "This is a try. Nothing is changed and nothing is sent."
+        );
+        assert_eq!(
+            states(window),
+            ["Running", "Not reached", "Not reached", "Not reached"]
+        );
+        // It is looked at and not worked on.
+        assert!(!there(window, "workflow-steps-handle-look"));
+        assert!(!there(window, "workflow-steps-actions-look"));
+        assert!(disabled(window, "workflow-undo"));
+    });
+
+    // It goes on, and every line follows.
+    let run = tried_mover(&model);
+    news(&desk, cx, run.clone());
+    let detail = |window: &Window, prefix: &str| {
+        [
+            "would",
+            "because",
+            "assumes-0",
+            "given-0",
+            "given-0-from",
+            "given-1",
+            "way-back",
+            "cut",
+        ]
+        .map(|part| label(window, format!("{prefix}-{part}")))
+    };
+    let would = [
+        "Would move \"a.pdf\" from \"Inbox\" into \"Paid\".",
+        "A try changes nothing.",
+        "Assumes: If the answer to step 2 is yes.",
+        "File: [a stand-in]",
+        "The real one will come from step 1.",
+        "Into: /home/sam/Paid",
+        "The way back: move \"a.pdf\" back out of \"Paid\" into \"Inbox\".",
+        "Some of this is too long to show here, so it was cut.",
+    ];
+    desk.with(cx, |window, _| {
+        assert_eq!(states(window), ["Done", "Done", "Would do", "Not reached"]);
+        assert_eq!(detail(window, "workflow-steps-run-move"), would);
+        assert!(label(window, "workflow-steps-run-look-time").ends_with(" and took 2 seconds."));
+        // A step the try has not come to says no more than that.
+        assert!(!there(window, "workflow-steps-run-tell-time"));
+        // The row says all of it by one name for a screen reader.
+        let row = window.find("workflow-steps-step-move");
+        assert!(row.label().unwrap().starts_with("Step 3."), "{row:?}");
+    });
+
+    // The picture has the same states, and a step that is pressed says the
+    // same beside it.
+    click(&desk, cx, "workflow-tab-flow");
+    let at = super::workflow_building::box_of(&model.scene(), "move");
+    desk.with(cx, |window, cx| {
+        assert_eq!(label(window, ("workflow-flow-state", at)), "Would do");
+        assert_eq!(
+            label(window, "workflow-run-hint"),
+            "Press a step to see what it would do."
+        );
+        super::workflow_building::press_box(window, at, cx);
+        frames(window, cx);
+        assert_eq!(label(window, "workflow-run-step-state"), "Would do");
+        assert!(label(window, "workflow-run-step-title").starts_with("3. "));
+        assert_eq!(detail(window, "workflow-run-step"), would);
+        // Nothing was opened to be changed.
+        assert!(!there(window, "workflow-step-editor"));
+    });
+    assert_eq!(everything(&desk), []);
+
+    // The end of a try: whether it worked, why not, and what it did not check.
+    let mut ended = run;
+    ended.in_progress = false;
+    ended.status = "It came to its end.".to_owned();
+    ended.trial_result = Some(TrialResult {
+        definition: model.definition.hash(),
+        worked: false,
+        problems: vec!["Step 3 could not be shown.".to_owned()],
+    });
+    ended.trial_notes = vec![TrialNote {
+        kind: TrialNoteKind::NotDone,
+        steps: vec![step("move")],
+        text: "Step 3 would change something, so it was only shown.".to_owned(),
+    }];
+    news(&desk, cx, ended.clone());
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-run-status"), "It came to its end.");
+        assert_eq!(label(window, "workflow-run-result"), "The try did not work");
+        assert_eq!(
+            label(window, ("workflow-run-problem", 0usize)),
+            "To fix: Step 3 could not be shown."
+        );
+        assert_eq!(
+            label(window, ("workflow-run-note", 0usize)),
+            "Step 3 would change something, so it was only shown."
+        );
+    });
+    ended.trial_result = Some(TrialResult {
+        definition: model.definition.hash(),
+        worked: true,
+        problems: Vec::new(),
+    });
+    news(&desk, cx, ended);
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-run-result"), "The try worked");
+        assert_eq!(label(window, "workflow-run-bar-words"), "Simulated");
+    });
+}
+
+#[gpui_kit::test]
+fn a_run_is_shown_on_the_version_it_was_made_from_and_editing_comes_back(cx: &mut TestAppContext) {
+    let desk = desk(cx, (2560., 3000., 100), ThemeMode::Light);
+    let then = mover();
+    // Since that run started, two steps were taken out.
+    let mut now = mover();
+    now.edit(&[
+        Edit::RemoveStep { step: step("sure") },
+        Edit::RemoveStep { step: step("tell") },
+    ]);
+    let mut run = watch(&then, "r1", false);
+    run.started_by = Some(StartedBy::AtATime {
+        at: Timestamp(1_800_000_000_000),
+        late_ms: 0,
+    });
+    run.steps[0].state = StepState::Done;
+    run.steps[1].state = StepState::Refused;
+    run.steps[2].state = StepState::Failed;
+    run.steps[2].why = Some("There is no file called \"a.pdf\" there.".to_owned());
+    run.steps[2].tries = 2;
+    run.steps[2].started_at = Some(Timestamp(1_800_000_000_000));
+    run.steps[2].ended_at = Some(Timestamp(1_800_000_065_000));
+    look_at(&desk, cx, &then, run.clone());
+    desk.tell(cx, now.opened());
+    click(&desk, cx, "workflow-tab-steps");
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-run"), "This run");
+        assert!(!there(window, "workflow-run-simulated"));
+        assert!(
+            label(window, "workflow-run-about").starts_with("It started by itself at its time. ")
+        );
+        assert_eq!(
+            label(window, "workflow-run-other-version"),
+            "The workflow is not the same any more. The steps of this run are shown as they \
+             were when it started."
+        );
+        // A step that is gone from the workflow is still in the run.
+        assert_eq!(label(window, "workflow-steps-state-sure"), "Refused");
+        assert_eq!(label(window, "workflow-steps-state-move"), "Did not work");
+        assert_eq!(
+            label(window, "workflow-steps-run-move-why"),
+            "There is no file called \"a.pdf\" there."
+        );
+        let time = label(window, "workflow-steps-run-move-time");
+        assert!(
+            time.ends_with(" and took 1 minute and 5 seconds. Tried 2 times."),
+            "{time}"
+        );
+    });
+    // A change by Sovra's helper meanwhile does not move the run off screen.
+    let mut later = now.edit(&[add(2, wait("pause"))]);
+    if let DeskEvent::Changed { by, .. } = &mut later {
+        *by = Proposer::Helper;
+    }
+    desk.tell(cx, later);
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-steps-state-sure"));
+        assert!(!there(window, "workflow-steps-step-pause"));
+    });
+
+    // Back to editing shows the workflow as it is now, to be changed.
+    click(&desk, cx, "workflow-run-close");
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-steps-step-sure"));
+        assert!(there(window, "workflow-steps-step-pause"));
+        assert!(!there(window, "workflow-steps-state-look"));
+        assert!(there(window, "workflow-steps-handle-look"));
+        assert!(!there(window, "workflow-run"));
+    });
+    // News of a run that was put away does not bring it back.
+    news(&desk, cx, run);
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-run"));
+        assert!(!there(window, "workflow-steps-state-look"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_run_whose_workflow_is_no_longer_kept_says_how_it_ended_and_no_more(cx: &mut TestAppContext) {
+    let desk = desk(cx, WIDE, ThemeMode::Dark);
+    let model = mover();
+    desk.open(cx, &model);
+    hear(&desk, cx, page(&model, vec![row("old", 100)]));
+    let mut old = watch(&model, "old", false);
+    old.steps = Vec::new();
+    old.in_progress = false;
+    old.status = "It ran to its end.".to_owned();
+    old.damage = Some("Part of this run's history is missing.".to_owned());
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Run {
+            run: Box::new(old),
+            made_from: Some(MadeFrom::of(None, false)),
+        },
+    );
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-run-status"), "It ran to its end.");
+        assert_eq!(
+            label(window, "workflow-run-damage"),
+            "Part of this run's history is missing."
+        );
+        assert!(label(window, "workflow-run-not-kept").starts_with("Sovra no longer has"));
+        // The workflow as it is now is not passed off as that run's.
+        assert!(!there(window, "workflow-tabs"));
+        assert!(!there(window, "workflow-tab-body"));
+    });
+    click(&desk, cx, "workflow-run-close");
+    desk.with(cx, |window, _| assert!(there(window, "workflow-tab-body")));
+    // And it can be worked on again.
+    click(&desk, cx, "workflow-tab-steps");
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-steps-handle-look"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_run_on_screen_fits_every_size_in_both_themes(cx: &mut TestAppContext) {
+    for size in SIZES {
+        for mode in MODES {
+            let where_ = format!("{size:?} {mode:?}");
+            let desk = desk(cx, size, mode);
+            let model = mover();
+            look_at(&desk, cx, &model, tried_mover(&model));
+            for tab in ["workflow-tab-flow", "workflow-tab-steps"] {
+                desk.with(cx, |window, cx| press(window, tab, cx));
+                desk.with(cx, |window, _| {
+                    check_fits(window, &["workflow-run", "workflow-tab-body"], &where_);
+                });
+            }
+            // On the picture, the step that is pressed is brought into sight.
+            desk.with(cx, |window, cx| press(window, "workflow-tab-flow", cx));
+            desk.with(cx, |window, cx| {
+                let at = super::workflow_building::box_of(&model.scene(), "move");
+                super::workflow_building::press_box(window, at, cx);
+                frames(window, cx);
+                let pane = window.find("workflow-pane").bounds();
+                let title = window.find("workflow-run-step-title").bounds();
+                assert!(
+                    title.top() >= pane.top() - px(1.) && title.top() < pane.bottom(),
+                    "{where_}: {title:?} in {pane:?}"
+                );
+                check_fits(window, &["workflow-tab-body"], &where_);
+                window.remove_window();
+            });
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -646,7 +1021,7 @@ fn stop_stops_the_run_on_screen_or_all_of_them_and_says_what_came_of_it(cx: &mut
     hear(
         &desk,
         cx,
-        WorkflowEvent::Refused(stop.refused("This run has ended already.")),
+        WorkflowEvent::Refused(stop.refused(WhyNot::Gone, "This run has ended already.")),
     );
     desk.with(cx, |window, cx| {
         assert_eq!(
@@ -712,7 +1087,11 @@ fn the_list_of_runs_is_asked_for_again_once_sovra_has_started_up(cx: &mut TestAp
     let list = WorkflowCommand::ListRuns {
         workflow: model.id(),
     };
-    hear(&desk, cx, WorkflowEvent::Refused(list.refused(STARTING_UP)));
+    hear(
+        &desk,
+        cx,
+        WorkflowEvent::Refused(list.refused(WhyNot::NotNow, STARTING_UP)),
+    );
     // Nobody pressed anything, so nothing is said.
     desk.with(cx, |window, _| {
         assert!(!there(window, "workflow-run-refused"));

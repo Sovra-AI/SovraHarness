@@ -16,6 +16,8 @@
 //!   an earlier step gives back, how a length of time is typed, a new step.
 //! - `new_step`: the step each kind starts as when it is added.
 //! - `fixes`: which part of the pane puts a finding of the checker right.
+//! - `run_step`: one step of a run or a try, as the list and the card beside
+//!   the picture both show it.
 //! - `words` and `parts`: the plain words and the small pieces the pane and
 //!   the Workflows page share.
 
@@ -24,6 +26,7 @@ pub mod flow_canvas;
 mod new_step;
 pub(crate) mod pane;
 pub(crate) mod parts;
+mod run_step;
 pub mod step_editor;
 mod step_words;
 pub mod steps_list;
@@ -56,4 +59,4 @@ pub(crate) fn person_at(
 pub use step_editor::{
     EditorHeight, EditorSubject, FolderWindow, StepEditor, StepEditorEvent, Unfinished,
 };
-pub use steps_list::{StepsList, StepsListEvent};
+pub use steps_list::{RunSteps, StepsList, StepsListEvent};

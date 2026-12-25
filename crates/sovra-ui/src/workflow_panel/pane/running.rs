@@ -203,7 +203,7 @@ impl WorkflowPane {
     // Reading the runs
     // -----------------------------------------------------------------------
 
-    fn runs<'a>(&self, cx: &'a App) -> Option<&'a RunsState> {
+    pub(super) fn runs<'a>(&self, cx: &'a App) -> Option<&'a RunsState> {
         let shell = self.shell.upgrade()?;
         Some(&shell.read(cx).workspace().workflow_runs)
     }
@@ -214,6 +214,13 @@ impl WorkflowPane {
         runs.watched
             .as_deref()
             .filter(|watched| watched.run == shown.run)
+    }
+
+    /// Whether the run on screen is still going.
+    pub(super) fn watching_one_go(&self, cx: &App) -> bool {
+        self.runs(cx)
+            .and_then(|runs| self.shown_in(runs))
+            .is_some_and(|run| run.in_progress)
     }
 
     /// The runs of this workflow that are going and are not the one shown,
@@ -401,6 +408,7 @@ impl WorkflowPane {
             WorkflowEvent::TryAnswered { press, answer, .. } if self.running.is_press(press) => {
                 self.running.press = None;
                 self.happened = Some(answer.words());
+                self.reveal.set(Some(Reveal::Run));
                 self.look_at(Shown {
                     run: answer.run().clone(),
                     trial: true,
@@ -411,6 +419,7 @@ impl WorkflowPane {
                 match answer.run() {
                     Some(run) => {
                         self.happened = Some(answer.words());
+                        self.reveal.set(Some(Reveal::Run));
                         self.look_at(Shown {
                             run: run.clone(),
                             trial: false,
@@ -473,6 +482,7 @@ impl WorkflowPane {
             | WorkflowEvent::FinishedNow { .. }
             | WorkflowEvent::Failed { .. } => {}
         }
+        self.draw_run(runs, cx);
         cx.notify();
     }
 
@@ -547,11 +557,7 @@ impl WorkflowPane {
         let pressed = self.running.press.as_ref().map(|press| press.start);
         // While a run is looked at that is still going, the bar over the pane
         // is where it is stopped or left.
-        let looking = self
-            .runs(cx)
-            .and_then(|runs| self.shown_in(runs))
-            .is_some_and(|run| run.in_progress);
-        let busy = pressed.is_some() || looking;
+        let busy = pressed.is_some() || self.watching_one_go(cx);
         let mut row = vec![
             design::button(
                 "workflow-try",

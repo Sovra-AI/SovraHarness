@@ -241,6 +241,33 @@ pub(crate) fn when_words(zone: &LocalZone, at: Timestamp) -> String {
     format!("{} · {clock}", zone.day_words(at))
 }
 
+/// How long something took, in the two largest parts that say it: "3
+/// seconds", "1 hour and 5 minutes".
+pub(crate) fn took_words(from: Timestamp, to: Timestamp) -> String {
+    let seconds = to.0.saturating_sub(from.0) / 1000;
+    if seconds < 1 {
+        return "less than a second".to_owned();
+    }
+    let parts = [
+        (seconds / 86_400, "day"),
+        (seconds / 3_600 % 24, "hour"),
+        (seconds / 60 % 60, "minute"),
+        (seconds % 60, "second"),
+    ];
+    let first = parts.iter().position(|(count, _)| *count > 0);
+    let said: Vec<String> = parts
+        .iter()
+        .skip(first.unwrap_or(0))
+        .take(2)
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, unit)| {
+            let many = if *count == 1 { "" } else { "s" };
+            format!("{count} {unit}{many}")
+        })
+        .collect();
+    said.join(" and ")
+}
+
 /// How one line of a suggestion differs from the workflow as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineMark {
@@ -500,6 +527,22 @@ mod tests {
         }
         assert_eq!(visible("One\tTwo"), "One Two");
         assert!(!has_hidden("One\tTwo"));
+    }
+
+    #[test]
+    fn how_long_a_run_took_is_said_in_its_two_largest_parts() {
+        for (ms, said) in [
+            (-5, "less than a second"),
+            (999, "less than a second"),
+            (1_000, "1 second"),
+            (61_000, "1 minute and 1 second"),
+            (120_000, "2 minutes"),
+            (3_600_000 + 5 * 60_000 + 9_000, "1 hour and 5 minutes"),
+            (3_605_000, "1 hour"),
+            (2 * 86_400_000 + 3_600_000, "2 days and 1 hour"),
+        ] {
+            assert_eq!(took_words(Timestamp(100), Timestamp(100 + ms)), said);
+        }
     }
 
     #[test]

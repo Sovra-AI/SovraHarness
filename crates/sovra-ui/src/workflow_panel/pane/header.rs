@@ -252,14 +252,14 @@ impl WorkflowPane {
             .children(self.run_buttons(view, cx))
             .child(
                 design::bar_button("workflow-undo", "Undo", IconName::Undo2, short, cx)
-                    .disabled(!view.can_undo)
+                    .disabled(!view.can_undo || self.looking_at_a_run())
                     .on_click(cx.listener(|pane, _, _, cx| {
                         pane.ask(|id| DeskCommand::Undo { id }, cx);
                     })),
             )
             .child(
                 design::bar_button("workflow-redo", "Redo", IconName::Redo2, short, cx)
-                    .disabled(!view.can_redo)
+                    .disabled(!view.can_redo || self.looking_at_a_run())
                     .on_click(cx.listener(|pane, _, _, cx| {
                         pane.ask(|id| DeskCommand::Redo { id }, cx);
                     })),
