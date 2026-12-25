@@ -1107,6 +1107,14 @@ pub(super) fn references_of(step: &Step) -> Vec<&Reference> {
     found
 }
 
+/// Whether `input` is taken from what `step` gives back, or from text built
+/// round it.
+pub(super) fn takes_from(input: &Input, step: &StepId) -> bool {
+    let mut found = Vec::new();
+    input_references(input, &mut found);
+    found.iter().any(|reference| reference.step == *step)
+}
+
 fn input_references<'a>(input: &'a Input, found: &mut Vec<&'a Reference>) {
     match input {
         Input::Value(_) | Input::Blank { .. } => {}

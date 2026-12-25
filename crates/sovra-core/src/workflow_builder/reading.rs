@@ -17,6 +17,7 @@ use crate::text_search::Needle;
 use crate::workflow_desk::{NextStep, WorkflowRow, WorkflowView};
 use crate::workflows::{
     Comparison, Definition, EditorOnly, Input, MAX_READ_DEPTH, Severity, Step, StepId, in_quotes,
+    that_fit,
 };
 
 /// Which part of a workflow is asked for.
@@ -207,11 +208,8 @@ pub fn reading(view: &WorkflowView, ask: &ReadAsk<'_>) -> Json {
     }
 
     let finding_count = view.report.findings.len();
-    let findings: Vec<Json> = view
-        .report
-        .findings
-        .iter()
-        .take(MAX_FINDINGS_SHOWN)
+    let findings: Vec<Json> = that_fit(&view.report.findings, MAX_FINDINGS_SHOWN)
+        .into_iter()
         .map(|finding| {
             let number = |step: &Option<StepId>| {
                 step.as_ref()

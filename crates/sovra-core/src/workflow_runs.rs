@@ -33,7 +33,7 @@ use crate::workflow_desk::{DeskFailure, PersonAt, StaysOff, WorkflowStanding};
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
     EffectClass, FilesSeen, FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView,
-    TrialNote, TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words,
+    TrialNote, TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words, that_fit,
 };
 
 /// What a person is told when they ask for something before the part of
@@ -404,19 +404,15 @@ pub fn may_try_now(
             to_fix: Vec::new(),
         });
     }
-    let errors: Vec<&str> = report
-        .errors()
-        .map(|finding| finding.message.as_str())
-        .collect();
-    if errors.is_empty() {
+    let errors = report.errors().count();
+    if errors == 0 {
         return Ok(());
     }
-    let mut to_fix: Vec<String> = errors
-        .iter()
-        .take(MAX_TO_FIX_SHOWN)
-        .map(|message| (*message).to_owned())
+    let mut to_fix: Vec<String> = that_fit(report.errors(), MAX_TO_FIX_SHOWN)
+        .into_iter()
+        .map(|finding| finding.message.clone())
         .collect();
-    match errors.len().saturating_sub(MAX_TO_FIX_SHOWN) {
+    match errors.saturating_sub(MAX_TO_FIX_SHOWN) {
         0 => {}
         1 => to_fix.push("There is 1 more thing to fix.".to_owned()),
         more => to_fix.push(format!("There are {more} more things to fix.")),
