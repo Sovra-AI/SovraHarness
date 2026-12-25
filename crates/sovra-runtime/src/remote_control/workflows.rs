@@ -60,8 +60,6 @@ const PRESS_USED: &str = "Sovra has already used this press for something else. 
 const NO_ANSWER: &str =
     "Sovra did not answer in time. It may have been done. Look before you press again.";
 const NOT_THIS_KIND: &str = "That is not an answer to this question.";
-const LIFT_AT_THE_COMPUTER: &str = "Sovra can no longer read where everything was stopped. Let \
-                                    workflows run again on your computer.";
 const ONLY_A_TRY: &str = "This is a real run, and a real run gives every question its full time. \
                           Only a try can be moved on.";
 
@@ -603,7 +601,14 @@ impl Shared {
                 self.ask_runs(WorkflowCommand::StopEverything { by }).await
             }
             WorkflowOperation::LetRunAgain { stop } => {
-                self.let_run_again(RunId::from(stop.as_str()), by).await
+                // A phone never goes on without the record of a stop: that is
+                // for the person at the computer, and the driver says so.
+                self.ask_runs(WorkflowCommand::ResumeEverything {
+                    stop: RunId::from(stop.as_str()),
+                    by,
+                    unreadable_too: false,
+                })
+                .await
             }
             WorkflowOperation::TurnOn {
                 id,
@@ -680,25 +685,6 @@ impl Shared {
         } else {
             Err(Went::refused(WhyNot::Changed, CHANGED))
         }
-    }
-
-    /// Ends the stop a phone was shown. One whose record can no longer be read
-    /// is ended at the computer only: nobody can say who made it or where.
-    async fn let_run_again(&self, stop: RunId, by: PersonAt) -> Went {
-        match self.runs.overview().await {
-            Ok(overview) => {
-                if overview
-                    .standing
-                    .everything_stopped
-                    .is_some_and(|stopped| stopped.stop == stop && stopped.from.is_none())
-                {
-                    return Went::refused(WhyNot::NotYours, LIFT_AT_THE_COMPUTER);
-                }
-            }
-            Err(why) => return Went::refused(WhyNot::NotNow, why.words()),
-        }
-        self.ask_runs(WorkflowCommand::ResumeEverything { stop, by })
-            .await
     }
 
     async fn ask_runs(&self, command: WorkflowCommand) -> Went {

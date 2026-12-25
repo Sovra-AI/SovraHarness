@@ -297,7 +297,7 @@ fn a_call_that_cannot_write_down_what_it_is_about_to_do_does_nothing() {
         fs::remove_dir(locked.join("probe")).unwrap();
         return;
     }
-    let files = LocalWorkflowFiles::new(locked.join("records"), Vec::new(), now());
+    let files = LocalWorkflowFiles::new(locked.join("records"), Vec::new(), None, now());
     let words = "Sovra could not write down what it was about to do, so it did nothing.";
     assert_eq!(
         did_not_happen(run(

@@ -763,7 +763,7 @@ Text comes in two shapes. Never draw one as the other.
 
 | In the message | Whose words | How to show it |
 | --- | --- | --- |
-| A string, `"Move \"a.pdf\" from \"Invoices\" into \"Paid\"."` | Sovra's. The workflow's own words stand in it only between double quotes, and nothing inside can end the quotes. Three things can stand in it without quotes: the name of a person, the name of a phone, and in a step that is not filled in yet the question of its blank, in round brackets | As Sovra's own text |
+| A string, `"Move \"a.pdf\" from \"Invoices\" into \"Paid\"."` | Sovra's. Every word that is not Sovra's own stands in it between double quotes, and nothing inside can end the quotes: the workflow's own words, the name of a person and the name of a phone | As Sovra's own text |
 | An object, `{"quoted": "File my invoices"}` | Somebody else's: whoever wrote the workflow, an AI model, a file, a person | Set apart from Sovra's words, in a line or a block of its own. Never inside a sentence of the phone's, and never as the only words on a button that acts |
 
 - Both are one line of plain text. Where a line ended there is a mark, and where a
@@ -861,7 +861,7 @@ workflows yet. Make one on your computer, or describe a task in a chat."
 | `running` | Runs and tries that have started and not ended. Above 0: "Running" |
 | `last_run` | The newest run or try, or null. `words` says how it ended or where it stands. When `simulated`, put "Simulated" beside it |
 | `problem` | Why it cannot be opened, or null. When there is one, show it, and offer only `turn_off` |
-| `overall.stopped` | Null, or `{"stop": "…", "words": "Every workflow is stopped. You stopped them, from Sam's phone."}`. Keep `stop` for `let_run_again` |
+| `overall.stopped` | Null, or `{"stop": "…", "words": "Every workflow is stopped. You stopped them, from \"Sam's phone\"."}`. Keep `stop` for `let_run_again` |
 | `runs.state` | `ready`. `starting` while Sovra reads back what it was doing. `unavailable` when this computer cannot run workflows. In the last two, `words` says so, `last_run` is null and the counts are 0. Treat another value as `unavailable` |
 
 #### `workflow`
@@ -878,7 +878,7 @@ workflows yet. Make one on your computer, or describe a task in a chat."
     "on": true,
     "in_use": {
       "hash": "<64 hexadecimal digits>",
-      "words": "You turned it on, from Sam's phone.",
+      "words": "You turned it on, from \"Sam's phone\".",
       "at_ms": 1765341000000,
       "lines": null,
       "not_read": null
@@ -980,7 +980,7 @@ it is first. While everything is stopped neither `try` nor `run` can be pressed,
     {
       "run": "run-7c21",
       "words": "It finished. Every step that should run has run.",
-      "started": "You started it, from Sam's phone.",
+      "started": "You started it, from \"Sam's phone\".",
       "started_at_ms": 1765350000000,
       "ended_at_ms": 1765350004000,
       "in_progress": false,
@@ -1015,7 +1015,7 @@ with `waiting_its_turn` has not begun: `started_at_ms` is when it was asked for.
     "same_as_now": true,
     "simulated": false,
     "words": "Needs you: a step did not work.",
-    "started": "You started it, from Sam's phone.",
+    "started": "You started it, from \"Sam's phone\".",
     "started_at_ms": 1765350000000,
     "ended_at_ms": null,
     "in_progress": true,
@@ -1233,7 +1233,7 @@ request, a `press`, and one `request`:
 | `turn_on` | `id`, `seen`, `confirmed` | **Turn on**, as it is |
 | `turn_off` | `id` | **Turn off.** Its runs in progress stop, so say that before |
 | `stop_everything` | | Stops every run of every workflow. Nothing starts until workflows are let run again |
-| `let_run_again` | `stop` | Lets workflows start again. What was stopped stays stopped. When Sovra can no longer read where a stop was made, a phone cannot end it: it is refused with the kind `not_yours`, and `reason` says to do it on the computer |
+| `let_run_again` | `stop` | Lets workflows start again. What was stopped stays stopped. When Sovra can no longer read what it kept of a stop, a phone cannot end it: it is refused with the kind `stopped`, and `reason` says to do it at the computer |
 | `answer` | `question`, `content`, `answer` | Answers an open question |
 | `move_on` | `question`, `content` | Only in a try. Goes on now as if nobody had answered, so the person sees what silence does |
 | `approve_plan` | `chat`, `plan`, `assumptions` | **Build it.** Needs the window. See [The plan](#the-plan-on-a-phone) |
@@ -1319,10 +1319,10 @@ closed.
 | `off` | It is off | Offers **Turn on** |
 | `already_on` | It is on as it is | Reads it again |
 | `confirm` | `confirmed` is needed | Asks with `reason` |
-| `stopped` | Everything is stopped | Offers to let workflows run again |
+| `stopped` | Everything is stopped | Offers to let workflows run again. When `let_run_again` is what was refused, only shows `reason` |
 | `limit` | Too many at once, or too many today. Also when a run is still going and the workflow skips another | |
 | `gone` | The workflow, run, question or plan is not there any more, or was answered | Goes back to the list and reads it again |
-| `not_yours` | Someone else has to answer it, or it can only be done on the computer | |
+| `not_yours` | Someone else has to answer it | |
 | `not_fitting` | What was typed cannot be used, such as letters where a number is wanted | Keeps what was typed and lets the person correct it, with a new `press` |
 | `press_used` | This `press` was used for another request | |
 | `not_now` | Sovra is starting up, or could not read or save | Lets the person press again, with a new `press` |
@@ -1432,10 +1432,10 @@ What was done from a phone says so, in Sovra's sentences:
 
 | What | From the computer | From a phone |
 | --- | --- | --- |
-| The person stopped a run | "You stopped it." | "You stopped it, from Sam's phone." |
-| Someone else did | "It was stopped by Sam." | "It was stopped by Sam, from Sam's phone." |
-| The person said no | "You said no, so it ended." | "You said no from Sam's phone, so it ended." |
-| Someone else did | "It ended because Sam said no." | "It ended because Sam said no, from Sam's phone." |
+| The person stopped a run | `You stopped it.` | `You stopped it, from "Sam's phone".` |
+| Someone else did | `It was stopped by "Sam".` | `It was stopped by "Sam", from "Sam's phone".` |
+| The person said no | `You said no, so it ended.` | `You said no from "Sam's phone", so it ended.` |
+| Someone else did | `It ended because "Sam" said no.` | `It ended because "Sam" said no, from "Sam's phone".` |
 
 `started`, `in_use.words` and `overall.stopped.words` say it in the same way.
 

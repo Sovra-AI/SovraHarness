@@ -496,6 +496,22 @@ pub enum DriverError {
          that stop, then let them run again"
     )]
     AnotherStop,
+    /// What was kept of a stop of everything is damaged. A person at this
+    /// computer may choose to go on without it
+    /// ([`WorkflowDriver::resume_without_the_record`]).
+    #[error(
+        "Sovra can no longer read what it kept of this stop, so it cannot tell who stopped every \
+         workflow, or from where. Everything stays stopped until you choose otherwise. If you let \
+         workflows run again, runs that were stopped stay stopped, and what Sovra kept is put \
+         aside and not deleted"
+    )]
+    StopNotReadable,
+    /// The same, asked from a phone, where that choice is not offered.
+    #[error(
+        "Sovra can no longer read what it kept of this stop, so workflows can be let run again \
+         only at the computer Sovra runs on. Until then everything stays stopped"
+    )]
+    LiftedOnlyHere,
     #[error("Sovra is doing nothing more with this run. {reason}")]
     SetAside { why: SetAsideWhy, reason: String },
     /// The store did not take the stop. It is in force all the same: the

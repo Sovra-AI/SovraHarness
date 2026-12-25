@@ -932,7 +932,7 @@ box 2: If 2 wet at (16,24) 24x8
     keys: previous 1, next 3
     in: top 1
 box 3: Ask me first 2.1 plan at (0,42) 24x8
-    "It will rain. What should the family do?" The answer is one of: "Take an umbrella" or "Stay in". It can be answered by me or Sam. If nobody answers within 2 hours, it asks Sam and waits 1 hour more. If there is still no answer, the workflow stops.
+    "It will rain. What should the family do?" The answer is one of: "Take an umbrella" or "Stay in". It can be answered by me or "Sam". If nobody answers within 2 hours, it asks "Sam" and waits 1 hour more. If there is still no answer, the workflow stops.
     keys: previous 2, next 4
     in: then of wet 0
 box 4: Do 2.2 send at (0,54) 24x8

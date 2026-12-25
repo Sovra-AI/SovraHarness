@@ -4,14 +4,14 @@
     "running": 1,
     "stopped": {
       "stop": "run-stop-1",
-      "words": "Every workflow is stopped. You stopped them, from Sam's phone."
+      "words": "Every workflow is stopped. You stopped them, from \"Sam's phone\"."
     }
   },
   "runs": {
     "state": "ready",
     "words": null
   },
-  "view": "1ae179146ce16642",
+  "view": "7872413ef0f77303",
   "workflows": [
     {
       "changed_at_ms": 1765350000000,

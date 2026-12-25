@@ -74,9 +74,13 @@ fn secret_parts(path: &str, inside: bool) -> bool {
         .any(|part| secret_name(&part, inside))
 }
 
+/// Whether `part`, one lower-case name of a path, is of a place that holds
+/// passwords and keys. Workflows are kept out of the same places
+/// ([`crate::workflow_files::closed`]).
+///
 /// Example and template copies (`.env.example`) are written to be shared, so they
 /// are not secret.
-fn secret_name(part: &str, inside: bool) -> bool {
+pub(crate) fn secret_name(part: &str, inside: bool) -> bool {
     if [".example", ".sample", ".template"]
         .iter()
         .any(|suffix| part.ends_with(suffix))

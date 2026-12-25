@@ -2480,7 +2480,7 @@ fn every_way_a_trial_ends_says_that_nothing_was_changed() {
                 step: step.clone(),
                 message: "All done".to_owned(),
             },
-            "Finished. Nothing was changed. It would say: All done",
+            "Finished. Nothing was changed. It would say: \"All done\".",
         ),
         (
             Outcome::Refused {
@@ -2490,7 +2490,7 @@ fn every_way_a_trial_ends_says_that_nothing_was_changed() {
                 },
                 from: ActedFrom::ThisComputer,
             },
-            "Ended because Sam said no. Nothing was changed.",
+            "Ended because \"Sam\" said no. Nothing was changed.",
         ),
         (
             Outcome::RefusedByGate {

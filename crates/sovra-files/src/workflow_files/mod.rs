@@ -15,10 +15,13 @@
 //! - [`fingerprint`] is the mark by which an undo knows the file its own step
 //!   made.
 //! - [`own`] keeps every action out of the folders Sovra keeps its own files
-//!   in, and says where a folder a person picked really is.
+//!   in and the ones that hold passwords, sign-ins and programs that start by
+//!   themselves, and says where a folder a person picked really is.
 //!
 //! Every answer is one of three: it happened, it did not happen, or nobody
-//! can tell. Nothing here logs a name, a location or what a file holds.
+//! can tell. Nothing here logs a name, a location or what a file holds. A name
+//! or a location in a reason stands in the quotes `in_quotes` makes: it can say
+//! anything, and none of it may read as Sovra's own words.
 
 mod change;
 mod faults;
@@ -37,12 +40,12 @@ use std::sync::{Mutex, PoisonError};
 use sovra_core::Timestamp;
 use sovra_core::workflow_files::{CallWatch, WorkflowFiles, inputs_refused};
 use sovra_core::workflows::{
-    ActionCall, ActionOutcome, ActionSpec, BuiltinAction, RepeatKey, Value,
+    ActionCall, ActionOutcome, ActionSpec, BuiltinAction, RepeatKey, Value, in_quotes,
 };
 
 use self::faults::Faults;
 use self::fingerprint::Fingerprint;
-use self::own::SovrasOwn;
+use self::own::ClosedFolders;
 use self::record::{Record, Records, Stage};
 
 /// How a part of a call ended early.
@@ -132,7 +135,7 @@ struct Given<'a>(&'a BTreeMap<String, Value>);
 impl<'a> Given<'a> {
     fn text(&self, name: &str) -> Result<&'a str, Halt> {
         self.maybe_text(name)
-            .ok_or_else(|| Halt::Refused(format!("This step was not given \"{name}\".")))
+            .ok_or_else(|| Halt::Refused(format!("This step was not given {}.", in_quotes(name))))
     }
 
     fn maybe_text(&self, name: &str) -> Option<&'a str> {
@@ -173,8 +176,9 @@ fn is_working_name(name: &str) -> bool {
 fn refuse_working_name(name: &str) -> Result<(), Halt> {
     if is_working_name(name) {
         return Err(Halt::Refused(format!(
-            "\"{name}\" is a name Sovra keeps for a file it is still writing, so no step may use \
-             it."
+            "{} is a name Sovra keeps for a file it is still writing, so no step may use \
+             it.",
+            in_quotes(name)
         )));
     }
     Ok(())
@@ -204,7 +208,7 @@ impl Drop for Running<'_> {
 pub struct LocalWorkflowFiles {
     records: Records,
     /// The folders no workflow may be pointed at.
-    own: SovrasOwn,
+    closed: ClosedFolders,
     /// The keys being carried out right now, so one key is never worked on
     /// twice at once and a call that is still going is never called finished.
     running: Mutex<BTreeSet<RepeatKey>>,
@@ -217,25 +221,40 @@ impl LocalWorkflowFiles {
     /// Sovra starts: a call is known never to have happened only because no
     /// note of it is there.
     ///
-    /// `sovra_folders` are the folders Sovra keeps its own files in. No
-    /// workflow may be pointed at one of them, at a folder inside one, or at
-    /// a folder that holds one. `records` is treated the same without being
-    /// listed. The caller says where they are: nothing here looks them up.
+    /// `sovra_folders` are the folders Sovra keeps its own files in, those of
+    /// its other profiles too. No workflow may be pointed at one of them, at
+    /// a folder inside one, or at a folder that holds one. `records` is
+    /// treated the same without being listed.
+    ///
+    /// `home` is the person's home folder. It is closed as a whole, and so
+    /// are the folders in it that hold passwords, keys and sign-ins and the
+    /// programs that start by themselves. Without it, those folders are still
+    /// known by their names. The caller says where all of these are: nothing
+    /// here looks them up.
     ///
     /// The notes of calls that finished long ago are cleared away here, once,
     /// measured against `now`. This reads `records`, so it belongs where
     /// Sovra starts and not on a thread that must not wait.
-    pub fn new(records: PathBuf, sovra_folders: Vec<PathBuf>, now: Timestamp) -> Self {
+    pub fn new(
+        records: PathBuf,
+        sovra_folders: Vec<PathBuf>,
+        home: Option<PathBuf>,
+        now: Timestamp,
+    ) -> Self {
         let mut own = sovra_folders;
         own.push(records.clone());
         let records = Records::new(records);
+        // A record that cannot be kept private is refused when it is written.
+        if let Err(error) = records.keep_private() {
+            tracing::warn!(kind = ?error.kind(), "the folder of workflow file records could not be kept private");
+        }
         let cleared = records.clear_old(now);
         if cleared > 0 {
             tracing::info!(cleared, "old workflow file records cleared away");
         }
         Self {
             records,
-            own: SovrasOwn::new(own),
+            closed: ClosedFolders::new(own, home),
             running: Mutex::new(BTreeSet::new()),
             faults: Faults::default(),
         }
@@ -377,8 +396,8 @@ fn file_action(call: &ActionCall) -> Result<(FileAction, ActionSpec), ActionOutc
         .and_then(|action| Some((FileAction::of(action)?, action.spec())))
         .ok_or_else(|| ActionOutcome::DidNotHappen {
             reason: format!(
-                "\"{}\" is not something Sovra does with files.",
-                call.action
+                "{} is not something Sovra does with files.",
+                in_quotes(call.action.as_str())
             ),
         })
 }

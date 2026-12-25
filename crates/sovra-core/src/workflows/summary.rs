@@ -260,11 +260,29 @@ pub(super) fn way_back_words(phrase: &str) -> String {
 
 /// "the invoice total": a field of a result, in words. The whole result is
 /// "the result".
+///
+/// A name with anything in it but letters, digits, "_" and "-" is no name a
+/// step gives back. The checker refuses it, and until then it stands in quotes.
 pub(super) fn field_words(field: &[String]) -> String {
     if field.is_empty() {
         return "the result".to_owned();
     }
-    let names: Vec<String> = field.iter().map(|name| name.replace('_', " ")).collect();
+    let is_plain = |name: &str| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|letter| letter.is_alphanumeric() || matches!(letter, '_' | '-'))
+    };
+    let names: Vec<String> = field
+        .iter()
+        .map(|name| {
+            if is_plain(name) {
+                name.replace('_', " ")
+            } else {
+                in_quotes(name)
+            }
+        })
+        .collect();
     format!("the {}", names.join(" "))
 }
 
@@ -337,22 +355,30 @@ pub(super) fn all_of_words(items: &[String]) -> String {
     }
 }
 
-/// "you", "Sam", "you, Sam or Kim": people, in a sentence said to the person
-/// this Sovra belongs to, on one line.
+/// `you`, `"Sam"`, `you, "Sam" or "Kim"`: people, in a sentence said to the
+/// person this Sovra belongs to, on one line.
 pub fn people_words(who: &[Who]) -> String {
-    let names: Vec<String> = who
-        .iter()
-        .map(|who| match who {
-            Who::Me => "you".to_owned(),
-            Who::Person { name } => name.trim().to_owned(),
-        })
-        .collect();
-    on_one_line(&any_of_words(&names))
+    people(who, "you")
 }
 
+/// The same in a sentence of the workflow's, where that person is "me".
 fn any_of(who: &[Who]) -> String {
-    let names: Vec<String> = who.iter().map(|who| who.words().to_owned()).collect();
+    people(who, "me")
+}
+
+fn people(who: &[Who], me: &str) -> String {
+    let names: Vec<String> = who.iter().map(|who| named_in(who, me)).collect();
     any_of_words(&names)
+}
+
+/// How a sentence names `who`: `me`, as that sentence calls the person this
+/// Sovra belongs to, or anyone else by name. Who may answer is written in the
+/// workflow, so a name is the workflow's own words and stands in quotes.
+pub(super) fn named_in(who: &Who, me: &str) -> String {
+    match who {
+        Who::Me => me.to_owned(),
+        Who::Person { name } => in_quotes(name.trim()),
+    }
 }
 
 fn quoted(items: &[String]) -> Vec<String> {
@@ -561,7 +587,10 @@ impl<'a> Writer<'a> {
                 format!("The answer is one of: {}.", any_of_words(&quoted(options)))
             }
             AskKind::Form { fields } => {
-                let labels: Vec<String> = fields.iter().map(|field| field.label.clone()).collect();
+                let labels: Vec<String> = fields
+                    .iter()
+                    .map(|field| in_quotes(field.label.trim()))
+                    .collect();
                 format!("The answer fills in: {}.", all_of_words(&labels))
             }
         };
@@ -597,8 +626,9 @@ impl<'a> Writer<'a> {
             Input::Value(value) => value_words(value),
             Input::From(reference) => format!("[{}]", self.reference(reference)),
             Input::Template(template) => self.template(template),
-            // A blank reads as the question that fills it in.
-            Input::Blank { ask } => format!("({})", on_one_line(ask.trim())),
+            // A blank reads as the question that fills it in. Whoever wrote
+            // the workflow worded that question.
+            Input::Blank { ask } => format!("(to fill in: {})", in_quotes(ask.trim())),
         }
     }
 
@@ -610,7 +640,8 @@ impl<'a> Writer<'a> {
                 Part::Text(words) => text.push_str(&inside_quotes(words)),
                 Part::From(reference) => {
                     text.push('[');
-                    text.push_str(&self.reference(reference));
+                    // A name in quotes inside it must not end these.
+                    text.push_str(&inside_quotes(&self.reference(reference)));
                     text.push(']');
                 }
             }
@@ -861,7 +892,7 @@ Otherwise:
 When: I press Run.
 1. Do: look up today's weather in \"Dubai\".
 2. If [the rain from step 1] is yes:
-  2.1. Ask me first: \"It will rain. What should the family do?\" The answer is one of: \"Take an umbrella\" or \"Stay in\". It can be answered by me or Sam. If nobody answers within 2 hours, it asks Sam and waits 1 hour more. If there is still no answer, the workflow stops.
+  2.1. Ask me first: \"It will rain. What should the family do?\" The answer is one of: \"Take an umbrella\" or \"Stay in\". It can be answered by me or \"Sam\". If nobody answers within 2 hours, it asks \"Sam\" and waits 1 hour more. If there is still no answer, the workflow stops.
   2.2. Ask me first: \"Go ahead?\" The answer is yes or no. If nobody answers within 10 minutes, the workflow stops.
   2.3. Do: send [the choice from step 2.1] to \"Family\".
 3. Wait 10 minutes.
@@ -893,8 +924,8 @@ When: I press Run.
                 "Look up today's weather in \"Dubai\".",
                 "[the rain from step 1] is yes:",
                 "\"It will rain. What should the family do?\" The answer is one of: \"Take an \
-                 umbrella\" or \"Stay in\". It can be answered by me or Sam. If nobody answers \
-                 within 2 hours, it asks Sam and waits 1 hour more. If there is still no answer, \
+                 umbrella\" or \"Stay in\". It can be answered by me or \"Sam\". If nobody answers \
+                 within 2 hours, it asks \"Sam\" and waits 1 hour more. If there is still no answer, \
                  the workflow stops.",
                 "\"Go ahead?\" The answer is yes or no. If nobody answers within 10 minutes, the \
                  workflow stops.",
@@ -930,7 +961,7 @@ When: I press Run.
         assert_eq!(when_phrase(weekdays), "weekdays at 9:00.");
         assert_eq!(when_without_kind(weekdays), "Weekdays at 9:00.");
         assert_eq!(capitalised("until 25 December"), "Until 25 December");
-        assert_eq!(capitalised("(Which folder?)"), "(Which folder?)");
+        assert_eq!(capitalised("(to fill in)"), "(to fill in)");
         assert_eq!(capitalised("\u{00E9}t\u{00E9}"), "\u{00C9}t\u{00E9}");
         assert_eq!(capitalised(""), "");
         assert_eq!(
@@ -1101,7 +1132,7 @@ It will ask:
             ]
         );
         assert_eq!(card.asks.len(), 2);
-        assert!(card.asks[0].starts_with("At step 2.1, it asks me or Sam: "));
+        assert!(card.asks[0].starts_with("At step 2.1, it asks me or \"Sam\": "));
         assert_eq!(
             card.asks[1],
             "At step 2.2, it asks me: \"Go ahead?\" If nobody answers within 10 minutes, the \
@@ -1224,7 +1255,7 @@ It will ask:
     }
 
     #[test]
-    fn a_blank_reads_as_its_question() {
+    fn a_blank_reads_as_its_question_in_quotes() {
         let mut definition = one_step("files.move");
         let Step::Do(step) = &mut definition.steps[0] else {
             panic!("expected a Do step");
@@ -1237,7 +1268,7 @@ It will ask:
         );
         assert_eq!(
             read_aloud(&definition),
-            "When: I press Run.\n1. Do: move the file \"a.pdf\" into (Which folder?)."
+            "When: I press Run.\n1. Do: move the file \"a.pdf\" into (to fill in: \"Which folder?\")."
         );
     }
 

@@ -560,7 +560,7 @@ async fn a_phone_tries_turns_on_runs_and_answers_with_the_window_closed() {
     assert_eq!(shown["on"], true);
     assert_eq!(
         shown["in_use"]["words"],
-        "You turned it on, from Sam's phone."
+        "You turned it on, from \"Sam's phone\"."
     );
     // The computer's own screens show it too.
     let Event::WorkflowDesk(DeskEvent::TurnedOn { view: opened }) = computer
@@ -604,7 +604,10 @@ async fn a_phone_tries_turns_on_runs_and_answers_with_the_window_closed() {
             page["run"]["in_progress"] == false
         })
         .await;
-    assert_eq!(ended["run"]["started"], "You started it, from Sam's phone.");
+    assert_eq!(
+        ended["run"]["started"],
+        "You started it, from \"Sam's phone\"."
+    );
     assert_eq!(ended["run"]["same_as_now"], true);
     assert_eq!(ended["run"]["steps"][1]["state"], "done");
     let page = phone.ask(runs(&view)).await;
@@ -760,7 +763,7 @@ async fn what_a_phone_was_not_looking_at_is_not_acted_on() {
     assert!(
         first["words"]
             .as_str()
-            .is_some_and(|words| words.ends_with("You stopped them, from Sam's phone."))
+            .is_some_and(|words| words.ends_with("You stopped them, from \"Sam's phone\"."))
     );
     let again = |stop: &Value| WorkflowOperation::LetRunAgain {
         stop: stop["stop"].as_str().unwrap().into(),

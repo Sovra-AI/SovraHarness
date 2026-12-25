@@ -43,19 +43,83 @@ fn a_copy_is_made_under_its_new_name_and_the_file_it_came_from_stays() {
 
 #[cfg(unix)]
 #[test]
-fn a_copy_may_be_used_as_the_file_it_was_made_from_may() {
+fn a_copy_may_be_read_by_whoever_may_read_the_file_and_is_no_program_elsewhere() {
     use std::os::unix::fs::PermissionsExt as _;
     let desk = Desk::new();
     desk.folder("Inbox");
     desk.write("Inbox", "run.sh", b"#!/bin/sh\n");
-    let script = desk.path("Inbox").join("run.sh");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o750)).unwrap();
+    let set = |name: &str, mode: u32| {
+        let path = desk.path("Inbox").join(name);
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let mode = |folder: &str, name: &str| {
+        let path = desk.path(folder).join(name);
+        fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    };
+    set("run.sh", 0o750);
+    // In another folder the same people may read it, and nobody may run it.
     happened(desk.run(&copy_call(&desk, 1, "run.sh", "Inbox", "Archive", "run.sh")));
-    let mode = fs::metadata(desk.path("Archive").join("run.sh"))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o750);
+    assert_eq!(mode("Archive", "run.sh"), 0o640);
+    // Beside the file it was made from, a script stays a script.
+    happened(desk.run(&copy_call(&desk, 2, "run.sh", "Inbox", "Inbox", "again.sh")));
+    assert_eq!(mode("Inbox", "again.sh"), 0o750);
+    // No copy runs with the rights of whoever owns it, not even there.
+    set("run.sh", 0o4755);
+    happened(desk.run(&copy_call(&desk, 3, "run.sh", "Inbox", "Inbox", "third.sh")));
+    assert_eq!(mode("Inbox", "third.sh"), 0o755);
+
+    // A move is the same file somewhere else, on another disk too.
+    set("run.sh", 0o750);
+    desk.files.faults.pretend_other_disk();
+    happened(desk.run(&move_call(&desk, 4, "run.sh", "Inbox", "Archive-two")));
+    assert_eq!(mode("Archive-two", "run.sh"), 0o750);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_is_being_written_can_be_read_by_nobody_else() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::sync::{Arc, Mutex};
+    let desk = Desk::new();
+    desk.folder("Inbox");
+    desk.write("Inbox", "a.pdf", b"invoice 93");
+    let original = desk.path("Inbox").join("a.pdf");
+    fs::set_permissions(original, fs::Permissions::from_mode(0o644)).unwrap();
+    let archive = desk.path("Archive");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let looked = Arc::clone(&seen);
+    desk.files.faults.on_reach(move |point| {
+        if matches!(
+            point,
+            Point::TempCreated | Point::TempPartWritten | Point::BeforePermissions
+        ) {
+            for entry in fs::read_dir(&archive).unwrap() {
+                let mode = entry.unwrap().metadata().unwrap().permissions().mode();
+                looked.lock().unwrap().push(mode & 0o777);
+            }
+        }
+    });
+    happened(desk.run(&copy_call(&desk, 1, "a.pdf", "Inbox", "Archive", "a.pdf")));
+    assert_eq!(*seen.lock().unwrap(), [0o600, 0o600, 0o600]);
+    let copy = fs::metadata(desk.path("Archive").join("a.pdf")).unwrap();
+    assert_eq!(copy.permissions().mode() & 0o777, 0o644);
+}
+
+#[test]
+fn a_copy_nobody_can_say_who_may_use_is_not_put_there() {
+    let desk = Desk::new();
+    desk.folder("Inbox");
+    desk.write("Inbox", "a.pdf", b"invoice 93");
+    let copy = copy_call(&desk, 1, "a.pdf", "Inbox", "Archive", "a.pdf");
+    desk.files.faults.fail_at(Point::BeforePermissions);
+    assert_eq!(
+        did_not_happen(desk.run(&copy)),
+        "Sovra could not set who may use \"a.pdf\" in \"Archive\", so it did not put it there."
+    );
+    // Nothing is left behind, and the same step works once the disk does.
+    assert_eq!(desk.names("Archive"), Vec::<String>::new());
+    desk.files.faults.clear();
+    assert_eq!(happened(desk.run(&copy)), copied("a.pdf", b"invoice 93"));
 }
 
 #[test]

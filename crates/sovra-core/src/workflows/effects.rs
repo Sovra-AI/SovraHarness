@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::WorkflowError;
 use super::definition::{ConnectionKind, Input, Shape, Value, text_id, unique_map};
+use super::shown::in_quotes;
 use super::summary::field_words;
 
 text_id!(
@@ -517,7 +518,8 @@ impl UndoDeclaration {
             let value = match source {
                 UndoSource::Input(input) => given.get(input).ok_or_else(|| {
                     cannot(format!(
-                        "the step was not given its \"{input}\", and putting it back needs that"
+                        "the step was not given its {}, and putting it back needs that",
+                        in_quotes(input)
                     ))
                 })?,
                 UndoSource::Result(field) => {
@@ -544,13 +546,15 @@ impl UndoDeclaration {
                 Some(value) => {
                     if let Some(why) = rule.refuses(value) {
                         return Err(cannot(format!(
-                            "what it would be given for \"{name}\" cannot be used, because {why}"
+                            "what it would be given for {} cannot be used, because {why}",
+                            in_quotes(name)
                         )));
                     }
                 }
                 None if rule.required => {
                     return Err(cannot(format!(
-                        "nothing says where the \"{name}\" it needs comes from"
+                        "nothing says where the {} it needs comes from",
+                        in_quotes(name)
                     )));
                 }
                 None => {}

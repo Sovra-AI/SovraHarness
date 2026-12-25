@@ -519,11 +519,16 @@ impl Screen {
 
     /// Lets workflows run again, by the stop this screen was shown.
     fn let_run_again(&mut self) {
+        self.lift(PersonAt::ThisComputer, false);
+    }
+
+    fn lift(&mut self, by: PersonAt, unreadable_too: bool) {
         let stopped = self.runs.standing.everything_stopped.clone();
         let stop = stopped.expect("the screen shows a stop").stop;
         self.send(WorkflowCommand::ResumeEverything {
             stop,
-            by: PersonAt::ThisComputer,
+            by,
+            unreadable_too,
         });
     }
 
@@ -661,7 +666,7 @@ fn a_workflow_is_run_by_hand_watched_answered_and_finishes() {
     let item = screen.until("the bell to say a workflow needs the person", |screen| {
         screen.bell.first().cloned()
     });
-    assert_eq!(item.title, "Morning note needs you");
+    assert_eq!(item.title, "Your workflow \"Morning note\" needs you");
     assert_eq!(item.body, "Go ahead?");
     assert_eq!(item.kind, NotificationKind::Workflow);
     assert!(!item.read);
@@ -1399,6 +1404,7 @@ fn a_command_that_arrives_before_the_driver_is_up_is_told_to_try_again() {
         WorkflowCommand::ResumeEverything {
             stop: RunId::from("r"),
             by: PersonAt::ThisComputer,
+            unreadable_too: false,
         },
         WorkflowCommand::OpenRun {
             run: RunId::from("r"),
@@ -1732,7 +1738,7 @@ fn a_workflow_that_is_off_is_tried_watched_answered_and_changes_nothing() {
             .find(|item| item.kind == NotificationKind::Workflow)
             .cloned()
     });
-    assert_eq!(item.title, "Trying Morning note");
+    assert_eq!(item.title, "Trying your workflow \"Morning note\"");
     assert_eq!(item.body, "Go ahead?");
 
     // The run is shown as a try from its first step: what the first step
@@ -1929,6 +1935,53 @@ fn a_workflow_is_not_tried_when_it_changed_is_not_ready_or_everything_is_stopped
     let run = screen.tried(&changed, "try-stopped");
     let watched = ended_watch(&mut screen, &run);
     assert!(watched.trial_result.is_some_and(|result| result.worked));
+    screen.close();
+}
+
+#[test]
+fn a_stop_that_cannot_be_read_is_lifted_by_a_second_press_at_this_computer() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    screen.send(WorkflowCommand::StopEverything {
+        by: PersonAt::ThisComputer,
+    });
+    let stop = screen.until("everything to be stopped", |screen| {
+        screen.runs.standing.everything_stopped.clone()
+    });
+    computer.disk.change_entry(&stop.stop, 0);
+
+    // The first press asks, and changes nothing.
+    screen.read = screen.told.len();
+    screen.let_run_again();
+    let refusal = screen.refusal();
+    assert_eq!(refusal.asked, RunAsked::ResumeEverything);
+    assert_eq!(refusal.kind, WhyNot::Confirm);
+    assert_eq!(
+        refusal.reason,
+        "Sovra can no longer read what it kept of this stop, so it cannot tell who stopped every \
+         workflow, or from where. Everything stays stopped until you choose otherwise. If you \
+         let workflows run again, runs that were stopped stay stopped, and what Sovra kept is \
+         put aside and not deleted."
+    );
+    // A phone is told where to go, whatever it says it was told.
+    for unreadable_too in [false, true] {
+        let device = "Sam's phone".into();
+        screen.lift(PersonAt::Phone { device }, unreadable_too);
+        let refusal = screen.refusal();
+        assert_eq!(refusal.kind, WhyNot::Stopped);
+        assert_eq!(
+            refusal.reason,
+            "Sovra can no longer read what it kept of this stop, so workflows can be let run \
+             again only at the computer Sovra runs on. Until then everything stays stopped."
+        );
+    }
+    // The second press here lifts it.
+    screen.lift(PersonAt::ThisComputer, true);
+    screen.next(|event| matches!(event, WorkflowEvent::Resumed).then_some(()));
+    screen.until("workflows to run again", |screen| {
+        let stopped = &screen.runs.standing.everything_stopped;
+        stopped.is_none().then_some(())
+    });
     screen.close();
 }
 
@@ -2986,7 +3039,7 @@ fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
     // Its history says where the workflow was turned off, also across the
     // restart.
     screen.send(WorkflowCommand::OpenRun { run: run.clone() });
-    assert_eq!(screen.ended(&run), "You stopped it, from Sam's phone.");
+    assert_eq!(screen.ended(&run), "You stopped it, from \"Sam's phone\".");
 
     // Everything else works: turned on again, it runs from the start.
     let now = opened(&mut screen, &id);
@@ -3108,7 +3161,10 @@ fn a_row_and_an_opened_run_say_who_started_it_from_where_and_when_it_ended() {
 
     let watched = screen.runs.watched.clone().unwrap();
     let words = watched.started_by.as_ref().map(StartedBy::words);
-    assert_eq!(words.as_deref(), Some("You started it, from Sam's phone."));
+    assert_eq!(
+        words.as_deref(),
+        Some("You started it, from \"Sam's phone\".")
+    );
     assert!(watched.ended_at >= watched.started_at && watched.ended_at.is_some());
     // The step says why nothing came after it.
     let whys: Vec<Option<&str>> = watched
@@ -3155,7 +3211,7 @@ fn a_question_says_who_is_asked_next_when_nobody_answers() {
     assert_eq!(
         question.if_nobody_words().as_deref(),
         Some(
-            "If nobody answers in time, it asks Kim. If there is still no answer, the workflow \
+            "If nobody answers in time, it asks \"Kim\". If there is still no answer, the workflow \
              stops."
         )
     );
@@ -3285,13 +3341,14 @@ fn workflows_run_again_only_for_whoever_saw_the_stop_that_is_in_force() {
     };
     assert_eq!(
         second.words(),
-        "Every workflow is stopped. You stopped them, from Sam's phone."
+        "Every workflow is stopped. You stopped them, from \"Sam's phone\"."
     );
 
     screen.read = screen.told.len();
     screen.send(WorkflowCommand::ResumeEverything {
         stop: first.stop,
         by: PersonAt::ThisComputer,
+        unreadable_too: false,
     });
     let refusal = screen.refusal();
     assert_eq!(refusal.kind, WhyNot::Changed);

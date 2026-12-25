@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::effects::does_not_show;
+use super::shown::in_quotes;
 
 /// The longest name of a phone a run's history keeps, in letters.
 pub const MAX_PHONE_NAME_CHARS: usize = 60;
@@ -45,13 +46,14 @@ impl ActedFrom {
         }
     }
 
-    /// "from Sam's phone", to be put into a sentence about what the person
-    /// did. `None` at this computer, where there is nothing to add.
+    /// `from "Sam's phone"`, to be put into a sentence about what the person
+    /// did. `None` at this computer, where there is nothing to add. The name
+    /// comes from another device, so it stands in quotes it cannot end.
     pub fn words(&self) -> Option<String> {
         match self {
             Self::ThisComputer => None,
             Self::Phone { device } if device.as_str().is_empty() => Some("from a phone".to_owned()),
-            Self::Phone { device } => Some(format!("from {}", device.as_str())),
+            Self::Phone { device } => Some(format!("from {}", in_quotes(device.as_str()))),
         }
     }
 }
@@ -132,7 +134,7 @@ mod tests {
         assert_eq!(ActedFrom::default(), ActedFrom::ThisComputer);
         assert_eq!(ActedFrom::ThisComputer.words(), None);
         let phone = ActedFrom::phone("Sam's phone");
-        assert_eq!(phone.words().as_deref(), Some("from Sam's phone"));
+        assert_eq!(phone.words().as_deref(), Some("from \"Sam's phone\""));
         assert!(!phone.is_this_computer());
         // A phone with no name that shows is still said to be a phone.
         assert_eq!(
@@ -153,6 +155,8 @@ mod tests {
             serde_json::to_string(&odd).unwrap(),
             "{\"phone\":{\"device\":\"a\u{200B}b\"}}"
         );
+        // It is made fit to read only where it is shown.
+        assert_eq!(odd.words().as_deref(), Some("from \"a\u{FFFD}b\""));
         assert!(serde_json::from_str::<ActedFrom>(r#"{"tablet":{"device":"x"}}"#).is_err());
     }
 }

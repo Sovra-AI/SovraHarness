@@ -84,7 +84,7 @@
       "step": "ask",
       "then": {
         "kind": "ask_someone_else",
-        "words": "If nobody answers in time, it asks Kim. If there is still no answer, the workflow stops."
+        "words": "If nobody answers in time, it asks \"Kim\". If there is still no answer, the workflow stops."
       },
       "trouble": null,
       "who_may_answer": "You can answer.",
@@ -157,7 +157,7 @@
         "words": "If nobody answers in time, the workflow stops."
       },
       "trouble": null,
-      "who_may_answer": "Sam can answer.",
+      "who_may_answer": "\"Sam\" can answer.",
       "whole": true,
       "workflow": "b",
       "you_may_answer": false
@@ -225,5 +225,5 @@
       "you_may_answer": true
     }
   ],
-  "view": "37e4a724b5b68fea"
+  "view": "37783a7cce3dc843"
 }

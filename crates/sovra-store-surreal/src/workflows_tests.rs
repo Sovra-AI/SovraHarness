@@ -1536,7 +1536,7 @@ async fn a_run_reads_back_the_same_at_every_position_after_the_store_is_reopened
         index.summary,
         RunSummary::Ended {
             outcome: RunEnding::SaidStop,
-            words: "It finished and said: All done.".to_owned(),
+            words: "It finished and said: \"All done.\".".to_owned(),
         }
     );
     assert_eq!(

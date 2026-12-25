@@ -86,7 +86,7 @@ fn main() -> anyhow::Result<ExitCode> {
             && std::env::var_os("SOVRA_DEV").is_some_and(|value| value == "1")
     };
     let data_dir = if second {
-        directories::ProjectDirs::from("com", "Sovra", "SovraHarnessSecondDevelopment")
+        second_development()
             .context("could not resolve the second development profile")?
             .data_local_dir()
             .to_owned()
@@ -281,11 +281,13 @@ fn main() -> anyhow::Result<ExitCode> {
     // What carries out a workflow's file actions, on this computer's own
     // disks. Its records make a repeated call count once, so their folder is
     // the same on every start. Everything Sovra keeps is under the data
-    // folder, the database included, and no workflow may be pointed there.
+    // folder, the database included, and no workflow may be pointed there, nor
+    // at the folders of the home folder that hold passwords and sign-ins.
     let workflow_files: Arc<dyn sovra_core::workflow_files::WorkflowFiles> =
         Arc::new(sovra_files::LocalWorkflowFiles::new(
             data_dir.as_path().join("workflow-records"),
-            vec![data_dir.as_path().to_path_buf()],
+            data_of_every_profile(&dirs, &data_dir),
+            directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf()),
             started_at(),
         ));
     let model_repository = sovra_providers::ModelRepository::new(
@@ -960,6 +962,23 @@ fn data_directory(dirs: &directories::ProjectDirs) -> std::path::PathBuf {
     dirs.data_local_dir().to_path_buf()
 }
 
+/// Where Sovra keeps its data on this computer: this copy's own folder, the
+/// usual one, and the one of the second development copy. Each of them holds
+/// somebody's chats and saved work, whichever copy is asking. A copy started
+/// with a `SOVRA_DATA_DIR` of its own is known only to itself.
+fn data_of_every_profile(
+    dirs: &directories::ProjectDirs,
+    data_dir: &std::path::Path,
+) -> Vec<std::path::PathBuf> {
+    let mut folders = vec![data_dir.to_path_buf(), dirs.data_local_dir().to_path_buf()];
+    folders.extend(second_development().map(|dirs| dirs.data_local_dir().to_path_buf()));
+    folders
+}
+
+fn second_development() -> Option<directories::ProjectDirs> {
+    directories::ProjectDirs::from("com", "Sovra", "SovraHarnessSecondDevelopment")
+}
+
 /// `cargo xtask dev` sets `SOVRA_DEV`: every rebuild changes the binary's code
 /// signature, which makes macOS re-prompt for the keychain password each reload.
 fn credential_store(data_dir: &std::path::Path) -> Arc<dyn sovra_providers::CredentialStore> {
@@ -997,7 +1016,7 @@ fn ollama_programs() -> Vec<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{data_directory, first_non_blank};
+    use super::{data_directory, data_of_every_profile, first_non_blank, second_development};
 
     /// An update replaces the installed app's folder; a person's data must never be
     /// inside it. Sovra keeps it in the per-user data folder on every system.
@@ -1015,6 +1034,25 @@ mod tests {
             !data.starts_with(app_folder),
             "{data:?} is inside {app_folder:?}"
         );
+    }
+
+    /// A workflow is kept out of all of these, whichever copy of Sovra runs it.
+    #[test]
+    fn the_data_of_every_profile_is_known_to_each() {
+        let dirs = directories::ProjectDirs::from("com", "Sovra", "SovraHarness").expect("home");
+        let usual = dirs.data_local_dir().to_path_buf();
+        let second = second_development()
+            .expect("home")
+            .data_local_dir()
+            .to_path_buf();
+        assert_ne!(usual, second);
+        let elsewhere = std::path::PathBuf::from("/somewhere/else");
+        for this_copy in [&usual, &second, &elsewhere] {
+            let every = data_of_every_profile(&dirs, this_copy);
+            for folder in [this_copy, &usual, &second] {
+                assert!(every.contains(folder), "{folder:?} of {this_copy:?}");
+            }
+        }
     }
 
     #[test]

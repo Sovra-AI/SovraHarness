@@ -1,6 +1,6 @@
 {
   "gone": null,
-  "view": "d5047c51e04b925d",
+  "view": "619bd3dc52d6e626",
   "workflow": {
     "can_do": {
       "asks": [
@@ -104,7 +104,7 @@
         ],
         "number": "2.3",
         "step": "tell",
-        "text": "Do: show a notification called \"Invoices\" saying (What should it say?).",
+        "text": "Do: show a notification called \"Invoices\" saying (to fill in: \"What should it say?\").",
         "under": {
           "part": "otherwise",
           "step": "paid",

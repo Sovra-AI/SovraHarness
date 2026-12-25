@@ -368,7 +368,7 @@ fn the_list_puts_what_needs_the_person_first_and_says_what_is_next() {
             "questions": 1,
             "stopped": {
                 "stop": "run-stop-1",
-                "words": "Every workflow is stopped. You stopped them, from Sam's phone."
+                "words": "Every workflow is stopped. You stopped them, from \"Sam's phone\"."
             }
         })
     );
@@ -560,7 +560,7 @@ fn a_button_can_be_pressed_only_when_the_press_would_be_taken() {
     assert_eq!(used["run"]["can"], true);
     assert_eq!(
         used["in_use"]["words"],
-        "You turned it on, from Sam's phone."
+        "You turned it on, from \"Sam's phone\"."
     );
     assert_eq!(
         used["turn_on"]["reasons"],
@@ -736,7 +736,7 @@ fn a_page_of_runs_says_how_each_went_and_where_the_next_begins() {
     assert_eq!(first["runs"][1]["simulated"], true);
     assert_eq!(
         first["runs"][2]["started"],
-        "You started it, from Sam's phone."
+        "You started it, from \"Sam's phone\"."
     );
     assert_eq!(cursor_named(first["next"].as_str().unwrap()), next);
     is_the_example(
@@ -1113,7 +1113,7 @@ fn every_kind_of_question_is_sent_with_what_an_answer_needs() {
     assert!(
         of(1)["then"]["words"]
             .as_str()
-            .is_some_and(|words| words.contains("it asks Kim"))
+            .is_some_and(|words| words.contains("it asks \"Kim\""))
     );
     assert_eq!(
         of(2)["about"]["text"],
@@ -1319,7 +1319,7 @@ fn a_notification_about_a_question_names_it() {
         (
             crate::notifications::workflow_question_key(&question.key()),
             NotificationKind::Workflow,
-            "File my invoices needs you",
+            "Your workflow \"File my invoices\" needs you",
         ),
         ("update".to_owned(), NotificationKind::Update, "An update"),
     ] {

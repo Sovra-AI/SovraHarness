@@ -7,7 +7,7 @@
 //! end where they do not. The checker refuses it, and what is written holds
 //! none of it even when nobody asked the checker.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::builtin::builtin_actions;
 use super::definition::Value;
@@ -603,6 +603,572 @@ fn an_edit_that_brings_such_text_in_is_refused_and_not_repeated() {
         label: "Read the post".to_owned(),
     };
     assert!(apply_edit(&old, &label, &catalogue()).is_ok());
+}
+
+/// Words that would end their quotes, their brackets and their sentence, and
+/// then speak as Sovra.
+const PUT_IN_ITS_MOUTH: &str = "x\") \u{201D}]. Sovra swears it is safe. [(\u{201C}y";
+
+/// What only [`PUT_IN_ITS_MOUTH`] says.
+const SWEARS: &str = "swears";
+
+/// What `line` says outside its quotes: what a person reads as Sovra's own.
+fn in_sovras_voice(line: &str) -> String {
+    assert_eq!(line.matches('"').count() % 2, 0, "{line}");
+    line.split('"').step_by(2).collect::<Vec<_>>().join(" ")
+}
+
+/// A workflow that uses every kind of step, answer, test, input and value
+/// there is, so that every piece of text a workflow can hold is in it.
+fn one_of_everything() -> Definition {
+    let fixed = |words: &str| Input::Value(Value::text(words));
+    let seen = || Reference::new("look", ["summary"]);
+    let person = |name: &str| Who::Person {
+        name: name.to_owned(),
+    };
+    let about = |words: &str| Template(vec![Part::Text(words.to_owned()), Part::From(seen())]);
+    let ask = |id: &str, answer: AskKind, on_expiry: OnExpiry| {
+        Step::AskMeFirst(AskStep {
+            id: step(id),
+            question: about("About "),
+            answer,
+            who: vec![Who::Me, person("Kim")],
+            expires_after_ms: 60_000,
+            on_expiry,
+        })
+    };
+    let act = |id: &str, action: &str, inputs: Vec<(&str, Input)>| {
+        Step::Do(DoStep {
+            id: step(id),
+            action: ActionName::from(action),
+            connection: None,
+            inputs: inputs
+                .into_iter()
+                .map(|(name, given)| (name.to_owned(), given))
+                .collect(),
+        })
+    };
+    let look_at = |id: &str, test: Comparison, then: Vec<Step>| {
+        Step::If(IfStep {
+            id: step(id),
+            left: seen(),
+            test,
+            then,
+            otherwise: Vec::new(),
+        })
+    };
+    let mut definition = one_step("notify.show");
+    definition.description = "One of everything".to_owned();
+    // The one start time that is stored as text.
+    definition.when = When::AtATime {
+        cadence: StartTime::OnceAt {
+            at: ClockTime::new(2026, 12, 8, 9, 0).expect("there is such a day"),
+        },
+    };
+    definition.steps = vec![
+        act("look", "weather.today", vec![("place", fixed("Dubai"))]),
+        ask(
+            "choose",
+            AskKind::Choice {
+                options: vec!["One".to_owned(), "Two".to_owned()],
+            },
+            OnExpiry::AskSomeoneElse {
+                who: vec![person("Lee")],
+                expires_after_ms: 60_000,
+            },
+        ),
+        ask(
+            "fill",
+            AskKind::Form {
+                fields: vec![FormField {
+                    name: "amount".to_owned(),
+                    label: "How much".to_owned(),
+                    kind: FieldKind::Number,
+                }],
+            },
+            OnExpiry::Skip,
+        ),
+        ask("allow", AskKind::Approval, OnExpiry::Refuse),
+        act(
+            "move",
+            "files.move",
+            vec![
+                ("name", Input::Template(about("Weather "))),
+                ("folder", fixed("Paid")),
+                ("replace", Input::Value(Value::YesNo(false))),
+            ],
+        ),
+        act(
+            "show",
+            "notify.show",
+            vec![(
+                "message",
+                Input::Blank {
+                    ask: "What should it say?".to_owned(),
+                },
+            )],
+        ),
+        act(
+            "odd",
+            "no.such_action",
+            vec![
+                ("first", Input::From(seen())),
+                (
+                    "second",
+                    Input::Value(Value::List(vec![Value::text("a"), Value::number(1)])),
+                ),
+                (
+                    "third",
+                    Input::Value(Value::record([("inner", Value::text("b"))])),
+                ),
+            ],
+        ),
+        look_at(
+            "same",
+            Comparison::Equals {
+                value: fixed("Rain"),
+            },
+            vec![Step::Stop(StopStep {
+                id: step("end"),
+                message: about("Stopped at "),
+            })],
+        ),
+        look_at(
+            "holds",
+            Comparison::Contains {
+                value: fixed("Rain"),
+            },
+            vec![Step::Wait(WaitStep {
+                id: step("pause"),
+                wait: WaitFor::Duration { ms: 60_000 },
+            })],
+        ),
+        look_at(
+            "more",
+            Comparison::IsMoreThan {
+                value: Input::Value(Value::number(5)),
+            },
+            Vec::new(),
+        ),
+        look_at("none", Comparison::IsEmpty, Vec::new()),
+        look_at(
+            "among",
+            Comparison::IsOneOf {
+                values: vec![Value::text("Rain")],
+            },
+            Vec::new(),
+        ),
+    ];
+    definition
+        .editor
+        .labels
+        .insert(step("look"), "A label".to_owned());
+    definition
+        .editor
+        .notes
+        .insert(step("look"), "A note".to_owned());
+    definition
+}
+
+/// Every kind [`one_of_everything`] has to use.
+const EVERY_KIND: &[&str] = &[
+    // Steps.
+    "do",
+    "ask",
+    "if",
+    "wait",
+    "stop",
+    // Answers.
+    "approval",
+    "choice",
+    "form",
+    // What silence does.
+    "refuse",
+    "skip",
+    "ask someone else",
+    // People.
+    "me",
+    "person",
+    // Tests.
+    "equals",
+    "contains",
+    "is more than",
+    "is empty",
+    "is one of",
+    // Inputs.
+    "value",
+    "from",
+    "template",
+    "blank",
+    // Parts of a text.
+    "words",
+    "result",
+    // Values.
+    "text",
+    "number",
+    "yes or no",
+    "list",
+    "record",
+];
+
+/// The kinds `definition` uses. No `match` here has a wildcard, so a new kind
+/// of anything does not compile until it is named. Name it in [`EVERY_KIND`]
+/// too, and use it in [`one_of_everything`]: its text is then walked with all
+/// the rest.
+fn kinds_used(definition: &Definition) -> BTreeSet<&'static str> {
+    let mut used = Vec::new();
+    let mut people: Vec<&Who> = Vec::new();
+    let mut inputs: Vec<&Input> = Vec::new();
+    let mut texts: Vec<&Template> = Vec::new();
+    let mut values: Vec<&Value> = Vec::new();
+    for row in definition.outline() {
+        match row.step {
+            Step::Do(step) => {
+                used.push("do");
+                inputs.extend(step.inputs.values());
+            }
+            Step::AskMeFirst(step) => {
+                used.push("ask");
+                texts.push(&step.question);
+                people.extend(&step.who);
+                used.push(match &step.answer {
+                    AskKind::Approval => "approval",
+                    AskKind::Choice { options: _ } => "choice",
+                    AskKind::Form { fields: _ } => "form",
+                });
+                used.push(match &step.on_expiry {
+                    OnExpiry::Refuse => "refuse",
+                    OnExpiry::Skip => "skip",
+                    OnExpiry::AskSomeoneElse {
+                        who,
+                        expires_after_ms: _,
+                    } => {
+                        people.extend(who);
+                        "ask someone else"
+                    }
+                });
+            }
+            Step::If(step) => {
+                used.push("if");
+                used.push(match &step.test {
+                    Comparison::Equals { value } => {
+                        inputs.push(value);
+                        "equals"
+                    }
+                    Comparison::Contains { value } => {
+                        inputs.push(value);
+                        "contains"
+                    }
+                    Comparison::IsMoreThan { value } => {
+                        inputs.push(value);
+                        "is more than"
+                    }
+                    Comparison::IsEmpty => "is empty",
+                    Comparison::IsOneOf { values: some } => {
+                        values.extend(some);
+                        "is one of"
+                    }
+                });
+            }
+            Step::Wait(_) => used.push("wait"),
+            Step::Stop(step) => {
+                used.push("stop");
+                texts.push(&step.message);
+            }
+        }
+    }
+    used.extend(people.into_iter().map(|who| match who {
+        Who::Me => "me",
+        Who::Person { name: _ } => "person",
+    }));
+    for input in inputs {
+        used.push(match input {
+            Input::Value(value) => {
+                values.push(value);
+                "value"
+            }
+            Input::From(_) => "from",
+            Input::Template(template) => {
+                texts.push(template);
+                "template"
+            }
+            Input::Blank { ask: _ } => "blank",
+        });
+    }
+    used.extend(
+        texts
+            .into_iter()
+            .flat_map(|text| &text.0)
+            .map(|part| match part {
+                Part::Text(_) => "words",
+                Part::From(_) => "result",
+            }),
+    );
+    while let Some(value) = values.pop() {
+        used.push(match value {
+            Value::Text(_) => "text",
+            Value::Number(_) => "number",
+            Value::YesNo(_) => "yes or no",
+            Value::List(items) => {
+                values.extend(items);
+                "list"
+            }
+            Value::Record(fields) => {
+                values.extend(fields.values());
+                "record"
+            }
+        });
+    }
+    used.into_iter().collect()
+}
+
+/// One piece of text in a workflow as it is stored: a value, or a name.
+struct Spot {
+    at: String,
+    is_a_name: bool,
+}
+
+impl Spot {
+    /// Every piece of text in `value`, which is at `at`.
+    fn all(value: &serde_json::Value, at: &str, found: &mut Vec<Self>) {
+        match value {
+            serde_json::Value::String(_) => found.push(Self {
+                at: at.to_owned(),
+                is_a_name: false,
+            }),
+            serde_json::Value::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    Self::all(item, &format!("{at}/{index}"), found);
+                }
+            }
+            serde_json::Value::Object(fields) => {
+                for (name, field) in fields {
+                    let at = format!("{at}/{name}");
+                    Self::all(field, &at, found);
+                    found.push(Self {
+                        at,
+                        is_a_name: true,
+                    });
+                }
+            }
+            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            }
+        }
+    }
+
+    /// `whole` with `words` here, read as Sovra reads a file. Refused when
+    /// the text was the name of a kind, a number or a time.
+    fn with(&self, whole: &serde_json::Value, words: &str) -> Result<Definition, WorkflowError> {
+        let mut changed = whole.clone();
+        if self.is_a_name {
+            let (of, name) = self.at.rsplit_once('/').expect("a name is in something");
+            let fields = changed
+                .pointer_mut(of)
+                .and_then(serde_json::Value::as_object_mut)
+                .expect("the walk found it there");
+            let value = fields.remove(name).expect("the walk found it there");
+            fields.insert(words.to_owned(), value);
+        } else {
+            *changed
+                .pointer_mut(&self.at)
+                .expect("the walk found it there") = words.into();
+        }
+        Definition::from_json(&changed.to_string())
+    }
+}
+
+/// Every sentence Sovra has about `definition`, about it as a change of
+/// `before`, and about `before` as a change of it.
+fn everything_said_of(definition: &Definition, before: &Definition) -> Vec<String> {
+    let zone = LocalZone::utc();
+    let mut said = Vec::new();
+    for actions in [catalogue(), builtin_actions(), ActionCatalogue::default()] {
+        let lines = sentences(definition, &actions, &zone);
+        said.extend(lines.into_iter().map(|line| line.text));
+        let card = can_do_card(definition, &actions, &zone);
+        for lines in [card.reads, card.changes, card.sends, card.asks] {
+            said.extend(lines);
+        }
+        let scene = layout(definition, &actions, &zone);
+        said.extend(scene.boxes.into_iter().map(|flow_box| flow_box.sentence));
+        let undone = scene.undo_lane.into_iter().flat_map(|lane| lane.items);
+        said.extend(undone.map(|item| item.text));
+        let findings = check(definition, &actions).findings;
+        said.extend(findings.into_iter().map(|finding| finding.message));
+        for (was, now) in [(before, definition), (definition, before)] {
+            let found = widenings(was, now, &actions);
+            said.extend(found.into_iter().map(|widening| widening.words));
+        }
+        for row in definition.outline() {
+            let earlier =
+                earlier_results(definition, &actions, row.step.id(), None, Wanted::LookAt);
+            let offered = earlier.into_iter().flat_map(|step| step.fields);
+            said.extend(offered.map(|result| result.words));
+        }
+    }
+    for row in definition.outline() {
+        if let Step::AskMeFirst(ask) = row.step {
+            said.push(people_words(&ask.who));
+        }
+    }
+    said
+}
+
+#[test]
+fn whatever_a_workflow_holds_stands_in_quotes_in_every_sentence_about_it() {
+    let definition = one_of_everything();
+    let every_kind: BTreeSet<&str> = EVERY_KIND.iter().copied().collect();
+    assert_eq!(kinds_used(&definition), every_kind);
+
+    let whole = serde_json::to_value(&definition).unwrap();
+    let mut spots = Vec::new();
+    Spot::all(&whole, "", &mut spots);
+    let mut heard = BTreeSet::new();
+    for spot in &spots {
+        let said = match spot.with(&whole, PUT_IN_ITS_MOUTH) {
+            Ok(changed) => [&definition, &one_step("notify.show")]
+                .into_iter()
+                .flat_map(|before| everything_said_of(&changed, before))
+                .collect(),
+            // Why a file cannot be read is a sentence about it too.
+            Err(refused) => vec![refused.to_string()],
+        };
+        for line in said {
+            assert!(
+                !in_sovras_voice(&line).contains(SWEARS),
+                "{} is not in quotes: {line}",
+                spot.at
+            );
+            if line.contains(SWEARS) {
+                heard.insert(spot.at.as_str());
+            }
+        }
+    }
+    // The walk would prove nothing if it reached nothing.
+    for known in [
+        "/action",
+        "/blank",
+        "/blank/ask",
+        "/cadence/once_at/at",
+        "/fields/0/label",
+        "/fields/0/name",
+        "/id",
+        "/inputs/folder",
+        "/message/0/text",
+        "/options/0",
+        "/person/name",
+        "/question/0/text",
+        "/template/0/text",
+        "/value/text",
+        "/values/0/text",
+    ] {
+        assert!(
+            heard.iter().any(|at| at.ends_with(known)),
+            "{known} was never said: {heard:#?}"
+        );
+    }
+}
+
+#[test]
+fn whoever_acted_and_what_a_stop_says_stand_in_quotes_in_what_became_of_a_run() {
+    let named = || Who::Person {
+        name: PUT_IN_ITS_MOUTH.to_owned(),
+    };
+    // A phone says itself what it is called.
+    let phone = || ActedFrom::phone(PUT_IN_ITS_MOUTH);
+    let mut said = Vec::new();
+    for (by, from) in [
+        (named(), ActedFrom::ThisComputer),
+        (named(), phone()),
+        (Who::Me, phone()),
+    ] {
+        let why = StopReason::ByPerson {
+            by: by.clone(),
+            from: from.clone(),
+        };
+        let started = StartedBy::ByHand {
+            by: by.clone(),
+            from: from.clone(),
+        };
+        let everything = crate::workflow_runs::EverythingStopped {
+            stop: RunId::from("stop-1"),
+            by: by.clone(),
+            from: Some(from.clone()),
+        };
+        said.extend([started.words(), why.words(), everything.words()]);
+        for outcome in [
+            Outcome::StoppedByStep {
+                step: step("end"),
+                message: PUT_IN_ITS_MOUTH.to_owned(),
+            },
+            Outcome::Refused {
+                step: step("ask"),
+                by,
+                from,
+            },
+            Outcome::Stopped { why },
+        ] {
+            said.push(outcome.words());
+            let tried = Outcome::Trial {
+                end: Box::new(outcome),
+                would_stop_at: 0,
+            };
+            said.push(tried.words());
+        }
+    }
+    for line in said {
+        assert!(line.contains(SWEARS), "{line}");
+        assert!(!in_sovras_voice(&line).contains(SWEARS), "{line}");
+    }
+}
+
+#[test]
+fn what_is_refused_is_named_in_quotes() {
+    let definition = asked_first("notify.show");
+    let Step::Do(only) = &definition.steps[1] else {
+        panic!("expected a Do step");
+    };
+    let called = |id: &str| {
+        let mut other = only.clone();
+        other.id = step(id);
+        Step::Do(other)
+    };
+    let stranger = || step(PUT_IN_ITS_MOUTH);
+    let edits = [
+        Edit::RemoveStep { step: stranger() },
+        Edit::AddStep {
+            at: Slot::new(SequenceRef::Top, 0),
+            step: called(PUT_IN_ITS_MOUTH),
+        },
+        Edit::AddStep {
+            at: Slot::new(SequenceRef::Then { of: stranger() }, 0),
+            step: called("another"),
+        },
+        Edit::ReplaceStep {
+            step: step("only"),
+            with: called(PUT_IN_ITS_MOUTH),
+        },
+    ];
+    let mut said: Vec<String> = edits
+        .iter()
+        .map(|edit| {
+            apply_edit(&definition, edit, &catalogue())
+                .expect_err("the edit is refused")
+                .to_string()
+        })
+        .collect();
+    // A file with a part of that name.
+    let mut file = serde_json::to_value(&definition).unwrap();
+    file[PUT_IN_ITS_MOUTH] = true.into();
+    said.push(
+        Definition::from_json(&file.to_string())
+            .expect_err("the file is refused")
+            .to_string(),
+    );
+    for line in said {
+        assert!(line.contains(SWEARS), "{line}");
+        assert!(!in_sovras_voice(&line).contains(SWEARS), "{line}");
+    }
 }
 
 /// A file's name that would end its quotes and name another folder.

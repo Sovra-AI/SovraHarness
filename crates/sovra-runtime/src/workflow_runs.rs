@@ -1789,8 +1789,19 @@ async fn carry_out(
                 Err(error) => not_done(&command, &error, false),
             }
         }
-        WorkflowCommand::ResumeEverything { stop, by } => {
-            match driver.resume_everything(stop, Who::Me, at(by)).await {
+        WorkflowCommand::ResumeEverything {
+            stop,
+            by,
+            unreadable_too,
+        } => {
+            let resumed = if *unreadable_too {
+                driver
+                    .resume_without_the_record(stop, Who::Me, at(by))
+                    .await
+            } else {
+                driver.resume_everything(stop, Who::Me, at(by)).await
+            };
+            match resumed {
                 Ok(()) => WorkflowEvent::Resumed,
                 Err(error) => not_done(&command, &error, false),
             }
@@ -2160,6 +2171,8 @@ fn nothing_to_stop(error: &DriverError) -> bool {
         | DriverError::UnknownWorkflow
         | DriverError::EverythingStopped
         | DriverError::AnotherStop
+        | DriverError::StopNotReadable
+        | DriverError::LiftedOnlyHere
         | DriverError::StopNotSaved
         | DriverError::Busy
         | DriverError::Closed => false,
@@ -2310,8 +2323,10 @@ fn kind_of(error: &DriverError) -> WhyNot {
         DriverError::Busy | DriverError::Closed | DriverError::StopNotSaved => {
             return WhyNot::NotNow;
         }
-        DriverError::EverythingStopped => return WhyNot::Stopped,
+        // From a phone there is nothing to press: it stays stopped.
+        DriverError::EverythingStopped | DriverError::LiftedOnlyHere => return WhyNot::Stopped,
         DriverError::AnotherStop => return WhyNot::Changed,
+        DriverError::StopNotReadable => return WhyNot::Confirm,
         // Sovra does nothing more with the run, whoever asks again.
         DriverError::UnknownWorkflow | DriverError::SetAside { .. } => return WhyNot::Gone,
         DriverError::Workflow(refusal) => refusal,
@@ -2366,7 +2381,9 @@ fn words_of(error: &DriverError, starting: bool) -> (String, bool) {
         DriverError::UnknownWorkflow
         | DriverError::SetAside { .. }
         | DriverError::EverythingStopped
-        | DriverError::AnotherStop => (as_sentence(&error.to_string()), true),
+        | DriverError::AnotherStop
+        | DriverError::StopNotReadable
+        | DriverError::LiftedOnlyHere => (as_sentence(&error.to_string()), true),
         DriverError::StopNotSaved => (as_sentence(&error.to_string()), false),
         DriverError::Workflow(
             WorkflowError::Unavailable(_)

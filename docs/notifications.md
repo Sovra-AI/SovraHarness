@@ -27,6 +27,9 @@ settings live outside the folder the installer replaces.
   title bar of Sovra's own), the bell sits at the bottom right of the status bar
   instead. A failed check is said in plain words under the list and does not leave
   that install control behind.
+- **From your workflow "Morning note".** What a workflow's own step says stands
+  under that title, which Sovra writes. One workflow keeps at most five of these.
+  A question a workflow asks is `Your workflow "Morning note" needs you`.
 - **Project reminders.** Give a [board card](projects.md#track-tasks-and-link-code)
   a reminder, or write `Todo: Call Malik tomorrow at 9am` in meeting notes
   and save it as a card. The computer checks its local clock every five

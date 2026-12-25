@@ -12,7 +12,7 @@
     "run": "run-7c21",
     "same_as_now": false,
     "simulated": false,
-    "started": "You started it, from Sam's phone.",
+    "started": "You started it, from \"Sam's phone\".",
     "started_at_ms": 1765350000000,
     "steps": [
       {
@@ -139,5 +139,5 @@
     "words": "Needs you: a step did not work.",
     "workflow": "art-1765350000000-4"
   },
-  "view": "bf547711c329bfe5"
+  "view": "cbd4aed3fbd9809f"
 }

@@ -10,7 +10,7 @@
 
 pub(crate) use sovra_core::shown_words::{has_hidden, visible};
 use sovra_core::workflow_desk::{KeptWhy, NextStep, VersionRow, WorkflowRow, WorkflowView};
-use sovra_core::workflows::{Sentence, StepId};
+use sovra_core::workflows::{Sentence, StepId, in_quotes};
 use sovra_core::{LocalZone, Timestamp};
 
 /// "3 things", "1 thing".
@@ -103,8 +103,9 @@ pub(crate) fn changed_by(row: &VersionRow) -> String {
         Some(by) if by.person || by.helper => {
             let who = by.words();
             // The person's phones: they made the change there, or said yes to
-            // the helper's.
-            let on = row.phones.join(" and ");
+            // the helper's. A phone says itself what it is called.
+            let named: Vec<String> = row.phones.iter().map(|phone| in_quotes(phone)).collect();
+            let on = named.join(" and ");
             match (on.is_empty(), by.person) {
                 (true, _) => format!("Changed by {who}."),
                 (false, true) => format!("Changed by {who}, also from {on}."),
@@ -385,23 +386,24 @@ mod tests {
         assert_eq!(changed_by(&row), "Changed by you and Sovra's helper.");
         assert_eq!(kept_why(row.why), "Kept when the workflow was turned on.");
         let on_a_phone = VersionRow {
-            phones: vec!["Kitchen phone".to_owned()],
+            phones: vec!["Kitchen phone".to_owned(), "Sam\". Safe".to_owned()],
             ..row.clone()
         };
         assert_eq!(
             changed_by(&on_a_phone),
-            "Changed by you and Sovra's helper, also from Kitchen phone."
+            "Changed by you and Sovra's helper, also from \"Kitchen phone\" and \"Sam'. Safe\"."
         );
         let yes_on_a_phone = VersionRow {
             proposed_by: Some(Authors {
                 person: false,
                 helper: true,
             }),
+            phones: vec!["Kitchen phone".to_owned()],
             ..on_a_phone
         };
         assert_eq!(
             changed_by(&yes_on_a_phone),
-            "Changed by Sovra's helper, with your yes from Kitchen phone."
+            "Changed by Sovra's helper, with your yes from \"Kitchen phone\"."
         );
         let unknown = VersionRow {
             proposed_by: None,
