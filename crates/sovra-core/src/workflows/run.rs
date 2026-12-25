@@ -44,7 +44,7 @@ use super::definition::{
 use super::effects::{ActionCatalogue, ActionFacts, ActionName, EffectClass, UndoDeclaration};
 use super::seen::FilesSeen;
 use super::shown::{in_quotes, on_one_line};
-use super::summary::{field_words, named_in};
+use super::summary::{Called, MadeBy, named_in, reference_words};
 use crate::Timestamp;
 use crate::group::ContentHash;
 
@@ -4178,15 +4178,16 @@ impl<'a> Walk<'a> {
 
     fn found(&self, reference: &Reference) -> Result<&Value, String> {
         self.lookup(reference).ok_or_else(|| {
-            let from = self.numbers.get(&reference.step).map_or_else(
-                || in_quotes(reference.step.as_str()),
-                |n| format!("step {n}"),
-            );
             format!(
-                "Sovra needed {} from {from}, and it was not there.",
-                field_words(&reference.field)
+                "Sovra needed {}, and it was not there.",
+                reference_words(&self.numbers, self.made_by(&reference.step), reference)
             )
         })
+    }
+
+    /// What made the result of `step`, for what that result is called.
+    fn made_by(&self, step: &StepId) -> MadeBy<'a> {
+        MadeBy::step(self.definition.find(step))
     }
 
     fn resolve(&self, input: &Input) -> Result<Value, String> {
@@ -4219,7 +4220,7 @@ impl<'a> Walk<'a> {
                             return Err(format!(
                                 "Sovra could not put {} into a sentence, because it is not one \
                                  piece of text.",
-                                field_words(&reference.field)
+                                Called::of(self.made_by(&reference.step), &reference.field).alone()
                             ));
                         }
                     };

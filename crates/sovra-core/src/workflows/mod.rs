@@ -98,8 +98,8 @@ pub use acted_from::{ActedFrom, MAX_PHONE_NAME_CHARS, PhoneName};
 pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gaps};
 pub use address::{SequenceRef, Slot};
 pub use builtin::{
-    BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, PickableAction, builtin_actions,
-    pickable_actions,
+    BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, OutputLabel, PickableAction,
+    builtin_actions, pickable_actions,
 };
 pub use check::{Finding, FindingKind, Report, Severity, check};
 pub use definition::{

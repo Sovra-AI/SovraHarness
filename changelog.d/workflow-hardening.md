@@ -42,3 +42,7 @@
 - **The history of runs no longer grows without end.** Sovra keeps the last
   1,000 runs of each workflow. Beyond that the ones that started first are
   deleted, never a run that has not ended and never one of today.
+- **What a step gives back has a plain name.** A step that used what an earlier
+  one found could read "the made from step 1" or "the count from step 1". It now
+  reads "whether the folder from step 1 was new" and "the number of files from
+  step 1", in the steps, the picture, the list you pick from and a try.

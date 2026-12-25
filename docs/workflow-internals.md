@@ -430,7 +430,7 @@ An action declares its sentence as pieces (`Phrase`):
   already there`, and never like an ordinary move.
 - **What is only known once the workflow runs is still said.** When a
   yes-or-no input comes from an earlier step or is a blank, the words are
-  followed by what decides it: `… already there if [the replace from step 1]
+  followed by what decides it: `… already there if [the answer from step 1]
   is yes`.
 - **No sentence promises a way back Sovra does not take.** An action declares
   what would put it back, and nothing in this version does it. Everything the
@@ -791,15 +791,15 @@ Actions that send, or that read from outside, wait for the gate.
 | --- | --- | --- | --- | --- |
 | `notify.show` | `title`, `text` | Nothing | Repeat-safe: the same key replaces the same notification | None |
 | `chat.say` | `text` | Nothing | Repeat-safe: the same key is the same line | None |
-| `note.save` | `title`, `text` | `note` | Can be undone | `note.remove` |
+| `note.save` | `title`, `text` | `note` (the note) | Can be undone | `note.remove` |
 | `note.remove` | `note` | Nothing | Repeat-safe | None |
-| `files.list` | `folder`, and `ending` if wanted | `files` (each with `name`, `size`, `changed_time`), `count`, `shortened` | Reads | None |
-| `files.read_text` | `file`, `folder` | `text`, `shortened` | Reads | None |
-| `files.copy` | `file`, `from`, `into`, `name` | `file`, `fingerprint` | Can be undone | `files.remove_copy` |
+| `files.list` | `folder`, and `ending` if wanted | `files` (the files, each with `name`, `size`, `changed_time`), `count` (the number of files), `shortened` (whether the list was cut short) | Reads | None |
+| `files.read_text` | `file`, `folder` | `text` (the text), `shortened` (whether the text was cut short) | Reads | None |
+| `files.copy` | `file`, `from`, `into`, `name` | `file` (the copy), `fingerprint` (the mark of the copy) | Can be undone | `files.remove_copy` |
 | `files.remove_copy` | `file`, `folder`, `fingerprint` | Nothing | Repeat-safe | None |
-| `files.move` | `file`, `from`, `into`, and `replace` if wanted | `file`, `fingerprint` | Can be undone. **Final** when `replace` is yes | `files.move_back`, and none when `replace` is yes |
+| `files.move` | `file`, `from`, `into`, and `replace` if wanted | `file` (the file), `fingerprint` (the mark of the file) | Can be undone. **Final** when `replace` is yes | `files.move_back`, and none when `replace` is yes |
 | `files.move_back` | `file`, `out_of`, `back_into`, `fingerprint` | Nothing | Repeat-safe | None |
-| `files.make_folder` | `name`, `folder` | `made`, `folder` | Repeat-safe | None |
+| `files.make_folder` | `name`, `folder` | `made` (whether the folder was new), `folder` (the folder) | Repeat-safe | None |
 
 `folder`, `from`, `into`, `out_of` and `back_into` are folders: each holds
 the full location of a folder picked for the workflow, and each is a place.
@@ -807,6 +807,14 @@ the full location of a folder picked for the workflow, and each is a place.
 and changes `into`, and every other folder is one the action changes. `file`,
 `name` and `ending` are one name each, with no folder in it.
 
+- **Everything an action gives back has a plain name**, shown in brackets
+  above, as each of its inputs has a label. `BuiltinAction::output_label` is the
+  one place they are written. A step's sentence, the picture, a picker, a try,
+  the checker, a run that could not go on and the guide for Sovra's helper all
+  take the name from there. With its step it reads "the text from step 1". A yes
+  or no has words on both sides: "whether the folder from step 1 was new". A
+  test fails for an output with no name. A box of a form, and an action that is
+  not built in, go by the name the value is saved with, with spaces for "_".
 - **Three actions exist only to put another back**: `note.remove`,
   `files.remove_copy` and `files.move_back`. `BuiltinAction::pick` gives them no
   title, and `pickable_actions()` lists the other eight in the order a picker
@@ -2643,7 +2651,7 @@ a stand-in built from what its action says it gives back:
 
 | Kind of value | Stand-in |
 | --- | --- |
-| Text | Words in square brackets that say what it stands for: `[the file step 2 would give back]`, or `[what step 2 would give back]` for the whole result |
+| Text | Words in square brackets that say what it stands for: `[the text step 2 would give back]`, or `[what step 2 would give back]` for the whole result. A yes or no put into text reads `[step 2 would say whether the folder was new]` |
 | A number | 0 |
 | A yes or no | no |
 | A list | An empty list |

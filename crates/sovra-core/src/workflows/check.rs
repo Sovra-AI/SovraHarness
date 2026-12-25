@@ -22,7 +22,7 @@ use super::definition::{
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, TextRule};
 use super::shown::{Unseen, in_quotes, on_one_line, unseen_in};
-use super::summary::{field_words, span_words};
+use super::summary::{Called, MadeBy, span_words};
 use texts::{Place, Places, Reader};
 
 mod passwords;
@@ -1257,6 +1257,7 @@ impl<'a> Checker<'a> {
             || in_quotes(from.as_str()),
             |theirs| format!("step {theirs}"),
         );
+        let called = self.called(reference).with_step(&theirs);
         let (found, gone_when_unanswered) = match gives.part(&reference.field) {
             Looked::GivesNothing => {
                 self.error(
@@ -1273,11 +1274,7 @@ impl<'a> Checker<'a> {
                 self.error(
                     FindingKind::Reference,
                     Some(id),
-                    format!(
-                        "Step {number} uses {} from {theirs}, and {theirs} does not give that \
-                         back.",
-                        field_words(&reference.field)
-                    ),
+                    format!("Step {number} uses {called}, and {theirs} does not give that back."),
                 );
                 return None;
             }
@@ -1291,13 +1288,20 @@ impl<'a> Checker<'a> {
                 FindingKind::Reference,
                 Some(id),
                 format!(
-                    "Step {number} uses {} from {theirs}, but {theirs} carries on when nobody \
-                     answers, and then there is nothing to use.",
-                    field_words(&reference.field)
+                    "Step {number} uses {called}, but {theirs} carries on when nobody answers, \
+                     and then there is nothing to use."
                 ),
             );
         }
         Some(found.clone())
+    }
+
+    /// What the earlier result `reference` names is called.
+    fn called(&self, reference: &Reference) -> Called {
+        Called::of(
+            MadeBy::step(self.definition.find(&reference.step)),
+            &reference.field,
+        )
     }
 
     fn template(&mut self, template: &Template, id: &StepId, number: &str, scope: &Scope<'a>) {
@@ -1313,7 +1317,7 @@ impl<'a> Checker<'a> {
                             format!(
                                 "Step {number} puts {} into a sentence, and it is {}, not one \
                                  piece of text.",
-                                field_words(&reference.field),
+                                self.called(reference).alone(),
                                 shape.words()
                             ),
                         );

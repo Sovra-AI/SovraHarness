@@ -14,6 +14,7 @@ use std::fmt;
 
 use serde::Serialize;
 
+use super::builtin::{BuiltinAction, OutputLabel};
 use super::definition::{
     ANSWERED, APPROVED, AskKind, AskStep, Branch, CHOICE, Comparison, Definition, DoStep, IfStep,
     Input, OnExpiry, Part, Reference, Step, StepId, Template, Value, WaitFor, When, Who,
@@ -258,8 +259,92 @@ pub(super) fn way_back_words(phrase: &str) -> String {
     format!("The way back: {phrase}.")
 }
 
-/// "the invoice total": a field of a result, in words. The whole result is
-/// "the result".
+/// What made an earlier result, as far as that decides what the result is
+/// called.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum MadeBy<'a> {
+    /// An **Ask me first**: its answer, its choice.
+    Question,
+    /// An action, which names what it gives back.
+    Action(&'a ActionName),
+    /// A step that gives nothing back, or one that is not there.
+    Nothing,
+}
+
+impl<'a> MadeBy<'a> {
+    pub(super) fn step(step: Option<&'a Step>) -> Self {
+        match step {
+            Some(Step::AskMeFirst(_)) => Self::Question,
+            Some(Step::Do(step)) => Self::Action(&step.action),
+            Some(Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => Self::Nothing,
+        }
+    }
+}
+
+/// What an earlier result is called, in every sentence about it.
+#[derive(Debug)]
+pub(super) struct Called {
+    before: String,
+    after: &'static str,
+}
+
+impl Called {
+    /// What `field` of a result made by `made_by` is called. A field nobody
+    /// gave a label reads by its own name.
+    pub(super) fn of(made_by: MadeBy<'_>, field: &[String]) -> Self {
+        let label = match (made_by, field) {
+            (MadeBy::Question, [name]) => match name.as_str() {
+                APPROVED => Some(("the answer", "")),
+                CHOICE => Some(("the choice", "")),
+                ANSWERED => Some(("whether it", "was answered")),
+                _ => None,
+            },
+            (MadeBy::Action(action), [name]) => BuiltinAction::named(action)
+                .and_then(|action| action.output_label(name))
+                .map(|OutputLabel { before, after }| (before, after)),
+            (MadeBy::Question | MadeBy::Action(_) | MadeBy::Nothing, _) => None,
+        };
+        let (before, after) = label.map_or_else(
+            || (on_one_line(&field_words(field)), ""),
+            |(before, after)| (before.to_owned(), after),
+        );
+        Self { before, after }
+    }
+
+    /// By itself: "the text", "whether the folder was new".
+    pub(super) fn alone(&self) -> String {
+        self.around("")
+    }
+
+    /// With the step it came from, "step 1": "the text from step 1",
+    /// "whether the folder from step 1 was new".
+    pub(super) fn with_step(&self, step: &str) -> String {
+        self.around(&format!(" from {step}"))
+    }
+
+    /// Of a step that was not really done: "the text step 1 would give back",
+    /// "step 1 would say whether the folder was new".
+    pub(super) fn not_given(&self, step: &str) -> String {
+        if self.after.is_empty() {
+            format!("{} {step} would give back", self.before)
+        } else {
+            format!("{step} would say {}", self.alone())
+        }
+    }
+
+    fn around(&self, middle: &str) -> String {
+        let mut words = format!("{}{middle}", self.before);
+        if !self.after.is_empty() {
+            words.push(' ');
+            words.push_str(self.after);
+        }
+        words
+    }
+}
+
+/// "the invoice total": a field of a result, in words made from its name. The
+/// whole result is "the result". [`Called`] uses this for a field that has no
+/// label of its own.
 ///
 /// A name with anything in it but letters, digits, "_" and "-" is no name a
 /// step gives back. The checker refuses it, and until then it stands in quotes.
@@ -286,31 +371,31 @@ pub(super) fn field_words(field: &[String]) -> String {
     format!("the {}", names.join(" "))
 }
 
-/// What every sentence about `definition` calls an earlier result: "the total
-/// from step 1". What an **Ask me first** gives back is named for what it is:
-/// the answer, the choice. A step's sentence puts the same words in square
-/// brackets, so a picker that shows these shows what the sentence will say.
+/// What every sentence about `definition` calls an earlier result: "the text
+/// from step 1". It is named for what it is: the answer and the choice of an
+/// **Ask me first**, and what an action calls each thing it gives back
+/// ([`BuiltinAction::output_label`]). A step's sentence puts the same words in
+/// square brackets, so a picker that shows these shows what the sentence will
+/// say.
 pub fn result_words(definition: &Definition, reference: &Reference) -> String {
-    let asked = matches!(definition.find(&reference.step), Some(Step::AskMeFirst(_)));
-    reference_words(&definition.numbers(), asked, reference)
+    let made_by = MadeBy::step(definition.find(&reference.step));
+    reference_words(&definition.numbers(), made_by, reference)
 }
 
-/// [`result_words`], for whoever has the numbers already. `asked` says
-/// whether the step is an **Ask me first**.
+/// [`result_words`], for whoever has the numbers and the step already.
 pub(super) fn reference_words(
     numbers: &BTreeMap<StepId, String>,
-    asked: bool,
+    made_by: MadeBy<'_>,
     reference: &Reference,
 ) -> String {
     let from = numbers.get(&reference.step).map_or_else(
         || in_quotes(reference.step.as_str()),
         |number| format!("step {number}"),
     );
-    match reference.field.as_slice() {
-        [field] if asked && field == APPROVED => format!("the answer from {from}"),
-        [field] if asked && field == CHOICE => format!("the choice from {from}"),
-        [field] if asked && field == ANSWERED => format!("whether {from} was answered"),
-        field => format!("{} from {from}", on_one_line(&field_words(field))),
+    match (made_by, reference.field.as_slice()) {
+        // Here the step is what was answered, and nothing came from it.
+        (MadeBy::Question, [field]) if field == ANSWERED => format!("whether {from} was answered"),
+        (made_by, field) => Called::of(made_by, field).with_step(&from),
     }
 }
 
@@ -651,8 +736,8 @@ impl<'a> Writer<'a> {
     }
 
     fn reference(&self, reference: &Reference) -> String {
-        let asked = matches!(self.steps.get(&reference.step), Some(Step::AskMeFirst(_)));
-        reference_words(&self.numbers, asked, reference)
+        let made_by = MadeBy::step(self.steps.get(&reference.step).copied());
+        reference_words(&self.numbers, made_by, reference)
     }
 }
 
@@ -1293,6 +1378,67 @@ It will ask:
             field_words(&items(&["invoice", "due_date"])),
             "the invoice due date"
         );
+    }
+
+    #[test]
+    fn a_result_is_called_the_same_with_its_step_without_it_and_when_it_is_not_there() {
+        let made = ActionName::from("files.make_folder");
+        let mail = ActionName::from("mail.newest");
+        let name = |field: &str| vec![field.to_owned()];
+        let said = |made_by: MadeBy<'_>, field: &[String]| {
+            let called = Called::of(made_by, field);
+            [
+                called.alone(),
+                called.with_step("step 1"),
+                called.not_given("step 1"),
+            ]
+        };
+        assert_eq!(
+            said(MadeBy::Action(&made), &name("folder")),
+            [
+                "the folder",
+                "the folder from step 1",
+                "the folder step 1 would give back"
+            ]
+        );
+        assert_eq!(
+            said(MadeBy::Action(&made), &name("made")),
+            [
+                "whether the folder was new",
+                "whether the folder from step 1 was new",
+                "step 1 would say whether the folder was new"
+            ]
+        );
+        assert_eq!(
+            said(MadeBy::Question, &name(APPROVED)),
+            [
+                "the answer",
+                "the answer from step 1",
+                "the answer step 1 would give back"
+            ]
+        );
+        assert_eq!(
+            said(MadeBy::Question, &name(ANSWERED))[2],
+            "step 1 would say whether it was answered"
+        );
+        // An action from outside and a box of a form go by their own names,
+        // and so does a part of a part.
+        assert_eq!(
+            said(MadeBy::Action(&mail), &name("due_date"))[1],
+            "the due date from step 1"
+        );
+        assert_eq!(
+            said(MadeBy::Question, &name("amount"))[1],
+            "the amount from step 1"
+        );
+        assert_eq!(
+            said(
+                MadeBy::Action(&made),
+                &["made".to_owned(), "year".to_owned()]
+            )[1],
+            "the made year from step 1"
+        );
+        assert_eq!(said(MadeBy::Nothing, &[])[1], "the result from step 1");
     }
 
     /// Every action declares what would put it back, and nothing in Sovra does

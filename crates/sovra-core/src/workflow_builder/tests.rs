@@ -194,6 +194,26 @@ fn every_action_a_person_may_pick_is_described_with_every_input() {
             );
         }
     }
+    // Each thing it gives back is said in the words the person reads.
+    for action in &guide.actions {
+        let fields: Vec<&String> = action.gives_back_in_words.keys().collect();
+        let given: Vec<&String> = catalogue
+            .get(&ActionName::from(action.name.as_str()))
+            .expect("a described action is in the catalogue")
+            .output
+            .keys()
+            .collect();
+        assert_eq!(fields, given, "{}", action.name);
+    }
+    let making = guide
+        .actions
+        .iter()
+        .find(|action| action.name == "files.make_folder")
+        .expect("making a folder is offered");
+    assert_eq!(
+        making.gives_back_in_words["made"],
+        "whether the folder was new"
+    );
     // A folder says it is never made up, and a move that replaces says what
     // it needs.
     let moving = guide

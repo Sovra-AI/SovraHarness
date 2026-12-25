@@ -506,10 +506,10 @@ fn a_read_on_this_computer_really_happens_and_decides_an_if() {
     assert_eq!(
         copying.gives_back,
         Value::record([
-            ("file", Value::text("[the file step 2.1 would give back]")),
+            ("file", Value::text("[the copy step 2.1 would give back]")),
             (
                 "fingerprint",
-                Value::text("[the fingerprint step 2.1 would give back]")
+                Value::text("[the mark of the copy step 2.1 would give back]")
             ),
         ])
     );
@@ -620,12 +620,12 @@ fn a_read_that_rests_on_a_stand_in_is_shown_and_not_done() {
     assert_eq!(reading.why, NotDone::RestsOnStandIn);
     assert_eq!(
         reading.sentence,
-        "read the text of [the file step 1 would give back] in \"Paid\""
+        "read the text of [the copy step 1 would give back] in \"Paid\""
     );
     // The stand-in is of the right kind, and passes for a file name, so the
     // step is shown and the run goes on.
     assert_eq!(
-        TextRule::FileName.check("[the file step 1 would give back]"),
+        TextRule::FileName.check("[the copy step 1 would give back]"),
         Ok(())
     );
     // A stand-in made from a stand-in is still one.

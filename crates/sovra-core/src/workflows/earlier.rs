@@ -10,7 +10,7 @@
 use super::check::{Standing, class_as_written, own_question, standing_at};
 use super::definition::{Definition, Input, Reference, Shape, Step, StepId};
 use super::effects::ActionCatalogue;
-use super::summary::reference_words;
+use super::summary::{MadeBy, reference_words};
 
 /// What an earlier result is wanted for, which decides the kinds that fit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +38,7 @@ impl Wanted<'_> {
 pub struct EarlierResult {
     pub reference: Reference,
     pub shape: Shape,
-    /// "the count from step 1": what a sentence about a step that uses it
+    /// "the text from step 1": what a sentence about a step that uses it
     /// calls it ([`result_words`](super::result_words)).
     pub words: String,
 }
@@ -94,7 +94,7 @@ pub fn earlier_results(
         let Some(whole) = standing.gives(step) else {
             continue;
         };
-        let asked = matches!(row.step, Step::AskMeFirst(_));
+        let made_by = MadeBy::step(Some(row.step));
         let mut parts = Vec::new();
         parts_of(whole, &mut Vec::new(), &mut parts);
         let fields: Vec<EarlierResult> = parts
@@ -107,7 +107,7 @@ pub fn earlier_results(
                 let shape = standing.may_use(&reference)?;
                 wanted.takes(shape).then(|| EarlierResult {
                     shape: shape.clone(),
-                    words: reference_words(&numbers, asked, &reference),
+                    words: reference_words(&numbers, made_by, &reference),
                     reference,
                 })
             })
