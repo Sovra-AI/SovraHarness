@@ -16,7 +16,7 @@ use sovra_core::teams::{
     self, MAX_REPLIES_PER_TURN, MAX_ROUNDS, SpeakerState, TeamActivity, TeamMember, TeamRoom,
     TranscriptLine, Verdict, VisibleStream,
 };
-use sovra_core::{AgUiEvent, Event, LiveActivity, Speaker, SubagentOutcome};
+use sovra_core::{AgUiEvent, Event, LiveActivity, SaidBy, Speaker, SubagentOutcome};
 
 use crate::{AdkHarness, DEFAULT_USER_ID, extract_output};
 
@@ -91,7 +91,7 @@ impl AdkHarness {
         // in the explicit current-request section, where history limits cannot clip it.
         let mut history = turn.history.clone();
         if history.last().is_some_and(|line| {
-            line.speaker == "User"
+            line.speaker == SaidBy::Person
                 && (line.text.trim() == turn.prompt.trim()
                     || teams::strip_team_command(&line.text) == Some(turn.prompt.trim()))
         }) {
@@ -352,7 +352,7 @@ impl TeamRunState<'_> {
                 };
                 self.history.push(TranscriptLine {
                     source: None,
-                    speaker: slot.member.name.clone(),
+                    speaker: SaidBy::Helper(Some(slot.member.name.clone())),
                     text: shown,
                 });
             }
@@ -680,7 +680,7 @@ mod tests {
                 prompt: prompt.into(),
                 history: vec![sovra_core::teams::TranscriptLine {
                     source: None,
-                    speaker: "User".into(),
+                    speaker: SaidBy::Person,
                     text: prompt.into(),
                 }],
                 members,

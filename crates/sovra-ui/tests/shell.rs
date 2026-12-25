@@ -2467,13 +2467,13 @@ fn reopening_a_saved_chat_sends_bounded_role_preserving_context(cx: &mut TestApp
     };
     assert_eq!(prompt, "What did we choose?");
     assert_eq!(context.messages().len(), 2);
-    assert_eq!(context.messages()[0].role, sovra_core::MessageRole::User);
-    assert_eq!(context.messages()[0].text, "I am making a garden app");
+    assert_eq!(context.messages()[0].speaker, sovra_core::SaidBy::Person);
+    assert_eq!(context.messages()[0].text(), "I am making a garden app");
     assert_eq!(
-        context.messages()[1].role,
-        sovra_core::MessageRole::Assistant
+        context.messages()[1].speaker,
+        sovra_core::SaidBy::Helper(None)
     );
-    assert_eq!(context.messages()[1].text, "We chose Rust");
+    assert_eq!(context.messages()[1].text(), "We chose Rust");
 }
 
 #[gpui_kit::test]
@@ -2915,13 +2915,13 @@ fn background_completion_saves_and_dispatches_the_originating_chat(cx: &mut Test
         context
             .messages()
             .iter()
-            .any(|message| message.text == "First half, second half.")
+            .any(|message| message.text() == "First half, second half.")
     );
     assert!(
         context
             .messages()
             .iter()
-            .all(|message| !message.text.contains("Second context"))
+            .all(|message| !message.text().contains("Second context"))
     );
     shell.read_with(cx, |shell, _| {
         assert_eq!(shell.workspace().session_id, second);

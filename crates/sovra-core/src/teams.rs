@@ -6,9 +6,12 @@
 //! members may pass when they have nothing to add. Everything here is pure; the
 //! ADK adapter runs the turns and streams them to the UI as AG-UI subagent events.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
+
+use crate::SaidBy;
 
 mod profile;
 mod roster;
@@ -70,11 +73,18 @@ fn default_true() -> bool {
 /// A line of the shared conversation the team sees.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscriptLine {
-    /// "User" or the member's name.
-    pub speaker: String,
+    pub speaker: SaidBy,
+    /// The words as they were written. A helper is given [`Self::sent`].
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::EpisodeId>,
+}
+
+impl TranscriptLine {
+    /// The line's words as a helper is given them: a workflow's are marked.
+    pub fn sent(&self) -> Cow<'_, str> {
+        self.speaker.as_sent(&self.text)
+    }
 }
 
 /// A request from the UI about the team.
@@ -410,7 +420,7 @@ pub fn member_prompt(
         out.push_str("[Earlier conversation omitted or shortened.]\n");
     }
     for line in context.team_history() {
-        let _ = write!(out, "[{}]: {}\n\n", line.speaker, line.text.trim());
+        let _ = write!(out, "[{}]: {}\n\n", line.speaker.name(), line.sent().trim());
     }
     let _ = write!(
         out,
