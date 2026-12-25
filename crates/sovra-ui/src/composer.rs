@@ -917,7 +917,7 @@ fn render_options_content(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
                         .on_click(cx.listener(|shell, _, window, cx| {
                             shell.chat.composer_options_open = false;
                             if shell.composer_input.read(cx).value().is_empty() {
-                                shell.fill_composer_draft("@", window, cx);
+                                shell.offer_words("@", window, cx);
                             }
                             shell
                                 .composer_input

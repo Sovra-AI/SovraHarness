@@ -1,0 +1,382 @@
+//! What a phone leaves in a message box, and the phone's next message.
+//!
+//! A button such as **Try in chat** leaves an example or a shortcut's name in the
+//! computer's message box. Pressed on a phone, nobody typed those words, so they do not
+//! stand in the way of what the phone sends next. The same goes for what is left of a
+//! message that the phone sent and Sovra did not carry out. Anything somebody typed at
+//! the computer does stand in the way.
+
+use super::code_phone::{Desk, project};
+use super::knowledge_profile::settle;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AppContext as _, TestAppContext};
+use serde_json::Value;
+use sovra_core::{
+    code::CodeCommand,
+    development::{PhonePhoto, UiRequest},
+    remote_control::{ErrorCode, RemoteFailure},
+};
+
+const OTHER_WORDS: &str = "Remind me to water the plants";
+const CODE_BOX: &str = "Describe your next code change";
+
+/// The words of the message box with this name.
+fn held(desk: &Desk, cx: &mut TestAppContext, name: &str) -> String {
+    let name = name.to_owned();
+    cx.update_window(desk.window, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .find_by_label(&name)
+            .value()
+            .unwrap_or_default()
+            .to_owned()
+    })
+    .expect("the window is open")
+}
+
+/// Somebody at the computer presses in the box and types, or presses a key there.
+fn at_the_computer(desk: &Desk, cx: &mut TestAppContext, id: &'static str, words: &str, key: &str) {
+    cx.update_window(desk.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+        window.press("end", cx);
+        if !words.is_empty() {
+            window.input(words, cx);
+        }
+        if !key.is_empty() {
+            window.press(key, cx);
+        }
+        window.render_frame(cx);
+    })
+    .expect("the window is open");
+    settle(cx);
+}
+
+fn chat(desk: &mut Desk, cx: &mut TestAppContext, text: &str) -> Result<Value, RemoteFailure> {
+    let view = desk.look(cx);
+    desk.phone(
+        cx,
+        view["revision"].as_str(),
+        UiRequest::SendChat {
+            chat: None,
+            text: text.into(),
+            expect_attachments: false,
+        },
+    )
+}
+
+fn code(desk: &mut Desk, cx: &mut TestAppContext, text: &str) -> Result<Value, RemoteFailure> {
+    let view = desk.look(cx);
+    desk.phone(
+        cx,
+        view["revision"].as_str(),
+        UiRequest::SendCode {
+            session: None,
+            text: text.into(),
+        },
+    )
+}
+
+/// Whether the open chat took `text`: in the conversation, or waiting its turn.
+fn took(desk: &Desk, cx: &mut TestAppContext, text: &str) -> bool {
+    cx.update(|cx| {
+        let state = desk.shell.read(cx).workspace();
+        state.messages.iter().any(|message| message.text == text)
+            || state.queued_prompts.iter().any(|prompt| prompt == text)
+    })
+}
+
+fn refused_for_a_draft(reply: Result<Value, RemoteFailure>) {
+    let failure = reply.expect_err("somebody's words are in the box");
+    assert_eq!(failure.code, ErrorCode::InvalidRequest);
+    assert!(failure.message.contains("draft"), "{}", failure.message);
+}
+
+/// **Try in chat** for one skill, pressed on the phone. Returns what it left in the box.
+fn try_in_chat(desk: &mut Desk, cx: &mut TestAppContext, skill: &str) -> String {
+    press_try_in_chat(desk, cx, skill);
+    let put = held(desk, cx, "Message Sovra");
+    assert!(!put.is_empty(), "{skill} left nothing in the box");
+    put
+}
+
+fn press_try_in_chat(desk: &mut Desk, cx: &mut TestAppContext, skill: &str) {
+    desk.press(cx, "Button", "Skills");
+    desk.fill(cx, "Search skills", skill);
+    desk.press(cx, "Button", &format!("Try in chat: {skill}"));
+}
+
+const SKILL: &str = "Do things on your computer for you";
+
+#[gpui_kit::test]
+fn what_a_button_put_there_gives_way_to_the_phones_next_message(cx: &mut TestAppContext) {
+    for skill in [SKILL, "Work on a software project"] {
+        let mut desk = Desk::open(cx, 1280., 900.);
+        try_in_chat(&mut desk, cx, skill);
+        let reply = chat(&mut desk, cx, OTHER_WORDS)
+            .unwrap_or_else(|failure| panic!("{skill}: {failure:?}"));
+        assert_eq!(reply["delivered"], true);
+        assert!(reply.get("notice").is_none(), "{reply}");
+        assert!(took(&desk, cx, OTHER_WORDS), "{skill}");
+        assert_eq!(held(&desk, cx, "Message Sovra"), "", "{skill}");
+    }
+
+    // A second button takes along what the first one put there: still nobody's words.
+    let mut desk = Desk::open(cx, 1280., 900.);
+    desk.press(cx, "Button", "Draft an email");
+    let starter = held(&desk, cx, "Message Sovra");
+    assert_ne!(starter, "");
+    let put = try_in_chat(&mut desk, cx, SKILL);
+    assert!(put.ends_with(&starter), "{put}");
+    chat(&mut desk, cx, OTHER_WORDS).expect("nobody typed the starter");
+    assert!(took(&desk, cx, OTHER_WORDS));
+}
+
+#[gpui_kit::test]
+fn one_letter_typed_at_the_computer_makes_it_a_draft(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    let put = try_in_chat(&mut desk, cx, SKILL);
+    at_the_computer(&desk, cx, "chat-composer-input", "x", "");
+    refused_for_a_draft(chat(&mut desk, cx, OTHER_WORDS));
+    assert_eq!(held(&desk, cx, "Message Sovra"), format!("{put}x"));
+
+    // Taking the letter out again does not hand the box back to the phone.
+    at_the_computer(&desk, cx, "chat-composer-input", "", "backspace");
+    assert_eq!(held(&desk, cx, "Message Sovra"), put);
+    refused_for_a_draft(chat(&mut desk, cx, OTHER_WORDS));
+    assert_eq!(held(&desk, cx, "Message Sovra"), put);
+    assert!(!took(&desk, cx, OTHER_WORDS));
+}
+
+/// The button takes what is already typed along, so the new text is partly theirs.
+#[gpui_kit::test]
+fn words_typed_before_the_press_stay_somebodys(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    at_the_computer(&desk, cx, "chat-composer-input", "tidy my downloads", "");
+    let put = try_in_chat(&mut desk, cx, SKILL);
+    assert!(put.ends_with("tidy my downloads"), "{put}");
+    refused_for_a_draft(chat(&mut desk, cx, OTHER_WORDS));
+    assert_eq!(held(&desk, cx, "Message Sovra"), put);
+}
+
+#[gpui_kit::test]
+fn each_chat_keeps_apart_what_was_typed_and_what_was_put_there(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    chat(&mut desk, cx, "Hello").expect("a first message");
+    let first = cx.update(|cx| desk.shell.read(cx).workspace().session_id.clone());
+    let put = try_in_chat(&mut desk, cx, SKILL);
+
+    let shell = desk.shell.clone();
+    cx.update_window(desk.window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.start_new_chat(window, cx));
+    })
+    .expect("the window is open");
+    settle(cx);
+    at_the_computer(&desk, cx, "chat-composer-input", "my own words", "");
+    refused_for_a_draft(chat(&mut desk, cx, OTHER_WORDS));
+
+    cx.update_window(desk.window, |_, _, cx| {
+        shell.update(cx, |shell, cx| shell.select_thread(&first, cx));
+    })
+    .expect("the window is open");
+    settle(cx);
+    assert_eq!(held(&desk, cx, "Message Sovra"), put);
+    chat(&mut desk, cx, OTHER_WORDS).expect("nobody typed what waits in this chat");
+    assert!(took(&desk, cx, OTHER_WORDS));
+    assert_eq!(held(&desk, cx, "Message Sovra"), "");
+}
+
+#[gpui_kit::test]
+fn files_waiting_beside_the_words_still_ask_for_a_look(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    let put = try_in_chat(&mut desk, cx, SKILL);
+    let view = desk.look(cx);
+    let open = view["chat_session"].as_str().expect("a chat").to_owned();
+    desk.phone(
+        cx,
+        view["revision"].as_str(),
+        UiRequest::AttachPhoto {
+            chat: open,
+            jpeg: PhonePhoto("/9j/".into()),
+        },
+    )
+    .expect("the photo is taken in");
+    let failure = chat(&mut desk, cx, OTHER_WORDS).expect_err("a file is waiting");
+    assert_eq!(failure.code, ErrorCode::InvalidRequest);
+    assert!(
+        failure.message.contains("attachments"),
+        "{}",
+        failure.message
+    );
+    assert_eq!(held(&desk, cx, "Message Sovra"), put);
+}
+
+#[gpui_kit::test]
+fn the_same_holds_for_the_box_on_code(cx: &mut TestAppContext) {
+    const GOAL: &str = "Keep working toward a coding goal";
+    let open = |cx: &mut TestAppContext| {
+        let mut desk = Desk::open(cx, 1280., 900.);
+        desk.load(cx, &[project("one", "Garden site", "/tmp/garden")]);
+        press_try_in_chat(&mut desk, cx, GOAL);
+        let put = held(&desk, cx, CODE_BOX);
+        assert!(put.starts_with("/goal"), "{put:?}");
+        let _ = desk.sent();
+        (desk, put)
+    };
+
+    let (mut desk, _) = open(cx);
+    let reply = code(&mut desk, cx, "Run the tests").expect("nobody typed /goal");
+    assert_eq!(reply["delivered"], true);
+    assert!(
+        desk.sent().contains(&CodeCommand::Send {
+            session_id: "one".into(),
+            prompt: "Run the tests".into(),
+        }),
+        "the message went to the helper"
+    );
+    assert_eq!(held(&desk, cx, CODE_BOX), "");
+
+    let (mut desk, put) = open(cx);
+    at_the_computer(&desk, cx, "code-draft", "x", "");
+    refused_for_a_draft(code(&mut desk, cx, "Run the tests"));
+    assert_eq!(held(&desk, cx, CODE_BOX), format!("{put}x"));
+    at_the_computer(&desk, cx, "code-draft", "", "backspace");
+    refused_for_a_draft(code(&mut desk, cx, "Run the tests"));
+}
+
+/// What a phone sent and Sovra did not carry out stays in the box. Nobody at the
+/// computer typed that either, so it gives way too, and the phone hears about it.
+#[gpui_kit::test]
+fn a_message_that_was_not_carried_out_gives_way_too(cx: &mut TestAppContext) {
+    let cases = [
+        (
+            "/goal pause",
+            "/goal pause",
+            "“/goal pause” is in the message box on Code",
+        ),
+        (
+            "/code-review",
+            "/code-review",
+            "“/review” is in the message box on Code",
+        ),
+        (
+            "/knowledge garden",
+            "garden",
+            "Nothing was sent. “garden” is still in the message box",
+        ),
+        ("/review", "/review", "Unknown skill /review"),
+        (
+            "@project Missing: hello",
+            "@project Missing: hello",
+            "couldn’t find that project",
+        ),
+        (
+            "/project-task buy milk",
+            "@ Add todo to buy milk",
+            "Choose a project",
+        ),
+    ];
+    for (sent, left, told) in cases {
+        let mut desk = Desk::open(cx, 1280., 900.);
+        let reply =
+            chat(&mut desk, cx, sent).unwrap_or_else(|failure| panic!("{sent}: {failure:?}"));
+        let notice = reply["notice"].as_str().unwrap_or_default();
+        assert!(notice.contains(told), "{sent}: {reply}");
+        let shell = desk.shell.clone();
+        cx.update(|cx| {
+            shell.update(cx, |shell, cx| {
+                shell.select_tab(sovra_core::NavTab::Chat, cx);
+            });
+        });
+        assert_eq!(held(&desk, cx, "Message Sovra"), left, "{sent}");
+
+        let reply = chat(&mut desk, cx, OTHER_WORDS)
+            .unwrap_or_else(|failure| panic!("after {sent}: {failure:?}"));
+        assert!(reply.get("notice").is_none(), "after {sent}: {reply}");
+        assert!(took(&desk, cx, OTHER_WORDS), "after {sent}");
+        assert_eq!(held(&desk, cx, "Message Sovra"), "", "after {sent}");
+    }
+}
+
+#[gpui_kit::test]
+fn one_letter_typed_after_a_sent_message_makes_it_a_draft(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    chat(&mut desk, cx, "/review").expect("the desktop handled it");
+    at_the_computer(&desk, cx, "chat-composer-input", "x", "");
+    refused_for_a_draft(chat(&mut desk, cx, OTHER_WORDS));
+    assert_eq!(held(&desk, cx, "Message Sovra"), "/reviewx");
+
+    // The same words, typed at the computer first, were somebody's all along.
+    let mut desk = Desk::open(cx, 1280., 900.);
+    at_the_computer(&desk, cx, "chat-composer-input", "/review ", "");
+    chat(&mut desk, cx, "/review ").expect("the phone sends the very same words");
+    refused_for_a_draft(chat(&mut desk, cx, OTHER_WORDS));
+    assert_eq!(held(&desk, cx, "Message Sovra"), "/review ");
+}
+
+/// The other way round: these words were sent, so nothing waits and nothing is said.
+#[gpui_kit::test]
+fn a_message_that_was_sent_leaves_the_box(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    let reply = chat(
+        &mut desk,
+        cx,
+        "/browse-the-web opening hours of the library",
+    )
+    .expect("the desktop takes it");
+    assert!(reply.get("notice").is_none(), "{reply}");
+    assert!(took(&desk, cx, "opening hours of the library"));
+    assert_eq!(held(&desk, cx, "Message Sovra"), "");
+}
+
+/// Words that stay behind in the chat the phone just left are told to it as well.
+#[gpui_kit::test]
+fn words_left_in_the_chat_before_are_told_too(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx, 1280., 900.);
+    chat(&mut desk, cx, "Hello").expect("a first message");
+    let first = cx.update(|cx| desk.shell.read(cx).workspace().session_id.clone());
+    let reply = chat(&mut desk, cx, "/new-chat plan the party").expect("the desktop takes it");
+    assert_eq!(
+        reply["notice"],
+        "Nothing was sent. “plan the party” is still in the message box on your computer."
+    );
+    assert_ne!(reply["chat_session"], first.as_str());
+
+    let shell = desk.shell.clone();
+    cx.update_window(desk.window, |_, _, cx| {
+        shell.update(cx, |shell, cx| shell.select_thread(&first, cx));
+    })
+    .expect("the window is open");
+    settle(cx);
+    assert_eq!(held(&desk, cx, "Message Sovra"), "plan the party");
+    chat(&mut desk, cx, OTHER_WORDS).expect("nobody here typed it");
+    assert!(took(&desk, cx, OTHER_WORDS));
+}
+
+/// The two buttons on Workflows that go to chat, pressed on the phone.
+#[gpui_kit::test]
+fn the_buttons_on_workflows_do_not_block_the_phone_either(cx: &mut TestAppContext) {
+    const DESCRIBE: &str = "Describe a task in chat";
+    const CHANGE: &str = "Change what you asked for in chat";
+    const WANTED: &str = "Every Monday, read the sales report and tell me what changed";
+    for (button, put) in [
+        (DESCRIBE, "/workflows ".to_owned()),
+        (CHANGE, format!("/workflows {WANTED}")),
+    ] {
+        let mut desk = Desk::open(cx, 1280., 900.);
+        let asked = chat(&mut desk, cx, &format!("/workflows {WANTED}")).expect("it is taken");
+        assert!(asked.get("notice").is_none(), "{asked}");
+        desk.press(cx, "Button", button);
+        assert_eq!(held(&desk, cx, "Message Sovra"), put, "{button}");
+        chat(&mut desk, cx, OTHER_WORDS).unwrap_or_else(|failure| panic!("{button}: {failure:?}"));
+        assert!(took(&desk, cx, OTHER_WORDS), "{button}");
+        assert_eq!(held(&desk, cx, "Message Sovra"), "", "{button}");
+
+        // A letter typed at the computer, and it is somebody's.
+        desk.press(cx, "Button", "Workflows");
+        desk.press(cx, "Button", button);
+        at_the_computer(&desk, cx, "chat-composer-input", "x", "");
+        refused_for_a_draft(chat(&mut desk, cx, OTHER_WORDS));
+        assert_eq!(held(&desk, cx, "Message Sovra"), format!("{put}x"));
+    }
+}

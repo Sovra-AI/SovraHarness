@@ -28,6 +28,9 @@ impl WorkspaceView {
             UiRequest::AttachPhoto { .. } => {
                 return Err("Photos require a paired phone and an open chat.".into());
             }
+            UiRequest::SendChat { .. } | UiRequest::SendCode { .. } => {
+                return Err("Direct message sending requires a paired phone.".into());
+            }
             UiRequest::Click { target } | UiRequest::Scroll { target, .. }
                 if !target.starts_with(&format!("{namespace}:")) =>
             {

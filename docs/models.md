@@ -45,6 +45,8 @@ chat** is the primary action.
 closes it without changing your selection. A choice stays pending until the runtime
 confirms it. Switching starts fresh provider history, explained beside the choice.
 Until a chat AI is ready, the same place shows the next setup step instead.
+In a narrow window, Models tightens the spacing around the setup steps to keep
+**Use this model** and **Go to chat** in view.
 
 Under the chat AI are **How long your chat AI thinks** and **Choose an AI by how
 hard the question is** ([Your chat AI](#your-chat-ai)). While setup is unfinished

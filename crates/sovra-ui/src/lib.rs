@@ -45,6 +45,7 @@ mod native_surface;
 mod notifications_view;
 mod onboarding_bar;
 mod phone_install_view;
+mod phone_words;
 mod plugin_browser;
 mod plugin_workspace;
 mod pool_card;

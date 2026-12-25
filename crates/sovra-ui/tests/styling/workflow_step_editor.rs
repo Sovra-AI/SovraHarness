@@ -424,7 +424,7 @@ fn a_file_is_one_name_and_the_engines_own_words_say_why_not(cx: &mut TestAppCont
         );
         assert_eq!(
             label(window, "workflow-step-part-file-finding-0"),
-            "Needs fixing: Step 2 is missing its \"file\"."
+            "Needs fixing: Step 2 is missing its \"File\"."
         );
         assert!(!there(window, "workflow-step-finding-0"));
         assert!(
@@ -472,6 +472,69 @@ fn a_file_is_one_name_and_the_engines_own_words_say_why_not(cx: &mut TestAppCont
         "This step needs this. To decide later, choose \"Leave it for later\".",
     );
     stage.settles(cx, "workflow-step-input-file", "notes.txt");
+}
+
+/// A move with `given` among what it is told, as a saved file could hold it.
+fn a_move_given(name: &str, given: Input) -> Definition {
+    let mut definition = sample::built(vec![sample::act(
+        "mv",
+        BuiltinAction::FilesMove,
+        &[
+            ("file", text("invoice.pdf")),
+            ("from", text(INBOX)),
+            ("into", text(PAID)),
+        ],
+    )]);
+    let Some(Step::Do(moves)) = definition.steps.first_mut() else {
+        panic!("expected a Do");
+    };
+    moves.inputs.insert(name.to_owned(), given);
+    definition
+}
+
+/// The file comes from a step whose name is spelled like the label of another
+/// field, and the words quote that name.
+#[gpui_kit::test]
+fn a_word_spelled_like_another_label_does_not_move_what_is_wrong_to_that_field(
+    cx: &mut TestAppContext,
+) {
+    const ALIKE: &str = "Folder to move into";
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    assert_eq!(BuiltinAction::FilesMove.spec().inputs["into"].label, ALIKE);
+    let missing = Input::From(Reference::new(ALIKE, ["file"]));
+    let stage = Stage::tall(cx, &a_move_given("file", missing), of("mv"));
+    stage.with(cx, |window, _| {
+        let said = label(window, "workflow-step-part-file-finding-0");
+        assert!(said.contains(&format!("\"{ALIKE}\"")), "{said}");
+        assert!(!there(window, "workflow-step-part-into-finding-0"));
+        assert!(!there(window, "workflow-step-finding-0"));
+    });
+}
+
+/// Something the action does not take has no field, so what is wrong with it is
+/// said with the step.
+#[gpui_kit::test]
+fn what_is_wrong_with_something_that_has_no_field_stays_with_the_step(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let definition = a_move_given("colour", text("red"));
+    let report = check(&definition, &sample::catalogue());
+    let found = report
+        .findings
+        .iter()
+        .find(|finding| finding.input.as_deref() == Some("colour"))
+        .expect("the action takes no colour");
+    let stage = Stage::tall(cx, &definition, of("mv"));
+    stage.with(cx, |window, _| {
+        let said = label(window, "workflow-step-finding-0");
+        assert!(said.contains(&found.message), "{said}");
+        assert!(there(window, "workflow-step-extra-colour"));
+        for field in ["file", "from", "into", "replace"] {
+            assert!(!there(
+                window,
+                &format!("workflow-step-part-{field}-finding-0")
+            ));
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1894,7 +1957,7 @@ fn an_if_reports_what_it_looks_at_and_what_it_checks(cx: &mut TestAppContext) {
     stage.with(cx, |window, _| {
         assert_eq!(
             label(window, "workflow-step-look-at"),
-            "It looks at the count from step 1."
+            "It looks at the number of files from step 1."
         );
         // A number is, is more than, or is one of.
         assert_eq!(offers(window), ["is", "more", "one-of"]);

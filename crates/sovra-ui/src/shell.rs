@@ -156,6 +156,8 @@ pub struct Shell {
     text_drafts: std::collections::HashMap<String, String>,
     /// Text to put into the message box on the next frame (a restored draft).
     pub(crate) pending_composer_text: Option<String>,
+    /// What a press on a phone put into each chat's message box. Nobody typed it.
+    pub(crate) phone_words: crate::phone_words::PhoneWords,
     /// Lets a first "delete" click expire if it is not followed by a second.
     delete_confirm_timer: Option<Task<()>>,
     _rename_events: Subscription,
@@ -319,7 +321,12 @@ impl Shell {
                     shift: false,
                 } => shell.submit_composer(window, cx),
                 InputEvent::Change => {
-                    if !shell.composer_input.read(cx).value().is_empty() {
+                    let held = shell.composer_input.read(cx).value();
+                    // Until a restored draft is drawn, the box holds another chat's text.
+                    if shell.pending_composer_text.is_none() {
+                        shell.phone_words.changed(&shell.state.session_id, &held);
+                    }
+                    if !held.is_empty() {
                         shell
                             .started_chat_drafts
                             .insert(shell.state.session_id.clone());
@@ -1609,7 +1616,7 @@ impl Shell {
             window,
             |shell, _, ask: &crate::google_card::TryAsking, window, cx| {
                 shell.select_tab(NavTab::Chat, cx);
-                shell.fill_composer_draft(&ask.prompt, window, cx);
+                shell.offer_words(&ask.prompt, window, cx);
             },
         );
         let try_asking = cx.subscribe_in(
@@ -1617,7 +1624,7 @@ impl Shell {
             window,
             |shell, _, ask: &crate::google_card::TryAsking, window, cx| {
                 shell.select_tab(NavTab::Chat, cx);
-                shell.fill_composer_draft(&ask.prompt, window, cx);
+                shell.offer_words(&ask.prompt, window, cx);
             },
         );
         let team_ask = cx.subscribe_in(
@@ -1655,6 +1662,7 @@ impl Shell {
             composer_input,
             text_drafts: std::collections::HashMap::new(),
             pending_composer_text: None,
+            phone_words: crate::phone_words::PhoneWords::default(),
             delete_confirm_timer: None,
             _rename_events: rename_events,
             started_chat_drafts: std::collections::HashSet::new(),
@@ -1940,8 +1948,10 @@ impl Shell {
     /// Puts words that belong to the open Code project (`/goal pause`) in its box,
     /// ready to send there. New work goes through [`Self::route_to_code`] instead.
     pub(crate) fn continue_in_code(&mut self, prompt: String, cx: &mut Context<Self>) {
+        // The words of a shortcut typed in chat are still in its box here.
+        let by_phone = self.free_for_a_phone(cx);
         self.code_view
-            .update(cx, |view, cx| view.prefill(prompt, cx));
+            .update(cx, |view, cx| view.prefill(prompt, by_phone, cx));
         self.select_tab(NavTab::Code, cx);
     }
 
@@ -2169,7 +2179,7 @@ impl Shell {
         if let Some(room) = &ask.room {
             self.state.open_distinct_room(room.clone());
         } else if let Some(id) = &ask.member {
-            self.fill_composer_draft(&format!("@{id} "), window, cx);
+            self.offer_words(&format!("@{id} "), window, cx);
         } else {
             // A new helper chat. The conversation already open keeps its transcript.
             self.state
@@ -2529,11 +2539,12 @@ impl Shell {
                 cx.notify();
                 return;
             }
+            let free = self.free_for_a_phone(cx);
             if self.state.chat_project().is_none_or(|p| p.id != id) {
                 self.clear_composer(window, cx);
                 self.start_project_chat(&id, window, cx);
                 if self.state.chat_project().is_none_or(|p| p.id != id) {
-                    self.fill_composer_draft(&text, window, cx);
+                    self.put_words(&text, free, window, cx);
                     self.skill_menu.notice = Some(
                         "I couldn’t open that project. Your message hasn’t been sent. Open Projects and choose it there.".into(),
                     );
@@ -2542,7 +2553,8 @@ impl Shell {
                 }
                 let draft = self.composer_input.read(cx).value().to_string();
                 if !draft.is_empty() && !question.is_empty() {
-                    self.fill_composer_draft(&format!("{draft}\n{question}"), window, cx);
+                    let free = free && self.nobody_typed_the_draft(cx);
+                    self.put_words(&format!("{draft}\n{question}"), free, window, cx);
                     self.project_draft_notice(
                         "This project already had a draft. Review both parts before sending.",
                         window,
@@ -2554,7 +2566,7 @@ impl Shell {
                     return;
                 }
             }
-            self.fill_composer_draft(question, window, cx);
+            self.put_words(question, free, window, cx);
             text = question.into();
         }
         if self.project_navigation(&text, window, cx) {
@@ -2973,6 +2985,7 @@ impl Shell {
 
     pub(crate) fn clear_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.skill_menu = crate::skill_menu::MenuState::default();
+        self.phone_words.forget(&self.state.session_id);
         self.composer_input
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
@@ -2992,6 +3005,90 @@ impl Shell {
         });
         self.annotate_skill(window, cx);
         self.refresh(cx);
+    }
+
+    /// Fills the message box for a button, with words nobody typed: an example, or a
+    /// shortcut's name. After a press on a phone they are no draft, and what the phone
+    /// sends next takes their place, unless the box held somebody's words before.
+    pub(crate) fn offer_words(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let free = self.free_for_a_phone(cx);
+        self.put_words(words, free, window, cx);
+    }
+
+    /// Fills the message box, and says whether nobody at the computer typed the words.
+    fn put_words(&mut self, words: &str, free: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.fill_composer_draft(words, window, cx);
+        self.phone_words.put(&self.state.session_id, words, free);
+    }
+
+    /// Whether a phone pressed just now and nobody typed what the message box holds.
+    pub(crate) fn free_for_a_phone(&self, cx: &App) -> bool {
+        crate::remote_control_view::is_remote_input(cx) && self.nobody_typed_the_draft(cx)
+    }
+
+    /// Whether the open chat's message box is empty, or holds what a press on a phone
+    /// put there and nobody has touched since.
+    pub(crate) fn nobody_typed_the_draft(&self, cx: &App) -> bool {
+        let live = self.composer_input.read(cx).value();
+        let held = self.pending_composer_text.as_deref().unwrap_or(&live);
+        self.phone_words.free(&self.state.session_id, held)
+    }
+
+    /// Populate and submit the Chat composer for an atomic phone request.
+    /// Dismisses autocomplete so bare `/skill` or `@project` text submits directly
+    /// instead of only inserting a suggestion chip.
+    pub(crate) fn submit_phone_chat(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (String, Option<String>) {
+        // Whatever Sovra leaves of the message in the box is the phone's, unless the
+        // very same words were typed here before.
+        let free = self.nobody_typed_the_draft(cx);
+        // The message takes the place of a draft that was still to be drawn, too.
+        self.pending_composer_text = None;
+        self.put_words(text, free, window, cx);
+        self.skill_menu.dismissed = true;
+        self.skill_menu.notice = None;
+        let asked_in = self.state.session_id.clone();
+        let said = self.state.messages.len() + self.state.queued_prompts.len();
+        self.submit_composer(window, cx);
+        let notice = self
+            .skill_menu
+            .notice
+            .clone()
+            .or_else(|| self.left_unsent(&asked_in, said, cx));
+        (self.state.session_id.clone(), notice)
+    }
+
+    /// What a phone is told when words of its message still wait here and nothing
+    /// else said so. It keeps the message then, so nothing of it is lost.
+    fn left_unsent(&self, asked_in: &str, said: usize, cx: &App) -> Option<String> {
+        let live = self.composer_input.read(cx).value();
+        let left = if self.state.session_id != asked_in {
+            self.text_drafts.get(asked_in).map_or("", String::as_str)
+        } else if self.state.messages.len() + self.state.queued_prompts.len() > said {
+            return None;
+        } else {
+            self.pending_composer_text.as_deref().unwrap_or(&live)
+        };
+        if left.trim().is_empty() || !self.phone_words.free(asked_in, left) {
+            return None;
+        }
+        let code = (self.state.active_tab == NavTab::Code)
+            .then(|| self.code_view.read(cx).words_to_send())
+            .flatten();
+        Some(match code {
+            Some(words) => format!(
+                "Nothing was sent yet. “{}” is in the message box on Code. Open Code and send it there.",
+                crate::phone_words::quoted(words)
+            ),
+            None => format!(
+                "Nothing was sent. “{}” is still in the message box on your computer.",
+                crate::phone_words::quoted(left)
+            ),
+        })
     }
 
     fn say_enabled(&self) -> bool {
@@ -3101,10 +3198,10 @@ impl Shell {
     ) {
         let typed = self.composer_input.read(cx).value().to_string();
         if typed.trim().is_empty() {
-            self.fill_composer_draft(command, window, cx);
+            self.offer_words(command, window, cx);
         } else if !typed.trim_start().starts_with('/') {
             let draft = format!("{}{}", command, typed.trim_start());
-            self.fill_composer_draft(&draft, window, cx);
+            self.offer_words(&draft, window, cx);
         }
         self.composer_input
             .read(cx)
@@ -3134,9 +3231,12 @@ impl Shell {
     ) {
         self.start_new_chat(window, cx);
         let text = format!("/build-ui {description}");
+        let waits = description.trim().is_empty();
+        let free = waits && self.free_for_a_phone(cx);
+        self.phone_words.put(&self.state.session_id, &text, free);
         self.composer_input
             .update(cx, |input, cx| input.set_value(text, window, cx));
-        if !description.trim().is_empty() {
+        if !waits {
             self.submit_composer(window, cx);
         }
     }
@@ -3213,12 +3313,14 @@ impl Shell {
         );
         self.keep_text_draft(&previous, cx);
         let draft = self.text_drafts.remove(&thread.id).unwrap_or_default();
+        let free = self.phone_words.free(&thread.id, &draft);
         self.pending_composer_text = None;
         self.forget_pending_delete(cx);
         self.persist_thread(&previous, cx);
         self.clear_composer(window, cx);
         if !draft.is_empty() {
             self.fill_composer_draft(&draft, window, cx);
+            self.phone_words.put(&thread.id, &draft, free);
         }
         self.select_tab(NavTab::Chat, cx);
         self.composer_input
@@ -3532,6 +3634,7 @@ impl Shell {
             .pending_composer_text
             .take()
             .unwrap_or_else(|| self.composer_input.read(cx).value().to_string());
+        self.phone_words.changed(session_id, &text);
         if text.trim().is_empty() {
             self.text_drafts.remove(session_id);
         } else {
@@ -3676,6 +3779,7 @@ impl Shell {
         self.state.observe_time(wall_time());
         let owned = session_id.to_owned();
         self.text_drafts.remove(&owned);
+        self.phone_words.forget(&owned);
         if self.state.delete_thread(&owned) {
             let _ = cx
                 .global::<RuntimeClient>()

@@ -1,8 +1,6 @@
 //! What the step editor shows for what starts a workflow, and for the limits
 //! every workflow has.
 
-use std::collections::BTreeSet;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::ButtonVariants as _, h_flex};
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, Role, Styled as _, Window};
@@ -12,7 +10,7 @@ use sovra_core::workflows::{Edit, Limits, Overlap, StartDay, StartTime, When};
 use super::super::step_words::{SpanUnit, join_span, split_span};
 use super::edits::{instant_text, moment};
 use super::parts::{Option2, pick};
-use super::{FieldId, StepEditor};
+use super::{FieldId, FieldNames, StepEditor};
 use crate::design;
 
 /// One limit a workflow has that is a number or a length of time.
@@ -263,7 +261,7 @@ impl StepEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut parts = self.top_notes(&BTreeSet::new(), cx);
+        let mut parts = self.top_notes(&FieldNames::new(), cx);
         let when = self.definition.when;
         let mut start =
             Self::section("workflow-step-start-part", "When it starts", cx).child(Self::choices(

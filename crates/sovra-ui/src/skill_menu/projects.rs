@@ -110,7 +110,7 @@ impl Shell {
                 return;
             }
         };
-        self.fill_composer_draft(&draft, window, cx);
+        self.offer_words(&draft, window, cx);
         if draft.starts_with("@ ") {
             self.composer_input.update(cx, |input, cx| {
                 input.set_selected_range(1..1, cx);

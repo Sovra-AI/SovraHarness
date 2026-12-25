@@ -60,6 +60,8 @@ mod microsoft;
 mod more_pages_phone;
 #[path = "styling/notifications.rs"]
 mod notifications;
+#[path = "styling/phone_words.rs"]
+mod phone_words;
 #[path = "styling/plugins.rs"]
 mod plugins;
 #[path = "styling/pool_cards.rs"]
