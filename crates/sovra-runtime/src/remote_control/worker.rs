@@ -1,7 +1,7 @@
 //! Each connection has an owned handshake/read/reply loop, cancelled by its actor.
 use super::{
-    DATA_TIMEOUT, IDLE_TIMEOUT, IO_TIMEOUT, UI_TIMEOUT, WORKSPACE_TIMEOUT, WorkerMessage, failure,
-    reply_deadline,
+    DATA_TIMEOUT, IDLE_TIMEOUT, IO_TIMEOUT, PRE_HELLO_TIMEOUT, UI_TIMEOUT, WORKSPACE_TIMEOUT,
+    WorkerMessage, failure, reply_deadline,
 };
 use async_channel::Sender;
 use sovra_core::{
@@ -37,12 +37,16 @@ pub(super) async fn serve(
         return id;
     }
     let mut refusals = 0_u8;
+    let mut established = false;
     loop {
-        // A phone that pauses between requests (a glance at another app, a lift, a
-        // tunnel) keeps its place: the transport's keep-alives hold the path open and
-        // the next request needs no new handshake through a relay.
-        let Ok(Ok(incoming)) = tokio::time::timeout(IDLE_TIMEOUT, connection.receive()).await
-        else {
+        // Unauthenticated or orphaned multi-relay handshakes expire quickly; once a
+        // request succeeds, keep the connection warm through carrier NATs.
+        let idle = if established {
+            IDLE_TIMEOUT
+        } else {
+            PRE_HELLO_TIMEOUT
+        };
+        let Ok(Ok(incoming)) = tokio::time::timeout(idle, connection.receive()).await else {
             break;
         };
         // Give the actor time to report its own outcome, including any folder
@@ -78,6 +82,14 @@ pub(super) async fn serve(
                 "Request timed out or access changed. Inspect before retrying.",
             ),
         };
+        if matches!(
+            &response,
+            RemoteResponse::Ready { .. }
+                | RemoteResponse::Paired {}
+                | RemoteResponse::Result { .. }
+        ) {
+            established = true;
+        }
         // A phone that is not paired, or keeps showing a wrong invitation, is
         // told so a few times and then hung up on: it must not hold one of the
         // few connection places (and the shared request budget) by asking again

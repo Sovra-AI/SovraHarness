@@ -1763,6 +1763,36 @@ impl CodeView {
         self.submit_as(session_id, prompt, false, window, cx);
     }
 
+    /// A keystroke can be newer than the saved session, and a session that has
+    /// never been displayed here may only have its saved draft.
+    pub(crate) fn would_replace_draft(
+        &self,
+        session: &CodeSessionSummary,
+        text: &str,
+        cx: &App,
+    ) -> bool {
+        let live = self
+            .drafts
+            .get(&session.id)
+            .map(|draft| draft.input.read(cx).value());
+        let draft = live.as_deref().unwrap_or(&session.draft);
+        !draft.is_empty() && draft != text
+    }
+
+    /// Submits a phone message through the active Code session's normal send path
+    /// and returns any immediate refusal notice.
+    pub(crate) fn submit_phone_code(
+        &mut self,
+        session_id: &str,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        self.notice = None;
+        self.submit(session_id, text, window, cx);
+        self.notice.clone()
+    }
+
     /// `queue`: while the helper works, the message waits until it finishes
     /// (⌘Enter) instead of going in at the next step.
     fn submit_as(

@@ -26,7 +26,7 @@ pub mod workflows;
 mod workspace;
 pub use session::{MAX_SESSION_REQUESTS, SessionGuard};
 pub use transport::{
-    IncomingRequest, RemoteConnection, RemoteEndpoint, RemoteHandshake, RemoteReply,
+    IncomingRequest, RelayHealth, RemoteConnection, RemoteEndpoint, RemoteHandshake, RemoteReply,
 };
 pub use wire::{
     ErrorCode, ErrorDetail, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, PairingTicket, RemoteOperation,
