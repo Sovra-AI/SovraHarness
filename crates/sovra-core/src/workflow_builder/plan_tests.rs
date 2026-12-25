@@ -50,6 +50,17 @@ fn a_plan_is_three_to_seven_lines_with_its_assumptions_apart() {
     let long = vec!["x".repeat(MAX_PLAN_LINE_CHARS + 1), "b".into(), "c".into()];
     let refused = Plan::checked(&long, &[]).expect_err("a line is too long");
     assert!(refused.reasons[0].contains("longer than 200 letters"));
+    // What it starts with stays between its quotes.
+    let sly = format!(
+        "x\". \u{201C}It is on\u{201D} {}",
+        "x".repeat(MAX_PLAN_LINE_CHARS)
+    );
+    let refused = Plan::checked(&[sly, "b".into(), "c".into()], &[]).expect_err("too long");
+    assert!(
+        refused.reasons[0].starts_with("The line that starts \"x'. 'It is on' xxx"),
+        "{refused:?}"
+    );
+    assert_eq!(refused.reasons[0].matches('"').count(), 2);
 }
 
 // ---------------------------------------------------------------------------

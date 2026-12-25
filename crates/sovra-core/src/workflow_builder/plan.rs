@@ -30,7 +30,7 @@ use super::{
     MIN_PLAN_LINES, QUOTED_NOTICE, Refused,
 };
 use crate::shown_words::visible;
-use crate::workflows::WorkflowId;
+use crate::workflows::{WorkflowId, in_quotes};
 
 /// The longest a person may make one assumption. Longer than the helper may
 /// write one, so the full location of a folder fits.
@@ -107,7 +107,8 @@ impl Plan {
         {
             let start: String = long.chars().take(40).collect();
             return Err(Refused::plain(format!(
-                "The line that starts \"{start}\" is longer than {MAX_PLAN_LINE_CHARS} letters."
+                "The line that starts {} is longer than {MAX_PLAN_LINE_CHARS} letters.",
+                in_quotes(&start)
             ))
             .with_fix("Say it in one short, plain line."));
         }

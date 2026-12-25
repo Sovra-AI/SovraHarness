@@ -18,6 +18,7 @@ use crate::workflows::{
     DoStep, Edit, EditorOnly, EffectClass, FieldKind, FormField, IfStep, Input, Limits, OnExpiry,
     Overlap, Part, PickableAction, Place, PlaceKind, Reference, SequenceRef, Slot, StartDay,
     StartTime, Step, StepId, StopStep, Template, TextRule, Value, WaitFor, WaitStep, When, Who,
+    in_quotes,
 };
 
 /// One kind of thing, with what it means and exactly how it is saved.
@@ -706,9 +707,9 @@ const fn place_words(place: PlaceKind) -> &'static str {
     }
 }
 
-fn plain_value(value: &Value) -> String {
+pub(super) fn plain_value(value: &Value) -> String {
     match value {
-        Value::Text(text) => format!("\"{text}\""),
+        Value::Text(text) => in_quotes(text),
         Value::Number(number) => number.words(),
         Value::YesNo(true) => "yes".to_owned(),
         Value::YesNo(false) => "no".to_owned(),
@@ -725,9 +726,15 @@ fn action_guide(pick: &PickableAction, catalogue: &ActionCatalogue) -> Option<Ac
             let then = stricter_words(call.class);
             match &call.when {
                 CallTest::InputIs { input, value } => {
-                    format!("When \"{input}\" is {}, {then}.", plain_value(value))
+                    format!(
+                        "When {} is {}, {then}.",
+                        in_quotes(input),
+                        plain_value(value)
+                    )
                 }
-                CallTest::InputGiven { input } => format!("When \"{input}\" is given, {then}."),
+                CallTest::InputGiven { input } => {
+                    format!("When {} is given, {then}.", in_quotes(input))
+                }
             }
         })
         .collect();

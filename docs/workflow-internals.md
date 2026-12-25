@@ -504,7 +504,10 @@ when it holds its default, for the same reason.
   `hostile_words.rs` walks every piece of text a stored workflow has, and others
   there cover who acted, from where, and what is refused. `workflow_files/tests/names.rs`
   covers the reasons of the file actions, and refuses a quote written by hand
-  around a name.
+  around a name. The same holds for what the builder's tools tell Sovra's helper
+  when a change is refused: what the model wrote, and the names of steps and
+  inputs, stand in these quotes (test:
+  `no_name_a_model_or_a_workflow_gives_reads_as_words_of_sovras`).
 - **A blank** (`Input::Blank`) is a value whoever built the workflow could not
   know, with the question to put to the person. It is part of the stored form
   and of the hash. A workflow that holds one is never ready and never starts.

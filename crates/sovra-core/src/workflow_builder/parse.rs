@@ -12,7 +12,7 @@ use super::{MAX_EDITS_BYTES, Refused};
 use crate::workflow_desk::MAX_EDITS_PER_CHANGE;
 use crate::workflows::{
     ActionCatalogue, ActionName, Definition, Edit, Input, MAX_READ_DEPTH, Step, StepId, TextRule,
-    Value,
+    Value, in_quotes, inside_quotes,
 };
 
 const ONLY_THE_PERSON: &str = "An edit can only be one of those kinds. Turning a workflow on, \
@@ -71,7 +71,7 @@ fn parse_edit(index: usize, item: &serde_json::Value) -> Result<Edit, Refused> {
             parts.keys().next().cloned().unwrap_or_default()
         }
         serde_json::Value::Object(parts) => {
-            let named: Vec<&str> = parts.keys().map(String::as_str).take(8).collect();
+            let named: Vec<String> = parts.keys().take(8).map(|kind| shown_kind(kind)).collect();
             return Err(Refused::plain(format!(
                 "Edit {number} must name exactly one kind of edit, and it names {}: {}.",
                 parts.len(),
@@ -104,9 +104,9 @@ fn parse_edit(index: usize, item: &serde_json::Value) -> Result<Edit, Refused> {
     };
     let kinds = edit_kinds();
     if !kinds.contains(&kind) {
-        let shown: String = kind.chars().take(60).collect();
         return Err(Refused::plain(format!(
-            "Edit {number} asks for \"{shown}\", which is not a kind of edit. The kinds are: {}.",
+            "Edit {number} asks for {}, which is not a kind of edit. The kinds are: {}.",
+            shown_kind(&kind),
             kinds.join(", ")
         ))
         .with_fix(ONLY_THE_PERSON)
@@ -128,6 +128,11 @@ fn parse_edit(index: usize, item: &serde_json::Value) -> Result<Edit, Refused> {
     })
 }
 
+/// The kind of edit a model named, in quotes and cut when it is long.
+fn shown_kind(kind: &str) -> String {
+    in_quotes(&kind.chars().take(60).collect::<String>())
+}
+
 /// A reader's complaint in words that name the part that is wrong. It ends
 /// the sentence "Edit 2 (`set_input`) …".
 fn explain(detail: &str) -> String {
@@ -137,21 +142,22 @@ fn explain(detail: &str) -> String {
         .map(|(name, _)| name);
     match named {
         Some(name) if detail.starts_with("unknown field") => {
-            format!("has a part Sovra does not know: \"{name}\".")
+            format!("has a part Sovra does not know: {}.", in_quotes(name))
         }
         Some(name) if detail.starts_with("unknown variant") => {
-            format!("uses \"{name}\" where Sovra knows no such kind.")
+            format!("uses {} where Sovra knows no such kind.", in_quotes(name))
         }
         Some(name) if detail.starts_with("missing field") => {
-            format!("is missing its \"{name}\".")
+            format!("is missing its {}.", in_quotes(name))
         }
         Some(name) if detail.starts_with("duplicate field") => {
-            format!("says two things about \"{name}\".")
+            format!("says two things about {}.", in_quotes(name))
         }
         Some(_) | None => match detail
             .strip_prefix("invalid type: ")
             .or_else(|| detail.strip_prefix("invalid value: "))
-            .and_then(|rest| rest.split_once(", expected "))
+            // What was found is the model's own text, and may hold anything.
+            .and_then(|rest| rest.rsplit_once(", expected "))
         {
             Some((found, expected)) => format!(
                 "has {} where Sovra expects {}.",
@@ -161,7 +167,10 @@ fn explain(detail: &str) -> String {
             None if detail == "not a number" => {
                 "has a number Sovra cannot read. Write a number as text, like \"500\".".to_owned()
             }
-            None => format!("is not written the way Sovra reads it ({detail})."),
+            None => format!(
+                "is not written the way Sovra reads it ({}).",
+                inside_quotes(detail)
+            ),
         },
     }
 }
@@ -171,13 +180,13 @@ fn found_in_words(found: &str) -> String {
     let (kind, value) = found.split_once(' ').unwrap_or((found, ""));
     let value = value.trim_matches('`');
     match kind {
-        "string" => format!("the text {value}"),
+        "string" => format!("the text {}", in_quotes(value.trim_matches('"'))),
         "integer" | "floating" => format!("the number {}", value.trim_start_matches("point ")),
         "boolean" => format!("the yes-or-no value {value}"),
         "map" => "a group of named parts".to_owned(),
         "sequence" => "a list".to_owned(),
         "null" | "unit" | "Option" => "nothing".to_owned(),
-        _ => found.to_owned(),
+        _ => inside_quotes(found),
     }
 }
 
@@ -343,7 +352,9 @@ fn input_fault(
         }
     };
     let mut refused = Refused::plain(format!(
-        "The step \"{step}\" cannot use what it is given for \"{input}\": {why}."
+        "The step {} cannot use what it is given for {}: {why}.",
+        in_quotes(step.as_str()),
+        in_quotes(input)
     ))
     .with_fix(fix);
     refused.steps = vec![step.clone()];

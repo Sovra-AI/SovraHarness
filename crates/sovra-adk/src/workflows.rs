@@ -27,7 +27,7 @@ use sovra_core::workflow_builder::{
     listing, parse_edits, reading,
 };
 use sovra_core::workflow_desk::MAX_EDITS_PER_CHANGE;
-use sovra_core::workflows::{StepId, WorkflowId};
+use sovra_core::workflows::{StepId, WorkflowId, in_quotes};
 
 pub(crate) const LIST: &str = "workflow_list";
 pub(crate) const ACTIONS: &str = "workflow_actions";
@@ -320,8 +320,9 @@ fn parts(job: Job, args: &Value) -> Result<serde_json::Map<String, Value>, Refus
     {
         let shown: String = stray.chars().take(60).collect();
         return Err(Refused::plain(format!(
-            "{} does not take \"{shown}\". It takes only: {}.",
+            "{} does not take {}. It takes only: {}.",
             job.name(),
+            in_quotes(&shown),
             job.takes().join(", ")
         ))
         .with_fix(
