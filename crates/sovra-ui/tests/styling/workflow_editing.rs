@@ -1565,6 +1565,11 @@ fn words_typed_in_one_workflow_are_there_again_after_another_was_open(cx: &mut T
         assert_eq!(label(window, "workflow-step-title"), "Step 4");
         assert_eq!(value(window, "workflow-step-wait-for"), "soon");
         assert!(there(window, "workflow-step-wait-for-unsaved"));
+        // The list marks the step that is open again.
+        assert_eq!(
+            window.find("workflow-steps-step-pause").selected(),
+            Some(true)
+        );
     });
 }
 
@@ -1838,6 +1843,24 @@ fn what_just_appeared_is_brought_into_view_in_a_short_pane(cx: &mut TestAppConte
         });
         cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
     }
+}
+
+#[gpui_kit::test]
+fn a_pane_that_shows_everything_does_not_slide(cx: &mut TestAppContext) {
+    let desk = desk(cx, (2560., 1440., 100), ThemeMode::Light);
+    let model = Model::new("w1", "Morning summary", &[add(0, wait("pause"))]);
+    desk.open(cx, &model);
+    show_steps(&desk, cx);
+    let top = |window: &Window| window.find("workflow-name").bounds().top();
+    let before = desk.with(cx, |window, _| top(window));
+    // Opening a step brings it into view, and it is in view already.
+    open_from_list(&desk, cx, "pause");
+    desk.with(cx, |window, cx| {
+        assert_eq!(top(window), before, "opening a step slid the pane");
+        wheel(window, "workflow-pane", px(-200.), cx);
+        frames(window, cx);
+        assert_eq!(top(window), before, "there is nothing more to scroll to");
+    });
 }
 
 #[gpui_kit::test]

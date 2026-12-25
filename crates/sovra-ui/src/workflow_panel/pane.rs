@@ -710,6 +710,7 @@ impl WorkflowPane {
         });
         let zone = self.zone.clone();
         let unfinished = self.unfinished.remove(&view.id);
+        let taken_up = unfinished.is_some();
         let in_flight = &self.in_flight;
         let on_its_way = |step: &StepId| {
             in_flight
@@ -757,6 +758,11 @@ impl WorkflowPane {
             canvas.set_scene(scene, cx);
             canvas.set_selected(selected, cx);
         });
+        if taken_up && let Some(EditorSubject::Step(step)) = self.editor.read(cx).subject().cloned()
+        {
+            // The step that is open again is marked again.
+            self.select(Some(step), cx);
+        }
         true
     }
 
@@ -1267,9 +1273,21 @@ impl Render for WorkflowPane {
                     _ => {}
                 }
             }))
-            .child(design::width_probe(cx, |pane: &mut Self| {
-                &mut pane.width_class
-            }))
+            .child(
+                // As wide as the pane and no taller than nothing: what fills a
+                // scrolling box from edge to edge counts as content beside its
+                // padding, and the pane could then be scrolled when all of it
+                // is in sight.
+                div()
+                    .absolute()
+                    .top(t.space.small)
+                    .left_0()
+                    .right_0()
+                    .h_0()
+                    .child(design::width_probe(cx, |pane: &mut Self| {
+                        &mut pane.width_class
+                    })),
+            )
             .child(this.header(view, refusal, cx))
             .children(parts.into_iter().map(|(_, part)| part))
             .child(
