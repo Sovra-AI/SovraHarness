@@ -9,7 +9,7 @@
 )]
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::test::{ClickOptions, TestWindowExt as _};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Role, TestAppContext, Window, px};
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::{
@@ -28,8 +28,8 @@ use sovra_core::{Command, Event, Timestamp};
 use sovra_ui::design;
 
 use super::workflow_building::{
-    Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, notify, press, settle, step,
-    stop, tab_reaches, there, unfinished, wait, wheel,
+    Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, notify, press, second_press,
+    settle, step, stop, tab_reaches, there, unfinished, wait, wheel,
 };
 use super::workflow_editing::{connect_phone, phone_sends};
 use super::workflow_sample::{INBOX, PAID, act, ask, say, text};
@@ -394,7 +394,7 @@ fn a_double_click_starts_one_run_however_soon_it_ends(cx: &mut TestAppContext) {
     asked(&desk);
     desk.with(cx, |window, cx| {
         assert!(!disabled(window, "workflow-run"));
-        window.click_with_options("workflow-run", ClickOptions::new().with_count(2), cx);
+        second_press(window, "workflow-run", cx);
     });
     assert_eq!(asked(&desk), []);
 }
@@ -1305,14 +1305,14 @@ fn stop_stops_the_run_on_screen_or_all_of_them_and_says_what_came_of_it(cx: &mut
     assert_eq!(asked(&desk), [open_run("a")]);
     desk.with(cx, |window, _| assert!(!there(window, "workflow-happened")));
     hear(&desk, cx, opened(&model, watch(&model, "a", false)));
-    // A stop of some other workflow's run is not this one's news.
-    let mut other = watch(&model, "b", false);
-    other.in_progress = false;
+    // It ends by itself.
+    let mut ended = watch(&model, "a", false);
+    ended.in_progress = false;
     hear(
         &desk,
         cx,
         WorkflowEvent::Run {
-            run: Box::new(other),
+            run: Box::new(ended),
             made_from: None,
         },
     );

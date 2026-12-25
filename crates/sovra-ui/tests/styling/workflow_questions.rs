@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::test::{ClickOptions, TestWindowExt as _};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, ElementId, Role, TestAppContext, Window, px};
 use sovra_core::group::ContentHash;
 use sovra_core::models::InterfaceScale;
@@ -28,8 +28,8 @@ use sovra_core::{Event, NavTab, Timestamp};
 use sovra_ui::design;
 
 use super::workflow_building::{
-    Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, press, reveal, step, there,
-    wait, wheel,
+    Desk, MODES, Model, SIZES, add, check_fits, desk, frames, label, press, reveal, second_press,
+    step, there, wait, wheel,
 };
 use super::workflow_editing::{connect_phone, phone_sends};
 use super::workflow_running::{asked, hear, open, opened, row, watch};
@@ -232,7 +232,8 @@ fn a_yes_or_no_shows_exactly_what_a_yes_does_and_takes_one_press(cx: &mut TestAp
     );
     ask(&desk, cx, &[]);
     desk.with(cx, |window, _| {
-        assert!(!there(window, "workflow-questions"));
+        assert!(!there(window, ("workflow-question", 0_usize)));
+        assert!(there(window, "workflow-answered"));
     });
 
     // No is one press as well.
@@ -939,7 +940,7 @@ fn the_second_press_of_a_double_click_answers_nothing(cx: &mut TestAppContext) {
     ask(&desk, cx, std::slice::from_ref(&second));
     // The other card moved up to where the first one was.
     desk.with(cx, |window, cx| {
-        window.click_with_options(part(0, "yes"), ClickOptions::new().with_count(2), cx);
+        second_press(window, part(0, "yes"), cx);
     });
     assert_eq!(asked(&desk), []);
     click(&desk, cx, part(0, "yes"));
@@ -977,6 +978,7 @@ fn the_keyboard_stays_where_the_card_was(cx: &mut TestAppContext) {
 
     // In the chat, it is in the message box.
     let more = short(&model, "r2", "sure");
+    hear(&desk, cx, stands(&model, row("r2", 100)));
     desk.with(cx, |window, cx| window.click("workflow-close", cx));
     chat_alone(&desk, cx, &model);
     ask(&desk, cx, std::slice::from_ref(&more));
@@ -986,7 +988,13 @@ fn the_keyboard_stays_where_the_card_was(cx: &mut TestAppContext) {
     ask(&desk, cx, &[]);
     desk.with(cx, |window, cx| {
         frames(window, cx);
-        assert_eq!(window.find("chat-composer-input").focused(), Some(true));
+        assert!(!there(window, "skill-command-menu"));
+        // What is typed next goes there.
+        window.input("/", cx);
+    });
+    desk.with(cx, |window, cx| {
+        frames(window, cx);
+        assert!(there(window, "skill-command-menu"));
     });
 }
 

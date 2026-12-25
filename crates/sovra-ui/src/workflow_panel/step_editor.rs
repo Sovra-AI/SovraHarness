@@ -64,6 +64,10 @@ pub enum StepEditorEvent {
     /// The person is done with the whole workflow, and nothing they typed is
     /// waiting any more ([`StepEditor::request_leave`]).
     Leave,
+    /// It asks, over the fields, about text that would be lost. The person may
+    /// have pressed at the end of a long step, so the question has to be
+    /// brought into view.
+    Asks,
     /// Let the person choose a folder for this input of this step, then call
     /// [`StepEditor::folder_picked`] with where it is, or
     /// [`StepEditor::folder_window_failed`] when no folder window can open.
@@ -1450,6 +1454,7 @@ impl StepEditor {
         if !self.unsaved().is_empty() {
             self.closing = Closing::Asking;
             self.scroll.set_offset(gpui_kit::Point::default());
+            cx.emit(StepEditorEvent::Asks);
             cx.notify();
             false
         } else if self.sent.is_empty() && !looking {
@@ -1967,6 +1972,12 @@ impl StepEditor {
                     .min_w_0()
                     .flex_wrap()
                     .gap(t.space.compact)
+                    // Close is at the top, which a long step has scrolled away.
+                    .child(
+                        design::button("workflow-step-done", "Done", cx)
+                            .accessibility_label("Done with this step")
+                            .on_click(cx.listener(|this, _, _, cx| this.request_close(cx))),
+                    )
                     .child(
                         design::button("workflow-step-remove", "Remove this step", cx)
                             .ghost()

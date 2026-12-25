@@ -434,6 +434,40 @@ pub(super) fn show_flow(desk: &Desk, cx: &mut TestAppContext) {
 
 /// The picture measures its pane while it draws, then builds its boxes for
 /// that pane on the next frame.
+/// The second press of a double click alone: what a hand that pressed twice
+/// does to whatever is under the pointer by then.
+pub(super) fn second_press(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
+    use gpui_kit::InputEvent as _;
+    window.render_frame(cx);
+    let (button, click_count) = (gpui_kit::MouseButton::Left, 2);
+    let position = window.find(id).bounds().center();
+    window.pointer_move(position, None, cx);
+    let modifiers = window.modifiers();
+    window.dispatch_event(
+        gpui_kit::MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+        cx,
+    );
+    window.render_frame(cx);
+    window.dispatch_event(
+        gpui_kit::MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+        }
+        .to_platform_input(),
+        cx,
+    );
+    window.render_frame(cx);
+}
+
 pub(super) fn frames(window: &mut Window, cx: &mut App) {
     for _ in 0..3 {
         window.render_frame(cx);

@@ -1874,6 +1874,69 @@ fn what_just_appeared_is_brought_into_view_in_a_short_pane(cx: &mut TestAppConte
     }
 }
 
+/// The end of a long step has its own way back. When it has to ask first, the
+/// question is where the person can see it.
+#[gpui_kit::test]
+fn a_step_is_closed_from_its_end_too(cx: &mut TestAppContext) {
+    for size in SIZES {
+        let where_ = format!("{size:?}");
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let model = Model::new(
+            "w1",
+            "Morning summary",
+            &[add(0, wait("pause")), add(1, stop("end"))],
+        );
+        desk.open(cx, &model);
+        show_steps(&desk, cx);
+        desk.with(cx, |window, cx| {
+            reveal(window, "workflow-pane", "workflow-steps-sentence-pause", cx);
+            window.click("workflow-steps-sentence-pause", cx);
+        });
+        desk.with(cx, |window, cx| {
+            reveal_in_editor(window, "workflow-step-wait-for", cx);
+            type_into(window, cx, "workflow-step-wait-for", "soon");
+        });
+        desk.with(cx, |window, cx| {
+            reveal_in_editor(window, "workflow-step-done", cx);
+            assert_eq!(
+                label(window, "workflow-step-done"),
+                "Done with this step",
+                "{where_}"
+            );
+            window.click("workflow-step-done", cx);
+        });
+        desk.with(cx, frames);
+        desk.with(cx, |window, cx| {
+            let pane = window.find("workflow-pane").bounds();
+            let asked = window.find("workflow-step-leave").bounds();
+            assert!(
+                asked.top() >= pane.top() - px(1.) && asked.top() < pane.bottom() - px(40.),
+                "the question is out of sight at {where_}: {asked:?} in {pane:?}"
+            );
+            reveal_in_editor(window, "workflow-step-leave-yes", cx);
+            window.click("workflow-step-leave-yes", cx);
+        });
+        desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-step-editor"), "{where_}");
+        });
+        // With nothing to ask, it closes at once.
+        desk.with(cx, |window, cx| {
+            reveal(window, "workflow-pane", "workflow-steps-sentence-pause", cx);
+            window.click("workflow-steps-sentence-pause", cx);
+        });
+        desk.with(cx, |window, cx| {
+            reveal_in_editor(window, "workflow-step-done", cx);
+            window.click("workflow-step-done", cx);
+        });
+        desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-step-editor"), "{where_}");
+            window.remove_window();
+        });
+        assert_eq!(desk.sent(), [], "{where_}");
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
 #[gpui_kit::test]
 fn a_pane_that_shows_everything_does_not_slide(cx: &mut TestAppContext) {
     let desk = desk(cx, (2560., 1440., 100), ThemeMode::Light);

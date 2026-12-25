@@ -227,6 +227,10 @@ impl WorkflowPane {
                     shell.update(cx, Shell::close_workflow).ok();
                 });
             }
+            StepEditorEvent::Asks => {
+                self.reveal.set(Some(Reveal::Editor));
+                cx.notify();
+            }
             StepEditorEvent::PickFolder { step, input } => {
                 self.pick_folder(step.clone(), input.clone(), cx);
             }

@@ -58,12 +58,13 @@ asks you to press it a second time.
 
 ### Stop everything
 
-**Stop everything**, above the list, stops every run of every workflow at once.
-Nothing starts after that until you say so. The page then says who stopped
-them and where, on this computer or on which phone, and offers **Let workflows
-run again**. The same line and button are in each workflow. Runs that were
-stopped stay stopped. If a run could not be stopped, the page says which and
-why.
+**Stop everything**, beside **Your workflows**, stops every run of every
+workflow at once. It is there while a workflow is on or something of one is
+running. Nothing starts after that until you say so. The page then says who
+stopped them and where, on this computer or on which phone, and offers **Let
+workflows run again**. The same line and button are in each workflow. Runs that
+were stopped stay stopped. If a run could not be stopped, the page says which
+and why.
 
 While Sovra is looking for your workflows the page says "Looking for your
 workflows…". If it cannot read them it says why and offers **Try again**.
@@ -192,7 +193,8 @@ not start it at that time yet.
 
 While you have changes that are not in use, **Run** cannot be pressed: it would
 start the version in use, which is not what you see. Use your changes first, or
-undo them. If the run cannot start, a line under the buttons says why. When one
+undo them. After a try of them has worked, **See your changes** stands out: it
+takes you to the band with **Use this version**. If the run cannot start, a line under the buttons says why. When one
 of the workflow's limits is the reason, **Open its limits** is under it.
 
 A bar over the pane says **Running**, **Waiting its turn** or **Needs you**,
@@ -240,6 +242,12 @@ ask you to pick one of several answers, or to fill in a short form instead. If
 the question is over by the time you answer, because it ran out of time or was
 answered on your phone, the card says so and nothing is done.
 
+After your answer one line stands where the card was: what you answered, and
+what happens now. In the chat it also has **Show the run**. When a question goes
+away without you, the line says that it no longer waits for an answer, and how
+the run stands. The line goes when you close it, or when the next question
+comes.
+
 A step that did not work asks you too, when it could be tried again. The card
 names the step, says what went wrong, and says what trying again does.
 
@@ -256,7 +264,7 @@ made from, and the pane says so. If Sovra no longer has that version, it says
 how the run ended and shows no steps.
 
 **Starts that did not happen** lists the times a run did not start, with the
-reason.
+reason. Sovra keeps this list until it is closed.
 
 ### Changes not in use yet
 
@@ -394,7 +402,8 @@ how long to wait, and what to say when it stops.
 the step in **Steps**, and a note to yourself. **Remove this step** takes the
 step out. Removing an **If** that has steps inside it asks first.
 
-**Close**, or Escape, closes the form. What you typed in a box is saved first.
+**Close**, **Done** at the end of the form, or Escape closes it. What you typed
+in a box is saved first.
 If something you typed cannot be saved, Sovra asks once: "You have not saved
 what you typed in …", with **Keep editing** and **Leave it**. Opening another
 step asks nothing, and what you typed is still there when you come back.

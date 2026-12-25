@@ -15,11 +15,12 @@
   one press each. When a question does not fit on screen, **Yes** waits until
   you have scrolled to its end, and **No** never waits. The card is in the
   workflow, in the workflow's chat and behind the bell. A step that did not
-  work asks you there whether to try it again.
+  work asks you there whether to try it again. After your answer one line says
+  what you answered and what happens now.
 - **Runs lists every run of a workflow.** The newest is first, tries are
   marked, and each says who started it, how long it took and how it ended.
   Press one to see it in the picture and the steps as it was. Starts that did
-  not happen are listed with the reason.
+  not happen are listed with the reason, until Sovra is closed.
 - **The Workflows page says how each workflow is doing.** It shows when each
   last ran and how that ended, and which one is running or needs you. **Stop
   everything** stops every run at once. Sovra then says who stopped them and
@@ -33,3 +34,5 @@
   `sovra --stop-agents` says the same.
 - **A workflow on the Artifacts page reads as its steps.** It is shown in the
   sentences its own page uses, and **Open workflow** takes you there.
+- **A long step can be closed from its end.** **Done** is beside **Remove this
+  step**, and a question about unsaved text is brought into view.

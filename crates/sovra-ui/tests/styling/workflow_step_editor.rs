@@ -162,6 +162,7 @@ impl Stage {
                 StepEditorEvent::Edits(edits) => Some(edits),
                 StepEditorEvent::Close
                 | StepEditorEvent::Leave
+                | StepEditorEvent::Asks
                 | StepEditorEvent::PickFolder { .. }
                 | StepEditorEvent::FolderTyped { .. }
                 | StepEditorEvent::GoTo(_) => None,
@@ -488,6 +489,7 @@ fn changes(stage: &Stage) -> Vec<Vec<Edit>> {
             StepEditorEvent::Edits(edits) => Some(edits),
             StepEditorEvent::Close
             | StepEditorEvent::Leave
+            | StepEditorEvent::Asks
             | StepEditorEvent::PickFolder { .. }
             | StepEditorEvent::FolderTyped { .. }
             | StepEditorEvent::GoTo(_) => None,
@@ -1499,7 +1501,7 @@ fn unsaved_text_survives_opening_another_step(cx: &mut TestAppContext) {
     // Close asks once about what cannot be saved, and names the box. Leave
     // it closes the editor, and what was not saved is let go.
     stage.with(cx, |window, cx| press(window, cx, "workflow-step-close"));
-    assert_eq!(stage.reported(), vec![]);
+    assert_eq!(stage.reported(), vec![StepEditorEvent::Asks]);
     stage.with(cx, |window, cx| {
         assert_eq!(
             label(window, "workflow-step-leave"),
