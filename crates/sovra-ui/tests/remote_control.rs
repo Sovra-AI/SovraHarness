@@ -1206,9 +1206,8 @@ fn atomic_send_chat_submits_multiline_and_bare_skill_with_guards(cx: &mut TestAp
 /// over it is refused in words. The shortcut sent alone opens the page.
 #[gpui_kit::test]
 fn a_phone_asks_for_a_workflow_in_one_message(cx: &mut TestAppContext) {
-    use sovra_core::NavTab;
-    use sovra_core::agui::AgUiWidget;
     use sovra_core::workflow_builder::{Plan, PlanCard, PlanId};
+    use sovra_core::{AgUiWidget, NavTab};
 
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));
