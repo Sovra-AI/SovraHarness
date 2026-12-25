@@ -498,8 +498,8 @@ fn a_move_given(name: &str, given: Input) -> Definition {
 fn a_word_spelled_like_another_label_does_not_move_what_is_wrong_to_that_field(
     cx: &mut TestAppContext,
 ) {
-    let _runtime = start(cx, 100, ThemeMode::Light);
     const ALIKE: &str = "Folder to move into";
+    let _runtime = start(cx, 100, ThemeMode::Light);
     assert_eq!(BuiltinAction::FilesMove.spec().inputs["into"].label, ALIKE);
     let missing = Input::From(Reference::new(ALIKE, ["file"]));
     let stage = Stage::tall(cx, &a_move_given("file", missing), of("mv"));
