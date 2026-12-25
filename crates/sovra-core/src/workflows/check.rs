@@ -18,7 +18,7 @@ use super::definition::{
     MAX_ACTION_CALLS, MAX_DEPTH, MAX_QUEUE, MAX_READ_DEPTH, MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY,
     MAX_SENDS, MAX_STEP_NAME_CHARS, MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES, MAX_WAIT_MS, OnExpiry,
     Part, Reference, SCHEMA_VERSION, Shape, Step, StepId, StopStep, Template, WaitFor, WaitStep,
-    When, Who, references_of,
+    When, Who, references_of, takes_from,
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, InputSpec, TextRule};
 use super::shown::{Unseen, in_quotes, on_one_line, unseen_in};
@@ -109,6 +109,12 @@ pub struct Finding {
     /// finding again reads the step from here and never from `message`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub other: Option<StepId>,
+    /// The input of that step it is about, by the name it is saved under, when
+    /// it is about one. Whoever shows a finding beside its field reads the
+    /// field from here and never from `message`, which may quote a word of the
+    /// person's own that is spelled like a field's label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
     pub message: String,
 }
 
@@ -137,6 +143,44 @@ impl Report {
     pub fn is_ready(&self) -> bool {
         self.errors().next().is_none()
     }
+}
+
+/// The findings to show where there is room for only `room` of them, in the
+/// order they came in.
+///
+/// One step can have the same fault in every field it has. Cut off at the
+/// end, a short list would say that fault again and again and never name the
+/// other kinds. So a kind that a step has already been named for waits until
+/// every other step and kind has its place, and among those each kind is
+/// named once before one is named twice.
+pub fn that_fit<'a>(
+    findings: impl IntoIterator<Item = &'a Finding>,
+    room: usize,
+) -> Vec<&'a Finding> {
+    let mut on_the_step: BTreeMap<(FindingKind, Option<&StepId>), usize> = BTreeMap::new();
+    let mut of_the_kind: BTreeMap<(FindingKind, usize), usize> = BTreeMap::new();
+    let mut ranked: Vec<((usize, usize, usize), &Finding)> = findings
+        .into_iter()
+        .enumerate()
+        .map(|(at, finding)| {
+            let alike = one_more(&mut on_the_step, (finding.kind, finding.step.as_ref()));
+            let kind = one_more(&mut of_the_kind, (finding.kind, alike));
+            ((alike, kind, at), finding)
+        })
+        .collect();
+    if ranked.len() > room {
+        ranked.sort_unstable_by_key(|(rank, _)| *rank);
+        ranked.truncate(room);
+        ranked.sort_unstable_by_key(|((_, _, at), _)| *at);
+    }
+    ranked.into_iter().map(|(_, finding)| finding).collect()
+}
+
+/// How often `key` was counted before, and counts it.
+fn one_more<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) -> usize {
+    let count = counts.entry(key).or_default();
+    *count += 1;
+    *count - 1
 }
 
 /// Checks `definition` against the actions this Sovra has.
@@ -218,6 +262,23 @@ pub(super) fn own_question(previous: Option<&Step>) -> Option<&AskStep> {
             AskKind::Choice { .. } | AskKind::Form { .. } => None,
         },
         Some(Step::Do(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_)) | None => None,
+    }
+}
+
+/// The one input `step` takes from what `asked` gives back. `None` when it is
+/// no single input that does.
+fn only_input_using(step: &Step, asked: &StepId) -> Option<String> {
+    let Step::Do(step) = step else {
+        return None;
+    };
+    let mut using = step
+        .inputs
+        .iter()
+        .filter(|(_, input)| takes_from(input, asked))
+        .map(|(name, _)| name);
+    match (using.next(), using.next()) {
+        (Some(name), None) => Some(name.clone()),
+        (Some(_) | None, _) => None,
     }
 }
 
@@ -351,6 +412,8 @@ struct Checker<'a> {
     seen: BTreeSet<&'a StepId>,
     /// One wait alone outlasts the run, and has been reported.
     a_wait_is_too_long: bool,
+    /// The input being looked at, for the findings made meanwhile.
+    input: Option<String>,
     /// The step whose standing is wanted, when the walk is made for that.
     looked_for: Option<StepId>,
     standing: Option<Standing<'a>>,
@@ -379,6 +442,7 @@ impl<'a> Checker<'a> {
             branches,
             seen: BTreeSet::new(),
             a_wait_is_too_long: false,
+            input: None,
             looked_for: None,
             standing: None,
         }
@@ -408,6 +472,7 @@ impl<'a> Checker<'a> {
             kind,
             step: step.cloned(),
             other: None,
+            input: self.input.clone(),
             message,
         });
     }
@@ -423,6 +488,7 @@ impl<'a> Checker<'a> {
             kind,
             step: Some(step.clone()),
             other: Some(other.clone()),
+            input: self.input.clone(),
             message,
         });
     }
@@ -538,9 +604,19 @@ impl<'a> Checker<'a> {
         for (kind, places, says) in faults {
             for place in places.order {
                 let (step, what) = self.whose(place);
+                self.input = match place {
+                    Place::Input(_, input) => Some(input.to_owned()),
+                    Place::Title
+                    | Place::Description
+                    | Place::Step(_)
+                    | Place::Note(_)
+                    | Place::Label(_)
+                    | Place::Elsewhere => None,
+                };
                 self.error(kind, step.as_ref(), format!("{what} {says}"));
             }
         }
+        self.input = None;
     }
 
     /// The step a piece of text belongs to, and what to call where it sits.
@@ -555,6 +631,16 @@ impl<'a> Checker<'a> {
                 numbered(step).map_or_else(
                     || "This workflow".to_owned(),
                     |number| format!("Step {number}"),
+                ),
+            ),
+            Place::Input(step, input) => (
+                Some(step),
+                numbered(step).map_or_else(
+                    || "This workflow".to_owned(),
+                    |number| match self.label_of(step, input) {
+                        Some(label) => format!("The {} of step {number}", in_quotes(&label)),
+                        None => format!("Step {number}"),
+                    },
                 ),
             ),
             Place::Note(step) => (
@@ -573,6 +659,17 @@ impl<'a> Checker<'a> {
             ),
         };
         (step.map(StepId::from), what)
+    }
+
+    /// What the editor calls an input of a step, when the step's action takes
+    /// it. Any other name is somebody's own words, and those may be the very
+    /// thing that was found.
+    fn label_of(&self, step: &str, input: &str) -> Option<String> {
+        let Step::Do(step) = self.steps.get(&StepId::from(step))? else {
+            return None;
+        };
+        let wanted = self.catalogue.get(&step.action)?.inputs.get(input)?;
+        Some(input_name(input, Some(wanted)))
     }
 
     fn limits(&mut self) {
@@ -1002,6 +1099,7 @@ impl<'a> Checker<'a> {
                 || in_quotes(asked.id.as_str()),
                 |theirs| format!("step {theirs}"),
             );
+            self.input = only_input_using(step, &asked.id);
             self.error_between(
                 FindingKind::UsesOwnApproval,
                 step.id(),
@@ -1013,6 +1111,7 @@ impl<'a> Checker<'a> {
                      {number}."
                 ),
             );
+            self.input = None;
         }
     }
 
@@ -1095,87 +1194,103 @@ impl<'a> Checker<'a> {
         number: &str,
         scope: &Scope<'a>,
     ) {
-        let id = Some(&step.id);
+        let id = &step.id;
         for (name, input) in &step.inputs {
-            if looks_like_a_secret_name(name) {
-                self.error(
-                    FindingKind::SecretLooking,
-                    id,
-                    format!(
-                        "Step {number} is given something called {}. A workflow never \
-                         holds a password or a key. Link the account instead.",
-                        in_quotes(name)
-                    ),
-                );
-            }
-            let given = self.input_shape(input, &step.id, number, scope);
-            let Some(spec) = spec else { continue };
-            let Some(wanted) = spec.inputs.get(name) else {
-                self.error(
-                    FindingKind::Input,
-                    id,
-                    format!(
-                        "Step {number} gives {}, which its action does not take.",
-                        in_quotes(name)
-                    ),
-                );
-                continue;
-            };
-            // A place is written in the workflow. One that an earlier step
-            // hands over could be set by whatever that step read.
-            let worked_out = match input {
-                Input::From(_) | Input::Template(_) => true,
-                Input::Value(_) | Input::Blank { .. } => false,
-            };
-            if wanted.place.is_some() && worked_out {
-                let what = place_noun(wanted);
-                self.error(
-                    FindingKind::PlaceFromEarlierStep,
-                    id,
-                    format!(
-                        "Step {number} is given its {what} ({}) by an earlier step. Type \
-                         or pick the {what} for step {number}; a {what} cannot come from an \
-                         earlier step.",
-                        in_quotes(&input_name(name, Some(wanted)))
-                    ),
-                );
-                continue;
-            }
-            let refusal = match (input, given) {
-                (Input::Value(value), _) => wanted.refuses(value),
-                (Input::From(_) | Input::Template(_), Some(given)) if given != wanted.shape => {
-                    Some(format!(
-                        "it must be {} and it is {}",
-                        wanted.shape.words(),
-                        given.words()
-                    ))
-                }
-                // A blank is reported for what it is; what fills it in is
-                // checked when it is filled in.
-                (Input::From(_) | Input::Template(_) | Input::Blank { .. }, Some(_) | None) => None,
-            };
-            if let Some(why) = refusal {
-                self.error(
-                    FindingKind::Input,
-                    id,
-                    format!(
-                        "Step {number} cannot use what it is given for {}: {why}.",
-                        in_quotes(&input_name(name, Some(wanted)))
-                    ),
-                );
-            }
+            self.input = Some(name.clone());
+            self.one_input(id, name, input, spec, number, scope);
         }
         for (name, wanted) in spec.into_iter().flat_map(|spec| &spec.inputs) {
             if wanted.required && !step.inputs.contains_key(name) {
+                self.input = Some(name.clone());
                 self.error(
                     FindingKind::Input,
-                    id,
+                    Some(id),
                     format!(
                         "Step {number} is missing its {}.",
                         in_quotes(&input_name(name, Some(wanted)))
                     ),
                 );
             }
+        }
+        self.input = None;
+    }
+
+    /// Checks what a step gives for one input.
+    fn one_input(
+        &mut self,
+        id: &StepId,
+        name: &str,
+        input: &Input,
+        spec: Option<&ActionSpec>,
+        number: &str,
+        scope: &Scope<'a>,
+    ) {
+        if looks_like_a_secret_name(name) {
+            self.error(
+                FindingKind::SecretLooking,
+                Some(id),
+                format!(
+                    "Step {number} is given something called {}. A workflow never \
+                     holds a password or a key. Link the account instead.",
+                    in_quotes(name)
+                ),
+            );
+        }
+        let given = self.input_shape(input, id, number, scope);
+        let Some(spec) = spec else { return };
+        let Some(wanted) = spec.inputs.get(name) else {
+            self.error(
+                FindingKind::Input,
+                Some(id),
+                format!(
+                    "Step {number} gives {}, which its action does not take.",
+                    in_quotes(name)
+                ),
+            );
+            return;
+        };
+        // A place is written in the workflow. One that an earlier step
+        // hands over could be set by whatever that step read.
+        let worked_out = match input {
+            Input::From(_) | Input::Template(_) => true,
+            Input::Value(_) | Input::Blank { .. } => false,
+        };
+        if wanted.place.is_some() && worked_out {
+            let what = place_noun(wanted);
+            self.error(
+                FindingKind::PlaceFromEarlierStep,
+                Some(id),
+                format!(
+                    "Step {number} is given its {what} ({}) by an earlier step. Type \
+                     or pick the {what} for step {number}; a {what} cannot come from an \
+                     earlier step.",
+                    in_quotes(&input_name(name, Some(wanted)))
+                ),
+            );
+            return;
+        }
+        let refusal = match (input, given) {
+            (Input::Value(value), _) => wanted.refuses(value),
+            (Input::From(_) | Input::Template(_), Some(given)) if given != wanted.shape => {
+                Some(format!(
+                    "it must be {} and it is {}",
+                    wanted.shape.words(),
+                    given.words()
+                ))
+            }
+            // A blank is reported for what it is; what fills it in is
+            // checked when it is filled in.
+            (Input::From(_) | Input::Template(_) | Input::Blank { .. }, Some(_) | None) => None,
+        };
+        if let Some(why) = refusal {
+            self.error(
+                FindingKind::Input,
+                Some(id),
+                format!(
+                    "Step {number} cannot use what it is given for {}: {why}.",
+                    in_quotes(&input_name(name, Some(wanted)))
+                ),
+            );
         }
     }
 
@@ -1887,6 +2002,194 @@ mod tests {
         only_step,
     };
 
+    /// The kind of each finding, the input it is about, and what it says.
+    fn about(definition: &Definition) -> Vec<(FindingKind, Option<String>, String)> {
+        check(definition, &catalogue())
+            .findings
+            .into_iter()
+            .map(|finding| (finding.kind, finding.input, finding.message))
+            .collect()
+    }
+
+    #[test]
+    fn each_field_with_text_that_may_not_be_there_has_a_finding_of_its_own() {
+        let mut definition = one_step("mail.move");
+        for (input, words) in [("label", "Pa\u{200B}id"), ("subject", "Invoice\u{200B} 12")] {
+            do_step(&mut definition, 0)
+                .inputs
+                .insert(input.to_owned(), fixed(words));
+        }
+        let says = |input: &str| {
+            (
+                FindingKind::HiddenCharacters,
+                Some(input.to_owned()),
+                format!(
+                    "The \"{input}\" of step 1 holds characters that do not show, so what you \
+                     read is not all there is. Type those words again."
+                ),
+            )
+        };
+        assert_eq!(about(&definition), [says("label"), says("subject")]);
+    }
+
+    #[test]
+    fn findings_come_step_by_step_and_field_by_field() {
+        let mut definition = one_step("mail.move");
+        definition
+            .steps
+            .push(renamed(only_step("mail.move"), "again"));
+        for at in 0..2 {
+            for input in ["subject", "label"] {
+                do_step(&mut definition, at)
+                    .inputs
+                    .insert(input.to_owned(), fixed("Pa\u{200B}id"));
+            }
+        }
+        let order: Vec<(Option<StepId>, Option<String>)> = check(&definition, &catalogue())
+            .findings
+            .into_iter()
+            .filter(|finding| finding.kind == FindingKind::HiddenCharacters)
+            .map(|finding| (finding.step, finding.input))
+            .collect();
+        let expected = [
+            ("only", "label"),
+            ("only", "subject"),
+            ("again", "label"),
+            ("again", "subject"),
+        ]
+        .map(|(step, input)| (Some(StepId::from(step)), Some(input.to_owned())));
+        assert_eq!(order, expected);
+    }
+
+    #[test]
+    fn a_short_list_names_every_kind_and_every_step_before_it_repeats_one() {
+        let of = |kind: FindingKind, step: &str, input: &str| Finding {
+            severity: Severity::Error,
+            kind,
+            step: Some(StepId::from(step)),
+            other: None,
+            input: Some(input.to_owned()),
+            message: format!("{step} {input}"),
+        };
+        let hidden = |step: &str, input: &str| of(FindingKind::HiddenCharacters, step, input);
+        let shown = |findings: &[Finding], room: usize| -> Vec<String> {
+            that_fit(findings, room)
+                .into_iter()
+                .map(|finding| finding.message.clone())
+                .collect()
+        };
+        // One step with one fault in six fields, and what comes after it.
+        let mut findings: Vec<Finding> = ["1", "2", "3", "4", "5", "6"]
+            .map(|input| hidden("a", input))
+            .to_vec();
+        findings.push(hidden("b", "1"));
+        findings.push(of(FindingKind::Input, "b", "2"));
+        findings.push(of(FindingKind::Blank, "c", "1"));
+        assert_eq!(shown(&findings, 5), ["a 1", "a 2", "b 1", "b 2", "c 1"]);
+        assert_eq!(shown(&findings, 3), ["a 1", "b 2", "c 1"]);
+        assert_eq!(shown(&findings, 0), [] as [&str; 0]);
+        // One fault on many steps leaves room for another kind as well.
+        let mut findings: Vec<Finding> = ["a", "b", "c", "d", "e", "f"]
+            .map(|step| hidden(step, "1"))
+            .to_vec();
+        findings.push(of(FindingKind::Input, "g", "1"));
+        assert_eq!(shown(&findings, 3), ["a 1", "b 1", "g 1"]);
+        // With room for all of them, all of them come, as they came.
+        let all: Vec<String> = findings
+            .iter()
+            .map(|finding| finding.message.clone())
+            .collect();
+        assert_eq!(shown(&findings, 7), all);
+    }
+
+    #[test]
+    fn a_name_the_action_does_not_take_is_never_repeated_as_a_fields_name() {
+        let key = "sk-live-4f9a8b7c6d5e4f3a2b1c";
+        let mut definition = one_step("mail.move");
+        do_step(&mut definition, 0)
+            .inputs
+            .insert(key.to_owned(), fixed("x"));
+        let secret: Vec<_> = about(&definition)
+            .into_iter()
+            .filter(|(kind, ..)| *kind == FindingKind::SecretLooking)
+            .collect();
+        assert_eq!(
+            secret,
+            [(
+                FindingKind::SecretLooking,
+                Some(key.to_owned()),
+                "Step 1 holds text that looks like a password or a key. A workflow never holds \
+                 one. Link the account instead."
+                    .to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_finding_that_is_about_no_input_names_none() {
+        let key = "sk-live-4f9a8b7c6d5e4f3a2b1c";
+        let ghost = || Input::From(Reference::new("ghost", ["label"]));
+        // In a question, in what an If looks at and compares with, and beside
+        // a step that has an input called "label".
+        let mut definition = invoices();
+        definition.title = key.to_owned();
+        definition
+            .editor
+            .notes
+            .insert(StepId::from("read"), key.to_owned());
+        let Step::If(branch) = &mut definition.steps[1] else {
+            panic!("expected an If");
+        };
+        branch.test = Comparison::Equals { value: ghost() };
+        let Step::AskMeFirst(asks) = &mut branch.then[0] else {
+            panic!("expected a question");
+        };
+        asks.question = Template(vec![Part::From(Reference::new("ghost", ["label"]))]);
+        definition.limits.max_steps = 0;
+        let found = about(&definition);
+        for kind in [
+            FindingKind::SecretLooking,
+            FindingKind::Reference,
+            FindingKind::Limits,
+        ] {
+            assert!(found.iter().any(|(is, ..)| *is == kind), "{kind:?}");
+        }
+        for (kind, input, message) in found {
+            assert_eq!(input, None, "{kind:?}: {message}");
+        }
+        // It is left out of the saved form then, and written when it is known.
+        let saved = |definition: &Definition| {
+            let report = check(definition, &catalogue());
+            serde_json::to_value(&report.findings[0]).unwrap()
+        };
+        assert!(saved(&definition).get("input").is_none());
+        let mut definition = one_step("mail.move");
+        do_step(&mut definition, 0).inputs.remove("label");
+        assert_eq!(saved(&definition)["input"], "label");
+    }
+
+    #[test]
+    fn a_step_that_uses_the_answer_to_its_own_question_names_the_field_that_does() {
+        let own = || Input::From(Reference::new("ask", ["approved"]));
+        let inputs = |used: &[&str]| -> Vec<Option<String>> {
+            let mut definition = asked_first("message.send");
+            for input in used {
+                do_step(&mut definition, 1)
+                    .inputs
+                    .insert((*input).to_owned(), own());
+            }
+            check(&definition, &catalogue())
+                .findings
+                .into_iter()
+                .filter(|finding| finding.kind == FindingKind::UsesOwnApproval)
+                .map(|finding| finding.input)
+                .collect()
+        };
+        assert_eq!(inputs(&["text"]), [Some("text".to_owned())]);
+        // One finding for the step, and no one field to send a person to.
+        assert_eq!(inputs(&["text", "to"]), [None]);
+    }
+
     fn messages(definition: &Definition) -> Vec<String> {
         check(definition, &catalogue())
             .findings
@@ -2269,8 +2572,8 @@ mod tests {
             "a key pasted into a step",
             definition,
             FindingKind::SecretLooking,
-            "Step 1 holds text that looks like a password or a key. A workflow never holds \
-             one. Link the account instead.",
+            "The \"label\" of step 1 holds text that looks like a password or a key. A workflow \
+             never holds one. Link the account instead.",
         );
 
         let mut definition = invoices();
@@ -2698,8 +3001,8 @@ mod tests {
             "a password written into a sentence",
             definition,
             FindingKind::SecretLooking,
-            "Step 1 holds text that looks like a password or a key. A workflow never holds \
-             one. Link the account instead.",
+            "The \"label\" of step 1 holds text that looks like a password or a key. A workflow \
+             never holds one. Link the account instead.",
         );
 
         let mut definition = asked_first("notify.show");
@@ -3131,7 +3434,11 @@ mod tests {
         let report = check(&definition, &catalogue());
         let found = report.errors().next().unwrap();
         assert_eq!(found.step, Some(StepId::from("tell")));
-        assert!(found.message.starts_with("Step 2.2 holds text"));
+        assert!(
+            found
+                .message
+                .starts_with("The \"message\" of step 2.2 holds text")
+        );
     }
 
     #[test]
