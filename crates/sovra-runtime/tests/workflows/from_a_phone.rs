@@ -379,6 +379,7 @@ impl Sovra {
             id: made.id.clone(),
             edits,
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         });
         // A workflow is tried once before it is turned on.
         let built = try_it(&self.client, &self.events, &built).expect("the try is noted");

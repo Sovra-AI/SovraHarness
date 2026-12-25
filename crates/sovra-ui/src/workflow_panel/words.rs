@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use sovra_core::workflow_desk::{KeptWhy, VersionRow, WorkflowRow, WorkflowView};
+use sovra_core::workflow_desk::{KeptWhy, NextStep, VersionRow, WorkflowRow, WorkflowView};
 use sovra_core::workflows::{Sentence, StepId};
 use sovra_core::{LocalZone, Timestamp};
 
@@ -160,7 +160,7 @@ pub(crate) fn status_line(view: &WorkflowView) -> String {
         (false, _) if to_fill > 0 => format!("Draft: {} to fill in", things(to_fill)),
         (false, _) if waiting > 0 => "A change is waiting for your answer".to_owned(),
         (false, _) if was_on => "Off".to_owned(),
-        (false, _) => "Ready to turn on".to_owned(),
+        (false, _) => view.next.map_or("Off", NextStep::words).to_owned(),
     }
 }
 
@@ -181,12 +181,12 @@ pub(crate) fn row_marks(row: &WorkflowRow) -> Vec<&'static str> {
     if row.proposal_waiting {
         marks.push("A change is waiting for you");
     }
-    // A workflow that is on and unchanged is in use as it is: "Ready" would
-    // only repeat "On".
-    if !row.ready {
-        marks.push("Not ready yet");
-    } else if !row.on {
-        marks.push("Ready");
+    // A workflow that is on has been turned on: "Ready to turn on" would say
+    // of its changes what "Changes not in use yet" already does.
+    if let Some(next) = row.next
+        && !(row.on && next == NextStep::TurnOn)
+    {
+        marks.push(next.words());
     }
     marks
 }
@@ -225,7 +225,17 @@ pub(crate) const fn kept_why(why: Option<KeptWhy>) -> &'static str {
 /// Who changed the workflow before a version was kept, as a sentence.
 pub(crate) fn changed_by(row: &VersionRow) -> String {
     match row.proposed_by {
-        Some(by) if by.person || by.helper => format!("Changed by {}.", by.words()),
+        Some(by) if by.person || by.helper => {
+            let who = by.words();
+            // The person's phones: they made the change there, or said yes to
+            // the helper's.
+            let on = row.phones.join(" and ");
+            match (on.is_empty(), by.person) {
+                (true, _) => format!("Changed by {who}."),
+                (false, true) => format!("Changed by {who}, also from {on}."),
+                (false, false) => format!("Changed by {who}, with your yes from {on}."),
+            }
+        }
         Some(_) => "Nothing was changed before it was kept.".to_owned(),
         None => "Sovra has no note of who changed it.".to_owned(),
     }
@@ -387,7 +397,13 @@ mod tests {
         ));
         let ready = seen(1, &tried);
         assert_eq!(status_line(&ready), "Ready to turn on");
-        assert_eq!(row_marks(&WorkflowRow::of(&ready)), ["Ready"]);
+        assert_eq!(row_marks(&WorkflowRow::of(&ready)), ["Ready to turn on"]);
+
+        // Finished and not tried: nothing is wrong with it, and that is not
+        // what the list says.
+        let untried = seen(1, &never_on);
+        assert_eq!(status_line(&untried), "Ready to try");
+        assert_eq!(row_marks(&WorkflowRow::of(&untried)), ["Ready to try"]);
 
         // On as it is: "On" says it all, and "Ready" would only repeat it.
         let mut on = DeskRecord::default();
@@ -403,7 +419,7 @@ mod tests {
         assert_eq!(status_line(&changed), "On. Changes not in use yet");
         assert_eq!(
             row_marks(&WorkflowRow::of(&changed)),
-            ["Changes not in use yet", "Not ready yet"]
+            ["Changes not in use yet", "Ready to try"]
         );
         on.note_try(sovra_core::workflow_desk::Tried::new(
             changed.hash,
@@ -522,6 +538,7 @@ mod tests {
                 person: true,
                 helper: true,
             }),
+            phones: Vec::new(),
             why: Some(KeptWhy::TurnedOn),
             widened: Vec::new(),
             in_use: true,
@@ -529,6 +546,25 @@ mod tests {
         assert_eq!(version_title(&row), "Version 1");
         assert_eq!(changed_by(&row), "Changed by you and Sovra's helper.");
         assert_eq!(kept_why(row.why), "Kept when the workflow was turned on.");
+        let on_a_phone = VersionRow {
+            phones: vec!["Kitchen phone".to_owned()],
+            ..row.clone()
+        };
+        assert_eq!(
+            changed_by(&on_a_phone),
+            "Changed by you and Sovra's helper, also from Kitchen phone."
+        );
+        let yes_on_a_phone = VersionRow {
+            proposed_by: Some(Authors {
+                person: false,
+                helper: true,
+            }),
+            ..on_a_phone
+        };
+        assert_eq!(
+            changed_by(&yes_on_a_phone),
+            "Changed by Sovra's helper, with your yes from Kitchen phone."
+        );
         let unknown = VersionRow {
             proposed_by: None,
             why: None,

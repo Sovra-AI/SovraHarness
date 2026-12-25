@@ -744,7 +744,7 @@ checked on the desktop by `crates/sovra-ui/tests/styling/workflow_building.rs`.
 | The list | `Group`, `Heading` | `Your workflows` names both |
 | The list is on its way, or empty | `Status`, `Note` | `Looking for your workflows…`, then `You have no workflows yet. …` when there are none |
 | The list could not be read | `Alert`, `Button` | The reason, and `Look for your workflows again` |
-| One workflow | `Button` | `<name>. On.` or `<name>. Off.`, then any of `Changes not in use yet.`, `A change is waiting for you.`, `Not ready yet.` and `Ready.`, then `Open this workflow`. Pressing it opens Chat with the workflow beside it |
+| One workflow | `Button` | `<name>. On.` or `<name>. Off.`, then any of `Changes not in use yet.`, `A change is waiting for you.`, `Not ready yet.`, `Ready to try.` and `Ready to turn on.`, then `Open this workflow`. Pressing it opens Chat with the workflow beside it |
 | A workflow that cannot be opened | `Group`, `Note`, `Button` | The group is named `<name>. On.` or `<name>. Off.` and the reason. The note is `This workflow cannot be opened. <reason>`. `Turn off <name>` is there while it is on, and `Delete <name>` becomes `Click again to delete <name>` after the first press |
 | Something happened to a workflow | `Status` | `“<name>” was deleted.`, or the reason a row's own button was refused |
 | What the person asked for | `Group`, `Heading`, `Note`, `Button` | `You asked for` names the group and its heading, the note is the person's own words, and `Change what you asked for in chat` puts them back in the message box. Present only after `/workflows` was sent with words |
@@ -763,7 +763,7 @@ a workflow yet; this is what the desktop reports.
 | The pane, scrolled as one | `ScrollView` | `Workflow` |
 | Its name | `Button` | `<name>. Press to rename this workflow`. Pressing it puts a `TextInput` named `Name of this workflow` in its place, with `Save the new name` |
 | Full size and close | `Button` | `Make the workflow fill the window` or `Make the workflow smaller and show the chat beside it`, only where the pane sits beside the chat; `Close this workflow` there, and `Back to chat` where it covers the chat |
-| Its state | `Status` | One of `Draft: <n> things to fill in`, `Ready to turn on`, `On`, `On. Changes not in use yet`, `Off`, `Off: <n> things to fill in`, `A change is waiting for your answer` |
+| Its state | `Status` | One of `Draft: <n> things to fill in`, `Ready to try`, `Ready to turn on`, `On`, `On. Changes not in use yet`, `Off`, `Off: <n> things to fill in`, `A change is waiting for your answer` |
 | What just happened | `Status` | `Saved.`, `Undone. Saved.`, `Kept as version <n>.` and the like |
 | On and off | `Switch` | `This workflow is off. Turn it on`, `This workflow is off. It cannot be turned on yet` (disabled), `This workflow is on. Turn it off`; `checked` while on |
 | Why it cannot be turned on | `Group`, `Note` | `Before it can be turned on` names the group; each reason is a note named `To fix: <reason>` |

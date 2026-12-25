@@ -1,0 +1,2 @@
+- **See what changed before you use it.** When a workflow is on and you change it, the band shows the version in use beside the version here and marks each line that differs. If the version in use can no longer be read, Sovra says so and shows everything the workflow can do before you use the new one. See [Workflows](docs/workflows.md#changes-not-in-use-yet).
+- **A workflow's versions say which phone was used.** A change made on a paired phone, or your yes there to a suggestion, is kept with the version.

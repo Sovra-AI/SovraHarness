@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_channel::Receiver;
 use async_trait::async_trait;
-use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowView};
+use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, Tried, WorkflowView};
 use sovra_core::workflow_runs::StartAnswer;
 use sovra_core::workflows::{
     ActedFrom, ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep,
@@ -257,13 +257,11 @@ impl Sovra {
         let (sender, events) = async_channel::unbounded();
         let artifacts = ArtifactRuntime::new(None, sender.clone(), folder.path().into(), None);
         let (turned_off, told_off) = async_channel::unbounded();
-        // With nothing that could try a workflow, the desk turns one on
-        // without a try, which is all these tests need of it.
         let desk = WorkflowDesk::start(
             None,
             artifacts,
             None,
-            false,
+            true,
             sender.clone(),
             turned_off,
             &handle,
@@ -342,8 +340,13 @@ impl Sovra {
                     step: ask("ask"),
                 }],
                 by: Proposer::Person,
+                from: PersonAt::ThisComputer,
             })
             .await;
+        // Turning on waits for a try that worked. How one is made is not what
+        // these tests are about, so the desk is told of one.
+        let tried = Tried::new(built.hash, Timestamp(7), true, None);
+        self.desk.reader().tried(&built.id, tried).await.unwrap();
         self.person(DeskCommand::TurnOn {
             id: built.id.clone(),
             seen: built.hash,

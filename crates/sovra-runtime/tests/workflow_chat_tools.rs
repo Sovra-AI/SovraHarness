@@ -583,7 +583,7 @@ async fn a_person_describes_a_task_and_the_helper_plans_it_then_builds_it() {
     assert_eq!(saved.definition.steps.len(), 4);
     assert!(saved.report.is_ready());
     assert_eq!(
-        saved.turn_on_blockers,
+        saved.turn_on_words(),
         [sovra_core::workflow_desk::TRY_IT_FIRST],
         "nothing to fix, and it has not been tried"
     );
@@ -698,6 +698,7 @@ async fn turned_on(chat: &Chat) -> Box<WorkflowView> {
                 step,
             }],
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         })
         .await
     else {

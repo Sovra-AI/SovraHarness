@@ -1777,7 +1777,9 @@ workflow, so both live here:
 | `in_use` | The version last turned on: its hash, its number among the versions, who turned it on (at this computer, or on which phone, by the name the person gave it) and when. It stays after turning off. |
 | `turned_off` | Where and when it was turned off, while it is off: at this computer, or on which phone. |
 | `since_version` | Whether the person, the helper or both have changed the working copy since the last version. |
-| `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before, what it can do that the version before could not (as sentences), and why it was kept. |
+| `phones_since_version` | The paired phones the person changed it from since the last version, or accepted a suggestion on, by the names the person gave them. At most five. |
+| `deleted` | Where and when it was deleted. The record stays behind a deleted workflow. The place is missing for one deleted from the Artifacts page. |
+| `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before and from which phones, what it can do that the version before could not (as sentences), and why it was kept. |
 | `proposals` | The helper's suggestions that wait: the edits, and when. |
 | `revision` | Counts saves, so an old copy is never written over a newer one. |
 
@@ -1844,7 +1846,8 @@ says who proposes it (`Proposer`), and `decide` is the whole rule:
 - **A suggestion** is shown with what it would widen and the workflow in
   sentences before and after. Only the person accepts or declines it.
   Accepting makes the change and names the helper as who changed that
-  version. At most three wait on one workflow; a fourth that widens is
+  version, and the phone when the person said yes on one. At most three wait
+  on one workflow; a fourth that widens is
   refused with a plain reason.
 - **A suggestion is always worked out against the workflow as it is.** After
   each change the desk tries every waiting suggestion again. One that no
@@ -1889,7 +1892,11 @@ every reason, unless:
 Turning on keeps the working copy as a version and records it as the one in
 use. Later edits change only the working copy: the view says
 `changes_not_in_use`, lists `widened_since_on`, and the same command puts the
-new version into use. Turning off needs only the record, so it works for a
+new version into use. The view also carries the version in use in sentences
+(`in_use_reads`), so a screen can put the two side by side. When that version
+cannot be read, `in_use_reads` says why: `widened_since_on` is then empty
+because nothing could be compared, and the pane says so, and shows everything
+the new version can do before it is put into use. Turning off needs only the record, so it works for a
 workflow whose saved file cannot be read. A workflow that is on is not
 deleted, from either page, until it is turned off.
 
@@ -1957,10 +1964,17 @@ A try of any other hash says nothing about it.
   saved). Going back to what was tried, by undo or by hand, does not bring
   it back. The view also shows a try only when its hash is the working
   copy's (`WorkflowView::tried`), so a stale one can never count.
-- **What a screen reads.** `WorkflowView::tried` and
-  `WorkflowView::turn_on_blockers`. `WorkflowRow::ready` is true only when
-  nothing blocks turning on, so a workflow that is finished and not yet
-  tried is not "ready".
+- **What a screen reads.** `WorkflowView::tried`, and
+  `WorkflowView::turn_on_blockers`: each reason has its sentence (`text`) and
+  a kind (`StaysOff`), so a screen can offer the way to put it right without
+  reading the sentence. A finding names what was found and the step it is
+  about.
+- **What comes next is one word, from the kinds.** `NextStep` is `Finish`
+  ("Not ready yet"), `Try` ("Ready to try") or `TurnOn` ("Ready to turn on"),
+  in `WorkflowView::next` and in each row of the list (`WorkflowRow::next`).
+  `TurnOn` is said only when nothing at all keeps the workflow off. A
+  workflow that is on and unchanged has no next step, and neither has one that
+  only a waiting suggestion keeps off: that is a mark of its own.
 - **Not covered: Sovra closing in the moment between.** When Sovra stops
   after a try has ended and before the desk has saved how it went, the try is
   in the list of runs and does not count. The person tries again.
@@ -2010,8 +2024,8 @@ person picks one:
 
 `DeskState` is folded from the events and sits in `WorkspaceState` as
 `workflow_desk`. It holds the list (`WorkflowRow`: id, title, the title as
-shown, on, changes not in use, a suggestion waiting, ready, and why it cannot
-be opened when it cannot), one open workflow (`WorkflowView`), the last
+shown, on, changes not in use, a suggestion waiting, what comes next, and why
+it cannot be opened when it cannot), one open workflow (`WorkflowView`), the last
 refusal, the last thing that could not be saved, and the answers about
 picked folders.
 
@@ -2102,6 +2116,18 @@ caller.
   last 64 asked for stay at hand.
 
 
+
+### A person's own door
+
+`DeskReader` is what the helper's tools and the service that runs workflows
+hold. It reads, and it asks what a helper may ask. A person who is not at a
+screen of this window, on a paired phone, needs more: turning on, turning off.
+`WorkflowDesk::person()` gives a `PersonDesk`, whose
+`carry_out(DeskCommand) -> DeskEvent` does what the person asked and hands the
+answer back. The screens are told of what it changed, as of any change, and
+not of a refusal, because nobody there asked. A reader neither holds this door
+nor gives it away. A test reads the code of the desk, the helper's tools and
+the service and fails when one of them could.
 
 ## Building a workflow in chat
 
@@ -3175,6 +3201,12 @@ phone to act on. A person reads the sentence.
 | `not_fitting` | What was given cannot be the answer to this question |
 | `not_now` | Sovra is starting up or shutting down, or could not take, read or save it |
 | `not_tried`, `suggestion_waiting`, `already_on`, `press_used` | Not given here. They are for turning a workflow on, and for a phone's presses |
+
+Two of the desk's own kinds have one of these each, so that nobody has to read
+a sentence to tell them apart: each reason a workflow stays off (`StaysOff`),
+and what the desk could not do (`DeskFailure` in `DeskEvent::Failed`): `Gone`
+when the desk does not have the workflow, `NotDone` when it could not read or
+save it.
 
 **What the driver refuses is said in a sentence.** The core's own words are
 given a capital and a full stop ("What was asked is not what this answer was

@@ -435,6 +435,15 @@ struct ReadRows {
 }
 
 impl ReadRows {
+    /// The entry the run started with, when that one can be read, whatever
+    /// became of the rest.
+    fn first_entry(&self) -> Option<JournalEntry> {
+        self.entries
+            .first()
+            .filter(|row| row.position == 0)
+            .and_then(|row| serde_json::from_str(&row.json).ok())
+    }
+
     /// The journal these rows hold. Refused when an entry's text is no
     /// longer an entry, or the head's hash is no longer a hash.
     fn journal(self) -> Result<StoredJournal, WorkflowError> {
@@ -791,6 +800,7 @@ impl SurrealStore {
             };
             let count = rows.count;
             let last = rows.last.clone();
+            let first = rows.first_entry();
             // Sound means what it means to a driver: every entry reads, and
             // the core's own `load` takes the journal with its head.
             let state = rows.journal().ok().map(|journal| {
@@ -804,8 +814,11 @@ impl SurrealStore {
                     // list says so in the core's own word for it. What its
                     // entries still show of how the run started is kept, and
                     // failing that what the row has held since the run began.
-                    let entries = unsound.map(|(journal, _)| journal.entries);
-                    let mut index = RunIndex::of(&fold(entries.as_deref().unwrap_or_default()));
+                    let entries = unsound.map_or_else(
+                        || first.into_iter().collect(),
+                        |(journal, _)| journal.entries,
+                    );
+                    let mut index = RunIndex::of(&fold(&entries));
                     index.summary = RunSummary::Damaged;
                     index.trigger = index
                         .trigger

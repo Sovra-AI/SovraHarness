@@ -172,7 +172,9 @@ impl Shell {
     /// every delete.
     fn delete_unreadable_workflow(&mut self, row: &WorkflowRow, cx: &mut Context<Self>) {
         if self.confirm_delete(format!("workflow:{}", row.id), cx) {
-            send(DeskCommand::Delete { id: row.id.clone() }, cx);
+            let by = crate::workflow_panel::person_at(self.workspace(), cx);
+            let id = row.id.clone();
+            send(DeskCommand::Delete { id, by }, cx);
         }
     }
 
@@ -213,6 +215,7 @@ impl Shell {
                 id: None,
                 request_id: None,
                 message,
+                ..
             } => page.list_problem = Some(message.clone()),
             // A row's own Turn off or Delete was refused, or failed. What
             // Sovra's helper was refused is the helper's to read, not the page's.

@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use sovra_core::group::ContentHash;
 use sovra_core::notifications::{Notification, NotificationEvent, NotificationKind};
 use sovra_core::workflow_desk::{
-    DeskCommand, DeskEvent, DeskState, HelperRequest, PersonAt, Proposer, TRY_IT_FIRST,
+    DeskCommand, DeskEvent, DeskState, HelperRequest, NextStep, PersonAt, Proposer, TRY_IT_FIRST,
     WorkflowView,
 };
 use sovra_core::workflow_runs::{
@@ -368,6 +368,7 @@ impl Screen {
             id: id.clone(),
             edits,
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         }) {
             DeskEvent::Changed { view, .. } => view,
             other => panic!("the person's change is made: {other:?}"),
@@ -463,11 +464,7 @@ impl Screen {
     /// Turns the workflow on as a person does: one that has not been tried
     /// as it is now is tried first.
     fn turn_on(&mut self, view: &WorkflowView) -> Box<WorkflowView> {
-        if view
-            .turn_on_blockers
-            .iter()
-            .any(|blocker| blocker == TRY_IT_FIRST)
-        {
+        if view.turn_on_words().contains(&TRY_IT_FIRST) {
             self.try_it(view);
         }
         match self.desk(DeskCommand::TurnOn {
@@ -1101,7 +1098,7 @@ fn an_answer_to_another_question_or_a_second_answer_is_refused_and_runs_nothing(
         run: run.clone(),
         wait: question.wait.clone(),
         answer: Answer::Yes,
-        content: sovra_core::group::ContentHash([9; 32]),
+        content: ContentHash([9; 32]),
         by: PersonAt::ThisComputer,
     });
     let refused = screen.refusal();
@@ -1708,7 +1705,7 @@ fn a_workflow_that_is_off_is_tried_watched_answered_and_changes_nothing() {
         vec![say("first", "Starting"), ask("ask"), say("last", "Done")],
     );
     assert!(!made.on, "it was never turned on");
-    assert_eq!(made.turn_on_blockers, [TRY_IT_FIRST]);
+    assert_eq!(made.turn_on_words(), [TRY_IT_FIRST]);
 
     // One press of Try it is one try, however often it is delivered.
     let run = screen.tried(&made, "try-1");
@@ -1796,7 +1793,12 @@ fn a_workflow_that_is_off_is_tried_watched_answered_and_changes_nothing() {
             .filter(|open| open.id == made.id && open.turn_on_blockers.is_empty())
             .cloned()
     });
-    assert!(screen.desk.row(&made.id).is_some_and(|row| row.ready));
+    assert!(
+        screen
+            .desk
+            .row(&made.id)
+            .is_some_and(|row| row.next == Some(NextStep::TurnOn))
+    );
     let on = screen.turn_on(&noted);
     assert!(on.on);
     assert_eq!(on.tried.as_ref().map(|tried| tried.worked), Some(true));
@@ -2280,7 +2282,11 @@ fn a_try_of_a_workflow_that_is_off_goes_on_after_a_restart_and_is_not_stopped() 
     // The desk notes the try, so the workflow may be turned on.
     let id = kept.id.clone();
     screen.until("the desk to note the try", move |screen| {
-        screen.desk.row(&id).filter(|row| row.ready).map(|_| ())
+        screen
+            .desk
+            .row(&id)
+            .filter(|row| row.next == Some(NextStep::TurnOn))
+            .map(|_| ())
     });
     screen.close();
 }
@@ -2392,7 +2398,7 @@ fn a_try_that_ends_after_the_workflow_was_changed_says_nothing_about_what_it_is_
     // desk notes is the one of the workflow as it is now.
     let now = opened(&mut screen, &made.id);
     assert_eq!(now.tried, None);
-    assert_eq!(now.turn_on_blockers, [TRY_IT_FIRST]);
+    assert_eq!(now.turn_on_words(), [TRY_IT_FIRST]);
     assert_eq!(not_turned_on(&mut screen, &now), [TRY_IT_FIRST]);
     let tried = screen.try_it(&now);
     assert_eq!(tried.hash, changed.hash);
@@ -2420,13 +2426,13 @@ fn of_two_tries_at_once_one_that_worked_is_enough_whichever_ends_first() {
     assert_ne!(first.content, second.content, "each has its own question");
     screen.answer(&first, Answer::Yes);
     let tried = noted(&mut screen, &made.id);
-    assert_eq!(tried.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
     screen.answer(&second, Answer::No);
     let watched = ended_watch(&mut screen, &does_not);
     assert!(watched.trial_result.is_some_and(|result| !result.worked));
     let now = opened(&mut screen, &made.id);
     assert_eq!(now.tried, tried.tried);
-    assert_eq!(now.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(now.turn_on_words(), Vec::<String>::new());
     assert!(screen.turn_on(&now).on);
 
     // The other way round: the no is heard first, and said as what it is.
@@ -2439,15 +2445,15 @@ fn of_two_tries_at_once_one_that_worked_is_enough_whichever_ends_first() {
     let tried = noted(&mut screen, &made.id);
     assert!(tried.tried.as_ref().is_some_and(|tried| !tried.worked));
     assert!(
-        tried.turn_on_blockers.len() == 1
-            && tried.turn_on_blockers[0].starts_with("The last try did not work: "),
+        tried.turn_on_words().len() == 1
+            && tried.turn_on_words()[0].starts_with("The last try did not work: "),
         "{:?}",
-        tried.turn_on_blockers
+        tried.turn_on_words()
     );
-    assert_eq!(not_turned_on(&mut screen, &tried), tried.turn_on_blockers);
+    assert_eq!(not_turned_on(&mut screen, &tried), tried.turn_on_words());
     screen.answer(&second, Answer::Yes);
     let tried = noted(&mut screen, &made.id);
-    assert_eq!(tried.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
     assert!(screen.turn_on(&tried).on);
     assert_eq!(computer.script.calls(), Vec::new());
     screen.close();
@@ -2474,11 +2480,12 @@ fn a_try_waiting_for_an_answer_has_not_worked_and_silence_counts_as_the_workflow
     });
     let tried = noted(&mut screen, &made.id);
     assert!(tried.tried.as_ref().is_some_and(|tried| !tried.worked));
-    let [blocker] = tried.turn_on_blockers.as_slice() else {
-        panic!("one thing stops it: {:?}", tried.turn_on_blockers);
+    let words = tried.turn_on_words();
+    let [blocker] = words.as_slice() else {
+        panic!("one thing stops it: {words:?}");
     };
     assert!(blocker.contains("nobody answered"), "{blocker}");
-    assert_eq!(not_turned_on(&mut screen, &tried), tried.turn_on_blockers);
+    assert_eq!(not_turned_on(&mut screen, &tried), tried.turn_on_words());
 
     // A workflow that carries on when nobody answers is shown to its end
     // without an answer, and that is a try that worked.
@@ -2491,7 +2498,7 @@ fn a_try_waiting_for_an_answer_has_not_worked_and_silence_counts_as_the_workflow
         options: vec!["Today".into(), "Tomorrow".into()],
     };
     let made = screen.build("Silence is fine", carries_on);
-    assert_eq!(made.turn_on_blockers, [TRY_IT_FIRST]);
+    assert_eq!(made.turn_on_words(), [TRY_IT_FIRST]);
     let run = screen.tried(&made, "try-2");
     let question = screen.question(&run);
     screen.send(WorkflowCommand::FinishWaitNow {
@@ -2500,7 +2507,7 @@ fn a_try_waiting_for_an_answer_has_not_worked_and_silence_counts_as_the_workflow
     });
     let tried = noted(&mut screen, &made.id);
     assert!(tried.tried.as_ref().is_some_and(|tried| tried.worked));
-    assert_eq!(tried.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(tried.turn_on_words(), Vec::<String>::new());
     screen.close();
 }
 
@@ -2529,7 +2536,7 @@ fn a_try_that_a_restart_cut_short_never_counts_as_one_that_worked() {
     let now = opened(&mut screen, &made.id);
     assert_eq!(now.hash, made.hash, "the workflow itself is as it was");
     assert_eq!(now.tried, None);
-    assert_eq!(now.turn_on_blockers, [TRY_IT_FIRST]);
+    assert_eq!(now.turn_on_words(), [TRY_IT_FIRST]);
     assert_eq!(not_turned_on(&mut screen, &now), [TRY_IT_FIRST]);
 
     // Tried again, and this one counts.
@@ -2550,7 +2557,7 @@ fn a_try_that_worked_still_counts_after_a_restart() {
     let mut screen = computer.start();
     let now = opened(&mut screen, &made.id);
     assert_eq!(now.tried, tried.tried);
-    assert_eq!(now.turn_on_blockers, Vec::<String>::new());
+    assert_eq!(now.turn_on_words(), Vec::<String>::new());
     assert!(screen.turn_on(&now).on);
     screen.close();
 }
@@ -2581,7 +2588,12 @@ fn the_end_of_a_try_that_nobody_was_told_of_reaches_the_desk_all_the_same() {
     let ids: Vec<WorkflowId> = made.iter().map(|view| view.id.clone()).collect();
     screen.until("the desk to hear how every try went", move |screen| {
         ids.iter()
-            .all(|id| screen.desk.row(id).is_some_and(|row| row.ready))
+            .all(|id| {
+                screen
+                    .desk
+                    .row(id)
+                    .is_some_and(|row| row.next == Some(NextStep::TurnOn))
+            })
             .then_some(())
     });
     assert_eq!(computer.script.calls(), Vec::new());
@@ -2609,7 +2621,11 @@ fn a_try_whose_store_failed_on_its_last_entry_is_heard_of_without_any_notice() {
     assert!(watched.trial_result.is_some_and(|result| result.worked));
     let id = made.id.clone();
     screen.until("the desk to note the try", move |screen| {
-        screen.desk.row(&id).filter(|row| row.ready).map(|_| ())
+        screen
+            .desk
+            .row(&id)
+            .filter(|row| row.next == Some(NextStep::TurnOn))
+            .map(|_| ())
     });
     screen.close();
 }
@@ -2650,7 +2666,11 @@ fn a_try_that_ends_while_its_store_is_busy_is_shown_and_noted_once_it_is_not() {
     assert_eq!(watched.steps[1].state, StepState::WouldDo);
     let id = made.id.clone();
     screen.until("the desk to note the try", move |screen| {
-        screen.desk.row(&id).filter(|row| row.ready).map(|_| ())
+        screen
+            .desk
+            .row(&id)
+            .filter(|row| row.next == Some(NextStep::TurnOn))
+            .map(|_| ())
     });
     screen.close();
 }
@@ -2677,7 +2697,7 @@ fn a_try_the_desk_cannot_write_down_does_not_count_and_the_person_is_told() {
     );
     let now = opened(&mut screen, &made.id);
     assert_eq!(now.tried, None, "what was not saved is not shown");
-    assert_eq!(now.turn_on_blockers, [TRY_IT_FIRST]);
+    assert_eq!(now.turn_on_words(), [TRY_IT_FIRST]);
 
     // With room on the disk again, a try is noted and counts.
     saved.break_writes(false);
@@ -3373,6 +3393,15 @@ fn a_refusal_says_what_kind_it_is() {
         scheduled_too: false,
     });
     assert_eq!(screen.refusal().kind, WhyNot::Gone);
+    screen.send(WorkflowCommand::TryNow {
+        workflow: WorkflowId::from("art-9-9"),
+        seen: other.hash,
+        press: "try-1".into(),
+        by: PersonAt::ThisComputer,
+    });
+    let gone = screen.refusal();
+    assert_eq!(gone.kind, WhyNot::Gone);
+    assert_eq!(gone.reason, "That workflow is no longer here.");
 
     let run = screen.started(&on, "press-4");
     let question = screen.question(&run);

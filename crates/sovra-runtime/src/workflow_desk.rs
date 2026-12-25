@@ -28,8 +28,8 @@ use sovra_core::artifacts::{
     clean_title,
 };
 use sovra_core::workflow_desk::{
-    Asked, Authors, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, DeskCommand,
-    DeskEvent, DeskRecord, DeskRefusal, HelperAnswer, HelperRequest, KeptWhy,
+    Asked, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, Deleted, DeskCommand,
+    DeskEvent, DeskFailure, DeskRecord, DeskRefusal, HelperAnswer, HelperRequest, KeptWhy,
     MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, OnWorkflow, PersonAt, Proposal, ProposalId, Proposer,
     Settled, Tried, TurnOnFacts, TurnedOff, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding,
     WorkflowView, decide, evaluate_proposal, order_rows, saved_text, turn_on_blockers,
@@ -314,6 +314,7 @@ impl WorkflowDesk {
             let _ = self.events.try_send(Event::WorkflowDesk(DeskEvent::Failed {
                 id,
                 request_id,
+                kind: DeskFailure::NotDone,
                 message: BUSY.into(),
             }));
         }
@@ -338,6 +339,22 @@ impl WorkflowDesk {
         DeskReader {
             messages: self.messages.clone(),
             catalogue: self.catalogue.clone(),
+        }
+    }
+
+    /// The desk for a person who is not at a screen of this window: on a
+    /// paired phone. Whoever holds it acts as that person, so nothing that
+    /// acts for Sovra's helper is ever given one.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the phone's messages are its caller, and arrive later"
+        )
+    )]
+    pub(crate) fn person(&self) -> PersonDesk {
+        PersonDesk {
+            reader: self.reader(),
         }
     }
 
@@ -415,7 +432,10 @@ impl DeskReader {
         });
         match asked.await {
             Ok(event) => HelperAnswer::from_event(event),
-            Err(message) => HelperAnswer::Failed { message },
+            Err(message) => HelperAnswer::Failed {
+                kind: DeskFailure::NotDone,
+                message,
+            },
         }
     }
 
@@ -487,6 +507,56 @@ impl DeskReader {
     )]
     pub(crate) async fn on_workflows(&self) -> Result<Vec<OnWorkflow>, String> {
         self.asked(|reply| Message::OnList { reply }).await?
+    }
+}
+
+/// Sends the desk a person's commands from inside the runtime, and waits for
+/// the answer.
+///
+/// It takes any [`DeskCommand`], turning on, accepting and deleting included,
+/// so it is a door of its own: [`DeskReader`], which the helper's tools hold,
+/// neither holds one nor gives one away, and only [`WorkflowDesk::person`]
+/// makes one.
+#[derive(Clone)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the phone's messages are its caller, and arrive later"
+    )
+)]
+pub(crate) struct PersonDesk {
+    reader: DeskReader,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the phone's messages are its caller, and arrive later"
+    )
+)]
+impl PersonDesk {
+    /// Does what the person asked and says how it went: the event that
+    /// answers the command, whole. The screens are told of what it changed,
+    /// as of any change. They are not told of a refusal or a failure: nobody
+    /// at a screen asked.
+    ///
+    /// Finding a folder is not answered here ([`DeskCommand::ResolveFolder`]):
+    /// its answer goes to the screens, under the number of the request.
+    pub(crate) async fn carry_out(&self, command: DeskCommand) -> DeskEvent {
+        let (id, request_id) = named_in(&command);
+        let asked = self.reader.asked(|reply| Message::Asked {
+            command,
+            quiet: false,
+            reply,
+        });
+        asked.await.unwrap_or_else(|message| DeskEvent::Failed {
+            id,
+            request_id,
+            kind: DeskFailure::NotDone,
+            message,
+        })
     }
 }
 
@@ -562,7 +632,7 @@ fn named_in(command: &DeskCommand) -> (Option<WorkflowId>, Option<u64>) {
         | DeskCommand::RestoreVersion { id, .. }
         | DeskCommand::TurnOn { id, .. }
         | DeskCommand::TurnOff { id, .. }
-        | DeskCommand::Delete { id } => (Some(id.clone()), None),
+        | DeskCommand::Delete { id, .. } => (Some(id.clone()), None),
     }
 }
 
@@ -608,6 +678,10 @@ impl Records {
     }
 }
 
+/// A change of the person's whose command does not say where they were: an
+/// undo, a redo. Nothing is written down about the place.
+const HERE: (Proposer, &PersonAt) = (Proposer::Person, &PersonAt::ThisComputer);
+
 /// What the desk holds in memory about one workflow. The workflow itself is
 /// read from the artifact library each time, so there is one copy of it.
 struct Entry {
@@ -620,9 +694,12 @@ struct Entry {
 }
 
 /// Why a command did nothing.
+#[derive(Clone)]
 enum Stop {
     /// The answer is no, with the reasons. Not a fault.
     Refused(DeskRefusal),
+    /// The desk does not have the workflow, or not any more.
+    Gone,
     /// Something could not be read or saved.
     Failed(String),
 }
@@ -640,7 +717,29 @@ impl Stop {
     fn words(self) -> String {
         match self {
             Self::Refused(refusal) => refusal.words(),
+            Self::Gone => GONE.to_owned(),
             Self::Failed(message) => message,
+        }
+    }
+
+    /// What the screens, and whoever asked, are told.
+    fn event(self, id: Option<WorkflowId>, request_id: Option<u64>) -> DeskEvent {
+        let (kind, message) = match self {
+            Self::Refused(refusal) => {
+                return DeskEvent::Refused {
+                    id,
+                    request_id,
+                    refusal,
+                };
+            }
+            Self::Gone => (DeskFailure::Gone, GONE.to_owned()),
+            Self::Failed(message) => (DeskFailure::NotDone, message),
+        };
+        DeskEvent::Failed {
+            id,
+            request_id,
+            kind,
+            message,
         }
     }
 }
@@ -734,19 +833,7 @@ impl Worker {
     async fn answer(&mut self, command: DeskCommand) {
         let (id, request_id) = named_in(&command);
         if let Err(stop) = self.act(command).await {
-            self.emit(match stop {
-                Stop::Refused(refusal) => DeskEvent::Refused {
-                    id,
-                    request_id,
-                    refusal,
-                },
-                Stop::Failed(message) => DeskEvent::Failed {
-                    id,
-                    request_id,
-                    message,
-                },
-            })
-            .await;
+            self.emit(stop.event(id, request_id)).await;
         }
     }
 
@@ -873,7 +960,7 @@ impl Worker {
             .get(id.as_str())
             .await
             .filter(|found| found.kind == ArtifactKind::Workflow)
-            .ok_or_else(|| Stop::failed(GONE))
+            .ok_or(Stop::Gone)
     }
 
     /// Takes up the list of actions as it is now. When it is not the list the
@@ -931,10 +1018,18 @@ impl Worker {
                 description,
                 by,
             } => self.create(request_id, &title, &description, by).await,
-            DeskCommand::ApplyEdits { id, edits, by } => self.edit(&id, edits, by).await,
-            DeskCommand::AcceptProposal { id, proposal, seen } => {
-                self.accept(&id, proposal, seen).await
-            }
+            DeskCommand::ApplyEdits {
+                id,
+                edits,
+                by,
+                from,
+            } => self.edit(&id, edits, by, &from).await,
+            DeskCommand::AcceptProposal {
+                id,
+                proposal,
+                seen,
+                by,
+            } => self.accept(&id, proposal, seen, &by).await,
             DeskCommand::DeclineProposal { id, proposal } => self.decline(&id, proposal).await,
             DeskCommand::Undo { id } => self.undo(&id).await,
             DeskCommand::Redo { id } => self.redo(&id).await,
@@ -942,7 +1037,7 @@ impl Worker {
             DeskCommand::RestoreVersion { id, version } => self.restore(&id, version).await,
             DeskCommand::TurnOn { id, seen, by } => self.turn_on(&id, seen, by).await,
             DeskCommand::TurnOff { id, by } => self.turn_off(&id, by).await,
-            DeskCommand::Delete { id } => self.delete(&id).await,
+            DeskCommand::Delete { id, by } => self.delete(&id, Some(by)).await,
             // The handle answers this beside the queue. One that came
             // through the queue all the same is answered the same way.
             DeskCommand::ResolveFolder {
@@ -1028,7 +1123,7 @@ impl Worker {
         self.entries
             .as_mut()
             .and_then(|entries| entries.get_mut(id))
-            .ok_or_else(|| Stop::failed(GONE))
+            .ok_or(Stop::Gone)
     }
 
     fn rows(&self) -> Vec<WorkflowRow> {
@@ -1062,7 +1157,7 @@ impl Worker {
             .entries
             .as_mut()
             .and_then(|entries| entries.get_mut(&working.id))
-            .ok_or_else(|| Stop::failed(GONE))?;
+            .ok_or(Stop::Gone)?;
         let seen = view_where(
             &ViewParts {
                 definition: working,
@@ -1128,7 +1223,7 @@ impl Worker {
         id: &WorkflowId,
         before: &Artifact,
         applied: Applied,
-        by: Proposer,
+        (by, from): (Proposer, &PersonAt),
         remember: Option<Vec<Edit>>,
         settled: Option<ProposalId>,
     ) -> Result<Committed, Stop> {
@@ -1149,7 +1244,7 @@ impl Worker {
         // A try of the workflow as it was says nothing about what it is
         // about to become, so it goes with the change.
         let another = record.keep_try_only_of(definition.hash());
-        let changed = record.note_change(by);
+        let changed = record.note_change(by, from);
         if changed || another {
             self.write_record(id, record).await?;
         }
@@ -1313,7 +1408,7 @@ impl Worker {
             .await?;
         // Also when a version held exactly this already and none was added:
         // what the person made is kept, and what comes next is the helper's.
-        record.since_version = Authors::default();
+        record.start_afresh();
         self.write_record(id, record).await?;
         Ok(artifact)
     }
@@ -1358,7 +1453,7 @@ impl Worker {
         // The record first: an artifact is a workflow only when it has one,
         // so a workflow never exists without its "off".
         let mut record = DeskRecord::default();
-        record.note_change(by);
+        record.note_change(by, &PersonAt::ThisComputer);
         record.revision = 1;
         self.records.write(&id, &record).await.map_err(|error| {
             tracing::warn!(workflow = %id, %error, "a new workflow's record could not be saved");
@@ -1411,7 +1506,13 @@ impl Worker {
         Ok(())
     }
 
-    async fn edit(&mut self, id: &WorkflowId, edits: Vec<Edit>, by: Proposer) -> Result<(), Stop> {
+    async fn edit(
+        &mut self,
+        id: &WorkflowId,
+        edits: Vec<Edit>,
+        by: Proposer,
+        from: &PersonAt,
+    ) -> Result<(), Stop> {
         let (artifact, working) = self.working(id).await?;
         let entry = self.entry(id)?;
         let (used, waiting) = (entry.record.used(), entry.proposals.len());
@@ -1420,7 +1521,7 @@ impl Worker {
             Decision::Apply(applied) => {
                 let artifact = self.keep_before(id, artifact, &working, by).await?;
                 let done = self
-                    .commit(id, &artifact, *applied, by, Some(edits), None)
+                    .commit(id, &artifact, *applied, (by, from), Some(edits), None)
                     .await?;
                 self.tell_changed(done, ChangeKind::Edited, by).await
             }
@@ -1447,6 +1548,7 @@ impl Worker {
         id: &WorkflowId,
         proposal: ProposalId,
         seen: DefinitionHash,
+        by: &PersonAt,
     ) -> Result<(), Stop> {
         let (artifact, working) = self.working(id).await?;
         let stored = self
@@ -1484,7 +1586,7 @@ impl Worker {
                 id,
                 &artifact,
                 applied,
-                Proposer::Helper,
+                (Proposer::Helper, by),
                 Some(stored.edits),
                 Some(proposal),
             )
@@ -1529,10 +1631,7 @@ impl Worker {
             return Err(Stop::refused(Asked::Undo, "There is nothing to undo."));
         };
         let outcome = match apply_reverse(&working, &reverse, &self.catalogue) {
-            Ok(applied) => {
-                self.commit(id, &artifact, applied, Proposer::Person, None, None)
-                    .await
-            }
+            Ok(applied) => self.commit(id, &artifact, applied, HERE, None, None).await,
             Err(refusal) => Err(Stop::Refused(DeskRefusal::from_core(
                 Asked::Undo,
                 Proposer::Person,
@@ -1562,10 +1661,7 @@ impl Worker {
         // The person presses Redo, so it is the person's change: it is made
         // even when it lets the workflow do more, and says so.
         let outcome = match apply_edits(&working, &edits, &self.catalogue) {
-            Ok(applied) => {
-                self.commit(id, &artifact, applied, Proposer::Person, None, None)
-                    .await
-            }
+            Ok(applied) => self.commit(id, &artifact, applied, HERE, None, None).await,
             Err(refusal) => Err(Stop::Refused(DeskRefusal::from_core(
                 Asked::Redo,
                 Proposer::Person,
@@ -1664,7 +1760,7 @@ impl Worker {
                 KeptWhy::BeforeRestore,
             );
         }
-        record.note_change(Proposer::Person);
+        record.note_change(Proposer::Person, &PersonAt::ThisComputer);
         record.keep_try_only_of(restored.hash());
         let noted = self.write_record(id, record).await;
         let gone = self.sync_proposals(id, &restored).await;
@@ -1716,7 +1812,7 @@ impl Worker {
             return Err(Stop::Refused(DeskRefusal {
                 asked: Asked::TurnOn,
                 by: Proposer::Person,
-                reasons: blockers,
+                reasons: blockers.into_iter().map(|reason| reason.text).collect(),
                 fix: None,
                 steps,
                 edit: None,
@@ -1770,7 +1866,9 @@ impl Worker {
         Ok(())
     }
 
-    async fn delete(&mut self, id: &WorkflowId) -> Result<(), Stop> {
+    /// Deletes a workflow that is off. `by` is `None` when the command does
+    /// not say where it was done, as the Artifacts page's does not.
+    async fn delete(&mut self, id: &WorkflowId, by: Option<PersonAt>) -> Result<(), Stop> {
         if self.entry(id)?.record.on {
             return Err(Stop::Refused(
                 DeskRefusal::plain(
@@ -1786,6 +1884,14 @@ impl Worker {
         if self.artifacts.get(id.as_str()).await.is_some() {
             return Err(Stop::failed(NOT_DELETED));
         }
+        // The record stays behind the deleted workflow and says where that was
+        // done. The workflow is gone whether or not this is saved.
+        let mut record = self.entry(id)?.record.clone();
+        record.deleted = Some(Deleted {
+            by,
+            at: crate::now(),
+        });
+        let _ = self.write_record(id, record).await;
         if let Some(entries) = &mut self.entries {
             entries.remove(id);
         }
@@ -1808,7 +1914,7 @@ impl Worker {
         }
         let workflow = WorkflowId::new(id.clone());
         let outcome = match self.load().await {
-            Ok(()) if self.entry(&workflow).is_ok() => self.delete(&workflow).await,
+            Ok(()) if self.entry(&workflow).is_ok() => self.delete(&workflow, None).await,
             // Not one of the desk's: there is nothing here to turn off.
             Ok(()) => {
                 self.artifacts.delete(&id).await;
@@ -1819,25 +1925,8 @@ impl Worker {
         let Err(stop) = outcome else {
             return;
         };
-        let (words, event) = match stop {
-            Stop::Refused(refusal) => (
-                refusal.words(),
-                DeskEvent::Refused {
-                    id: Some(workflow),
-                    request_id: None,
-                    refusal,
-                },
-            ),
-            Stop::Failed(message) => (
-                message.clone(),
-                DeskEvent::Failed {
-                    id: Some(workflow),
-                    request_id: None,
-                    message,
-                },
-            ),
-        };
-        self.emit(event).await;
+        let words = stop.clone().words();
+        self.emit(stop.event(Some(workflow), None)).await;
         let _ = self
             .events
             .send(Event::Artifacts(ArtifactEvent::Error(words)))
@@ -1891,7 +1980,7 @@ fn unread_row(artifact: &Artifact, record: &DeskRecord, problem: Option<String>)
         on: record.on,
         changes_not_in_use: false,
         proposal_waiting: !record.proposals.is_empty(),
-        ready: false,
+        next: None,
         created_at: artifact.created_at,
         updated_at: artifact.updated_at,
         problem,
@@ -1957,6 +2046,11 @@ mod tests {
             self.told().await
         }
 
+        /// The desk for a person on a paired phone.
+        fn phone(&self) -> PersonDesk {
+            self.desk.person()
+        }
+
         /// A try of the workflow as it is ended and worked, as whatever runs
         /// workflows would tell the desk.
         async fn tried(&self, view: &WorkflowView) -> Box<WorkflowView> {
@@ -1973,11 +2067,7 @@ mod tests {
 
         /// Tries the workflow first when it still has to be, then turns it on.
         async fn turn_on(&self, view: &WorkflowView) -> Box<WorkflowView> {
-            if view
-                .turn_on_blockers
-                .iter()
-                .any(|blocker| blocker == sovra_core::workflow_desk::TRY_IT_FIRST)
-            {
+            if view.next == Some(sovra_core::workflow_desk::NextStep::Try) {
                 self.tried(view).await;
             }
             match self
@@ -2028,6 +2118,104 @@ mod tests {
         Edit::Rename {
             title: Some(title.to_owned()),
             description: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_person_on_a_phone_is_answered_and_the_screens_are_told_of_what_changed() {
+        let fixture = Fixture::new();
+        let DeskEvent::Created { view: made, .. } = fixture
+            .person(DeskCommand::CreateDraft {
+                request_id: 1,
+                title: "Turned on from afar".into(),
+                description: String::new(),
+                by: Proposer::Person,
+            })
+            .await
+        else {
+            panic!("a draft is made");
+        };
+        let DeskEvent::Changed { view: made, .. } = fixture
+            .person(DeskCommand::ApplyEdits {
+                id: made.id.clone(),
+                edits: vec![say("hello")],
+                by: Proposer::Person,
+                from: PersonAt::ThisComputer,
+            })
+            .await
+        else {
+            panic!("a step is added");
+        };
+        let phone = PersonAt::Phone {
+            device: "Sam's phone".into(),
+        };
+        let turn_on = |view: &WorkflowView| DeskCommand::TurnOn {
+            id: view.id.clone(),
+            seen: view.hash,
+            by: phone.clone(),
+        };
+
+        // Refused: whoever asked is told why, and the screens are not, where
+        // nobody asked.
+        let DeskEvent::Refused { refusal, .. } = fixture.phone().carry_out(turn_on(&made)).await
+        else {
+            panic!("a workflow nobody tried is not turned on");
+        };
+        assert_eq!(refusal.reasons, [sovra_core::workflow_desk::TRY_IT_FIRST]);
+
+        // Done: the one who asked and the screens hear the same thing, and it
+        // is written down as done on the phone.
+        let tried = fixture.tried(&made).await;
+        let answer = fixture.phone().carry_out(turn_on(&tried)).await;
+        let DeskEvent::TurnedOn { view } = &answer else {
+            panic!("turned on: {answer:?}");
+        };
+        assert_eq!(view.in_use.as_ref().map(|in_use| &in_use.by), Some(&phone));
+        assert_eq!(fixture.told().await, answer);
+        let answer = fixture
+            .phone()
+            .carry_out(DeskCommand::TurnOff {
+                id: view.id.clone(),
+                by: phone.clone(),
+            })
+            .await;
+        let DeskEvent::TurnedOff { view } = &answer else {
+            panic!("turned off: {answer:?}");
+        };
+        assert_eq!(view.turned_off.as_ref().map(|off| &off.by), Some(&phone));
+        assert_eq!(fixture.told().await, answer);
+    }
+
+    /// The helper's tools are given a [`DeskReader`]. Nothing a reader has
+    /// takes a person's command or hands out the door that does, and neither
+    /// the tools nor the crate they are in can name that door.
+    #[test]
+    fn nothing_the_helper_is_given_reaches_the_persons_door() {
+        let desk = include_str!("workflow_desk.rs");
+        let (_, reader) = desk
+            .split_once("\nimpl DeskReader {\n")
+            .expect("the reader has one block of functions");
+        let (reader, _) = reader.split_once("\n}\n").expect("the block ends");
+        // Every way in that takes a command takes it from inside the reader.
+        for line in reader.lines().filter(|line| line.contains("DeskCommand")) {
+            assert!(
+                !line.contains("pub"),
+                "a reader takes a person's command: {line}"
+            );
+        }
+        assert!(!reader.contains("PersonDesk"));
+        for (name, code) in [
+            ("workflow_builder.rs", include_str!("workflow_builder.rs")),
+            ("workflow_runs.rs", include_str!("workflow_runs.rs")),
+        ] {
+            assert!(
+                !code.contains("PersonDesk") && !code.contains(".person()"),
+                "{name} holds the person's door"
+            );
+        }
+        // And what a reader does carry is only ever what a helper may ask.
+        for line in reader.lines().filter(|line| line.contains("into_command")) {
+            assert!(line.contains("request.into_command()"), "{line}");
         }
     }
 
@@ -2219,6 +2407,7 @@ mod tests {
             })
             .await,
             HelperAnswer::Failed {
+                kind: DeskFailure::Gone,
                 message: GONE.into()
             }
         );
@@ -2226,6 +2415,7 @@ mod tests {
         assert_eq!(
             desk.ask(HelperRequest::List).await,
             HelperAnswer::Failed {
+                kind: DeskFailure::NotDone,
                 message: DESK_CLOSED.into()
             }
         );
@@ -2253,6 +2443,7 @@ mod tests {
                 id: id.clone(),
                 edits: vec![say("hello")],
                 by: Proposer::Person,
+                from: PersonAt::ThisComputer,
             })
             .await
         else {
@@ -2289,6 +2480,7 @@ mod tests {
                 id: id.clone(),
                 edits: vec![rename("Greet")],
                 by: Proposer::Person,
+                from: PersonAt::ThisComputer,
             })
             .await
         else {
@@ -2356,6 +2548,7 @@ mod tests {
                 id: id.clone(),
                 edits: vec![say("hello")],
                 by: Proposer::Person,
+                from: PersonAt::ThisComputer,
             })
             .await
         else {
@@ -2367,6 +2560,7 @@ mod tests {
                 id: id.clone(),
                 edits: vec![rename("Something else")],
                 by: Proposer::Person,
+                from: PersonAt::ThisComputer,
             })
             .await
         else {

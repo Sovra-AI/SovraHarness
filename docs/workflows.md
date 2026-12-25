@@ -42,7 +42,9 @@ The page lists your workflows under **Your workflows**, by name. Each row
 says:
 
 - **On** or **Off**;
-- **Ready** when it could be turned on, or **Not ready yet**;
+- **Not ready yet** while something is still to fill in or fix, **Ready to
+  try** once it is finished, and **Ready to turn on** after a try of it has
+  worked;
 - **Changes not in use yet** when it is on and you have changed it since;
 - **A change is waiting for you** when Sovra's helper has suggested a change
   that needs your answer.
@@ -108,7 +110,8 @@ Under the name one line says where the workflow stands:
 | The line | Means |
 | --- | --- |
 | Draft: 2 things to fill in | It has never been on, and two things stop it being turned on |
-| Ready to turn on | It is finished: nothing is left to fill in. When it still has to be tried first, that is said under the switch |
+| Ready to try | It is finished: nothing is left to fill in, and it has to be tried once before it is turned on |
+| Ready to turn on | It is finished, and a try of it as it is now worked |
 | On | It is on, as you see it |
 | On. Changes not in use yet | It is on, and you have changed it since |
 | Off | It was on before and is off now |
@@ -148,7 +151,12 @@ changes into use.
 When the changed workflow can do more, Sovra shows what and asks once:
 **Use this version** or **Not now**. Otherwise the band says that nothing here
 lets it do more. That is not the same as no change: a question may have other
-words, or a step may be gone. Read the steps first.
+words, or a step may be gone. The band puts **The version in use** beside **The
+version here**, and marks each line that is new, changed or taken out.
+
+If the version in use can no longer be read, the band says so, and Sovra does
+not run it. **Use this version** then shows everything the workflow can do
+before it asks.
 
 Your yes counts for what you were shown. If Sovra's helper changes the
 workflow while you are reading, nothing is turned on or accepted, and the pane
@@ -386,9 +394,9 @@ on shows what it can do first and asks: **Turn it on** or **Not now**.
 ### Versions
 
 **Versions** lists the versions that were kept, newest first. Each says when
-it was kept, who changed the workflow before it, why it was kept, and what it
-could do that the version before could not. The one in use is marked **In
-use**.
+it was kept, who changed the workflow before it and from which paired phone,
+why it was kept, and what it could do that the version before could not. The
+one in use is marked **In use**.
 
 - A version is kept each time you turn the workflow on, and before Sovra's helper
   changes something you made or changed yourself.
