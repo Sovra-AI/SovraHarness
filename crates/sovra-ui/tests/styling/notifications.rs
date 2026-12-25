@@ -255,6 +255,42 @@ fn go_to(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle, key: &str, 
     panic!("{key} reaches {id}");
 }
 
+#[gpui_kit::test]
+fn the_list_follows_the_keyboard_in_a_small_window(cx: &mut TestAppContext) {
+    let (window, _commands, _events) = small_list(cx);
+    let down = [
+        "notifications-mark-all-read",
+        "notification-action-0",
+        "notification-dismiss-0",
+        "notification-action-1",
+        "notification-dismiss-1",
+        "notifications-check-updates",
+    ];
+    let up: Vec<_> = down.iter().rev().skip(1).copied().collect();
+    for (key, ids) in [("tab", down.to_vec()), ("shift-tab", up)] {
+        for id in ids {
+            // There is nothing to check for while a version waits.
+            if id == "notifications-check-updates"
+                && cx
+                    .update_window(window, |_, window, _| window.try_find(id).is_none())
+                    .unwrap()
+            {
+                continue;
+            }
+            go_to(cx, window, key, id);
+            cx.update_window(window, |_, window, _| {
+                let panel = window.find("notifications-panel").bounds();
+                let button = window.find(id).bounds();
+                assert!(
+                    button.top() >= panel.top() && button.bottom() <= panel.bottom(),
+                    "{key}: {id} at {button:?} is out of {panel:?}"
+                );
+            })
+            .unwrap();
+        }
+    }
+}
+
 /// Enter, held for a while and let go once.
 pub(super) fn hold_enter(window: &mut Window, cx: &mut App) {
     let keystroke = Keystroke::parse("enter").unwrap();

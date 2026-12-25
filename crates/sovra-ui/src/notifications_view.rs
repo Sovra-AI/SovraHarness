@@ -35,6 +35,7 @@ pub(crate) struct NotificationsUi {
     pub(crate) open: bool,
     /// Has the keyboard when the button that had it went with its item.
     focus: gpui_kit::FocusHandle,
+    scroll: gpui_kit::ScrollHandle,
 }
 
 impl NotificationsUi {
@@ -42,6 +43,7 @@ impl NotificationsUi {
         Self {
             open: false,
             focus: cx.focus_handle(),
+            scroll: gpui_kit::ScrollHandle::new(),
         }
     }
 }
@@ -295,6 +297,7 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .on_click(cx.listener(|_, _, _, cx| {
                     Shell::notification_command(NotificationCommand::MarkAllRead, cx);
                 }))
+                .map(design::in_sight)
         }));
     let items = inbox.items().to_vec();
     let list: AnyElement = if items.is_empty() {
@@ -357,6 +360,7 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                 .on_click(cx.listener(|shell, _, _, cx| {
                     shell.update_command(UpdateCommand::CheckNow, cx);
                 }))
+                .map(design::in_sight)
         }));
     v_flex()
         .id("notifications-panel")
@@ -382,6 +386,7 @@ fn panel(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         .child(header)
         .child(list)
         .child(footer)
+        .map(|panel| design::follows_keyboard(&shell.notifications_ui.scroll, panel))
 }
 
 fn empty(cx: &Context<Shell>) -> impl IntoElement + use<> {
@@ -566,7 +571,7 @@ fn row(
                 .children(
                     action
                         .or(question)
-                        .map(|button| div().pt(t.space.hair).child(button)),
+                        .map(|button| div().pt(t.space.hair).child(design::in_sight(button))),
                 ),
         )
         .child(
@@ -582,7 +587,8 @@ fn row(
             .accessibility_label(format!("Dismiss: {}", item.title))
             .on_click(cx.listener(move |_, _, _, cx| {
                 Shell::notification_command(NotificationCommand::Dismiss { key: key.clone() }, cx);
-            })),
+            }))
+            .map(design::in_sight),
         );
     // The next item comes to the place of one that is dismissed. Its buttons are
     // others, so a second Enter does not dismiss it as well.
