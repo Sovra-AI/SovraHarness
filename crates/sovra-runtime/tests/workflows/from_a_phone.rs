@@ -312,21 +312,33 @@ impl Sovra {
 
     /// Presses **Run** on the phone, and gives back the run and its question.
     fn started_on_the_phone(&self, view: &WorkflowView, press: &str) -> (RunId, WaitOpened) {
-        self.send(WorkflowCommand::RunNow {
-            workflow: view.id.clone(),
-            seen: view.hash,
-            press: press.to_owned(),
-            by: on_the_phone(),
-            scheduled_too: false,
-        });
-        let run = self.told(|event| match event {
-            WorkflowEvent::StartAnswered {
-                press: of,
-                answer: StartAnswer::Started { run },
-                ..
-            } if of == press => Some(run.clone()),
-            _ => None,
-        });
+        // A press is skipped while the run before it is still on its way out,
+        // so it is made again, under a name of its own each time.
+        let run = (0..1_000)
+            .find_map(|again| {
+                let press = format!("{press}-{again}");
+                self.send(WorkflowCommand::RunNow {
+                    workflow: view.id.clone(),
+                    seen: view.hash,
+                    press: press.clone(),
+                    by: on_the_phone(),
+                    scheduled_too: false,
+                });
+                self.told(|event| match event {
+                    WorkflowEvent::StartAnswered {
+                        press: of, answer, ..
+                    } if *of == press => match answer {
+                        StartAnswer::Started { run } => Some(Some(run.clone())),
+                        StartAnswer::Skipped => Some(None),
+                        other => panic!("the press is taken or skipped: {other:?}"),
+                    },
+                    _ => None,
+                })
+            })
+            .expect("the run before this press ends");
+        // The question may have been told of before the start was answered, so
+        // it is asked for.
+        self.send(WorkflowCommand::ListQuestions);
         self.told(|event| match event {
             WorkflowEvent::Questions { questions, .. } => questions
                 .iter()
