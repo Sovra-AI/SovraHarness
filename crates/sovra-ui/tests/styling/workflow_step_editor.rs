@@ -1636,6 +1636,16 @@ fn a_new_step_is_chosen_from_one_list_and_then_filled_in(cx: &mut TestAppContext
             assert!(there(window, &format!("workflow-step-new-{kind}")));
         }
     });
+    // What is called by the words that were typed comes before what only
+    // mentions them: moving a file "asks" first too.
+    stage.with(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-action-search", "ask");
+        frames(window, cx);
+        let top = |id: &str| window.find(id.to_owned()).bounds().top();
+        assert!(top("workflow-step-new-ask") < top("workflow-step-action-files.move"));
+        type_into(window, cx, "workflow-step-action-search", "");
+        frames(window, cx);
+    });
 
     // An action: its inputs start as blanks for the person to fill in.
     let edits = stage.change(cx, |window, cx| {

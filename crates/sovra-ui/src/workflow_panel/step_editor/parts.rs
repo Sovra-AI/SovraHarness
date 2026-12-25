@@ -692,6 +692,9 @@ impl StepEditor {
             let hay = format!("{title} {description}").to_lowercase();
             looked_for.split_whitespace().all(|word| hay.contains(word))
         };
+        // What is called by the words that were typed comes before what only
+        // mentions them.
+        let mut mentions = Vec::new();
         let row = |id: String,
                    icon: IconName,
                    title: &str,
@@ -735,7 +738,12 @@ impl StepEditor {
         let mut rows = Vec::new();
         for pick in offered {
             if matches(pick.title, pick.description) {
-                rows.push(row(
+                let list = if matches(pick.title, "") {
+                    &mut rows
+                } else {
+                    &mut mentions
+                };
+                list.push(row(
                     format!("workflow-step-action-{}", pick.action.name()),
                     IconName::Play,
                     pick.title,
@@ -749,7 +757,12 @@ impl StepEditor {
             for picked in NewStep::OTHERS {
                 let kind = picked.kind();
                 if matches(kind.title(), kind.about()) {
-                    rows.push(row(
+                    let list = if matches(kind.title(), "") {
+                        &mut rows
+                    } else {
+                        &mut mentions
+                    };
+                    list.push(row(
                         format!("workflow-step-new-{}", kind.key()),
                         picked.icon(),
                         kind.title(),
@@ -760,6 +773,7 @@ impl StepEditor {
                 }
             }
         }
+        rows.append(&mut mentions);
         if rows.is_empty() {
             rows.push(Self::help(
                 "workflow-step-actions-none".to_owned(),
