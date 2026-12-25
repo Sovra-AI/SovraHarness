@@ -1,6 +1,6 @@
 - **A workflow's history can say which device you used.** When a workflow is
   started, stopped or answered from a paired phone, its history can keep that
-  beside your name: "You stopped it, from Sam's phone." So does the history of a
+  beside your name: You stopped it, from "Sam's phone". So does the history of a
   run that stopped because you turned its workflow off there. No phone can start,
   answer or stop a run yet. Histories kept before this read as they did.
 - **Plainer words for how a workflow ended.** A workflow you stopped says "You

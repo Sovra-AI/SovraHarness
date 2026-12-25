@@ -1445,7 +1445,7 @@ fn a_person_can_stop_a_run() {
         sim.state().status(),
         RunStatus::Stopping { why: why.clone() }
     );
-    assert_eq!(why.words(), "It was stopped by Sam.");
+    assert_eq!(why.words(), "It was stopped by \"Sam\".");
     assert_eq!(
         sim.push(RunEvent::Stopped {
             by: Who::Me,

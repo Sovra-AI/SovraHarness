@@ -137,6 +137,7 @@ fn a_crash_at_any_step_of_a_copy_leaves_no_copy_or_the_whole_copy() {
         &[
             (Point::TempCreated, Left::Old, Asked::NeverStarted),
             (Point::TempPartWritten, Left::Old, Asked::NeverStarted),
+            (Point::BeforePermissions, Left::Old, Asked::NeverStarted),
             (Point::TempSynced, Left::Old, Asked::NeverStarted),
             (Point::RecordStarted, Left::Old, Asked::CannotTell),
             (Point::BeforePublish, Left::Old, Asked::CannotTell),
@@ -274,6 +275,7 @@ fn a_crash_at_any_step_of_a_move_between_two_disks() {
                 (Point::BeforePlace, Left::Old, Asked::CannotTell),
                 (Point::TempCreated, Left::Old, Asked::CannotTell),
                 (Point::TempPartWritten, Left::Old, Asked::CannotTell),
+                (Point::BeforePermissions, Left::Old, Asked::CannotTell),
                 (Point::TempSynced, Left::Old, Asked::CannotTell),
                 (Point::BeforePublish, Left::Old, Asked::CannotTell),
                 // The file is in its new folder and has not yet been taken

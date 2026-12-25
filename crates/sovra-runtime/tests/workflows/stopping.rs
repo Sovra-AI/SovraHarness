@@ -427,8 +427,179 @@ async fn a_stop_that_can_no_longer_be_read_holds_and_says_only_what_is_known() {
     let refused = driver
         .resume_everything(&stop, Who::Me, ActedFrom::ThisComputer)
         .await;
-    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(refused, Err(DriverError::StopNotReadable));
     assert_eq!(stop_in_force(&driver).await, stop);
     let not_run = driver.start_run(rig.request("one", "press-1")).await;
     assert!(matches!(not_run, Ok(StartOutcome::NotRun { .. })));
+}
+
+#[tokio::test]
+async fn a_damaged_stop_is_put_aside_by_a_person_at_this_computer_and_starts_nothing() {
+    // A journal with nothing left in it, and one whose entry was changed.
+    for changed in [false, true] {
+        let rig = Rig::with(asks("one"));
+        let (stop, run) = {
+            let driver = rig.driver().await;
+            let run = rig.press(&driver, "one", "press-1").await;
+            question(&driver, &run).await;
+            driver
+                .stop_everything(Who::Me, ActedFrom::ThisComputer)
+                .await
+                .unwrap();
+            assert_eq!(ended(&driver, &run).await, stopped_by_me());
+            (stop_in_force(&driver).await, run)
+        };
+        if changed {
+            rig.disk.change_entry(&stop, 0);
+        } else {
+            rig.disk.lose_entry(&stop, 0);
+        }
+        let damaged = rig.disk.stored(&stop);
+
+        let driver = rig.driver().await;
+        // Not from a phone, whatever it asks.
+        let phone = || ActedFrom::phone("Sam's phone");
+        for refused in [
+            driver.resume_everything(&stop, Who::Me, phone()).await,
+            driver
+                .resume_without_the_record(&stop, Who::Me, phone())
+                .await,
+        ] {
+            assert_eq!(refused, Err(DriverError::LiftedOnlyHere));
+        }
+        // Not by the name of another stop.
+        let refused = driver
+            .resume_without_the_record(&RunId::from("other"), Who::Me, ActedFrom::ThisComputer)
+            .await;
+        assert_eq!(refused, Err(DriverError::AnotherStop));
+        // A disk that takes nothing leaves everything stopped.
+        rig.disk.break_starts(true);
+        let failed = driver
+            .resume_without_the_record(&stop, Who::Me, ActedFrom::ThisComputer)
+            .await;
+        assert!(
+            matches!(
+                failed,
+                Err(DriverError::Workflow(WorkflowError::Backend(_)))
+            ),
+            "{failed:?}"
+        );
+        assert_eq!(stop_in_force(&driver).await, stop);
+        rig.disk.break_starts(false);
+
+        driver
+            .resume_without_the_record(&stop, Who::Me, ActedFrom::ThisComputer)
+            .await
+            .unwrap();
+        assert_eq!(everything_stopped(&driver).await, None);
+        // The record is there as it was, and is no run to anyone.
+        assert_eq!(rig.disk.stored(&stop), damaged);
+        assert_eq!(driver.runs_in_progress().await.unwrap(), []);
+        drop(driver);
+
+        // It holds after a restart, and what was stopped stays stopped.
+        let driver = rig.driver().await;
+        assert_eq!(everything_stopped(&driver).await, None);
+        assert_eq!(rig.disk.stored(&stop), damaged);
+        assert_eq!(ended(&driver, &run).await, stopped_by_me());
+        assert_eq!(rig.world.calls(), []);
+        // It is a clean start: a run goes on, and stopping everything and
+        // letting it run again work as they always do.
+        let next = rig.press(&driver, "one", "press-2").await;
+        question(&driver, &next).await;
+        driver
+            .stop_everything(Who::Me, ActedFrom::ThisComputer)
+            .await
+            .unwrap();
+        assert_eq!(everything_stopped(&driver).await, BY_ME_HERE);
+        assert_eq!(ended(&driver, &next).await, stopped_by_me());
+        let_run_again(&driver).await;
+        assert_eq!(everything_stopped(&driver).await, None);
+    }
+}
+
+#[tokio::test]
+async fn a_stop_whose_record_is_gone_is_lifted_as_any_other() {
+    let rig = Rig::with(asks("one"));
+    let driver = rig.driver().await;
+    driver
+        .stop_everything(Who::Me, ActedFrom::ThisComputer)
+        .await
+        .unwrap();
+    rig.disk.lose_run(&stop_in_force(&driver).await);
+    // This Sovra knows it was told to stop, and holds to that.
+    let not_run = driver.start_run(rig.request("one", "press-1")).await;
+    assert!(matches!(not_run, Ok(StartOutcome::NotRun { .. })));
+    assert_eq!(everything_stopped(&driver).await, BY_ME_HERE);
+    let_run_again(&driver).await;
+    assert_eq!(everything_stopped(&driver).await, None);
+}
+
+#[tokio::test]
+async fn of_two_stops_the_damaged_one_is_put_aside_and_the_other_ended_whenever_sovra_dies() {
+    // The three writes that lift the two: the note that one is put aside, who
+    // lifted the other, and its end. Sovra dies after each of them, or never.
+    for died_after in [Some(1), Some(2), Some(3), None] {
+        // Whichever of the two is damaged, that one is in force.
+        for damages_the_newer in [true, false] {
+            let rig = Rig::with(asks("one"));
+            let (older, newer) = {
+                let driver = rig.driver().await;
+                let mut stops = Vec::new();
+                for _ in 0..2 {
+                    driver
+                        .stop_everything(Who::Me, ActedFrom::ThisComputer)
+                        .await
+                        .unwrap();
+                    stops.push(stop_in_force(&driver).await);
+                    rig.advance(1);
+                }
+                (stops[0].clone(), stops[1].clone())
+            };
+            let (damaged, whole) = if damages_the_newer {
+                (&newer, &older)
+            } else {
+                (&older, &newer)
+            };
+            rig.disk.change_entry(damaged, 0);
+
+            let life = Life::until(died_after.map_or(CrashPoint::Never, CrashPoint::AfterWrite));
+            {
+                let driver = rig.driver_for(&life).await;
+                assert_eq!(stop_in_force(&driver).await, *damaged);
+                // Without a yes to that, neither is touched.
+                let refused = driver
+                    .resume_everything(damaged, Who::Me, ActedFrom::ThisComputer)
+                    .await;
+                assert_eq!(refused, Err(DriverError::StopNotReadable));
+                assert_eq!(kinds(&rig.disk.events(whole)), ["started"]);
+                assert_eq!(life.writes(), 0);
+
+                tokio::select! {
+                    () = life.died() => {}
+                    lifted = driver.resume_without_the_record(
+                        damaged,
+                        Who::Me,
+                        ActedFrom::ThisComputer,
+                    ) => assert_eq!(lifted, Ok(())),
+                }
+            }
+
+            let driver = rig.driver().await;
+            // Until the last write, the stop that can be read still holds,
+            // and it is lifted the ordinary way.
+            if matches!(died_after, Some(1 | 2)) {
+                assert_eq!(stop_in_force(&driver).await, *whole);
+                let not_run = driver.start_run(rig.request("one", "press-1")).await;
+                assert!(matches!(not_run, Ok(StartOutcome::NotRun { .. })));
+                let_run_again(&driver).await;
+            }
+            assert_eq!(everything_stopped(&driver).await, None);
+            assert_eq!(
+                kinds(&rig.disk.events(whole)),
+                ["started", "stopped", "ended"]
+            );
+            assert_eq!(kinds(&rig.disk.events(damaged)), ["started"]);
+        }
+    }
 }

@@ -38,6 +38,7 @@ use crate::workflows::effects::{
     UndoSource,
 };
 use crate::workflows::run::LimitHit;
+use crate::workflows::shown::in_quotes;
 use crate::workflows::summary::{
     Said, action_words, call_words, field_words, not_known, value_in, way_back_words,
 };
@@ -1259,9 +1260,10 @@ impl Walk<'_> {
 
     /// "step 2.1", or the step's own name in quotes when it has no number.
     fn named(&self, step: &StepId) -> String {
-        self.numbers
-            .get(step)
-            .map_or_else(|| format!("\"{step}\""), |number| format!("step {number}"))
+        self.numbers.get(step).map_or_else(
+            || in_quotes(step.as_str()),
+            |number| format!("step {number}"),
+        )
     }
 
     /// The words that stand in for the result `reference` names:

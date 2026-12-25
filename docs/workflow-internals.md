@@ -133,19 +133,20 @@ phone with the name the person gave it.
   hashes. A test holds entries saved then, with their hashes from then.
 - **A phone's name comes from another device** (`PhoneName`). It is put on one
   line, loses characters that do not show, and is cut to
-  `MAX_PHONE_NAME_CHARS` (60) letters. It is never refused.
+  `MAX_PHONE_NAME_CHARS` (60) letters. It is never refused. A sentence puts it
+  in quotes; what is saved has none.
 - **A sentence says it only when there is something to say.**
 
 | What happened | The sentence | From a phone |
 | --- | --- | --- |
-| You stopped it | "You stopped it." | "You stopped it, from Sam's phone." |
-| Someone else did | "It was stopped by Sam." | "It was stopped by Sam, from Sam's phone." |
-| You said no | "You said no, so it ended." | "You said no from Sam's phone, so it ended." |
-| Someone else did | "It ended because Sam said no." | "It ended because Sam said no, from Sam's phone." |
+| You stopped it | "You stopped it." | `You stopped it, from "Sam's phone".` |
+| Someone else did | `It was stopped by "Sam".` | `It was stopped by "Sam", from "Sam's phone".` |
+| You said no | "You said no, so it ended." | `You said no from "Sam's phone", so it ended.` |
+| Someone else did | `It ended because "Sam" said no.` | `It ended because "Sam" said no, from "Sam's phone".` |
 
 **Turning a workflow off is recorded with it.** The desk writes down where a
 workflow was turned off (`DeskRecord::turned_off`), and the runs that stops
-say so: "You stopped it, from Sam's phone.", also when Sovra was closed before
+say so: `You stopped it, from "Sam's phone".`, also when Sovra was closed before
 the stop could be saved.
 
 ## Everything in an entry is bounded
@@ -493,6 +494,17 @@ when it holds its default, for the same reason.
   Every number in it is bounded before any arithmetic, so an absurd date is
   refused in plain words and never overflows. A one-off time is written one
   way, `2026-12-08T09:00`.
+- **The rule: every word in a sentence that is not Sovra's own stands in
+  quotes** (`shown::in_quotes`), whether it comes from the workflow, from a
+  person's name, from the name of a file, a folder or a note, or from another
+  device. Adapters write their reasons through the same function. Nothing
+  inside can end the quotes or
+  start a line. A blank reads `(to fill in: "Which folder?")`, someone who may
+  answer reads `"Sam"`, and a phone reads `"Sam's phone"`. A test in
+  `hostile_words.rs` walks every piece of text a stored workflow has, and others
+  there cover who acted, from where, and what is refused. `workflow_files/tests/names.rs`
+  covers the reasons of the file actions, and refuses a quote written by hand
+  around a name.
 - **A blank** (`Input::Blank`) is a value whoever built the workflow could not
   know, with the question to put to the person. It is part of the stored form
   and of the hash. A workflow that holds one is never ready and never starts.
@@ -1609,7 +1621,23 @@ longer start a step.
 - **A marker that cannot be read keeps everything stopped**, and counts as the
   newest. It still has its name, and `from` is then missing, so what is said is
   "Every workflow is stopped. Sovra can no longer read where that was done."
-  Letting workflows run again is refused with the reason.
+- **A person at this computer can go on without it.** `resume_everything` is
+  refused with the reason (`StopNotReadable`, kind `confirm`) and writes
+  nothing. A second press, `resume_without_the_record`, leaves the damaged
+  marker exactly as it is and starts a second note, a run of
+  `sovra.stop-put-aside` whose id is `aside-` and the marker's id. A marker with
+  such a note counts no more, and stays in the store for looking at. Other
+  markers are then ended as always. The note is written first, so when Sovra
+  dies half-way the other markers still hold. Runs that were stopped have
+  ended, and nothing starts them again. From a phone both are refused
+  (`LiftedOnlyHere`, kind `stopped`).
+- **What cannot be read includes a read that failed.** The store says the same
+  of an entry it cannot make sense of as of a failing database
+  (`WorkflowError::Backend`). Only a store that is not there at all
+  (`Unavailable`) is said to be that. A marker that was whole is then put aside
+  too, which lifts the stop the person chose to lift.
+- **A marker whose row is gone cannot be noticed after a restart.** The Sovra that was told to
+  stop holds to it. The next one finds nothing that says so, and workflows run.
 
 ### What is logged
 
@@ -1954,7 +1982,8 @@ person picks one:
   `Arc<dyn WorkflowFiles>` the runner of the built-in actions is built with
   ([What the app hands over](#what-the-app-hands-over)) and calls
   `real_folder`. A folder that is not there, is not a folder, cannot be
-  looked into or is one of Sovra's own is refused in the port's own words.
+  looked into or is [one no workflow may be pointed at](#the-file-actions) is
+  refused in the port's own words.
   A runtime started without a file port answers "This copy of Sovra cannot
   look at folders."
 - **It waits beside the desk's queue, and not for long.** The port blocks,
@@ -2563,7 +2592,7 @@ nothing was changed:
 | The walk | The sentence |
 | --- | --- |
 | Came to the end | "Finished. Nothing was changed." |
-| A **Stop** step | "Finished. Nothing was changed. It would say: …" |
+| A **Stop** step | `Finished. Nothing was changed. It would say: "…".` |
 | A limit | "Stopped. Nothing was changed. It reached its limit on steps. A real run would stop here too." |
 | A person stopped it | "Stopped. Nothing was changed. You stopped it." |
 | A no | "You said no, so it ended. Nothing was changed." |
@@ -2706,7 +2735,7 @@ runner around them at start-up (`serve` in `sovra-runtime/src/lib.rs`):
 ```rust
 // In sovra-app:
 let files: Arc<dyn WorkflowFiles> =
-    Arc::new(LocalWorkflowFiles::new(records_folder, sovra_folders, now));
+    Arc::new(LocalWorkflowFiles::new(records_folder, sovra_folders, home, now));
 // In the runtime, inside its tokio runtime:
 let runner: Arc<dyn ActionRunner> = Arc::new(
     BuiltinActionRunner::new(notifications.poster(), chats.lines(), artifacts.clone(), files)
@@ -2716,9 +2745,11 @@ let runner: Arc<dyn ActionRunner> = Arc::new(
 
 - `records_folder` is a private folder of Sovra's own, the same one every
   time Sovra starts. The app uses `workflow-records` in its data folder.
-- `sovra_folders` are the folders Sovra keeps its own files in. The caller
-  says where they are; nothing in the runner looks them up. The app gives its
-  data folder.
+- `sovra_folders` are the folders Sovra keeps its own files in. The app gives
+  its data folder, the usual one, and the one of the second development copy:
+  whichever copy runs, it keeps out of the others.
+- `home` is the person's home folder. The caller says where these are; nothing
+  in the runner looks them up.
 - `titles` is the desk's `WorkflowTitles`: what each workflow is called, as
   the desk last read it.
 - `now` is the moment Sovra starts. Old records are cleared against it, once,
@@ -2801,7 +2832,13 @@ own records as they were.
 
 - **`notify.show` posts through the inbox** (`NotificationPoster`), as kind
   `NotificationKind::Workflow` and at high priority, so it is also shown by the
-  computer's own notifications. Its key is made from the call's key. The same
+  computer's own notifications. **Sovra writes the title**, `From your workflow
+  "Tidy invoices"`, and the step's own title and text stand under it
+  (`workflow_notice`). The bell, a phone and the computer's own notice all show
+  that title. The inbox keeps the newest five of one workflow
+  (`MAX_KEPT_OF_A_WORKFLOW`), and when it is full a workflow's notice goes before
+  anything about a coding agent, read or not. Its key is made from the workflow and the call's
+  key. The same
   call again changes nothing; the same key with other words replaces its item.
   One the person dismissed does not come back, and the step still counts as
   done.
@@ -2868,20 +2905,35 @@ own records as they were.
 - **A screen asks for the real place when a person picks a folder.**
   `WorkflowFiles::real_folder(location)` gives back where the folder really
   is, with every link resolved, or a plain reason it cannot be used: it is
-  not there, it is not a folder, it cannot be looked into, or it is one of
-  Sovra's own. The screen stores what it gets back, so a home folder that is
+  not there, it is not a folder, it cannot be looked into, or it is closed to
+  workflows. The screen stores what it gets back, so a home folder that is
   itself a link works and the card shows where the files really are. A
   screen reaches it through the desk
   ([Finding where a picked folder really is](#finding-where-a-picked-folder-really-is)).
-- **Sovra's own folders are off limits.** A folder is refused when it is one
-  of the folders the runner was built with, lies inside one, or holds one:
-  `Sovra keeps its own files there, so a workflow cannot use that folder.` The
-  record folder is one of them without being listed. Which folder is which is
-  judged by what the disk says each folder is, not by the text of its
-  location, so a link into one of them gets the same answer. A folder of
-  Sovra's that has not been made yet closes the folders above it already.
-  This closes the home folder itself when Sovra's data is somewhere under it:
-  a folder beside Sovra's, such as Documents, is open.
+- **Some folders are closed to every workflow.** What they are and what is
+  said is in `sovra_core::workflow_files::closed`; `own.rs` finds out where a
+  folder really is and asks there. Closed are Sovra's own folders, the ones that
+  hold passwords and keys, a browser's profile, the ones whose programs start
+  by themselves, and the ones the computer keeps its own settings in. A folder
+  inside one of them is closed too, and says what is kept there: `Passwords and
+  keys are kept there, so a workflow cannot use that folder.`
+- **A folder that holds a closed one is closed too**, and says to pick one
+  inside it: `Passwords and keys are kept in a folder inside that one, so a
+  workflow cannot use it. Pick a different folder inside it.` The home folder
+  has a sentence of its own, which names Documents. Only what is there counts,
+  with one exception: a folder of Sovra's that has not been made yet closes the
+  folders above it already.
+- **A closed folder is found in two ways.** By what the disk says each folder
+  is, so that a link into one gets the same answer; and by the names on the way
+  to where it really is, so that the ones in another person's home folder, or in
+  a copy of one, are known too. Folders that hold a home folder Sovra was not
+  told of are noticed one level up, by names found only in a home folder such as
+  `.ssh`. The names `secret_name` in `code/catastrophe.rs` refuses for auto
+  mode are used here as they are: add a name there for both, and a place such
+  as `.config/autostart` in `closed.rs`.
+- **It is asked twice**: when a person picks the folder, and by every file
+  action before it does anything. A folder that was open when it was picked can
+  be closed when the step runs.
 - **A file is opened by its one name from the open folder**, never through a
   link and never waiting on a pipe. The open file itself is then asked what it
   is. A folder, a link, a pipe or a device is refused in plain words.
@@ -2894,6 +2946,15 @@ own records as they were.
   On Linux that step is a rename that refuses to replace (`renameat2`). Where
   there is none, a second name is made for the file and the working name
   removed. No step may list, read, move or make a working name.
+- **Nobody else reads a file while it is written.** On Linux and macOS the
+  working file is made for the person alone. Before it gets its own name it is
+  given the permissions of the file it is made from, so the same people may use
+  it. A copy in another folder loses the right to run as a program; a copy beside
+  its original, and a file moved to another disk, keep it. None ever runs with
+  its owner's rights. When the permissions cannot be set, the working file is
+  cleared away and nothing is put there. A disk that keeps no permissions, such
+  as many memory sticks, has none to set, and that is no failure. Windows takes
+  the rights of the folder, and Sovra sets none.
 - **A move inside one disk is that same single step.** A move told to replace
   is an ordinary rename, which replaces an ordinary file and nothing else.
 - **A move between two disks is done in an order that never loses the file:**
@@ -2932,6 +2993,9 @@ record folder and never in a folder a workflow names:
   and then removed by hand is still a copy that happened, and making it again
   would be a second action.
 - **A record that cannot be read is never taken for no record.**
+- **The folder of records is the person's alone** on Linux and macOS: it is made
+  so, and made so again when Sovra starts and at every record. On Windows it has
+  the rights of Sovra's data folder, which is inside the person's own.
 - **One key is never worked on twice at once.** A second call, and a question
   asked meanwhile, are answered "this step is still being carried out".
 - **Old records are cleared when the runner is built.** `record_may_go` is
@@ -3016,10 +3080,12 @@ what carries the actions out, and the driver's waiting times.
   `files` carries out the file actions. `sovra-app` makes `files` as
   `LocalWorkflowFiles`, because the runtime may not name the crate that has
   it. `Runner(..)` hands in a runner whole, which is how a test scripts one.
-- **The app closes Sovra's own folder to workflows.** `LocalWorkflowFiles` is
-  given the app's data folder as Sovra's own: the database and the saved chats
-  are under it. The `Sovra Projects` folder in the home folder, where new
-  coding projects go, is not under it, and a workflow may be pointed there.
+- **The app closes Sovra's own folders to workflows.** `LocalWorkflowFiles` is
+  given the app's data folder as Sovra's own, with those of its other profiles
+  (`data_of_every_profile` in `main.rs`): the database and the saved chats are
+  under them. It is given the home folder as well. The `Sovra Projects` folder
+  in the home folder, where new coding projects go, is an ordinary folder, and a
+  workflow may be pointed there.
   Its records of calls are in
   `workflow-records` inside that folder, the same on every start: a call is
   known never to have happened only because no record of it is there.
@@ -3065,7 +3131,7 @@ phone, and the run's history keeps it
 | `StopRun { run, by }` | Stops one run | `Stopped` |
 | `StopWorkflow { workflow, by }` | Stops every run of one workflow | `Stopped` |
 | `StopEverything { by }` | Stops every run and refuses every start | `Stopped`, then `Standing` |
-| `ResumeEverything { stop, by }` | Lets workflows start again, by the stop the person was shown | `Resumed`, then `Standing`, or `Refused` |
+| `ResumeEverything { stop, by, unreadable_too }` | Lets workflows start again, by the stop the person was shown. `unreadable_too` is the second press, after a refusal of kind `confirm` said that what was kept of the stop cannot be read | `Resumed`, then `Standing`, or `Refused` |
 | `TryNow { workflow, seen, press, by }` | One press of **Try it**: a trial run of the workflow as it is now | `TryAnswered`, or `Refused` |
 | `Answer { run, wait, answer, content, by }` | Answers an open question, of a real run or of a try | `Answered` |
 | `FinishWaitNow { run, wait }` | Treats an open question of a try as unanswered now | `FinishedNow`, or `Refused` |
@@ -3106,7 +3172,7 @@ phone to act on. A person reads the sentence.
 | `changed` | What the person was looking at is not what is there now: another version, another question, another stop |
 | `not_ready` | Something is still to fill in or fix, listed in `to_fix` |
 | `off` | The workflow is off, or was turned off meanwhile |
-| `confirm` | It starts by itself at a time, and the person has not said to run it now as well |
+| `confirm` | It starts by itself at a time, and the person has not said to run it now as well. Or a stop of everything cannot be read any more, and the person has not said to go on without it |
 | `stopped` | Everything is stopped |
 | `limit` | A limit on runs or tries is reached, or a run is still going and this one was skipped (`StartAnswer::why_not`) |
 | `gone` | The workflow, the run or the question is not there, or is over, or Sovra does nothing more with the run |
@@ -3161,7 +3227,8 @@ off, one that was never on and one that is on are all tried the same way.
   problems, one note of each kind.
 - **A try's question is an ordinary question row, marked.** `QuestionRow`
   has `trial`. A card says so, and the item behind the bell is titled
-  "Trying <the workflow's title>" where a real run's is "<title> needs you".
+  `Trying your workflow "<title>"` where a real run's is `Your workflow
+  "<title>" needs you`.
   It is answered with the same `Answer` command. The core hashes a try's
   question apart from a real run's, so an answer that names one is refused
   by the other.
@@ -3347,7 +3414,7 @@ off.
 ### The bell, and staying when the window closes
 
 - **An open question is one item behind the bell.** `Deriver::observe` reads
-  `Questions`: each open question is posted as "<workflow title> needs you"
+  `Questions`: each open question is posted as `Your workflow "<title>" needs you`
   with the question cut short, under a key made from the run and the
   question. Read again, it is the same item and raises nothing. An item
   whose question is no longer in the list is taken away: it was answered, it
@@ -3402,7 +3469,7 @@ off.
   their own. That the app's data folder really holds everything Sovra keeps
   is read from the code, not proven.
 - **Trying, through `Client`** (`tests/workflow_runs.rs`): a workflow that is
-  off is tried, its question is marked and is "Trying <title>" behind the
+  off is tried, its question is marked and is `Trying your workflow "<title>"` behind the
   bell, every step shows what it would do, the runner is asked for nothing,
   and the desk notes that the try worked. Every refusal of a press of **Try
   it**. A workflow that is on is tried beside a real run of it. A try's

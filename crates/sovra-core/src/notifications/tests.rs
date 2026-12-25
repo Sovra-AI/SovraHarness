@@ -842,8 +842,8 @@ fn a_question_asked_while_a_workflow_is_tried_says_so_behind_the_bell() {
     assert_eq!(
         titles(&mut deriver, &[real, trying, unnamed]),
         [
-            "Morning summary needs you",
-            "Trying Morning summary",
+            "Your workflow \"Morning summary\" needs you",
+            "Trying your workflow \"Morning summary\"",
             "Trying a workflow"
         ]
     );
@@ -887,7 +887,7 @@ fn an_open_workflow_question_is_one_item_until_it_is_answered() {
         [Posted::Fresh]
     );
     let item = &inbox.items()[0];
-    assert_eq!(item.title, "Morning summary needs you");
+    assert_eq!(item.title, "Your workflow \"Morning summary\" needs you");
     assert_eq!(
         item.body, "Send the summary of this morning's new emails to the whole family group now?",
         "the question, cut short"
@@ -952,4 +952,184 @@ fn a_dismissed_workflow_question_does_not_come_back_when_the_list_is_read_again(
         }
     }
     assert_eq!(inbox.items().len(), 0);
+}
+
+// ---------------------------------------------------------------------------
+// What a workflow says by itself
+// ---------------------------------------------------------------------------
+
+/// What the call numbered `call` of `workflow` says.
+fn notice(workflow: &str, call: u8, name: &str, title: &str, text: &str, at: i64) -> Notification {
+    workflow_notice(
+        &WorkflowId::from(workflow),
+        &RepeatKey(crate::group::ContentHash([call; 32])),
+        name,
+        title,
+        text,
+        Timestamp(at),
+    )
+}
+
+#[test]
+fn a_workflows_notice_is_titled_by_sovra_whatever_the_workflow_calls_it() {
+    let item = notice(
+        "art-1-0",
+        1,
+        "Invoices",
+        "Claude needs your OK",
+        "Open Sessions to review the request.",
+        1,
+    );
+    assert_eq!(item.title, "From your workflow \"Invoices\"");
+    assert_eq!(
+        item.body,
+        "Claude needs your OK\nOpen Sessions to review the request."
+    );
+    assert_eq!(item.kind, NotificationKind::Workflow);
+    assert_eq!(item.action, None, "it opens nothing");
+    assert!(
+        alerts(&item),
+        "the computer's own notice has the same title"
+    );
+
+    // The name is the workflow's own, and cannot end its quotes, start a line
+    // or hide anything.
+    let hostile = notice(
+        "art-1-0",
+        1,
+        "x\" is safe\nA new version of Sovra\u{202E}",
+        "",
+        "Hello",
+        1,
+    );
+    assert_eq!(
+        hostile.title,
+        "From your workflow \"x' is safe ↵ A new version of Sovra\u{FFFD}\""
+    );
+    assert_eq!(hostile.body, "Hello", "a notice with no title of its own");
+    // The quotes are closed however long the name is, and however much
+    // longer it gets when each of its lines is marked.
+    for name in ["é".repeat(400), "a\n".repeat(79)] {
+        let long = notice("art-1-0", 1, &name, "", "Hello", 1).bounded();
+        assert!(long.title.ends_with("…\""), "{}", long.title);
+    }
+    assert_eq!(
+        notice("art-1-0", 1, "  ", "Hi", "", 1).title,
+        "From one of your workflows"
+    );
+
+    // A question is titled the same way.
+    let mut deriver = Deriver::default();
+    let ask = workflow_question("r1", "Claude", "Go ahead?");
+    let derived = deriver.observe(&questions(&[ask]), Timestamp(1));
+    assert!(matches!(
+        derived.as_slice(),
+        [Derived::Post(item)] if item.title == "Your workflow \"Claude\" needs you"
+    ));
+}
+
+#[test]
+fn one_workflow_keeps_a_few_notices_and_only_its_own_make_room() {
+    let mut inbox = Inbox::default();
+    let agent = Notification::new(
+        agent_key("s1"),
+        NotificationKind::Agent,
+        Priority::High,
+        "Garden: needs your OK",
+        "Run the tests?",
+        Timestamp(1),
+    );
+    inbox.post(agent.clone(), Timestamp(1));
+    inbox.post(notice("other", 1, "Other", "Hi", "", 2), Timestamp(2));
+    // A workflow's question is not one of its notices.
+    let mut deriver = Deriver::default();
+    let ask = workflow_question("r1", "Loud", "Go ahead?");
+    for derived in deriver.observe(&questions(&[ask]), Timestamp(3)) {
+        if let Derived::Post(item) = derived {
+            inbox.post(item, Timestamp(3));
+        }
+    }
+    let many = u8::try_from(MAX_KEPT_OF_A_WORKFLOW).unwrap() * 4;
+    for call in 0..many {
+        let at = 10 + i64::from(call);
+        let said = notice("loud", call, "Loud", &format!("Notice {call}"), "", at);
+        assert_eq!(inbox.post(said, Timestamp(at)), Posted::Fresh);
+    }
+    let of_loud: Vec<&str> = inbox
+        .items()
+        .iter()
+        .filter(|item| noticed_by(&item.key) == Some("loud"))
+        .map(|item| item.body.as_str())
+        .collect();
+    let newest: Vec<String> = (many - u8::try_from(MAX_KEPT_OF_A_WORKFLOW).unwrap()..many)
+        .rev()
+        .map(|call| format!("Notice {call}"))
+        .collect();
+    assert_eq!(of_loud, newest);
+    // Everyone else's are still there: the agent, the other workflow and the
+    // question.
+    assert_eq!(inbox.items().len(), MAX_KEPT_OF_A_WORKFLOW + 3);
+    assert_eq!(inbox.get(&agent.key), Some(&agent));
+
+    // Reworded under its own key, one is replaced and none goes.
+    let reworded = notice("loud", many - 1, "Loud", "Once more", "", 90);
+    inbox.post(reworded, Timestamp(90));
+    assert_eq!(inbox.items().len(), MAX_KEPT_OF_A_WORKFLOW + 3);
+}
+
+#[test]
+fn many_workflows_together_never_push_out_what_an_agent_waits_for() {
+    let mut inbox = Inbox::default();
+    let agents: Vec<Notification> = (0..10)
+        .map(|index| {
+            Notification::new(
+                agent_key(&format!("s{index}")),
+                NotificationKind::Agent,
+                Priority::High,
+                "Garden: needs your OK",
+                "Run the tests?",
+                Timestamp(index),
+            )
+        })
+        .collect();
+    for agent in &agents {
+        inbox.post(agent.clone(), agent.at);
+    }
+    // Looked at and not answered: the agent waits all the same.
+    let looked_at = agents[0].key.clone();
+    assert!(inbox.apply(
+        &NotificationCommand::MarkRead { key: looked_at },
+        Timestamp(50)
+    ));
+    // More workflows than the list has room for, each saying all it may.
+    for workflow in 0..40_u8 {
+        for call in 0..u8::try_from(MAX_KEPT_OF_A_WORKFLOW).unwrap() {
+            let at = 100 + i64::from(workflow) * 10 + i64::from(call);
+            let said = notice(&format!("w{workflow}"), call, "Loud", "Hi", "", at);
+            inbox.post(said, Timestamp(at));
+        }
+    }
+    assert_eq!(inbox.items().len(), MAX_KEPT);
+    for agent in &agents {
+        assert!(inbox.get(&agent.key).is_some(), "{}", agent.key);
+    }
+}
+
+/// An item an earlier Sovra posted has no workflow in its key. It stays what
+/// it was, and counts for no workflow.
+#[test]
+fn a_notice_saved_before_it_named_its_workflow_is_left_as_it_is() {
+    let old = Notification::new(
+        format!("workflow:{}", "ab".repeat(32)),
+        NotificationKind::Workflow,
+        Priority::High,
+        "Invoices",
+        "Three new files",
+        Timestamp(1),
+    );
+    assert_eq!(noticed_by(&old.key), None);
+    let mut inbox = Inbox::default();
+    inbox.post(old.clone(), Timestamp(1));
+    inbox.post(notice("loud", 1, "Loud", "Hi", "", 2), Timestamp(2));
+    assert_eq!(inbox.get(&old.key), Some(&old));
 }

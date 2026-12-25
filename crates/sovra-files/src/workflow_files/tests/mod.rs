@@ -9,6 +9,9 @@ mod asked;
 mod changes;
 mod crashes;
 mod escapes;
+// Windows has no folder or file of the names these tests need.
+#[cfg(unix)]
+mod names;
 mod own;
 mod reads;
 mod sequences;
@@ -42,8 +45,12 @@ impl Desk {
         // The real location: a temporary folder reached through a link (as
         // `/tmp` is on a Mac) would be refused by the very rule under test.
         let root = fs::canonicalize(scratch.path()).expect("the scratch folder is there");
-        let files =
-            LocalWorkflowFiles::new(root.join("sovra-records"), vec![root.join("Sovra")], now());
+        let files = LocalWorkflowFiles::new(
+            root.join("sovra-records"),
+            vec![root.join("Sovra")],
+            None,
+            now(),
+        );
         Self {
             _scratch: scratch,
             root,
@@ -57,6 +64,7 @@ impl Desk {
         LocalWorkflowFiles::new(
             self.root.join("sovra-records"),
             vec![self.root.join("Sovra")],
+            None,
             now(),
         )
     }

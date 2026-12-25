@@ -96,6 +96,11 @@ pub enum WorkflowCommand {
         /// one they decided about.
         stop: RunId,
         by: PersonAt,
+        /// The person was told that what Sovra kept of this stop cannot be
+        /// read any more ([`WhyNot::Confirm`]), and chose to go on without
+        /// it. Without this, such a stop stays in force. From a phone it is
+        /// refused either way.
+        unreadable_too: bool,
     },
     /// Answer an open question.
     Answer {
@@ -919,7 +924,7 @@ impl QuestionRow {
         self
     }
 
-    /// Who may answer, in a sentence: "You or Sam can answer."
+    /// Who may answer, in a sentence: `You or "Sam" can answer.`
     pub fn who_words(&self) -> String {
         let people = people_words(&self.who);
         match people.strip_prefix("you") {

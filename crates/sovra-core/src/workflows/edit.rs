@@ -44,8 +44,8 @@ use super::definition::{
     Overlap, Part, Place, SCHEMA_VERSION, Step, StepId, Template, When, Who, WorkflowId,
 };
 use super::effects::{ActionCatalogue, ActionName, ActionSpec, EffectClass, PlaceKind};
-use super::shown::{inside_quotes, on_one_line};
-use super::summary::{action_outline, place_words, span_words, when_phrase};
+use super::shown::{in_quotes, inside_quotes, on_one_line};
+use super::summary::{action_outline, named_in, place_words, span_words, when_phrase};
 
 // ---------------------------------------------------------------------------
 // The edits
@@ -364,7 +364,7 @@ impl Names {
     /// "step 4", or "the new step "send"" for one the change would add.
     fn step(&self, id: &StepId) -> String {
         self.now.get(id).map_or_else(
-            || format!("the new step \"{id}\""),
+            || format!("the new step {}", in_quotes(id.as_str())),
             |number| format!("step {number}"),
         )
     }
@@ -410,13 +410,17 @@ impl Fault {
         let refusal = match self {
             Self::NoSuchStep(id) => Refusal::new(
                 RefusalKind::NoSuchStep,
-                format!("There is no step called \"{id}\" in this workflow."),
+                format!(
+                    "There is no step called {} in this workflow.",
+                    in_quotes(id.as_str())
+                ),
             ),
             Self::NoIfCalled(id) => Refusal::new(
                 RefusalKind::NoSuchPlace,
                 format!(
-                    "There is no \"If\" step called \"{id}\" in this workflow, so nothing can be \
-                     put under it."
+                    "There is no \"If\" step called {} in this workflow, so nothing can be \
+                     put under it.",
+                    in_quotes(id.as_str())
                 ),
             ),
             Self::NotAnIf(id) => Refusal::new(
@@ -481,12 +485,14 @@ impl Fault {
             Self::NameMustStay { step, given } => Refusal::new(
                 RefusalKind::NameMustStay,
                 format!(
-                    "A step keeps its name when what it does is changed. {} is called \
-                     \"{step}\", and the new one is called \"{given}\".",
-                    names.start(&step)
+                    "A step keeps its name when what it does is changed. {} is called {}, \
+                     and the new one is called {}.",
+                    names.start(&step),
+                    in_quotes(step.as_str()),
+                    in_quotes(given.as_str())
                 ),
             )
-            .with_fix(format!("Call the new one \"{step}\"."))
+            .with_fix(format!("Call the new one {}.", in_quotes(step.as_str())))
             .about(&step),
             Self::NameTaken(id) => name_taken(definition, &id),
             Self::NoExactWayBack => Refusal::new(
@@ -508,8 +514,9 @@ fn name_taken(definition: &Definition, id: &StepId) -> Refusal {
     Refusal::new(
         RefusalKind::NameTaken,
         format!(
-            "There is already a step called \"{id}\" in this workflow. Every step needs its own \
-             name."
+            "There is already a step called {} in this workflow. Every step needs its own \
+             name.",
+            in_quotes(id.as_str())
         ),
     )
     .with_fix(format!(
@@ -1100,9 +1107,10 @@ fn refusal_for(
                     Refusal::new(
                         RefusalKind::BadName,
                         format!(
-                            "\"{id}\" cannot be used as a step's name. A step's name can only use \
+                            "{} cannot be used as a step's name. A step's name can only use \
                              small letters, digits, \"-\" and \"_\", and at most \
-                             {MAX_STEP_NAME_CHARS} of them."
+                             {MAX_STEP_NAME_CHARS} of them.",
+                            in_quotes(id)
                         ),
                     )
                     .with_fix(format!("Use a name such as \"{}\".", was.new_step_id(id)))
@@ -1206,7 +1214,7 @@ fn refusal_for(
             let action = step
                 .and_then(|id| next.find(id))
                 .and_then(|step| match step {
-                    Step::Do(step) => Some(format!("\"{}\"", step.action)),
+                    Step::Do(step) => Some(in_quotes(step.action.as_str())),
                     Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
                 })
                 .unwrap_or_else(|| "an action".to_owned());
@@ -1909,9 +1917,10 @@ fn new_actions(
                 action_outline(&spec.sentence)
             ),
             None => format!(
-                "{} {} \"{action}\", and Sovra has not been told what it does.",
+                "{} {} {}, and Sovra has not been told what it does.",
                 now.steps_words(&steps),
-                verb(&steps, "uses", "use")
+                verb(&steps, "uses", "use"),
+                in_quotes(action.as_str())
             ),
         };
         found.push(Widening {
@@ -2012,7 +2021,7 @@ fn leaving(
                 .filter(|name| old.and_then(|old| old.get(*name)) != step.inputs.get(*name))
                 .collect::<BTreeSet<_>>()
                 .into_iter()
-                .map(|name| format!("\"{name}\""))
+                .map(|name| in_quotes(name))
                 .collect()
         };
         let described = catalogue
@@ -2473,7 +2482,7 @@ fn question_changes(
         let more: Vec<String> = may_answer(ask)
             .into_iter()
             .filter(|who| !before.contains(who))
-            .map(|who| who.words().to_owned())
+            .map(|who| named_in(who, "me"))
             .collect();
         if !more.is_empty() {
             add(

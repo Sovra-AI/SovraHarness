@@ -309,6 +309,13 @@ A folder that cannot be used is not saved, and the step says why: for
 example that there is no folder there, or that Sovra could not find it in
 time on a slow or unplugged disk. Choose again to try once more.
 
+Some folders are never used by a workflow: the ones that hold passwords and
+keys, a browser's sign-ins, programs that start by themselves, the computer's
+own settings or Sovra's own files. Your home folder holds several of these, so
+pick a folder inside it, such as Documents. Sovra looks again each time the
+step runs. If a folder a step uses is refused then, nothing in it is changed
+and the run asks you what to do.
+
 You can choose the next folder while Sovra is still looking at the last one.
 If you choose twice for the same thing, the last choice counts. Closing the
 step waits until Sovra has looked, so that you see it if a folder cannot be

@@ -1,8 +1,13 @@
-//! Sovra's own folders are off limits to every file action, a folder a
-//! person picked is told its real place, and old records are cleared away.
+//! Sovra's own folders are off limits to every file action, and so are the
+//! ones that hold passwords, sign-ins and programs that start by themselves. A
+//! folder a person picked is told its real place, and old records are cleared
+//! away.
 
 use std::time::{Duration, SystemTime};
 
+use sovra_core::workflow_files::closed::{
+    Closed, HOLDS_THE_HOME_FOLDER, THE_HOME_FOLDER, closed_in_a_home_folder,
+};
 use sovra_core::workflow_files::{FINISHED_RECORD_KEPT_MS, WorkflowFiles as _};
 use sovra_core::workflows::{BuiltinAction, Value};
 
@@ -10,6 +15,8 @@ use super::*;
 use crate::workflow_files::record::{Record, Records};
 
 const SOVRAS_OWN: &str = "Sovra keeps its own files there, so a workflow cannot use that folder.";
+const HOLDS_SOVRAS_OWN: &str = "Sovra keeps its own files in a folder inside that one, so a \
+                                workflow cannot use it. Pick a different folder inside it.";
 const NEVER_STARTED: &str = "Sovra has no record of starting this step, so nothing was changed.";
 
 /// One call of every file action that could do something in `folder`, with
@@ -135,6 +142,7 @@ fn desk_with_sovras_folder() -> Desk {
     desk.files = LocalWorkflowFiles::new(
         desk.path("sovra-records"),
         vec![desk.path("Home/Data/Sovra")],
+        None,
         now(),
     );
     desk
@@ -145,16 +153,16 @@ fn sovras_own_folder_and_every_folder_in_it_or_around_it_is_refused() {
     let desk = desk_with_sovras_folder();
     let elsewhere = desk.folder("Elsewhere");
     let before = all_under(&desk.root);
-    for (relation, folder) in [
-        ("the folder itself", "Home/Data/Sovra"),
-        ("a folder inside it", "Home/Data/Sovra/keys"),
-        ("the folder that holds it", "Home/Data"),
-        ("a folder further up that holds it", "Home"),
+    for (relation, folder, reason) in [
+        ("the folder itself", "Home/Data/Sovra", SOVRAS_OWN),
+        ("a folder inside it", "Home/Data/Sovra/keys", SOVRAS_OWN),
+        ("the folder that holds it", "Home/Data", HOLDS_SOVRAS_OWN),
+        ("a folder further up", "Home", HOLDS_SOVRAS_OWN),
     ] {
         for call in calls_in(&desk.folder(folder), &elsewhere) {
             assert_eq!(
                 did_not_happen(desk.run(&call)),
-                SOVRAS_OWN,
+                reason,
                 "{relation}: {}",
                 call.action
             );
@@ -174,7 +182,7 @@ fn sovras_own_folder_and_every_folder_in_it_or_around_it_is_refused() {
     }
     // The top folder of the disk holds everything, Sovra's folder included.
     let top = call(BuiltinAction::FilesList, 20, &[("folder", text("/"))]);
-    assert_eq!(did_not_happen(desk.run(&top)), SOVRAS_OWN);
+    assert_eq!(did_not_happen(desk.run(&top)), HOLDS_SOVRAS_OWN);
 
     // A folder beside Sovra's, under the same home folder, is an ordinary
     // folder: only the way down to Sovra's own is closed.
@@ -199,7 +207,7 @@ fn the_record_folder_is_sovras_own_too_without_being_listed() {
     // already closed, and a folder beside it is not.
     let root = location(&desk.root);
     let holding = call(BuiltinAction::FilesList, 1, &[("folder", text(&root))]);
-    assert_eq!(did_not_happen(desk.run(&holding)), SOVRAS_OWN);
+    assert_eq!(did_not_happen(desk.run(&holding)), HOLDS_SOVRAS_OWN);
     happened(desk.run(&copy_call(&desk, 2, "a.pdf", "Inbox", "Archive", "a.pdf")));
 
     // Once it exists: itself, and into it.
@@ -231,6 +239,7 @@ fn a_folder_sovra_has_not_made_yet_is_already_closed_from_above() {
     desk.files = LocalWorkflowFiles::new(
         desk.path("sovra-records"),
         vec![desk.path("Home/Data/NotYet/Sovra")],
+        None,
         now(),
     );
     let list = |folder: &str| {
@@ -240,11 +249,11 @@ fn a_folder_sovra_has_not_made_yet_is_already_closed_from_above() {
             &[("folder", text(&desk.folder(folder)))],
         ))
     };
-    assert_eq!(did_not_happen(list("Home/Data")), SOVRAS_OWN);
-    assert_eq!(did_not_happen(list("Home")), SOVRAS_OWN);
+    assert_eq!(did_not_happen(list("Home/Data")), HOLDS_SOVRAS_OWN);
+    assert_eq!(did_not_happen(list("Home")), HOLDS_SOVRAS_OWN);
     happened(list("Home/Documents"));
     // Once part of the way down is made, by anyone, that part is closed too.
-    assert_eq!(did_not_happen(list("Home/Data/NotYet")), SOVRAS_OWN);
+    assert_eq!(did_not_happen(list("Home/Data/NotYet")), HOLDS_SOVRAS_OWN);
     assert_eq!(did_not_happen(list("Home/Data/NotYet/Sovra")), SOVRAS_OWN);
     assert_eq!(
         did_not_happen(list("Home/Data/NotYet/Sovra/deep")),
@@ -265,15 +274,12 @@ fn a_link_that_points_into_sovras_folder_does_not_get_round_it() {
     symlink(desk.path("Home/Data"), desk.path("Holder")).unwrap();
     symlink(desk.path("Home"), desk.path("AlsoHome")).unwrap();
     let before = all_under(&desk.root);
-    for linked in [
-        desk.path("Shortcut"),
-        desk.path("Keys"),
-        desk.path("Holder"),
-        desk.path("AlsoHome").join("Data").join("Sovra"),
-        desk.path("AlsoHome")
-            .join("Data")
-            .join("Sovra")
-            .join("keys"),
+    for (linked, reason) in [
+        (desk.path("Shortcut"), SOVRAS_OWN),
+        (desk.path("Keys"), SOVRAS_OWN),
+        (desk.path("Holder"), HOLDS_SOVRAS_OWN),
+        (desk.path("AlsoHome/Data/Sovra"), SOVRAS_OWN),
+        (desk.path("AlsoHome/Data/Sovra/keys"), SOVRAS_OWN),
     ] {
         let linked = location(&linked);
         // At run time: refused, and not sent to the real place, which is
@@ -281,7 +287,7 @@ fn a_link_that_points_into_sovras_folder_does_not_get_round_it() {
         for call in calls_in(&linked, &elsewhere) {
             assert_eq!(
                 did_not_happen(desk.run(&call)),
-                SOVRAS_OWN,
+                reason,
                 "{linked}: {}",
                 call.action
             );
@@ -289,11 +295,177 @@ fn a_link_that_points_into_sovras_folder_does_not_get_round_it() {
         // When a person picks it: the same answer.
         assert_eq!(
             desk.files.real_folder(&linked),
-            Err(SOVRAS_OWN.to_owned()),
+            Err(reason.to_owned()),
             "{linked}"
         );
     }
     assert_eq!(all_under(&desk.root), before);
+}
+
+/// A desk whose home folder is `Disk/sam`, with the folders in it that most
+/// have, each with a file in it, and Sovra's own in its usual place.
+fn desk_with_a_home_folder() -> Desk {
+    let mut desk = Desk::new();
+    for folder in [
+        "Disk/sam",
+        "Disk/sam/.ssh",
+        "Disk/sam/.config/some-program",
+        "Disk/sam/Documents",
+        "Disk/sam/Share/Sovra",
+        "Elsewhere",
+    ] {
+        desk.folder(folder);
+        desk.write(folder, "secret.txt", b"secret");
+    }
+    desk.write("Elsewhere", "plain.txt", b"plain");
+    desk.files = LocalWorkflowFiles::new(
+        desk.path("sovra-records"),
+        vec![desk.path("Disk/sam/Share/Sovra")],
+        Some(desk.path("Disk/sam")),
+        now(),
+    );
+    desk
+}
+
+/// Holds that `folder` is refused with `reason` when a person picks it and by
+/// every file action, and that nothing is changed.
+fn closed(desk: &Desk, folder: &str, reason: &str) {
+    let location = desk.folder(folder);
+    let elsewhere = desk.folder("Elsewhere");
+    let before = all_under(&desk.root);
+    assert_eq!(
+        desk.files.real_folder(&location),
+        Err(reason.to_owned()),
+        "{folder}"
+    );
+    for call in calls_in(&location, &elsewhere) {
+        assert_eq!(
+            did_not_happen(desk.run(&call)),
+            reason,
+            "{folder}: {}",
+            call.action
+        );
+    }
+    assert_eq!(all_under(&desk.root), before, "{folder}");
+}
+
+/// Holds that `folder` can be picked, and worked in.
+fn open(desk: &Desk, folder: &str) {
+    let location = desk.folder(folder);
+    assert_eq!(
+        desk.files.real_folder(&location),
+        Ok(location.clone()),
+        "{folder}"
+    );
+    let listing = call(BuiltinAction::FilesList, 30, &[("folder", text(&location))]);
+    happened(desk.run(&listing));
+}
+
+#[test]
+fn folders_of_keys_sign_ins_and_programs_that_start_are_closed() {
+    let desk = desk_with_a_home_folder();
+    // Every one there is on this system, and a folder inside it.
+    let mut kinds = Vec::new();
+    for (below, what) in closed_in_a_home_folder(sovra_core::terminal::HostOs::current()) {
+        let folder = format!("Disk/sam/{}", below.to_str().unwrap());
+        closed(&desk, &folder, what.words());
+        closed(&desk, &format!("{folder}/inside"), what.words());
+        if !kinds.contains(&what) {
+            kinds.push(what);
+        }
+    }
+    for kind in [Closed::Keys, Closed::Browser, Closed::StartsByItself] {
+        assert!(kinds.contains(&kind), "{kind:?}");
+    }
+    // Those of somebody else, whose home folder Sovra was not told of.
+    closed(&desk, "Disk/ana/.ssh", Closed::Keys.words());
+    closed(&desk, "Copies/2025/sam/.gnupg", Closed::Keys.words());
+    // Sovra's own keep their own reason.
+    closed(&desk, "Disk/sam/Share/Sovra", SOVRAS_OWN);
+}
+
+#[test]
+fn the_home_folder_and_what_holds_a_closed_folder_say_to_pick_one_inside() {
+    let desk = desk_with_a_home_folder();
+    closed(&desk, "Disk/sam", THE_HOME_FOLDER);
+    closed(&desk, "Disk", HOLDS_THE_HOME_FOLDER);
+    closed(&desk, "Disk/sam/Share", HOLDS_SOVRAS_OWN);
+    // What Sovra was not told is a home folder is known by what is in it.
+    desk.folder("Copies/ana/.gnupg");
+    closed(&desk, "Copies/ana", Closed::Keys.words_for_what_holds_it());
+
+    // The settings of programs are open until one of them is of a closed
+    // kind, and the ones beside it stay open.
+    open(&desk, "Disk/sam/.config");
+    desk.folder("Disk/sam/.config/gh");
+    closed(
+        &desk,
+        "Disk/sam/.config",
+        Closed::Keys.words_for_what_holds_it(),
+    );
+    open(&desk, "Disk/sam/.config/some-program");
+
+    // Everything else of the person's is open.
+    open(&desk, "Disk/sam/Documents");
+    open(&desk, "Disk/sam/Documents/Invoices 2026");
+    open(&desk, "Elsewhere");
+}
+
+#[test]
+fn a_folder_that_was_picked_and_closed_since_is_refused_when_the_step_runs() {
+    let desk = desk_with_a_home_folder();
+    open(&desk, "Disk/sam/Work");
+    // Somebody keeps a copy of a home folder there now.
+    desk.folder("Disk/sam/Work/.ssh");
+    closed(
+        &desk,
+        "Disk/sam/Work",
+        Closed::Keys.words_for_what_holds_it(),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_get_round_a_closed_folder_and_an_ordinary_name_does_not_open_one() {
+    use std::os::unix::fs::symlink;
+    let desk = desk_with_a_home_folder();
+    symlink(desk.path("Disk/sam/.ssh"), desk.path("Disk/sam/Photos")).unwrap();
+    symlink(desk.path("Disk/sam"), desk.path("Me")).unwrap();
+    for (linked, reason) in [
+        ("Disk/sam/Photos", Closed::Keys.words()),
+        ("Me/.ssh", Closed::Keys.words()),
+        ("Me", THE_HOME_FOLDER),
+    ] {
+        let linked = location(&desk.path(linked));
+        assert_eq!(
+            desk.files.real_folder(&linked),
+            Err(reason.to_owned()),
+            "{linked}"
+        );
+        let listing = call(BuiltinAction::FilesList, 1, &[("folder", text(&linked))]);
+        assert_eq!(did_not_happen(desk.run(&listing)), reason, "{linked}");
+    }
+    // The other way round: the program's folder of keys is itself a link, and
+    // the folder it leads to has a name that says nothing.
+    desk.folder("Disk/sam/Vault");
+    symlink(desk.path("Disk/sam/Vault"), desk.path("Disk/sam/.aws")).unwrap();
+    closed(&desk, "Disk/sam/Vault", Closed::Keys.words());
+    // A folder that only looks like one is open.
+    open(&desk, "Disk/sam/Documents/ssh");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_the_computer_runs_by_is_closed() {
+    let desk = desk_with_a_home_folder();
+    for place in ["/etc", "/proc", "/sys", "/dev", "/proc/self"] {
+        // Not there on every computer.
+        if !Path::new(place).is_dir() {
+            continue;
+        }
+        let refused = desk.files.real_folder(place).unwrap_err();
+        assert_eq!(refused, Closed::System.words(), "{place}");
+    }
 }
 
 #[cfg(unix)]
@@ -386,7 +558,7 @@ fn a_picked_folder_that_cannot_be_used_is_told_why_in_plain_words() {
     }
     assert_eq!(
         desk.files.real_folder(&location(&desk.root)),
-        Err(SOVRAS_OWN.to_owned())
+        Err(HOLDS_SOVRAS_OWN.to_owned())
     );
     // A location that climbs is resolved like any other: what counts is
     // where it ends.
