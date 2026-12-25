@@ -2291,6 +2291,169 @@ mod tests {
         }
     }
 
+    /// What can be wrong with one input, and what gives rise to it. `None`
+    /// leaves the input out.
+    fn faults_of(input: &InputSpec) -> Vec<(FindingKind, Option<Input>)> {
+        let from = |step: &str, field: &str| Reference::new(step, [field]);
+        let wrong_kind = match input.shape {
+            Shape::YesNo => Value::text("yes"),
+            Shape::Text | Shape::Number | Shape::List(_) | Shape::Record(_) => Value::YesNo(true),
+        };
+        let mut faults = vec![
+            (FindingKind::Input, Some(Input::Value(wrong_kind))),
+            (
+                FindingKind::Blank,
+                Some(Input::Blank {
+                    ask: "Which one?".to_owned(),
+                }),
+            ),
+            (
+                FindingKind::Reference,
+                Some(Input::From(from("ghost", "folder"))),
+            ),
+            (
+                FindingKind::Reference,
+                Some(Input::From(from("made", "nothing"))),
+            ),
+            (
+                FindingKind::Reference,
+                Some(Input::Template(Template(vec![
+                    Part::Text("In ".to_owned()),
+                    Part::From(from("ghost", "folder")),
+                ]))),
+            ),
+            (FindingKind::HiddenCharacters, Some(fixed("Pa\u{200B}id"))),
+            (
+                FindingKind::SecretLooking,
+                Some(fixed("sk-live-4f9a8b7c6d5e4f3a2b1c")),
+            ),
+        ];
+        if input.required {
+            faults.push((FindingKind::Input, None));
+        }
+        if input.place.is_some() {
+            let earlier = Input::From(from("made", "folder"));
+            faults.push((FindingKind::PlaceFromEarlierStep, Some(earlier)));
+        }
+        if !input.several_lines {
+            faults.push((FindingKind::LineBreak, Some(fixed("one\ntwo"))));
+        }
+        faults
+    }
+
+    /// Whoever shows a finding beside its field goes by this name and by
+    /// nothing else.
+    #[test]
+    fn every_finding_about_an_input_names_it() {
+        let catalogue = builtin_actions();
+        for action in BuiltinAction::ALL {
+            let found = |name: &str, given: Option<&Input>| -> Vec<Finding> {
+                let mut inputs = sample(action);
+                inputs.remove(name);
+                inputs.extend(given.map(|given| (name.to_owned(), given.clone())));
+                let made = BuiltinAction::FilesMakeFolder;
+                let steps = workflow(vec![
+                    do_step("made", made, sample(made)),
+                    do_step("only", action, inputs),
+                ]);
+                check(&steps, &catalogue).findings
+            };
+            let mut all: Vec<(String, FindingKind, Option<Input>)> = action
+                .spec()
+                .inputs
+                .iter()
+                .flat_map(|(name, input)| {
+                    faults_of(input)
+                        .into_iter()
+                        .map(|(kind, given)| (name.clone(), kind, given))
+                })
+                .collect();
+            // Names the action does not take.
+            all.push(("colour".to_owned(), FindingKind::Input, Some(fixed("red"))));
+            let key = "api_key".to_owned();
+            all.push((key, FindingKind::SecretLooking, Some(fixed("x"))));
+            for (name, kind, given) in all {
+                let about = format!("{}: {name} = {given:?}", action.name());
+                let findings = found(&name, given.as_ref());
+                assert!(
+                    findings.iter().any(|finding| finding.kind == kind),
+                    "{about}: no {kind:?} in {findings:?}"
+                );
+                for finding in findings {
+                    // These two are about the step as a whole: it may be no
+                    // step at all, and it could now replace a file.
+                    let whole = matches!(
+                        finding.kind,
+                        FindingKind::UndoOnlyAction | FindingKind::NeedsAskFirst
+                    );
+                    let expected = (!whole).then(|| name.clone());
+                    assert_eq!(finding.input, expected, "{about}: {}", finding.message);
+                    assert_eq!(finding.step, Some(StepId::from("only")), "{about}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_word_spelled_like_another_fields_label_does_not_lead_to_that_field() {
+        let catalogue = builtin_actions();
+        // A blank whose question is the label of another field.
+        for action in BuiltinAction::ALL {
+            let spec = action.spec();
+            for asked in spec.inputs.keys() {
+                for (other, alike) in &spec.inputs {
+                    if other == asked {
+                        continue;
+                    }
+                    let mut definition = one_step(action);
+                    only(&mut definition).inputs.insert(
+                        asked.clone(),
+                        Input::Blank {
+                            ask: alike.label.clone(),
+                        },
+                    );
+                    let blanks: Vec<Finding> = check(&definition, &catalogue)
+                        .findings
+                        .into_iter()
+                        .filter(|finding| finding.kind == FindingKind::Blank)
+                        .collect();
+                    let [blank] = blanks.as_slice() else {
+                        panic!("{}: {asked}: {blanks:?}", action.name());
+                    };
+                    let quoted = format!("\"{}\"", alike.label);
+                    assert!(blank.message.contains(&quoted), "{}", blank.message);
+                    assert_eq!(blank.input.as_ref(), Some(asked), "{}", action.name());
+                }
+            }
+        }
+
+        // A step called like a field, and a file called like another one.
+        let mut definition = one_step(BuiltinAction::FilesMove);
+        let step = only(&mut definition);
+        step.inputs
+            .insert("file".to_owned(), fixed("Folder to move into"));
+        step.inputs.insert(
+            "replace".to_owned(),
+            Input::From(Reference::new("Folder to move from", ["folder"])),
+        );
+        let found: Vec<Finding> = check(&definition, &catalogue)
+            .findings
+            .into_iter()
+            .filter(|finding| finding.kind == FindingKind::Reference)
+            .collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains("\"Folder to move from\""));
+        assert_eq!(found[0].input.as_deref(), Some("replace"));
+        only(&mut definition).inputs.remove("into");
+        let missing: Vec<Option<String>> = check(&definition, &catalogue)
+            .findings
+            .into_iter()
+            .filter(|finding| finding.kind == FindingKind::Input)
+            .map(|finding| finding.input)
+            .collect();
+        assert_eq!(missing, [Some("into".to_owned())]);
+    }
+
     #[test]
     fn a_folder_is_written_in_the_workflow_and_never_handed_on_by_a_step() {
         let catalogue = builtin_actions();

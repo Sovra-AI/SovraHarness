@@ -50,6 +50,11 @@
   "Waiting" or "Needs you" after its run was stopped. It now says how it was
   left, and that the run stopped while it waited there. A step still ahead says
   "Not yet" while the run is going, and "Not reached" only once it is over.
+- **A password, a hidden character or a line break is found in each field.** Sovra
+  now says which field of a step holds it, and says so for each one. A change
+  can no longer bring such text into a second field of a step that had some
+  already. A short list of what to put right names every other fault before it
+  repeats one.
 - **One field, one name.** A try, a run that could not go on and "Needs fixing"
   now call a field what the editor calls it, such as "Folder to make it in".
 - **A try says when there is no way back.** A step that changes something and

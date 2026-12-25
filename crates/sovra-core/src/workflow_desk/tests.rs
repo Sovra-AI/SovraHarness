@@ -1124,6 +1124,62 @@ fn a_long_list_of_things_to_fix_is_cut_short_and_counted() {
     );
 }
 
+/// One step whose every field holds a character that does not show, and after
+/// it one that is missing something.
+fn one_fault_many_times() -> Definition {
+    let mut working = Definition::draft(id(), "Hidden");
+    let words = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+    let hidden: Vec<(String, &str)> = words
+        .iter()
+        .flat_map(|name| {
+            [
+                (format!("{name}1"), "x\u{200B}"),
+                (format!("{name}2"), "y\u{200B}"),
+            ]
+        })
+        .collect();
+    let hidden: Vec<(&str, &str)> = hidden
+        .iter()
+        .map(|(name, text)| (name.as_str(), *text))
+        .collect();
+    working.steps = vec![
+        act("first", "no.such.action", &hidden),
+        act("second", "chat.say", &[]),
+    ];
+    working
+}
+
+#[test]
+fn one_fault_in_many_fields_hides_no_other_kind_of_fault() {
+    let working = one_fault_many_times();
+    let report = check(&working, &builtin_actions());
+    let missing = report
+        .errors()
+        .find(|finding| finding.step == Some(StepId::from("second")))
+        .expect("the second step has no text");
+    assert!(report.errors().count() > 20);
+    let found = blockers(&working, 0, None);
+    assert_eq!(found.len(), BLOCKERS_SHOWN + 1);
+    assert!(found.contains(&missing.message), "{found:#?}");
+}
+
+#[test]
+fn one_fault_in_many_fields_hides_no_other_from_a_try() {
+    let working = one_fault_many_times();
+    let report = check(&working, &builtin_actions());
+    let not_tried = crate::workflow_runs::may_try_now(working.hash(), working.hash(), &report)
+        .expect_err("it is not ready");
+    let missing = "Step 2 is missing its";
+    assert!(
+        not_tried
+            .to_fix
+            .iter()
+            .any(|says| says.starts_with(missing)),
+        "{:#?}",
+        not_tried.to_fix
+    );
+}
+
 // ---------------------------------------------------------------------------
 // The record
 // ---------------------------------------------------------------------------

@@ -29,9 +29,9 @@ use crate::artifacts::ArtifactVersion;
 use crate::records::RecordRow;
 use crate::time_zone::LocalZone;
 use crate::workflows::{
-    ActionCatalogue, Applied, CanDoCard, Definition, DefinitionHash, Edit, Finding, FindingKind,
+    ActionCatalogue, Applied, CanDoCard, Definition, DefinitionHash, Edit, FindingKind,
     MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, StepId, Widening,
-    WorkflowId, apply_edits, can_do_card, check, sentences, widenings,
+    WorkflowId, apply_edits, can_do_card, check, sentences, that_fit, widenings,
 };
 
 /// The kind the desk's own record is saved under, beside company records.
@@ -701,15 +701,16 @@ pub fn turn_on_blockers(facts: &TurnOnFacts<'_>) -> Vec<TurnOnReason> {
              it on.",
         ));
     }
-    let errors: Vec<&Finding> = facts.report.errors().collect();
-    blockers.extend(errors.iter().take(BLOCKERS_SHOWN).map(|finding| {
+    let errors = facts.report.errors().count();
+    let shown = that_fit(facts.report.errors(), BLOCKERS_SHOWN);
+    blockers.extend(shown.into_iter().map(|finding| {
         let kind = StaysOff::ToFix {
             finding: finding.kind,
             step: finding.step.clone(),
         };
         TurnOnReason::new(kind, finding.message.as_str())
     }));
-    match errors.len().saturating_sub(BLOCKERS_SHOWN) {
+    match errors.saturating_sub(BLOCKERS_SHOWN) {
         0 => {}
         1 => blockers.push(TurnOnReason::new(
             StaysOff::MoreToFix,
@@ -720,7 +721,7 @@ pub fn turn_on_blockers(facts: &TurnOnFacts<'_>) -> Vec<TurnOnReason> {
             format!("There are {more} more things to fix."),
         )),
     }
-    if errors.is_empty() {
+    if errors == 0 {
         blockers.extend(not_tried(facts));
     }
     match facts.proposals_waiting {

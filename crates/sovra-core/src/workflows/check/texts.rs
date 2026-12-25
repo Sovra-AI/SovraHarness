@@ -15,6 +15,8 @@ pub(super) enum Place<'t> {
     Title,
     Description,
     Step(&'t str),
+    /// What the step of that name gives for the input of that name.
+    Input(&'t str, &'t str),
     Note(&'t str),
     Label(&'t str),
     Elsewhere,
@@ -105,7 +107,7 @@ impl<'t> Reader<'_, 't> {
                 // A step is saved as its kind's name around it, with its own
                 // name inside: from here down, text belongs to that step.
                 if let Some((step, inside)) = step_saved_as(fields) {
-                    self.step(inside, Place::Step(step));
+                    self.step(inside, step);
                     return;
                 }
                 for (name, field) in fields {
@@ -117,19 +119,22 @@ impl<'t> Reader<'_, 't> {
         }
     }
 
-    fn step(&mut self, inside: &'t Map<String, Value>, place: Place<'t>) {
+    fn step(&mut self, inside: &'t Map<String, Value>, step: &'t str) {
         let action = inside.get("action").and_then(Value::as_str);
         for (name, field) in inside {
             let inputs = field.as_object().filter(|_| name == "inputs");
             match (action, inputs) {
                 (Some(action), Some(inputs)) => {
                     for (input, given) in inputs {
+                        let place = Place::Input(step, input);
                         self.one(input, place, false);
                         let several_lines = (self.several_lines)(action, input);
                         self.within(given, place, several_lines);
                     }
                 }
-                (Some(_) | None, Some(_) | None) => self.within(field, place, false),
+                (Some(_) | None, Some(_) | None) => {
+                    self.within(field, Place::Step(step), false);
+                }
             }
         }
     }

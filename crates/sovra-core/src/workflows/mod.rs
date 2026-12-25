@@ -101,7 +101,7 @@ pub use builtin::{
     BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, OutputLabel, PickableAction,
     builtin_actions, pickable_actions,
 };
-pub use check::{Finding, FindingKind, Report, Severity, check};
+pub use check::{Finding, FindingKind, Report, Severity, check, that_fit};
 pub use definition::{
     AskKind, AskStep, Budgets, Comparison, ConnectionKind, Definition, DefinitionHash, DoStep,
     EditorOnly, FieldKind, FormField, IfStep, Input, Limits, MAX_ACTION_CALLS,
