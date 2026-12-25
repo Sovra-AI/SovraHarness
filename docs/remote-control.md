@@ -762,7 +762,7 @@ Text comes in two shapes. Never draw one as the other.
 
 | In the message | Whose words | How to show it |
 | --- | --- | --- |
-| A string, `"Move the file \"a.pdf\" into \"Paid\"."` | Sovra's. The workflow's own words stand in it only between double quotes, and nothing inside can end the quotes | As Sovra's own text |
+| A string, `"Move \"a.pdf\" from \"Invoices\" into \"Paid\"."` | Sovra's. The workflow's own words stand in it only between double quotes, and nothing inside can end the quotes | As Sovra's own text |
 | An object, `{"quoted": "File my invoices"}` | Somebody else's: whoever wrote the workflow, an AI model, a file, a person | Set apart from Sovra's words, in a line or a block of its own. Never inside a sentence of the phone's, and never as the only words on a button that acts |
 
 - Both are one line of plain text. Where a line ended there is a mark, and where a
@@ -826,7 +826,7 @@ page.
       "running": 1,
       "last_run": {
         "run": "run-7c21",
-        "words": "Waiting for your answer.",
+        "words": "Waiting for an answer.",
         "started_at_ms": 1765350000000,
         "ended_at_ms": null,
         "in_progress": true,
@@ -855,7 +855,7 @@ are in the one answer. Sovra keeps at most 500.
 | `running` | Runs and tries that have started and not ended. Above 0: "Running" |
 | `last_run` | The newest run or try, or null. `words` says how it ended or where it stands. When `simulated`, put "Simulated" beside it |
 | `problem` | Why it cannot be opened, or null. When there is one, show it, and offer only `turn_off` |
-| `overall.stopped` | Null, or `{"stop": "…", "words": "Every workflow is stopped. You stopped them, from Sam's phone."}`. Keep `stop` for `let_run_again` |
+| `overall.stopped` | Null, or `{"stop": "…", "words": "Every workflow is stopped until you let them run again. You stopped them, from Sam's phone."}`. Keep `stop` for `let_run_again` |
 | `runs.state` | `ready`. `starting` while Sovra reads back what it was doing. `unavailable` when this computer cannot run workflows. In the last two, `words` says so, `last_run` is null and the counts are 0. Treat another value as `unavailable` |
 
 #### `workflow`
@@ -878,14 +878,14 @@ are in the one answer. Sovra keeps at most 500.
     "changes_not_in_use": false,
     "helper_built": false,
     "suggestions": 0,
-    "when": {"text": "When you press Run.", "at_a_time": false, "cut": false, "notes": []},
+    "when": {"text": "When: I press Run.", "at_a_time": false, "cut": false, "notes": []},
     "steps": [
       {
         "step": "s2",
         "number": "2",
         "depth": 0,
         "under": null,
-        "text": "If: the total is more than 500.",
+        "text": "If [the text from step 1] contains \"paid\":",
         "cut": false,
         "marks": [],
         "notes": []
@@ -895,15 +895,20 @@ are in the one answer. Sovra keeps at most 500.
         "number": "2.1",
         "depth": 1,
         "under": {"step": "s2", "part": "then", "words": "Then"},
-        "text": "Do: move the file \"a.pdf\" into \"Paid\".",
+        "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
         "cut": false,
         "marks": [{"mark": "asks_you_first", "words": "Asks you first"}],
-        "notes": [{"kind": "fill_in", "text": "Pick the folder for step 2.1."}]
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 2.1 still has a blank: \"Which folder?\" Fill it in before this workflow is turned on."
+          }
+        ]
       }
     ],
     "notes": [],
     "can_do": {
-      "reads": ["Files in a folder you choose: \"/home/sam/Invoices\"."],
+      "reads": ["Files in a folder you choose: \"/home/sam/Invoices\""],
       "changes": [],
       "sends": [],
       "asks": []
@@ -957,7 +962,7 @@ it is first.
   "runs": [
     {
       "run": "run-7c21",
-      "words": "Done.",
+      "words": "It finished. Every step that should run has run.",
       "started": "You started it, from Sam's phone.",
       "started_at_ms": 1765350000000,
       "ended_at_ms": 1765350004000,
@@ -970,7 +975,7 @@ it is first.
   "next": "<opaque>",
   "older": 240,
   "not_started": [
-    {"at_ms": 1765330000000, "why": "It has run as often as it may in one day."}
+    {"at_ms": 1765330000000, "why": "This workflow has reached its limit on runs for today."}
   ],
   "gone": null
 }
@@ -992,7 +997,7 @@ happen, the newest first, at most 50, and is empty on every page but the first.
     "name": {"quoted": "File my invoices"},
     "same_as_now": true,
     "simulated": false,
-    "words": "Waiting for your answer.",
+    "words": "Needs you: a step did not work.",
     "started": "You started it, from Sam's phone.",
     "started_at_ms": 1765350000000,
     "ended_at_ms": null,
@@ -1005,10 +1010,10 @@ happen, the newest first, at most 50, and is empty on every page but the first.
         "number": "2.1",
         "depth": 1,
         "under": {"step": "s2", "part": "then", "words": "Then"},
-        "text": "Do: move the file \"a.pdf\" into \"Paid\".",
+        "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
         "cut": false,
-        "state": "failed",
-        "words": "Did not work",
+        "state": "needs_you",
+        "words": "Needs you",
         "why": "There is no file called \"a.pdf\" in \"Invoices\".",
         "tries": 1,
         "started_at_ms": 1765350001000,
@@ -1052,13 +1057,13 @@ the state `would_do` has `would`:
 ```json
 {
   "kind": "do",
-  "text": "Would move the file \"a.pdf\" into \"Paid\".",
-  "because": "A try changes nothing, so this step was only shown.",
+  "text": "Would move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+  "because": "It would change something, so Sovra only shows it.",
   "assuming": ["If the answer to step 2 is yes."],
   "given": [
     {"name": "Folder to move into", "value": {"quoted": "/home/sam/Paid"}, "comes_from": null}
   ],
-  "put_back": "Put it back: move the file \"a.pdf\" into \"Invoices\".",
+  "put_back": "The way back: move \"a.pdf\" back out of \"Paid\" into \"Invoices\".",
   "covers": null,
   "marks": [],
   "cut": false
@@ -1068,9 +1073,12 @@ the state `would_do` has `would`:
 `kind` is `do`, `ask`, `wait`, `stop`, `either_way` (an **If** whose answer the try
 could not know) or `would_stop_here`. Show `text`, for another value too.
 `comes_from` says where the real value will come from when `value` only stands in for
-it. `covers` is what a yes to the question would let through. `because`, `put_back`
-and `covers` can be null. At most 16 values are given, and `cut` says that something
-was left out.
+it. `covers` is what a yes to the question would let through: `"A yes would let Sovra
+move \"a.pdf\" from \"Invoices\" into \"Paid\"."`. `because`, `put_back` and `covers` can
+be null. At most 16 values are given, and `cut` says that something was left out.
+
+`put_back` says what would put the change back. **Sovra cannot do that in this
+version**, after a real run either, so it is words to read and never a button.
 
 `try_result` is null until a try has ended. Then:
 
@@ -1079,7 +1087,10 @@ was left out.
   "worked": true,
   "problems": [],
   "not_checked": [
-    {"kind": "not_done", "text": "Step 3 would change something and was only shown."}
+    {
+      "kind": "not_done",
+      "text": "Step 3 was not really done, because it would change something. Sovra could not check that it would work."
+    }
   ]
 }
 ```
@@ -1109,7 +1120,7 @@ that runs out of time first at the top, and how many are not in the list.
   "asks": {"quoted": "Is this invoice paid?"},
   "trouble": null,
   "about": {
-    "text": "Move the file \"a.pdf\" into \"Paid\".",
+    "text": "Move \"a.pdf\" from \"Invoices\" into \"Paid\".",
     "places": [
       "Folder to move from: it can change things in \"/home/sam/Invoices\".",
       "Folder to move into: it can change things in \"/home/sam/Paid\"."
@@ -1121,7 +1132,7 @@ that runs out of time first at the top, and how many are not in the list.
   "you_may_answer": true,
   "who_may_answer": "You.",
   "expires_at_ms": 1765436400000,
-  "then": {"kind": "refuse", "words": "With no answer by then, the answer is no and the run ends."},
+  "then": {"kind": "refuse", "words": "If nobody answers by then, the workflow stops."},
   "asked_next": null
 }
 ```
@@ -1130,7 +1141,7 @@ that runs out of time first at the top, and how many are not in the list.
 | --- | --- |
 | `asks` | The workflow's own question. Null when a step went wrong |
 | `trouble` | What went wrong, in Sovra's words. Null for a question of the workflow's own. Exactly one of `asks` and `trouble` is there |
-| `about` | Sovra's own description of the action the question is about, written from what will really be done: the real file, the real words, the real person. Null when there is no such action |
+| `about` | Sovra's own description of the action the question is about, written from what is really there: the real file, the real words, the real person. With `asks`, it is what a yes lets Sovra do. With `trouble`, it is what the step was going to do, and what **Try again** does. Null when there is no such action |
 | `about.text` | The exact content, all of it. **It is never cut** |
 | `about.places` | Every folder or address the action can reach, in full, with the part it plays |
 | `about.cannot_be_undone` | "Cannot be undone" |
@@ -1140,8 +1151,9 @@ that runs out of time first at the top, and how many are not in the list.
 | `expires_at_ms`, `then` | When it runs out of time, and what happens then: `refuse`, `carry_on` or `ask_someone_else`. Show `then.words`, for another value too. Both are null for a step that went wrong, which waits as long as it takes |
 | `asked_next` | Who is asked next if nobody answers, as a sentence, or null |
 
-**Show all of `about` above the buttons.** The workflow's own question can say
-anything. `about` is what a yes does.
+**Show all of `about` above the buttons.** Head it "If you say yes" beside `asks`, and
+"What this step does" beside `trouble`. The workflow's own question can say anything;
+`about` is what is really done.
 
 `answer.kind` says what to draw:
 
@@ -1256,7 +1268,7 @@ The answer is a `result`. Its `value` is one of two:
   "again": false,
   "kind": "not_ready",
   "reason": "This workflow is not ready to be tried. Fix what is listed here first.",
-  "to_fix": ["Pick the folder for step 2.1."]
+  "to_fix": ["Step 2.1 still has a blank: \"Which folder?\" Fill it in before this workflow is turned on."]
 }
 ```
 
@@ -1366,6 +1378,19 @@ build this." The plan can still be read, and `decline_plan` still works. **Chang
 plan** begins a message with `Change the plan: ` for the person to finish and send.
 
 What is built is a draft, and it is off.
+
+### Where something was done
+
+What was done from a phone says so, in Sovra's sentences:
+
+| What | From the computer | From a phone |
+| --- | --- | --- |
+| The person stopped a run | "You stopped it." | "You stopped it, from Sam's phone." |
+| Someone else did | "It was stopped by Sam." | "It was stopped by Sam, from Sam's phone." |
+| The person said no | "You said no, so it ended." | "You said no from Sam's phone, so it ended." |
+| Someone else did | "It ended because Sam said no." | "It ended because Sam said no, from Sam's phone." |
+
+`started`, `in_use.words` and `overall.stopped.words` say it in the same way.
 
 ### Limits
 
