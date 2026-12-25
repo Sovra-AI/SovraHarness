@@ -1,0 +1,252 @@
+{
+  "approvals": [],
+  "before": null,
+  "chat": "chat-1",
+  "messages": [
+    {
+      "at_ms": null,
+      "attachments": [],
+      "author": "AA",
+      "from": "you",
+      "id": "m1",
+      "text": "File my invoices",
+      "timestamp": "10:00"
+    },
+    {
+      "at_ms": null,
+      "attachments": [],
+      "author": "AA",
+      "from": "sovra",
+      "id": "plan-waiting",
+      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nPress Build it on this plan in Sovra on your computer. Nothing is built until you do.",
+      "timestamp": "10:01",
+      "workflow_plans": {
+        "plans": [
+          {
+            "assumptions": [
+              {
+                "quoted": "Paid invoices go into Paid"
+              }
+            ],
+            "can_answer": true,
+            "lines": [
+              {
+                "quoted": "When an invoice arrives, read it"
+              },
+              {
+                "quoted": "Ask you"
+              },
+              {
+                "quoted": "File it"
+              }
+            ],
+            "plan": "plan-waiting",
+            "standing": {
+              "kind": "waiting",
+              "words": "Nothing is built until you press Build it. What it makes is a draft, and it stays off until you turn it on."
+            },
+            "workflow": null
+          }
+        ],
+        "reply": "Here is what I would build."
+      }
+    },
+    {
+      "at_ms": null,
+      "attachments": [],
+      "author": "AA",
+      "from": "sovra",
+      "id": "plan-approved",
+      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nPress Build it on this plan in Sovra on your computer. Nothing is built until you do.",
+      "timestamp": "10:01",
+      "workflow_plans": {
+        "plans": [
+          {
+            "assumptions": [
+              {
+                "quoted": "Paid invoices go into Paid"
+              }
+            ],
+            "can_answer": false,
+            "lines": [
+              {
+                "quoted": "When an invoice arrives, read it"
+              },
+              {
+                "quoted": "Ask you"
+              },
+              {
+                "quoted": "File it"
+              }
+            ],
+            "plan": "plan-approved",
+            "standing": {
+              "kind": "approved",
+              "words": "You pressed Build it. The workflow has not been made yet."
+            },
+            "workflow": null
+          }
+        ],
+        "reply": "Here is what I would build."
+      }
+    },
+    {
+      "at_ms": null,
+      "attachments": [],
+      "author": "AA",
+      "from": "sovra",
+      "id": "plan-built",
+      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nYou pressed Build it, and the workflow was made. It is off. Open it to see its steps.",
+      "timestamp": "10:01",
+      "workflow_plans": {
+        "plans": [
+          {
+            "assumptions": [
+              {
+                "quoted": "Paid invoices go into Paid"
+              }
+            ],
+            "can_answer": false,
+            "lines": [
+              {
+                "quoted": "When an invoice arrives, read it"
+              },
+              {
+                "quoted": "Ask you"
+              },
+              {
+                "quoted": "File it"
+              }
+            ],
+            "plan": "plan-built",
+            "standing": {
+              "kind": "built",
+              "words": "You pressed Build it, and the workflow was made. It is off. Open it to see its steps."
+            },
+            "workflow": "b"
+          }
+        ],
+        "reply": "Here is what I would build."
+      }
+    },
+    {
+      "at_ms": null,
+      "attachments": [],
+      "author": "AA",
+      "from": "sovra",
+      "id": "plan-declined",
+      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nYou pressed Not now. Ask for it whenever you want it.",
+      "timestamp": "10:01",
+      "workflow_plans": {
+        "plans": [
+          {
+            "assumptions": [
+              {
+                "quoted": "Paid invoices go into Paid"
+              }
+            ],
+            "can_answer": false,
+            "lines": [
+              {
+                "quoted": "When an invoice arrives, read it"
+              },
+              {
+                "quoted": "Ask you"
+              },
+              {
+                "quoted": "File it"
+              }
+            ],
+            "plan": "plan-declined",
+            "standing": {
+              "kind": "declined",
+              "words": "You pressed Not now. Ask for it whenever you want it."
+            },
+            "workflow": null
+          }
+        ],
+        "reply": "Here is what I would build."
+      }
+    },
+    {
+      "at_ms": null,
+      "attachments": [],
+      "author": "AA",
+      "from": "sovra",
+      "id": "plan-replaced",
+      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nA newer plan has taken this one's place.",
+      "timestamp": "10:01",
+      "workflow_plans": {
+        "plans": [
+          {
+            "assumptions": [
+              {
+                "quoted": "Paid invoices go into Paid"
+              }
+            ],
+            "can_answer": false,
+            "lines": [
+              {
+                "quoted": "When an invoice arrives, read it"
+              },
+              {
+                "quoted": "Ask you"
+              },
+              {
+                "quoted": "File it"
+              }
+            ],
+            "plan": "plan-replaced",
+            "standing": {
+              "kind": "replaced",
+              "words": "A newer plan has taken this one's place."
+            },
+            "workflow": null
+          }
+        ],
+        "reply": "Here is what I would build."
+      }
+    },
+    {
+      "at_ms": null,
+      "attachments": [],
+      "author": "AA",
+      "from": "sovra",
+      "id": "plan-before",
+      "text": "Here is what I would build.\n\nHere is the plan:\n1. When an invoice arrives, read it\n2. Ask you\n3. File it\n\nWhat I assumed:\n- Paid invoices go into Paid\n\nPress Build it on this plan in Sovra on your computer. Nothing is built until you do.",
+      "timestamp": "10:01",
+      "workflow_plans": {
+        "plans": [
+          {
+            "assumptions": [
+              {
+                "quoted": "Paid invoices go into Paid"
+              }
+            ],
+            "can_answer": false,
+            "lines": [
+              {
+                "quoted": "When an invoice arrives, read it"
+              },
+              {
+                "quoted": "Ask you"
+              },
+              {
+                "quoted": "File it"
+              }
+            ],
+            "plan": "plan-before",
+            "standing": {
+              "kind": "forgotten",
+              "words": "Sovra no longer keeps this plan. Ask for it again."
+            },
+            "workflow": null
+          }
+        ],
+        "reply": "Here is what I would build."
+      }
+    }
+  ],
+  "title": "New chat",
+  "total": 7
+}

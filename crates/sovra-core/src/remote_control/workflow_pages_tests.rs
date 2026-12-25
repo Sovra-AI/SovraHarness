@@ -25,9 +25,7 @@ fn id(name: &str) -> WorkflowId {
 }
 
 fn text(words: &str) -> Input {
-    Input::Value {
-        value: Value::text(words),
-    }
+    Input::Value(Value::text(words))
 }
 
 fn act(step: &str, action: &str, inputs: &[(&str, Input)]) -> Step {
@@ -825,16 +823,42 @@ fn every_state_of_a_step_has_its_name_and_its_word() {
         (StepState::Skipped, "skipped"),
         (StepState::WouldDo, "would_do"),
     ];
-    for (state, name) in states {
-        let line = run_step(json!({}), &stands("a", state));
-        assert_eq!(line["state"], name);
+    // One step for each, so a phone can be shown every one of them.
+    let mut definition = Definition::draft(id("b"), "Every state");
+    definition.steps = states
+        .iter()
+        .map(|(_, name)| act(name, "chat.say", &[("text", text(name))]))
+        .collect();
+    let steps = states.iter().map(|(state, name)| stands(name, *state));
+    let watch = watched(&definition, steps.collect());
+    let from = MadeFrom::Kept(std::sync::Arc::new(definition.clone()));
+    let page = read_back(&watch, &from, Some(&definition));
+    for (at, (state, name)) in states.iter().enumerate() {
+        let line = &page["run"]["steps"][at];
+        assert_eq!(line["state"], *name);
         assert_eq!(line["words"], state.words());
     }
+    is_the_example("workflow-run-states-response.json", &with_view(page, None));
 }
 
 #[test]
 fn a_try_says_what_each_step_would_do_and_what_it_did_not_check() {
     let definition = finished();
+    let only = |kind: WouldKind, sentence: &str| WouldView {
+        kind,
+        sentence: sentence.into(),
+        because: String::new(),
+        assuming: Vec::new(),
+        given: Vec::new(),
+        put_back: None,
+        covers: None,
+        marks: Vec::new(),
+        shortened: false,
+    };
+    let would_do = |step: &str, would: WouldView| StepView {
+        would: Some(would),
+        ..stands(step, StepState::WouldDo)
+    };
     let would = WouldView {
         kind: WouldKind::Do,
         sentence: "Would move \"a.pdf\" from \"Invoices\" into \"Paid\".".into(),
@@ -856,15 +880,36 @@ fn a_try_says_what_each_step_would_do_and_what_it_did_not_check() {
         &definition,
         vec![
             stands("read", StepState::Done),
-            stands("paid", StepState::Done),
-            stands("ask", StepState::Done),
-            StepView {
-                would: Some(would),
-                ..stands("move", StepState::WouldDo)
-            },
-            stands("tell", StepState::Skipped),
-            stands("pause", StepState::Done),
-            stands("end", StepState::Done),
+            would_do(
+                "paid",
+                only(
+                    WouldKind::EitherWay,
+                    "Sovra cannot tell which way this goes, so it shows both.",
+                ),
+            ),
+            would_do(
+                "ask",
+                WouldView {
+                    covers: Some(
+                        "A yes would let Sovra move \"a.pdf\" from \"Invoices\" into \"Paid\"."
+                            .into(),
+                    ),
+                    ..only(WouldKind::Ask, "Would ask you: \"Is this invoice paid?\"")
+                },
+            ),
+            would_do("move", would),
+            would_do(
+                "tell",
+                only(
+                    WouldKind::WouldStopHere,
+                    "A real run would stop here. There is no file called \"a.pdf\" in \"Invoices\".",
+                ),
+            ),
+            would_do("pause", only(WouldKind::Wait, "Would wait 1 minute.")),
+            would_do(
+                "end",
+                only(WouldKind::Stop, "Would stop and say: \"All done\"."),
+            ),
         ],
     );
     watch.trial = true;
@@ -893,6 +938,17 @@ fn a_try_says_what_each_step_would_do_and_what_it_did_not_check() {
         json!({"quoted": "/home/sam/Paid"})
     );
     assert_eq!(step["would"]["marks"][0]["mark"], "asks_you_first");
+    let kinds: Vec<&str> = run["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|step| step["would"]["kind"].as_str())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["either_way", "ask", "do", "would_stop_here", "wait", "stop"]
+    );
+    assert_eq!(run["steps"][5]["would"]["because"], Json::Null);
     assert_eq!(run["try_result"]["not_checked"][0]["kind"], "not_done");
     is_the_example("workflow-try-response.json", &with_view(page.clone(), None));
 }

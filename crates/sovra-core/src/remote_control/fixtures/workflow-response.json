@@ -1,0 +1,160 @@
+{
+  "gone": null,
+  "view": "d5047c51e04b925d",
+  "workflow": {
+    "can_do": {
+      "asks": [
+        "At step 2.1, it asks me: \"Is this invoice paid?\" If nobody answers within 30 minutes, the workflow stops."
+      ],
+      "changes": [
+        "Files in a folder you choose: \"/home/sam/Invoices\". There is a way back, but Sovra cannot do it for you yet",
+        "Files in a folder you choose: \"/home/sam/Paid\". There is a way back, but Sovra cannot do it for you yet",
+        "Notifications on this computer. This cannot be put back"
+      ],
+      "reads": [
+        "Files in a folder you choose: \"/home/sam/Invoices\""
+      ],
+      "sends": []
+    },
+    "can_now_do_more": [],
+    "changed_at_ms": 1765350000000,
+    "changes_not_in_use": false,
+    "description": {
+      "quoted": "Files each invoice once it is paid"
+    },
+    "hash": "21e4247b7398de30d26d668be353273b99ee28cdef1eebca4f80690fac827601",
+    "helper_built": false,
+    "id": "art-1765350000000-4",
+    "in_use": null,
+    "name": {
+      "quoted": "File my invoices"
+    },
+    "notes": [],
+    "on": false,
+    "questions": [],
+    "run": {
+      "ask": null,
+      "can": false,
+      "reason": "This workflow is off. Turn it on before you run it.",
+      "to_fix": []
+    },
+    "steps": [
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [],
+        "number": "1",
+        "step": "read",
+        "text": "Do: read the text of \"a.pdf\" in \"Invoices\".",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [],
+        "number": "2",
+        "step": "paid",
+        "text": "If [the text from step 1] contains \"paid\":",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "marks": [],
+        "notes": [],
+        "number": "2.1",
+        "step": "ask",
+        "text": "Ask me first: \"Is this invoice paid?\" The answer is yes or no. If nobody answers within 30 minutes, the workflow stops.",
+        "under": {
+          "part": "then",
+          "step": "paid",
+          "words": "Then"
+        }
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "marks": [
+          {
+            "mark": "asks_you_first",
+            "words": "Asks you first"
+          }
+        ],
+        "notes": [],
+        "number": "2.2",
+        "step": "move",
+        "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+        "under": {
+          "part": "then",
+          "step": "paid",
+          "words": "Then"
+        }
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "marks": [],
+        "notes": [
+          {
+            "kind": "fill_in",
+            "text": "Step 2.3 still has a blank: \"What should it say?\" Fill it in before this workflow is turned on."
+          }
+        ],
+        "number": "2.3",
+        "step": "tell",
+        "text": "Do: show a notification called \"Invoices\" saying (What should it say?).",
+        "under": {
+          "part": "otherwise",
+          "step": "paid",
+          "words": "Otherwise"
+        }
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [],
+        "number": "3",
+        "step": "pause",
+        "text": "Wait 1 minute.",
+        "under": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "marks": [],
+        "notes": [],
+        "number": "4",
+        "step": "end",
+        "text": "Stop and say: \"All done\".",
+        "under": null
+      }
+    ],
+    "suggestions": 0,
+    "tried": null,
+    "try": {
+      "can": false,
+      "reason": "This workflow is not ready to be tried. Fix what is listed here first.",
+      "to_fix": [
+        "Step 2.3 still has a blank: \"What should it say?\" Fill it in before this workflow is turned on."
+      ]
+    },
+    "turn_on": {
+      "ask": null,
+      "can": false,
+      "reasons": [
+        {
+          "kind": "not_ready",
+          "text": "Step 2.3 still has a blank: \"What should it say?\" Fill it in before this workflow is turned on."
+        }
+      ]
+    },
+    "when": {
+      "at_a_time": false,
+      "cut": false,
+      "text": "When: I press Run."
+    }
+  }
+}

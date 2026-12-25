@@ -440,13 +440,7 @@ fn say(id: &str) -> Step {
         id: StepId::from(id),
         action: ActionName::from("chat.say"),
         connection: None,
-        inputs: [(
-            "text".to_owned(),
-            Input::Value {
-                value: Given::text("Good morning"),
-            },
-        )]
-        .into(),
+        inputs: [("text".to_owned(), Input::Value(Given::text("Good morning")))].into(),
     })
 }
 

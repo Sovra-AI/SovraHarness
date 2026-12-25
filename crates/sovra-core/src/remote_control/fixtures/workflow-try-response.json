@@ -1,0 +1,227 @@
+{
+  "gone": null,
+  "run": {
+    "ended_at_ms": 1765350002000,
+    "in_progress": false,
+    "name": {
+      "quoted": "File my invoices"
+    },
+    "questions": [
+      "run-7c21:ask/ask/1"
+    ],
+    "run": "run-7c21",
+    "same_as_now": true,
+    "simulated": true,
+    "started": "You started it, from Sam's phone.",
+    "started_at_ms": 1765350000000,
+    "steps": [
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": null,
+        "number": "1",
+        "started_at_ms": null,
+        "state": "done",
+        "step": "read",
+        "text": "Do: read the text of \"a.pdf\" in \"Invoices\".",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Done",
+        "would": null
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": null,
+        "number": "2",
+        "started_at_ms": null,
+        "state": "would_do",
+        "step": "paid",
+        "text": "If [the text from step 1] contains \"paid\":",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [],
+          "because": null,
+          "covers": null,
+          "cut": false,
+          "given": [],
+          "kind": "either_way",
+          "marks": [],
+          "put_back": null,
+          "text": "Sovra cannot tell which way this goes, so it shows both."
+        }
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": null,
+        "number": "2.1",
+        "started_at_ms": null,
+        "state": "would_do",
+        "step": "ask",
+        "text": "Ask me first: \"Is this invoice paid?\" The answer is yes or no. If nobody answers within 30 minutes, the workflow stops.",
+        "tries": 0,
+        "under": {
+          "part": "then",
+          "step": "paid",
+          "words": "Then"
+        },
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [],
+          "because": null,
+          "covers": "A yes would let Sovra move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+          "cut": false,
+          "given": [],
+          "kind": "ask",
+          "marks": [],
+          "put_back": null,
+          "text": "Would ask you: \"Is this invoice paid?\""
+        }
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": null,
+        "number": "2.2",
+        "started_at_ms": null,
+        "state": "would_do",
+        "step": "move",
+        "text": "Do: move \"a.pdf\" from \"Invoices\" into \"Paid\".",
+        "tries": 0,
+        "under": {
+          "part": "then",
+          "step": "paid",
+          "words": "Then"
+        },
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [
+            "If the answer to step 2.1 is yes."
+          ],
+          "because": "It would change something, so Sovra only shows it.",
+          "covers": null,
+          "cut": false,
+          "given": [
+            {
+              "comes_from": null,
+              "name": "Folder to move into",
+              "value": {
+                "quoted": "/home/sam/Paid"
+              }
+            }
+          ],
+          "kind": "do",
+          "marks": [
+            {
+              "mark": "asks_you_first",
+              "words": "Asks you first"
+            }
+          ],
+          "put_back": "The way back: move \"a.pdf\" back out of \"Paid\" into \"Invoices\".",
+          "text": "Would move \"a.pdf\" from \"Invoices\" into \"Paid\"."
+        }
+      },
+      {
+        "cut": false,
+        "depth": 1,
+        "ended_at_ms": null,
+        "number": "2.3",
+        "started_at_ms": null,
+        "state": "would_do",
+        "step": "tell",
+        "text": "Do: show a notification called \"Invoices\" saying \"Not paid yet\".",
+        "tries": 0,
+        "under": {
+          "part": "otherwise",
+          "step": "paid",
+          "words": "Otherwise"
+        },
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [],
+          "because": null,
+          "covers": null,
+          "cut": false,
+          "given": [],
+          "kind": "would_stop_here",
+          "marks": [],
+          "put_back": null,
+          "text": "A real run would stop here. There is no file called \"a.pdf\" in \"Invoices\"."
+        }
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": null,
+        "number": "3",
+        "started_at_ms": null,
+        "state": "would_do",
+        "step": "pause",
+        "text": "Wait 1 minute.",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [],
+          "because": null,
+          "covers": null,
+          "cut": false,
+          "given": [],
+          "kind": "wait",
+          "marks": [],
+          "put_back": null,
+          "text": "Would wait 1 minute."
+        }
+      },
+      {
+        "cut": false,
+        "depth": 0,
+        "ended_at_ms": null,
+        "number": "4",
+        "started_at_ms": null,
+        "state": "would_do",
+        "step": "end",
+        "text": "Stop and say: \"All done\".",
+        "tries": 0,
+        "under": null,
+        "why": null,
+        "words": "Would do",
+        "would": {
+          "assuming": [],
+          "because": null,
+          "covers": null,
+          "cut": false,
+          "given": [],
+          "kind": "stop",
+          "marks": [],
+          "put_back": null,
+          "text": "Would stop and say: \"All done\"."
+        }
+      }
+    ],
+    "trouble": null,
+    "try_result": {
+      "not_checked": [
+        {
+          "kind": "not_done",
+          "text": "Step 2.2 was not really done, because it would change something. Sovra could not check that it would work."
+        }
+      ],
+      "problems": [],
+      "worked": true
+    },
+    "waiting_its_turn": false,
+    "words": "Needs you: a step did not work.",
+    "workflow": "art-1765350000000-4"
+  },
+  "view": "dd03f4e7be9767ac"
+}

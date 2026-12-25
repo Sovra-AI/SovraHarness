@@ -763,7 +763,7 @@ Text comes in two shapes. Never draw one as the other.
 
 | In the message | Whose words | How to show it |
 | --- | --- | --- |
-| A string, `"Move \"a.pdf\" from \"Invoices\" into \"Paid\"."` | Sovra's. The workflow's own words stand in it only between double quotes, and nothing inside can end the quotes. The name of a person or of a phone can stand in it without quotes | As Sovra's own text |
+| A string, `"Move \"a.pdf\" from \"Invoices\" into \"Paid\"."` | Sovra's. The workflow's own words stand in it only between double quotes, and nothing inside can end the quotes. Three things can stand in it without quotes: the name of a person, the name of a phone, and in a step that is not filled in yet the question of its blank, in round brackets | As Sovra's own text |
 | An object, `{"quoted": "File my invoices"}` | Somebody else's: whoever wrote the workflow, an AI model, a file, a person | Set apart from Sovra's words, in a line or a block of its own. Never inside a sentence of the phone's, and never as the only words on a button that acts |
 
 - Both are one line of plain text. Where a line ended there is a mark, and where a
@@ -1423,21 +1423,23 @@ What was done from a phone says so, in Sovra's sentences:
 
 ### Fixtures
 
-They are written by the desktop's tests into
+They are written by the desktop's tests, from the code itself, into
 [`crates/sovra-core/src/remote_control/fixtures/`](../crates/sovra-core/src/remote_control/fixtures/),
-where the phone apps copy the others from, and are added there with the code.
+where the phone apps copy the others from. The names of the fields in a file are
+sorted, and mean nothing by their order.
 
 | File | Holds |
 | --- | --- |
 | `ready-features-response.json` | `ready` with `features` |
 | `workflows-request.json`, `workflows-response.json` | The list: each mark a row can have, one that cannot be opened, everything stopped |
 | `workflows-starting-response.json` | The list while Sovra starts up |
-| `workflow-request.json`, `workflow-response.json` | A workflow with an **If**, blanks, findings and every mark |
+| `workflow-request.json`, `workflow-response.json` | A workflow that was never on, with an **If**, a blank and a mark |
 | `workflow-turn-on-response.json` | One that is ready, with a question to ask before turning it on |
 | `workflow-gone-response.json`, `workflow-unchanged-response.json` | One that is gone, and one that did not change |
 | `workflow-runs-request.json`, `workflow-runs-response.json` | A page of runs, with a try, one in progress and a start that did not happen |
-| `workflow-run-request.json`, `workflow-run-response.json` | A run with every state of a step |
-| `workflow-try-response.json` | A try that ended, with every kind of `would` and `not_checked` |
+| `workflow-run-request.json`, `workflow-run-response.json` | A run that waits for a decision about a step, made from an older version |
+| `workflow-run-states-response.json` | A run with one step in each state |
+| `workflow-try-response.json` | A try that ended, with every kind of `would` |
 | `workflow-questions-request.json`, `workflow-questions-response.json` | One question of each kind, one from a try, one that is not whole |
 | `workflow-question-request.json`, `workflow-question-response.json` | One question, whole |
 | `workflow-act-<act>-request.json` | One for each `act`, with `_` written as `-`. `answer` has one for each kind: `workflow-act-answer-yes-request.json` and so on |

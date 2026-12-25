@@ -1,0 +1,10 @@
+{
+  "again": false,
+  "kind": "not_ready",
+  "outcome": "refused",
+  "press": "4f0c6a1e9d2b47538c1a0e6f7b3d5a92",
+  "reason": "This workflow is not ready to be tried. Fix what is listed here first.",
+  "to_fix": [
+    "Step 2.3 still has a blank: \"What should it say?\" Fill it in before this workflow is turned on."
+  ]
+}
