@@ -383,8 +383,8 @@ what it can do or what the helper suggests, your yes is not used, and Sovra asks
 look again.
 
 A paired phone counts as you here. It can change a workflow, turn it on or off and
-delete it. Sovra writes down which phone turned a workflow on. It does not write down
-where a change, turning off, a yes to a suggestion or a delete was made.
+delete it. Sovra writes down which phone turned a workflow on or off. It does not write
+down where a change, a yes to a suggestion or a delete was made.
 
 **What is kept.** Every run, a try too, keeps a history in Sovra's data folder. It holds what each
 step was given and gave back: file names, up to 128 KB of text from each file read, the

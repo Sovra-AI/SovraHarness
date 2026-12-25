@@ -190,7 +190,7 @@ fn a_workflow_counts_as_used_from_its_first_turn_on_and_stays_so_when_off() {
     assert_eq!(record.used(), Used::Never, "only turning on makes it used");
     record.turn_on(says_hello().hash(), 0, PersonAt::ThisComputer, Timestamp(2));
     assert_eq!(record.used(), Used::HasBeen);
-    record.turn_off();
+    record.turn_off(PersonAt::ThisComputer, Timestamp(20));
     assert_eq!(
         record.used(),
         Used::HasBeen,
@@ -407,7 +407,10 @@ fn every_command() -> Vec<DeskCommand> {
             seen: says_hello().hash(),
             by: PersonAt::ThisComputer,
         },
-        DeskCommand::TurnOff { id: id.clone() },
+        DeskCommand::TurnOff {
+            id: id.clone(),
+            by: PersonAt::ThisComputer,
+        },
         DeskCommand::Delete { id },
         DeskCommand::ResolveFolder {
             request_id: 2,
@@ -993,7 +996,7 @@ fn turning_off_keeps_which_version_was_last_in_use() {
         Timestamp(40),
     );
     assert!(record.on);
-    record.turn_off();
+    record.turn_off(PersonAt::ThisComputer, Timestamp(20));
     assert!(!record.on);
     let in_use = record.in_use.unwrap();
     assert_eq!(
@@ -1165,7 +1168,7 @@ fn changes_made_after_turning_on_are_not_in_use_and_say_what_they_widen() {
     assert_eq!(changed.widened_since_on, []);
 
     // Off: nothing is in use, and what changed since is still said.
-    record.turn_off();
+    record.turn_off(PersonAt::ThisComputer, Timestamp(20));
     let off = view_of(&wider, &record, &versions);
     assert!(!off.on && !off.changes_not_in_use);
     assert_ne!(off.widened_since_on, Vec::new());
@@ -1793,7 +1796,7 @@ fn the_version_in_use_is_the_one_that_was_turned_on_and_never_the_working_copy()
     assert_eq!(found.in_use.hash, turned_on.hash());
 
     // Turned off, it is still the version that was last in use.
-    record.turn_off();
+    record.turn_off(PersonAt::ThisComputer, Timestamp(20));
     assert!(version_in_use(&id(), &record, &versions).unwrap().is_some());
 }
 

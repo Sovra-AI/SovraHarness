@@ -1390,7 +1390,13 @@ fn the_helper_builds_a_workflow_that_was_never_on_without_waiting_and_waits_once
         panic!("turned on");
     };
     assert!(!on.helper_built);
-    send(&client, DeskCommand::TurnOff { id: id.clone() });
+    send(
+        &client,
+        DeskCommand::TurnOff {
+            id: id.clone(),
+            by: PersonAt::ThisComputer,
+        },
+    );
     let DeskEvent::TurnedOff { view: off } = next_desk(&events) else {
         panic!("turned off");
     };
@@ -1845,14 +1851,26 @@ fn turning_on_keeps_a_version_that_says_who_changed_it_and_what_it_widened() {
     assert_eq!(second.widened.len(), wider.widened_since_on.len());
 
     // Turning off always works, and remembers what was last in use.
-    send(&client, DeskCommand::TurnOff { id: id.clone() });
+    send(
+        &client,
+        DeskCommand::TurnOff {
+            id: id.clone(),
+            by: PersonAt::ThisComputer,
+        },
+    );
     let DeskEvent::TurnedOff { view: off } = next_desk(&events) else {
         panic!("turned off");
     };
     assert!(!off.on && !off.changes_not_in_use);
     assert_eq!(off.in_use, Some(now_in_use));
     assert!(!record_on_disk(dir.path(), &id).on);
-    send(&client, DeskCommand::TurnOff { id });
+    send(
+        &client,
+        DeskCommand::TurnOff {
+            id,
+            by: PersonAt::ThisComputer,
+        },
+    );
     assert!(matches!(next_desk(&events), DeskEvent::TurnedOff { .. }));
     stop(&client, &events);
 }
@@ -2016,7 +2034,13 @@ fn a_workflow_that_is_on_is_turned_off_before_it_is_deleted_from_either_page() {
     }
     assert!(open(&client, &events, &id).on, "it is still there, and on");
 
-    send(&client, DeskCommand::TurnOff { id: id.clone() });
+    send(
+        &client,
+        DeskCommand::TurnOff {
+            id: id.clone(),
+            by: PersonAt::ThisComputer,
+        },
+    );
     assert!(matches!(next_desk(&events), DeskEvent::TurnedOff { .. }));
     client
         .send(Command::Artifacts(ArtifactCommand::Delete {
@@ -2501,7 +2525,13 @@ fn a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked() {
         turn_on_as_it_is(&client, &events, &on),
         DeskEvent::TurnedOn { .. }
     ));
-    send(&client, DeskCommand::TurnOff { id: id.clone() });
+    send(
+        &client,
+        DeskCommand::TurnOff {
+            id: id.clone(),
+            by: PersonAt::ThisComputer,
+        },
+    );
     let DeskEvent::TurnedOff { view: off } = next_desk(&events) else {
         panic!("turned off");
     };
@@ -2594,7 +2624,7 @@ fn a_try_that_did_not_work_is_said_as_that_and_the_workflow_is_not_turned_on() {
     assert!(
         blocker.starts_with("The last try did not work: ")
             && blocker.ends_with(". Fix that and try again.")
-            && blocker.contains("you said no"),
+            && blocker.contains("You said no"),
         "{blocker}"
     );
     assert_eq!(

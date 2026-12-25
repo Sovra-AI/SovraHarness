@@ -28,6 +28,29 @@ pub mod steps_list;
 pub(crate) mod words;
 
 pub use flow_canvas::{FlowCanvas, FlowCanvasEvent, StepState};
+
+/// Where the person who is pressing something is: at this computer, or at the
+/// paired phone whose press this is, by the name they gave it.
+pub(crate) fn person_at(
+    workspace: &sovra_core::WorkspaceState,
+    cx: &gpui_kit::App,
+) -> sovra_core::workflow_desk::PersonAt {
+    use sovra_core::workflow_desk::PersonAt;
+    if !crate::remote_control_view::is_remote_input(cx) {
+        return PersonAt::ThisComputer;
+    }
+    let remote = &workspace.remote_control;
+    let named = remote.connected_phone.and_then(|phone| {
+        remote
+            .phones
+            .iter()
+            .find(|paired| paired.device == phone)
+            .map(|paired| paired.name.clone())
+    });
+    PersonAt::Phone {
+        device: named.unwrap_or_else(|| "A paired phone".to_owned()),
+    }
+}
 pub use step_editor::{
     EditorHeight, EditorSubject, FolderWindow, StepEditor, StepEditorEvent, Unfinished,
 };
