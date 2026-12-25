@@ -2820,6 +2820,7 @@ runs an earlier Sovra left. A store that cannot be reached is tried again.
 | While | A command is answered |
 | --- | --- |
 | The store has not arrived, or the driver has not started on it | "Sovra is still starting up. Try again in a moment." |
+| The runs of a workflow that is off could not be stopped yet | The same sentence. The person has also been told "Sovra could not stop the runs of a workflow that is off, so it is not running any workflow yet. It goes on trying." |
 | The driver is still reading back unfinished runs, and a start has waited its few seconds | The same sentence. Nothing was started |
 | The runtime was started with no `WorkflowServices`, as most tests start it | "This copy of Sovra cannot run workflows." |
 | The database could not be opened | "Sovra could not open where it keeps workflow runs, so workflows cannot run. Restart Sovra to try again." |
@@ -3028,12 +3029,20 @@ progress and says so (`Stopped` with `StopWhat::TurnedOff`).
 - A press for a workflow that is off is refused by `may_run_now`.
 - A start that was on its way while the workflow was turned off is looked at
   again once it has started, and stopped.
-- A workflow turned off before the driver was up has its runs stopped once
-  the driver has read back every unfinished run. So has a workflow that is
-  off and still has real runs, which happens when Sovra closed between the
-  two. Until then such a run can go on, its next steps included.
-- A run that cannot be stopped here because the store fails is written in the
-  log only, and is not tried again before the next start.
+- **A stop that could not be saved is made again** (`stop_turned_off`), after
+  the driver's pause for a store that is busy, for as long as Sovra is open.
+  The person is told once that a run has not stopped yet
+  (`Stopped { not_stopped, .. }`), and again when it has. Until the stop is
+  saved the run can go on.
+- **After a restart no run of a workflow that is off does a step.** Before the
+  driver is started, the service asks the desk which workflows with
+  unfinished runs are off (`DeskReader::off_among`) and writes the stop into
+  each of those runs itself (`stop_what_is_off`): `Resumed`, then `Stopped`,
+  as a driver taking them over would. The driver takes them up with the stop
+  in them and ends them. While that cannot be written, no driver is started
+  and no workflow runs, and the person is told so.
+- A workflow turned off while the driver was starting has its runs stopped as
+  soon as the driver is up.
 - **A try is not a sign of that.** A workflow that is off may be tried, so a
   try still going when Sovra starts again is left to go on. Turning a
   workflow off does stop a try of it that is going, as stopping the

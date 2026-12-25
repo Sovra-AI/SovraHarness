@@ -395,8 +395,10 @@ Other programs running under your account can read it and change it.
 - A yes covers the step and the names in it. It does not cover what is inside the
   file, which can change before you answer.
 - "This can be put back" means a way back is known. Nothing in this version puts it back.
-- If Sovra cannot save at that moment, stopping a run or turning a workflow off may not
-  stop what is going on.
+- If Sovra cannot save at that moment, stopping a run may not stop what is going on.
+  After you turn a workflow off, Sovra goes on trying to stop its runs and tells you while
+  one has not stopped. When Sovra starts again, no run of a workflow that is off does
+  another step.
 - The rules for files have been tried on Linux only, not on macOS or Windows.
 
 What holds each of these, and what is not covered, is in the

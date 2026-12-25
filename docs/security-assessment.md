@@ -1007,6 +1007,10 @@ Three of these only put another back and cannot be steps.
   `stopping_everything_stops_every_run_and_refuses_starts_until_resumed`,
   `stopping_everything_holds_after_sovra_is_closed_and_opened_again`,
   `a_stop_that_sovra_died_on_still_holds_after_the_restart`.
+- **Off holds after a restart.** Nothing carries runs on until every run of a workflow that
+  is off has its stop saved. Tests:
+  `a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart`,
+  `turning_off_goes_on_stopping_a_run_until_the_stop_is_saved`.
 - **A trial changes nothing.** The journal, the driver, the runner and the file actions
   each refuse everything but a read. Tests:
   `the_journal_of_a_trial_takes_the_start_of_nothing_but_a_read_for_every_action_and_class`,
@@ -1066,9 +1070,9 @@ folder is treated as an ordinary folder.
   [Auto](../SECURITY.md#auto-mode-for-coding-agents) list of refused places is not used
   here. A second development profile's folder is not refused either.
 - A yes covers the step, its folders and its names, and not what is in the file.
-- A stop that the store cannot take is not tried again, and the run can go on. A failure
-  to stop the runs of a workflow that was turned off is only written in the log. After a
-  restart, a run of a workflow that is off can go on until Sovra has read its runs back.
+- A stop of one run, or of everything, that the store cannot take is not tried again, and
+  the run can go on. The stops that follow turning a workflow off are made again until they
+  are saved, and the person is told meanwhile. Until then such a run can go on.
 - A paired phone can do what the pane offers, turning on and deleting included, and it
   is recorded as this computer.
 - A copy has the default permissions for new files until those of the original are set on

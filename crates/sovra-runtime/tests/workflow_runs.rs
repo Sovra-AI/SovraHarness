@@ -64,6 +64,11 @@ impl Script {
         gate
     }
 
+    /// Hands every file over at once again.
+    fn hold_nothing(&self) {
+        *self.held.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
     fn calls(&self) -> Vec<Call> {
         self.calls
             .lock()
@@ -1534,11 +1539,11 @@ fn a_workflow_turned_off_before_the_driver_was_up_has_its_runs_stopped_once_it_i
     });
     assert_eq!(what, StopWhat::TurnedOff(on.id.clone()));
     assert_eq!(stopped, std::slice::from_ref(&run));
-    screen.quiet();
-    assert!(matches!(
-        computer.disk.events(&run).last(),
-        Some(RunEvent::Finished { .. })
-    ));
+    // Its stop was written before the driver was started, which then ends it.
+    wait_for("the run to end", || {
+        kinds(&computer.disk, &run).last() == Some(&"ended")
+    });
+    assert_eq!(computer.script.said(), ["Starting"]);
     screen.close();
 }
 
@@ -2738,5 +2743,122 @@ fn a_run_that_ends_while_its_store_is_busy_is_shown_as_ended_once_it_is_not() {
     computer.disk.break_loads(false);
     // No notice comes any more, and nobody asks.
     screen.ended(&run);
+    screen.close();
+}
+
+/// The next word about a workflow whose runs stop because it is off: which
+/// runs stopped, and which have not yet.
+fn stopped_for(screen: &mut Screen, id: &WorkflowId) -> (Vec<RunId>, Vec<(RunId, String)>) {
+    screen.next(|event| match event {
+        WorkflowEvent::Stopped {
+            what,
+            stopped,
+            not_stopped,
+            ..
+        } if *what == StopWhat::TurnedOff(id.clone()) => {
+            Some((stopped.clone(), not_stopped.clone()))
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn turning_off_goes_on_stopping_a_run_until_the_stop_is_saved() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("Off on a full disk");
+    let run = screen.started(&on, "press-1");
+    screen.question(&run);
+
+    computer.disk.break_appends(true);
+    assert!(matches!(
+        screen.desk(DeskCommand::TurnOff { id: on.id.clone() }),
+        DeskEvent::TurnedOff { .. }
+    ));
+    // The person is told that it has not held yet, and that Sovra goes on.
+    let (stopped, not_yet) = stopped_for(&mut screen, &on.id);
+    assert_eq!(stopped, Vec::new());
+    let [(which, why)] = not_yet.as_slice() else {
+        panic!("one run is still going: {not_yet:?}");
+    };
+    assert_eq!(*which, run);
+    assert_eq!(
+        why,
+        "Sovra could not write down that this run is stopped, so it may still go on. Sovra goes \
+         on trying to stop it."
+    );
+    assert_eq!(kinds(&computer.disk, &run).last(), Some(&"asked"));
+
+    // Nobody presses anything again. Once the disk takes it, the run stops.
+    computer.disk.break_appends(false);
+    let (stopped, not_yet) = stopped_for(&mut screen, &on.id);
+    assert_eq!(stopped, std::slice::from_ref(&run));
+    assert_eq!(not_yet, Vec::new());
+    wait_for("the run to end", || {
+        kinds(&computer.disk, &run).last() == Some(&"ended")
+    });
+    assert_eq!(computer.script.said(), ["Starting"]);
+    screen.close();
+}
+
+#[test]
+fn a_run_of_a_workflow_that_is_off_does_no_step_after_a_restart() {
+    let computer = Computer::that_keeps_workflows();
+    let gate = computer.script.hold_reads();
+    let mut screen = computer.start();
+    let made = screen.build("Off, then closed", vec![read_a_file("read"), say("last", "Done")]);
+    gate.notify_one();
+    let on = screen.turn_on(&made);
+    let run = screen.started(&on, "press-1");
+    screen.until("the run to be shown reading", |screen| {
+        screen
+            .runs
+            .watched
+            .as_ref()
+            .filter(|watched| watched.run == run && watched.steps[0].state == StepState::Running)
+            .map(|_| ())
+    });
+    // In the middle of its first step the workflow is turned off, the stop
+    // cannot be saved, and Sovra is closed.
+    computer.disk.break_appends(true);
+    screen.desk(DeskCommand::TurnOff { id: on.id.clone() });
+    stopped_for(&mut screen, &on.id);
+    screen.close();
+    computer.script.hold_nothing();
+    let calls = computer.script.calls();
+
+    // Sovra starts, and still cannot save. It runs nothing, and says why.
+    let mut screen = computer.start_with(WorkflowStoreTaker::ready(computer.store()));
+    let told = screen.next(|event| match event {
+        WorkflowEvent::Failed { message } => Some(message.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        told,
+        "Sovra could not stop the runs of a workflow that is off, so it is not running any \
+         workflow yet. It goes on trying."
+    );
+    // Once it can, the run is stopped before anything takes it up.
+    computer.disk.break_appends(false);
+    let (stopped, not_yet) = stopped_for(&mut screen, &on.id);
+    assert_eq!(stopped, std::slice::from_ref(&run));
+    assert_eq!(not_yet, Vec::new());
+    wait_for("the driver to end the run", || {
+        kinds(&computer.disk, &run).last() == Some(&"ended")
+    });
+    assert_eq!(
+        kinds(&computer.disk, &run),
+        ["started", "planned", "resumed", "stopped", "resumed", "ended"]
+    );
+    assert_eq!(computer.script.calls(), calls, "no step was done again");
+    assert_eq!(computer.script.said(), Vec::<String>::new());
+
+    // Everything else works: turned on again, it runs from the start.
+    let now = opened(&mut screen, &on.id);
+    assert!(!now.on);
+    let on = screen.turn_on(&now);
+    let run = screen.started(&on, "press-2");
+    screen.ended(&run);
+    assert_eq!(computer.script.said(), ["Done"]);
     screen.close();
 }

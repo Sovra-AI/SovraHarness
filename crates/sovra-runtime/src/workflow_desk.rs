@@ -17,7 +17,7 @@
 //! - **Undo is for this run.** The way back from a change is kept in memory
 //!   and is never saved.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -94,6 +94,11 @@ enum Message {
         id: WorkflowId,
         hash: DefinitionHash,
         reply: oneshot::Sender<Result<Option<Definition>, String>>,
+    },
+    /// Which of these workflows are off.
+    OffAmong {
+        ids: BTreeSet<WorkflowId>,
+        reply: oneshot::Sender<Result<BTreeSet<WorkflowId>, String>>,
     },
     /// Every workflow that is on.
     OnList {
@@ -459,6 +464,17 @@ impl DeskReader {
         .await?
     }
 
+    /// Which of these workflows are off. It needs only the desk's records, so
+    /// it answers for a workflow whose saved file cannot be read too. A
+    /// workflow the desk does not have is not among them. An error says the
+    /// desk could not read what it keeps, and so knows nothing of any.
+    pub(crate) async fn off_among(
+        &self,
+        ids: BTreeSet<WorkflowId>,
+    ) -> Result<BTreeSet<WorkflowId>, String> {
+        self.asked(|reply| Message::OffAmong { ids, reply }).await?
+    }
+
     /// Every workflow that is on, with the version in use and what starts it.
     #[cfg_attr(
         not(test),
@@ -698,6 +714,9 @@ impl Worker {
                 Message::Version { id, hash, reply } => {
                     let _ = reply.send(self.version(&id, hash).await);
                 }
+                Message::OffAmong { ids, reply } => {
+                    let _ = reply.send(self.off_among(ids).await);
+                }
                 Message::OnList { reply } => {
                     let _ = reply.send(self.on_workflows().await);
                 }
@@ -794,6 +813,15 @@ impl Worker {
             return Ok(None);
         };
         Ok(version_with_hash(id, &artifact.versions, hash))
+    }
+
+    async fn off_among(
+        &mut self,
+        mut ids: BTreeSet<WorkflowId>,
+    ) -> Result<BTreeSet<WorkflowId>, String> {
+        self.load().await.map_err(Stop::words)?;
+        ids.retain(|id| self.entry(id).is_ok_and(|entry| !entry.record.on));
+        Ok(ids)
     }
 
     async fn on_workflows(&mut self) -> Result<Vec<OnWorkflow>, String> {
