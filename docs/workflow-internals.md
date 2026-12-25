@@ -496,13 +496,15 @@ when it holds its default, for the same reason.
   way, `2026-12-08T09:00`.
 - **The rule: every word in a sentence that is not Sovra's own stands in
   quotes** (`shown::in_quotes`), whether it comes from the workflow, from a
-  person's name or from another device. Nothing inside can end the quotes or
+  person's name, from the name of a file, a folder or a note, or from another
+  device. Adapters write their reasons through the same function. Nothing
+  inside can end the quotes or
   start a line. A blank reads `(to fill in: "Which folder?")`, someone who may
   answer reads `"Sam"`, and a phone reads `"Sam's phone"`. A test in
   `hostile_words.rs` walks every piece of text a stored workflow has, and others
-  there cover who acted, from where, and what is refused. **Not held yet:** the
-  reason a file action gives when it does not work has file and folder names in
-  quotes, and a name that holds a quote or a line break can still end them.
+  there cover who acted, from where, and what is refused. `workflow_files/tests/names.rs`
+  covers the reasons of the file actions, and refuses a quote written by hand
+  around a name.
 - **A blank** (`Input::Blank`) is a value whoever built the workflow could not
   know, with the question to put to the person. It is part of the stored form
   and of the hash. A workflow that holds one is never ready and never starts.

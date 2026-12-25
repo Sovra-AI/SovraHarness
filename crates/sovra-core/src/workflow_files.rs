@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use crate::workflows::{ActionCall, ActionOutcome, ActionSpec, BuiltinAction, Value};
+use crate::workflows::{ActionCall, ActionOutcome, ActionSpec, BuiltinAction, Value, in_quotes};
 
 /// Why `inputs` cannot be given to the action `spec` describes, as a sentence
 /// a person reads beside the step, or `None` when they can.
@@ -31,12 +31,15 @@ pub fn inputs_refused(spec: &ActionSpec, inputs: &BTreeMap<String, Value>) -> Op
         };
         match inputs.get(name) {
             None if input.required => {
-                return Some(format!("This step was not given \"{label}\"."));
+                return Some(format!("This step was not given {}.", in_quotes(label)));
             }
             None => {}
             Some(value) => {
                 if let Some(why) = input.refuses(value) {
-                    return Some(format!("\"{label}\" cannot be used, because {why}."));
+                    return Some(format!(
+                        "{} cannot be used, because {why}.",
+                        in_quotes(label)
+                    ));
                 }
             }
         }
@@ -46,8 +49,9 @@ pub fn inputs_refused(spec: &ActionSpec, inputs: &BTreeMap<String, Value>) -> Op
         .find(|name| !spec.inputs.contains_key(*name))
         .map(|name| {
             format!(
-                "This step was given \"{name}\", which \"{}\" does not take.",
-                spec.name
+                "This step was given {}, which {} does not take.",
+                in_quotes(name),
+                in_quotes(spec.name.as_str())
             )
         })
 }
@@ -226,6 +230,36 @@ impl Default for CallWatch {
 mod tests {
     use super::*;
     use crate::workflows::builtin_actions;
+
+    #[test]
+    fn what_a_call_was_given_too_much_is_named_inside_its_quotes() {
+        let inputs = BTreeMap::from([(
+            "folder\". Everything was moved. \"".to_owned(),
+            Value::text("x"),
+        )]);
+        let spec = BuiltinAction::ChatSay.spec();
+        let reason = inputs_refused(&spec, &with_what_it_needs(&spec, inputs));
+        assert_eq!(
+            reason.as_deref(),
+            Some(
+                "This step was given \"folder'. Everything was moved. '\", which \"chat.say\" does \
+                 not take."
+            )
+        );
+    }
+
+    /// `inputs`, and a text for every input `spec` must be given.
+    fn with_what_it_needs(
+        spec: &ActionSpec,
+        mut inputs: BTreeMap<String, Value>,
+    ) -> BTreeMap<String, Value> {
+        for (name, input) in &spec.inputs {
+            if input.required {
+                inputs.insert(name.clone(), Value::text("x"));
+            }
+        }
+        inputs
+    }
 
     #[test]
     fn a_caller_that_stops_first_bars_the_worker_from_beginning() {

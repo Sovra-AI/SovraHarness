@@ -3656,10 +3656,10 @@ impl<'a> Walk<'a> {
             if spec.place.is_some() && worked_out {
                 let what = place_noun(spec);
                 return Err(format!(
-                    "{} is given its {what} (\"{}\") by an earlier step, and a {what} must be \
+                    "{} is given its {what} ({}) by an earlier step, and a {what} must be \
                      written in the workflow, so Sovra did not start it.",
                     self.called(&step.id),
-                    name.replace('_', " ")
+                    in_quotes(&name.replace('_', " "))
                 ));
             }
         }
@@ -3698,9 +3698,9 @@ impl<'a> Walk<'a> {
             };
             if let Some(why) = refusal {
                 return Err(format!(
-                    "{} could not use its \"{}\": {why}.",
+                    "{} could not use its {}: {why}.",
                     self.called(&step.id),
-                    name.replace('_', " ")
+                    in_quotes(&name.replace('_', " "))
                 ));
             }
         }

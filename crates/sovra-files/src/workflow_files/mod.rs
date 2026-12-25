@@ -18,7 +18,9 @@
 //!   in, and says where a folder a person picked really is.
 //!
 //! Every answer is one of three: it happened, it did not happen, or nobody
-//! can tell. Nothing here logs a name, a location or what a file holds.
+//! can tell. Nothing here logs a name, a location or what a file holds. A name
+//! or a location in a reason stands in the quotes `in_quotes` makes: it can say
+//! anything, and none of it may read as Sovra's own words.
 
 mod change;
 mod faults;
@@ -37,7 +39,7 @@ use std::sync::{Mutex, PoisonError};
 use sovra_core::Timestamp;
 use sovra_core::workflow_files::{CallWatch, WorkflowFiles, inputs_refused};
 use sovra_core::workflows::{
-    ActionCall, ActionOutcome, ActionSpec, BuiltinAction, RepeatKey, Value,
+    ActionCall, ActionOutcome, ActionSpec, BuiltinAction, RepeatKey, Value, in_quotes,
 };
 
 use self::faults::Faults;
@@ -132,7 +134,7 @@ struct Given<'a>(&'a BTreeMap<String, Value>);
 impl<'a> Given<'a> {
     fn text(&self, name: &str) -> Result<&'a str, Halt> {
         self.maybe_text(name)
-            .ok_or_else(|| Halt::Refused(format!("This step was not given \"{name}\".")))
+            .ok_or_else(|| Halt::Refused(format!("This step was not given {}.", in_quotes(name))))
     }
 
     fn maybe_text(&self, name: &str) -> Option<&'a str> {
@@ -173,8 +175,9 @@ fn is_working_name(name: &str) -> bool {
 fn refuse_working_name(name: &str) -> Result<(), Halt> {
     if is_working_name(name) {
         return Err(Halt::Refused(format!(
-            "\"{name}\" is a name Sovra keeps for a file it is still writing, so no step may use \
-             it."
+            "{} is a name Sovra keeps for a file it is still writing, so no step may use \
+             it.",
+            in_quotes(name)
         )));
     }
     Ok(())
@@ -381,8 +384,8 @@ fn file_action(call: &ActionCall) -> Result<(FileAction, ActionSpec), ActionOutc
         .and_then(|action| Some((FileAction::of(action)?, action.spec())))
         .ok_or_else(|| ActionOutcome::DidNotHappen {
             reason: format!(
-                "\"{}\" is not something Sovra does with files.",
-                call.action
+                "{} is not something Sovra does with files.",
+                in_quotes(call.action.as_str())
             ),
         })
 }

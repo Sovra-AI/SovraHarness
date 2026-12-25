@@ -1123,9 +1123,10 @@ impl<'a> Checker<'a> {
                     FindingKind::PlaceFromEarlierStep,
                     id,
                     format!(
-                        "Step {number} is given its {what} (\"{name}\") by an earlier step. Type \
+                        "Step {number} is given its {what} ({}) by an earlier step. Type \
                          or pick the {what} for step {number}; a {what} cannot come from an \
-                         earlier step."
+                         earlier step.",
+                        in_quotes(name)
                     ),
                 );
                 continue;
@@ -1147,7 +1148,10 @@ impl<'a> Checker<'a> {
                 self.error(
                     FindingKind::Input,
                     id,
-                    format!("Step {number} cannot use what it is given for \"{name}\": {why}."),
+                    format!(
+                        "Step {number} cannot use what it is given for {}: {why}.",
+                        in_quotes(name)
+                    ),
                 );
             }
         }
@@ -1156,7 +1160,7 @@ impl<'a> Checker<'a> {
                 self.error(
                     FindingKind::Input,
                     id,
-                    format!("Step {number} is missing its \"{name}\"."),
+                    format!("Step {number} is missing its {}.", in_quotes(name)),
                 );
             }
         }

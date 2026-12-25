@@ -9,6 +9,9 @@ mod asked;
 mod changes;
 mod crashes;
 mod escapes;
+// Windows has no folder or file of the names these tests need.
+#[cfg(unix)]
+mod names;
 mod own;
 mod reads;
 mod sequences;

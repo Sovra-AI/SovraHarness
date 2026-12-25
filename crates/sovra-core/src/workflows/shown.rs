@@ -83,8 +83,11 @@ pub(crate) fn inside_quotes(text: &str) -> String {
         .collect()
 }
 
-/// `text` in quotes, as a sentence shows it: see [`inside_quotes`].
-pub(super) fn in_quotes(text: &str) -> String {
+/// `text` in quotes, as a sentence shows it: on one line, and with nothing in
+/// it that reads as the end of the quotes. Whoever writes a sentence about a
+/// workflow, here or in an adapter, puts every word that is not Sovra's own
+/// through this.
+pub fn in_quotes(text: &str) -> String {
     format!("\"{}\"", inside_quotes(text))
 }
 

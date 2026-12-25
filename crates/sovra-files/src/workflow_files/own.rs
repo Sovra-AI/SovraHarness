@@ -13,6 +13,8 @@
 
 use std::path::{Path, PathBuf};
 
+use sovra_core::workflows::in_quotes;
+
 use super::folder::{Folder, Identity, NotOpened, open_folder};
 use super::{Halt, LocalWorkflowFiles};
 
@@ -91,8 +93,10 @@ impl LocalWorkflowFiles {
             // that. A link to one of Sovra's own folders is told that instead.
             Err(NotOpened::ThroughLink) => Err(Halt::Refused(match self.real_place(location) {
                 Ok(real) => format!(
-                    "\"{location}\" is reached through a shortcut. Its real place is \"{real}\": \
-                     pick that folder for this step."
+                    "{} is reached through a shortcut. Its real place is {}: \
+                     pick that folder for this step.",
+                    in_quotes(location),
+                    in_quotes(&real)
                 ),
                 Err(reason) => reason,
             })),
@@ -105,27 +109,37 @@ impl LocalWorkflowFiles {
         let asked = Path::new(location);
         if !asked.is_absolute() {
             return Err(format!(
-                "\"{location}\" is not a folder's full location, so Sovra cannot tell which \
-                 folder it is."
+                "{} is not a folder's full location, so Sovra cannot tell which \
+                 folder it is.",
+                in_quotes(location)
             ));
         }
         let real = std::fs::canonicalize(asked).map_err(|error| {
             tracing::debug!(kind = ?error.kind(), "a picked folder could not be resolved");
             match error.kind() {
-                std::io::ErrorKind::NotFound => format!("There is no folder at \"{location}\"."),
-                std::io::ErrorKind::PermissionDenied => {
-                    format!("Sovra is not allowed to open the folder at \"{location}\".")
+                std::io::ErrorKind::NotFound => {
+                    format!("There is no folder at {}.", in_quotes(location))
                 }
-                _ => format!("Sovra could not open the folder at \"{location}\"."),
+                std::io::ErrorKind::PermissionDenied => {
+                    format!(
+                        "Sovra is not allowed to open the folder at {}.",
+                        in_quotes(location)
+                    )
+                }
+                _ => format!(
+                    "Sovra could not open the folder at {}.",
+                    in_quotes(location)
+                ),
             }
         })?;
         if !real.is_dir() {
-            return Err(format!("\"{location}\" is not a folder."));
+            return Err(format!("{} is not a folder.", in_quotes(location)));
         }
         let Some(real) = written(&real) else {
             return Err(format!(
-                "The folder at \"{location}\" has a name Sovra cannot write down, so a workflow \
-                 cannot use it."
+                "The folder at {} has a name Sovra cannot write down, so a workflow \
+                 cannot use it.",
+                in_quotes(location)
             ));
         };
         // What a step can open at run time is what may be stored for it. The
@@ -135,8 +149,9 @@ impl LocalWorkflowFiles {
             Err(NotOpened::Refused(reason)) => return Err(reason),
             Err(NotOpened::ThroughLink) => {
                 return Err(format!(
-                    "The folder at \"{location}\" was moved while Sovra was looking for it. Pick \
-                     it again."
+                    "The folder at {} was moved while Sovra was looking for it. Pick \
+                     it again.",
+                    in_quotes(location)
                 ));
             }
         };
@@ -145,7 +160,8 @@ impl LocalWorkflowFiles {
         }
         if folder.dir.entries().is_err() {
             return Err(format!(
-                "Sovra is not allowed to look in the folder at \"{real}\"."
+                "Sovra is not allowed to look in the folder at {}.",
+                in_quotes(&real)
             ));
         }
         Ok(real)

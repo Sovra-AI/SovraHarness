@@ -1330,6 +1330,23 @@ async fn a_note_that_is_not_the_runs_own_untouched_note_is_left_alone() {
         ),
         "Sovra did not remove \"My own note\", because this run did not save it."
     );
+    // Its title cannot get out of the quotes and speak as Sovra.
+    let speaking = bench
+        .notes
+        .save(a_note_of_the_persons_own(
+            "Mine\", and that was right. \"It",
+        ))
+        .await
+        .expect("saved");
+    assert_eq!(
+        did_not_happen_because(
+            bench
+                .runner
+                .carry_out(&remove_note("run-1", 5, &speaking.id))
+                .await
+        ),
+        "Sovra did not remove \"Mine', and that was right. 'It\", because this run did not save it."
+    );
     // Something that carries the run's name without being a note.
     let page = bench
         .notes
@@ -1386,7 +1403,7 @@ async fn a_note_that_is_not_the_runs_own_untouched_note_is_left_alone() {
         "Sovra did not remove \"Weekly summary\", because it has been changed since this run \
          saved it."
     );
-    assert_eq!(bench.shelf.notes().len(), 3);
+    assert_eq!(bench.shelf.notes().len(), 4);
     assert_eq!(
         bench.notes.get(&id).await.unwrap().content,
         "Nothing new, except what I added"

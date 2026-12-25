@@ -13,4 +13,6 @@
 - **What a workflow says is always in quotes.** The question of a blank, the
   words beside a box to fill in, the name of someone who may answer, the name
   of a phone and the message of a stop now stand in quotes in every sentence
-  about a workflow, so they cannot read as Sovra's own.
+  about a workflow, so they cannot read as Sovra's own. The name of a file, a
+  folder or a note stands in the same quotes when a step says why it did not
+  work.

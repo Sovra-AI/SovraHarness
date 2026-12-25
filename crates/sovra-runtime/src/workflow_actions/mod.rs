@@ -36,7 +36,7 @@ use sovra_core::workflow_chat::{
 use sovra_core::workflow_files::{CallWatch, StoppedWhen, WorkflowFiles, inputs_refused};
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, ActionSpec, BuiltinAction, RepeatKey,
-    RunId, Value, WorkflowId,
+    RunId, Value, WorkflowId, in_quotes,
 };
 
 use crate::artifacts::{ArtifactRuntime, NotKept};
@@ -187,7 +187,10 @@ impl BuiltinActionRunner {
 
     async fn carry_out_checked(&self, call: &ActionCall) -> ActionOutcome {
         let Some(action) = BuiltinAction::named(&call.action) else {
-            return did_not_happen(format!("Sovra has nothing that does \"{}\".", call.action));
+            return did_not_happen(format!(
+                "Sovra has nothing that does {}.",
+                in_quotes(call.action.as_str())
+            ));
         };
         // A trial run changes nothing. The journal and the driver already
         // keep a trial to reads; this holds the same line by what the runner
@@ -359,7 +362,8 @@ impl BuiltinActionRunner {
             let title = &saved.title;
             if saved.kind != ArtifactKind::Note || saved.source.message_id != by_this_run {
                 return Err(format!(
-                    "Sovra did not remove \"{title}\", because this run did not save it."
+                    "Sovra did not remove {}, because this run did not save it.",
+                    in_quotes(title)
                 ));
             }
             // An edit of any kind moves this on: the note is no longer only
@@ -367,8 +371,9 @@ impl BuiltinActionRunner {
             // own work with it.
             if saved.updated_at != saved.created_at || !saved.versions.is_empty() {
                 return Err(format!(
-                    "Sovra did not remove \"{title}\", because it has been changed since this \
-                     run saved it."
+                    "Sovra did not remove {}, because it has been changed since this \
+                     run saved it.",
+                    in_quotes(title)
                 ));
             }
             Ok(())

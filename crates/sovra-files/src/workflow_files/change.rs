@@ -16,7 +16,7 @@ use std::io::{self, Read as _, Seek as _, Write as _};
 
 use cap_std::fs::{File, Permissions};
 use sovra_core::workflow_files::CallWatch;
-use sovra_core::workflows::{ActionCall, RepeatKey, TextRule, Value};
+use sovra_core::workflows::{ActionCall, RepeatKey, TextRule, Value, in_quotes};
 
 use super::faults::Point;
 use super::fingerprint::{CHUNK, Fingerprint, Marking, ReadStop, of_file};
@@ -60,14 +60,18 @@ fn taken(seen: &Seen, name: &str, folder: &Folder) -> String {
         Seen::Other | Seen::Nothing => "something",
     };
     format!(
-        "There is already {what} called \"{name}\" in \"{}\", and Sovra never writes over \
+        "There is already {what} called {} in {}, and Sovra never writes over \
          anything.",
-        folder.name()
+        in_quotes(name),
+        in_quotes(folder.name())
     )
 }
 
 fn cannot_look(folder: &Folder) -> Halt {
-    Halt::Refused(format!("Sovra could not look in \"{}\".", folder.name()))
+    Halt::Refused(format!(
+        "Sovra could not look in {}.",
+        in_quotes(folder.name())
+    ))
 }
 
 /// What `name` in `folder` is now, for the words of a refusal.
@@ -77,10 +81,11 @@ fn seen_now(folder: &Folder, name: &str) -> Seen {
 
 fn in_both(file: &str, from: &Folder, into: &Folder) -> String {
     format!(
-        "\"{file}\" is now in both \"{}\" and \"{}\": Sovra put it in the second and could not \
+        "{} is now in both {} and {}: Sovra put it in the second and could not \
          then take it out of the first.",
-        from.name(),
-        into.name()
+        in_quotes(file),
+        in_quotes(from.name()),
+        in_quotes(into.name())
     )
 }
 
@@ -102,8 +107,9 @@ fn mark_of(
         ReadStop::Failed(kind) => {
             tracing::debug!(?kind, "a workflow file could not be read to its end");
             Halt::Refused(format!(
-                "Sovra could not read \"{name}\" in \"{}\".",
-                folder.name()
+                "Sovra could not read {} in {}.",
+                in_quotes(name),
+                in_quotes(folder.name())
             ))
         }
     })
@@ -250,8 +256,9 @@ impl LocalWorkflowFiles {
             Ok(Seen::File(_) | Seen::Link | Seen::Other) if Self::unstage(into, &name) => {}
             Ok(Seen::File(_) | Seen::Link | Seen::Other | Seen::Folder) | Err(_) => {
                 return Err(Halt::Refused(format!(
-                    "Sovra could not clear away a file it left half-written in \"{place}\" \
-                     earlier, so it did nothing."
+                    "Sovra could not clear away a file it left half-written in {} \
+                     earlier, so it did nothing.",
+                    in_quotes(place)
                 )));
             }
         }
@@ -259,12 +266,18 @@ impl LocalWorkflowFiles {
             tracing::debug!(kind = ?error.kind(), "a workflow working file could not be written");
             match error.kind() {
                 io::ErrorKind::PermissionDenied => {
-                    format!("Sovra is not allowed to put files in \"{place}\".")
+                    format!("Sovra is not allowed to put files in {}.", in_quotes(place))
                 }
                 io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => format!(
-                    "There is not enough room on the disk to put \"{what}\" in \"{place}\"."
+                    "There is not enough room on the disk to put {} in {}.",
+                    in_quotes(what),
+                    in_quotes(place)
                 ),
-                _ => format!("Sovra could not write \"{what}\" into \"{place}\"."),
+                _ => format!(
+                    "Sovra could not write {} into {}.",
+                    in_quotes(what),
+                    in_quotes(place)
+                ),
             }
         };
         let mut out =
@@ -272,8 +285,10 @@ impl LocalWorkflowFiles {
         self.faults.reach(Point::TempCreated)?;
         let left_behind = || {
             Halt::Unsure(format!(
-                "Sovra stopped part-way through writing \"{what}\" into \"{place}\" and could not \
-                 clear away the part it had written, a file whose name starts with \".sovra-\"."
+                "Sovra stopped part-way through writing {} into {} and could not \
+                 clear away the part it had written, a file whose name starts with \".sovra-\".",
+                in_quotes(what),
+                in_quotes(place)
             ))
         };
         let mark = match self.fill(&mut source.file, &mut out, watch) {
@@ -288,7 +303,7 @@ impl LocalWorkflowFiles {
                     Fill::OutOfTime => out_of_time(),
                     Fill::Read(kind) => {
                         tracing::debug!(?kind, "a workflow file could not be read to its end");
-                        Halt::Refused(format!("Sovra could not read all of \"{what}\"."))
+                        Halt::Refused(format!("Sovra could not read all of {}.", in_quotes(what)))
                     }
                     Fill::Write(error) => Halt::Refused(cannot_write(&error)),
                     Fill::Crashed => Halt::Crashed,
@@ -307,8 +322,10 @@ impl LocalWorkflowFiles {
                 return Err(left_behind());
             }
             return Err(Halt::Refused(format!(
-                "Sovra could not set who may use \"{what}\" in \"{place}\", so it did not put it \
-                 there."
+                "Sovra could not set who may use {} in {}, so it did not put it \
+                 there.",
+                in_quotes(what),
+                in_quotes(place)
             )));
         }
         self.faults.reach(Point::TempSynced)?;
@@ -367,8 +384,8 @@ impl LocalWorkflowFiles {
             }
             Ok(Seen::Folder | Seen::Link | Seen::Other) => Ok(Holds::Else),
             Err(_) => Err(Halt::Unsure(format!(
-                "Sovra could not look in \"{}\".",
-                folder.name()
+                "Sovra could not look in {}.",
+                in_quotes(folder.name())
             ))),
         }
     }
@@ -446,8 +463,9 @@ impl LocalWorkflowFiles {
                 Self::unstage(&into, &staged.name);
                 self.take_back_note(call);
                 return Err(Halt::Refused(format!(
-                    "Sovra could not put \"{name}\" in \"{}\".",
-                    into.name()
+                    "Sovra could not put {} in {}.",
+                    in_quotes(name),
+                    in_quotes(into.name())
                 )));
             }
         }
@@ -474,8 +492,9 @@ impl LocalWorkflowFiles {
             Holds::It => Ok(Some(mark)),
             Holds::Nothing => Ok(None),
             Holds::Else => Err(Halt::Unsure(format!(
-                "What is called \"{name}\" in \"{}\" is not the file Sovra was copying.",
-                into.name()
+                "What is called {} in {} is not the file Sovra was copying.",
+                in_quotes(name),
+                in_quotes(into.name())
             ))),
         }
     }
@@ -492,8 +511,9 @@ impl LocalWorkflowFiles {
             Some(mark) => Ok(copied(name, &mark)),
             // It may have been made and removed again since.
             None => Err(Halt::Unsure(format!(
-                "There is no file called \"{name}\" in \"{}\" now.",
-                into.name()
+                "There is no file called {} in {} now.",
+                in_quotes(name),
+                in_quotes(into.name())
             ))),
         }
     }
@@ -514,8 +534,10 @@ impl LocalWorkflowFiles {
         let place = folder.name();
         let Some(expected) = Fingerprint::parse(given.text("fingerprint")?) else {
             return Err(Halt::Refused(format!(
-                "Sovra cannot tell which file this step made, so it left \"{file}\" in \
-                 \"{place}\" alone."
+                "Sovra cannot tell which file this step made, so it left {} in \
+                 {} alone.",
+                in_quotes(file),
+                in_quotes(place)
             )));
         };
         let seen = look(&folder.dir, file).map_err(|_| cannot_look(&folder))?;
@@ -527,8 +549,10 @@ impl LocalWorkflowFiles {
         let mut copy = open_file(&folder, file, &self.faults)?;
         if mark_of(&mut copy, file, &folder, watch)? != expected {
             return Err(Halt::Refused(format!(
-                "\"{file}\" in \"{place}\" has changed since Sovra copied it there, so Sovra \
-                 left it alone."
+                "{} in {} has changed since Sovra copied it there, so Sovra \
+                 left it alone.",
+                in_quotes(file),
+                in_quotes(place)
             )));
         }
         self.note_started(call, Some(&expected))?;
@@ -543,8 +567,10 @@ impl LocalWorkflowFiles {
         if !still_names(&folder.dir, file, &copy.found) {
             self.take_back_note(call);
             return Err(Halt::Refused(format!(
-                "\"{file}\" in \"{place}\" was changed at the last moment, so Sovra left it \
-                 alone."
+                "{} in {} was changed at the last moment, so Sovra left it \
+                 alone.",
+                in_quotes(file),
+                in_quotes(place)
             )));
         }
         let removed = if self.faults.fails(Point::BeforeRemove) {
@@ -558,7 +584,9 @@ impl LocalWorkflowFiles {
                 tracing::debug!(?kind, "a workflow copy could not be removed");
                 self.take_back_note(call);
                 return Err(Halt::Refused(format!(
-                    "Sovra could not remove \"{file}\" from \"{place}\"."
+                    "Sovra could not remove {} from {}.",
+                    in_quotes(file),
+                    in_quotes(place)
                 )));
             }
         }
@@ -576,8 +604,9 @@ impl LocalWorkflowFiles {
             Ok(Seen::Nothing) => Ok(nothing()),
             Ok(Seen::File(_) | Seen::Folder | Seen::Link | Seen::Other) => {
                 Err(Halt::Unsure(format!(
-                    "Something called \"{file}\" is in \"{}\" now.",
-                    folder.name()
+                    "Something called {} is in {} now.",
+                    in_quotes(file),
+                    in_quotes(folder.name())
                 )))
             }
             Err(_) => Err(cannot_look(&folder)),
@@ -606,7 +635,8 @@ impl LocalWorkflowFiles {
         refuse_working_name(file)?;
         let Some(expected) = Fingerprint::parse(given.text("fingerprint")?) else {
             return Err(Halt::Refused(format!(
-                "Sovra cannot tell which file this step moved, so it left \"{file}\" where it is."
+                "Sovra cannot tell which file this step moved, so it left {} where it is.",
+                in_quotes(file)
             )));
         };
         Ok(Moving {
@@ -662,16 +692,16 @@ impl LocalWorkflowFiles {
             Evidence::Finished if plan.expected.is_some() => Ok(nothing()),
             Evidence::Finished => Ok(copied(plan.file, &mark)),
             Evidence::InBoth => Err(Halt::Unsure(format!(
-                "\"{}\" is in both \"{}\" and \"{}\".",
-                plan.file,
-                plan.from.name(),
-                plan.into.name()
+                "{} is in both {} and {}.",
+                in_quotes(plan.file),
+                in_quotes(plan.from.name()),
+                in_quotes(plan.into.name())
             ))),
             // It may have been moved and moved back again since.
             Evidence::NotYet => Err(Halt::Unsure(format!(
-                "\"{}\" is in \"{}\" now.",
-                plan.file,
-                plan.from.name()
+                "{} is in {} now.",
+                in_quotes(plan.file),
+                in_quotes(plan.from.name())
             ))),
             Evidence::Unclear(why) => Err(Halt::Unsure(why)),
         }
@@ -694,12 +724,18 @@ impl LocalWorkflowFiles {
             // replace is still there.
             (Holds::It, Holds::Else) if plan.replace => Evidence::NotYet,
             (Holds::Nothing, Holds::Nothing) => Evidence::Unclear(format!(
-                "\"{file}\" is now in neither \"{from}\" nor \"{into}\"."
+                "{} is now in neither {} nor {}.",
+                in_quotes(file),
+                in_quotes(from),
+                in_quotes(into)
             )),
             (Holds::It | Holds::Nothing | Holds::Else, Holds::Else)
             | (Holds::Else, Holds::Nothing | Holds::It) => Evidence::Unclear(format!(
-                "What is called \"{file}\" in \"{from}\" or in \"{into}\" is no longer the file \
-                 Sovra was moving."
+                "What is called {} in {} or in {} is no longer the file \
+                 Sovra was moving.",
+                in_quotes(file),
+                in_quotes(from),
+                in_quotes(into)
             )),
         })
     }
@@ -750,17 +786,19 @@ impl LocalWorkflowFiles {
             return match self.holds(into, file, expected, watch)? {
                 Holds::It => Ok(expected.clone()),
                 Holds::Nothing | Holds::Else => Err(Halt::Refused(format!(
-                    "There is no file called \"{file}\" in \"{}\" any more, so there is nothing \
+                    "There is no file called {} in {} any more, so there is nothing \
                      to move back.",
-                    from.name()
+                    in_quotes(file),
+                    in_quotes(from.name())
                 ))),
             };
         }
         let mut source = open_file(from, file, &self.faults)?;
         if from.location == into.location {
             return Err(Halt::Refused(format!(
-                "\"{file}\" is already in \"{}\".",
-                into.name()
+                "{} is already in {}.",
+                in_quotes(file),
+                in_quotes(into.name())
             )));
         }
         let mark = mark_of(&mut source, file, from, watch)?;
@@ -768,9 +806,10 @@ impl LocalWorkflowFiles {
             && mark != *expected
         {
             return Err(Halt::Refused(format!(
-                "\"{file}\" in \"{}\" has changed since Sovra moved it there, so Sovra left it \
+                "{} in {} has changed since Sovra moved it there, so Sovra left it \
                  where it is.",
-                from.name()
+                in_quotes(file),
+                in_quotes(from.name())
             )));
         }
         // For the words only: the step that moves the file is what refuses a
@@ -780,8 +819,9 @@ impl LocalWorkflowFiles {
             (Seen::Nothing, true | false) | (Seen::File(_), true) => {}
             (Seen::Folder | Seen::Link | Seen::Other, true) => {
                 return Err(Halt::Refused(format!(
-                    "\"{file}\" in \"{}\" is not an ordinary file, so Sovra will not replace it.",
-                    into.name()
+                    "{} in {} is not an ordinary file, so Sovra will not replace it.",
+                    in_quotes(file),
+                    in_quotes(into.name())
                 )));
             }
             (Seen::File(_) | Seen::Folder | Seen::Link | Seen::Other, false) => {
@@ -807,9 +847,10 @@ impl LocalWorkflowFiles {
                 // What arrived must be the file that was read.
                 if !still_names(&into.dir, file, &source.found) {
                     return Err(Halt::Unsure(format!(
-                        "Something else changed \"{file}\" at the same moment, so Sovra cannot \
-                         be sure what is now in \"{}\".",
-                        into.name()
+                        "Something else changed {} at the same moment, so Sovra cannot \
+                         be sure what is now in {}.",
+                        in_quotes(file),
+                        in_quotes(into.name())
                     )));
                 }
                 self.faults.reach(Point::Placed)?;
@@ -834,11 +875,11 @@ impl LocalWorkflowFiles {
     fn name_taken(plan: &Moving<'_>, seen: &Seen) -> String {
         if plan.expected.is_some() {
             format!(
-                "Something else called \"{}\" is now in \"{}\", so Sovra left the one in \"{}\" \
+                "Something else called {} is now in {}, so Sovra left the one in {} \
                  where it is.",
-                plan.file,
-                plan.into.name(),
-                plan.from.name()
+                in_quotes(plan.file),
+                in_quotes(plan.into.name()),
+                in_quotes(plan.from.name())
             )
         } else {
             taken(seen, plan.file, &plan.into)
@@ -850,9 +891,17 @@ impl LocalWorkflowFiles {
         let (file, from, into) = (plan.file, plan.from.name(), plan.into.name());
         match kind {
             io::ErrorKind::PermissionDenied => format!(
-                "Sovra is not allowed to move \"{file}\" out of \"{from}\" or into \"{into}\"."
+                "Sovra is not allowed to move {} out of {} or into {}.",
+                in_quotes(file),
+                in_quotes(from),
+                in_quotes(into)
             ),
-            _ => format!("Sovra could not move \"{file}\" from \"{from}\" into \"{into}\"."),
+            _ => format!(
+                "Sovra could not move {} from {} into {}.",
+                in_quotes(file),
+                in_quotes(from),
+                in_quotes(into)
+            ),
         }
     }
 
@@ -886,8 +935,9 @@ impl LocalWorkflowFiles {
         };
         if staged.mark != *mark {
             return Err(give_up(format!(
-                "\"{file}\" changed while Sovra was moving it, so Sovra left it in \"{}\".",
-                from.name()
+                "{} changed while Sovra was moving it, so Sovra left it in {}.",
+                in_quotes(file),
+                in_quotes(from.name())
             )));
         }
         if watch.stopped() {
@@ -942,7 +992,9 @@ impl LocalWorkflowFiles {
         // must be one Sovra would take.
         if let Err(why) = TextRule::FolderLocation.check(&location) {
             return Err(Halt::Refused(format!(
-                "Sovra could not use a folder called \"{name}\" in \"{place}\", because {why}."
+                "Sovra could not use a folder called {} in {}, because {why}.",
+                in_quotes(name),
+                in_quotes(place)
             )));
         }
         match look(&parent.dir, name).map_err(|_| cannot_look(&parent))? {
@@ -956,20 +1008,26 @@ impl LocalWorkflowFiles {
             }
             Seen::File(_) => {
                 return Err(Halt::Refused(format!(
-                    "There is already a file called \"{name}\" in \"{place}\", so a folder of \
-                     that name cannot be made."
+                    "There is already a file called {} in {}, so a folder of \
+                     that name cannot be made.",
+                    in_quotes(name),
+                    in_quotes(place)
                 )));
             }
             Seen::Link => {
                 return Err(Halt::Refused(format!(
-                    "\"{name}\" in \"{place}\" is a link to somewhere else, and Sovra does not \
-                     follow links."
+                    "{} in {} is a link to somewhere else, and Sovra does not \
+                     follow links.",
+                    in_quotes(name),
+                    in_quotes(place)
                 )));
             }
             Seen::Other => {
                 return Err(Halt::Refused(format!(
-                    "There is already something called \"{name}\" in \"{place}\", so a folder of \
-                     that name cannot be made."
+                    "There is already something called {} in {}, so a folder of \
+                     that name cannot be made.",
+                    in_quotes(name),
+                    in_quotes(place)
                 )));
             }
         }
@@ -999,10 +1057,17 @@ impl LocalWorkflowFiles {
                 self.take_back_note(call);
                 return Err(Halt::Refused(match error.kind() {
                     io::ErrorKind::PermissionDenied => {
-                        format!("Sovra is not allowed to make a folder in \"{place}\".")
+                        format!(
+                            "Sovra is not allowed to make a folder in {}.",
+                            in_quotes(place)
+                        )
                     }
                     io::ErrorKind::AlreadyExists => taken(&seen_now(&parent, name), name, &parent),
-                    _ => format!("Sovra could not make the folder \"{name}\" in \"{place}\"."),
+                    _ => format!(
+                        "Sovra could not make the folder {} in {}.",
+                        in_quotes(name),
+                        in_quotes(place)
+                    ),
                 }));
             }
         };
@@ -1018,12 +1083,14 @@ impl LocalWorkflowFiles {
             Ok(Seen::Folder) => Ok(made(true, &parent.location_of(name))),
             // It may have been made and removed again since.
             Ok(Seen::Nothing) => Err(Halt::Unsure(format!(
-                "There is no folder called \"{name}\" in \"{}\" now.",
-                parent.name()
+                "There is no folder called {} in {} now.",
+                in_quotes(name),
+                in_quotes(parent.name())
             ))),
             Ok(Seen::File(_) | Seen::Link | Seen::Other) => Err(Halt::Unsure(format!(
-                "What is called \"{name}\" in \"{}\" is not a folder.",
-                parent.name()
+                "What is called {} in {} is not a folder.",
+                in_quotes(name),
+                in_quotes(parent.name())
             ))),
             Err(_) => Err(cannot_look(&parent)),
         }

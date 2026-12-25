@@ -129,6 +129,7 @@ pub use run::{
     WhenExpired, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, load, may_start,
     next, repeat_key, start, start_trial, undo_key, wake_at,
 };
+pub use shown::in_quotes;
 pub(crate) use shown::inside_quotes;
 pub use start_time::{ClockTime, MAX_START_GAP_MS, StartDay, StartTime};
 pub use store::{
