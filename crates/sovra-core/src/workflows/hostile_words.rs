@@ -777,26 +777,33 @@ const EVERY_KIND: &[&str] = &[
     "ask",
     "if",
     "wait",
-    "stop", // Answers.
+    "stop",
+    // Answers.
     "approval",
     "choice",
-    "form", // What silence does.
+    "form",
+    // What silence does.
     "refuse",
     "skip",
-    "ask someone else", // People.
+    "ask someone else",
+    // People.
     "me",
-    "person", // Tests.
+    "person",
+    // Tests.
     "equals",
     "contains",
     "is more than",
     "is empty",
-    "is one of", // Inputs.
+    "is one of",
+    // Inputs.
     "value",
     "from",
     "template",
-    "blank", // Parts of a text.
+    "blank",
+    // Parts of a text.
     "words",
-    "result", // Values.
+    "result",
+    // Values.
     "text",
     "number",
     "yes or no",
