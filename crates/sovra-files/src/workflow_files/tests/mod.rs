@@ -13,6 +13,7 @@ mod said_yes_to;
 // Windows has no folder or file of the names these tests need.
 #[cfg(unix)]
 mod names;
+mod original;
 mod own;
 mod reads;
 mod sequences;

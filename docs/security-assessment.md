@@ -1176,8 +1176,8 @@ folder is treated as an ordinary folder.
   that nobody answered in a workflow that then carries on. When a step went wrong and the
   question said that there was no file, **Try again** takes the file that has been put
   there since. A program that writes to the file in the instant between the last look and
-  the move is not noticed, and neither is one that keeps the file's size and sets its date
-  back.
+  the move is not noticed. On Windows neither is one that keeps the file's size and sets
+  its date back.
 - A step that is given up on when its time is over cannot be made to end at that moment.
   Its work on a file may still be finishing, for example on a disk that does not answer,
   when its run is over and the next run of the workflow begins. Neither writes over what

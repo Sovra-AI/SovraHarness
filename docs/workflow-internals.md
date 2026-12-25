@@ -3050,6 +3050,16 @@ own records as they were.
   copied under a working name, put on the disk, given its name, and only then
   taken out of the folder it came from. If that last step fails the answer is
   "cannot tell", and the reason says the file is in both folders.
+- **What is removed is what was read.** Directly before the original of such a
+  move is removed, it is compared with what was opened: the same file, the same
+  size and date, and on Linux and macOS the same time of its last change, which
+  no program can set back. When anything differs nothing is removed. Both files
+  stay, the answer is "cannot tell", and the reason says that the first one
+  changed while it was being moved. When an earlier call left the file in both
+  folders, the original is read again first and must still have the fingerprint
+  of what was copied. A copy that is taken back is compared in the same way.
+  Where a move gives the file a second name and then removes the first, the
+  first name must still be that same file.
 - **The fingerprint is `b3-<size in bytes>-<BLAKE3 hash of the content>`.**
   It is the same for the same content wherever the file is and whatever it is
   called, and different as soon as one byte is. Nothing about dates or places

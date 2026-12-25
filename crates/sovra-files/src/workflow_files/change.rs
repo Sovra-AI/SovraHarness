@@ -91,6 +91,16 @@ fn in_both(file: &str, from: &Folder, into: &Folder) -> String {
     )
 }
 
+/// The same, when the original was left because it is no longer what was
+/// copied.
+fn in_both_and_changed(file: &str, from: &Folder, into: &Folder) -> String {
+    let so = in_both(file, from, into);
+    format!(
+        "{}, because the first one changed while it was being moved.",
+        so.trim_end_matches('.')
+    )
+}
+
 fn no_mark_in_record() -> Halt {
     Halt::Unsure(
         "Sovra's own record of this step does not say which file it was working on.".to_owned(),
@@ -673,9 +683,9 @@ impl LocalWorkflowFiles {
             return Err(out_of_time());
         }
         self.faults.reach(Point::BeforeRemove)?;
-        // The name must still be the file that was read: something else may
-        // have taken the name since.
-        if !still_names(&folder.dir, file, &copy.found) {
+        // It must still be the file that was read: something else may have
+        // taken the name since, or have been written to it.
+        if !still_as_found(&folder.dir, file, &copy.found) {
             self.take_back_note(call);
             return Err(Halt::Refused(at_the_last_moment(file, &folder)));
         }
@@ -846,14 +856,27 @@ impl LocalWorkflowFiles {
         })
     }
 
-    /// Takes the file out of the folder it came from, once it is known to be
-    /// in the folder it was going to. Says whether it is gone.
-    fn remove_source(&self, plan: &Moving<'_>, source: &Opened) -> bool {
-        !self.faults.fails(Point::BeforeRemoveSource)
-            // Only the very file that was read: another may have taken its
-            // name since.
-            && still_names(&plan.from.dir, plan.file, &source.found)
-            && plan.from.dir.remove_file(plan.file).is_ok()
+    /// Takes the original out of the folder it came from, once the file is
+    /// known to be in the folder it was going to.
+    ///
+    /// `source` is the original as it was before it was read. It is removed
+    /// only while it is still exactly that: whatever was written to it since
+    /// is in no other file. When it is not, both files stay, and a person
+    /// decides.
+    fn remove_source(&self, plan: &Moving<'_>, source: &Opened) -> Result<(), Halt> {
+        let (file, from, into) = (plan.file, &plan.from, &plan.into);
+        self.faults.reach(Point::BeforeRemoveSource)?;
+        // Somebody else took it away. The file is where it was going.
+        if matches!(look(&from.dir, file), Ok(Seen::Nothing)) {
+            return Ok(());
+        }
+        if !still_as_found(&from.dir, file, &source.found) {
+            return Err(Halt::Unsure(in_both_and_changed(file, from, into)));
+        }
+        if self.faults.fails(Point::BeforeRemoveSource) || from.dir.remove_file(file).is_err() {
+            return Err(Halt::Unsure(in_both(file, from, into)));
+        }
+        Ok(())
     }
 
     fn carry_move(
@@ -873,11 +896,14 @@ impl LocalWorkflowFiles {
                 Evidence::Finished => return Ok(mark),
                 Evidence::InBoth => {
                     // An earlier call got the file there and stopped before
-                    // it took it from here. Finishing is all that is left.
-                    let source = open_file(from, file, &self.faults)?;
-                    if !self.remove_source(plan, &source) {
-                        return Err(Halt::Unsure(in_both(file, from, into)));
+                    // it took it from here. Finishing is all that is left. The
+                    // original is read again, so that what is removed is what
+                    // was copied and nothing written to it since.
+                    let mut source = open_file(from, file, &self.faults)?;
+                    if mark_of(&mut source, file, from, watch)? != mark {
+                        return Err(Halt::Unsure(in_both_and_changed(file, from, into)));
                     }
+                    self.remove_source(plan, &source)?;
                     sync_folder(&from.dir);
                     return Ok(mark);
                 }
@@ -1069,6 +1095,11 @@ impl LocalWorkflowFiles {
         if !in_the_way.is_still(into, file) {
             return Err(give_up(at_the_last_moment(file, into)));
         }
+        // So may the file itself. It is still in one folder only, and stays
+        // there as it is now.
+        if !still_as_found(&from.dir, file, &source.found) {
+            return Err(give_up(at_the_last_moment(file, from)));
+        }
         let published = if plan.replace {
             place_over(&into.dir, &staged.name, &into.dir, file)
         } else {
@@ -1089,10 +1120,7 @@ impl LocalWorkflowFiles {
         }
         self.faults.reach(Point::Published)?;
         sync_folder(&into.dir);
-        self.faults.reach(Point::BeforeRemoveSource)?;
-        if !self.remove_source(plan, source) {
-            return Err(Halt::Unsure(in_both(file, from, into)));
-        }
+        self.remove_source(plan, source)?;
         self.faults.reach(Point::SourceRemoved)?;
         Ok(())
     }

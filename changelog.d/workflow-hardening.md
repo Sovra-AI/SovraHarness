@@ -31,3 +31,6 @@
   the file has changed by the time you answer, it is left alone and Sovra asks
   you what to do. The same holds for a file that would be replaced, so newer work
   is never lost to an older yes.
+- **Moving a file to another disk never loses what you just wrote.** If the
+  original is changed while a workflow is moving it, Sovra keeps both files, says
+  so and asks you what to do. Before, the changed original could be removed.
