@@ -2409,8 +2409,14 @@ mod tests {
         assert_eq!(
             elsewhere.places(&catalogue),
             [
-                format!("It can change things in \"{}\".", place("Inbox")),
-                format!("It can change things in \"{}\".", place_elsewhere("Paid")),
+                format!(
+                    "Folder to move from: it can change things in \"{}\".",
+                    place("Inbox")
+                ),
+                format!(
+                    "Folder to move into: it can change things in \"{}\".",
+                    place_elsewhere("Paid")
+                ),
             ]
         );
         // A copy reads one folder and changes another.
@@ -2422,8 +2428,14 @@ mod tests {
         assert_eq!(
             copy.places(&catalogue),
             [
-                format!("It can read from \"{}\".", place("Inbox")),
-                format!("It can change things in \"{}\".", place("Archive")),
+                format!(
+                    "Folder to copy from: it can read from \"{}\".",
+                    place("Inbox")
+                ),
+                format!(
+                    "Folder to copy into: it can change things in \"{}\".",
+                    place("Archive")
+                ),
             ]
         );
         // A folder still to be picked, and one a step would hand on, are

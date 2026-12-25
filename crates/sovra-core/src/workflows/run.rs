@@ -335,8 +335,9 @@ pub enum Lost {
     EarlierTry { reason: String },
 }
 
-/// The exact action a yes covers: everything about the step the question
-/// stands directly before, with every input already looked up.
+/// The exact action a question is about, with every input already looked up:
+/// what a yes to it lets through, or, for a step that went wrong, what that
+/// step was going to do and what trying again does.
 ///
 /// It is written into the question, so a screen can show the person the real
 /// thing (this message, to this person) beside the question's own words. It is
@@ -413,17 +414,20 @@ impl Asked {
         match self {
             Self::Question { text, .. } => text.clone(),
             Self::CannotTell { why, .. } => {
+                // Only a step that is not safe to do twice is asked about so.
                 let cannot_tell = "Sovra cannot tell whether this happened.";
+                let twice = "Trying again may do it twice.";
                 match why {
                     Lost::NoAnswer => {
-                        format!("{cannot_tell} It was started, and no answer came back.")
+                        format!("{cannot_tell} It was started, and no answer came back. {twice}")
                     }
                     Lost::CutOff => format!(
-                        "{cannot_tell} It was started, and Sovra stopped before it heard back."
+                        "{cannot_tell} It was started, and Sovra stopped before it heard back. \
+                         {twice}"
                     ),
                     Lost::EarlierTry { reason } => format!(
-                        "{cannot_tell} An earlier try may have gone through. The last try did \
-                         not work. {reason}"
+                        "{cannot_tell} An earlier try may have gone through. {twice} The last \
+                         try did not work. {reason}"
                     ),
                 }
             }
@@ -502,8 +506,11 @@ pub struct WaitOpened {
     pub wait: WaitId,
     pub asked: Asked,
     /// The action a yes to this question lets through, when the question
-    /// stands directly before a step that changes something. Show it to the
-    /// person as it is: it is the real thing, not a description of it.
+    /// stands directly before a step that changes something. For a step that
+    /// went wrong, the action that was tried, which is what **Try again** does
+    /// once more. Show it to the person as it is: it is the real thing, not a
+    /// description of it. A question about such a step that was asked before
+    /// this was recorded has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub covers: Option<Covered>,
     /// The hash of everything else in this entry, of the run it was asked in
@@ -2457,11 +2464,18 @@ impl RunState {
         approved_by: Option<&WaitId>,
         call: &Covered,
     ) -> Result<(), WorkflowError> {
-        // The latest round of the question that stands before this step.
+        // The latest round of the question that stands before this step. A
+        // question about a try of this very step that went wrong names it
+        // too, and is no approval of it.
         let covering = self.waits.values().rfind(|wait| {
-            wait.opened.covers.as_ref().is_some_and(|covers| {
-                covers.step == call.step && covers.occurrence == call.occurrence
-            })
+            let asks_first = match wait.opened.wait.about {
+                WaitAbout::Question { .. } => true,
+                WaitAbout::Trouble { .. } => false,
+            };
+            asks_first
+                && wait.opened.covers.as_ref().is_some_and(|covers| {
+                    covers.step == call.step && covers.occurrence == call.occurrence
+                })
         });
         match (approved_by, covering) {
             (Some(named), Some(wait)) if *named == wait.opened.wait => {
@@ -2615,8 +2629,8 @@ impl RunState {
             }
             (WaitAbout::Trouble { attempt }, Asked::CannotTell { .. } | Asked::Failed { .. }) => {
                 // Only a person can say what happened: this one never times
-                // out, and it stands before no step.
-                if opened.expiry.is_some() || opened.covers.is_some() {
+                // out.
+                if opened.expiry.is_some() {
                     return Err(WorkflowError::OutOfTurn);
                 }
                 let last = self
@@ -2628,7 +2642,13 @@ impl RunState {
                     Some(AttemptOutcome::Failed { .. } | AttemptOutcome::Unknown { .. }) => true,
                     Some(AttemptOutcome::Finished { .. } | AttemptOutcome::Refused { .. }) => false,
                 };
-                if last.planned.attempt != attempt || !went_wrong {
+                // What it shows is what was tried, and nothing else. An
+                // earlier Sovra showed nothing.
+                let shows_another = opened
+                    .covers
+                    .as_ref()
+                    .is_some_and(|covers| *covers != Covered::of(&last.planned));
+                if last.planned.attempt != attempt || !went_wrong || shows_another {
                     return Err(WorkflowError::OutOfTurn);
                 }
             }
@@ -3512,8 +3532,7 @@ impl<'a> Walk<'a> {
                 WentWrong::Failed(reason) => {
                     return Flow::Halt(vec![Effect::OpenWait {
                         wait: self.trouble_question(
-                            step,
-                            last.planned.attempt,
+                            &last.planned,
                             Asked::Failed {
                                 action,
                                 reason,
@@ -3539,19 +3558,21 @@ impl<'a> Walk<'a> {
             }
         };
         Flow::Halt(vec![Effect::OpenWait {
-            wait: self.trouble_question(step, last.planned.attempt, asked),
+            wait: self.trouble_question(&last.planned, asked),
         }])
     }
 
-    /// The question about a try that went wrong. Only the person this Sovra
-    /// belongs to answers it, and it waits however long that takes.
-    fn trouble_question(&self, step: &DoStep, attempt: u32, asked: Asked) -> WaitOpened {
+    /// The question about the try `tried`, which went wrong. It shows what
+    /// that try was going to do, as an approval does: a person who decides
+    /// whether to try again sees the file and the folders. Only the person
+    /// this Sovra belongs to answers it, and it waits however long that takes.
+    fn trouble_question(&self, tried: &StepPlanned, asked: Asked) -> WaitOpened {
         self.question(
-            WaitId::trouble(&step.id, attempt),
+            WaitId::trouble(&tried.step, tried.attempt),
             asked,
             vec![Who::Me],
             None,
-            None,
+            Some(Covered::of(tried)),
         )
     }
 

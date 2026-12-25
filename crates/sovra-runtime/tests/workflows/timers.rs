@@ -185,8 +185,12 @@ async fn a_step_that_cannot_be_put_back_and_never_answers_is_asked_about_not_cal
     .await;
     assert_eq!(
         trouble.asked.words(),
-        "Sovra cannot tell whether this happened. It was started, and no answer came back."
+        "Sovra cannot tell whether this happened. It was started, and no answer came back. \
+         Trying again may do it twice."
     );
+    // The question shows what would be sent, as the yes before it did.
+    assert_eq!(trouble.covers, asked.covers);
+    assert!(trouble.covers.is_some());
     // The runner was asked whether it had happened, with the same key, and
     // never called a second time. The question waits however long it takes.
     assert_eq!(rig.world.asked().len(), 1);

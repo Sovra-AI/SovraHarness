@@ -21,3 +21,6 @@
 - **No promise to put things back.** The words for a workflow say "There is a
   way back, but Sovra cannot do it for you yet" where they said that a change
   can be put back.
+- **A question about a step that went wrong says what the step was.** You see
+  the action, the file and the folders before you choose **Try again**, each
+  folder with the part it plays, and whether trying again may do it twice.

@@ -511,7 +511,7 @@ fn a_step_that_can_be_undone_is_not_repeated_after_a_crash() {
     assert_eq!(
         wait.asked.words(),
         "Sovra cannot tell whether this happened. It was started, and Sovra stopped before \
-         it heard back."
+         it heard back. Trying again may do it twice."
     );
     assert_eq!(wait.who, [Who::Me]);
     assert_eq!(
@@ -3126,8 +3126,8 @@ fn a_final_step_that_fails_after_a_lost_try_still_cannot_be_told() {
     );
     assert_eq!(
         asked.asked.words(),
-        "Sovra cannot tell whether this happened. An earlier try may have gone through. The \
-         last try did not work. The service said no."
+        "Sovra cannot tell whether this happened. An earlier try may have gone through. \
+         Trying again may do it twice. The last try did not work. The service said no."
     );
     assert_eq!(
         sim.state().status(),
@@ -4245,3 +4245,6 @@ mod acted_from;
 
 // A run whose workflow Sovra no longer has.
 mod workflow_gone;
+
+// What the question about a step that went wrong shows of that step.
+mod trouble;

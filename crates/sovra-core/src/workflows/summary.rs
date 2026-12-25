@@ -625,11 +625,14 @@ impl Covered {
     }
 
     /// Every place the action a yes covers can reach, in full, one sentence
-    /// each: `It can change things in "/home/sam/Paid".`
+    /// each, with the part it plays: `Folder to move into: it can change
+    /// things in "/home/sam/Paid".` The part is the label a picker shows for
+    /// that input.
     ///
     /// [`Self::words`] shows a folder by its last name, as every sentence
     /// does. A screen that asks for a yes shows these beside it, so two
-    /// folders of one name are never taken for each other.
+    /// folders of one name are never taken for each other, and neither is
+    /// the one a file leaves for the one it goes to.
     pub fn places(&self, catalogue: &ActionCatalogue) -> Vec<String> {
         let Some(spec) = catalogue.get(&self.action) else {
             return Vec::new();
@@ -637,7 +640,12 @@ impl Covered {
         spec.places()
             .filter_map(|(name, kind)| {
                 let value = self.inputs.get(name)?;
-                Some(format!("It can {} {}.", kind.words(), value_words(value)))
+                let can = format!("can {} {}.", kind.words(), value_words(value));
+                let label = spec.inputs.get(name).map_or("", |input| input.label.trim());
+                Some(on_one_line(&match label {
+                    "" => format!("It {can}"),
+                    label => format!("{label}: it {can}"),
+                }))
             })
             .collect()
     }

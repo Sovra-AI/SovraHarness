@@ -189,8 +189,15 @@ it. A store keeps those to 1,024 bytes.
   ([The sentences](#the-sentences)), so a move that replaces a file reads as
   one. A folder is named in it as a person names it, by its last name, and
   `Covered::places` gives every place the action reaches in full, one
-  sentence each (`It can change things in "/home/sam/Paid".`), to be shown
-  beside it.
+  sentence each, with the part it plays (`Folder to move into: it can change
+  things in "/home/sam/Paid".`), to be shown beside it.
+- **A question about a step that went wrong shows the step too.** It records
+  the try in `covers`, in the same form: a person who decides about "Try
+  again" sees the file and the folders. When Sovra cannot tell whether the
+  step happened, the question says "Trying again may do it twice." The journal
+  takes such a question only when what it shows is exactly the try it is
+  about. One asked before this was recorded shows nothing and still reads. It
+  is never taken for the approval of a step.
 - **The hash covers all of it**, with the run and the version of the workflow.
   The same question in another run, or before a step that sends to someone
   else, has another hash.

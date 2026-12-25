@@ -316,7 +316,8 @@ pub struct RunWatch {
     pub set_aside: Option<String>,
 }
 
-/// What a yes to a question lets through.
+/// The action a question is about: what a yes lets through, or what the step
+/// that went wrong was going to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoveredRow {
     /// The action as a sentence with the real values in it.
@@ -362,7 +363,8 @@ pub struct QuestionRow {
     /// The question in words.
     pub words: String,
     pub kind: QuestionKind,
-    /// The action a yes lets through, when the question stands before one.
+    /// The action a yes lets through, when the question stands before one. For
+    /// a step that went wrong, the action that was tried.
     pub covers: Option<CoveredRow>,
     /// When it runs out of time. `None` for a step that went wrong, which
     /// waits however long that takes.
