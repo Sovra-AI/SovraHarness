@@ -1375,9 +1375,10 @@ async fn standing(store: &SurrealStore) -> Standing {
         .db
         .query(
             "SELECT VALUE index_form FROM ONLY meta:workflow_schema;
-             SELECT VALUE run FROM workflow_run WHERE index_form = 2 AND indexed_count = count;
-             SELECT VALUE run FROM workflow_run WHERE index_form != 2 OR indexed_count != count;",
+             SELECT VALUE run FROM workflow_run WHERE index_form = $form AND indexed_count = count;
+             SELECT VALUE run FROM workflow_run WHERE index_form != $form OR indexed_count != count;",
         )
+        .bind(("form", INDEX_FORM))
         .await
         .unwrap();
     let index_form: Option<i64> = response.take(0).unwrap();
@@ -1597,11 +1598,14 @@ async fn an_earlier_run_whose_journal_is_damaged_is_listed_as_damaged() {
             continue;
         }
         // Damaged, in the core's own word, with the event and the start the
-        // run had: read from the entries that are left, or from the row.
+        // run had: read from the entries that are left, or from the row. Who
+        // started it is in the first entry alone, so it is lost with that one.
+        let whole = journal.listing();
         assert_eq!(
             *listing,
             RunListing {
                 summary: RunSummary::Damaged,
+                started_by: whole.started_by.filter(|_| run.as_str() != "gone"),
                 ..journal.listing()
             },
             "{run}"
