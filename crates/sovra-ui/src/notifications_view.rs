@@ -21,7 +21,7 @@ use gpui_kit::{
 };
 use sovra_core::notifications::{
     EXTERNAL_PREFIX, Notification, NotificationAction, NotificationCommand, NotificationKind,
-    agent_key, external_agent, when,
+    agent_key, external_agent, when, workflow_question_key,
 };
 use sovra_core::updates::{UpdateCommand, UpdateStatus};
 use sovra_core::{Command, NavTab, Timestamp};
@@ -448,6 +448,32 @@ fn row(
                 shell.run_notification_action(&action, cx);
             }))
     });
+    // A question a workflow waits on is answered where it is asked. The item
+    // holds its name and nothing to press, so the open question is looked for.
+    let question = shell
+        .state
+        .workflow_runs
+        .questions
+        .iter()
+        .find(|question| {
+            item.kind == NotificationKind::Workflow
+                && workflow_question_key(&question.key()) == item.key
+        })
+        .cloned()
+        .map(|question| {
+            design::button(
+                gpui_kit::SharedString::from(format!("notification-action-{index}")),
+                "Open the question",
+                cx,
+            )
+            .outline()
+            .small()
+            .accessibility_label(format!("Open the question: {}", item.title))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.set_notifications_open(false, cx);
+                shell.open_question(&question, cx);
+            }))
+        });
     let busy_note = (matches!(item.action, Some(NotificationAction::InstallUpdate { .. }))
         && shell.state.is_generating)
         .then(|| {
@@ -524,7 +550,11 @@ fn row(
                         .child(meta),
                 )
                 .children(busy_note)
-                .children(action.map(|button| div().pt(t.space.hair).child(button))),
+                .children(
+                    action
+                        .or(question)
+                        .map(|button| div().pt(t.space.hair).child(button)),
+                ),
         )
         .child(
             design::button(

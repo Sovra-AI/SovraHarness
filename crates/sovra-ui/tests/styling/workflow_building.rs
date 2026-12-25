@@ -649,6 +649,7 @@ pub(super) fn press_box(window: &mut Window, at: usize, cx: &mut App) {
             .is_some_and(|one| canvas.contains(&one.bounds().center()))
     };
     if !drawn(window) {
+        reveal(window, "workflow-pane", "workflow-flow-fit", cx);
         window.click("workflow-flow-fit", cx);
         frames(window, cx);
     }

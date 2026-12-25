@@ -206,6 +206,8 @@ enum Reveal {
     Editor,
     /// How the run that just started stands.
     Run,
+    /// A question the person came here to answer.
+    Questions,
     /// The step of a run that was just picked in the picture.
     RunStep,
 }
@@ -1215,6 +1217,10 @@ impl WorkflowPane {
             parts.push((Some(Reveal::Sheet), self.sheet(view, cx)));
             return parts;
         }
+        parts.extend(
+            self.questions(cx)
+                .map(|questions| (Some(Reveal::Questions), questions)),
+        );
         parts.extend(
             self.run_card(view, cx)
                 .map(|card| (Some(Reveal::Run), card)),

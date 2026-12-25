@@ -9,7 +9,7 @@
 )]
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Role, TestAppContext, Window, px};
 use sovra_core::models::InterfaceScale;
 use sovra_core::workflow_desk::{
@@ -20,9 +20,9 @@ use sovra_core::workflow_runs::{
     TryAnswer, WhyNot, WorkflowCommand, WorkflowEvent, WorkflowRuns, may_try_now,
 };
 use sovra_core::workflows::{
-    BuiltinAction, ClockTime, DefinitionHash, Edit, Mark, RunId, StartTime, StartedBy, StepState,
-    StepView, TrialNote, TrialNoteKind, TrialResult, When, WouldInput, WouldKind, WouldView,
-    builtin_actions, check,
+    BuiltinAction, DefinitionHash, Edit, Mark, RunId, StartTime, StartedBy, StepState, StepView,
+    TrialNote, TrialNoteKind, TrialResult, When, WouldInput, WouldKind, WouldView, builtin_actions,
+    check,
 };
 use sovra_core::{Command, Event, Timestamp};
 use sovra_ui::design;
@@ -221,7 +221,7 @@ fn a_workflow_is_tried_then_turned_on_then_run_each_with_one_press(cx: &mut Test
             "Try it. Nothing is changed or sent"
         );
         assert!(!there(window, "workflow-turn-on"));
-        assert!(!there(window, "workflow-run"));
+        assert!(!there(window, "workflow-run-card"));
         assert!(!there(window, "workflow-run-bar"));
         window.click("workflow-try", cx);
     });
@@ -339,9 +339,7 @@ fn a_workflow_that_starts_at_a_time_is_run_now_only_when_that_is_pressed(cx: &mu
             add(0, wait("pause")),
             Edit::SetWhen {
                 when: When::AtATime {
-                    cadence: StartTime::Weekdays {
-                        at: ClockTime::parse("09:00").unwrap(),
-                    },
+                    cadence: StartTime::Weekdays { hour: 9, minute: 0 },
                 },
             },
         ],
@@ -457,7 +455,7 @@ fn a_try_that_is_refused_says_why_and_what_to_fix_once(cx: &mut TestAppContext) 
     let hash = model.definition.hash();
     click(&desk, cx, "workflow-try");
     let command = try_now(&model, hash, 1);
-    assert_eq!(asked(&desk), [command.clone()]);
+    assert_eq!(asked(&desk), std::slice::from_ref(&command));
     let report = check(&model.definition, &builtin_actions());
     let why = may_try_now(hash, hash, &report).unwrap_err();
     assert_eq!(why.to_fix.len(), 2, "one for each blank");
@@ -670,7 +668,7 @@ fn a_try_shows_what_each_step_would_do_in_the_list_and_beside_the_picture(cx: &m
             .map(|step| label(window, format!("workflow-steps-state-{step}")))
     };
     desk.with(cx, |window, _| {
-        assert_eq!(label(window, "workflow-run"), "Simulated");
+        assert_eq!(label(window, "workflow-run-card"), "Simulated");
         assert_eq!(label(window, "workflow-run-status"), "Running.");
         assert_eq!(
             label(window, "workflow-run-simulated"),
@@ -734,7 +732,8 @@ fn a_try_shows_what_each_step_would_do_in_the_list_and_beside_the_picture(cx: &m
             "Press a step to see what it would do."
         );
         super::workflow_building::press_box(window, at, cx);
-        frames(window, cx);
+    });
+    desk.with(cx, |window, _| {
         assert_eq!(label(window, "workflow-run-step-state"), "Would do");
         assert!(label(window, "workflow-run-step-title").starts_with("3. "));
         assert_eq!(detail(window, "workflow-run-step"), would);
@@ -794,8 +793,7 @@ fn a_run_is_shown_on_the_version_it_was_made_from_and_editing_comes_back(cx: &mu
     ]);
     let mut run = watch(&then, "r1", false);
     run.started_by = Some(StartedBy::AtATime {
-        at: Timestamp(1_800_000_000_000),
-        late_ms: 0,
+        due_at: Timestamp(1_800_000_000_000),
     });
     run.steps[0].state = StepState::Done;
     run.steps[1].state = StepState::Refused;
@@ -808,7 +806,7 @@ fn a_run_is_shown_on_the_version_it_was_made_from_and_editing_comes_back(cx: &mu
     desk.tell(cx, now.opened());
     click(&desk, cx, "workflow-tab-steps");
     desk.with(cx, |window, _| {
-        assert_eq!(label(window, "workflow-run"), "This run");
+        assert_eq!(label(window, "workflow-run-card"), "This run");
         assert!(!there(window, "workflow-run-simulated"));
         assert!(
             label(window, "workflow-run-about").starts_with("It started by itself at its time. ")
@@ -849,12 +847,12 @@ fn a_run_is_shown_on_the_version_it_was_made_from_and_editing_comes_back(cx: &mu
         assert!(there(window, "workflow-steps-step-pause"));
         assert!(!there(window, "workflow-steps-state-look"));
         assert!(there(window, "workflow-steps-handle-look"));
-        assert!(!there(window, "workflow-run"));
+        assert!(!there(window, "workflow-run-card"));
     });
     // News of a run that was put away does not bring it back.
     news(&desk, cx, run);
     desk.with(cx, |window, _| {
-        assert!(!there(window, "workflow-run"));
+        assert!(!there(window, "workflow-run-card"));
         assert!(!there(window, "workflow-steps-state-look"));
     });
 }
@@ -909,7 +907,7 @@ fn a_run_on_screen_fits_every_size_in_both_themes(cx: &mut TestAppContext) {
             for tab in ["workflow-tab-flow", "workflow-tab-steps"] {
                 desk.with(cx, |window, cx| press(window, tab, cx));
                 desk.with(cx, |window, _| {
-                    check_fits(window, &["workflow-run", "workflow-tab-body"], &where_);
+                    check_fits(window, &["workflow-run-card", "workflow-tab-body"], &where_);
                 });
             }
             // On the picture, the step that is pressed is brought into sight.
@@ -917,7 +915,8 @@ fn a_run_on_screen_fits_every_size_in_both_themes(cx: &mut TestAppContext) {
             desk.with(cx, |window, cx| {
                 let at = super::workflow_building::box_of(&model.scene(), "move");
                 super::workflow_building::press_box(window, at, cx);
-                frames(window, cx);
+            });
+            desk.with(cx, |window, _| {
                 let pane = window.find("workflow-pane").bounds();
                 let title = window.find("workflow-run-step-title").bounds();
                 assert!(
@@ -1017,7 +1016,7 @@ fn stop_stops_the_run_on_screen_or_all_of_them_and_says_what_came_of_it(cx: &mut
         run: RunId::from("b"),
         by: PersonAt::ThisComputer,
     };
-    assert_eq!(asked(&desk), [stop.clone()]);
+    assert_eq!(asked(&desk), std::slice::from_ref(&stop));
     hear(
         &desk,
         cx,
@@ -1175,7 +1174,6 @@ fn the_bar_stays_in_sight_and_every_button_is_reached_at_every_size(cx: &mut Tes
             hear(&desk, cx, opened(&model, watch(&model, "b", true)));
             let bar = [
                 "workflow-stop",
-                "workflow-stop-all",
                 "workflow-run-close",
                 "workflow-run-bar-words",
             ];
@@ -1197,7 +1195,7 @@ fn the_bar_stays_in_sight_and_every_button_is_reached_at_every_size(cx: &mut Tes
                     "{where_}"
                 );
                 assert!(
-                    over.size.height <= slot.size.height / 2.,
+                    over.size.height <= slot.size.height / 3.,
                     "the bar leaves room for the pane at {where_}: {over:?}"
                 );
                 check_fits(
@@ -1210,7 +1208,8 @@ fn the_bar_stays_in_sight_and_every_button_is_reached_at_every_size(cx: &mut Tes
                     wheel(window, "workflow-pane", px(-400.), cx);
                 }
                 assert_eq!(window.find("workflow-run-bar").bounds(), over, "{where_}");
-                let reached = tab_reaches(window, &bar[..3], cx);
+                let wanted = ["workflow-stop", "workflow-run-close", "workflow-stop-all"];
+                let reached = tab_reaches(window, &wanted, cx);
                 assert_eq!(reached.len(), 3, "{where_}: {reached:?}");
                 // Escape goes back to editing, from the bar as well.
                 window.press("escape", cx);
@@ -1218,6 +1217,7 @@ fn the_bar_stays_in_sight_and_every_button_is_reached_at_every_size(cx: &mut Tes
                 assert!(!there(window, "workflow-run-close"), "{where_}");
             });
             // The buttons are pressed where they are after scrolling to them.
+            asked(&desk);
             desk.with(cx, |window, cx| press(window, "workflow-run", cx));
             assert_eq!(asked(&desk).len(), 1, "{where_}");
             desk.with(cx, |window, _| window.remove_window());

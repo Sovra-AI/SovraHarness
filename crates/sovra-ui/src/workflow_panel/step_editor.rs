@@ -51,6 +51,7 @@ use super::step_words::{
 };
 use super::words::{has_hidden, visible};
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
+pub(super) use edits::typed_value;
 use parts::Owner;
 
 /// What the person did in the editor. The editor has changed nothing.

@@ -8,6 +8,8 @@
 //! and shown as it is. The step list and the card beside the picture both draw
 //! a step through this file, so the two cannot say it two ways.
 
+use std::fmt::Write as _;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::{
@@ -42,7 +44,8 @@ fn time_words(step: &StepView, zone: &LocalZone) -> Option<String> {
     }
     said.push('.');
     if step.tries > 1 {
-        said.push_str(&format!(" Tried {} times.", step.tries));
+        // Writing into a string cannot fail.
+        let _ = write!(said, " Tried {} times.", step.tries);
     }
     Some(said)
 }
@@ -51,27 +54,24 @@ fn time_words(step: &StepView, zone: &LocalZone) -> Option<String> {
 /// phone: its state first.
 pub(super) fn said(step: &StepView, zone: &LocalZone) -> Vec<String> {
     let mut said = vec![format!("{}.", step.state.words())];
-    match &step.would {
-        Some(would) => {
-            said.push(would.sentence.clone());
-            if !would.because.is_empty() {
-                said.push(would.because.clone());
-            }
-            said.extend(would.assuming.iter().map(|one| assumes(one)));
-            for given in &would.given {
-                said.push(format!("{}.", given_words(given)));
-                said.extend(given.comes_from.clone());
-            }
-            said.extend(would.put_back.clone());
-            said.extend(would.covers.clone());
-            if would.shortened {
-                said.push(SHORTENED.to_owned());
-            }
-        }
-        None => {
-            said.extend(step.why.clone());
-            said.extend(time_words(step, zone));
-        }
+    let Some(would) = &step.would else {
+        said.extend(step.why.clone());
+        said.extend(time_words(step, zone));
+        return said;
+    };
+    said.push(would.sentence.clone());
+    if !would.because.is_empty() {
+        said.push(would.because.clone());
+    }
+    said.extend(would.assuming.iter().map(|one| assumes(one)));
+    for given in &would.given {
+        said.push(format!("{}.", given_words(given)));
+        said.extend(given.comes_from.clone());
+    }
+    said.extend(would.put_back.clone());
+    said.extend(would.covers.clone());
+    if would.shortened {
+        said.push(SHORTENED.to_owned());
     }
     said
 }

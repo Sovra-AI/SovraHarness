@@ -16,6 +16,8 @@
 //!   an earlier step gives back, how a length of time is typed, a new step.
 //! - `new_step`: the step each kind starts as when it is added.
 //! - `fixes`: which part of the pane puts a finding of the checker right.
+//! - `questions`: the card of a question a run waits on, in the pane and in
+//!   the workflow's own chat.
 //! - `run_step`: one step of a run or a try, as the list and the card beside
 //!   the picture both show it.
 //! - `words` and `parts`: the plain words and the small pieces the pane and
@@ -26,6 +28,7 @@ pub mod flow_canvas;
 mod new_step;
 pub(crate) mod pane;
 pub(crate) mod parts;
+pub(crate) mod questions;
 mod run_step;
 pub mod step_editor;
 mod step_words;

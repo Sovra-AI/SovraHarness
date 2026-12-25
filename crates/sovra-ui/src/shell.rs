@@ -173,6 +173,8 @@ pub struct Shell {
     pub(crate) workflows: crate::workflows_view::WorkflowsPage,
     /// The workflow open beside the chat (`workflow_panel/pane.rs`).
     pub(crate) workflow_pane: Entity<crate::workflow_panel::pane::WorkflowPane>,
+    /// The questions workflows wait on (`workflow_panel/questions.rs`).
+    pub(crate) workflow_questions: Entity<crate::workflow_panel::questions::Questions>,
     pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) notifications_ui: crate::notifications_view::NotificationsUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
@@ -1579,6 +1581,10 @@ impl Shell {
                 crate::workflow_panel::pane::WorkflowPane::new(shell, session_namespace, window, cx)
             })
         };
+        let workflow_questions = {
+            let shell = shell_handle.clone();
+            cx.new(|_| crate::workflow_panel::questions::Questions::new(shell))
+        };
         let decisions_view = {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::decisions_view::DecisionsView::new(shell, window, cx))
@@ -1672,6 +1678,7 @@ impl Shell {
             screen: crate::screen_pane::ScreenPane::default(),
             workflows: crate::workflows_view::WorkflowsPage::new(window, cx),
             workflow_pane,
+            workflow_questions,
             voice: crate::voice_view::VoiceUi::default(),
             notifications_ui: crate::notifications_view::NotificationsUi::default(),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
@@ -2503,6 +2510,8 @@ impl Shell {
         self.workflows.forget();
         self.close_workflow(cx);
         self.workflow_pane.update(cx, |pane, _| pane.forget_typed());
+        self.workflow_questions
+            .update(cx, |questions, _| questions.forget());
         self.refresh(cx);
     }
 

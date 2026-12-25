@@ -13,7 +13,9 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, button::ButtonVariants, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon,
+    button::{Button, ButtonVariants},
+    h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -30,7 +32,7 @@ use sovra_core::workflows::{DefinitionHash, RunId, When, WorkflowId};
 
 use super::{Keyboard, NOT_READY, Reveal, Sheet, WorkflowPane};
 use crate::RuntimeClient;
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use crate::shell::Shell;
 use crate::workflow_panel::StepEditor;
 use crate::workflow_panel::parts::{self, Sign, Tone};
@@ -240,6 +242,29 @@ impl WorkflowPane {
             .unwrap_or_default()
     }
 
+    /// The run that is looked at.
+    pub(crate) fn run_on_screen(&self) -> Option<RunId> {
+        self.running.shown.as_ref().map(|shown| shown.run.clone())
+    }
+
+    /// The questions this workflow waits on, as their cards.
+    pub(super) fn questions(&self, cx: &App) -> Option<AnyElement> {
+        let shell = self.shell.upgrade()?;
+        let shell = shell.read(cx);
+        let questions = &shell.workflow_questions;
+        questions
+            .read(cx)
+            .has_any(self.wanted.as_ref()?, &shell.workspace().workflow_runs)
+            .then(|| {
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .child(questions.clone())
+                    .into_any_element()
+            })
+    }
+
     // -----------------------------------------------------------------------
     // What the person does
     // -----------------------------------------------------------------------
@@ -360,6 +385,16 @@ impl WorkflowPane {
         if !self.running.stopping {
             self.running.refused = Some(NotDone::because(NOT_READY));
         }
+    }
+
+    /// Shows the run that asks a question, with the question in sight.
+    pub(crate) fn show_question(&mut self, run: RunId, trial: bool, cx: &mut Context<Self>) {
+        if self.run_on_screen().as_ref() != Some(&run) {
+            self.show_run(Shown { run, trial }, cx);
+        }
+        self.sheet = Sheet::None;
+        self.reveal.set(Some(Reveal::Questions));
+        cx.notify();
     }
 
     /// Shows a run that is not on its way here already.
@@ -665,6 +700,69 @@ impl WorkflowPane {
         )
     }
 
+    fn stop_button(
+        &self,
+        id: &'static str,
+        what: Stops,
+        label: String,
+        name: String,
+        cx: &Context<Self>,
+    ) -> Button {
+        let label = if self.running.stopping {
+            "Stopping…".to_owned()
+        } else {
+            label
+        };
+        design::button(id, label, cx)
+            .icon(IconName::Square)
+            .accessibility_label(name)
+            .on_click(cx.listener(move |pane, _, _, cx| pane.stop(what.clone(), cx)))
+    }
+
+    /// For the card of the run on screen while it is going: how many others
+    /// are, and the way to stop all of them with it.
+    pub(super) fn others_line(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let runs = self.runs(cx)?;
+        let others = self.others_going(runs).len();
+        if others == 0 || !self.watching_one_go(cx) {
+            return None;
+        }
+        let t = design::tokens(cx);
+        let all = format!("Stop all {} runs", others + 1);
+        let words = if others == 1 {
+            "1 other run of this workflow is going.".to_owned()
+        } else {
+            format!("{others} other runs of this workflow are going.")
+        };
+        Some(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
+                .child(
+                    parts::words(
+                        "workflow-run-others",
+                        words,
+                        Role::Note,
+                        TextRole::Body,
+                        Tone::Plain,
+                        cx,
+                    )
+                    .w_auto(),
+                )
+                .child(self.stop_button(
+                    "workflow-stop-all",
+                    Stops::All(self.wanted.clone()?),
+                    all.clone(),
+                    all,
+                    cx,
+                ))
+                .into_any_element(),
+        )
+    }
+
     /// The bar over the pane, while something of this workflow is going and
     /// while a run is looked at. It is outside what scrolls, so **Stop** and
     /// the word **Simulated** are always in sight.
@@ -715,18 +813,6 @@ impl WorkflowPane {
             (None, [_, _, ..]) => Some(every(format!("Stop all {all} runs"))),
             (None, []) => None,
         };
-        let stop_all = (going.is_some() && all > 1).then(|| every(format!("Stop all {all} runs")));
-        let button = |id: &'static str, (what, label, name): (Stops, String, String)| {
-            let label = if self.running.stopping {
-                "Stopping…".to_owned()
-            } else {
-                label
-            };
-            design::button(id, label, cx)
-                .icon(IconName::Square)
-                .accessibility_label(name)
-                .on_click(cx.listener(move |pane, _, _, cx| pane.stop(what.clone(), cx)))
-        };
         // Another run that is going is a press away, unless one is looked at
         // that is still going itself.
         let to_show = others.first().filter(|_| going.is_none()).map(|row| Shown {
@@ -759,8 +845,11 @@ impl WorkflowPane {
                             .role(Role::Status)
                             .aria_label(words.clone()),
                     )
-                    .flex_1()
-                    .min_w_0()
+                    // It keeps its width, and the buttons go under it where one
+                    // line has no room for all of them.
+                    .flex_grow_1()
+                    .flex_shrink_0()
+                    .max_w_full()
                     .items_center()
                     .gap(t.space.compact)
                     .child(
@@ -778,8 +867,9 @@ impl WorkflowPane {
                             .child(words),
                     ),
                 )
-                .children(stop.map(|stop| button("workflow-stop", stop)))
-                .children(stop_all.map(|stop| button("workflow-stop-all", stop)))
+                .children(stop.map(|(what, label, name)| {
+                    self.stop_button("workflow-stop", what, label, name, cx)
+                }))
                 .children(to_show.map(|shown| {
                     design::button("workflow-run-show", "Show it", cx)
                         .accessibility_label("Show it: the run that is going")
@@ -788,9 +878,19 @@ impl WorkflowPane {
                         }))
                 }))
                 .children(looked_at.is_some().then(|| {
-                    design::button("workflow-run-close", "Back to editing", cx)
-                        .tooltip("A run that is going goes on")
-                        .on_click(cx.listener(|pane, _, _, cx| pane.leave_run(cx)))
+                    design::button(
+                        "workflow-run-close",
+                        // A narrow pane keeps the bar to one line.
+                        if self.width_class == WidthClass::Compact {
+                            "Back"
+                        } else {
+                            "Back to editing"
+                        },
+                        cx,
+                    )
+                    .accessibility_label("Back to editing")
+                    .tooltip("A run that is going goes on")
+                    .on_click(cx.listener(|pane, _, _, cx| pane.leave_run(cx)))
                 }))
                 .into_any_element(),
         )
@@ -815,6 +915,8 @@ impl Shell {
         let runs = &self.state.workflow_runs;
         self.workflow_pane
             .update(cx, |pane, cx| pane.run_event(event, runs, cx));
+        self.workflow_questions
+            .update(cx, |questions, cx| questions.run_event(event, runs, cx));
         cx.notify();
     }
 
@@ -827,7 +929,7 @@ impl Shell {
 mod tests {
     use sovra_core::workflow_desk::{DeskRecord, Tried, ViewParts, view};
     use sovra_core::workflows::{
-        ClockTime, Definition, StartTime, Step, StepId, WaitFor, WaitStep, builtin_actions,
+        Definition, StartTime, Step, StepId, WaitFor, WaitStep, builtin_actions,
     };
     use sovra_core::{LocalZone, Timestamp};
 
@@ -889,9 +991,7 @@ mod tests {
 
         // One that starts by itself needs nothing once it is on.
         let nine = When::AtATime {
-            cadence: StartTime::Weekdays {
-                at: ClockTime::parse("09:00").expect("a time of day"),
-            },
+            cadence: StartTime::Weekdays { hour: 9, minute: 0 },
         };
         let by_itself = waits(1, nine);
         record.turn_on(by_itself.hash(), 1, PersonAt::ThisComputer, Timestamp(3));

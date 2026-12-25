@@ -9,12 +9,12 @@
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
 };
 use sovra_core::workflow_desk::WorkflowView;
 use sovra_core::workflow_runs::{MadeFrom, RunWatch, RunsState};
 use sovra_core::workflows::{
-    FlowScene, Report, RunId, Sentence, StepId, StepView, layout, sentences,
+    FlowScene, Report, RunId, Sentence, StartedBy, StepId, StepView, layout, sentences,
 };
 
 use super::{Tab, WorkflowPane};
@@ -137,7 +137,7 @@ impl WorkflowPane {
         let runs = self.runs(cx)?;
         let t = design::tokens(cx);
         let card = v_flex()
-            .id("workflow-run")
+            .id("workflow-run-card")
             .test_support()
             .role(Role::Group)
             .aria_label(if shown.trial { "Simulated" } else { "This run" })
@@ -238,6 +238,7 @@ impl WorkflowPane {
                         )
                     }),
             )
+            .children(self.others_line(cx))
             .children(Self::trial_end(watched, cx))
             .into_any_element(),
         )
@@ -390,7 +391,7 @@ fn find<'a>(steps: &'a [StepView], step: &StepId) -> Option<&'a StepView> {
 /// 14:05. It took 3 seconds."
 fn about_words(watched: &RunWatch, zone: &sovra_core::LocalZone) -> Option<String> {
     let mut said: Vec<String> = Vec::new();
-    said.extend(watched.started_by.as_ref().map(|by| by.words()));
+    said.extend(watched.started_by.as_ref().map(StartedBy::words));
     if let Some(started) = watched.started_at {
         said.push(format!("{}.", words::when_words(zone, started)));
         if let Some(ended) = watched.ended_at {

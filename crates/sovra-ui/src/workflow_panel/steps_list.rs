@@ -15,6 +15,7 @@
 
 mod rows;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
