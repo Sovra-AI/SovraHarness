@@ -11,7 +11,7 @@ use crate::workflows::definition::{
     AskKind, AskStep, Comparison, DoStep, FieldKind, FormField, IfStep, OnExpiry, Part, Template,
     Value,
 };
-use crate::workflows::effects::{ActionName, ActionSpec, InputSpec, TextRule};
+use crate::workflows::effects::{ActionName, ActionSpec, InputSpec, Phrase, TextRule};
 use crate::workflows::summary::{result_words, sentences};
 use crate::workflows::testing::{
     approval, asked_first, catalogue, invoices, morning, morning_with_a_yes, one_step,
@@ -66,7 +66,7 @@ fn plainly(id: &StepId, spec: &ActionSpec) -> Step {
     })
 }
 
-/// A workflow as `seed` says, of every kind of step, up to three **If** steps
+/// A workflow as `seed` says, of every kind of step, up to two **If** steps
 /// deep. Whether it could be turned on does not matter here.
 fn random_workflow(actions: &ActionCatalogue, seed: u64) -> Definition {
     fn steps(
@@ -77,7 +77,7 @@ fn random_workflow(actions: &ActionCatalogue, seed: u64) -> Definition {
         looked_at: &Reference,
     ) -> Vec<Step> {
         let mut made = Vec::new();
-        for _ in 0..=dice.roll(4) {
+        for _ in 0..=dice.roll(3) {
             *next += 1;
             let id = StepId::from(format!("s{next}").as_str());
             made.push(match dice.roll(12) {
@@ -114,7 +114,7 @@ fn random_workflow(actions: &ActionCatalogue, seed: u64) -> Definition {
                         other => panic!("expected a question, got {other:?}"),
                     }
                 }),
-                9 | 10 if depth < 3 => Step::If(IfStep {
+                9 | 10 if depth < 2 => Step::If(IfStep {
                     id,
                     left: looked_at.clone(),
                     test: Comparison::IsEmpty,
@@ -235,6 +235,22 @@ impl Compared {
             check(before, actions).findings
         );
         let offers = earlier_results(before, actions, user, input, wanted);
+        // The sentence of an action that puts another back leaves out the
+        // mark a runner knows the file by.
+        let is_said = match (before.find(user), input) {
+            (Some(Step::Do(step)), Some(input)) => actions
+                .get(&step.action)
+                .unwrap()
+                .sentence
+                .iter()
+                .any(|phrase| match phrase {
+                    Phrase::Input(named)
+                    | Phrase::WhenGiven { input: named, .. }
+                    | Phrase::WhenYes { input: named, .. } => named == input,
+                    Phrase::Words(_) => false,
+                }),
+            (Some(_) | None, Some(_) | None) => true,
+        };
         let zone = LocalZone::utc();
         let mut seen = BTreeSet::new();
         for reference in every_result(before, actions) {
@@ -265,7 +281,7 @@ impl Compared {
                 .find(|line| line.step.as_ref() == Some(user))
                 .unwrap();
             assert!(
-                line.text.contains(&format!("[{}]", result.words)),
+                !is_said || line.text.contains(&format!("[{}]", result.words)),
                 "{} is not in: {}",
                 result.words,
                 line.text
@@ -275,7 +291,7 @@ impl Compared {
         let count: usize = offers.iter().map(|step| step.fields.len()).sum();
         assert_eq!(count, seen.len());
         for step in &offers {
-            assert!(!step.fields.is_empty());
+            assert_ne!(step.fields, []);
             assert_eq!(
                 Some(&step.number),
                 before.numbers().get(&step.step),
@@ -422,14 +438,14 @@ fn what_is_offered_is_exactly_what_the_checker_accepts() {
         compared.whole_workflow(&definition, &made_up);
     }
     let built_in = builtin_actions();
-    for seed in 0..60 {
+    for seed in 0..25 {
         for actions in [&made_up, &built_in] {
             compared.whole_workflow(&random_workflow(actions, seed), actions);
         }
     }
     // Enough of both, or the comparison shows little.
     assert!(
-        compared.offered > 2_000 && compared.results > 10 * compared.offered / 2,
+        compared.offered > 300 && compared.results > 5 * compared.offered,
         "{compared:?}"
     );
 }

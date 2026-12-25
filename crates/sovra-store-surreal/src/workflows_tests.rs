@@ -20,16 +20,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use sovra_core::connection_catalogue::CatalogueKind;
 use sovra_core::group::ContentHash;
 use sovra_core::workflows::{
-    ActionCatalogue, ActionName, ActionSpec, Answer, AskKind, AskStep, Asked, Assumed, Assumption,
-    Choice, ConnectionKind, Covered, Definition, DoStep, DueTimer, EditorOnly, Effect, EffectClass,
-    Expiry, Input, InputSpec, JournalEntry, JournalHead, LimitHit, Limits, Lost, MAX_RESULT_BYTES,
-    NotDone, Number, Occurrence, OnExpiry, OpenWait, Outcome, Phrase, Reference, RunEnding,
-    RunEvent, RunId, RunIndex, RunListing, RunState, RunSummary, SCHEMA_VERSION, Shape, StandIn,
-    StartClaim, StartedBy, Step, StepId, StepPath, StepPlanned, StopReason, StopStep, Template,
-    TimerRef, TimerSet, TriggerEventId, UndoDeclaration, UndoSource, UndoStarted, Value, WaitFor,
-    WaitId, WaitOpened, WaitStep, When, WhenExpired, Who, WorkflowError, WorkflowId, WorkflowStore,
-    Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, next, repeat_key, start,
-    start_trial, undo_key, wake_at,
+    ActedFrom, ActionCatalogue, ActionName, ActionSpec, Answer, AskKind, AskStep, Asked, Assumed,
+    Assumption, Choice, ConnectionKind, Covered, Definition, DoStep, DueTimer, EditorOnly, Effect,
+    EffectClass, Expiry, Input, InputSpec, JournalEntry, JournalHead, LimitHit, Limits, Lost,
+    MAX_RESULT_BYTES, NotDone, Number, Occurrence, OnExpiry, OpenWait, Outcome, Phrase, Reference,
+    RunEnding, RunEvent, RunId, RunIndex, RunListing, RunState, RunSummary, SCHEMA_VERSION, Shape,
+    StandIn, StartClaim, StartedBy, Step, StepId, StepPath, StepPlanned, StopReason, StopStep,
+    Template, TimerRef, TimerSet, TriggerEventId, UndoDeclaration, UndoSource, UndoStarted, Value,
+    WaitFor, WaitId, WaitOpened, WaitStep, When, WhenExpired, Who, WorkflowError, WorkflowId,
+    WorkflowStore, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, next,
+    repeat_key, start, start_trial, undo_key, wake_at,
 };
 use sovra_core::{MemoryError, MemoryStore, NewFact, Timestamp};
 use tokio::time::Instant;
@@ -1084,7 +1084,7 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
             by: Who::Person {
                 name: "Sam".to_owned(),
             },
-            from: ActedFrom::ThisComputer,
+            from: ActedFrom::phone("Sam's phone – هاتف"),
             answer: Answer::Form {
                 values: BTreeMap::from([("amount".to_owned(), nested.clone())]),
             },
@@ -1135,7 +1135,7 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
             by: Who::Person {
                 name: "Sam".to_owned(),
             },
-            from: ActedFrom::ThisComputer,
+            from: ActedFrom::phone("Sam's phone – هاتف"),
         },
         RunEvent::Finished {
             outcome: Outcome::Stopped {
@@ -1143,6 +1143,9 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
                     limit: LimitHit::Wait { step },
                 },
             },
+        },
+        RunEvent::Finished {
+            outcome: Outcome::WorkflowGone,
         },
     ]
     .into_iter()
@@ -1169,6 +1172,7 @@ fn what_only_a_trial_writes(
         Who::Person {
             name: "Sam".to_owned(),
         },
+        ActedFrom::phone("Sam's phone"),
     )
     .expect("the checker lets this workflow be tried");
     assert!(

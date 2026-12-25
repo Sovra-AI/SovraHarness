@@ -1,4 +1,13 @@
-- **A workflow's history says where you were.** When you answer a workflow's
-  question, stop it or start it from a paired phone, its history keeps that
-  beside your name: "You stopped it, from Sam's phone." Nothing is added when
-  you were at this computer, and histories kept before this read as they did.
+- **A workflow's history can say which device you used.** When a workflow is
+  started, stopped or answered from a paired phone, its history can keep that
+  beside your name: "You stopped it, from Sam's phone." This is groundwork: no
+  phone can do these things yet. Histories kept before this read as they did.
+- **Plainer words for how a workflow ended.** A workflow you stopped says "You
+  stopped it." and one you refused says "You said no, so it ended." A test run
+  that Sovra closed in the middle of says what happened and to try it again.
+- **Sovra finds more passwords in a workflow.** A password written inside a
+  sentence ("the password is …") now keeps a workflow from being turned on, and
+  a change that writes one in is refused. Sovra cannot find every password, so
+  never write one in.
+- **File names that work on every computer.** A workflow can no longer give a
+  file a name with `*`, `?`, `"`, `<`, `>` or `|` in it, and says why.

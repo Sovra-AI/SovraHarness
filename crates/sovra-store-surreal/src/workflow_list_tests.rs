@@ -14,11 +14,11 @@ use std::sync::atomic::AtomicI64;
 use std::time::Duration;
 
 use sovra_core::workflows::{
-    Answer, Choice, Definition, Effect, JournalEntry, MAX_LISTED_WORDS_BYTES, MAX_RUNS_LISTED,
-    Outcome, RunCursor, RunEnding, RunEvent, RunId, RunIndex, RunListing, RunProgress, RunState,
-    RunSummary, StartClaim, StartedBy, Step, StepId, StepPlanned, TriggerEventId, Value, WaitFor,
-    WaitOpened, WaitStep, Who, WorkflowError, WorkflowId, WorkflowStore, fold, next, run_view,
-    start, start_trial,
+    ActedFrom, Answer, Choice, Definition, Effect, JournalEntry, MAX_LISTED_WORDS_BYTES,
+    MAX_RUNS_LISTED, Outcome, RunCursor, RunEnding, RunEvent, RunId, RunIndex, RunListing,
+    RunProgress, RunState, RunSummary, StartClaim, StartedBy, Step, StepId, StepPlanned,
+    TriggerEventId, Value, WaitFor, WaitOpened, WaitStep, Who, WorkflowError, WorkflowId,
+    WorkflowStore, fold, next, run_view, start, start_trial,
 };
 use sovra_core::{MemoryError, Timestamp};
 use surrealdb::types::SurrealValue;
