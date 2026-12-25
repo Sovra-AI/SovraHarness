@@ -10,6 +10,10 @@
   read what it kept of the stop, everything still stays stopped. Sovra now says
   so and asks once more, and a second press at this computer lets workflows run
   again. Runs that were stopped stay stopped.
+- **Stop and then Run does both.** When you press **Run** while a run you
+  stopped is still finishing its last step, the new run waits for it and then
+  starts by itself. Before, it was skipped. It never starts while that step is
+  still going, and pressing **Stop** again takes it away.
 - **What a workflow says is always in quotes.** The question of a blank, the
   words beside a box to fill in, the name of someone who may answer, the name
   of a phone and the message of a stop now stand in quotes in every sentence

@@ -22,6 +22,8 @@ mod faults;
 mod from_a_phone;
 #[path = "workflows/refusals.rs"]
 mod refusals;
+#[path = "workflows/run_after_stop.rs"]
+mod run_after_stop;
 #[path = "workflows/standing.rs"]
 mod standing;
 #[path = "workflows/starting.rs"]

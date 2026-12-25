@@ -41,6 +41,10 @@ use crate::workflows::{
 pub const STARTING_UP: &str = "Sovra is still starting up. Try again in a moment.";
 /// What a screen shows for a run that waits behind another of its workflow.
 pub const WAITING_ITS_TURN: &str = "Waiting for its turn.";
+/// What a screen shows for a run that waits only for runs that were stopped
+/// and have not finished their last step.
+pub const WAITS_FOR_A_STOPPED_RUN: &str =
+    "It starts when the run that was stopped has finished its last step.";
 /// How many of a workflow's runs one page of its list holds.
 pub const MAX_RUNS_SHOWN: usize = 50;
 /// How many of a workflow's runs a screen keeps at once, however many pages

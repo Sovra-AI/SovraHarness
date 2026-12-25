@@ -3193,6 +3193,9 @@ pub struct StartLoad {
     pub in_progress: u32,
     /// Runs of this workflow already waiting their turn.
     pub queued: u32,
+    /// How many of those two were stopped. Such a run starts nothing more: it
+    /// is in the way only until its last step is over.
+    pub stopped: u32,
     /// Runs of this workflow started today, on the person's own calendar.
     pub started_today: u32,
 }
@@ -3224,6 +3227,9 @@ impl StartLoad {
                 self.queued = self.queued.saturating_add(1);
             } else {
                 self.in_progress = self.in_progress.saturating_add(1);
+            }
+            if run.stopped().is_some() {
+                self.stopped = self.stopped.saturating_add(1);
             }
         }
         self
@@ -3268,16 +3274,31 @@ pub enum StartDecision {
 ///
 /// A run that falls due while others are already waiting goes behind them,
 /// even when nothing is running at that moment: the ones that waited go first.
-pub fn may_start(limits: &Limits, load: StartLoad) -> StartDecision {
+///
+/// Someone who stops a run and then presses **Run** means both. So a start by
+/// hand waits its turn, whatever the setting is, when every run in its way was
+/// stopped and is only finishing its last step. One such start waits at a
+/// time: the next press finds a run in the way that was not stopped. A start
+/// that comes by itself keeps to the setting.
+pub fn may_start(limits: &Limits, load: StartLoad, started_by: &StartedBy) -> StartDecision {
     if load.started_today >= limits.runs_per_day {
         return StartDecision::NotRun {
             why: NotRunReason::DailyLimit,
         };
     }
+    let by_hand = match started_by {
+        StartedBy::ByHand { .. } => true,
+        StartedBy::AtATime { .. } => false,
+    };
+    let in_the_way = load.in_progress.saturating_add(load.queued);
+    if by_hand && in_the_way > 0 && load.stopped >= in_the_way {
+        return StartDecision::Queue;
+    }
     let busy = load.in_progress > 0;
     let others_waiting = load.queued > 0;
     match limits.overlap {
-        Overlap::Skip if busy => StartDecision::Skip,
+        // One that waits is as good as going: it begins by itself.
+        Overlap::Skip if busy || others_waiting => StartDecision::Skip,
         Overlap::Queue if (busy || others_waiting) && load.queued >= limits.queue_at_most => {
             StartDecision::NotRun {
                 why: NotRunReason::QueueFull,

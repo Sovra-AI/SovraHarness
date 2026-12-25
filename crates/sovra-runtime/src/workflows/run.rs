@@ -92,6 +92,8 @@ pub(super) struct RunFacts {
     pub(super) started_at: Timestamp,
     /// When the run's own time is over.
     pub(super) deadline: Timestamp,
+    /// It was stopped, by a person or by a limit.
+    pub(super) stopped: bool,
     /// For a trial run, the copy of the workflow it is run on. A trial is
     /// never counted as a run of its workflow and never waits its turn.
     pub(super) trial: Option<DefinitionHash>,
@@ -237,6 +239,7 @@ impl Carrier {
                 trigger: state.trigger().cloned(),
                 started_at,
                 deadline,
+                stopped: state.stopped().is_some(),
                 trial: state.definition_hash().filter(|_| state.is_trial()),
             }),
             _ => self.facts.clone(),
@@ -294,6 +297,7 @@ impl Carrier {
                         trigger: Some(trigger.clone()),
                         started_at: first.at,
                         deadline: Timestamp(i64::MAX),
+                        stopped: false,
                         trial: trial.as_ref().map(|_| *definition),
                     }),
                     RunEvent::Resumed

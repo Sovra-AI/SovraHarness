@@ -1547,7 +1547,11 @@ fn trials_never_count_towards_what_may_start() {
         load = load.counting(state, true, day_start);
     }
     assert_eq!(load, StartLoad::default());
-    assert_eq!(may_start(&limits, load), StartDecision::Start);
+    let by_hand = StartedBy::ByHand {
+        by: Who::Me,
+        from: ActedFrom::ThisComputer,
+    };
+    assert_eq!(may_start(&limits, load, &by_hand), StartDecision::Start);
 
     // A real run counts, as it always did.
     let mut real = Sim::new(asked_first("notify.show"));
@@ -1558,11 +1562,12 @@ fn trials_never_count_towards_what_may_start() {
         StartLoad {
             in_progress: 1,
             queued: 0,
+            stopped: 0,
             started_today: 1
         }
     );
     assert_eq!(
-        may_start(&limits, going),
+        may_start(&limits, going, &by_hand),
         StartDecision::NotRun {
             why: NotRunReason::DailyLimit
         }
@@ -1572,7 +1577,7 @@ fn trials_never_count_towards_what_may_start() {
     // One that started before today counts as going, and not for today.
     let yesterday = StartLoad::default().counting(&real.state(), false, Timestamp(5_000));
     assert_eq!((yesterday.in_progress, yesterday.started_today), (1, 0));
-    assert_eq!(may_start(&limits, yesterday), StartDecision::Skip);
+    assert_eq!(may_start(&limits, yesterday, &by_hand), StartDecision::Skip);
     // A journal that never started is no run.
     assert_eq!(
         StartLoad::default().counting(&RunState::default(), false, day_start),

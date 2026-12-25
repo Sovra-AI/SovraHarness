@@ -58,10 +58,18 @@ enum Request {
         request: TrialRequest,
         reply: oneshot::Sender<Result<TrialStarted, DriverError>>,
     },
-    /// A stop or an answer for one run. Its caller hears back through it.
+    /// Something for one run, such as an answer. Its caller hears back
+    /// through it.
     Signal {
         run: RunId,
         pending: Pending,
+    },
+    /// The run comes first in what is given back, and after it whatever was
+    /// stopped with it.
+    StopRun {
+        run: RunId,
+        by: StoppedBy,
+        reply: oneshot::Sender<Waiting>,
     },
     StopWorkflow {
         workflow: WorkflowId,
@@ -281,11 +289,27 @@ impl WorkflowDriver {
     /// [`DriverError::StopNotSaved`], and the stop holds all the same: the
     /// driver keeps it, the run starts nothing, and it is written down as
     /// soon as the store works again.
+    ///
+    /// Stopping a run that was stopped already takes away the start by hand
+    /// that waits for it to be over: whoever pressed **Stop**, **Run** and
+    /// **Stop** wants nothing to run.
     pub async fn stop_run(&self, run: &RunId, by: Who, from: ActedFrom) -> Result<(), DriverError> {
-        let (reply, done) = oneshot::channel();
         let by = StoppedBy { who: by, from };
-        self.signal(run, Pending::stop(by, Some(reply))).await?;
-        done.await.map_err(|_| DriverError::Closed)?
+        let waiting = self
+            .ask(|reply| Request::StopRun {
+                run: run.clone(),
+                by,
+                reply,
+            })
+            .await?;
+        let mut heard = heard(waiting).await.into_iter().map(|(_, how)| how);
+        let this_run = heard.next().unwrap_or(Err(DriverError::Closed));
+        heard.fold(this_run, |so_far, next| match so_far {
+            // The run being over by now is no fault when there was a start
+            // behind it to stop: that is then what the stop was for.
+            Ok(()) | Err(DriverError::Workflow(WorkflowError::RunFinished)) => next,
+            Err(fault) => Err(fault),
+        })
     }
 
     /// Tries a workflow: starts a trial run of the copy in `request`.
@@ -455,6 +479,7 @@ impl WorkflowDriver {
             definition,
             damage,
             waiting_its_turn: standing.waiting_its_turn,
+            after_a_stopped_run: standing.after_a_stopped_run,
             set_aside: standing.set_aside,
             trial_result,
             trial_notes,
@@ -525,6 +550,13 @@ struct Known {
     deadline: Timestamp,
     /// It waits behind another run of its workflow and has started nothing.
     queued: bool,
+    /// Its journal says it was stopped, and it is not over yet: its last step
+    /// is still going, or is still to be given up on.
+    stopped: bool,
+    /// It was asked for by hand after the run it waits for was stopped.
+    /// Stopping that run again takes it away. It is not kept over a restart,
+    /// which ends every stopped run before anything can wait for it.
+    after_a_stop: bool,
     /// For a trial run, the copy of the workflow it is run on. A trial is
     /// no run of its workflow: nothing that counts runs counts it, and it
     /// never waits its turn or holds one up.
@@ -542,6 +574,7 @@ impl Known {
 /// What the journal of a run cannot say and the driver can.
 struct Standing {
     waiting_its_turn: bool,
+    after_a_stopped_run: bool,
     set_aside: Option<SetAside>,
 }
 
@@ -681,6 +714,9 @@ impl Supervisor {
                 let _ = reply.send(outcome);
             }
             Request::Signal { run, pending } => self.signal(run, pending),
+            Request::StopRun { run, by, reply } => {
+                let _ = reply.send(self.stop_one(run, &by));
+            }
             Request::StopWorkflow {
                 workflow,
                 by,
@@ -713,6 +749,7 @@ impl Supervisor {
             Request::Standing { run, reply } => {
                 let _ = reply.send(Standing {
                     waiting_its_turn: self.known.get(&run).is_some_and(|known| known.queued),
+                    after_a_stopped_run: self.waits_only_for_stopped_runs(&run),
                     set_aside: self.set_aside.get(&run).cloned(),
                 });
             }
@@ -769,24 +806,43 @@ impl Supervisor {
             .definition(&request.workflow, request.definition)
             .await?
             .ok_or(DriverError::UnknownWorkflow)?;
-        let of_workflow = |queued: bool| {
-            let count = self
-                .known
-                .values()
-                // A trial of the workflow is not a run of it, and is left out.
-                .filter(|known| known.is_a_run_of(&request.workflow) && known.queued == queued)
-                .count();
-            u32::try_from(count).unwrap_or(u32::MAX)
+        let started_by = match &request.trigger {
+            StartTrigger::ByHand { by, from, .. } => StartedBy::ByHand {
+                by: by.clone(),
+                from: from.clone(),
+            },
+            StartTrigger::AtATime { due_at } => StartedBy::AtATime { due_at: *due_at },
         };
-        let load = StartLoad {
-            in_progress: of_workflow(false),
-            queued: of_workflow(true),
+        let by_hand = match &started_by {
+            StartedBy::ByHand { .. } => true,
+            StartedBy::AtATime { .. } => false,
+        };
+        let mut load = StartLoad {
             started_today: ports
                 .store
                 .runs_started_since(&request.workflow, ports.clock.day_start(now))
                 .await?,
+            ..StartLoad::default()
         };
-        let queued = match may_start(&definition.limits, load) {
+        // Whether the run that is going was stopped.
+        let mut after_a_stop = false;
+        for (run, known) in &self.known {
+            // A trial of the workflow is not a run of it, and is left out.
+            if !known.is_a_run_of(&request.workflow) {
+                continue;
+            }
+            let stopped = self.is_stopping(run);
+            if known.queued {
+                load.queued = load.queued.saturating_add(1);
+            } else {
+                load.in_progress = load.in_progress.saturating_add(1);
+                after_a_stop |= stopped;
+            }
+            if stopped {
+                load.stopped = load.stopped.saturating_add(1);
+            }
+        }
+        let queued = match may_start(&definition.limits, load, &started_by) {
             StartDecision::Skip => return Ok(StartOutcome::Skipped),
             StartDecision::NotRun { why } => {
                 return Ok(self.did_not_run(&request, trigger, now, NotRunWhy::Limit(why)));
@@ -795,13 +851,6 @@ impl Supervisor {
             StartDecision::Queue => true,
         };
         let run = mint_run_id()?;
-        let started_by = match &request.trigger {
-            StartTrigger::ByHand { by, from, .. } => StartedBy::ByHand {
-                by: by.clone(),
-                from: from.clone(),
-            },
-            StartTrigger::AtATime { due_at } => StartedBy::AtATime { due_at: *due_at },
-        };
         let StartRequest {
             workflow, input, ..
         } = request;
@@ -836,6 +885,8 @@ impl Supervisor {
                 started_at: now,
                 deadline,
                 queued,
+                stopped: false,
+                after_a_stop: queued && by_hand && after_a_stop,
                 trial: None,
             },
         );
@@ -929,6 +980,8 @@ impl Supervisor {
                 started_at: now,
                 deadline,
                 queued: false,
+                stopped: false,
+                after_a_stop: false,
                 trial: Some(copy),
             },
         );
@@ -1245,6 +1298,8 @@ impl Supervisor {
         };
         if let Some(known) = self.known.get_mut(run) {
             known.deadline = facts.deadline;
+            // Nothing takes a stop back.
+            known.stopped |= facts.stopped;
             if !held {
                 // Its task was let go on, so it is not waiting its turn,
                 // whatever an earlier look at it could not find out.
@@ -1260,6 +1315,8 @@ impl Supervisor {
                 started_at: facts.started_at,
                 deadline: facts.deadline,
                 queued: held && facts.trial.is_none(),
+                stopped: facts.stopped,
+                after_a_stop: false,
                 trial: facts.trial,
             },
         );
@@ -1379,6 +1436,58 @@ impl Supervisor {
     }
 
     // ---- stopping ----
+
+    /// Whether this run starts nothing more: its journal says it was stopped,
+    /// or the driver was asked to stop it and holds that until the journal
+    /// does. Either way it is over once its last step is.
+    fn is_stopping(&self, run: &RunId) -> bool {
+        self.stops.contains_key(run) || self.known.get(run).is_some_and(|known| known.stopped)
+    }
+
+    /// Whether this run waits its turn, and everything it waits for was
+    /// stopped.
+    fn waits_only_for_stopped_runs(&self, run: &RunId) -> bool {
+        let Some(waiting) = self.known.get(run).filter(|known| known.queued) else {
+            return false;
+        };
+        let mut before = self
+            .known
+            .iter()
+            .filter(|(other, known)| {
+                *other != run
+                    && known.is_a_run_of(&waiting.workflow)
+                    && (!known.queued || (known.started_at, *other) < (waiting.started_at, run))
+            })
+            .peekable();
+        before.peek().is_some() && before.all(|(other, _)| self.is_stopping(other))
+    }
+
+    /// Sends a stop to one run. When it was stopped already, the starts by
+    /// hand that came after that stop and wait for it are stopped with it.
+    fn stop_one(&mut self, run: RunId, by: &StoppedBy) -> Waiting {
+        let again = self.is_stopping(&run);
+        let goes = self
+            .known
+            .get(&run)
+            .filter(|known| again && !known.queued && known.trial.is_none());
+        let behind: Vec<RunId> = goes.map_or_else(Vec::new, |stopped| {
+            self.known
+                .iter()
+                .filter(|(_, known)| {
+                    known.queued && known.after_a_stop && known.is_a_run_of(&stopped.workflow)
+                })
+                .map(|(waits, _)| waits.clone())
+                .collect()
+        });
+        std::iter::once(run)
+            .chain(behind)
+            .map(|run| {
+                let (reply, done) = oneshot::channel();
+                self.signal(run.clone(), Pending::stop(by.clone(), Some(reply)));
+                (run, done)
+            })
+            .collect()
+    }
 
     /// Sends a stop to every run in progress, or to those of one workflow:
     /// the runs this driver carries, and the ones the store lists beside

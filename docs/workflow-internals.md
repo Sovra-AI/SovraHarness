@@ -1361,7 +1361,7 @@ does it and `from` is where they are
 | --- | --- |
 | `start_run(StartRequest)` | Starts a run of one version of a workflow for one event: a press by hand with its press id, or a time it was due |
 | `answer(run, wait, by, from, answer, content)` | Answers an open question: who, where they were, what, and the hash of the question they were shown |
-| `stop_run(run, by, from)` | Stops one run |
+| `stop_run(run, by, from)` | Stops one run. For one that was stopped already, also the start by hand that waits for it |
 | `stop_workflow(workflow, by, from)` | Stops every run of one workflow that is in progress |
 | `stop_everything(by, from)` and `resume_everything()` | Stops every run and refuses every start, until told otherwise |
 | `start_trial(TrialRequest)` | Tries a workflow: starts a trial run of the copy it is handed, for one press of **Try it** |
@@ -1386,6 +1386,7 @@ what only the driver knows said first:
 | Was set aside | The reason it was set aside |
 | Has a journal that cannot be trusted | What is wrong with the journal |
 | Waits behind another run of its workflow | "Waiting for its turn." |
+| Waits, and everything it waits for was stopped | "It starts when the run that was stopped has finished its last step." |
 | Any other | The core's sentence: `RunView::status` |
 
 ### Starting
@@ -1405,6 +1406,22 @@ what only the driver knows said first:
   starting. By its journal it looks like a run that has just started: the
   core has no word for "waiting its turn". Its snapshot says so
   (`waiting_its_turn`), and `report()` lists these runs.
+- **Stop and then Run means both.** A start by hand is not skipped when every
+  run in its way was stopped and is only finishing its last step. It waits its
+  turn as above, whatever the workflow's setting is, and begins when the
+  stopped run is over. That is when its task has ended: the step it was in was
+  heard out, or given up on at its deadline, and its end is in its journal.
+  - A stop counts from the moment the driver has it, a little before it is
+    written down, because the run never goes on without it. Should Sovra die
+    between the two, the run goes on after the restart and the start waits
+    behind it.
+  - One such start waits at a time. The next press is decided by the setting.
+  - A start that comes by itself keeps to the setting.
+  - Stopping the first run again takes the waiting start away too, and so does
+    stopping the one that waits, or the workflow. A run that waited before the
+    first stop stays.
+  - The day's limit counts a start that was taken away, as it counts every
+    start.
 - **Too much is refused before anything is written.** What a run is started
   with is bounded by the core ([Everything in an entry is
   bounded](#everything-in-an-entry-is-bounded)). A start with more is refused
@@ -1665,6 +1682,10 @@ through its API and read the journal and what the runner saw.
   none is called twice.
 - A step that is given more than a run's history keeps ends the run before
   its action is called. A start with too much is refused and writes nothing.
+- Run pressed after Stop begins only when the stopped run is over: with a last
+  step that takes nearly all its time, one that never answers, one whose end
+  the disk lost, a second and a third press on Stop, and Sovra killed on the
+  entry that records the waiting start.
 - A start while unfinished runs cannot be read back is told to try again
   after its short wait, and starts nothing. Once they are read back, the
   same start is decided with them counted.
@@ -3129,7 +3150,7 @@ sentence (`StartAnswer::words`):
 | The driver said | `StartAnswer` | The sentence |
 | --- | --- | --- |
 | Started | `Started { run }` | "It has started." |
-| Queued | `Queued { run }` | "Waiting for its turn." |
+| Queued | `Queued { run }` | "Waiting for its turn." The run itself says when what it waits for was stopped (`RunWatch::status`) |
 | Already started by this press | `AlreadyStarted { run }` | "This run had already started." |
 | Skipped | `Skipped` | "A run of this workflow is still going, so this one was skipped." |
 | Not run | `NotRun { kind, why }` | The limit that was reached, or "Every workflow is stopped until you let them run again." |

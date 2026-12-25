@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sovra_core::workflow_runs::EverythingStopped;
+use sovra_core::workflow_runs::{EverythingStopped, WAITS_FOR_A_STOPPED_RUN};
 use sovra_core::workflows::{
     ActedFrom, ActionCatalogue, ActionRunner, Definition, DefinitionHash, NotRunReason, RunId,
     RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult, TriggerEventId, Value, Who,
@@ -394,6 +394,9 @@ pub struct RunSnapshot {
     /// has started nothing. Its journal alone cannot say so: it reads like a
     /// run that has just started.
     pub waiting_its_turn: bool,
+    /// It waits its turn, and everything it waits for was stopped: it starts
+    /// as soon as the last step of that is over.
+    pub after_a_stopped_run: bool,
     /// The driver is not carrying this run forward, and why.
     pub set_aside: Option<SetAside>,
     /// A trial run: the run behind **Try it**. A screen heads the whole of
@@ -414,7 +417,8 @@ impl RunSnapshot {
     /// It is the core's own sentence for the run, with the things only the
     /// driver knows said first: a run that is set aside says why, a journal
     /// that cannot be trusted says so, and a run that waits behind another
-    /// says "Waiting for its turn."
+    /// says "Waiting for its turn.", or what it waits for when that was
+    /// stopped.
     ///
     /// For a trial run every sentence this gives reads rightly under the
     /// word "Simulated": the core words a trial's ending so ("Finished.
@@ -428,7 +432,11 @@ impl RunSnapshot {
             return damage.clone();
         }
         if self.waiting_its_turn {
-            return WAITING_ITS_TURN.to_owned();
+            return if self.after_a_stopped_run {
+                WAITS_FOR_A_STOPPED_RUN.to_owned()
+            } else {
+                WAITING_ITS_TURN.to_owned()
+            };
         }
         if let Some(view) = &self.view {
             return view.status.clone();

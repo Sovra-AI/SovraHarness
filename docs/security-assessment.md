@@ -1048,6 +1048,10 @@ Three of these only put another back and cannot be steps.
   `stopping_everything_stops_every_run_and_refuses_starts_until_resumed`,
   `stopping_everything_holds_after_sovra_is_closed_and_opened_again`,
   `a_stop_that_sovra_died_on_still_holds_after_the_restart`.
+  A run that is pressed for after the stop waits until the stopped one is over, and a
+  second stop takes it away. Tests:
+  `run_after_stop_begins_when_the_last_step_is_over_and_not_before`,
+  `a_second_stop_takes_the_waiting_start_away`.
   Two limits. When the record of a stop of everything is gone altogether, Sovra cannot
   notice that after a restart, and workflows run again. And Sovra cannot tell a record it
   failed to read from one that is damaged, so in both cases everything stays stopped and
@@ -1156,6 +1160,10 @@ folder is treated as an ordinary folder.
   folder. The places on macOS and Windows are from their documentation and were not tried on
   those systems.
 - A yes covers the step, its folders and its names, and not what is in the file.
+- A step that is given up on when its time is over cannot be made to end at that moment.
+  Its work on a file may still be finishing, for example on a disk that does not answer,
+  when its run is over and the next run of the workflow begins. Neither writes over what
+  the other made: no file step writes over anything.
 - A stop that the store cannot take is in memory only until the store works again. If
   Sovra closes before then, a stop of one run is lost, and that run goes on at the next
   start. A run of a workflow that is off is stopped before anything takes it up again.
