@@ -258,6 +258,12 @@ comes.
 A step that did not work asks you too, when it could be tried again. The card
 names the step, says what went wrong, and says what trying again does.
 
+If Sovra or the computer stopped in the middle of a step, Sovra may not be able
+to tell whether the step was done. The card then says so. Look first, for
+example whether the file is in the folder. If it was done, press **It did
+happen: carry on**. If it was not, press **Try again**. **Leave it** ends the
+run there.
+
 ### Runs
 
 **Runs**, beside **Flow** and **Steps**, lists every run and every try of the

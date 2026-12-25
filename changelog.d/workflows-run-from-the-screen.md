@@ -45,3 +45,6 @@
   The workflow, its steps and its questions scroll to what the Tab key is on, in
   the smallest window and with the largest text. Pressing Enter twice on an
   answer never answers the next question.
+- **When Sovra cannot tell whether a step was done, the question says to look
+  first.** This can happen when Sovra or the computer stops in the middle of a
+  step. The card says which answer is right if it was done.
