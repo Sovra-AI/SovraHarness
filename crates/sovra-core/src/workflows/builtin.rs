@@ -2057,7 +2057,7 @@ mod tests {
         let cases = [
             (
                 BuiltinAction::NoteSave,
-                "The way back: remove the note [the note from step 1].",
+                "The way back: remove the note from step 1.",
             ),
             (
                 BuiltinAction::FilesCopy,

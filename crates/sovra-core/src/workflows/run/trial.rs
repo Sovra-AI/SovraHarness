@@ -40,7 +40,7 @@ use crate::workflows::effects::{
 use crate::workflows::run::LimitHit;
 use crate::workflows::shown::in_quotes;
 use crate::workflows::summary::{
-    Called, MadeBy, Said, action_words, call_words, not_known, value_in, way_back_words,
+    Called, MadeBy, Said, action_words, call_words, not_known, value_said, way_back_words,
 };
 
 /// What a trial run records about one action when it starts: what it needs
@@ -991,7 +991,7 @@ impl Walk<'_> {
 
     /// What putting `step` back would do, as the picture's undo lane words
     /// it: the undo action read out with what the step was given, and with
-    /// each part of what the step would give back named in brackets.
+    /// each part of what the step would give back called by its name.
     fn put_back_words(&self, step: &StepId, undo: &UndoDeclaration, call: &Covered) -> String {
         let known = self
             .head
@@ -1009,30 +1009,14 @@ impl Walk<'_> {
             || not_known(&undo.action),
             |action| {
                 action_words(&action.sentence, |name| match undo.inputs.get(name)? {
-                    UndoSource::Input(given) => {
-                        let value = call.inputs.get(given)?;
-                        let stand_in = call.stand_ins.get(given);
-                        Some(Said {
-                            words: stand_in
-                                .and_then(|stand_in| stand_in.shown_as.clone())
-                                .unwrap_or_else(|| value_in(value, specs.get(name))),
-                            yes: match value {
-                                Value::YesNo(yes) if stand_in.is_none() => Some(*yes),
-                                Value::YesNo(_)
-                                | Value::Text(_)
-                                | Value::Number(_)
-                                | Value::List(_)
-                                | Value::Record(_) => None,
-                            },
-                        })
-                    }
-                    UndoSource::Result(field) => Some(Said {
-                        words: format!(
-                            "[{}]",
-                            Called::of(self.made_by(step), field).with_step(&self.named(step))
-                        ),
-                        yes: None,
-                    }),
+                    UndoSource::Input(given) => Some(value_said(
+                        call.inputs.get(given)?,
+                        specs.get(name),
+                        call.stand_ins.get(given),
+                    )),
+                    UndoSource::Result(field) => Some(Said::gave_back(
+                        Called::of(self.made_by(step), field).with_step(&self.named(step)),
+                    )),
                 })
             },
         );

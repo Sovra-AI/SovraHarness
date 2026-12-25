@@ -19,7 +19,8 @@ use super::run::{
 };
 use super::shown::{in_quotes, on_one_line};
 use super::summary::{
-    all_of_words, any_of_words, call_words, moment_words, named_in, span_words, value_words,
+    all_of_words, any_of_words, call_words, moment_words, named_in, no_way_back_words, span_words,
+    value_words,
 };
 use crate::Timestamp;
 use crate::time_zone::LocalZone;
@@ -179,7 +180,9 @@ pub struct WouldView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub given: Vec<WouldInput>,
     /// What would put the step back, in the words of the picture's undo
-    /// lane. It is shown and never done.
+    /// lane. It is shown and never done. An action that changes something and
+    /// declares no way back says here that there is none. Left out for one
+    /// that only reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub put_back: Option<String>,
     /// For a question: the action a yes would let through.
@@ -478,6 +481,7 @@ fn would_view(
             view.put_back = call
                 .put_back
                 .clone()
+                .or_else(|| call.class.changes().then(no_way_back_words))
                 .map(|words| shown(&words, MAX_WOULD_TEXT_BYTES, &mut shortened));
             format!("Would {}.", call.sentence)
         }

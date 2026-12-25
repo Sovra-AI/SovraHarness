@@ -2873,6 +2873,11 @@ fn a_trial_reads_back_with_what_each_step_would_do() {
     assert!(written.get("trial").is_none());
     assert!(written["steps"][0].get("would").is_none());
 
+    // A step that changes something either names its way back or says that
+    // there is none, and one that only reads has nothing to say of it.
+    assert_eq!(tell.put_back.as_deref(), Some("This cannot be put back."));
+    assert_eq!(view.steps[0].would.as_ref().unwrap().put_back, None);
+
     // A number that is only a stand-in is never read out as a number.
     let definition = workflow(vec![
         looks("look"),
@@ -2895,6 +2900,42 @@ fn a_trial_reads_back_with_what_each_step_would_do() {
         panic!("expected a question");
     };
     assert_eq!(text, "It will reach [the high step 1 would give back]. Go?");
+}
+
+/// Regression: the way back of a saved note read "remove the note [the note
+/// from step 1]", and making a folder said nothing of one, which looked as if
+/// it had been forgotten.
+#[test]
+fn a_trial_says_what_is_the_way_back_and_when_there_is_none() {
+    let definition = workflow(vec![
+        step_of(
+            "note",
+            "note.save",
+            &[("title", fixed("Today")), ("text", fixed("Nothing new"))],
+        ),
+        step_of(
+            "make",
+            "files.make_folder",
+            &[("name", fixed("2026")), ("folder", folder("Paid"))],
+        ),
+    ]);
+    let mut sim = tried_for_real(definition);
+    let (all, outcome) = shown_to_the_end(&mut sim);
+    assert_eq!(outcome, trial_end(Outcome::Done));
+    assert_eq!(all.len(), 2);
+    let state = sim.state();
+    let back: Vec<Option<String>> = run_view(&state, &sim.definition, &LocalZone::utc())
+        .steps
+        .into_iter()
+        .map(|step| step.would.unwrap().put_back)
+        .collect();
+    assert_eq!(
+        back,
+        [
+            Some("The way back: remove the note from step 1.".to_owned()),
+            Some("This cannot be put back.".to_owned()),
+        ]
+    );
 }
 
 #[test]

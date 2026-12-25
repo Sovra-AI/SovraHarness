@@ -436,7 +436,8 @@ An action declares its sentence as pieces (`Phrase`):
   what would put it back, and nothing in this version does it. Everything the
   core says of a way back is written in one place in `summary.rs`
   (`HAS_A_WAY_BACK`, `way_back_words`), to be changed there when **Put it
-  back** exists.
+  back** exists. What a way back takes from its own step stands in it as plain
+  words: "The way back: remove the note from step 3."
 - **Pieces are joined with one space.** A piece that starts with a comma or
   another mark that belongs to the word before it is joined with none.
 - **A test holds every built-in action to it.** For every action and every
@@ -2647,8 +2648,9 @@ assumed on the way to it (`assuming`), and one of:
   cut to `MAX_SAID_BYTES`; the inputs beside it are whole.
 - **Putting it back is shown and never done.** It reads as the picture's
   undo lane reads: `The way back: remove the copy "b.pdf" from "Paid".` A
-  part that comes from what the step would give back is named in brackets,
-  as there.
+  part that comes from what the step would give back is called by its name,
+  as there. A step that changes something and has no way back says so when it
+  is read back; the journal only leaves `put_back` out.
 - **Why a step was not done** is one of: it would change something
   (`changes`); it only looks something up, on another computer
   (`leaves_computer`); it only reads, and what it would read depends on a
@@ -2798,7 +2800,7 @@ the state `would_do` with a `WouldView`:
 | `because` | Why it was not done, or what the trial could not know |
 | `assuming` | One sentence for each assumed answer: "If the answer to step 2 is yes." |
 | `given` | Each input: its name, what it would be given, and for a stand-in where the real one will come from ("The real one will come from step 2.") |
-| `put_back` | What would put it back |
+| `put_back` | What would put it back. An action that changes something and declares no way back, such as making a folder, says "This cannot be put back.", as the card does. Nothing for one that only reads |
 | `covers` | For a question: the action a yes would let through |
 | `marks` | The picture's own marks, judged for this call: cannot be undone, leaves this computer, asks you first |
 | `shortened` | Something was cut |

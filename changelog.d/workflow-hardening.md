@@ -50,6 +50,9 @@
   "Waiting" or "Needs you" after its run was stopped. It now says how it was
   left, and that the run stopped while it waited there. A step still ahead says
   "Not yet" while the run is going, and "Not reached" only once it is over.
+- **A try says when there is no way back.** A step that changes something and
+  cannot be put back, such as making a folder, now says so in a try. The way
+  back of a saved note reads "remove the note from step 3".
 - **A waiting run says until when.** Instead of "Waiting for its time." it says
   "Waiting until 25 December 2026 at 9:05.", in your own time zone.
 - **Your own No is no longer called "Refused".** A step you said no to now says
