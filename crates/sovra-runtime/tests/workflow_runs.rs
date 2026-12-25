@@ -365,6 +365,7 @@ impl Screen {
             id: id.clone(),
             edits,
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         }) {
             DeskEvent::Changed { view, .. } => view,
             other => panic!("the person's change is made: {other:?}"),

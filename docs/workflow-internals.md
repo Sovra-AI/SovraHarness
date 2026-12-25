@@ -1709,7 +1709,9 @@ workflow, so both live here:
 | `in_use` | The version last turned on: its hash, its number among the versions, who turned it on (at this computer, or on which phone, by the name the person gave it) and when. It stays after turning off. |
 | `turned_off` | Where and when it was turned off, while it is off: at this computer, or on which phone. |
 | `since_version` | Whether the person, the helper or both have changed the working copy since the last version. |
-| `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before, what it can do that the version before could not (as sentences), and why it was kept. |
+| `phones_since_version` | The paired phones the person changed it from since the last version, or accepted a suggestion on, by the names the person gave them. At most five. |
+| `deleted` | Where and when it was deleted. The record stays behind a deleted workflow. The place is missing for one deleted from the Artifacts page. |
+| `notes` | For each version the desk kept: its number, when, its hash, who changed the workflow since the version before and from which phones, what it can do that the version before could not (as sentences), and why it was kept. |
 | `proposals` | The helper's suggestions that wait: the edits, and when. |
 | `revision` | Counts saves, so an old copy is never written over a newer one. |
 
@@ -1776,7 +1778,8 @@ says who proposes it (`Proposer`), and `decide` is the whole rule:
 - **A suggestion** is shown with what it would widen and the workflow in
   sentences before and after. Only the person accepts or declines it.
   Accepting makes the change and names the helper as who changed that
-  version. At most three wait on one workflow; a fourth that widens is
+  version, and the phone when the person said yes on one. At most three wait
+  on one workflow; a fourth that widens is
   refused with a plain reason.
 - **A suggestion is always worked out against the workflow as it is.** After
   each change the desk tries every waiting suggestion again. One that no
@@ -1821,7 +1824,11 @@ every reason, unless:
 Turning on keeps the working copy as a version and records it as the one in
 use. Later edits change only the working copy: the view says
 `changes_not_in_use`, lists `widened_since_on`, and the same command puts the
-new version into use. Turning off needs only the record, so it works for a
+new version into use. The view also carries the version in use in sentences
+(`in_use_reads`), so a screen can put the two side by side. When that version
+cannot be read, `in_use_reads` says why: `widened_since_on` is then empty
+because nothing could be compared, and the pane says so, and shows everything
+the new version can do before it is put into use. Turning off needs only the record, so it works for a
 workflow whose saved file cannot be read. A workflow that is on is not
 deleted, from either page, until it is turned off.
 
@@ -1897,8 +1904,9 @@ A try of any other hash says nothing about it.
 - **What comes next is one word, from the kinds.** `NextStep` is `Finish`
   ("Not ready yet"), `Try` ("Ready to try") or `TurnOn` ("Ready to turn on"),
   in `WorkflowView::next` and in each row of the list (`WorkflowRow::next`).
-  A workflow that is on and unchanged has none. A suggestion that waits is a
-  mark of its own and does not make a workflow less ready.
+  `TurnOn` is said only when nothing at all keeps the workflow off. A
+  workflow that is on and unchanged has no next step, and neither has one that
+  only a waiting suggestion keeps off: that is a mark of its own.
 - **Not covered: Sovra closing in the moment between.** When Sovra stops
   after a try has ended and before the desk has saved how it went, the try is
   in the list of runs and does not count. The person tries again.

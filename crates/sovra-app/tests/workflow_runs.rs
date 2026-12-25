@@ -566,6 +566,7 @@ impl Sovra {
             id: view.id.clone(),
             edits,
             by: Proposer::Person,
+            from: PersonAt::ThisComputer,
         });
         let DeskEvent::Changed { view, .. } = changed else {
             panic!("the steps are added: {changed:?}");
