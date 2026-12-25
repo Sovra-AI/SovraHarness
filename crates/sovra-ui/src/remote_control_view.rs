@@ -563,6 +563,8 @@ pub(crate) fn execute(
             return Ok(Output::Data(snapshot));
         }
         UiRequest::AttachPhoto { .. }
+        | UiRequest::SendChat { .. }
+        | UiRequest::SendCode { .. }
         | UiRequest::Click { .. }
         | UiRequest::Type { .. }
         | UiRequest::Key { .. }
@@ -570,6 +572,25 @@ pub(crate) fn execute(
             if !observed =>
         {
             return Err(stale());
+        }
+        UiRequest::SendChat {
+            chat,
+            text,
+            expect_attachments,
+        } => {
+            let shell = shell.ok_or_else(stale)?;
+            return execute_send_chat(
+                &shell,
+                chat.as_deref(),
+                &text,
+                expect_attachments,
+                window,
+                cx,
+            );
+        }
+        UiRequest::SendCode { session, text } => {
+            let shell = shell.ok_or_else(stale)?;
+            return execute_send_code(&shell, session.as_deref(), text, window, cx);
         }
         UiRequest::AttachPhoto { chat, jpeg } => {
             let shell = shell.ok_or_else(stale)?;
@@ -616,4 +637,161 @@ pub(crate) fn execute(
         ));
     }
     output.map_err(|error| failure(ErrorCode::OutcomeUnknown, &error))
+}
+
+fn navigation_declined_error() -> RemoteFailure {
+    failure(
+        ErrorCode::InvalidRequest,
+        "Another page just opened on your computer. Tap again to switch back.",
+    )
+}
+
+fn with_remote_input<T>(
+    cx: &mut App,
+    action: impl FnOnce(&mut App) -> Result<T, RemoteFailure>,
+) -> Result<T, RemoteFailure> {
+    set_remote_input(true, cx);
+    let result = action(cx);
+    let declined = matches!(cx.global::<RemoteInput>(), RemoteInput::NavigationDeclined);
+    set_remote_input(false, cx);
+    if declined {
+        return Err(navigation_declined_error());
+    }
+    result
+}
+
+fn execute_send_chat(
+    shell: &gpui_kit::Entity<Shell>,
+    chat: Option<&str>,
+    text: &str,
+    expect_attachments: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<crate::development_view::Output, RemoteFailure> {
+    use sovra_core::files::AttachmentState;
+
+    with_remote_input(cx, |cx| {
+        if shell.read(cx).state.active_tab != NavTab::Chat {
+            if expect_attachments {
+                return Err(failure(
+                    ErrorCode::InvalidRequest,
+                    "Open the original chat before sending attachments.",
+                ));
+            }
+            shell.update(cx, |shell, cx| {
+                shell.navigate_to_tab(NavTab::Chat, window, cx);
+            });
+            if matches!(cx.global::<RemoteInput>(), RemoteInput::NavigationDeclined) {
+                return Err(navigation_declined_error());
+            }
+        }
+        {
+            let state = &shell.read(cx).state;
+            if let Some(expected) = chat
+                && state.session_id != expected
+            {
+                return Err(failure(
+                    ErrorCode::InvalidRequest,
+                    "Open the original chat before sending this message.",
+                ));
+            }
+            if expect_attachments {
+                if let Some(setup) = &state.file_setup {
+                    return Err(failure(ErrorCode::InvalidRequest, &setup.message));
+                }
+                if state.is_generating {
+                    return Err(failure(
+                        ErrorCode::Busy,
+                        "Wait for the current reply before sending attachments.",
+                    ));
+                }
+                let Some(draft) = state
+                    .file_drafts
+                    .get(&state.session_id)
+                    .filter(|draft| !draft.files.is_empty())
+                else {
+                    return Err(failure(
+                        ErrorCode::InvalidRequest,
+                        "No attachments are staged in this chat.",
+                    ));
+                };
+                if let Some(message) = draft.files.iter().find_map(|file| match file {
+                    AttachmentState::Preparing { .. } => {
+                        Some("Attachments are still getting ready.")
+                    }
+                    AttachmentState::Failed { message, .. } => Some(message.as_str()),
+                    AttachmentState::Ready(_) => None,
+                }) {
+                    return Err(failure(ErrorCode::InvalidRequest, message));
+                }
+                if draft.ready().is_none() {
+                    return Err(failure(
+                        ErrorCode::InvalidRequest,
+                        "Attachments are not ready to send.",
+                    ));
+                }
+            }
+        }
+        let (chat_session, notice) =
+            shell.update(cx, |shell, cx| shell.submit_phone_chat(text, window, cx));
+        let mut value = serde_json::json!({
+            "delivered": true,
+            "chat_session": chat_session,
+        });
+        if let Some(notice) = notice {
+            value["notice"] = notice.into();
+        }
+        Ok(crate::development_view::Output::Data(value))
+    })
+}
+
+fn execute_send_code(
+    shell: &gpui_kit::Entity<Shell>,
+    session: Option<&str>,
+    text: String,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<crate::development_view::Output, RemoteFailure> {
+    with_remote_input(cx, |cx| {
+        if shell.read(cx).state.active_tab != NavTab::Code {
+            shell.update(cx, |shell, cx| {
+                shell.navigate_to_tab(NavTab::Code, window, cx);
+            });
+            if matches!(cx.global::<RemoteInput>(), RemoteInput::NavigationDeclined) {
+                return Err(navigation_declined_error());
+            }
+        }
+        let Some(code_session) = shell
+            .read(cx)
+            .state
+            .code
+            .active_session()
+            .map(|active| active.id.clone())
+        else {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Open a coding session before sending a message.",
+            ));
+        };
+        if let Some(expected) = session
+            && expected != code_session
+        {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Open the original coding session before sending this message.",
+            ));
+        }
+        let code_view = shell.read(cx).code_view.clone();
+        let notice = code_view.update(cx, |code, cx| {
+            code.submit_phone_code(&code_session, text, window, cx)
+        });
+        let mut value = serde_json::json!({
+            "delivered": true,
+            "code_session": code_session,
+        });
+        if let Some(notice) = notice {
+            value["notice"] = notice.into();
+        }
+        Ok(crate::development_view::Output::Data(value))
+    })
 }

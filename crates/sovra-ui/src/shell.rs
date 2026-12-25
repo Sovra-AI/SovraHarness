@@ -2759,6 +2759,25 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// Populate and submit the Chat composer for an atomic phone request.
+    /// Dismisses autocomplete so bare `/skill` or `@project` text submits directly
+    /// instead of only inserting a suggestion chip.
+    pub(crate) fn submit_phone_chat(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (String, Option<String>) {
+        self.fill_composer_draft(text, window, cx);
+        self.skill_menu.dismissed = true;
+        self.skill_menu.notice = None;
+        self.submit_composer(window, cx);
+        (
+            self.state.session_id.clone(),
+            self.skill_menu.notice.clone(),
+        )
+    }
+
     fn say_enabled(&self) -> bool {
         self.skills.find("say").is_some_and(|skill| {
             skill.enabled
