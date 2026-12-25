@@ -822,6 +822,31 @@ fn what_sovras_helper_changes_meanwhile_takes_nothing_typed_away(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn words_that_do_not_show_are_refused_beside_the_box_they_were_typed_in(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let stage = Stage::tall(
+        cx,
+        &sample::built(vec![sample::act(
+            "tell",
+            BuiltinAction::NotifyShow,
+            &[("title", text("Paid")), ("text", text("Ready"))],
+        )]),
+        of("tell"),
+    );
+    let refusal = stage.refused(cx, |window, cx| {
+        fill(window, cx, "workflow-step-input-text", "Re\u{200B}ady");
+    });
+    assert_eq!(refusal.kind, RefusalKind::HiddenCharacters);
+    stage.with(cx, |window, _| {
+        let said = label(window, "workflow-step-input-text-refused");
+        assert!(said.starts_with("Not changed. "), "{said}");
+        assert!(!there(window, "workflow-step-refused"));
+        assert!(!there(window, "workflow-step-input-title-refused"));
+        assert_eq!(value(window, "workflow-step-input-text"), "Ready");
+    });
+}
+
+#[gpui_kit::test]
 fn a_refusal_that_comes_after_moving_on_says_which_step_it_is_about(cx: &mut TestAppContext) {
     let _runtime = start(cx, 100, ThemeMode::Light);
     let stage = Stage::tall(cx, &sample::pipeline(), of("read"));
