@@ -441,6 +441,8 @@ or `send_code`. Supply the revision from Inspect and the intended session ID
 when available. The desktop checks the destination before switching pages.
 For a chat with files, send the chat ID and `expect_attachments: true` from
 that open chat. A text-only request refuses staged files in Chat or Code.
+Both actions leave a different unsent draft untouched. Send or clear that
+draft on the computer before sending a new message from the phone.
 For either send action, `delivered: true` means the desktop handled the
 request. Check `notice` for a refusal and inspect the conversation for the
 result before retrying.

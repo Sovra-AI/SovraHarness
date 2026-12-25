@@ -1,0 +1,1 @@
+- **Keep unsent drafts on your computer.** A message from your phone leaves a different draft in Chat or Code intact and tells you how to continue.

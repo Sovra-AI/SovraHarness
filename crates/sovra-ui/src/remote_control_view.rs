@@ -749,13 +749,24 @@ fn execute_send_chat(
 
     with_remote_input(cx, |cx| {
         {
-            let state = &shell.read(cx).state;
+            let view = shell.read(cx);
+            let state = &view.state;
             if let Some(expected) = chat
                 && state.session_id != expected
             {
                 return Err(failure(
                     ErrorCode::InvalidRequest,
                     "Open the original chat before sending this message.",
+                ));
+            }
+            // Inspect omits the contents of text inputs. Never silently replace
+            // words the person hasn't sent, even just after a chat switch.
+            let live = view.composer_input.read(cx).value();
+            let draft = view.pending_composer_text.as_deref().unwrap_or(&live);
+            if !draft.is_empty() && draft != text {
+                return Err(failure(
+                    ErrorCode::InvalidRequest,
+                    "Send or clear the draft in Chat on your computer first.",
                 ));
             }
             let staged = state
@@ -834,28 +845,33 @@ fn execute_send_code(
     cx: &mut App,
 ) -> Result<crate::development_view::Output, RemoteFailure> {
     with_remote_input(cx, |cx| {
-        let Some(code_session) = shell
-            .read(cx)
-            .state
-            .code
-            .active_session()
-            .map(|active| active.id.clone())
-        else {
+        let view = shell.read(cx);
+        let Some(active) = view.state.code.active_session() else {
             return Err(failure(
                 ErrorCode::InvalidRequest,
                 "Open a coding session before sending a message.",
             ));
         };
         if let Some(expected) = session
-            && expected != code_session
+            && expected != active.id
         {
             return Err(failure(
                 ErrorCode::InvalidRequest,
                 "Open the original coding session before sending this message.",
             ));
         }
-        if shell
+        if view
+            .code_view
             .read(cx)
+            .would_replace_draft(active, &text, cx)
+        {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Send or clear the draft in Code on your computer first.",
+            ));
+        }
+        let code_session = active.id.clone();
+        if view
             .state
             .code
             .attached

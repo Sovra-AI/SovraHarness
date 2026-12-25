@@ -956,7 +956,41 @@ fn atomic_send_chat_submits_multiline_and_bare_skill_with_guards(cx: &mut TestAp
         ErrorCode::InvalidRequest
     );
 
+    // A phone's snapshot never includes what someone is typing on the computer.
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("Unsent on the computer", window, cx);
+        });
+    })
+    .unwrap();
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let conflict = request(
+        cx,
+        &events,
+        &commands,
+        snapshot["revision"].as_str(),
+        UiRequest::SendChat {
+            chat: Some(chat_id.clone()),
+            text: "A different message".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(conflict.code, ErrorCode::InvalidRequest);
+    assert!(conflict.message.contains("draft"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message Sovra").value(),
+            Some("Unsent on the computer")
+        );
+        shell.update(cx, |shell, cx| shell.fill_composer_draft("", window, cx));
+    })
+    .unwrap();
+
     // Multi-line message submits in one round-trip with no notice.
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
     let reply = request(
         cx,
         &events,
@@ -1000,6 +1034,11 @@ fn atomic_send_chat_submits_multiline_and_bare_skill_with_guards(cx: &mut TestAp
     .unwrap();
     assert_eq!(missing["delivered"], true);
     assert!(missing["notice"].as_str().is_some_and(|n| !n.is_empty()));
+    // The person clears the refused message before the next request.
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.fill_composer_draft("", window, cx));
+    })
+    .unwrap();
 
     // A phone cannot run /remote-control to change phone access settings.
     let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
@@ -1018,6 +1057,10 @@ fn atomic_send_chat_submits_multiline_and_bare_skill_with_guards(cx: &mut TestAp
     .unwrap();
     assert_eq!(remote_reply["delivered"], true);
     cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.fill_composer_draft("", window, cx));
+    })
+    .unwrap();
 
     // A bare /skill allowed from a phone runs immediately instead of only staging a chip.
     let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
@@ -1178,12 +1221,39 @@ fn atomic_send_code_submits_to_active_session_and_rejects_mismatch(cx: &mut Test
         engine: None,
         agent: None,
     };
+    let with_draft = CodeSessionSummary {
+        id: "code-draft".into(),
+        draft: "Work in progress".into(),
+        ..session.clone()
+    };
     events
         .send_blocking(Event::Code(CodeEvent::Loaded {
-            sessions: vec![session.clone()],
+            sessions: vec![session.clone(), with_draft.clone()],
             sandboxed: false,
         }))
         .unwrap();
+    events
+        .send_blocking(Event::Code(CodeEvent::Opened(with_draft)))
+        .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let conflict = request(
+        cx,
+        &events,
+        &commands,
+        snapshot["revision"].as_str(),
+        UiRequest::SendCode {
+            session: Some("code-draft".into()),
+            text: "A different message".into(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(conflict.code, ErrorCode::InvalidRequest);
+    assert!(conflict.message.contains("draft"));
+    let after = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    assert_eq!(after["active_tab"], snapshot["active_tab"]);
+
     events
         .send_blocking(Event::Code(CodeEvent::Opened(session)))
         .unwrap();
