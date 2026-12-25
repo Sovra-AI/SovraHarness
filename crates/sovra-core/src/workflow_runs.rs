@@ -49,6 +49,10 @@ pub const MAX_NOT_RUN_SHOWN: usize = 50;
 pub const MAX_QUESTIONS_SHOWN: usize = 100;
 /// The longest name one press of **Run** may carry.
 pub const MAX_PRESS_BYTES: usize = 128;
+/// How many tries of one workflow may be going at once.
+pub const MAX_TRIES_AT_ONCE: usize = 3;
+/// How many tries of one workflow are started in one day.
+pub const MAX_TRIES_A_DAY: usize = 100;
 
 // ---------------------------------------------------------------------------
 // Commands
@@ -310,6 +314,36 @@ pub fn may_try_now(
         reason: "This workflow is not ready to be tried. Fix what is listed here first.".to_owned(),
         to_fix,
     })
+}
+
+/// The tries of one workflow there are already.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TriesSoFar {
+    /// Started and not ended.
+    pub going: usize,
+    /// Started since the person's day began, ended or not.
+    pub today: usize,
+}
+
+/// Whether one more try of a workflow may start beside those there are.
+///
+/// A try counts toward none of the workflow's own limits, so it has these of
+/// its own: a button that is stuck, or a phone that sends the same thing over
+/// and over, does not start them without end.
+pub fn room_for_a_try(so_far: TriesSoFar) -> Result<(), String> {
+    if so_far.going >= MAX_TRIES_AT_ONCE {
+        return Err(format!(
+            "{MAX_TRIES_AT_ONCE} tries of this workflow are still going. Finish or stop one of \
+             them first."
+        ));
+    }
+    if so_far.today >= MAX_TRIES_A_DAY {
+        return Err(format!(
+            "This workflow has been tried {MAX_TRIES_A_DAY} times today, and that is the most in \
+             one day. Try it again tomorrow."
+        ));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

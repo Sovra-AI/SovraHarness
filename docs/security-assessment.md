@@ -997,7 +997,11 @@ Three of these only put another back and cannot be steps.
   `a_late_answer_is_refused_and_silence_stays_a_no`.
 - **One event starts one run**, and each workflow has limits on steps, time and runs in
   a day. Tests: `the_same_event_delivered_twenty_times_at_once_starts_one_run`,
-  `the_daily_limit_puts_a_run_on_the_not_run_list_until_the_next_day`.
+  `the_daily_limit_puts_a_run_on_the_not_run_list_until_the_next_day`. A trial counts
+  toward none of these and has limits of its own: three of one workflow at once and a
+  hundred in a day. Tests:
+  `only_so_many_tries_of_a_workflow_go_at_once_and_a_press_sent_twice_is_not_one_more`,
+  `only_so_many_tries_of_a_workflow_start_in_one_day`.
 - **A stop that is saved holds.** Tests:
   `turning_a_workflow_off_stops_its_runs_and_no_new_one_starts`,
   `stopping_everything_stops_every_run_and_refuses_starts_until_resumed`,

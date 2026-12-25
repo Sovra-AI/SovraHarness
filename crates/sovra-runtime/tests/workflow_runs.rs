@@ -17,7 +17,7 @@ use sovra_core::workflow_desk::{
     WorkflowView,
 };
 use sovra_core::workflow_runs::{
-    MAX_RUNS_SHOWN, QuestionKind, QuestionRow, RunAsked, RunRefusal, RunsState, StartAnswer,
+    MAX_RUNS_SHOWN, MAX_TRIES_A_DAY, MAX_TRIES_AT_ONCE, QuestionKind, QuestionRow, RunAsked, RunRefusal, RunsState, StartAnswer,
     StopWhat, TryAnswer, WorkflowCommand, WorkflowEvent,
 };
 use sovra_core::workflows::{
@@ -2246,6 +2246,25 @@ fn asking_steps() -> Vec<Step> {
     vec![say("first", "Starting"), ask("ask"), say("last", "Done")]
 }
 
+/// Reads a text file in a folder. The script says what is in it.
+fn read_a_file(name: &str) -> Step {
+    let folder = if cfg!(windows) {
+        "C:\\Users\\Sam\\Inbox"
+    } else {
+        "/home/sam/Inbox"
+    };
+    Step::Do(DoStep {
+        id: StepId::from(name),
+        action: ActionName::from("files.read_text"),
+        connection: None,
+        inputs: [
+            ("file".to_owned(), Input::Value(Value::text("list.txt"))),
+            ("folder".to_owned(), Input::Value(Value::text(folder))),
+        ]
+        .into(),
+    })
+}
+
 /// Waits for something on the test's own disk, which tells nobody.
 fn wait_for(what: &str, ready: impl Fn() -> bool) {
     let given_up = std::time::Instant::now() + Duration::from_secs(30);
@@ -2511,22 +2530,7 @@ fn a_try_that_ends_while_its_store_is_busy_is_shown_and_noted_once_it_is_not() {
     let computer = Computer::new();
     let gate = computer.script.hold_reads();
     let mut screen = computer.start();
-    let folder = if cfg!(windows) {
-        "C:\\Users\\Sam\\Inbox"
-    } else {
-        "/home/sam/Inbox"
-    };
-    let read = Step::Do(DoStep {
-        id: StepId::from("read"),
-        action: ActionName::from("files.read_text"),
-        connection: None,
-        inputs: [
-            ("file".to_owned(), Input::Value(Value::text("list.txt"))),
-            ("folder".to_owned(), Input::Value(Value::text(folder))),
-        ]
-        .into(),
-    });
-    let made = screen.build("Read it", vec![read, say("last", "Done")]);
+    let made = screen.build("Read it", vec![read_a_file("read"), say("last", "Done")]);
     let run = screen.tried(&made, "try-1");
     let reading = run.clone();
     screen.until("the try to be shown reading", move |screen| {
@@ -2590,5 +2594,149 @@ fn a_try_the_desk_cannot_write_down_does_not_count_and_the_person_is_told() {
     saved.break_writes(false);
     let tried = screen.try_it(&now);
     assert!(screen.turn_on(&tried).on);
+    screen.close();
+}
+
+/// Presses **Try it** and gives back why nothing was tried.
+fn not_tried(screen: &mut Screen, view: &WorkflowView, press: &str) -> String {
+    screen.send(WorkflowCommand::TryNow {
+        workflow: view.id.clone(),
+        seen: view.hash,
+        press: press.into(),
+        by: PersonAt::ThisComputer,
+    });
+    let refused = screen.refusal();
+    assert_eq!(refused.asked, RunAsked::Try);
+    assert_eq!(refused.press.as_deref(), Some(press));
+    refused.reason
+}
+
+#[test]
+fn only_so_many_tries_of_a_workflow_go_at_once_and_a_press_sent_twice_is_not_one_more() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("Stuck button");
+    // Many presses at once: only so many tries start, and the rest are told
+    // why, in words.
+    let presses = MAX_TRIES_AT_ONCE + 5;
+    for index in 0..presses {
+        screen.send(WorkflowCommand::TryNow {
+            workflow: on.id.clone(),
+            seen: on.hash,
+            press: format!("try-{index}"),
+            by: PersonAt::ThisComputer,
+        });
+    }
+    let answers: Vec<Result<(String, RunId), String>> = (0..presses)
+        .map(|_| {
+            screen.next(|event| match event {
+                WorkflowEvent::TryAnswered { press, answer, .. } => {
+                    Some(Ok((press.clone(), answer.run().clone())))
+                }
+                WorkflowEvent::Refused(refusal) => Some(Err(refusal.reason.clone())),
+                _ => None,
+            })
+        })
+        .collect();
+    let started: Vec<(String, RunId)> = answers
+        .iter()
+        .filter_map(|answer| answer.clone().ok())
+        .collect();
+    assert_eq!(started.len(), MAX_TRIES_AT_ONCE);
+    for refused in answers.iter().filter_map(|answer| answer.as_ref().err()) {
+        assert_eq!(
+            refused,
+            "3 tries of this workflow are still going. Finish or stop one of them first."
+        );
+    }
+
+    // A press that did start one is told which, room or none.
+    let (press, run) = started[0].clone();
+    screen.send(WorkflowCommand::TryNow {
+        workflow: on.id.clone(),
+        seen: on.hash,
+        press,
+        by: PersonAt::ThisComputer,
+    });
+    let again = screen.next(|event| match event {
+        WorkflowEvent::TryAnswered { answer, .. } => Some(answer.clone()),
+        _ => None,
+    });
+    assert_eq!(again, TryAnswer::AlreadyStarted { run: run.clone() });
+
+    // Another workflow is tried, and this one is run for real, as ever.
+    let other = screen.build("Another", vec![say("hello", "Hello")]);
+    let of_other = screen.tried(&other, "try-0");
+    ended_watch(&mut screen, &of_other);
+    screen.started(&on, "press-1");
+
+    // One of them stopped, there is room for one more.
+    screen.send(WorkflowCommand::StopRun {
+        run: run.clone(),
+        by: PersonAt::ThisComputer,
+    });
+    screen.next(|event| match event {
+        WorkflowEvent::Stopped { stopped, .. } => stopped.contains(&run).then_some(()),
+        _ => None,
+    });
+    screen.send(WorkflowCommand::OpenRun { run: run.clone() });
+    ended_watch(&mut screen, &run);
+    screen.tried(&on, "try-after");
+    not_tried(&mut screen, &on, "try-too-many");
+    screen.close();
+}
+
+#[test]
+fn only_so_many_tries_of_a_workflow_start_in_one_day() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let made = screen.build("Tried all day", vec![say("hello", "Hello")]);
+    // The first of these lets it be turned on.
+    for index in 0..MAX_TRIES_A_DAY {
+        let run = screen.tried(&made, &format!("try-{index}"));
+        ended_watch(&mut screen, &run);
+    }
+    assert_eq!(
+        not_tried(&mut screen, &made, "one-too-many"),
+        "This workflow has been tried 100 times today, and that is the most in one day. Try it \
+         again tomorrow."
+    );
+    assert_eq!(computer.disk.runs().len(), MAX_TRIES_A_DAY);
+    // It is turned on and run as ever: tries use up none of its runs.
+    let now = opened(&mut screen, &made.id);
+    let on = screen.turn_on(&now);
+    let run = screen.started(&on, "press-1");
+    screen.ended(&run);
+    assert_eq!(computer.script.said(), ["Hello"]);
+    screen.close();
+}
+
+#[test]
+fn a_run_that_ends_while_its_store_is_busy_is_shown_as_ended_once_it_is_not() {
+    let computer = Computer::new();
+    let gate = computer.script.hold_reads();
+    let mut screen = computer.start();
+    let made = screen.build("Read it for real", vec![read_a_file("read")]);
+    // The try before it is turned on reads too, and is let go at once.
+    gate.notify_one();
+    let on = screen.turn_on(&made);
+    let run = screen.started(&on, "press-1");
+    screen.until("the run to be shown reading", |screen| {
+        screen
+            .runs
+            .watched
+            .as_ref()
+            .filter(|watched| watched.run == run && watched.steps[0].state == StepState::Running)
+            .map(|_| ())
+    });
+    computer.disk.break_loads(true);
+    gate.notify_one();
+    wait_for("the run to end", || {
+        kinds(&computer.disk, &run).last() == Some(&"ended")
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    computer.disk.break_loads(false);
+    // No notice comes any more, and nobody asks.
+    screen.ended(&run);
     screen.close();
 }

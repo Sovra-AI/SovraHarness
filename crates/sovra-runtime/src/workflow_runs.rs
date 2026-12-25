@@ -36,11 +36,13 @@ use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
     MAX_NOT_RUN_SHOWN, MAX_QUESTIONS_SHOWN, MAX_RUNS_SHOWN, NotRunRow, QuestionRow, RunRow,
     RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat, TryAnswer, WorkflowCommand,
-    WorkflowEvent, WorkflowRuns as ListedRuns, may_run_now, may_try_now, press_is_sound,
+    TriesSoFar, WorkflowEvent, WorkflowRuns as ListedRuns, may_run_now, may_try_now,
+    press_is_sound, room_for_a_try,
 };
 use sovra_core::workflows::{
-    ActionCatalogue, ActionRunner, OpenWait, RunCursor, RunId, RunListing, RunProgress, RunSummary,
-    Who, WorkflowError, WorkflowId, WorkflowStore, builtin_actions, runner_gaps, trial_result,
+    ActionCatalogue, ActionRunner, MAX_RUNS_LISTED, OpenWait, RunCursor, RunId, RunListing,
+    RunProgress, RunSummary, TriggerEventId, Who, WorkflowError, WorkflowId, WorkflowStore,
+    builtin_actions, runner_gaps, trial_result,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
@@ -219,21 +221,24 @@ impl WorkflowRuns {
         let settings = services
             .as_ref()
             .map_or_else(DriverSettings::default, |services| services.settings);
+        let parts = Parts {
+            desk,
+            definitions,
+            events: events.clone(),
+            catalogue: Arc::new(builtin_actions()),
+            clock: WorkflowClock::system(crate::local_zone),
+            one_try_at_a_time: Arc::default(),
+        };
         let driver = match services {
             Some(services) => {
-                handle.spawn(bring_up(services, Arc::clone(&definitions), ready));
+                handle.spawn(bring_up(services, parts.clone(), ready));
                 Driver::Starting
             }
             None => Driver::Absent(NOT_SET_UP),
         };
         let service = Service {
             driver,
-            parts: Parts {
-                desk,
-                definitions,
-                events: events.clone(),
-                catalogue: Arc::new(builtin_actions()),
-            },
+            parts,
             watched: None,
             listed: None,
             marked: Marked::default(),
@@ -282,7 +287,7 @@ impl WorkflowRuns {
 /// without workflows until it is restarted.
 async fn bring_up(
     services: BringUp,
-    definitions: Arc<DeskDefinitions>,
+    parts: Parts,
     ready: oneshot::Sender<Result<Up, &'static str>>,
 ) {
     let BringUp {
@@ -307,8 +312,8 @@ async fn bring_up(
         store: Arc::clone(&store),
         runner,
         catalogue,
-        definitions,
-        clock: WorkflowClock::system(crate::local_zone),
+        definitions: parts.definitions.clone(),
+        clock: parts.clock.clone(),
         settings,
     };
     loop {
@@ -367,6 +372,11 @@ struct Parts {
     definitions: Arc<DeskDefinitions>,
     events: Sender<Event>,
     catalogue: Arc<ActionCatalogue>,
+    /// The clock the driver runs by.
+    clock: WorkflowClock,
+    /// Held from counting the tries there are to starting one more, so two
+    /// presses at once are not both counted as the last there is room for.
+    one_try_at_a_time: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Parts {
@@ -779,9 +789,13 @@ impl Service {
             | WorkflowCommand::ResumeEverything
             | WorkflowCommand::Answer { .. }
             | WorkflowCommand::FinishWaitNow { .. }) => {
+                let Some(store) = self.store.clone() else {
+                    return;
+                };
                 let parts = self.parts.clone();
-                self.jobs
-                    .spawn(async move { carry_out(&parts, &driver, command).await });
+                self.jobs.spawn(async move {
+                    carry_out(&parts, &driver, store.as_ref(), command).await
+                });
             }
         }
     }
@@ -1178,7 +1192,12 @@ async fn standing(driver: &WorkflowDriver, open: &[OpenWait]) -> Result<RunsStan
 // ---------------------------------------------------------------------------
 
 /// Carries out one command that changes something, and tells how it went.
-async fn carry_out(parts: &Parts, driver: &WorkflowDriver, command: WorkflowCommand) -> After {
+async fn carry_out(
+    parts: &Parts,
+    driver: &WorkflowDriver,
+    store: &dyn WorkflowStore,
+    command: WorkflowCommand,
+) -> After {
     let mut after = After::default();
     let told = match &command {
         WorkflowCommand::RunNow {
@@ -1209,7 +1228,7 @@ async fn carry_out(parts: &Parts, driver: &WorkflowDriver, command: WorkflowComm
             press,
             by: _,
         } => {
-            let told = try_now(parts, driver, &command, workflow, *seen, press).await;
+            let told = try_now(parts, driver, store, &command, workflow, *seen, press).await;
             if let WorkflowEvent::TryAnswered { answer, .. } = &told {
                 after.watch = Some(answer.run().clone());
                 // A press that had already started its try adds none: that
@@ -1358,6 +1377,7 @@ async fn run_now(
 async fn try_now(
     parts: &Parts,
     driver: &WorkflowDriver,
+    store: &dyn WorkflowStore,
     command: &WorkflowCommand,
     workflow: &WorkflowId,
     seen: sovra_core::workflows::DefinitionHash,
@@ -1385,6 +1405,17 @@ async fn try_now(
     if let Err(not_yet) = may_try_now(view.hash, seen, &view.report) {
         return WorkflowEvent::Refused(command.refused_until(not_yet));
     }
+    let _one = parts.one_try_at_a_time.lock().await;
+    match tries_so_far(parts, driver, store, workflow, press).await {
+        Ok(Some(so_far)) => {
+            if let Err(why) = room_for_a_try(so_far) {
+                return WorkflowEvent::Refused(command.refused(why));
+            }
+        }
+        // This press has its try already, and is told which one it is.
+        Ok(None) => {}
+        Err(error) => return not_done(command, &error, false),
+    }
     let request = TrialRequest {
         definition: Arc::new(view.definition),
         press: press.to_owned(),
@@ -1400,6 +1431,59 @@ async fn try_now(
         workflow: workflow.clone(),
         press: press.to_owned(),
         answer,
+    }
+}
+
+/// How many tries of a workflow are going, and how many were started today.
+/// `None` when `press` has started one of them: the same press again adds
+/// none, so there is nothing to have room for.
+async fn tries_so_far(
+    parts: &Parts,
+    driver: &WorkflowDriver,
+    store: &dyn WorkflowStore,
+    workflow: &WorkflowId,
+    press: &str,
+) -> Result<Option<TriesSoFar>, DriverError> {
+    let this_press = TriggerEventId::trying(press);
+    let mut so_far = TriesSoFar::default();
+    // One that is going may have started days ago, so these are not looked
+    // for among today's.
+    for (run, of) in driver.runs_in_progress().await? {
+        if of != *workflow {
+            continue;
+        }
+        let snapshot = driver.run(&run).await?;
+        if !snapshot.trial {
+            continue;
+        }
+        if snapshot.state.trigger() == Some(&this_press) {
+            return Ok(None);
+        }
+        so_far.going += 1;
+    }
+    let today = parts.clock.day_start(parts.clock.now());
+    let mut after: Option<RunCursor> = None;
+    loop {
+        let page = store
+            .list_runs(workflow, MAX_RUNS_LISTED, after.as_ref())
+            .await?;
+        let tries = page
+            .iter()
+            .filter(|listing| listing.trial && listing.started_at >= today);
+        for listing in tries {
+            if listing.trigger == this_press {
+                return Ok(None);
+            }
+            so_far.today += 1;
+        }
+        // The newest come first, so the first page that reaches back before
+        // today is the last one with any of today's on it.
+        match page.last() {
+            Some(last) if page.len() == MAX_RUNS_LISTED && last.started_at >= today => {
+                after = Some(last.cursor());
+            }
+            Some(_) | None => return Ok(Some(so_far)),
+        }
     }
 }
 

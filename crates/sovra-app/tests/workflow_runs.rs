@@ -1443,12 +1443,13 @@ fn tries_and_runs_are_listed_page_by_page_on_the_real_database_and_after_a_resta
     };
     sovra.see_through(&real);
     let tries: Vec<RunId> = (0..MAX_RUNS_SHOWN + 2)
-        .map(|index| sovra.trying(&on, &format!("try-{index}")))
+        .map(|index| {
+            let run = sovra.trying(&on, &format!("try-{index}"));
+            sovra.see_through(&run);
+            run
+        })
         .collect();
     let all = tries.len() + 2;
-    sovra.until("every try to end", |_, sovra| {
-        (sovra.runs.standing.in_progress == 0).then_some(())
-    });
     let rows = sovra.every_run(&on, all);
     assert_eq!(rows.len(), all);
     let marked: Vec<&RunId> = rows

@@ -1600,8 +1600,8 @@ says who proposes it (`Proposer`), and `decide` is the whole rule:
 - **That first turn-on says so.** `WorkflowView::helper_built` is true for a
   workflow that was never turned on and that the helper made or changed,
   since its last kept version or in a version kept before. A screen then
-  says that the helper built parts of it. The first version's note names the
-  helper as well.
+  says that the helper built parts of it. The note of the version the
+  helper's changes end up in names the helper as well.
 
 - **A suggestion** is shown with what it would widen and the workflow in
   sentences before and after. Only the person accepts or declines it.
@@ -2894,6 +2894,13 @@ off, one that was never on and one that is on are all tried the same way.
   press unless `seen`, the hash on screen, is the working copy's hash, and
   the checker's report on it has no errors. Then the driver's `start_trial`
   is handed that copy.
+- **Tries have a bound of their own**, because they count toward none of the
+  workflow's limits: at most three of one workflow going at once
+  (`MAX_TRIES_AT_ONCE`) and a hundred started in one day (`MAX_TRIES_A_DAY`),
+  counted from the start of the person's own day. `room_for_a_try` is the
+  rule. The service counts the tries in the store and starts one more under
+  one lock, so many presses at once are not each the last there is room for.
+  A press that has its try already is told which one, room or none.
 - **A press that starts a try also watches it**, as a press of **Run** does.
 - **Watching is `OpenRun` and `Run`, as for any run.** `RunWatch` says
   `trial`, so a screen heads the whole run **Simulated**. A step that was
@@ -2935,6 +2942,8 @@ off, one that was never on and one that is on are all tried the same way.
 | The press cannot be told from another | Refused: "Sovra could not tell this press of Try it from another. Press Try it again." |
 | What is on screen is not the workflow as it is now | Refused: "This workflow has changed since you last looked at it. Look at it again, then try it." |
 | The checker has something to fix | Refused: "This workflow is not ready to be tried. Fix what is listed here first.", with `RunRefusal::to_fix` holding the checker's sentences, five at most and then a count |
+| Three tries of it are still going | Refused: "3 tries of this workflow are still going. Finish or stop one of them first." |
+| It was tried a hundred times today | Refused: "This workflow has been tried 100 times today, and that is the most in one day. Try it again tomorrow." |
 | Everything is stopped | Refused, in the driver's words: "Every workflow is stopped until you let them run again, so Sovra did not try this one." |
 | The workflow is not there | Refused, in the desk's words |
 

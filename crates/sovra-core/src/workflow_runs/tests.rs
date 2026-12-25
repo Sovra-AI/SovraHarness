@@ -702,6 +702,28 @@ fn what_is_listed_to_fix_is_bounded() {
 }
 
 #[test]
+fn only_so_many_tries_go_at_once_and_start_in_a_day() {
+    let so_far = |going, today| room_for_a_try(TriesSoFar { going, today });
+    assert_eq!(so_far(0, 0), Ok(()));
+    assert_eq!(so_far(MAX_TRIES_AT_ONCE - 1, MAX_TRIES_A_DAY - 1), Ok(()));
+    assert_eq!(
+        so_far(MAX_TRIES_AT_ONCE, 3).unwrap_err(),
+        "3 tries of this workflow are still going. Finish or stop one of them first."
+    );
+    assert_eq!(
+        so_far(0, MAX_TRIES_A_DAY).unwrap_err(),
+        "This workflow has been tried 100 times today, and that is the most in one day. Try it \
+         again tomorrow."
+    );
+    // What the person can do something about now is said first.
+    assert!(
+        so_far(MAX_TRIES_AT_ONCE + 5, MAX_TRIES_A_DAY + 5)
+            .unwrap_err()
+            .contains("stop one of them")
+    );
+}
+
+#[test]
 fn the_new_commands_say_what_they_are_about_and_a_try_has_its_sentences() {
     let finish = WorkflowCommand::FinishWaitNow {
         run: run("r1"),
