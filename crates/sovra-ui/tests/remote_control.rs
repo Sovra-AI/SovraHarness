@@ -1169,6 +1169,61 @@ fn atomic_send_chat_submits_multiline_and_bare_skill_with_guards(cx: &mut TestAp
     });
 }
 
+/// A phone asks for a workflow in one message: the Workflows page opens and shows the
+/// words back. The page's own way into Chat leaves the shortcut waiting in the message
+/// box, which is a draft like any other: a message sent over it is refused in words,
+/// and sending the shortcut itself again goes through.
+#[gpui_kit::test]
+fn a_phone_asks_for_a_workflow_in_one_message(cx: &mut TestAppContext) {
+    use sovra_core::NavTab;
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    deliver(cx, &events, RemoteEvent::State(active()));
+    let send = |cx: &mut TestAppContext, text: &str| {
+        let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+        request(
+            cx,
+            &events,
+            &commands,
+            snapshot["revision"].as_str(),
+            UiRequest::SendChat {
+                chat: None,
+                text: text.into(),
+                expect_attachments: false,
+            },
+        )
+    };
+
+    let wanted = "Every Monday, read the sales report and tell me what changed";
+    let reply = send(cx, &format!("/workflows {wanted}")).unwrap();
+    assert_eq!(reply["delivered"], true);
+    assert!(reply.get("notice").is_none(), "{reply}");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Workflows);
+        assert_eq!(window.find("workflows-asked-text").label(), Some(wanted));
+        window.click("workflows-describe", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+    })
+    .unwrap();
+
+    let refused = send(cx, "Every Friday, tidy my downloads").unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidRequest);
+    assert!(refused.message.contains("draft"), "{}", refused.message);
+    let reply = send(cx, "/workflows ").unwrap();
+    assert_eq!(reply["delivered"], true);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Workflows));
+}
+
 #[gpui_kit::test]
 fn atomic_send_code_submits_to_active_session_and_rejects_mismatch(cx: &mut TestAppContext) {
     use sovra_core::code::{CodeCommand, CodeEvent, CodeSessionSummary, PermissionMode};
