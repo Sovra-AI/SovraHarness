@@ -48,6 +48,8 @@ pub const MAX_WORKFLOWS: usize = 500;
 pub const VERSIONS_SHOWN: usize = 50;
 /// The name a workflow has until it is given one.
 pub const UNTITLED: &str = "Untitled workflow";
+/// Said of a workflow that was deleted.
+pub const GONE: &str = "That workflow is no longer here.";
 /// How many of the checker's findings a refusal to turn on spells out.
 const BLOCKERS_SHOWN: usize = 5;
 
@@ -860,6 +862,9 @@ pub struct DeskRecord {
     /// workflow another one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tried: Option<Tried>,
+    /// What it is called under `/`, now and before.
+    #[serde(default, skip_serializing_if = "crate::skills::Shortcuts::is_empty")]
+    pub shortcuts: crate::skills::Shortcuts,
 }
 
 impl DeskRecord {

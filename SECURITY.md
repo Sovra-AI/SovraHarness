@@ -404,6 +404,13 @@ The pane says that there are changes and shows the steps of the version in use b
 steps as they are now, with a word on each line that differs. A difference that no line
 puts into words is not marked. Read the lines before you press **Use this version**.
 
+**Only a person starts one by its name.** A workflow that is on runs when you send its
+shortcut, such as `/morning-summary`, in Sovra or from a paired phone. In an answer of the
+AI, a page, a document or a task in Schedules the same words start nothing. In a chat that
+answers WhatsApp or Telegram they are words for the AI. The shortcut goes through every
+check that **Run** goes through. A workflow never gets the shortcut of a skill, and
+wherever it stands among skills it is marked **Workflow** with its name in quotes.
+
 A yes counts for the version you were shown. If the workflow changes while you are reading
 what it can do or what the helper suggests, your yes is not used, and Sovra asks you to
 look again.

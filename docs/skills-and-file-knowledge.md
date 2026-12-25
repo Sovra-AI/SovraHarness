@@ -56,6 +56,10 @@ WhatsApp.
 3. You can also type `/` in the message box. Use Tab to complete a shortcut,
    then type your request. Press Enter on the full shortcut alone to see help.
 
+Workflows that are on stand in a group of their own, **Your workflows**, each marked
+**Workflow** with its name in quotes. **Run** starts it, and so does its shortcut. See
+[Run a workflow by its name](workflows.md#run-a-workflow-by-its-name).
+
 Press **New Chat** or send `/new` and choose **Start fresh chat**.
 The cursor goes to the empty message box. Send `/help` and choose
 **Browse all skills**. Every new chat also shows an animated reminder

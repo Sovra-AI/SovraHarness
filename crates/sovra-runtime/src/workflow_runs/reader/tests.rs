@@ -304,6 +304,7 @@ impl Sovra {
             true,
             sender.clone(),
             turned_off,
+            crate::workflow_desk::ShortcutLink::pair().1,
             &handle,
         );
         let services = store.map(|store| BringUp {

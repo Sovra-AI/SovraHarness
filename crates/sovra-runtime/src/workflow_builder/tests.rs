@@ -40,6 +40,7 @@ impl Fixture {
             true,
             sender,
             turned_off,
+            crate::workflow_desk::ShortcutLink::pair().1,
             &tokio::runtime::Handle::current(),
         );
         let builders = ChatBuilders::new(desk.reader());

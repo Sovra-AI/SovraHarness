@@ -1477,6 +1477,13 @@ pub fn check_scheduled_skill(
     catalog: &crate::skills::SkillCatalog,
     prompt: &str,
 ) -> Result<(), ScheduleError> {
+    if catalog.names_workflow(prompt) {
+        return Err(ScheduleError(
+            "This starts with the name of a workflow, and a schedule cannot run one. A workflow \
+             has times of its own: open it on Workflows and choose when it starts."
+                .into(),
+        ));
+    }
     match catalog.resolve(prompt) {
         Ok(None) => Ok(()),
         // `/team` hands the request to the person's helpers, as it does in chat.

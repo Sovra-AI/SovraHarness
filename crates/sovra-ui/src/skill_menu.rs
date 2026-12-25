@@ -12,7 +12,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div,
 };
 use sovra_core::NavTab;
-use sovra_core::skills::{Skill, SkillAction, SkillKind, slash_query};
+use sovra_core::skills::{Offered, SkillAction, SkillKind};
 
 use crate::design::{self, SovraStyled as _, TextRole};
 use crate::shell::Shell;
@@ -57,9 +57,9 @@ pub(crate) struct MenuState {
 }
 
 impl Shell {
-    /// The skills the slash menu offers, borrowed from the catalogue: this runs on
-    /// every key press and every frame, so nothing is copied.
-    pub(crate) fn skill_matches(&self, cx: &gpui_kit::App) -> Option<Vec<&Skill>> {
+    /// The skills and workflows the slash menu offers, borrowed from the catalogue: this
+    /// runs on every key press and every frame, so nothing is copied.
+    pub(crate) fn skill_matches(&self, cx: &gpui_kit::App) -> Option<Vec<Offered<'_>>> {
         if self.skill_menu.dismissed || self.skill_menu.help.is_some() {
             return None;
         }
@@ -72,9 +72,14 @@ impl Shell {
         {
             return None;
         }
-        let text = input.value();
-        let query = slash_query(&text, input.cursor())?;
-        Some(self.skills.search(query))
+        self.skills.menu(&input.value(), input.cursor())
+    }
+
+    /// The line the slash menu stands on, which is what Enter and Tab take.
+    pub(crate) fn chosen_under_slash(&self, cx: &gpui_kit::App) -> Option<Offered<'_>> {
+        let offered = self.skill_matches(cx)?;
+        let last = offered.len().checked_sub(1)?;
+        Some(offered[self.skill_menu.selected.min(last)])
     }
 
     /// The first word can also be a helper's handle. Preserve its routing
@@ -204,18 +209,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(matches) = self.skill_matches(cx) else {
-            return false;
-        };
-        let Some(name) = matches
-            .get(
-                self.skill_menu
-                    .selected
-                    .min(matches.len().saturating_sub(1)),
-            )
-            .map(|skill| skill.name.clone())
-        else {
-            return false;
+        let name = match self.chosen_under_slash(cx) {
+            None => return false,
+            Some(Offered::Workflow(workflow)) => {
+                let name = workflow.name.clone();
+                self.stage_workflow_shortcut(&name, window, cx);
+                return true;
+            }
+            Some(Offered::Skill(skill)) => skill.name.clone(),
         };
         // A fully typed project shortcut is already a complete request.
         // Partial names and Tab still autocomplete without invoking the action.
@@ -1065,7 +1066,18 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                             }))
                     }),
             )
-            .children(matches.into_iter().enumerate().map(|(index, skill)| {
+            .children(matches.into_iter().enumerate().map(|(index, offered)| {
+                let skill = match offered {
+                    Offered::Skill(skill) => skill,
+                    Offered::Workflow(workflow) => {
+                        return crate::workflow_shortcuts::menu_line(
+                            workflow,
+                            index,
+                            index == selected,
+                            cx,
+                        );
+                    }
+                };
                 let name = skill.name.clone();
                 design::button(("skill-command", index), "", cx)
                     .ghost()
@@ -1087,6 +1099,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.choose_skill(&name, window, cx);
                     }))
+                    .into_any_element()
             })),
     )
 }
@@ -1100,7 +1113,7 @@ mod tests {
     use gpui_kit::component::{Root, Theme, ThemeMode};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, px, size};
-    use sovra_core::{Command, models::InterfaceScale};
+    use sovra_core::{Command, models::InterfaceScale, skills::Skill};
     use sovra_runtime::Client;
 
     fn viewport(width: f32, height: f32) -> gpui_kit::Size<gpui_kit::Pixels> {
@@ -2544,7 +2557,10 @@ for two";
         let expected = shell.read_with(cx, |shell, cx| {
             let matches = shell.skill_matches(cx).unwrap();
             assert_eq!(shell.skill_menu.selected, matches.len() - 1);
-            format!("/{} ", matches.last().unwrap().name)
+            let Some(Offered::Skill(last)) = matches.last() else {
+                panic!("the last line is a skill");
+            };
+            format!("/{} ", last.name)
         });
         cx.simulate_keystrokes(window.into(), "tab");
         shell.read_with(cx, |shell, cx| {

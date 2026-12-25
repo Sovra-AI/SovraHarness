@@ -102,6 +102,8 @@ mod workflow_editing;
 mod workflow_flow;
 #[path = "styling/workflow_sample.rs"]
 mod workflow_sample;
+#[path = "styling/workflow_shortcuts.rs"]
+mod workflow_shortcuts;
 #[path = "styling/workflow_step_editor.rs"]
 mod workflow_step_editor;
 #[path = "styling/workflow_steps.rs"]

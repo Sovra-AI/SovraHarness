@@ -5,8 +5,21 @@ use sovra_core::Event;
 use sovra_core::skills::{
     Skill, SkillCatalog, SkillCommand, SkillError, SkillEvent, SkillKind, SkillStore,
 };
+use std::collections::BTreeSet;
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, watch};
+
+use sovra_core::skills::WorkflowSkill;
+
+/// What the skills and the workflows tell each other, so that a workflow's shortcut never
+/// has a skill's name.
+pub(crate) struct Shortcuts {
+    /// Every name and alias of a skill. `None` until the skills were read once: a workflow
+    /// is not given a name before that, because the skill it belongs to may be on its way.
+    pub(crate) taken: watch::Sender<Option<BTreeSet<String>>>,
+    /// The workflows that have a shortcut, as the desk last knew them.
+    pub(crate) workflows: watch::Receiver<Arc<Vec<WorkflowSkill>>>,
+}
 
 enum LibraryCommand {
     Skill(SkillCommand),
@@ -23,12 +36,15 @@ pub(crate) struct SkillsRuntime {
     commands: Sender<LibraryCommand>,
     events: Sender<Event>,
     task: tokio::task::JoinHandle<()>,
+    /// Puts the workflows' shortcuts into the catalogue whenever they change.
+    following: tokio::task::JoinHandle<()>,
 }
 
 impl SkillsRuntime {
     pub(crate) fn start(
         store: Option<Arc<dyn SkillStore>>,
         plugin_services: crate::plugins::PluginServices,
+        shortcuts: Shortcuts,
         events: Sender<Event>,
         host_commands: Sender<sovra_core::Command>,
         handle: &tokio::runtime::Handle,
@@ -55,6 +71,16 @@ impl SkillsRuntime {
         });
         let (commands, receiver) = async_channel::bounded(32);
         let catalog = Arc::new(RwLock::new(Arc::new(SkillCatalog::default())));
+        let Shortcuts { taken, workflows } = shortcuts;
+        if resources.is_none() {
+            // Nothing is read from anywhere: the built-in skills are all there are.
+            taken.send_replace(Some(SkillCatalog::default().taken_names()));
+        }
+        let following = handle.spawn(follow_workflows(
+            workflows,
+            Arc::clone(&catalog),
+            events.clone(),
+        ));
         let current = catalog.clone();
         let output = events.clone();
         let task = handle.spawn(async move {
@@ -239,8 +265,14 @@ impl SkillsRuntime {
                         let mut all = sovra_core::skills::builtin_skills();
                         all.extend(listing.skills);
                         match SkillCatalog::new(all.clone()) {
-                            Ok(catalog) => {
-                                *current.write().await = Arc::new(catalog);
+                            Ok(mut catalog) => {
+                                {
+                                    // The skills were read again; the workflows are as they
+                                    // were.
+                                    let mut shown = current.write().await;
+                                    catalog.set_workflows(shown.workflows().to_vec());
+                                    *shown = Arc::new(catalog);
+                                }
                                 let _ = output
                                     .send(Event::Skills(SkillEvent::Loaded {
                                         skills: all,
@@ -268,8 +300,12 @@ impl SkillsRuntime {
                                     .await;
                             }
                         }
+                        say_taken(&taken, &current).await;
                     }
                     Err(error) => {
+                        // The skills that are here are all there will be for now, and the
+                        // workflows do not wait for others.
+                        say_taken(&taken, &current).await;
                         let event = if plugin_command {
                             Event::Plugins(sovra_core::plugins::PluginEvent::Error(
                                 error.to_string(),
@@ -289,6 +325,7 @@ impl SkillsRuntime {
             commands,
             events,
             task,
+            following,
         }
     }
 
@@ -320,6 +357,42 @@ impl SkillsRuntime {
                 .try_send(Event::Plugins(sovra_core::plugins::PluginEvent::Error(
                     "Too many plugin updates are pending. Wait briefly and try again.".into(),
                 )));
+        }
+    }
+}
+
+/// Tells the workflows which names are the skills', when that has changed.
+async fn say_taken(
+    taken: &watch::Sender<Option<BTreeSet<String>>>,
+    catalog: &RwLock<Arc<SkillCatalog>>,
+) {
+    let names = Some(catalog.read().await.taken_names());
+    taken.send_if_modified(|told| {
+        let news = *told != names;
+        if news {
+            *told = names;
+        }
+        news
+    });
+}
+
+/// Keeps the workflows' shortcuts in the catalogue as the desk names them, and says so.
+async fn follow_workflows(
+    mut workflows: watch::Receiver<Arc<Vec<WorkflowSkill>>>,
+    catalog: Arc<RwLock<Arc<SkillCatalog>>>,
+    events: Sender<Event>,
+) {
+    while workflows.changed().await.is_ok() {
+        let now = Arc::clone(&workflows.borrow_and_update());
+        {
+            let mut shown = catalog.write().await;
+            let mut next = SkillCatalog::clone(&shown);
+            next.set_workflows(now.to_vec());
+            *shown = Arc::new(next);
+        }
+        let told = Event::Skills(SkillEvent::Workflows(now.to_vec()));
+        if events.send(told).await.is_err() {
+            return;
         }
     }
 }
@@ -433,6 +506,7 @@ fn update_skill(
 impl Drop for SkillsRuntime {
     fn drop(&mut self) {
         self.task.abort();
+        self.following.abort();
     }
 }
 
