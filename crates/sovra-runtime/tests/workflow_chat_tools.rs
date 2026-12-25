@@ -118,6 +118,14 @@ impl Chat {
 
     /// [`Self::start`], with an AI that can or cannot call tools.
     pub(crate) async fn start_with(tools: bool) -> Self {
+        Self::start_beside(tools, None).await
+    }
+
+    /// [`Self::start_with`], on a computer a phone may be paired with.
+    pub(crate) async fn start_beside(
+        tools: bool,
+        remote_control: Option<sovra_runtime::RemoteConfig>,
+    ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let script: Arc<Mutex<VecDeque<Says>>> = Arc::default();
         let scripted = Arc::clone(&script);
@@ -197,6 +205,7 @@ impl Chat {
                 // A workflow is tried before it is turned on, so the person
                 // in these tests has something to try one with.
                 workflows: Some(crate::workflow_desk::something_to_try_with()),
+                remote_control,
                 ..sovra_runtime::RuntimeServices::default()
             },
         )
