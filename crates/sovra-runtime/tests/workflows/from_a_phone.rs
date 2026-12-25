@@ -20,7 +20,8 @@ use sovra_runtime::{
 };
 
 use super::support::{
-    CrashPoint, Disk, Life, Rig, Store, all_waiting, ask, ended, question, tell, until, workflow,
+    CrashPoint, Disk, Life, Rig, Store, all_waiting, ask, ended, everything_stopped, let_run_again,
+    question, tell, until, workflow,
 };
 use crate::workflow_desk::{Events, recv, stop, try_it, wait_ready};
 
@@ -151,23 +152,22 @@ async fn everything_stopped_from_a_phone_is_remembered_with_the_phone() {
     // The next Sovra knows where it was stopped from, and stops the run that
     // was left as that same stop.
     let driver = rig.driver().await;
-    let report = driver.report().await.unwrap();
-    assert_eq!(report.everything_stopped, Some(Who::Me));
-    assert_eq!(report.everything_stopped_from, Some(phone()));
+    assert_eq!(
+        everything_stopped(&driver).await,
+        Some((Who::Me, Some(phone())))
+    );
     assert_eq!(ended(&driver, &run).await, stopped_from(phone()));
 
-    driver.resume_everything().await.unwrap();
-    let report = driver.report().await.unwrap();
-    assert_eq!(report.everything_stopped, None);
-    assert_eq!(report.everything_stopped_from, None);
+    let_run_again(&driver).await;
+    assert_eq!(everything_stopped(&driver).await, None);
     // At this computer it is remembered as that.
     driver
         .stop_everything(Who::Me, ActedFrom::ThisComputer)
         .await
         .unwrap();
     assert_eq!(
-        driver.report().await.unwrap().everything_stopped_from,
-        Some(ActedFrom::ThisComputer)
+        everything_stopped(&driver).await,
+        Some((Who::Me, Some(ActedFrom::ThisComputer)))
     );
 }
 

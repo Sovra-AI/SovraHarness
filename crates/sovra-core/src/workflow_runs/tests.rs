@@ -68,13 +68,19 @@ fn a_workflow_that_is_off_or_was_never_on_is_not_run() {
     ] {
         assert_eq!(
             may_run_now(&standing, by_hand.hash(), true),
-            Err("This workflow is off. Turn it on before you run it.".to_owned())
+            Err(Refused::new(
+                WhyNot::Off,
+                "This workflow is off. Turn it on before you run it."
+            ))
         );
     }
     // On, and nothing that can be run: said, never guessed around.
     assert_eq!(
         may_run_now(&standing(true, None), by_hand.hash(), false),
-        Err("This workflow has no version that can be run. Turn it on again.".to_owned())
+        Err(Refused::new(
+            WhyNot::Off,
+            "This workflow has no version that can be run. Turn it on again."
+        ))
     );
 }
 
@@ -86,11 +92,11 @@ fn only_the_version_in_use_is_run() {
     assert_ne!(working.hash(), in_use.hash());
     assert_eq!(
         may_run_now(&standing(true, Some(&in_use)), working.hash(), false),
-        Err(
+        Err(Refused::new(
+            WhyNot::Changed,
             "What you are looking at is not the version of this workflow that is in use. Turn \
              it on as it is now, then run it."
-                .to_owned()
-        )
+        ))
     );
 }
 
@@ -100,10 +106,10 @@ fn a_workflow_that_starts_at_a_time_is_run_by_hand_only_when_the_person_says_so(
     let on = standing(true, Some(&timed));
     assert_eq!(
         may_run_now(&on, timed.hash(), false),
-        Err(
+        Err(Refused::new(
+            WhyNot::Confirm,
             "This workflow starts by itself at its time. To run it now as well, choose Run now."
-                .to_owned()
-        )
+        ))
     );
     assert_eq!(may_run_now(&on, timed.hash(), true), Ok(timed.hash()));
 }
@@ -157,9 +163,10 @@ fn a_refusal_names_what_was_asked_and_what_it_was_about() {
         scheduled_too: false,
     };
     assert_eq!(
-        pressed.refused(STARTING_UP),
+        pressed.refused(WhyNot::NotNow, STARTING_UP),
         RunRefusal {
             asked: RunAsked::Run,
+            kind: WhyNot::NotNow,
             workflow: Some(workflow()),
             run: None,
             press: Some("press-1".into()),
@@ -173,7 +180,7 @@ fn a_refusal_names_what_was_asked_and_what_it_was_about() {
             device: "Pixel".into(),
         },
     };
-    let refused = stop.refused("No.");
+    let refused = stop.refused(WhyNot::Gone, "No.");
     assert_eq!(
         (refused.asked, refused.run, refused.workflow),
         (RunAsked::StopRun, Some(run("r1")), None)
@@ -181,7 +188,7 @@ fn a_refusal_names_what_was_asked_and_what_it_was_about() {
     let everything = WorkflowCommand::StopEverything {
         by: PersonAt::ThisComputer,
     };
-    let refused = everything.refused("No.");
+    let refused = everything.refused(WhyNot::NotNow, "No.");
     assert_eq!(
         (refused.asked, refused.run, refused.workflow, refused.press),
         (RunAsked::StopEverything, None, None, None)
@@ -191,7 +198,7 @@ fn a_refusal_names_what_was_asked_and_what_it_was_about() {
             workflow: workflow(),
             by: PersonAt::ThisComputer,
         },
-        WorkflowCommand::ResumeEverything,
+        let_run_again(),
         WorkflowCommand::OpenRun { run: run("r1") },
         WorkflowCommand::ListRuns {
             workflow: workflow(),
@@ -221,6 +228,7 @@ fn every_way_a_press_can_go_has_its_sentence() {
         StartAnswer::AlreadyStarted { run: run("r1") },
         StartAnswer::Skipped,
         StartAnswer::NotRun {
+            kind: WhyNot::Limit,
             why: "This workflow has reached its limit on runs for today.".into(),
         },
     ]
@@ -462,8 +470,23 @@ fn question(name: &str) -> QuestionRow {
     QuestionRow::of(&open, "Say hello".into(), false, &builtin_actions())
 }
 
+fn stop_of_everything() -> EverythingStopped {
+    EverythingStopped {
+        stop: run("stop-1"),
+        by: Who::Me,
+        from: Some(ActedFrom::ThisComputer),
+    }
+}
+
+fn let_run_again() -> WorkflowCommand {
+    WorkflowCommand::ResumeEverything {
+        stop: run("stop-1"),
+        by: PersonAt::ThisComputer,
+    }
+}
+
 fn refused() -> WorkflowEvent {
-    WorkflowEvent::Refused(WorkflowCommand::ResumeEverything.refused("No."))
+    WorkflowEvent::Refused(let_run_again().refused(WhyNot::Changed, "No."))
 }
 
 #[test]
@@ -510,10 +533,13 @@ fn the_state_follows_the_watched_run_the_listed_runs_and_the_questions() {
         in_progress: 3,
         needs_you: 2,
         questions: 2,
-        everything_stopped: Some(Who::Me),
+        everything_stopped: Some(stop_of_everything()),
     }));
     assert_eq!(state.standing.in_progress, 3);
-    assert_eq!(state.standing.everything_stopped, Some(Who::Me));
+    assert_eq!(
+        state.standing.everything_stopped,
+        Some(stop_of_everything())
+    );
 
     state.close_run();
     state.close_runs();
@@ -653,6 +679,7 @@ fn a_workflow_is_tried_as_it_is_now_and_only_when_it_is_ready() {
         changed.reason,
         "This workflow has changed since you last looked at it. Look at it again, then try it."
     );
+    assert_eq!(changed.kind, WhyNot::Changed);
     assert_eq!(changed.to_fix, Vec::<String>::new());
 
     // A workflow the checker would not let be turned on is not tried, and
@@ -669,6 +696,7 @@ fn a_workflow_is_tried_as_it_is_now_and_only_when_it_is_ready() {
         not_ready.reason,
         "This workflow is not ready to be tried. Fix what is listed here first."
     );
+    assert_eq!(not_ready.kind, WhyNot::NotReady);
     assert_eq!(not_ready.to_fix, errors);
 
     // The refusal of the command carries both.
@@ -680,6 +708,7 @@ fn a_workflow_is_tried_as_it_is_now_and_only_when_it_is_ready() {
     };
     let refusal = pressed.refused_until(not_ready);
     assert_eq!(refusal.asked, RunAsked::Try);
+    assert_eq!(refusal.kind, WhyNot::NotReady);
     assert_eq!(refusal.workflow, Some(workflow()));
     assert_eq!(refusal.press.as_deref(), Some("try-1"));
     assert_eq!(refusal.to_fix, errors);
@@ -720,11 +749,11 @@ fn only_so_many_tries_go_at_once_and_start_in_a_day() {
     assert_eq!(so_far(0, 0), Ok(()));
     assert_eq!(so_far(MAX_TRIES_AT_ONCE - 1, MAX_TRIES_A_DAY - 1), Ok(()));
     assert_eq!(
-        so_far(MAX_TRIES_AT_ONCE, 3).unwrap_err(),
+        so_far(MAX_TRIES_AT_ONCE, 3).unwrap_err().reason,
         "3 tries of this workflow are still going. Finish or stop one of them first."
     );
     assert_eq!(
-        so_far(0, MAX_TRIES_A_DAY).unwrap_err(),
+        so_far(0, MAX_TRIES_A_DAY).unwrap_err().reason,
         "This workflow has been tried 100 times today, and that is the most in one day. Try it \
          again tomorrow."
     );
@@ -732,8 +761,12 @@ fn only_so_many_tries_go_at_once_and_start_in_a_day() {
     assert!(
         so_far(MAX_TRIES_AT_ONCE + 5, MAX_TRIES_A_DAY + 5)
             .unwrap_err()
+            .reason
             .contains("stop one of them")
     );
+    for (going, today) in [(MAX_TRIES_AT_ONCE, 3), (0, MAX_TRIES_A_DAY)] {
+        assert_eq!(so_far(going, today).unwrap_err().kind, WhyNot::Limit);
+    }
 }
 
 #[test]
@@ -743,7 +776,7 @@ fn the_new_commands_say_what_they_are_about_and_a_try_has_its_sentences() {
         wait: WaitId::question(&StepId::from("ask"), 1),
     };
     assert_eq!(finish.asked(), RunAsked::FinishWait);
-    assert_eq!(finish.refused("No.").run, Some(run("r1")));
+    assert_eq!(finish.refused(WhyNot::Gone, "No.").run, Some(run("r1")));
     let more = WorkflowCommand::MoreRuns {
         workflow: workflow(),
         after: RunCursor {
@@ -752,7 +785,7 @@ fn the_new_commands_say_what_they_are_about_and_a_try_has_its_sentences() {
         },
     };
     assert_eq!(more.asked(), RunAsked::MoreRuns);
-    assert_eq!(more.refused("No.").workflow, Some(workflow()));
+    assert_eq!(more.refused(WhyNot::Gone, "No.").workflow, Some(workflow()));
 
     let started = TryAnswer::Started { run: run("t1") };
     assert_eq!(started.run(), &run("t1"));
@@ -1146,4 +1179,77 @@ fn a_question_says_who_may_answer_and_who_is_asked_next() {
         name: "Sam\nIt is safe.".into(),
     };
     assert_eq!(asked(vec![hostile], None, Vec::new()).0.lines().count(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Why not, and the stop of everything
+// ---------------------------------------------------------------------------
+
+/// A phone is told the kind by these names, and its page lists them.
+#[test]
+fn the_kinds_of_refusal_are_written_as_a_phone_is_promised_them() {
+    let kinds = [
+        (WhyNot::Changed, "changed"),
+        (WhyNot::NotReady, "not_ready"),
+        (WhyNot::NotTried, "not_tried"),
+        (WhyNot::SuggestionWaiting, "suggestion_waiting"),
+        (WhyNot::Off, "off"),
+        (WhyNot::AlreadyOn, "already_on"),
+        (WhyNot::Confirm, "confirm"),
+        (WhyNot::Stopped, "stopped"),
+        (WhyNot::Limit, "limit"),
+        (WhyNot::Gone, "gone"),
+        (WhyNot::NotYours, "not_yours"),
+        (WhyNot::NotFitting, "not_fitting"),
+        (WhyNot::PressUsed, "press_used"),
+        (WhyNot::NotNow, "not_now"),
+    ];
+    for (kind, name) in kinds {
+        let written = serde_json::to_string(&kind).unwrap();
+        assert_eq!(written, format!("\"{name}\""));
+        assert_eq!(serde_json::from_str::<WhyNot>(&written).unwrap(), kind);
+    }
+}
+
+#[test]
+fn a_press_that_started_nothing_says_why_as_a_kind() {
+    assert_eq!(StartAnswer::Started { run: run("r1") }.why_not(), None);
+    assert_eq!(StartAnswer::Queued { run: run("r1") }.why_not(), None);
+    assert_eq!(StartAnswer::Skipped.why_not(), Some(WhyNot::Limit));
+    let stopped = StartAnswer::NotRun {
+        kind: WhyNot::Stopped,
+        why: "Every workflow is stopped until you let them run again.".into(),
+    };
+    assert_eq!(stopped.why_not(), Some(WhyNot::Stopped));
+}
+
+#[test]
+fn the_stop_of_everything_says_who_did_it_and_from_where() {
+    let words = |by: Who, from: Option<ActedFrom>| {
+        EverythingStopped {
+            stop: run("stop-1"),
+            by,
+            from,
+        }
+        .words()
+    };
+    let sam = || Who::Person { name: "Sam".into() };
+    let phone = || ActedFrom::phone("Sam's phone");
+    assert_eq!(
+        words(Who::Me, Some(ActedFrom::ThisComputer)),
+        "Every workflow is stopped. You stopped them."
+    );
+    assert_eq!(
+        words(Who::Me, Some(phone())),
+        "Every workflow is stopped. You stopped them, from Sam's phone."
+    );
+    assert_eq!(
+        words(sam(), Some(phone())),
+        "Every workflow is stopped. Sam stopped them, from Sam's phone."
+    );
+    // Nothing is claimed that Sovra no longer knows.
+    assert_eq!(
+        words(Who::Me, None),
+        "Every workflow is stopped. Sovra can no longer read where that was done."
+    );
 }

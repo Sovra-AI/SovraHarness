@@ -18,7 +18,8 @@ use sovra_core::workflow_desk::{
 };
 use sovra_core::workflow_runs::{
     MAX_RUNS_SHOWN, MAX_TRIES_A_DAY, MAX_TRIES_AT_ONCE, QuestionKind, QuestionRow, RunAsked,
-    RunRefusal, RunsState, StartAnswer, StopWhat, TryAnswer, WorkflowCommand, WorkflowEvent,
+    RunRefusal, RunsState, StartAnswer, StopWhat, TryAnswer, WhyNot, WorkflowCommand,
+    WorkflowEvent,
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, DefinitionHash,
@@ -518,6 +519,16 @@ impl Screen {
     }
 
     /// The question `run` is waiting on, once the screen shows it.
+    /// Lets workflows run again, by the stop this screen was shown.
+    fn let_run_again(&mut self) {
+        let stopped = self.runs.standing.everything_stopped.clone();
+        let stop = stopped.expect("the screen shows a stop").stop;
+        self.send(WorkflowCommand::ResumeEverything {
+            stop,
+            by: PersonAt::ThisComputer,
+        });
+    }
+
     fn question(&mut self, run: &RunId) -> QuestionRow {
         let run = run.clone();
         self.until("the run to ask", move |screen| {
@@ -893,12 +904,15 @@ fn a_second_run_is_skipped_queued_or_not_run_as_the_workflows_limits_say() {
     // A third today is past the workflow's daily limit: it is not run, and
     // is listed with the reason.
     screen.press(&queueing, "press-5");
-    let StartAnswer::NotRun { why } = screen.start_answer() else {
+    let StartAnswer::NotRun { kind, why } = screen.start_answer() else {
         panic!("the daily limit holds");
     };
     assert_eq!(
-        why,
-        "This workflow has reached its limit on runs for today."
+        (kind, why.as_str()),
+        (
+            WhyNot::Limit,
+            "This workflow has reached its limit on runs for today."
+        )
     );
 
     screen.send(WorkflowCommand::ListRuns {
@@ -1026,7 +1040,7 @@ fn everything_is_stopped_until_the_person_lets_workflows_run_again_and_a_restart
     assert_eq!(not_remembered, None, "it is written down");
     screen.until("everything to be shown as stopped", |screen| {
         let standing = &screen.runs.standing;
-        (standing.everything_stopped == Some(Who::Me) && standing.in_progress == 0).then_some(())
+        (standing.everything_stopped.is_some() && standing.in_progress == 0).then_some(())
     });
 
     // A press now is not run, and says why.
@@ -1034,6 +1048,7 @@ fn everything_is_stopped_until_the_person_lets_workflows_run_again_and_a_restart
     assert_eq!(
         screen.start_answer(),
         StartAnswer::NotRun {
+            kind: WhyNot::Stopped,
             why: "Every workflow is stopped until you let them run again.".into()
         }
     );
@@ -1042,12 +1057,12 @@ fn everything_is_stopped_until_the_person_lets_workflows_run_again_and_a_restart
     // It holds after Sovra is closed and opened again.
     let mut screen = computer.start();
     screen.until("the stop to be there after a restart", |screen| {
-        (screen.runs.standing.everything_stopped == Some(Who::Me)).then_some(())
+        screen.runs.standing.everything_stopped.as_ref().map(|_| ())
     });
     screen.press(&on, "press-3");
     assert!(matches!(screen.start_answer(), StartAnswer::NotRun { .. }));
 
-    screen.send(WorkflowCommand::ResumeEverything);
+    screen.let_run_again();
     screen.next(|event| matches!(event, WorkflowEvent::Resumed).then_some(()));
     screen.until("workflows to be let run again", |screen| {
         screen
@@ -1382,7 +1397,10 @@ fn a_command_that_arrives_before_the_driver_is_up_is_told_to_try_again() {
         WorkflowCommand::StopEverything {
             by: PersonAt::ThisComputer,
         },
-        WorkflowCommand::ResumeEverything,
+        WorkflowCommand::ResumeEverything {
+            stop: RunId::from("r"),
+            by: PersonAt::ThisComputer,
+        },
         WorkflowCommand::OpenRun {
             run: RunId::from("r"),
         },
@@ -1895,7 +1913,7 @@ fn a_workflow_is_not_tried_when_it_changed_is_not_ready_or_everything_is_stopped
     assert_eq!(computer.real_runs(), Vec::new(), "nothing was tried or run");
 
     // Once workflows may run again, the same press works.
-    screen.send(WorkflowCommand::ResumeEverything);
+    screen.let_run_again();
     screen.until("workflows to run again", |screen| {
         screen
             .runs
