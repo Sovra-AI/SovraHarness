@@ -1055,6 +1055,50 @@ fn a_try_that_a_person_ended_early_has_nothing_to_fix() {
     }
 }
 
+/// In a try a yes does nothing. In a real run it does what the question
+/// covers, so nobody is ever told there to answer yes.
+#[test]
+fn a_real_run_that_ended_by_a_no_never_says_to_answer_yes() {
+    let sam = Who::Person {
+        name: "Sam".to_owned(),
+    };
+    let phone = ActedFrom::phone("Sam's phone");
+    for (by, from) in [
+        (Who::Me, ActedFrom::ThisComputer),
+        (Who::Me, phone.clone()),
+        (sam, phone),
+    ] {
+        let mut definition = asked_first("message.send");
+        let Some(Step::AskMeFirst(ask)) = definition.steps.first_mut() else {
+            panic!("the first step asks");
+        };
+        ask.who = vec![by.clone()];
+        let said = |state: &RunState| {
+            format!(
+                "{:?} {:?} {:?} {:?}",
+                state.outcome().unwrap().words(),
+                run_view(state, &definition, &LocalZone::utc()),
+                trial_result(state, &definition),
+                trial_notes(state, &definition),
+            )
+        };
+        let mut real = Sim::new(definition.clone());
+        let wait = real.open_wait();
+        no_from(by.clone(), from.clone())(&mut real, &wait);
+        real.outcome();
+        assert_eq!(trial_result(&real.state(), &definition), None);
+        let real = said(&real.state());
+        assert!(real.contains("said no"), "{real}");
+        for told in ["answer yes", "The try", "Try it again", "ended early"] {
+            assert!(!real.contains(told), "{told}: {real}");
+        }
+        // A try of the same workflow, ended by the same no, does say it.
+        let tried = ended_early(definition.clone(), no_from(by, from));
+        let tried = said(&tried.state());
+        assert!(tried.contains("Try it again and answer yes"), "{tried}");
+    }
+}
+
 /// A fault is there to be fixed, whoever ended the try, and counts first.
 #[test]
 fn a_fault_in_a_try_that_ended_early_is_still_named_as_one() {
