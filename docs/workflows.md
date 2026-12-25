@@ -84,7 +84,11 @@ You can type in the workflow's chat like in any other.
 
 There is no Save button. Every change is saved as you make it, and the pane
 says "Saved." after each one. Closing the pane loses nothing: open the
-workflow again from the Workflows page.
+workflow again from the Workflows page. If you typed something that is not
+saved yet, closing the pane saves it first, or asks you about it when it
+cannot be saved. If you open another workflow instead, what you typed is
+there again when you come back to this one, until you close Sovra or sign
+out.
 
 Only one pane sits beside the chat. If you open a screen or the code panel
 while a workflow is open, the one you opened last is shown, and the workflow
@@ -226,7 +230,14 @@ Under it, each thing the step needs has its name, **(needed)** or
 Typing is saved when you press Enter or leave the box. Until then the box says
 "Not saved yet". If what you typed cannot be used, the reason is shown under
 the box and nothing is changed. If Sovra refuses a change, the reason is shown
-under the field you changed, and the field goes back to what it was.
+under the field you changed, and the field goes back to what it was. If you
+have already gone on to another step, the reason is shown at the top of that
+one, starting with which step it is about.
+
+Sovra's helper may change the workflow while you are typing. Your words stay
+in the box, and a line under it says what the box holds now and that your
+words replace it when you save them. If the step you have open is taken out,
+its form closes and the line under the workflow's name says so.
 
 A question, an **If**, a **Wait** and a **Stop** are filled in the same way:
 what to ask and who may answer, what to look at and what to compare it with,
@@ -271,6 +282,11 @@ computer where you could not see it. The same box is shown instead.
 A folder that cannot be used is not saved, and the step says why: for
 example that there is no folder there, or that Sovra could not find it in
 time on a slow or unplugged disk. Choose again to try once more.
+
+You can choose the next folder while Sovra is still looking at the last one.
+If you choose twice for the same thing, the last choice counts. Closing the
+step waits until Sovra has looked, so that you see it if a folder cannot be
+used.
 
 ### When it starts
 

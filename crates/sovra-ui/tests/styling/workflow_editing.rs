@@ -1151,6 +1151,448 @@ fn a_folder_is_chosen_in_the_computers_own_folder_window_and_its_real_place_is_k
     });
 }
 
+/// `mv` (1) moves a file from one folder into another, both still to choose.
+fn moves_a_file() -> Model {
+    Model::new(
+        "w1",
+        "Morning summary",
+        &[
+            add(
+                0,
+                act(
+                    "mv",
+                    BuiltinAction::FilesMove,
+                    &[
+                        ("file", text("invoice.pdf")),
+                        ("from", blank("Folder to move from?")),
+                        ("into", blank("Folder to move into?")),
+                    ],
+                ),
+            ),
+            add(1, note("note")),
+            add(2, wait("pause")),
+        ],
+    )
+}
+
+/// Chooses `location` for `input` in the computer's folder window, and
+/// returns the number of the look-up that follows.
+fn choose(desk: &Desk, cx: &mut TestAppContext, input: &str, location: &str) -> u64 {
+    let button = format!("workflow-step-choose-{input}");
+    desk.with(cx, |window, cx| window.click(button, cx));
+    let chosen = PathBuf::from(location);
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    settle(cx);
+    let (request, asked) = asked_for_folder(desk);
+    assert_eq!(asked, location);
+    request
+}
+
+fn folder_given(input: &str, location: &str) -> Vec<Edit> {
+    vec![Edit::SetInput {
+        step: step("mv"),
+        input: input.to_owned(),
+        give: text(location),
+    }]
+}
+
+/// A change Sovra's helper makes at once, as the desk tells it.
+fn by_helper(model: &mut Model, edits: &[Edit]) -> DeskEvent {
+    let DeskEvent::Changed {
+        view,
+        change,
+        widened,
+        ..
+    } = model.edit(edits)
+    else {
+        panic!("an edit is told as a change");
+    };
+    DeskEvent::Changed {
+        view,
+        change,
+        by: Proposer::Helper,
+        widened,
+    }
+}
+
+#[gpui_kit::test]
+fn two_folders_can_be_looked_for_at_once_and_only_the_last_choice_counts(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Dark);
+    let mut model = moves_a_file();
+    desk.open(cx, &model);
+    show_steps(&desk, cx);
+    open_from_list(&desk, cx, "mv");
+
+    // Each input has its own look-up, whichever is answered first.
+    let from = choose(&desk, cx, "from", "/home/sam/Inbox");
+    let into = choose(&desk, cx, "into", "/home/sam/Paid");
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-step-folder-from-looking"));
+        assert!(there(window, "workflow-step-folder-into-looking"));
+    });
+    desk.tell(cx, folder_answer(into, Ok("/home/sam/Paid")));
+    let edits = folder_given("into", "/home/sam/Paid");
+    assert_eq!(sent_edits(&desk, &model), edits);
+    desk.tell(cx, model.edit(&edits));
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-step-folder-from-looking"));
+        assert!(!there(window, "workflow-step-folder-into-looking"));
+    });
+    desk.tell(cx, folder_answer(from, Ok("/home/sam/Inbox")));
+    let edits = folder_given("from", "/home/sam/Inbox");
+    assert_eq!(sent_edits(&desk, &model), edits);
+    desk.tell(cx, model.edit(&edits));
+
+    // For one input the last choice counts, though the first is found later.
+    let older = choose(&desk, cx, "into", "/media/slow/Old");
+    let newer = choose(&desk, cx, "into", "/home/sam/New");
+    desk.tell(cx, folder_answer(newer, Ok("/home/sam/New")));
+    let edits = folder_given("into", "/home/sam/New");
+    assert_eq!(sent_edits(&desk, &model), edits);
+    desk.tell(cx, model.edit(&edits));
+    desk.tell(cx, folder_answer(older, Ok("/media/slow/Old")));
+    assert_eq!(desk.sent(), [], "a choice that was replaced is let go");
+
+    // Leaving it for later while it is being looked for is the last choice.
+    let given_up = choose(&desk, cx, "into", "/media/slow/Old");
+    desk.with(cx, |window, cx| {
+        window.click("workflow-step-later-into", cx)
+    });
+    let edits = sent_edits(&desk, &model);
+    desk.tell(cx, model.edit(&edits));
+    desk.tell(cx, folder_answer(given_up, Ok("/media/slow/Old")));
+    assert_eq!(desk.sent(), []);
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-step-folder-into"),
+            "Not chosen yet."
+        );
+        assert!(!there(window, "workflow-step-folder-into-looking"));
+    });
+}
+
+#[gpui_kit::test]
+fn an_open_folder_window_is_said_and_close_waits_for_the_folder(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Light);
+    let mut model = moves_a_file();
+    desk.open(cx, &model);
+    show_steps(&desk, cx);
+    open_from_list(&desk, cx, "mv");
+    desk.with(cx, |window, cx| {
+        window.click("workflow-step-choose-from", cx);
+    });
+    desk.with(cx, |window, cx| {
+        for input in ["from", "into"] {
+            assert_eq!(
+                label(window, format!("workflow-step-folder-{input}-window")),
+                "The folder window is open. Choose the folder there, or close it first."
+            );
+        }
+        // There is one folder window, and a second press opens no other.
+        window.click("workflow-step-choose-into", cx);
+    });
+    cx.simulate_path_prompt_response(|_| Some(vec![PathBuf::from("/home/sam/Inbox")]));
+    settle(cx);
+    assert!(!cx.did_prompt_for_paths());
+    let (request, _) = asked_for_folder(&desk);
+    desk.with(cx, |window, cx| {
+        assert!(!there(window, "workflow-step-folder-from-window"));
+        // Close waits: a folder that cannot be used has to be seen.
+        window.click("workflow-step-close", cx);
+    });
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-step-closing"),
+            "Looking at the folder you chose, then closing…"
+        );
+    });
+    desk.tell(cx, folder_answer(request, Ok("/home/sam/Inbox")));
+    let edits = folder_given("from", "/home/sam/Inbox");
+    assert_eq!(sent_edits(&desk, &model), edits);
+    desk.tell(cx, model.edit(&edits));
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-editor"));
+    });
+
+    // One that cannot be used keeps the step open, with the reason.
+    open_from_list(&desk, cx, "mv");
+    let request = choose(&desk, cx, "into", "/media/usb/Gone");
+    desk.with(cx, |window, cx| window.click("workflow-step-close", cx));
+    desk.tell(cx, folder_answer(request, Err("There is no folder there.")));
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-closing"));
+        assert_eq!(
+            label(window, "workflow-step-how-into-problem"),
+            "There is no folder there."
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_step_taken_out_while_it_is_open_closes_and_loses_nothing_typed_elsewhere(
+    cx: &mut TestAppContext,
+) {
+    let desk = desk(cx, TALL, ThemeMode::Dark);
+    let mut model = moves_a_file();
+    desk.open(cx, &model);
+    show_steps(&desk, cx);
+    open_from_list(&desk, cx, "pause");
+    desk.with(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-wait-for", "soon");
+    });
+    open_from_list(&desk, cx, "mv");
+    let request = choose(&desk, cx, "from", "/home/sam/Inbox");
+
+    // Sovra's helper takes the step out while its folder is looked for.
+    let gone = by_helper(&mut model, &[Edit::RemoveStep { step: step("mv") }]);
+    desk.tell(cx, gone);
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-editor"));
+        assert_eq!(
+            label(window, "workflow-happened"),
+            "Sovra's helper changed this workflow. Saved. The step you had open is no longer in \
+             it."
+        );
+    });
+    desk.tell(cx, folder_answer(request, Ok("/home/sam/Inbox")));
+    assert_eq!(desk.sent(), [], "a step that is gone is given nothing");
+
+    // What was typed in another step is still there, and still asked about.
+    open_from_list(&desk, cx, "pause");
+    desk.with(cx, |window, cx| {
+        assert_eq!(value(window, "workflow-step-wait-for"), "soon");
+        window.click("workflow-step-close", cx);
+    });
+    desk.with(cx, |window, cx| {
+        assert!(there(window, "workflow-step-leave"));
+        window.click("workflow-step-leave-yes", cx);
+    });
+
+    // A step the person takes out themselves closes with no such line.
+    open_from_list(&desk, cx, "note");
+    desk.with(cx, |window, cx| window.click("workflow-step-remove", cx));
+    let edits = sent_edits(&desk, &model);
+    desk.tell(cx, model.edit(&edits));
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-editor"));
+        assert_eq!(label(window, "workflow-happened"), "Saved.");
+    });
+}
+
+#[gpui_kit::test]
+fn a_step_being_added_outlives_a_change_by_sovras_helper(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Light);
+    let mut model = one_of_each();
+    desk.open(cx, &model);
+    show_steps(&desk, cx);
+    desk.with(cx, |window, cx| {
+        window.click(("workflow-steps-add", 0usize), cx);
+    });
+    desk.with(cx, |window, cx| window.click("workflow-step-new-wait", cx));
+    let edits = sent_edits(&desk, &model);
+    // The helper's own change arrives first, and again.
+    for words in ["Tidied", "Tidied up"] {
+        let change = by_helper(
+            &mut model,
+            &[Edit::SetInput {
+                step: step("note"),
+                input: "title".to_owned(),
+                give: text(words),
+            }],
+        );
+        desk.tell(cx, change);
+        desk.with(cx, |window, _| {
+            assert_eq!(label(window, "workflow-step-sentence"), "Adding the step…");
+        });
+    }
+    desk.tell(cx, model.edit(&edits));
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-step-title"), "Step 1");
+        assert!(there(window, "workflow-step-wait-for"));
+        let [Edit::AddStep { step: added, .. }] = edits.as_slice() else {
+            panic!("one step was added: {edits:?}");
+        };
+        assert_eq!(
+            window
+                .find(format!("workflow-steps-step-{}", added.id()))
+                .selected(),
+            Some(true)
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_save_that_fails_says_so_and_the_same_box_can_be_saved_again(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Dark);
+    let mut model = one_of_each();
+    desk.open(cx, &model);
+    show_steps(&desk, cx);
+    open_from_list(&desk, cx, "note");
+    desk.with(cx, |window, cx| {
+        fill(window, cx, "workflow-step-input-title", "Kept");
+    });
+    let edits = sent_edits(&desk, &model);
+    desk.tell(
+        cx,
+        DeskEvent::Failed {
+            id: Some(model.id()),
+            request_id: None,
+            message: "Sovra could not save that. Try again.".to_owned(),
+        },
+    );
+    desk.with(cx, |window, cx| {
+        assert_eq!(
+            label(window, "workflow-problem"),
+            "Sovra could not save that. Try again."
+        );
+        assert_eq!(value(window, "workflow-step-input-title"), "Kept");
+        assert!(there(window, "workflow-step-input-title-unsaved"));
+        window.click("workflow-step-input-title", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(sent_edits(&desk, &model), edits);
+    desk.tell(cx, model.edit(&edits));
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-problem"));
+        assert!(!there(window, "workflow-step-input-title-unsaved"));
+    });
+}
+
+/// Opens `next` from the Workflows page while another workflow is open.
+fn open_other(desk: &Desk, cx: &mut TestAppContext, rows: &[&Model], next: &Model) {
+    desk.list(cx, rows.iter().map(|model| model.row()).collect());
+    let at = desk.with(cx, |window, _| {
+        (0..rows.len())
+            .find(|at| {
+                label(window, ("workflows-row", *at)).starts_with(&next.view().definition.title)
+            })
+            .unwrap()
+    });
+    desk.with(cx, |window, cx| {
+        reveal(window, "sovra-workflows-view", ("workflows-row", at), cx);
+        window.click(("workflows-row", at), cx);
+    });
+    let _ = desk.sent();
+    desk.tell(cx, next.opened());
+}
+
+#[gpui_kit::test]
+fn closing_the_workflow_asks_about_words_that_are_not_saved(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Light);
+    let mut model = one_of_each();
+    desk.open(cx, &model);
+    show_steps(&desk, cx);
+
+    // Words that cannot be saved are asked about before the pane goes.
+    open_from_list(&desk, cx, "pause");
+    desk.with(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-wait-for", "soon");
+        window.click("workflow-close", cx);
+    });
+    desk.with(cx, |window, cx| {
+        assert!(there(window, "workflow-step-leave"));
+        window.click("workflow-step-leave-no", cx);
+    });
+    desk.with(cx, |window, cx| {
+        assert_eq!(value(window, "workflow-step-wait-for"), "soon");
+        // Keeping it here undid the whole of that press: closing the step
+        // now closes the step, not the workflow.
+        window.click("workflow-step-close", cx);
+    });
+    desk.with(cx, |window, cx| window.click("workflow-step-leave-yes", cx));
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-editor"));
+        assert!(there(window, "workflow-pane"));
+    });
+
+    // The question is seen though a sheet stood in front of the editor.
+    open_from_list(&desk, cx, "pause");
+    desk.with(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-wait-for", "later");
+        window.click("workflow-can-do", cx);
+    });
+    desk.with(cx, |window, cx| {
+        assert!(there(window, "workflow-card"));
+        window.click("workflow-close", cx);
+    });
+    desk.with(cx, |window, cx| {
+        assert!(!there(window, "workflow-card"));
+        window.click("workflow-step-leave-yes", cx);
+    });
+    desk.with(cx, |window, _| assert!(!there(window, "workflow-pane")));
+    assert_eq!(desk.sent(), []);
+
+    // Words that can be saved are saved, and the pane goes once they are.
+    open_other(&desk, cx, &[&model], &model);
+    open_from_list(&desk, cx, "pause");
+    desk.with(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-wait-for", "7");
+        window.click("workflow-close", cx);
+    });
+    let edits = sent_edits(&desk, &model);
+    desk.with(cx, |window, _| {
+        assert!(there(window, "workflow-step-closing"))
+    });
+    desk.tell(cx, model.edit(&edits));
+    desk.with(cx, |window, _| assert!(!there(window, "workflow-pane")));
+}
+
+#[gpui_kit::test]
+fn words_typed_in_one_workflow_are_there_again_after_another_was_open(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Dark);
+    let model = one_of_each();
+    let other = Model::new("w2", "Evening summary", &[add(0, wait("pause"))]);
+    desk.open(cx, &model);
+    show_steps(&desk, cx);
+    open_from_list(&desk, cx, "pause");
+    desk.with(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-wait-for", "soon");
+    });
+
+    open_other(&desk, cx, &[&model, &other], &other);
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-editor"));
+    });
+    // The other workflow has a step of the same name. It holds its own.
+    open_from_list(&desk, cx, "pause");
+    desk.with(cx, |window, cx| {
+        assert_eq!(value(window, "workflow-step-wait-for"), "1");
+        window.click("workflow-step-close", cx);
+    });
+
+    open_other(&desk, cx, &[&model, &other], &model);
+    desk.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-step-title"), "Step 4");
+        assert_eq!(value(window, "workflow-step-wait-for"), "soon");
+        assert!(there(window, "workflow-step-wait-for-unsaved"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_folder_found_after_the_workflow_was_closed_changes_nothing(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Light);
+    let model = moves_a_file();
+    desk.open(cx, &model);
+    show_steps(&desk, cx);
+    open_from_list(&desk, cx, "pause");
+    desk.with(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-wait-for", "soon");
+    });
+    open_from_list(&desk, cx, "mv");
+    let request = choose(&desk, cx, "from", "/home/sam/Inbox");
+    // Text that cannot be saved is asked about, and left: the pane goes at
+    // once, with the folder still being looked for.
+    desk.with(cx, |window, cx| window.click("workflow-close", cx));
+    desk.with(cx, |window, cx| window.click("workflow-step-leave-yes", cx));
+    desk.with(cx, |window, _| assert!(!there(window, "workflow-pane")));
+    desk.tell(cx, folder_answer(request, Ok("/home/sam/Inbox")));
+    assert_eq!(desk.sent(), []);
+    // Nor once it is open again.
+    open_other(&desk, cx, &[&model], &model);
+    desk.tell(cx, folder_answer(request, Ok("/home/sam/Inbox")));
+    assert_eq!(desk.sent(), []);
+}
+
 const PHONE: DeviceId = DeviceId([9; 32]);
 
 /// One request from a paired phone, answered the way the phone receives it.
@@ -1196,9 +1638,8 @@ fn phone_presses(desk: &Desk, cx: &mut TestAppContext, name: &str) {
     );
 }
 
-#[gpui_kit::test]
-fn from_a_phone_the_folder_window_never_opens_and_the_location_is_typed(cx: &mut TestAppContext) {
-    let desk = desk(cx, TALL, ThemeMode::Dark);
+/// The phone called "Test phone" connects.
+fn connect_phone(desk: &Desk, cx: &mut TestAppContext) {
     desk.events
         .send_blocking(Event::RemoteControl(Box::new(RemoteEvent::State(
             RemoteState {
@@ -1214,6 +1655,12 @@ fn from_a_phone_the_folder_window_never_opens_and_the_location_is_typed(cx: &mut
         ))))
         .unwrap();
     settle(cx);
+}
+
+#[gpui_kit::test]
+fn from_a_phone_the_folder_window_never_opens_and_the_location_is_typed(cx: &mut TestAppContext) {
+    let desk = desk(cx, TALL, ThemeMode::Dark);
+    connect_phone(&desk, cx);
     let mut model = lists_a_folder();
     desk.open(cx, &model);
     show_steps(&desk, cx);

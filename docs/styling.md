@@ -446,7 +446,23 @@ theme and the shared tokens.
 - **Close drops nothing without asking.** **Close** saves the boxes on screen
   first, as leaving them would, and closes once the desk has answered. Text
   that cannot be saved is asked about once, naming the box and its step:
-  **Keep editing** or **Leave it**.
+  **Keep editing** or **Leave it**. The pane's own **Close** goes the same way
+  (`StepEditor::request_leave`, which ends with `StepEditorEvent::Leave`).
+  Text in a workflow another one takes the place of is set aside and is there
+  again when that workflow is shown again (`set_aside`, `take_up`).
+- **Each change is answered in turn.** The desk answers changes in the order
+  they were sent, and the editor keeps them in that order with the field each
+  was made in. The pane says which event answers one (`change_made`,
+  `show_refusal`), and gives it a change by Sovra's helper or by Undo as news
+  (`set_workflow`), so neither is taken for the other. The next change is
+  built on the workflow with the changes before it already made, because a
+  question, an **If** and a **Wait** are replaced whole. A change that could
+  not be saved leaves its text in the box to try again (`unanswered`).
+- **What is typed wins over what arrives.** A box a person has typed in keeps
+  their words when the workflow changes under it, and the line under it says
+  what it holds now. Words typed after Enter are not replaced by the answer to
+  it. A refusal that comes after the person moved to another step is shown at
+  the top of that step, naming the one it is about.
 - **A folder is chosen, not typed.** **Choose a folder…** asks the pane for
   the computer's own folder window (`StepEditorEvent::PickFolder`). Only when
   that window cannot open, or the press came from a paired phone, does the
@@ -455,7 +471,10 @@ theme and the shared tokens.
   where the folder really is (`DeskCommand::ResolveFolder`) and gives the
   step that location. The editor says "Looking at that folder…" until the
   answer comes, and shows the desk's reason beside the input when the folder
-  cannot be used.
+  cannot be used. Each input has a look-up of its own, so several can be on
+  their way; a newer choice for the same input takes the place of the older
+  one, and an answer nobody waits for any more is let go. While the folder
+  window is open, every folder input says so.
 
 `tests/styling/workflow_steps.rs` and `tests/styling/workflow_step_editor.rs`
 check both at the minimum window, a 2560px window and 200% text in both themes,

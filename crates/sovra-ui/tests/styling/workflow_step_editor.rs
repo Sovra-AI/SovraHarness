@@ -474,6 +474,274 @@ fn a_file_is_one_name_and_the_engines_own_words_say_why_not(cx: &mut TestAppCont
     stage.settles(cx, "workflow-step-input-file", "notes.txt");
 }
 
+// ---------------------------------------------------------------------------
+// While an answer is on its way
+// ---------------------------------------------------------------------------
+
+/// Every change reported since this was last asked, in order.
+fn changes(stage: &Stage) -> Vec<Vec<Edit>> {
+    stage
+        .reported()
+        .into_iter()
+        .filter_map(|event| match event {
+            StepEditorEvent::Edits(edits) => Some(edits),
+            StepEditorEvent::Close
+            | StepEditorEvent::Leave
+            | StepEditorEvent::PickFolder { .. }
+            | StepEditorEvent::FolderTyped { .. } => None,
+        })
+        .collect()
+}
+
+/// Makes `edits`, as the page does for a change the editor reported.
+fn made(stage: &Stage, cx: &mut TestAppContext, edits: &[Edit]) {
+    let applied = apply_edits(&stage.definition(), edits, &sample::catalogue()).unwrap();
+    *stage.definition.borrow_mut() = applied.definition.clone();
+    stage.give(cx, |editor, cx| {
+        editor.change_made(&applied.definition, &applied.report, cx);
+    });
+}
+
+/// Sovra's helper makes `edits` while the person is in the editor.
+fn helper_makes(stage: &Stage, cx: &mut TestAppContext, edits: &[Edit]) {
+    let applied = apply_edits(&stage.definition(), edits, &sample::catalogue()).unwrap();
+    *stage.definition.borrow_mut() = applied.definition.clone();
+    stage.give(cx, |editor, cx| {
+        editor.set_workflow(&applied.definition, &applied.report, cx);
+    });
+}
+
+fn no(stage: &Stage, cx: &mut TestAppContext, why: &str) {
+    let refusal = DeskRefusal::plain(Asked::Edit, Proposer::Person, why);
+    stage.give(cx, |editor, cx| editor.show_refusal(&refusal, cx));
+}
+
+#[gpui_kit::test]
+fn a_change_made_before_the_last_one_is_answered_keeps_the_last_one(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Dark);
+    let stage = Stage::tall(cx, &sample::with_a_question(), of("quest"));
+    stage.change(cx, |window, cx| {
+        press(window, cx, "workflow-step-answer-one-of");
+    });
+
+    // A choice is typed, and another is added without leaving the box or
+    // waiting. A question is replaced whole, so the second change must hold
+    // what the first one said.
+    stage.with(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-choice-1", "Not today");
+        press(window, cx, "workflow-step-choice-add");
+    });
+    stage.with(cx, frames);
+    let sent = changes(&stage);
+    let options = |words: &[&str]| {
+        replaced(Step::AskMeFirst(question(|asked| {
+            asked.answer = AskKind::Choice {
+                options: words.iter().map(|word| (*word).to_owned()).collect(),
+            };
+        })))
+    };
+    assert_eq!(
+        sent,
+        [
+            options(&["First choice", "Not today"]),
+            options(&["First choice", "Not today", "Choice 3"]),
+        ]
+    );
+    made(&stage, cx, &sent[0]);
+    made(&stage, cx, &sent[1]);
+    stage.with(cx, |window, _| {
+        assert_eq!(value(window, "workflow-step-choice-1"), "Not today");
+        assert_eq!(value(window, "workflow-step-choice-2"), "Choice 3");
+        assert!(!there(window, "workflow-step-choice-1-unsaved"));
+    });
+
+    // Taking one out saves what is typed in the others first.
+    stage.with(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-choice-2", "Ask again");
+        window.click(("workflow-step-choice-remove", 0usize), cx);
+        frames(window, cx);
+    });
+    stage.with(cx, frames);
+    let sent = changes(&stage);
+    assert_eq!(
+        sent,
+        [
+            options(&["First choice", "Not today", "Ask again"]),
+            options(&["Not today", "Ask again"]),
+        ]
+    );
+    made(&stage, cx, &sent[0]);
+    made(&stage, cx, &sent[1]);
+    stage.with(cx, |window, _| {
+        assert_eq!(value(window, "workflow-step-choice-0"), "Not today");
+        assert_eq!(value(window, "workflow-step-choice-1"), "Ask again");
+        assert!(!there(window, "workflow-step-choice-2"));
+    });
+    assert!(
+        !stage
+            .editor
+            .read_with(cx, |editor, _| editor.has_unsaved_text())
+    );
+}
+
+#[gpui_kit::test]
+fn words_typed_after_enter_are_kept_when_the_answer_comes(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let stage = Stage::tall(cx, &sample::pipeline(), of("say"));
+    let first = stage.asked(cx, |window, cx| {
+        fill(window, cx, "workflow-step-input-text", "Done");
+    });
+    stage.with(cx, |window, cx| {
+        window.input(" and dusted", cx);
+        frames(window, cx);
+    });
+    made(&stage, cx, &first);
+    stage.with(cx, |window, _| {
+        assert_eq!(value(window, "workflow-step-input-text"), "Done and dusted");
+        // Nobody else changed it, so nothing says so.
+        assert_eq!(
+            label(window, "workflow-step-input-text-unsaved"),
+            "Not saved yet. Press Enter or leave this box to save it."
+        );
+    });
+    let edits = stage.change(cx, |window, cx| window.press("enter", cx));
+    assert_eq!(edits, given("say", "text", text("Done and dusted")));
+}
+
+#[gpui_kit::test]
+fn what_sovras_helper_changes_meanwhile_takes_nothing_typed_away(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Dark);
+    let stage = Stage::tall(cx, &sample::pipeline(), of("say"));
+    stage.nothing(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-input-text", "My own words");
+        frames(window, cx);
+    });
+    // The very box a person is typing in is changed under them. Their words
+    // stay, and it is said what they would replace.
+    helper_makes(
+        &stage,
+        cx,
+        &given("say", "text", text("The helper's words")),
+    );
+    stage.with(cx, |window, _| {
+        assert_eq!(value(window, "workflow-step-input-text"), "My own words");
+        assert_eq!(
+            label(window, "workflow-step-input-text-unsaved"),
+            "Not saved yet. This was changed to \u{201c}The helper's words\u{201d} while you \
+             were typing. What you typed replaces that when you press Enter or leave this box."
+        );
+    });
+    // It is said just the same after a look at another step.
+    stage.show(cx, of("read"));
+    stage.show(cx, of("say"));
+    stage.with(cx, |window, _| {
+        assert!(
+            label(window, "workflow-step-input-text-unsaved").contains("while you were typing")
+        );
+    });
+
+    // A change by the helper that arrives before the answer to the person's
+    // own is not taken for that answer: a refusal still finds its field.
+    let mine = stage.asked(cx, |window, cx| {
+        window.click("workflow-step-input-text", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(mine, given("say", "text", text("My own words")));
+    helper_makes(&stage, cx, &given("read", "file", text("other.txt")));
+    assert!(
+        stage
+            .editor
+            .read_with(cx, |editor, _| editor.awaits_answer())
+    );
+    no(&stage, cx, "Those words cannot be used.");
+    stage.with(cx, |window, _| {
+        assert_eq!(
+            label(window, "workflow-step-input-text-refused"),
+            "Not changed. Those words cannot be used."
+        );
+        assert_eq!(
+            value(window, "workflow-step-input-text"),
+            "The helper's words"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_refusal_that_comes_after_moving_on_says_which_step_it_is_about(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Light);
+    let stage = Stage::tall(cx, &sample::pipeline(), of("read"));
+    stage.asked(cx, |window, cx| {
+        fill(window, cx, "workflow-step-input-file", "other.txt");
+    });
+    stage.show(cx, of("say"));
+    no(&stage, cx, "That file cannot be read.");
+    stage.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-step-title"), "Step 6");
+        let said = window.find("workflow-step-refused-elsewhere");
+        assert_eq!(said.role(), Some(gpui_kit::Role::Alert));
+        assert_eq!(
+            said.label(),
+            Some("Your change to step 2 was not made. That file cannot be read.")
+        );
+        // Nothing on this step is blamed for it.
+        assert!(!there(window, "workflow-step-refused"));
+        assert!(!there(window, "workflow-step-input-text-refused"));
+    });
+    // Back in step 2 it is beside the field, which holds what it held.
+    stage.show(cx, of("read"));
+    stage.with(cx, |window, _| {
+        assert!(!there(window, "workflow-step-refused-elsewhere"));
+        assert_eq!(
+            label(window, "workflow-step-input-file-refused"),
+            "Not changed. That file cannot be read."
+        );
+        assert_eq!(value(window, "workflow-step-input-file"), "notes.txt");
+    });
+
+    // The same for a new step that is refused after the person moved on: they
+    // stay where they are, and are told.
+    let slot = Slot::new(SequenceRef::Top, 6);
+    stage.show(cx, EditorSubject::NewStep(slot));
+    stage.asked(cx, |window, cx| {
+        press(window, cx, "workflow-step-new-wait");
+    });
+    stage.show(cx, of("say"));
+    no(&stage, cx, "There are too many steps.");
+    stage.with(cx, |window, _| {
+        assert_eq!(label(window, "workflow-step-title"), "Step 6");
+        assert_eq!(
+            label(window, "workflow-step-refused-elsewhere"),
+            "The new step was not added. There are too many steps."
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_change_that_could_not_be_saved_can_be_tried_again(cx: &mut TestAppContext) {
+    let _runtime = start(cx, 100, ThemeMode::Dark);
+    let stage = Stage::tall(cx, &sample::pipeline(), of("say"));
+    stage.asked(cx, |window, cx| {
+        type_into(window, cx, "workflow-step-input-text", "Done");
+        press(window, cx, "workflow-step-close");
+    });
+    stage.with(cx, |window, _| {
+        assert!(there(window, "workflow-step-closing"));
+    });
+    stage.give(cx, StepEditor::unanswered);
+    stage.with(cx, |window, _| {
+        // It is open again with the words in their box, not waiting for an
+        // answer that is not coming.
+        assert!(!there(window, "workflow-step-closing"));
+        assert_eq!(value(window, "workflow-step-input-text"), "Done");
+        assert!(there(window, "workflow-step-input-text-unsaved"));
+    });
+    let edits = stage.change(cx, |window, cx| {
+        window.click("workflow-step-input-text", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(edits, given("say", "text", text("Done")));
+}
+
 #[gpui_kit::test]
 fn a_folder_is_chosen_or_left_for_later_and_nothing_else(cx: &mut TestAppContext) {
     let _runtime = start(cx, 100, ThemeMode::Dark);

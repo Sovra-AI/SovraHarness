@@ -287,6 +287,16 @@ pub struct Unfinished {
     typed_folders: HashSet<Key>,
 }
 
+/// What a person typed is theirs, so only how much there is is written out.
+impl std::fmt::Debug for Unfinished {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Unfinished")
+            .field("subject", &self.subject)
+            .field("unsaved", &self.drafts.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// The start of `text`, for naming it inside a sentence.
 fn shortened(text: &str) -> String {
     const MOST: usize = 60;

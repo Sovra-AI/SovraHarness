@@ -22,7 +22,12 @@
   instead.
 - **Closing a step never drops what you typed without asking.** **Close**
   saves what can be saved first. If something you typed cannot be saved,
-  Sovra asks once: **Keep editing** or **Leave it**.
+  Sovra asks once: **Keep editing** or **Leave it**. Closing the whole
+  workflow does the same. If you open another workflow, what you typed is
+  there again when you come back.
+- **What you type is kept when Sovra's helper changes the workflow at the
+  same time.** Your words stay in the box, and a line under it says what they
+  would replace. If the step you have open is taken out, Sovra says so.
 - **The mouse wheel no longer gets stuck over the picture.** In a short pane
   the wheel moves the picture while there is more of it to see, and then
   scrolls the pane.
