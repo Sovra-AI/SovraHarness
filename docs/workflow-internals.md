@@ -836,8 +836,16 @@ and changes `into`, and every other folder is one the action changes. `file`,
   the checker, a run that could not go on and the guide for Sovra's helper all
   take the name from there. With its step it reads "the text from step 1". A yes
   or no has words on both sides: "whether the folder from step 1 was new". A
-  test fails for an output with no name. A box of a form, and an action that is
-  not built in, go by the name the value is saved with, with spaces for "_".
+  test fails for an output with no name. An action that is not built in goes by
+  the name the value is saved with, with spaces for "_".
+- **What a form asked goes by the words beside its box**: `the answer to "Who
+  sent it?" from step 1`. They are somebody's own words, so they stand in quotes
+  and are cut at 60 letters. Of boxes that read the same it says which:
+  `the answer to the second "How much?" from step 1`. A box with no words beside
+  it is "the second answer from step 1". The short name a later step is saved
+  with is said only for a box that is there no more: `an answer called
+  "detail_2" from step 1`. `Called` in `summary.rs` is the one place all of this
+  is worked out, from the workflow as it is, so nothing that is saved changes.
 - **Three actions exist only to put another back**: `note.remove`,
   `files.remove_copy` and `files.move_back`. `BuiltinAction::pick` gives them no
   title, and `pickable_actions()` lists the other eight in the order a picker

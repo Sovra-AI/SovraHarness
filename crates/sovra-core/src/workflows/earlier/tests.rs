@@ -1,7 +1,7 @@
 //! What is offered against what the checker says, for every result of every
 //! step, both ways: everything it accepts is offered and nothing else is.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::time_zone::LocalZone;
@@ -12,6 +12,7 @@ use crate::workflows::definition::{
     Value,
 };
 use crate::workflows::effects::{ActionName, ActionSpec, InputSpec, Phrase, TextRule};
+use crate::workflows::shown::inside_quotes;
 use crate::workflows::summary::{result_words, sentences};
 use crate::workflows::testing::{
     approval, asked_first, catalogue, invoices, morning, morning_with_a_yes, one_step,
@@ -274,14 +275,19 @@ impl Compared {
                 result.reference.step.clone(),
                 result.reference.field.clone(),
             ));
-            // It is called what the step's own sentence then calls it.
+            // It is called what the step's own sentence then calls it. Inside
+            // a text, the quotes around somebody's own words are single ones.
             assert_eq!(result.words, result_words(before, &reference));
             let line = sentences(&used, actions, &zone)
                 .into_iter()
                 .find(|line| line.step.as_ref() == Some(user))
                 .unwrap();
             assert!(
-                !is_said || line.text.contains(&format!("[{}]", result.words)),
+                !is_said
+                    || line.text.contains(&format!("[{}]", result.words))
+                    || line
+                        .text
+                        .contains(&format!("[{}]", inside_quotes(&result.words))),
                 "{} is not in: {}",
                 result.words,
                 line.text
@@ -536,4 +542,120 @@ fn a_result_has_its_words_whether_or_not_it_can_be_used() {
     );
     // A step that is gone is called by its own name.
     assert_eq!(words("ghost", &["total"]), "the total from \"ghost\"");
+}
+
+/// Asks for four things, of which two have the same words beside the box and
+/// one has none, and then says all four.
+fn asks_and_says() -> Definition {
+    let field = |name: &str, label: &str, kind| FormField {
+        name: name.to_owned(),
+        label: label.to_owned(),
+        kind,
+    };
+    let answer = |name: &str| Part::From(Reference::new("ask", [name]));
+    let words = |text: &str| Part::Text(text.to_owned());
+    let Step::AskMeFirst(question) = approval("ask") else {
+        panic!("an approval is a question");
+    };
+    let mut definition = one_step("notify.show");
+    definition.steps = vec![
+        Step::AskMeFirst(AskStep {
+            answer: AskKind::Form {
+                fields: vec![
+                    field("detail_1", "Who sent it?", FieldKind::Text),
+                    field("detail_2", "How much is it?", FieldKind::Number),
+                    field("detail_3", " How much is it? ", FieldKind::Number),
+                    field("detail_4", " ", FieldKind::Text),
+                ],
+            },
+            ..question
+        }),
+        Step::Do(DoStep {
+            id: StepId::from("tell"),
+            action: ActionName::from("notify.show"),
+            connection: None,
+            inputs: BTreeMap::from([(
+                "message".to_owned(),
+                Input::Template(Template(vec![
+                    words("From "),
+                    answer("detail_1"),
+                    words(": "),
+                    answer("detail_2"),
+                    words(" and "),
+                    answer("detail_3"),
+                    words(". "),
+                    answer("detail_4"),
+                ])),
+            )]),
+        }),
+    ];
+    definition
+}
+
+#[test]
+fn what_a_form_asked_goes_by_the_words_beside_its_box_everywhere() {
+    let actions = catalogue();
+    let mut definition = asks_and_says();
+    // The picker, and every other list of what there is to use.
+    let offered: Vec<String> = earlier_results(
+        &definition,
+        &actions,
+        &StepId::from("tell"),
+        Some("message"),
+        Wanted::InText,
+    )
+    .into_iter()
+    .flat_map(|step| step.fields)
+    .filter(|field| field.reference.field != ["answered"])
+    .map(|field| field.words)
+    .collect();
+    assert_eq!(
+        offered,
+        [
+            "the answer to \"Who sent it?\" from step 1",
+            "the answer to the first \"How much is it?\" from step 1",
+            "the answer to the second \"How much is it?\" from step 1",
+            // Nobody wrote anything beside it.
+            "the fourth answer from step 1",
+        ]
+    );
+    // The step list and the picture, inside the quotes of the message.
+    let message = "how a notification saying \"From [the answer to 'Who sent it?' from step 1]: \
+                   [the answer to the first 'How much is it?' from step 1] and [the answer to the \
+                   second 'How much is it?' from step 1]. [the fourth answer from step 1]\".";
+    let line = sentences(&definition, &actions, &LocalZone::utc())
+        .into_iter()
+        .find(|line| line.step == Some(StepId::from("tell")))
+        .expect("the step has a line");
+    assert_eq!(line.text, format!("Do: s{message}"));
+    let scene = crate::workflows::flow::layout(&definition, &actions, &LocalZone::utc());
+    let drawn = scene
+        .boxes
+        .iter()
+        .find(|drawn| drawn.step == Some(StepId::from("tell")))
+        .expect("the step has a box");
+    assert_eq!(drawn.sentence, format!("S{message}"));
+
+    // The checker, of a box that is there no more. Nobody can say what stood
+    // beside it, so it goes by the short name the editor shows.
+    let Some(Step::AskMeFirst(ask)) = definition.steps.first_mut() else {
+        panic!("the first step asks");
+    };
+    let AskKind::Form { fields } = &mut ask.answer else {
+        panic!("it asks for a few things");
+    };
+    fields.remove(0);
+    let found: Vec<String> = check(&definition, &actions)
+        .findings
+        .into_iter()
+        .filter(|finding| finding.kind == FindingKind::Reference)
+        .map(|finding| finding.message)
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "Step 2 uses an answer called \"detail_1\" from step 1, and step 1 does not give \
+             that back."
+        ]
+    );
 }

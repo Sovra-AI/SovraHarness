@@ -69,6 +69,17 @@ pub(super) fn on_one_line(text: &str) -> String {
     line
 }
 
+/// `name` cut to at most `most` letters, with "…" at the end when anything was
+/// cut off. A name is somebody's own words and can be as long as they like; a
+/// sentence that holds it stays one.
+pub(super) fn shortened(name: &str, most: usize) -> String {
+    if name.chars().count() <= most {
+        return name.to_owned();
+    }
+    let kept: String = name.chars().take(most.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
 /// `text` as it stands inside the quotes of a sentence: on one line, and with
 /// every double quote shown as a single one, so that nothing inside reads as
 /// the end of the quotes.

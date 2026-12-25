@@ -569,6 +569,73 @@ fn a_read_on_this_computer_really_happens_and_decides_an_if() {
     assert_eq!(result.problems, [] as [String; 0]);
 }
 
+/// What a form would have been given in a try reads by the words beside its
+/// box too. It stands in for a file name although those words could not be
+/// one: a stand-in is judged by its kind alone.
+#[test]
+fn an_answer_nobody_gave_in_a_try_goes_by_the_words_beside_its_box() {
+    let inputs = |given: &[(&str, Input)]| {
+        given
+            .iter()
+            .map(|(name, input)| ((*name).to_owned(), input.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let builtin = |id: &str, action: &str, given: &[(&str, Input)]| {
+        Step::Do(DoStep {
+            id: StepId::from(id),
+            action: ActionName::from(action),
+            connection: None,
+            inputs: inputs(given),
+        })
+    };
+    let Step::AskMeFirst(question) = approval("ask") else {
+        panic!("an approval is a question");
+    };
+    let definition = workflow(vec![
+        builtin(
+            "make",
+            "files.make_folder",
+            &[("name", fixed("2026")), ("folder", folder("Paid"))],
+        ),
+        if_yes(
+            "new",
+            Reference::new("make", ["made"]),
+            vec![
+                Step::AskMeFirst(AskStep {
+                    answer: AskKind::Form {
+                        fields: vec![FormField {
+                            name: "detail_1".to_owned(),
+                            label: "Which file?".to_owned(),
+                            kind: FieldKind::Text,
+                        }],
+                    },
+                    ..question
+                }),
+                builtin(
+                    "read",
+                    "files.read_text",
+                    &[
+                        ("file", Input::From(Reference::new("ask", ["detail_1"]))),
+                        ("folder", folder("Paid")),
+                    ],
+                ),
+            ],
+            Vec::new(),
+        ),
+    ]);
+    let mut sim = tried_for_real(definition);
+    let (all, outcome) = shown_to_the_end(&mut sim);
+    assert_eq!(outcome, trial_end(Outcome::Done));
+    let read = all
+        .iter()
+        .find(|would| would.step == StepId::from("read"))
+        .expect("the read is shown");
+    assert_eq!(
+        call(read).sentence,
+        "read the text of [the answer to \"Which file?\" step 2.1 would give back] in \"Paid\""
+    );
+}
+
 #[test]
 fn a_read_that_rests_on_a_stand_in_is_shown_and_not_done() {
     let builtin = |id: &str, action: &str, inputs: &[(&str, Input)]| {

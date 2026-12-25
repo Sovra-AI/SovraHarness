@@ -45,7 +45,9 @@
 - **What a step gives back has a plain name.** A step that used what an earlier
   one found could read "the made from step 1" or "the count from step 1". It now
   reads "whether the folder from step 1 was new" and "the number of files from
-  step 1", in the steps, the picture, the list you pick from and a try.
+  step 1", in the steps, the picture, the list you pick from and a try. What a
+  question asked you to fill in goes by your own words: `the answer to "Who sent
+  it?" from step 1`, where it read "the detail 1 from step 1".
 - **A stopped run no longer looks as if it were waiting.** A step went on saying
   "Waiting" or "Needs you" after its run was stopped. It now says how it was
   left, and that the run stopped while it waited there. A step still ahead says

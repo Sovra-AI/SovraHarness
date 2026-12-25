@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::effects::does_not_show;
-use super::shown::in_quotes;
+use super::shown::{in_quotes, shortened};
 
 /// The longest name of a phone a run's history keeps, in letters.
 pub const MAX_PHONE_NAME_CHARS: usize = 60;
@@ -80,12 +80,8 @@ impl PhoneName {
             .filter(|letter| !does_not_show(*letter))
             .map(|letter| if letter.is_control() { ' ' } else { letter })
             .collect();
-        let mut tidy = shown.split_whitespace().collect::<Vec<_>>().join(" ");
-        if tidy.chars().count() > MAX_PHONE_NAME_CHARS {
-            let kept: String = tidy.chars().take(MAX_PHONE_NAME_CHARS - 1).collect();
-            tidy = format!("{}…", kept.trim_end());
-        }
-        Self(tidy)
+        let tidy = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+        Self(shortened(&tidy, MAX_PHONE_NAME_CHARS))
     }
 
     pub fn as_str(&self) -> &str {

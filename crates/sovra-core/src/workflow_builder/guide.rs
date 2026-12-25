@@ -471,7 +471,9 @@ const fn answer_means(answer: &AskKind) -> &'static str {
         }
         AskKind::Choice { .. } => "One of a few choices.",
         AskKind::Form { .. } => {
-            "A few things to fill in. A field's kind is \"text\", \"number\" or \"yes_no\"."
+            "A few things to fill in. A field's kind is \"text\", \"number\" or \"yes_no\". Its \
+             label is the question the person reads beside the box, and every sentence calls the \
+             answer by it."
         }
     }
 }

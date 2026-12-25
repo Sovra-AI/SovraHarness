@@ -1330,8 +1330,8 @@ fn stand_in(shape: &Shape, made_by: MadeBy<'_>, named: &str, field: &mut Vec<Str
 }
 
 /// `[the file step 2 would give back]`, and `[what step 2 would give back]`
-/// for the whole result. It holds no letter a file name may not hold, so it
-/// passes for the kind of text it replaces.
+/// for the whole result. It is judged by its kind and nothing else: the words
+/// beside a box of a form may hold letters that a file name may not.
 fn stand_in_text(made_by: MadeBy<'_>, named: &str, field: &[String]) -> String {
     if field.is_empty() {
         format!("[what {named} would give back]")
