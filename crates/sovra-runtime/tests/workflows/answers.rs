@@ -2,7 +2,9 @@
 //! with nothing written for them and no step run because of them.
 
 use sovra_core::group::ContentHash;
-use sovra_core::workflows::{Answer, Choice, Outcome, RunId, StepId, WaitId, Who, WorkflowError};
+use sovra_core::workflows::{
+    ActedFrom, Answer, Choice, Outcome, RunId, StepId, WaitId, Who, WorkflowError,
+};
 use sovra_runtime::workflows::{DriverError, WorkflowDriver};
 
 use super::support::{
@@ -36,7 +38,14 @@ async fn an_answer_to_another_question_is_refused() {
     let other = ContentHash::of(b"another question");
     assert_eq!(
         driver
-            .answer(&run, asked.wait.clone(), Who::Me, Answer::Yes, other)
+            .answer(
+                &run,
+                asked.wait.clone(),
+                Who::Me,
+                ActedFrom::ThisComputer,
+                Answer::Yes,
+                other
+            )
             .await,
         refused(WorkflowError::ContentChanged)
     );
@@ -44,7 +53,14 @@ async fn an_answer_to_another_question_is_refused() {
     let nowhere = WaitId::question(&StepId::from("nowhere"), 1);
     assert_eq!(
         driver
-            .answer(&run, nowhere, Who::Me, Answer::Yes, asked.content)
+            .answer(
+                &run,
+                nowhere,
+                Who::Me,
+                ActedFrom::ThisComputer,
+                Answer::Yes,
+                asked.content
+            )
             .await,
         refused(WorkflowError::UnknownWait)
     );
@@ -77,7 +93,14 @@ async fn an_answer_from_someone_who_may_not_answer_is_refused() {
     };
     assert_eq!(
         driver
-            .answer(&run, asked.wait.clone(), sam, Answer::Yes, asked.content)
+            .answer(
+                &run,
+                asked.wait.clone(),
+                sam,
+                ActedFrom::ThisComputer,
+                Answer::Yes,
+                asked.content
+            )
             .await,
         refused(WorkflowError::NotAllowedToAnswer)
     );
@@ -159,7 +182,9 @@ async fn an_answer_for_a_run_nobody_has_heard_of_is_refused() {
         refused(WorkflowError::NotFound("run-nobody".to_owned()))
     );
     assert_eq!(
-        driver.stop_run(&nobody, Who::Me).await,
+        driver
+            .stop_run(&nobody, Who::Me, ActedFrom::ThisComputer)
+            .await,
         refused(WorkflowError::NotFound("run-nobody".to_owned()))
     );
     all_waiting(&driver).await;

@@ -7,7 +7,7 @@
 //! crate, so durability on a real disk is proven in that crate's own tests;
 //! these prove what the driver does with a store that keeps its promises.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -15,8 +15,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sovra_core::Timestamp;
 use sovra_core::workflows::{
-    ActionCall, ActionCatalogue, ActionName, ActionOutcome, ActionRunner, ActionSpec, Answer,
-    AskKind, AskStep, Comparison, Definition, DefinitionHash, DoStep, DueTimer, EditorOnly,
+    ActedFrom, ActionCall, ActionCatalogue, ActionName, ActionOutcome, ActionRunner, ActionSpec,
+    Answer, AskKind, AskStep, Comparison, Definition, DefinitionHash, DoStep, DueTimer, EditorOnly,
     EffectClass, IfStep, Input, InputSpec, JournalEntry, JournalHead, Limits, OnExpiry, OpenWait,
     Outcome, Part, Phrase, Reference, RepeatKey, RunCursor, RunEvent, RunId, RunIndex, RunListing,
     SCHEMA_VERSION, Shape, StartClaim, Step, StepId, StoredJournal, Template, TriggerEventId,
@@ -144,16 +144,28 @@ pub(crate) enum Fault {
     NotWritten,
     /// It says it failed, and the entry is on the disk all the same.
     WrittenAnyway,
+    /// It takes its time, until the test lets it go on, and then works.
+    Held,
+}
+
+/// What a store cannot do at all, until the test says it can again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Down {
+    /// Every append fails and writes nothing.
+    Appends,
+    /// No journal can be read.
+    Loads,
+    /// Nobody can be told which runs are in progress.
+    Lists,
+    /// No run can be started. A stop of everything is remembered as one.
+    Starts,
 }
 
 #[derive(Default)]
 struct Faults {
     /// What the next appends do, in order. After these they work.
     next: VecDeque<Fault>,
-    /// Every append fails and writes nothing, until this is cleared.
-    broken: bool,
-    /// No journal can be read, until this is cleared.
-    unreadable: bool,
+    down: BTreeSet<Down>,
     /// The next entry that ends a run is written, the store says it failed,
     /// and from then on no journal can be read.
     loses_the_end: bool,
@@ -164,6 +176,9 @@ struct Faults {
 pub(crate) struct Disk {
     kept: Mutex<Kept>,
     faults: Mutex<Faults>,
+    /// An append is being held.
+    holding: AtomicBool,
+    go_on: Notify,
 }
 
 impl Disk {
@@ -172,9 +187,32 @@ impl Disk {
         lock(&self.faults).next.extend(faults);
     }
 
+    /// Whether an append is held right now.
+    pub(crate) fn is_holding(&self) -> bool {
+        self.holding.load(Ordering::SeqCst)
+    }
+
+    /// Lets the held append go on.
+    pub(crate) fn let_go(&self) {
+        self.go_on.notify_one();
+    }
+
     /// Every append fails from now on, or works again.
     pub(crate) fn break_appends(&self, broken: bool) {
-        lock(&self.faults).broken = broken;
+        self.set(Down::Appends, broken);
+    }
+
+    fn set(&self, what: Down, broken: bool) {
+        let mut faults = lock(&self.faults);
+        if broken {
+            faults.down.insert(what);
+        } else {
+            faults.down.remove(&what);
+        }
+    }
+
+    fn is_down(&self, what: Down) -> bool {
+        lock(&self.faults).down.contains(&what)
     }
 
     /// Every run of `workflow` as a list shows it, in no order, from the
@@ -189,8 +227,18 @@ impl Disk {
     }
 
     /// No journal can be read from now on, or all can again.
-    pub(crate) fn break_loads(&self, unreadable: bool) {
-        lock(&self.faults).unreadable = unreadable;
+    pub(crate) fn break_loads(&self, broken: bool) {
+        self.set(Down::Loads, broken);
+    }
+
+    /// Which runs are in progress cannot be read from now on, or can again.
+    pub(crate) fn break_lists(&self, broken: bool) {
+        self.set(Down::Lists, broken);
+    }
+
+    /// No run can be started from now on, or all can again.
+    pub(crate) fn break_starts(&self, broken: bool) {
+        self.set(Down::Starts, broken);
     }
 
     /// The store fails right after the next run has written its end, and
@@ -201,12 +249,12 @@ impl Disk {
 
     fn fault(&self, event: &RunEvent) -> Option<Fault> {
         let mut faults = lock(&self.faults);
-        if faults.broken {
+        if faults.down.contains(&Down::Appends) {
             return Some(Fault::NotWritten);
         }
         if faults.loses_the_end && matches!(event, RunEvent::Finished { .. }) {
             faults.loses_the_end = false;
-            faults.unreadable = true;
+            faults.down.insert(Down::Loads);
             return Some(Fault::WrittenAnyway);
         }
         faults.next.pop_front()
@@ -304,6 +352,9 @@ impl WorkflowStore for Store {
         index: RunIndex,
     ) -> Result<StartClaim, WorkflowError> {
         self.life.alive().await;
+        if self.disk.is_down(Down::Starts) {
+            return Err(WorkflowError::Backend("the test broke the disk".to_owned()));
+        }
         {
             let mut kept = lock(&self.disk.kept);
             let claim = (workflow.clone(), trigger.clone());
@@ -348,8 +399,14 @@ impl WorkflowStore for Store {
         self.life.alive().await;
         let fault = self.disk.fault(&entry.event);
         let failed = || Err(WorkflowError::Backend("the test broke the disk".to_owned()));
-        if fault == Some(Fault::NotWritten) {
-            return failed();
+        match fault {
+            Some(Fault::NotWritten) => return failed(),
+            Some(Fault::Held) => {
+                self.disk.holding.store(true, Ordering::SeqCst);
+                self.disk.go_on.notified().await;
+                self.disk.holding.store(false, Ordering::SeqCst);
+            }
+            Some(Fault::WrittenAnyway) | None => {}
         }
         {
             let mut kept = lock(&self.disk.kept);
@@ -389,7 +446,7 @@ impl WorkflowStore for Store {
 
     async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
         self.life.alive().await;
-        if lock(&self.disk.faults).unreadable {
+        if self.disk.is_down(Down::Loads) {
             return Err(WorkflowError::Backend("the test broke the disk".to_owned()));
         }
         let kept = lock(&self.disk.kept);
@@ -405,6 +462,9 @@ impl WorkflowStore for Store {
 
     async fn runs_in_progress(&self) -> Result<Vec<(RunId, WorkflowId)>, WorkflowError> {
         self.life.alive().await;
+        if self.disk.is_down(Down::Lists) {
+            return Err(WorkflowError::Backend("the test broke the disk".to_owned()));
+        }
         let kept = lock(&self.disk.kept);
         Ok(kept
             .runs
@@ -1005,6 +1065,7 @@ impl Rig {
             definition,
             press: press.to_owned(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             input: BTreeMap::new(),
         }
     }
@@ -1120,6 +1181,7 @@ impl Rig {
             trigger: StartTrigger::ByHand {
                 press: press.to_owned(),
                 by: Who::Me,
+                from: ActedFrom::ThisComputer,
             },
             input: BTreeMap::new(),
         }
@@ -1202,7 +1264,14 @@ pub(crate) async fn say(
     answer: Answer,
 ) -> Result<(), sovra_runtime::workflows::DriverError> {
     driver
-        .answer(run, wait.wait.clone(), Who::Me, answer, wait.content)
+        .answer(
+            run,
+            wait.wait.clone(),
+            Who::Me,
+            ActedFrom::ThisComputer,
+            answer,
+            wait.content,
+        )
         .await
 }
 

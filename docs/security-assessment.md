@@ -957,7 +957,10 @@ Three of these only put another back and cannot be steps.
   ([`edit.rs`](../crates/sovra-core/src/workflows/edit.rs)). Tests:
   `a_helpers_change_that_widens_waits_and_changes_nothing_until_accepted`,
   `a_suggestion_is_accepted_only_for_the_workflow_it_was_read_beside`,
-  `a_question_that_is_removed_moved_or_weakened_is_a_widening`.
+  `a_question_that_is_removed_moved_or_weakened_is_a_widening`. A changing step that comes
+  to run before a question, a wait or a stop it used to come after is counted, whichever
+  edit does it: `every_way_ahead_of_a_question_a_wait_or_a_stop_is_said`,
+  `whatever_the_edits_a_step_that_gets_ahead_of_a_gate_is_always_said`.
 - **What a person made is kept before the helper changes it**, also in a workflow that has
   never been on, where the helper's changes are made at once. Tests:
   `what_a_person_made_is_kept_before_the_helper_changes_it_and_outlives_a_restart`,
@@ -1002,7 +1005,11 @@ Three of these only put another back and cannot be steps.
   hundred in a day. Tests:
   `only_so_many_tries_of_a_workflow_go_at_once_and_a_press_sent_twice_is_not_one_more`,
   `only_so_many_tries_of_a_workflow_start_in_one_day`.
-- **A stop that is saved holds.** Tests:
+- **A stop holds from the moment it is asked for**, also while it cannot be saved: the
+  run starts nothing, and saving is tried until it works. Tests:
+  `a_stop_the_store_does_not_take_is_kept_and_the_run_never_goes_on`,
+  `everything_stays_stopped_while_the_store_takes_nothing`,
+  `runs_are_stopped_when_the_store_cannot_say_which_there_are`,
   `turning_a_workflow_off_stops_its_runs_and_no_new_one_starts`,
   `stopping_everything_stops_every_run_and_refuses_starts_until_resumed`,
   `stopping_everything_holds_after_sovra_is_closed_and_opened_again`,
@@ -1030,11 +1037,28 @@ Three of these only put another back and cannot be steps.
   `a_workflow_is_turned_on_only_after_a_try_of_it_as_it_is_now_that_worked`,
   `a_try_that_ends_after_the_workflow_was_changed_says_nothing_about_what_it_is_now`,
   `a_try_that_a_restart_cut_short_never_counts_as_one_that_worked`.
-- **Text that looks like a key is refused in a workflow**, and logs hold no content of a
-  run. Tests: `text_that_looks_like_a_key_is_refused_and_never_reaches_the_disk`,
+- **Text that looks like a key or a password is refused in a workflow**, and logs hold no
+  content of a run. Tests:
+  `text_that_looks_like_a_key_is_refused_and_never_reaches_the_disk`,
   `the_log_names_the_action_and_how_it_ended_and_nothing_a_person_wrote`,
-  `what_an_entry_holds_is_never_written_to_the_log`. The first is a check of known forms.
-  It does not look at what a run reads.
+  `what_an_entry_holds_is_never_written_to_the_log`. The check knows the forms of common
+  keys, and a password that follows the word that names it. It does not find every
+  password ([what passes](workflow-internals.md#passwords-in-a-sentence)), and it does not
+  look at what a run reads.
+- **A workflow's words cannot draw a line of Sovra's.** A workflow that holds characters
+  that do not show, or a line break in words that are shown on one line, cannot be turned
+  on, and an edit that brings either in is refused
+  ([`check/texts.rs`](../crates/sovra-core/src/workflows/check/texts.rs)). Apart from
+  that, every sentence, every line of the **What this can do** card and every line about
+  what a yes covers is written on one line, with a mark where a line break was and with
+  no double quote inside quoted words
+  ([`shown.rs`](../crates/sovra-core/src/workflows/shown.rs)). Tests:
+  `no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences`,
+  `no_word_of_a_workflow_starts_a_line_in_its_picture_or_its_undo_lane`,
+  `what_a_yes_covers_is_one_line_whatever_a_step_read`,
+  `the_checker_refuses_what_does_not_show_wherever_it_is`,
+  `an_edit_that_brings_such_text_in_is_refused_and_not_repeated`. The marks that emoji,
+  Persian and the scripts of India need are let through.
 - **Damaged history is found.** A run whose history lost or changed an entry is set aside
   and does nothing more. Tests:
   `a_journal_that_lost_an_entry_is_listed_as_damaged_and_not_driven`,
@@ -1057,22 +1081,21 @@ folder is treated as an ordinary folder.
 
 **Not protected in this version:**
 
-- The words of a question, a message and a notice are the workflow's own. They are not
-  checked for characters that change how text looks, and they are not marked as the
-  workflow's own words on the **What this can do** card, in a question or in a notice.
-  A notice does not name the workflow that showed it.
+- The words of a question, a message and a notice are the workflow's own, and nothing
+  judges what they say. They are not marked as the workflow's own words in a question or
+  in a notice, and a notice does not name the workflow that showed it.
 - Not every change by the helper that matters is counted as doing more. The words of a
   question, a file name inside the same folder, a second use of an action that names no
-  folder, and a step moved ahead of a question that did not stand directly before it
-  are made at once. The pane can then say that nothing the workflow can do has changed.
+  folder, a shorter wait, and two changing steps that trade places are made at once. The
+  pane can then say that nothing the workflow can do has changed.
 - Only Sovra's own data folder is refused. A workflow can be given a folder of keys,
   browser data or programs that start with the computer. The
   [Auto](../SECURITY.md#auto-mode-for-coding-agents) list of refused places is not used
   here. A second development profile's folder is not refused either.
 - A yes covers the step, its folders and its names, and not what is in the file.
-- A stop of one run, or of everything, that the store cannot take is not tried again, and
-  the run can go on. The stops that follow turning a workflow off are made again until they
-  are saved, and the person is told meanwhile. Until then such a run can go on.
+- A stop that the store cannot take is in memory only until the store works again. If
+  Sovra closes before then, a stop of one run is lost, and that run goes on at the next
+  start. A run of a workflow that is off is stopped before anything takes it up again.
 - A paired phone can do what the pane offers, turning on and deleting included, and it
   is recorded as this computer.
 - A copy has the default permissions for new files until those of the original are set on
@@ -1087,9 +1110,9 @@ cut in the middle of a write, and a folder shared from another computer are list
 **Not built.** Connected services, web requests, model steps, code steps and devices in a
 workflow; the check that would decide what may leave and to where; marks that follow
 text from outside; putting a step back; starting at a set time; deleting run history; and
-the screens for running, trying, watching and answering. "This can be put back" on the
-card means that a way back is known, not that this version can use it. None of those
-later parts is assessed here.
+the screens for running, trying, watching and answering. The card says "There is a way
+back, but Sovra cannot do it for you yet" of a change whose way back is known. None of
+those later parts is assessed here.
 
 Evidence: [desk](../crates/sovra-runtime/src/workflow_desk.rs),
 [driver](../crates/sovra-runtime/src/workflows/driver.rs),

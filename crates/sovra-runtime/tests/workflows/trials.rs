@@ -6,11 +6,11 @@
 //! when it is dropped with one). So each test here also proves that.
 
 use sovra_core::workflows::{
-    Answer, Asked, Definition, EffectClass, Outcome, Overlap, RunEvent, RunId, StepId, StepState,
-    StopReason, TrialNoteKind, Who, WorkflowError, Would,
+    ActedFrom, Answer, Asked, Definition, EffectClass, Outcome, Overlap, RunEnding, RunEvent,
+    RunId, RunSummary, StepId, StepState, StopReason, TrialNoteKind, Who, WorkflowError, Would,
 };
 use sovra_runtime::workflows::{
-    DriverError, NotRunWhy, StartOutcome, TRIAL_COPY_GONE, TrialStarted, WorkflowDriver,
+    DriverError, NotRunWhy, StartOutcome, TrialStarted, WorkflowDriver,
 };
 
 use super::support::{
@@ -232,13 +232,19 @@ async fn a_trial_that_is_stopped_ends_as_a_trial_and_says_nothing_was_changed() 
     let run = rig.try_it(&driver, "pay", "press-1").await;
     question(&driver, &run).await;
 
-    driver.stop_run(&run, Who::Me).await.unwrap();
+    driver
+        .stop_run(&run, Who::Me, ActedFrom::ThisComputer)
+        .await
+        .unwrap();
     let outcome = ended(&driver, &run).await;
     assert_eq!(
         outcome,
         Outcome::Trial {
             end: Box::new(Outcome::Stopped {
-                why: StopReason::ByPerson { by: Who::Me }
+                why: StopReason::ByPerson {
+                    by: Who::Me,
+                    from: ActedFrom::ThisComputer
+                }
             }),
             would_stop_at: 0,
         }
@@ -246,7 +252,7 @@ async fn a_trial_that_is_stopped_ends_as_a_trial_and_says_nothing_was_changed() 
     let over = driver.run(&run).await.unwrap();
     assert_eq!(
         over.status_words(),
-        "Stopped. Nothing was changed. It was stopped by me."
+        "Stopped. Nothing was changed. You stopped it."
     );
     let result = over.trial_result.expect("an ended trial says how it went");
     assert!(!result.worked);
@@ -586,7 +592,10 @@ async fn nothing_is_tried_while_everything_is_stopped_and_a_trial_going_is_stopp
     let going = rig.try_it(&driver, "hello", "try-1").await;
     question(&driver, &going).await;
 
-    let stopped = driver.stop_everything(Who::Me).await.unwrap();
+    let stopped = driver
+        .stop_everything(Who::Me, ActedFrom::ThisComputer)
+        .await
+        .unwrap();
     assert_eq!(stopped.runs, [(going.clone(), Ok(()))]);
     assert!(matches!(
         ended(&driver, &going).await,
@@ -631,13 +640,12 @@ async fn a_trial_of_a_copy_that_was_not_kept_is_ended_in_plain_words_after_a_res
     // it aside as a run that is damaged or stuck.
     let driver = rig.driver().await;
     let outcome = ended(&driver, &run).await;
-    let Outcome::Trial { end, would_stop_at } = &outcome else {
-        panic!("a trial ends as a trial: {outcome:?}");
-    };
-    assert_eq!(*would_stop_at, 0);
-    assert!(
-        matches!(&**end, Outcome::Failed { reason, .. } if reason == TRIAL_COPY_GONE),
-        "{end:?}"
+    assert_eq!(
+        outcome,
+        Outcome::Trial {
+            end: Box::new(Outcome::WorkflowGone),
+            would_stop_at: 0,
+        }
     );
     all_waiting(&driver).await;
     let report = driver.report().await.unwrap();
@@ -648,20 +656,20 @@ async fn a_trial_of_a_copy_that_was_not_kept_is_ended_in_plain_words_after_a_res
     assert!(over.trial);
     assert_eq!(over.view, None);
     assert_eq!(over.set_aside, None);
-    // The sentence a screen shows blames no step: none was at fault.
-    assert!(over.ended_without_its_copy());
+    // The sentence blames no step: none was at fault. A list of runs shows
+    // the same one, under a word of its own.
+    let words = "Ended before it was finished. Sovra was closed while this was being tried, and \
+                 the copy of the workflow it was trying was not kept. Try it again. Nothing was \
+                 changed.";
+    assert_eq!(over.status_words(), words);
+    let listed = rig.disk.listed(&pay().id);
+    let ended_as = listed.iter().find(|listing| listing.run == run).unwrap();
     assert_eq!(
-        over.status_words(),
-        "Ended before it was finished. Sovra was closed while this was being tried, and the \
-         copy of the workflow it was trying was not kept. Try it again. Nothing was changed."
-    );
-    // The journal has no ending of its own for this, and a list of runs
-    // shows the core's words for the one it holds.
-    assert_eq!(
-        outcome.words(),
-        "Ended because a step could not be done. Sovra was closed while this was being tried, \
-         and the copy of the workflow it was trying was not kept. Try it again. Nothing was \
-         changed."
+        ended_as.summary,
+        RunSummary::Ended {
+            outcome: RunEnding::WorkflowGone,
+            words: words.to_owned(),
+        }
     );
     assert_eq!(
         kinds(&rig.disk.events(&run))[5..],

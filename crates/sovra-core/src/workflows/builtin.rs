@@ -1,9 +1,10 @@
 //! The first actions a **Do** step can use, declared as data.
 //!
 //! The set is small on purpose. Every action here stays on this computer and
-//! none can do lasting harm: nothing is sent to anyone, no program is run and
-//! nothing is deleted for good. The gate that judges sending and content from
-//! outside is a later piece, and actions that need it wait for it.
+//! none can do lasting harm: nothing is sent to anyone, no program is run, and
+//! nothing is deleted for good except a copy the same run made, and only while
+//! it is still exactly that copy. The gate that judges sending and content
+//! from outside is a later piece, and actions that need it wait for it.
 //!
 //! This file only says what each action is. Carrying one out is the work of
 //! an [`ActionRunner`](super::ActionRunner) in the runtime, and three rules
@@ -208,7 +209,8 @@ impl BuiltinAction {
             Self::ChatSay => ActionSpec {
                 inputs: inputs([(
                     "text",
-                    text("What to say", "The line written into this workflow's chat."),
+                    text("What to say", "The line written into this workflow's chat.")
+                        .with_several_lines(),
                 )]),
                 ..local(
                     self,
@@ -226,7 +228,10 @@ impl BuiltinAction {
             Self::NoteSave => ActionSpec {
                 inputs: inputs([
                     ("title", text("Title", "What the note is called.")),
-                    ("text", text("Text", "What the note says.")),
+                    (
+                        "text",
+                        text("Text", "What the note says.").with_several_lines(),
+                    ),
                 ]),
                 output: shapes([("note", Shape::Text)]),
                 undo: Some(undo(Self::NoteRemove, [("note", from_result("note"))])),
@@ -388,8 +393,9 @@ impl BuiltinAction {
             // Removes the file only while its fingerprint is still the one
             // the copy was given: a file someone has changed since, or
             // another file that now has the name, is left alone and the undo
-            // says so. It goes to the computer's bin where there is one. A
-            // copy that is already gone counts as removed.
+            // says so. The copy is deleted and not put in the computer's bin,
+            // because nothing in the workspace reaches a bin yet. A copy that
+            // is already gone counts as removed.
             Self::FilesRemoveCopy => ActionSpec {
                 inputs: inputs([
                     ("file", one_name("Copy", "The name of the copy to remove.")),
@@ -704,6 +710,7 @@ mod tests {
     use crate::Timestamp;
     use crate::time_zone::LocalZone;
     use crate::workflows::WorkflowError;
+    use crate::workflows::acted_from::ActedFrom;
     use crate::workflows::actions::{ActionCall, ActionOutcome};
     use crate::workflows::check::{Finding, FindingKind, Severity, check};
     use crate::workflows::definition::{
@@ -921,7 +928,10 @@ mod tests {
                 RunId::from("run-1"),
                 TriggerEventId::by_hand("press-1"),
                 BTreeMap::new(),
-                StartedBy::ByHand { by: Who::Me },
+                StartedBy::ByHand {
+                    by: Who::Me,
+                    from: ActedFrom::ThisComputer,
+                },
             )
             .expect("the checker lets this workflow start");
             let mut run = Self {
@@ -1057,7 +1067,10 @@ mod tests {
                         RunId::from("run-1"),
                         TriggerEventId::by_hand("press-1"),
                         BTreeMap::new(),
-                        StartedBy::ByHand { by: Who::Me },
+                        StartedBy::ByHand {
+                            by: Who::Me,
+                            from: ActedFrom::ThisComputer
+                        },
                     ),
                     Err(WorkflowError::NotReady(_))
                 ));
@@ -1530,10 +1543,20 @@ mod tests {
             [
                 "Notifications on this computer. This cannot be put back".to_owned(),
                 "This workflow's chat. This cannot be put back".to_owned(),
-                "Notes in your Artifacts. This can be put back".to_owned(),
-                format!("{}. This can be put back", at("Archive")),
-                format!("{}. This can be put back", at("Inbox")),
-                format!("{}. This can be put back", at("Paid")),
+                "Notes in your Artifacts. There is a way back, but Sovra cannot do it for you yet"
+                    .to_owned(),
+                format!(
+                    "{}. There is a way back, but Sovra cannot do it for you yet",
+                    at("Archive")
+                ),
+                format!(
+                    "{}. There is a way back, but Sovra cannot do it for you yet",
+                    at("Inbox")
+                ),
+                format!(
+                    "{}. There is a way back, but Sovra cannot do it for you yet",
+                    at("Paid")
+                ),
                 format!("{}. This cannot be put back", at("Paid")),
             ]
         );
@@ -1867,15 +1890,15 @@ mod tests {
         let cases = [
             (
                 BuiltinAction::NoteSave,
-                "Put it back: remove the note [the note from step 1].",
+                "The way back: remove the note [the note from step 1].",
             ),
             (
                 BuiltinAction::FilesCopy,
-                "Put it back: remove the copy \"a-copy.pdf\" from \"Archive\".",
+                "The way back: remove the copy \"a-copy.pdf\" from \"Archive\".",
             ),
             (
                 BuiltinAction::FilesMove,
-                "Put it back: move \"a.pdf\" back out of \"Paid\" into \"Inbox\".",
+                "The way back: move \"a.pdf\" back out of \"Paid\" into \"Inbox\".",
             ),
         ];
         for (action, expected) in cases {
@@ -1943,6 +1966,7 @@ mod tests {
         run.write(RunEvent::WaitAnswered {
             wait: wait.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer: Answer::Yes,
             content: wait.content,
         });
@@ -2204,7 +2228,10 @@ mod tests {
             definition: definition.hash(),
             trigger: TriggerEventId::by_hand("press-1"),
             input: BTreeMap::new(),
-            started_by: StartedBy::ByHand { by: Who::Me },
+            started_by: StartedBy::ByHand {
+                by: Who::Me,
+                from: ActedFrom::ThisComputer,
+            },
             run_time_ms: definition.limits.run_time_ms,
             actions: definition
                 .actions()
@@ -2353,11 +2380,11 @@ mod tests {
             card.changes,
             [
                 format!(
-                    "Files in a folder you choose: \"{}\". This can be put back",
+                    "Files in a folder you choose: \"{}\". There is a way back, but Sovra cannot do it for you yet",
                     place("Inbox")
                 ),
                 format!(
-                    "Files in a folder you choose: \"{}\". This can be put back",
+                    "Files in a folder you choose: \"{}\". There is a way back, but Sovra cannot do it for you yet",
                     place_elsewhere("Paid")
                 ),
             ]
@@ -2382,8 +2409,14 @@ mod tests {
         assert_eq!(
             elsewhere.places(&catalogue),
             [
-                format!("It can change things in \"{}\".", place("Inbox")),
-                format!("It can change things in \"{}\".", place_elsewhere("Paid")),
+                format!(
+                    "Folder to move from: it can change things in \"{}\".",
+                    place("Inbox")
+                ),
+                format!(
+                    "Folder to move into: it can change things in \"{}\".",
+                    place_elsewhere("Paid")
+                ),
             ]
         );
         // A copy reads one folder and changes another.
@@ -2395,8 +2428,14 @@ mod tests {
         assert_eq!(
             copy.places(&catalogue),
             [
-                format!("It can read from \"{}\".", place("Inbox")),
-                format!("It can change things in \"{}\".", place("Archive")),
+                format!(
+                    "Folder to copy from: it can read from \"{}\".",
+                    place("Inbox")
+                ),
+                format!(
+                    "Folder to copy into: it can change things in \"{}\".",
+                    place("Archive")
+                ),
             ]
         );
         // A folder still to be picked, and one a step would hand on, are
@@ -2410,7 +2449,7 @@ mod tests {
         );
         assert_eq!(
             can_do_card(&unpicked, &catalogue, &zone).changes[1],
-            "Files in a folder you choose: not chosen yet. This can be put back"
+            "Files in a folder you choose: not chosen yet. There is a way back, but Sovra cannot do it for you yet"
         );
         // The top folder has no name of its own, so it is shown as it is.
         let top = if cfg!(windows) { "C:\\" } else { "/" };

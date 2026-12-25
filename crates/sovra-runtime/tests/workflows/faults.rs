@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use sovra_core::workflows::{Outcome, Who};
+use sovra_core::workflows::{ActedFrom, Outcome, Who};
 use sovra_runtime::workflows::DriverError;
 
 use super::support::{Cue, Fault, MINUTE, Rig, count, ended, kinds, read, tell, until, workflow};
@@ -112,7 +112,9 @@ async fn shutting_down_stops_the_tasks_at_once_and_writes_nothing() {
         // Every handle now says the driver has gone.
         assert_eq!(driver.report().await, Err(DriverError::Closed));
         assert_eq!(
-            driver.stop_run(&run, Who::Me).await,
+            driver
+                .stop_run(&run, Who::Me, ActedFrom::ThisComputer)
+                .await,
             Err(DriverError::Closed)
         );
         run

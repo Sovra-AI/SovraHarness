@@ -2,7 +2,7 @@
 //! turn, or that the driver has set it aside. And the one sentence a screen
 //! shows for where a run stands.
 
-use sovra_core::workflows::{Answer, Outcome, Overlap, Who};
+use sovra_core::workflows::{ActedFrom, Answer, Outcome, Overlap, Who};
 use sovra_runtime::workflows::{SetAsideWhy, WAITING_ITS_TURN};
 
 use super::support::{Rig, all_waiting, ask, ended, question, say, tell, workflow};
@@ -58,7 +58,7 @@ async fn a_run_that_waits_its_turn_says_so_until_its_turn_comes() {
     let outcome = ended(&driver, &first).await;
     let over = driver.run(&first).await.unwrap();
     assert_eq!(over.status_words(), outcome.words());
-    assert_eq!(over.status_words(), "It ended because you said no.");
+    assert_eq!(over.status_words(), "You said no, so it ended.");
 
     question(&driver, &second).await;
     let now_going = driver.run(&second).await.unwrap();
@@ -83,7 +83,12 @@ async fn a_run_that_is_set_aside_says_why() {
         let older = rig.driver().await;
         let newer = rig.driver().await;
         all_waiting(&newer).await;
-        assert!(older.stop_run(&run, Who::Me).await.is_err());
+        assert!(
+            older
+                .stop_run(&run, Who::Me, ActedFrom::ThisComputer)
+                .await
+                .is_err()
+        );
         let lost = older.run(&run).await.unwrap();
         let aside = lost
             .set_aside

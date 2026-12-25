@@ -1,7 +1,9 @@
 //! A whole workflow by hand: a read, an If, a yes-or-no question and a step
 //! that can be put back.
 
-use sovra_core::workflows::{Answer, Definition, Outcome, RunEvent, StepId, StepState, Value, Who};
+use sovra_core::workflows::{
+    ActedFrom, Answer, Definition, Outcome, RunEvent, StepId, StepState, Value, Who,
+};
 use sovra_runtime::workflows::{Notice, RunChange};
 
 use super::support::{
@@ -110,7 +112,8 @@ async fn a_no_ends_the_run_and_the_step_never_runs() {
         ended(&driver, &run).await,
         Outcome::Refused {
             step: StepId::from("approve"),
-            by: Who::Me
+            by: Who::Me,
+            from: ActedFrom::ThisComputer,
         }
     );
     assert_eq!(rig.world.calls_of("test.save"), []);

@@ -373,9 +373,10 @@ can bring back. Once a workflow has
 been on, a change by the helper that Sovra counts as doing more waits for you. Other
 changes by the helper are made at once and wait under **Changes not in use yet**. These
 include the words of a question or a message, which file is used in the same folder, a
-**Do** step taken out, and some changes to the order of the steps. A step can come to
-stand before a question it used to follow, and the pane can still say that nothing the
-workflow can do has changed. Read the steps again before you press **Use this version**.
+**Do** step taken out, a shorter wait, and two steps that trade places. The pane can then
+still say that nothing the workflow can do has changed. A step that changes something and
+comes to run before a question it used to follow does count as doing more. Read the steps
+again before you press **Use this version**.
 
 A paired phone counts as you here. It can change a workflow, turn it on or off and
 delete it, and Sovra writes down that this was done at this computer.
@@ -390,15 +391,16 @@ Other programs running under your account can read it and change it.
 
 - Choose a folder that holds only what the workflow needs.
 - Read the steps, not only **What this can do**. The words of a question, a message
-  and a notice are the workflow's own words. Sovra does not check them and does not
-  mark them as the workflow's, on that card or in a notice.
+  and a notice are the workflow's own words. Sovra refuses hidden characters in them,
+  and line breaks where they are shown on one line. It does not judge what they say,
+  and a notice does not mark them as the workflow's.
 - A yes covers the step and the names in it. It does not cover what is inside the
   file, which can change before you answer.
-- "This can be put back" means a way back is known. Nothing in this version puts it back.
-- If Sovra cannot save at that moment, stopping a run may not stop what is going on.
-  After you turn a workflow off, Sovra goes on trying to stop its runs and tells you while
-  one has not stopped. When Sovra starts again, no run of a workflow that is off does
-  another step.
+- "There is a way back" means that what would put a change back is known. Nothing in
+  this version does it for you.
+- If Sovra cannot save at that moment, a stop still holds while Sovra is open, and Sovra
+  keeps trying to save it. If Sovra closes before a stop of one run is saved, that run can
+  go on at the next start. A run of a workflow that you turned off does not.
 - The rules for files have been tried on Linux only, not on macOS or Windows.
 
 What holds each of these, and what is not covered, is in the

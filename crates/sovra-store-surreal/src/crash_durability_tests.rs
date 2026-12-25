@@ -30,8 +30,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sovra_core::records::RecordRow;
 use sovra_core::workflows::{
-    ActionCatalogue, Answer, Asked, Choice, Definition, MAX_RUNS_LISTED, Occurrence, RunEvent,
-    RunId, RunIndex, RunListing, RunState, RunSummary, StartClaim, StartedBy, TimerRef,
+    ActedFrom, ActionCatalogue, Answer, Asked, Choice, Definition, MAX_RUNS_LISTED, Occurrence,
+    RunEvent, RunId, RunIndex, RunListing, RunState, RunSummary, StartClaim, StartedBy, TimerRef,
     TriggerEventId, Value, Who, WorkflowError, WorkflowStore, next, start, start_trial,
 };
 use sovra_core::{MemoryError, Timestamp};
@@ -936,6 +936,7 @@ fn journal_step(
                 &press,
                 BTreeMap::new(),
                 Who::Me,
+                ActedFrom::ThisComputer,
             )
         } else {
             start(
@@ -944,7 +945,10 @@ fn journal_step(
                 journal_run(number),
                 TriggerEventId::by_hand(&press),
                 BTreeMap::new(),
-                StartedBy::ByHand { by: Who::Me },
+                StartedBy::ByHand {
+                    by: Who::Me,
+                    from: ActedFrom::ThisComputer,
+                },
             )
         }
         .expect("the checker lets the journal workflow start");
@@ -976,6 +980,7 @@ fn journal_step(
         let answered = RunEvent::WaitAnswered {
             wait: open.wait.clone(),
             by: Who::Me,
+            from: ActedFrom::ThisComputer,
             answer,
             content: open.content,
         };

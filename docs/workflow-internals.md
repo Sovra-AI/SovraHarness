@@ -42,11 +42,14 @@ Every file in the module, and what it owns.
 | --- | --- |
 | `mod.rs` | What the module shows to the rest of Sovra, and `WorkflowError`: everything that can be refused, in words a person can read |
 | `definition.rs` | A workflow as data: one **When**, a tree of steps, limits, the canonical form and its hash. Values and their shapes. The limits every other file shares |
+| `acted_from.rs` | Where a person was when they answered, stopped a run or started one: at this computer, or on a paired phone (`ActedFrom`) |
 | `address.rs` | Where a step can go: a list of steps and a gap in it (`Slot`). The picture, the step list and every edit name a place this way |
+| `shown.rs` | Text as a person sees it: what a workflow's words may not hold, and how a sentence writes them |
 | `start_time.rs` | When a workflow starts by the clock, in a stored form of its own |
 | `effects.rs` | What an action declares: its sentence, its inputs and which of them are places, its result, its class, its undo. What text with a meaning must be. How an undo is filled in. The catalogue of actions |
 | `builtin.rs` | The first actions a **Do** step can use, declared as data, and which of them a person may pick |
 | `check.rs` | The checker: whether a workflow may be turned on, and why not, in plain words |
+| `earlier.rs` | What a step may use from the steps before it, for a picker (`earlier_results`) |
 | `run.rs` | A run as a journal, the fold that reads it, `next`, which says what to do, and the bounds on what an entry holds |
 | `run/trial.rs` | What only a trial run has: what a step would do, stand-ins, and the walk that follows an **If** both ways |
 | `actions.rs` | `ActionRunner`, the port a driver asks through to have one action carried out |
@@ -109,6 +112,41 @@ flowchart LR
   running action's deadline `next` returns `GiveUpWaiting`, and the driver
   writes that no answer came.
 
+## Who acted, and where they were
+
+Every entry that records a person acting says who (`by`) and, beside that,
+where they were (`from`, an `ActedFrom`): at this computer, or on a paired
+phone with the name the person gave it.
+
+| Where it is recorded | The entry or value |
+| --- | --- |
+| An answer | `WaitAnswered`, and the ending when the answer was no (`Outcome::Refused`) |
+| A stop | `Stopped`, and the reason the run ends with (`StopReason::ByPerson`) |
+| A start by hand, and a try | `StartedBy::ByHand` in the first entry |
+
+- **The phone is never a kind of person.** Who may answer a question is
+  decided by `by` alone. The person this Sovra belongs to is the same person
+  on their phone, so a question put to them can be answered there, and the
+  history does not say that a stranger acted.
+- **It is left out of the saved form at this computer.** So a history written
+  before this was recorded reads as it did, letter for letter, under the same
+  hashes. A test holds entries saved then, with their hashes from then.
+- **A phone's name comes from another device** (`PhoneName`). It is put on one
+  line, loses characters that do not show, and is cut to
+  `MAX_PHONE_NAME_CHARS` (60) letters. It is never refused.
+- **A sentence says it only when there is something to say.**
+
+| What happened | The sentence | From a phone |
+| --- | --- | --- |
+| You stopped it | "You stopped it." | "You stopped it, from Sam's phone." |
+| Someone else did | "It was stopped by Sam." | "It was stopped by Sam, from Sam's phone." |
+| You said no | "You said no, so it ended." | "You said no from Sam's phone, so it ended." |
+| Someone else did | "It ended because Sam said no." | "It ended because Sam said no, from Sam's phone." |
+
+**Not recorded: where a workflow was turned off.** Turning one off stops its
+runs, and the desk's command for it does not say where the person was. Those
+runs read "You stopped it.", also when it was turned off from a phone.
+
 ## Everything in an entry is bounded
 
 Much of what a run writes down comes from outside: what an action gave back,
@@ -154,8 +192,15 @@ it. A store keeps those to 1,024 bytes.
   ([The sentences](#the-sentences)), so a move that replaces a file reads as
   one. A folder is named in it as a person names it, by its last name, and
   `Covered::places` gives every place the action reaches in full, one
-  sentence each (`It can change things in "/home/sam/Paid".`), to be shown
-  beside it.
+  sentence each, with the part it plays (`Folder to move into: it can change
+  things in "/home/sam/Paid".`), to be shown beside it.
+- **A question about a step that went wrong shows the step too.** It records
+  the try in `covers`, in the same form: a person who decides about "Try
+  again" sees the file and the folders. When Sovra cannot tell whether the
+  step happened, the question says "Trying again may do it twice." The journal
+  takes such a question only when what it shows is exactly the try it is
+  about. One asked before this was recorded shows nothing and still reads. It
+  is never taken for the approval of a step.
 - **The hash covers all of it**, with the run and the version of the workflow.
   The same question in another run, or before a step that sends to someone
   else, has another hash.
@@ -242,14 +287,18 @@ number. Among other things it refuses:
 - a result used before its step has certainly run, or from the other branch of
   an **If**;
 - a value of the wrong kind, and text that does not fit its meaning: a file
-  name with any path part, a drive, a name the computer keeps for itself or a
-  dot or space at its end; a folder that is not the full location of one
+  name with any path part, a drive, a name the computer keeps for itself, one
+  of `* ? " < > |`, or a dot or space at its end; a folder that is not the full location of one
   folder on this computer; an address that is not one address; characters
   that do not show. A rule on a list is applied to every item;
 - text that looks like a password or a key anywhere in the file: notes and
-  labels, people's names, the words beside a box, the names of fields. It is
-  seen after "key=", in brackets or quotes, in any mix of capitals, and inside
-  a web address;
+  labels, people's names, the words beside a box, the names of fields. A key
+  is seen after "key=", in brackets or quotes, in any mix of capitals, and
+  inside a web address. A password is seen after a word that names one
+  ([Passwords in a sentence](#passwords-in-a-sentence));
+- characters that do not show, in any text at all, and a line break where
+  the words are shown on one line
+  ([A workflow's words are not Sovra's](#a-workflows-words-are-not-sovras));
 - a workflow that cannot fit inside its own limits: more steps on its shortest
   way through than it allows itself, a step that sends with nothing allowed
   out, waits that are certain to outlast the run;
@@ -263,8 +312,53 @@ that cannot be put back, or the step and the question it must not depend on
 (`Finding::other`). Whoever words a finding again reads the steps from the
 finding and never from its sentence.
 
+**What a step may use can be asked for.** `earlier_results(definition,
+catalogue, step, input, wanted)` lists the results of earlier steps that fit
+an input, a piece of text or an **If**, in reading order, each with its kind
+and its words ("the text from step 2"). It has the checker walk the workflow
+and stops where the step stands, so what a picker offers is what the checker
+accepts: only steps that have certainly run, only what is certainly there,
+nothing for a place, and never the answer to the question that covers the
+step. A group of details is offered part by part and not as a whole.
+`result_words(definition, reference)` gives the words for any earlier result,
+usable or not: the same ones the step's sentence puts in square brackets. A
+test compares both with the checker and with the sentences, for every result
+of every step, in the sample workflows and in random ones.
+
 The checker's work grows in step with the file. The largest file Sovra reads is
 checked in a fraction of a second in a debug build.
+
+### Passwords in a sentence
+
+A key has a shape of its own. A password has none, so `check/passwords.rs`
+goes by the word before it: password, passcode, passphrase, secret or PIN, or
+a short form (pass, passwd, pwd, pw, PIN code), then `=`, `:` or " is ", then
+a value.
+
+| After | Taken for a password |
+| --- | --- |
+| password, passcode, passphrase and their short forms | Four or more digits, and anything that looks made up: six or more letters with a digit or a mark among them. One plain word too, when it stands right after `=`, alone on its line after `:`, or in quotes |
+| PIN | Four or more digits and nothing else |
+| secret | What looks made up, and any word right after `=` |
+| pass | What looks made up |
+
+Ordinary words pass, because a false alarm keeps a person from turning on a
+workflow that holds no password: "Reset your password: see the guide", "PIN:
+ask me", "the secret is patience", "Password: required". So does what only
+marks the place for one (`<password>`, `$PASSWORD`, `****`), a web or email
+address, and a length such as "24-hour".
+
+**No checker recognises every password, and this one does not.** It misses:
+
+- a password with no such word before it, or with other words in between:
+  "Use hunter2", "the password for the guest network is hunter2";
+- one with nothing that joins it to the word: "password hunter2";
+- an ordinary word where a sentence could go on: "the password is
+  swordfish", "password: swordfish, user: sam";
+- several ordinary words: "passphrase: correct horse battery staple";
+- the word for a password in another language.
+
+A test holds this list, so it says what is true.
 
 Three limits are shared by every file that walks a workflow, each defined
 once in `definition.rs`: `MAX_DEPTH` (how many **If** steps may sit inside
@@ -294,12 +388,51 @@ An action declares its sentence as pieces (`Phrase`):
   yes-or-no input comes from an earlier step or is a blank, the words are
   followed by what decides it: `… already there if [the replace from step 1]
   is yes`.
+- **No sentence promises a way back Sovra does not take.** An action declares
+  what would put it back, and nothing in this version does it. Everything the
+  core says of a way back is written in one place in `summary.rs`
+  (`HAS_A_WAY_BACK`, `way_back_words`), to be changed there when **Put it
+  back** exists.
 - **Pieces are joined with one space.** A piece that starts with a comma or
   another mark that belongs to the word before it is joined with none.
 - **A test holds every built-in action to it.** For every action and every
   input, changing the input changes the sentence. The inputs left out on
   purpose are listed in that test, each with its reason: today the mark by
   which a runner knows the file its own step made.
+
+## A workflow's words are not Sovra's
+
+A question, a title or a value read from a file can say anything. It must
+never read as a sentence of Sovra's own: with a line break in it, a question
+could draw a second "It can change:" on the card. This is held twice, and
+neither relies on the other.
+
+- **The checker refuses the text**, in every piece of text the file holds:
+  the title, the description, questions, choices, the words beside a box,
+  people's names, messages, labels, notes, and what is written in an input or
+  between earlier results. It refuses characters that do not show
+  (`HiddenCharacters`), and a line break where one line is wanted
+  (`LineBreak`). An edit that brings either in is refused, like text that
+  looks like a key.
+- **A line break may stand where a person really writes several lines**: a
+  step's note, the text of `note.save` and the text of `chat.say`. An action
+  says so of an input (`InputSpec::several_lines`). A run does not record it,
+  so it never changes a journal.
+- **Every sentence is one line** (`shown.rs`), whatever is in it: the step
+  list, the card, what a yes covers, a box of the picture, the undo lane, what
+  a change widens, a finding, and how a run ended. A line break is shown as
+  "↵" and any other character that does not show as "\u{FFFD}". This also
+  holds for what a step read, which no checker has seen.
+- **Words in quotes cannot end them.** A double quote inside is shown as a
+  single one, so a file called `a" into "Paid` reads as one name. What the
+  action is given is still the text itself, and so is what a yes covers.
+- **Some marks that do not show are ordinary writing**, and pass: the ones that
+  make a small picture out of the signs beside them ("☀️"), and the ones
+  Persian and the scripts of India write between two letters. A file name, an
+  address and a folder take none of them.
+
+`CanDoCard` gives its four lists as they are, one string for each line, so a
+screen draws its headings from its own words and never from the text.
 
 ## Places a workflow reaches
 
@@ -321,13 +454,17 @@ telling a model what the input is.
   does not show, and at most 1,024 bytes. On Windows a folder on another
   computer (`\\server\share`) is not taken. A workflow that comes from another
   kind of computer has its folders picked again.
-- **A file is one name inside a folder input** (`TextRule::FileName`), as
-  before. It may come from an earlier step, and is checked at the moment it is
-  used.
+- **A file is one name inside a folder input** (`TextRule::FileName`). It may
+  come from an earlier step, and is checked at the moment it is used. It is
+  judged by every computer's rules at once, because a workflow made on one
+  runs on another. So a file on a Mac or on Linux whose name holds one of `* ?
+  " < > |`, which Windows cannot use, is not opened, copied or moved by a
+  workflow until it is renamed.
 - **A sentence names a folder as a person does**, by its last name in quotes:
   `into "Paid"`. The card lists every place in full under what is done there
-  (`Files in a folder you choose: "/home/sam/Paid". This can be put back`), and
-  so does `Covered::places` beside a question.
+  (`Files in a folder you choose: "/home/sam/Paid". There is a way back, but
+  Sovra cannot do it for you yet`), and so does `Covered::places` beside a
+  question.
 - **A run records what each input must be, and not the words for it.** The
   label and the help are left out of what a run writes down when it starts, so
   rewording one never changes a journal.
@@ -502,7 +639,7 @@ The invoice example, with `*` for each place a step can be dropped:
   from the **When** to the room kept for the first one. It is apart from
   `lines` because it ends at no box and no join.
 - **Undo lane.** A step whose action declares a way back has an item on the
-  right ("Put it back: …"), joined to it by a line. A step written as a call
+  right ("The way back: …"), joined to it by a line. A step written as a call
   that cannot be put back has none.
 - **Two bounds.** `bounds` holds everything. `steps_bounds` holds the steps
   alone, without the undo lane and the lines to it, for a view to centre on.
@@ -789,6 +926,8 @@ another edit, or the edit that mends it.
   | `UndoOnlyAction` | A step uses an action that exists only to put another step back |
   | `PlaceFromEarlierStep` | A place a step reads from, changes or sends to is taken from an earlier step |
   | `SecretLooking` | Text that looks like a password or a key |
+  | `HiddenCharacters` | Text that holds characters that do not show |
+  | `LineBreak` | A line break in words that are shown on one line |
 
 - A result that could not be saved and read back, such as one too large to
   keep.
@@ -881,6 +1020,7 @@ limits, an added question.
 | `MorePeopleMayAnswer` | Someone new may answer, a second round included |
 | `LongerToAnswer` | A question waits longer, a second round included |
 | `CarriesOnUnanswered` | A question now lets the run carry on when nobody answers |
+| `RunsSooner` | A step that changes something or leaves this computer used to come after a question, a wait or a **Stop**, and now runs before it or can run without it (`Step 1 now runs before the question "Go ahead?" is asked.`) |
 | `StopRemoved` | A **Stop** is gone |
 | `IfChanged` | What an **If** looks at, or what it compares that with, changed |
 | `LimitRaised` | Any limit or budget went up, or runs now queue where they were skipped |
@@ -900,11 +1040,24 @@ limits, an added question.
 - **A question that goes with its step is not missed.** A yes-or-no question
   taken out together with the step it covered leaves nothing uncovered, so it
   is not reported. Taken out while the step stays, it is.
-- **Order is compared only that far.** A question is tied to the step directly
-  after it. A later step that is moved ahead of the question, or ahead of an
-  **If** that can end the run, now runs in cases where it did not before, and
-  that is not reported. The helper's move is then made at once, and the pane
-  says that nothing the workflow can do has changed.
+- **What a step used to come after is compared.** A no, a wait or a **Stop**
+  holds back every later step, not only the one directly after it. So for
+  each step that changes something or leaves this computer, the questions,
+  waits and stops before it are set against the ones before the change. One
+  that it now runs before, that moved to where it is not always met, or a
+  wait that is taken out, is reported (`RunsSooner`). It makes no difference
+  whether the step moved, the question did, or the step was taken out and
+  written in again somewhere else. A question that went together with the step
+  it covered is reported when a later step had it before it as well. A step
+  that is written in new, with a yes-or-no question of its own directly before
+  it, does not miss an old question that is gone.
+- **The order of the changes themselves is not compared.** Two steps that both
+  change something and trade places are not reported, nor is a wait made
+  shorter.
+- **A test looks for a gap in this.** It makes hundreds of random edits and
+  goes every way through the workflow before and after each. It fails when a
+  step that changes something got ahead of a question, a wait or a **Stop**
+  and nothing was reported.
 - **A step is judged as the checker judges it**: by the worst it could do as
   it is written.
 - A step is numbered in the sentence as it is after the change. A step the
@@ -1017,8 +1170,9 @@ A `RunSummary` is one of:
   ended (`Outcome::words`), cut to `MAX_LISTED_WORDS_BYTES` (300) and ending
   in "…" when it was cut. A `RunEnding` is one of `done`, `said_stop`,
   `stopped`, `reached_limit`, `said_no`, `nobody_answered`, `not_allowed`,
-  `failed` and, for a trial only, `would_not_work`: the trial was shown to
-  its end, and a real run would stop at one of its steps;
+  `failed`, `workflow_gone` (Sovra no longer has the version of the workflow
+  the run keeps to) and, for a trial only, `would_not_work`: the trial was
+  shown to its end, and a real run would stop at one of its steps;
 - `not_started` or `damaged`, which no driver writes for a run it carries.
 
 A `RunListing`, a `RunCursor` and a `RunSummary` can be saved and read back as
@@ -1180,15 +1334,17 @@ the action catalogue, a `DefinitionSource`, a clock and a few waiting times.
 
 ### What a caller can do
 
-Every method is on `WorkflowDriver`, which is cheap to clone.
+Every method is on `WorkflowDriver`, which is cheap to clone. `by` is who
+does it and `from` is where they are
+([Who acted, and where they were](#who-acted-and-where-they-were)).
 
 | Method | Does |
 | --- | --- |
 | `start_run(StartRequest)` | Starts a run of one version of a workflow for one event: a press by hand with its press id, or a time it was due |
-| `answer(run, wait, by, answer, content)` | Answers an open question: who, what, and the hash of the question they were shown |
-| `stop_run(run, by)` | Stops one run |
-| `stop_workflow(workflow, by)` | Stops every run of one workflow that is in progress |
-| `stop_everything(by)` and `resume_everything()` | Stops every run and refuses every start, until told otherwise |
+| `answer(run, wait, by, from, answer, content)` | Answers an open question: who, where they were, what, and the hash of the question they were shown |
+| `stop_run(run, by, from)` | Stops one run |
+| `stop_workflow(workflow, by, from)` | Stops every run of one workflow that is in progress |
+| `stop_everything(by, from)` and `resume_everything()` | Stops every run and refuses every start, until told otherwise |
 | `start_trial(TrialRequest)` | Tries a workflow: starts a trial run of the copy it is handed, for one press of **Try it** |
 | `finish_wait_now(run, wait)` | Treats an open question of a trial as unanswered now. Refused for a real run |
 | `run(run)` | One run read back as a `RunSnapshot`: its state, its steps as `RunView`, why its journal cannot be trusted when it cannot, whether it waits its turn, whether the driver set it aside, whether it is a trial, and for a trial that has ended what it worked out |
@@ -1276,8 +1432,8 @@ by the same task and the same loop as a real run. What differs:
 
 - **It is handed the copy it runs.** **Try it** runs the workflow as the
   person has it open, which need not be a kept version. `start_trial` takes
-  that copy (`TrialRequest`: the copy, a press id, who, and what the run is
-  started with). The workflow and the hash the trial keeps to are the copy's
+  that copy (`TrialRequest`: the copy, a press id, who and from where, and
+  what the run is started with). The workflow and the hash the trial keeps to are the copy's
   own. The driver keeps the copy in memory while the trial goes, and up to
   sixteen copies whose trials have ended, so a trial that has just ended can
   still be read back step by step.
@@ -1324,19 +1480,17 @@ run. Then:
 | Its copy | The trial |
 | --- | --- |
 | Is a kept version, or anything else the `DefinitionSource` can find by its hash | Goes on from its journal, and still changes nothing |
-| Cannot be found | Is ended as a trial, with "Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again." It is never set aside, and a real run in the same place still is |
+| Cannot be found | Is ended as a trial, with `Outcome::WorkflowGone`: "Ended before it was finished. Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again. Nothing was changed." It is never set aside, and a real run in the same place still is |
 
-The core has no ending for "the workflow is gone". So the journal holds this
-one as a step that could not be done, with no step named, and two places
-word it differently:
+`WorkflowGone` blames no step, because none was at fault. A list of runs shows
+the same sentence under a word of its own (`RunEnding::WorkflowGone`), and
+`trial_result` gives it as the one reason the trial did not work. The journal
+takes it like any ending: only when nothing is running under the writer's own
+number, and not for a run that was stopped.
 
-| Where | The sentence |
-| --- | --- |
-| `RunSnapshot::status_words`, which knows this ending (`ended_without_its_copy`) | "Ended before it was finished. Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again. Nothing was changed." |
-| The core's own words for the outcome, which a list of runs keeps | "Ended because a step could not be done. Sovra was closed while this was being tried, … Nothing was changed." |
-
-No step was at fault, so the second is not quite true. It takes an ending
-of its own in the core to put that right.
+Before there was such an ending, the driver wrote a step that could not be
+done, with no step named. A journal that holds that still reads, and says the
+same sentence under the same word.
 
 ### What is refused before a gate exists
 
@@ -1410,15 +1564,33 @@ longer start a step.
 - **A stop returns once it is in the journal.** From then on the run starts
   nothing. An action already running is heard out, or given up on at its
   deadline, and the run then ends as stopped.
-- **A stop the store does not take is not kept.** Saving it is tried again
-  three times. After that whoever asked is told, and the run carries on once
-  the store works again, also while everything is stopped: only new starts
-  are refused then.
+- **A stop the store does not take holds all the same.** The driver keeps it
+  in memory from the moment it is asked for until the run's journal has it,
+  and every task the run is given starts with it. So the run starts nothing,
+  whatever answers or times come first, and the stop is written down as soon
+  as the store works again. Whoever asked is told `StopNotSaved`: "Sovra could
+  not write this stop down yet. The run starts nothing more while Sovra is
+  open, and Sovra keeps trying to write it down." `report()` lists such runs
+  (`stops_not_saved`). Closing Sovra before then forgets the stop.
+- **A stop is looked for before every call.** One that arrives while a step is
+  being written down is taken before the runner is asked, and the step is then
+  known not to have happened.
+- **An action that is running when its stop cannot be saved is not heard out.**
+  The task ends with the store's fault, as for any entry, and the step reads as
+  one nobody can vouch for.
+- **A list the store cannot give stops nothing from being stopped.** The driver
+  stops the runs it carries itself. For one workflow it says that the store
+  failed only when it carries no run of it.
+- **While everything is stopped no run goes on**, whatever it is looked at for.
+  When that itself could not be written down, whoever asked is told so and the
+  driver keeps trying.
 - **"Stop everything" is remembered as a run.** The store port keeps runs and
   has no place for a setting. So stopping everything starts a marker run of a
   workflow called `sovra.stop-everything`, a name no person's workflow can
-  have, and letting workflows run again ends it. While a marker run is in
-  progress, every start is refused. A driver that starts and finds one stops
+  have, and letting workflows run again ends it. The marker's first entry says
+  who stopped everything and where they were, as any run started by hand does,
+  and `report()` gives both. While a marker run is in progress, every start is
+  refused. A driver that starts and finds one stops
   each run it takes over, which finishes a stop that a crash cut short.
 - **A marker that cannot be read keeps everything stopped.** Letting
   workflows run again is then refused with the reason.
@@ -1794,8 +1966,9 @@ working copy.
 - A workflow someone shared cannot be kept as your own workflow. Taking one
   in whole needs the review a widening gets, for everything in it.
 - The checker's secret rule finds text shaped like a key, a token or a login
-  in a web address. It does not know an ordinary password typed into a
-  sentence.
+  in a web address, and a password after a word that names one. It does not
+  find every password ([Passwords in a
+  sentence](#passwords-in-a-sentence)).
 - Kept versions are never thrown away, and an artifact is saved whole, so a
   workflow with very many versions is written in full on every edit.
 - A record that cannot be read leaves its workflow out of the list. The
@@ -2217,7 +2390,7 @@ assumed on the way to it (`assuming`), and one of:
   other sentence about an action, from the pieces the trial recorded. It is
   cut to `MAX_SAID_BYTES`; the inputs beside it are whole.
 - **Putting it back is shown and never done.** It reads as the picture's
-  undo lane reads: `Put it back: remove the copy "b.pdf" from "Paid".` A
+  undo lane reads: `The way back: remove the copy "b.pdf" from "Paid".` A
   part that comes from what the step would give back is named in brackets,
   as there.
 - **Why a step was not done** is one of: it would change something
@@ -2348,10 +2521,11 @@ nothing was changed:
 | Came to the end | "Finished. Nothing was changed." |
 | A **Stop** step | "Finished. Nothing was changed. It would say: …" |
 | A limit | "Stopped. Nothing was changed. It reached its limit on steps. A real run would stop here too." |
-| A person stopped it | "Stopped. Nothing was changed. It was stopped by me." |
-| A no | "Ended because you said no. Nothing was changed." |
+| A person stopped it | "Stopped. Nothing was changed. You stopped it." |
+| A no | "You said no, so it ended. Nothing was changed." |
 | Nobody answered | "Ended because nobody answered in time, and no answer counts as a no. Nothing was changed." |
 | A step could not be done | "Ended because a step could not be done. … Nothing was changed." |
+| The copy it was run on is gone | "Ended before it was finished. Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again. Nothing was changed." |
 
 "A real run would stop at 1 step." follows when a way the trial only
 assumed ends in a fault or a limit.
@@ -2368,7 +2542,7 @@ the state `would_do` with a `WouldView`:
 | `because` | Why it was not done, or what the trial could not know |
 | `assuming` | One sentence for each assumed answer: "If the answer to step 2 is yes." |
 | `given` | Each input: its name, what it would be given, and for a stand-in where the real one will come from ("The real one will come from step 2.") |
-| `put_back` | What putting it back would do |
+| `put_back` | What would put it back |
 | `covers` | For a question: the action a yes would let through |
 | `marks` | The picture's own marks, judged for this call: cannot be undone, leaves this computer, asks you first |
 | `shortened` | Something was cut |
@@ -2835,7 +3009,9 @@ presses again.
 
 Every one is a person's. `HelperRequest` turns into a desk command and never
 into one of these, so nothing that acts for Sovra's helper can start, stop or
-answer a run.
+answer a run. `by` says where the person is, at this computer or on which
+phone, and the run's history keeps it
+([Who acted, and where they were](#who-acted-and-where-they-were)).
 
 | `WorkflowCommand` | Does | Answered with |
 | --- | --- | --- |
@@ -3029,13 +3205,17 @@ progress and says so (`Stopped` with `StopWhat::TurnedOff`).
 - A press for a workflow that is off is refused by `may_run_now`.
 - A start that was on its way while the workflow was turned off is looked at
   again once it has started, and stopped.
-- **A stop that could not be saved is made again** (`stop_turned_off`), after
-  the driver's pause for a store that is busy, for as long as Sovra is open.
-  The person is told once that a run has not stopped yet
-  (`Stopped { not_stopped, .. }`), and again when it has. Until the stop is
-  saved the run can go on.
-- **After a restart no run of a workflow that is off does a step.** Before the
-  driver is started, the service asks the desk which workflows with
+- **A stop the store does not take holds all the same.** The driver keeps it,
+  the run starts nothing more, and the driver goes on writing it down
+  ([Stopping](#stopping)). That it is not written yet is said with the runs
+  that were stopped (`Stopped { not_stopped, .. }`).
+- **The service holds that the workflow is off.** When the driver cannot say
+  which runs of the workflow there are, nothing was asked of it, so the
+  service asks again (`stop_turned_off`), after the driver's pause for a store
+  that is busy, for as long as the workflow is off. The person is told once.
+- **After a restart no run of a workflow that is off does a step.** A stop
+  that was never saved is gone with the driver that held it. So before the
+  next driver is started, the service asks the desk which workflows with
   unfinished runs are off (`DeskReader::off_among`) and writes the stop into
   each of those runs itself (`stop_what_is_off`): `Resumed`, then `Stopped`,
   as a driver taking them over would. The driver takes them up with the stop
