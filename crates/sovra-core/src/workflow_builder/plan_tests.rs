@@ -410,6 +410,7 @@ fn the_helper_is_told_the_plan_as_it_stands_and_who_can_approve_it() {
     planning.noted(id("a"), plan(&["PDF files", "At nine"]), 1);
     let said = |planning: &Planning| {
         TurnFacts {
+            build_now: planning.approved().is_some(),
             plan: planning.fact(),
             ..TurnFacts::default()
         }
@@ -440,6 +441,17 @@ fn the_helper_is_told_the_plan_as_it_stands_and_who_can_approve_it() {
     );
     assert_eq!(quoted["changed_by_the_person"][0]["was"], "PDF files");
 
+    // The reply it was for ended with nothing made. A later message about
+    // something else is answered, and is not taken for a second press.
+    let later = TurnFacts {
+        plan: planning.fact(),
+        ..TurnFacts::default()
+    }
+    .words()
+    .unwrap();
+    assert!(!later.contains("Build it now"));
+    assert!(later.contains("If they no longer want it, do not build it."));
+
     let mut planning = Planning::default();
     planning.noted(id("a"), plan(&[]), 1);
     planning.decline(&id("a"));
@@ -455,6 +467,7 @@ fn a_name_or_a_plan_cannot_step_out_of_what_is_quoted() {
     };
     let facts = TurnFacts {
         asked_for_one: true,
+        build_now: false,
         plan: Some(PlanFact::Waiting(Plan {
             lines: vec![hostile.into(); 3],
             assumptions: Vec::new(),
@@ -476,9 +489,10 @@ fn a_name_or_a_plan_cannot_step_out_of_what_is_quoted() {
     assert_eq!(quoted[1]["workflow"], "art-7");
     assert_eq!(quoted[1]["quoted"]["name"], hostile);
 
-    // A plan that is approved is what the turn is for.
+    // The press is what its turn is for.
     let facts = TurnFacts {
         asked_for_one: true,
+        build_now: true,
         plan: Some(PlanFact::Approved(
             ApprovedPlan::of(&plan(&[]), &[]).unwrap(),
         )),

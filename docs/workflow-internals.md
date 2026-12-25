@@ -1933,6 +1933,11 @@ memory):
   It goes to Sovra's own helper even if other helpers now answer in the chat,
   it is never taken for a request to write a program, and its difficulty is
   judged by the plan and not by the two words "Build it".
+- **An approval outlives a reply that ended early, and only its own message
+  builds it.** When a reply ends with nothing made, the approval stands and the
+  card offers **Carry on**. A later message about something else is told that the
+  plan is not built yet, and is not taken for a second press
+  (`TurnFacts::build_now`).
 
 **What this guarantees.** Nothing a model says, calls or was told makes a
 workflow without a press on that plan's card. One press makes at most one

@@ -499,6 +499,11 @@ async fn a_message_is_known_for_what_it_is_about_and_the_helper_is_told() {
             .is_some_and(|plan| plan.contains("invoices folder"))
     );
     assert!(fixture.builders.takes(CHAT, &skills, false, "Build it"));
+    assert!(build.facts().await.build_now);
+    // Another message before the workflow is made is not one to build it.
+    let other = turn(CHAT, "Never mind. What is the weather?");
+    assert!(!other.builds() && !other.facts().await.build_now);
+    assert_eq!(other.judged_by(), None);
     assert!(!fixture.builders.takes("chat-2", &skills, false, "Build it"));
 
     // Built: later messages here are told which workflow it was.

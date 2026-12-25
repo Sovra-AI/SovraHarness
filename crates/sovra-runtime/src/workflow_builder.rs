@@ -39,9 +39,9 @@ use async_trait::async_trait;
 use sovra_core::Event;
 use sovra_core::skills::{SkillAction, SkillCatalog, SkillKind};
 use sovra_core::workflow_builder::{
-    ApprovedPlan, BuilderAnswer, BuilderRequest, MAX_PLANS_KEPT, NamedWorkflow, PlaceCheck, Plan,
-    PlanCommand, PlanEvent, PlanFact, PlanId, PlanStanding, Planning, TurnFacts, WorkflowBuilder,
-    guide, place_faults,
+    ApprovedPlan, BUILD_IT, BuilderAnswer, BuilderRequest, MAX_PLANS_KEPT, NamedWorkflow,
+    PlaceCheck, Plan, PlanCommand, PlanEvent, PlanFact, PlanId, PlanStanding, Planning, TurnFacts,
+    WorkflowBuilder, guide, place_faults,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{HelperAnswer, HelperRequest, WorkflowRow};
@@ -260,6 +260,7 @@ impl ChatBuilders {
         offered(session_id, skills, unattended).then(|| WorkflowTurn {
             builder: Arc::new(self.port(session_id)),
             words: asked_for(skills, prompt),
+            goes_on: prompt.trim() == BUILD_IT,
         })
     }
 
@@ -332,6 +333,9 @@ pub(crate) struct WorkflowTurn {
     builder: Arc<ChatPort>,
     /// What the person asked for, when they used the shortcut.
     words: Option<String>,
+    /// Whether this is the message a press on **Build it** or **Carry on**
+    /// sends. It approves nothing: it says which message an approval is for.
+    goes_on: bool,
 }
 
 impl WorkflowTurn {
@@ -345,8 +349,9 @@ impl WorkflowTurn {
     }
 
     /// Whether this turn is there to plan or build a workflow: the person
-    /// asked for one, or has just approved a plan. It goes to the helper's
-    /// workflow tools, whatever else its words could be taken for.
+    /// asked for one, or approved a plan and this is the message that sends
+    /// the helper on. It goes to the helper's workflow tools, whatever else its
+    /// words could be taken for.
     pub(crate) fn builds(&self) -> bool {
         self.words.is_some() || self.approved().is_some()
     }
@@ -371,12 +376,19 @@ impl WorkflowTurn {
             .map(|plan| [plan.lines, plan.assumptions].concat().join("\n"))
     }
 
+    /// The approved plan this very message is to build. An approval whose
+    /// workflow was not made stays, and a later message about something else is
+    /// not one to build it.
     fn approved(&self) -> Option<ApprovedPlan> {
-        self.builder
-            .shared
-            .plans()
-            .get(&self.builder.session)
-            .and_then(|planning| planning.approved().cloned())
+        self.goes_on
+            .then(|| {
+                self.builder
+                    .shared
+                    .plans()
+                    .get(&self.builder.session)
+                    .and_then(|planning| planning.approved().cloned())
+            })
+            .flatten()
     }
 
     /// What is true of this chat as the turn begins, for the helper: the plan
@@ -409,6 +421,7 @@ impl WorkflowTurn {
             .filter(|made| belongs_to.as_ref() != Some(made));
         TurnFacts {
             asked_for_one: self.words.is_some(),
+            build_now: self.approved().is_some(),
             plan,
             belongs_to,
             made_here,

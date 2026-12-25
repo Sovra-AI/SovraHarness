@@ -544,6 +544,7 @@ fn a_press_sends_the_helper_on_and_the_card_says_what_became_of_it(cx: &mut Test
 fn change_the_plan_starts_a_message_and_loses_nothing_that_was_written(cx: &mut TestAppContext) {
     let desk = desk(cx, (1280., 820., 100), ThemeMode::Dark);
     desk.shows(cx, "a", &LINES, &ASSUMED);
+    desk.click(cx, part("take-out", 1));
     desk.click(cx, part("change", 0));
     desk.with(cx, |window, cx| {
         window.press("ctrl-a", cx);
@@ -560,11 +561,25 @@ fn change_the_plan_starts_a_message_and_loses_nothing_that_was_written(cx: &mut 
         desk.with(cx, |window, _| {
             assert_eq!(
                 message_box(window),
-                "Change the plan: Invoices are any files. on Fridays too"
+                "Change the plan: Invoices are any files. Leave out assumption 2. on Fridays too"
             );
             assert_eq!(window.find_by_label("Message Sovra").focused(), Some(true));
         });
     }
+    // Pressed again, the message says how the card stands now, once.
+    desk.click(cx, part("put-back", 1));
+    desk.click(cx, part("change", 1));
+    desk.with(cx, |window, cx| {
+        window.press("ctrl-a", cx);
+        window.input("At eight", cx);
+    });
+    desk.click(cx, whole("workflow-plan-change-plan"));
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            message_box(window),
+            "Change the plan: Invoices are any files. At eight. on Fridays too"
+        );
+    });
     // It answers nothing: the plan can still be built, or changed again.
     assert_eq!(desk.answers(), []);
     desk.with(cx, |window, _| {

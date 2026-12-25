@@ -95,8 +95,10 @@ impl FakeBuilder {
 
     /// What Sovra knows of this conversation when a turn begins.
     fn facts(&self) -> TurnFacts {
+        let planning = self.planning.lock().unwrap();
         TurnFacts {
-            plan: self.planning.lock().unwrap().fact(),
+            build_now: planning.approved().is_some(),
+            plan: planning.fact(),
             ..TurnFacts::default()
         }
     }

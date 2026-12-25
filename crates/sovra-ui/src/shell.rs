@@ -2502,6 +2502,7 @@ impl Shell {
         // The next person to sign in does not read what this one asked for,
         // or find this one's workflow open beside their chat.
         self.workflows.forget();
+        self.chat.plan_edits.clear();
         self.close_workflow(cx);
         self.refresh(cx);
     }

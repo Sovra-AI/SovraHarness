@@ -51,6 +51,8 @@ pub(crate) struct PlanEdits {
     problem: Option<String>,
     /// **Build it** or **Not now** was pressed and its answer is on its way.
     pressed: bool,
+    /// What **Change the plan** last put in the message box from this card.
+    started: String,
     /// Holds the keyboard for the card when the control that had it goes.
     focus: FocusHandle,
     /// One for each control the card can have: [`PER_ASSUMPTION`] for each
@@ -93,6 +95,7 @@ impl PlanEdits {
             typing: None,
             problem: None,
             pressed: false,
+            started: String::new(),
             focus: cx.focus_handle(),
             controls: std::iter::repeat_with(|| Control {
                 focus: cx.focus_handle(),
@@ -122,17 +125,33 @@ impl PlanEdits {
         self.answers.get(at).unwrap_or(&AssumptionAnswer::AsItWas)
     }
 
-    /// The start of a message that asks for another plan, with what the person
-    /// already rewrote here, so their words are not lost with the card.
-    fn start_of_a_change(&self) -> String {
-        let mut start = CHANGE_THE_PLAN.to_owned();
-        for answer in &self.answers {
-            if let AssumptionAnswer::Changed { to } = answer {
-                start.push_str(to);
-                start.push_str(". ");
-            }
-        }
-        start
+    /// A message that asks for another plan, started for the person to finish:
+    /// what they already did on this card, so it is not lost with it, and then
+    /// what they were writing. Pressed again, what the card put there before
+    /// is replaced by how it stands now. What they took out is named by its
+    /// number, because its words are a model's and this message is theirs.
+    fn message_for_a_change(&mut self, typed: &str) -> String {
+        let typed = typed.trim_start();
+        let before = format!("{CHANGE_THE_PLAN}{}", self.started);
+        let rest = typed
+            .strip_prefix(before.trim_end())
+            .or_else(|| typed.strip_prefix(CHANGE_THE_PLAN.trim_end()))
+            .unwrap_or(typed)
+            .trim_start();
+        let done: Vec<String> = self
+            .answers
+            .iter()
+            .enumerate()
+            .filter_map(|(at, answer)| match answer {
+                AssumptionAnswer::AsItWas => None,
+                AssumptionAnswer::Changed { to } => Some(format!("{to}. ")),
+                AssumptionAnswer::TakenOut => Some(format!("Leave out assumption {}. ", at + 1)),
+            })
+            // The person may have moved it into their own words.
+            .filter(|said| !rest.contains(said.trim_end()))
+            .collect();
+        self.started = done.concat();
+        format!("{CHANGE_THE_PLAN}{}{rest}", self.started)
     }
 }
 
@@ -326,16 +345,36 @@ impl Shell {
         if !self.keep_assumption(card, place, window, cx) {
             return;
         }
-        let start = self.plan_edits(card, cx).start_of_a_change();
-        self.put_in_message_box(&start, window, cx);
+        let typed = self.composer_input.read(cx).value().to_string();
+        let message = self.plan_edits(card, cx).message_for_a_change(&typed);
+        self.put_in_message_box(&typed, &message, window, cx);
     }
 
-    /// Puts `start` in the message box in front of what is there, once, with
-    /// the keyboard at the end.
-    fn put_in_message_box(&mut self, start: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// **Ask for it again**: the question goes in front of what the person was
+    /// writing, once.
+    fn ask_for_plan_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.composer_input.read(cx).value().to_string();
-        if !typed.starts_with(start.trim_end()) {
-            self.fill_composer_draft(&format!("{start}{}", typed.trim_start()), window, cx);
+        let message = if typed.contains(ASK_AGAIN) {
+            typed.clone()
+        } else {
+            format!("{ASK_AGAIN} {}", typed.trim_start())
+                .trim_end()
+                .to_owned()
+        };
+        self.put_in_message_box(&typed, &message, window, cx);
+    }
+
+    /// Puts `message` in the message box, where `typed` is, with the keyboard
+    /// at its end.
+    fn put_in_message_box(
+        &mut self,
+        typed: &str,
+        message: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if message != typed {
+            self.fill_composer_draft(message, window, cx);
         }
         self.focus_message_box(window, cx);
     }
@@ -613,6 +652,10 @@ fn actions(
             design::primary_button(("workflow-plan-carry-on", place.widget), "Carry on", cx)
                 .accessibility_label("Carry on building this workflow")
                 .on_click(cx.listener(|shell, _, window, cx| {
+                    // The plan is Sovra's own helper's to build.
+                    shell
+                        .state
+                        .set_room(sovra_core::teams::TeamRoom::ordinary());
                     shell.send_prompt_text(BUILD_IT, window, cx);
                     shell.focus_message_box(window, cx);
                 })),
@@ -637,7 +680,7 @@ fn actions(
                 cx,
             )
             .on_click(cx.listener(|shell, _, window, cx| {
-                shell.put_in_message_box(ASK_AGAIN, window, cx);
+                shell.ask_for_plan_again(window, cx);
             })),
         ),
         PlanFace::Building
