@@ -8,8 +8,8 @@
 //! - `Sidebar navigation` exposes `Role::ScrollView` on both docked and short/collapsed windows.
 //! - `Models` holds **Your chat AI** and **Browse all models**; the sidebar, and so
 //!   the **More** menu, has no separate page for the chat AI.
-//! - `Workflows` says what a workflow is, offers **Describe a task in chat**, and says
-//!   that building and running one is not in this version.
+//! - `Workflows` says what a workflow is, offers **Describe a task in chat**, says how
+//!   one is built, and that running one is not in this version.
 //! - Interactive controls (including `Team` member cards, `Schedules` rows, `Skills` cards,
 //!   and `Artifacts` tabs) stay visible, distinct, and tappable on phones.
 //! - Remote-only OS file pickers (`Training -> Use a text file`, `Knowledge -> Add folders`,
@@ -269,7 +269,7 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
                         el["role"] == "Note"
                             && el["label"]
                                 .as_str()
-                                .is_some_and(|label| label.contains("workflows cannot run yet"))
+                                .is_some_and(|label| label.contains("Workflows cannot run yet"))
                     })),
                 "Workflows does not say what this version cannot do: {}",
                 names(&view)
