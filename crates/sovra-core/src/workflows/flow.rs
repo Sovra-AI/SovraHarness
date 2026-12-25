@@ -43,17 +43,14 @@
 //! lists is one more [`FlowColumn`], whose rectangle is the frame drawn round
 //! it, under a new [`SequenceRef`] and a new [`BoxKind`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde::Serialize;
 
 use super::address::{SequenceRef, Slot};
-use super::definition::{
-    AskKind, Branch, Definition, DoStep, IfStep, Input, OnExpiry, OutlineRow, Reference, Step,
-    StepId,
-};
-use super::effects::{ActionCatalogue, EffectClass, UndoDeclaration, UndoSource};
-use super::summary::{Writer, way_back_words, when_without_kind};
+use super::definition::{AskKind, Branch, Definition, IfStep, OnExpiry, OutlineRow, Step, StepId};
+use super::effects::{ActionCatalogue, EffectClass, UndoDeclaration};
+use super::summary::{Writer, when_without_kind};
 use crate::time_zone::LocalZone;
 
 /// How wide every box is, in grid units.
@@ -863,9 +860,7 @@ impl Words {
             .iter()
             .zip(cares)
             .map(|(node, care)| match (node.step, &care.undo) {
-                (Step::Do(step), Some(undo)) => Some(way_back_words(
-                    &writer.action_phrase(&undo.action, &undo_inputs(step, undo)),
-                )),
+                (Step::Do(step), Some(undo)) => Some(writer.way_back(step, undo)),
                 (
                     Step::Do(_) | Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_),
                     _,
@@ -878,24 +873,6 @@ impl Words {
             undos,
         }
     }
-}
-
-/// What the undo of `step` would be called with. Each input is what the step
-/// was given, or a part of what the step gave back.
-fn undo_inputs(step: &DoStep, undo: &UndoDeclaration) -> BTreeMap<String, Input> {
-    undo.inputs
-        .iter()
-        .filter_map(|(name, source)| {
-            let input = match source {
-                UndoSource::Input(given) => step.inputs.get(given)?.clone(),
-                UndoSource::Result(field) => Input::From(Reference {
-                    step: step.id.clone(),
-                    field: field.clone(),
-                }),
-            };
-            Some((name.clone(), input))
-        })
-        .collect()
 }
 
 /// A line before it is known whether a person moved either of its ends.

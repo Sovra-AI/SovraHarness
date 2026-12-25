@@ -31,10 +31,14 @@
 //! - `run/trial.rs`: what only a trial run has, the run behind **Try it**
 //!   ([`start_trial`]): what a step would do ([`WouldStep`]), stand-ins for
 //!   what was not done, and the walk that follows an **If** both ways;
+//! - `seen.rs`: what was in a step's files when a person was asked about it
+//!   ([`FilesSeen`]), and why a step then leaves another file alone;
 //! - `actions.rs`: the port a driver asks through to have one action carried
 //!   out ([`ActionRunner`]);
 //! - `store.rs`: the storage port a driver appends to ([`WorkflowStore`]),
 //!   and what a list of a workflow's runs holds ([`RunListing`]);
+//! - `history.rs`: how many runs of a workflow are kept, and which go
+//!   ([`runs_to_forget`]);
 //! - `summary.rs`: the one writer of every sentence about a workflow, and
 //!   the "What this can do" card ([`sentences`], [`can_do_card`]);
 //! - `view.rs`: a run read back step by step for a person ([`run_view`]);
@@ -70,7 +74,9 @@ mod earlier;
 mod edit;
 mod effects;
 mod flow;
+mod history;
 mod run;
+mod seen;
 mod shown;
 mod start_time;
 mod store;
@@ -92,8 +98,8 @@ pub use acted_from::{ActedFrom, MAX_PHONE_NAME_CHARS, PhoneName};
 pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gaps};
 pub use address::{SequenceRef, Slot};
 pub use builtin::{
-    BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, PickableAction, builtin_actions,
-    pickable_actions,
+    BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, OutputLabel, PickableAction,
+    builtin_actions, pickable_actions,
 };
 pub use check::{Finding, FindingKind, Report, Severity, check};
 pub use definition::{
@@ -120,6 +126,7 @@ pub use flow::{
     FlowJoin, FlowLine, FlowPoint, FlowRect, FlowScene, FlowTail, LineEnd, Mark, Neighbours,
     UndoItem, UndoLane, layout, slot_at,
 };
+pub use history::{MAX_RUNS_KEPT, runs_to_forget};
 pub use run::{
     Answer, Asked, Assumed, Assumption, Attempt, AttemptOutcome, Choice, Covered, Effect, Expiry,
     JournalEntry, JournalHead, LimitHit, Lost, NotDone, NotRunReason, Occurrence, Outcome,
@@ -129,12 +136,14 @@ pub use run::{
     WhenExpired, Would, WouldAsk, WouldDo, WouldEnd, WouldStep, WouldWait, fold, load, may_start,
     next, repeat_key, start, start_trial, undo_key, wake_at,
 };
+pub use seen::{FileSeen, FilesSeen};
 pub use shown::in_quotes;
 pub(crate) use shown::inside_quotes;
 pub use start_time::{ClockTime, MAX_START_GAP_MS, StartDay, StartTime};
 pub use store::{
-    DueTimer, MAX_LISTED_WORDS_BYTES, MAX_RUNS_LISTED, OpenWait, RunCursor, RunEnding, RunIndex,
-    RunListing, RunProgress, RunSummary, StartClaim, StoredJournal, WorkflowStore,
+    DueTimer, EndedRun, Forget, Forgotten, MAX_LISTED_WORDS_BYTES, MAX_RUNS_LISTED, OpenWait,
+    RunCursor, RunEnding, RunIndex, RunListing, RunProgress, RunSummary, StartClaim, StoredJournal,
+    WorkflowStore,
 };
 pub use summary::{CanDoCard, Sentence, can_do_card, people_words, result_words, sentences};
 pub use trial_report::{TrialNote, TrialNoteKind, TrialResult, trial_notes, trial_result};

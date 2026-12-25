@@ -18,7 +18,9 @@ use sovra_core::notifications::{
     Inbox, NotificationCommand, NotificationEvent, NotificationKind, Priority, workflow_notice_key,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, is_workflow_line};
-use sovra_core::workflows::{EffectClass, builtin_actions, runner_gaps};
+use sovra_core::workflows::{
+    EffectClass, FileSeen, Occurrence, StepId, builtin_actions, runner_gaps,
+};
 use sovra_core::{
     ChatMessage, ChatThread, ConversationKind, Episode, EpisodeId, Event, FactId, MemoryCandidate,
     MemoryClaim, MemoryError, MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryPolicy,
@@ -213,6 +215,8 @@ struct SeenByWorker {
 struct StandInFiles {
     carried_out: Mutex<Vec<ActionCall>>,
     asked: Mutex<Vec<ActionCall>>,
+    /// The steps whose files it was asked to look at.
+    looked_at: Mutex<Vec<Covered>>,
     answer: Mutex<Option<ActionOutcome>>,
     /// The worker waits here, as on a disk that does not answer.
     waits_for: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
@@ -234,6 +238,18 @@ impl StandInFiles {
         let_go
     }
 
+    /// Waits, when a test said so, and then notes what the watch says.
+    fn wait_if_told(&self, watch: &CallWatch) {
+        let waits = self.waits_for.lock().unwrap().take();
+        if let Some(waits) = waits {
+            let _ = waits.recv();
+            *self.seen.lock().unwrap() = Some(SeenByWorker {
+                told_to_stop: watch.stopped(),
+                may_begin: watch.begin_changes(),
+            });
+        }
+    }
+
     fn answer(&self) -> ActionOutcome {
         self.answer
             .lock()
@@ -253,15 +269,18 @@ impl WorkflowFiles for StandInFiles {
         if self.begins_first.load(Ordering::SeqCst) {
             assert!(watch.begin_changes());
         }
-        let waits = self.waits_for.lock().unwrap().take();
-        if let Some(waits) = waits {
-            let _ = waits.recv();
-            *self.seen.lock().unwrap() = Some(SeenByWorker {
-                told_to_stop: watch.stopped(),
-                may_begin: watch.begin_changes(),
-            });
-        }
+        self.wait_if_told(watch);
         self.answer()
+    }
+
+    fn look(&self, covers: &Covered, watch: &CallWatch) -> Option<FilesSeen> {
+        self.looked_at.lock().unwrap().push(covers.clone());
+        assert!(
+            !self.falls_over.load(Ordering::SeqCst),
+            "the worker fell over"
+        );
+        self.wait_if_told(watch);
+        Some(found("the invoice"))
     }
 
     fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
@@ -368,6 +387,7 @@ fn call_by(run: &str, action: BuiltinAction, number: u8, given: &[(&str, Value)]
         deadline: Timestamp(crate::now().0 + 30_000),
         leaves_computer: false,
         trial: false,
+        asked_about: None,
     }
 }
 
@@ -1650,6 +1670,115 @@ async fn a_file_worker_that_falls_over_is_answered_for_honestly() {
     assert_eq!(
         did_not_happen_because(bench.runner.carry_out(&file_calls().remove(2)).await),
         "Sovra's work on the files stopped before anything was changed."
+    );
+}
+
+// ---- the look before a question --------------------------------------------
+
+/// The files of a step whose file had this content.
+fn found(mark: &str) -> FilesSeen {
+    FilesSeen {
+        file: Some(FileSeen::There {
+            mark: mark.to_owned(),
+        }),
+        replaces: None,
+    }
+}
+
+/// The step `call` carries out, as a question about it shows it.
+fn covered(call: &ActionCall) -> Covered {
+    Covered {
+        step: StepId::from("step"),
+        occurrence: Occurrence::default(),
+        action: call.action.clone(),
+        connection: call.connection,
+        inputs: call.inputs.clone(),
+        class: call.class,
+        leaves_computer: call.leaves_computer,
+        undo: None,
+        stand_ins: BTreeMap::new(),
+    }
+}
+
+fn soon(milliseconds: i64) -> Timestamp {
+    Timestamp(crate::now().0 + milliseconds)
+}
+
+#[tokio::test]
+async fn only_the_file_a_copy_or_a_move_takes_is_looked_at_before_a_question() {
+    let bench = Bench::new();
+    let mut calls = file_calls();
+    calls.extend([
+        notify(1, "Title", "Text"),
+        say(2, "Line"),
+        save_note(3, "Note", "Text"),
+        remove_note("run-1", 4, "note-1"),
+    ]);
+    assert_eq!(calls.len(), BuiltinAction::ALL.len());
+    for call in &calls {
+        let held = matches!(call.action.as_str(), "files.copy" | "files.move");
+        assert_eq!(
+            bench.runner.look_at(&covered(call), soon(30_000)).await,
+            held.then(|| found("the invoice")),
+            "{}",
+            call.action
+        );
+    }
+    // A question about anything else never reached the disk, however long
+    // that would have taken.
+    let looked: Vec<String> = bench
+        .files
+        .looked_at
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|covers| covers.action.to_string())
+        .collect();
+    assert_eq!(looked, ["files.copy", "files.move"]);
+    // An action nobody has described is held to nothing.
+    let mut unknown = covered(&calls[2]);
+    unknown.action = ActionName::from("files.shred");
+    assert_eq!(bench.runner.look_at(&unknown, soon(30_000)).await, None);
+    assert_eq!(*bench.files.carried_out.lock().unwrap(), []);
+}
+
+#[tokio::test]
+async fn a_look_at_a_disk_that_does_not_answer_ends_in_time_and_the_worker_stops() {
+    let bench = Bench::new();
+    let covers = covered(&a_move_within(30_000));
+    let let_go = bench.files.blocks();
+    let started = Instant::now();
+    assert_eq!(
+        bench.runner.look_at(&covers, soon(150)).await,
+        Some(FilesSeen::NOT_READ)
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let_go.send(()).unwrap();
+    assert!(seen_by_worker(&bench.files).await.told_to_stop);
+
+    // Nobody waits for it any more, because the run was stopped, say.
+    let bench = Bench::new();
+    let let_go = bench.files.blocks();
+    let gave_up = tokio::time::timeout(
+        Duration::from_millis(50),
+        bench.runner.look_at(&covers, soon(30_000)),
+    )
+    .await;
+    assert!(gave_up.is_err());
+    let_go.send(()).unwrap();
+    assert!(seen_by_worker(&bench.files).await.told_to_stop);
+
+    // Its time was over before it began, or its worker fell over.
+    let bench = Bench::new();
+    assert_eq!(
+        bench.runner.look_at(&covers, soon(-1)).await,
+        Some(FilesSeen::NOT_READ)
+    );
+    assert_eq!(*bench.files.looked_at.lock().unwrap(), []);
+    bench.files.falls_over.store(true, Ordering::SeqCst);
+    assert_eq!(
+        bench.runner.look_at(&covers, soon(30_000)).await,
+        Some(FilesSeen::NOT_READ)
     );
 }
 

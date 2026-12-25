@@ -17,7 +17,9 @@ pub mod closed;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use crate::workflows::{ActionCall, ActionOutcome, ActionSpec, BuiltinAction, Value, in_quotes};
+use crate::workflows::{
+    ActionCall, ActionOutcome, ActionSpec, BuiltinAction, Covered, FilesSeen, Value, in_quotes,
+};
 
 /// Why `inputs` cannot be given to the action `spec` describes, as a sentence
 /// a person reads beside the step, or `None` when they can.
@@ -90,9 +92,31 @@ pub const fn is_file_action(action: BuiltinAction) -> bool {
     }
 }
 
+/// Whether a step of `action` that a person said yes to is held to the file
+/// that was there when they were asked: a copy and a move. Both take what is
+/// in a file somewhere else, and its name in the question does not say what
+/// that is. No other file action a yes lets through works on a file that was
+/// there before. A new built-in action must be sorted here before this
+/// compiles.
+pub const fn is_held_to_its_file(action: BuiltinAction) -> bool {
+    match action {
+        BuiltinAction::FilesCopy | BuiltinAction::FilesMove => true,
+        // These two only put a step back, and know their file by its mark.
+        BuiltinAction::FilesRemoveCopy
+        | BuiltinAction::FilesMoveBack
+        | BuiltinAction::FilesMakeFolder
+        | BuiltinAction::FilesList
+        | BuiltinAction::FilesReadText
+        | BuiltinAction::NotifyShow
+        | BuiltinAction::ChatSay
+        | BuiltinAction::NoteSave
+        | BuiltinAction::NoteRemove => false,
+    }
+}
+
 /// What carries the file actions out on this computer.
 ///
-/// Both methods block: they read and write a disk. A caller runs them where
+/// Every method blocks: they read and write a disk. A caller runs them where
 /// blocking is allowed and gives up waiting at the call's deadline.
 ///
 /// An implementation holds every rule the built-in actions are declared
@@ -110,8 +134,24 @@ pub trait WorkflowFiles: Send + Sync {
     /// [`CallWatch::stopped`] between the parts of long work and stops there
     /// when it can still take back what it has done.
     ///
+    /// A call a person said yes to works on the file they were asked about
+    /// and on no other ([`ActionCall::asked_about`]): this is compared before
+    /// the first change, and again with what was really copied or is really
+    /// replaced.
+    ///
     /// A call that is not a file action is "did not happen".
     fn carry_out(&self, call: &ActionCall, watch: &CallWatch) -> ActionOutcome;
+
+    /// What is in the files the step `covers` would work on, for the question
+    /// that is about to be asked about it. `None` for a step that is held to
+    /// no file ([`is_held_to_its_file`]).
+    ///
+    /// It holds the same rules as [`Self::carry_out`]: a folder or a file that
+    /// one would refuse is not opened here either, and is
+    /// [`FileSeen::NotRead`](crate::workflows::FileSeen::NotRead). It looks at
+    /// [`CallWatch::stopped`] between the parts of a long file. It changes
+    /// nothing.
+    fn look(&self, covers: &Covered, watch: &CallWatch) -> Option<FilesSeen>;
 
     /// Whether a call with `call.key` has already been carried out. It
     /// changes nothing in any folder.
@@ -129,7 +169,7 @@ pub trait WorkflowFiles: Send + Sync {
     /// [`Self::carry_out`] opens: a home folder that is itself a link works,
     /// and what the card shows is where the files really are.
     ///
-    /// It changes nothing, and it blocks like the other two.
+    /// It changes nothing, and it blocks like the others.
     fn real_folder(&self, location: &str) -> Result<String, String>;
 }
 
@@ -406,6 +446,22 @@ mod tests {
             );
             // Every one of them is in the catalogue a runner is held to.
             assert!(builtin_actions().get(&action.action_name()).is_some());
+        }
+    }
+
+    #[test]
+    fn a_step_that_takes_a_file_a_person_named_is_held_to_what_was_in_it() {
+        for action in BuiltinAction::ALL {
+            let spec = action.spec();
+            let knows_it_by_its_mark = spec.inputs.contains_key("fingerprint");
+            let takes_a_file = spec.inputs.contains_key("file");
+            let changes = spec.class().changes();
+            assert_eq!(
+                is_held_to_its_file(action),
+                takes_a_file && changes && !knows_it_by_its_mark,
+                "{}",
+                action.name()
+            );
         }
     }
 }

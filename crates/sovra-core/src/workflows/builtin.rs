@@ -85,6 +85,32 @@ pub struct PickableAction {
     pub description: &'static str,
 }
 
+/// What one thing an action gives back is called, as [`InputSpec::label`] is
+/// what an input is called.
+///
+/// Most things come before the step they are from: "the text", "the text from
+/// step 1". A yes or no is a question with its answer, so it has words on
+/// both sides: "whether the folder was new", "whether the folder from step 1
+/// was new".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputLabel {
+    /// The words the step comes after.
+    pub(super) before: &'static str,
+    /// The words that come after the step. Empty for all but a yes or no.
+    pub(super) after: &'static str,
+}
+
+impl OutputLabel {
+    /// The label by itself: "whether the folder was new".
+    pub fn words(self) -> String {
+        if self.after.is_empty() {
+            self.before.to_owned()
+        } else {
+            format!("{} {}", self.before, self.after)
+        }
+    }
+}
+
 impl BuiltinAction {
     /// Every built-in action, in the order a picker shows them, each undo
     /// directly after the action it puts back.
@@ -178,6 +204,54 @@ impl BuiltinAction {
             title,
             description,
         })
+    }
+
+    /// What `field` of what this action gives back is called, or `None` when
+    /// it gives back nothing of that name.
+    ///
+    /// Every sentence, picker and guide takes the words from here. The name
+    /// of the field is what a workflow is saved with, and no person reads it.
+    pub fn output_label(self, field: &str) -> Option<OutputLabel> {
+        let whether = |before, after| Some(OutputLabel { before, after });
+        let thing = |before| whether(before, "");
+        match self {
+            Self::NoteSave => match field {
+                "note" => thing("the note"),
+                _ => None,
+            },
+            Self::FilesList => match field {
+                "files" => thing("the files"),
+                "count" => thing("the number of files"),
+                "shortened" => whether("whether the list", "was cut short"),
+                _ => None,
+            },
+            Self::FilesReadText => match field {
+                "text" => thing("the text"),
+                "shortened" => whether("whether the text", "was cut short"),
+                _ => None,
+            },
+            // `file` is the name the copy has, which is not the file's own.
+            Self::FilesCopy => match field {
+                "file" => thing("the copy"),
+                "fingerprint" => thing("the mark of the copy"),
+                _ => None,
+            },
+            Self::FilesMove => match field {
+                "file" => thing("the file"),
+                "fingerprint" => thing("the mark of the file"),
+                _ => None,
+            },
+            Self::FilesMakeFolder => match field {
+                "made" => whether("whether the folder", "was new"),
+                "folder" => thing("the folder"),
+                _ => None,
+            },
+            Self::NotifyShow
+            | Self::ChatSay
+            | Self::NoteRemove
+            | Self::FilesRemoveCopy
+            | Self::FilesMoveBack => None,
+        }
     }
 
     /// What this action declares about itself.
@@ -714,8 +788,8 @@ mod tests {
     use crate::workflows::actions::{ActionCall, ActionOutcome};
     use crate::workflows::check::{Finding, FindingKind, Severity, check};
     use crate::workflows::definition::{
-        AskKind, AskStep, Definition, DoStep, EditorOnly, Input, Limits, OnExpiry, Part, Reference,
-        SCHEMA_VERSION, Step, StepId, Template, When, Who, WorkflowId,
+        AskKind, AskStep, Comparison, Definition, DoStep, EditorOnly, IfStep, Input, Limits,
+        OnExpiry, Part, Reference, SCHEMA_VERSION, Step, StepId, Template, When, Who, WorkflowId,
     };
     use crate::workflows::edit::{Edit, RefusalKind, apply_edit};
     use crate::workflows::effects::MAX_FOLDER_LOCATION_BYTES;
@@ -724,7 +798,7 @@ mod tests {
         Answer, Covered, Effect, JournalEntry, Occurrence, Outcome, RunEvent, RunId, RunState,
         StartedBy, StepPlanned, TriggerEventId, UndoStarted, fold, next, start, undo_key,
     };
-    use crate::workflows::summary::{can_do_card, sentences};
+    use crate::workflows::summary::{can_do_card, result_words, sentences};
 
     fn fixed(text: &str) -> Input {
         Input::Value(Value::text(text))
@@ -1184,6 +1258,99 @@ mod tests {
         }
     }
 
+    /// Regression: only inputs had labels, so what an action gives back was
+    /// called by the name it is saved with: "the made from step 1".
+    #[test]
+    fn everything_an_action_gives_back_has_a_name_that_reads_well() {
+        let mut read = Vec::new();
+        for action in BuiltinAction::ALL {
+            let definition = one_step(action);
+            let mut called = BTreeSet::new();
+            for (field, shape) in action.spec().output {
+                let label = action
+                    .output_label(&field)
+                    .unwrap_or_else(|| panic!("{}.{field} has no label", action.name()));
+                let alone = label.words();
+                // Nothing of how it is saved shows, and no two things one
+                // step gives back are called the same.
+                assert!(!alone.contains('_'), "{alone}");
+                assert_eq!(alone, alone.trim(), "{alone}");
+                assert!(called.insert(alone.clone()), "{alone} is there twice");
+                // A yes or no is asked about, and a thing is named.
+                let opening = if shape == Shape::YesNo {
+                    "whether the "
+                } else {
+                    "the "
+                };
+                assert!(alone.starts_with(opening), "{alone}");
+                assert_eq!(label.after.is_empty(), shape != Shape::YesNo, "{alone}");
+                read.push(result_words(
+                    &definition,
+                    &Reference::new("only", [field.as_str()]),
+                ));
+            }
+            // A name nothing goes by has no label.
+            assert_eq!(action.output_label("nothing"), None);
+            assert_eq!(action.output_label(""), None);
+        }
+        assert_eq!(
+            read,
+            [
+                "the note from step 1",
+                "the number of files from step 1",
+                "the files from step 1",
+                "whether the list from step 1 was cut short",
+                "whether the text from step 1 was cut short",
+                "the text from step 1",
+                "the copy from step 1",
+                "the mark of the copy from step 1",
+                "the file from step 1",
+                "the mark of the file from step 1",
+                "the folder from step 1",
+                "whether the folder from step 1 was new",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_yes_or_no_from_an_earlier_step_reads_as_one_wherever_it_is_used() {
+        let look = |id: &str, field: &str| {
+            Step::If(IfStep {
+                id: StepId::from(id),
+                left: Reference::new("make", [field]),
+                test: Comparison::Equals {
+                    value: Input::Value(Value::YesNo(true)),
+                },
+                then: Vec::new(),
+                otherwise: Vec::new(),
+            })
+        };
+        let told = BTreeMap::from([(
+            "text".to_owned(),
+            Input::Template(Template(vec![
+                Part::Text("New: ".to_owned()),
+                Part::From(Reference::new("make", ["made"])),
+            ])),
+        )]);
+        let definition = workflow(vec![
+            do_step(
+                "make",
+                BuiltinAction::FilesMakeFolder,
+                sample(BuiltinAction::FilesMakeFolder),
+            ),
+            look("new", "made"),
+            do_step("tell", BuiltinAction::ChatSay, told),
+        ]);
+        assert_eq!(
+            lines(&definition)[2..],
+            [
+                "2. If [whether the folder from step 1 was new] is yes:",
+                "3. Do: say \"New: [whether the folder from step 1 was new]\" in this \
+                 workflow's chat.",
+            ]
+        );
+    }
+
     #[test]
     fn a_step_that_uses_an_earlier_result_reads_naturally() {
         let mut moving = sample(BuiltinAction::FilesMove);
@@ -1206,7 +1373,7 @@ mod tests {
             [
                 "When: I press Run.",
                 "1. Do: copy \"a.pdf\" from \"Inbox\" into \"Archive\" as \"a-copy.pdf\".",
-                "2. Do: move [the file from step 1] from \"Archive\" into \"Paid\".",
+                "2. Do: move [the copy from step 1] from \"Archive\" into \"Paid\".",
             ]
         );
     }
@@ -1890,7 +2057,7 @@ mod tests {
         let cases = [
             (
                 BuiltinAction::NoteSave,
-                "The way back: remove the note [the note from step 1].",
+                "The way back: remove the note from step 1.",
             ),
             (
                 BuiltinAction::FilesCopy,
@@ -2041,12 +2208,13 @@ mod tests {
                 .inputs
                 .iter()
                 .filter(|(_, input)| input.rule == Some(TextRule::FileName));
-            for (name, _) in names {
+            for (name, input) in names {
+                let label = &input.label;
                 for path in ["../Paid", "Paid/2026", "C:\\Paid", "/home/sam", "..", ""] {
                     assert_eq!(
                         about_input(action, name, path),
                         [format!(
-                            "Step 1 cannot use what it is given for \"{name}\": a file name may \
+                            "Step 1 cannot use what it is given for \"{label}\": a file name may \
                              not be empty or name a folder."
                         )],
                         "{}: {name} = {path:?}",
@@ -2093,16 +2261,17 @@ mod tests {
         ];
         for action in BuiltinAction::ALL {
             let spec = action.spec();
-            for (name, _) in spec
+            for (name, input) in spec
                 .inputs
                 .iter()
                 .filter(|(_, input)| input.place.is_some())
             {
+                let label = &input.label;
                 for (location, why) in &cases {
                     assert_eq!(
                         about_input(action, name, location),
                         [format!(
-                            "Step 1 cannot use what it is given for \"{name}\": {why}."
+                            "Step 1 cannot use what it is given for \"{label}\": {why}."
                         )],
                         "{}: {name} = {location:?}",
                         action.name()
@@ -2129,6 +2298,7 @@ mod tests {
             let action = pick.action;
             let spec = action.spec();
             for (name, _) in spec.places() {
+                let label = &spec.inputs[name].label;
                 let steps = |given: Input| {
                     let mut inputs = sample(action);
                     inputs.insert(name.to_owned(), given);
@@ -2151,7 +2321,7 @@ mod tests {
                 let refused = [(
                     FindingKind::PlaceFromEarlierStep,
                     format!(
-                        "Step 2 is given its folder (\"{name}\") by an earlier step. Type or \
+                        "Step 2 is given its folder (\"{label}\") by an earlier step. Type or \
                          pick the folder for step 2; a folder cannot come from an earlier step."
                     ),
                 )];
@@ -2259,8 +2429,8 @@ mod tests {
                 assert_eq!(step, &StepId::from("move"));
                 assert_eq!(
                     reason,
-                    "Step 2 is given its folder (\"into\") by an earlier step, and a folder \
-                     must be written in the workflow, so Sovra did not start it."
+                    "Step 2 is given its folder (\"Folder to move into\") by an earlier step, \
+                     and a folder must be written in the workflow, so Sovra did not start it."
                 );
             }
             other => panic!("expected the run to end at the move, got {other:?}"),
@@ -2628,7 +2798,7 @@ mod tests {
                 assert_eq!(step, &StepId::from("move"));
                 assert_eq!(
                     reason,
-                    "Step 2 could not use its \"file\": a file name may not be empty or name a \
+                    "Step 2 could not use its \"File\": a file name may not be empty or name a \
                      folder."
                 );
             }

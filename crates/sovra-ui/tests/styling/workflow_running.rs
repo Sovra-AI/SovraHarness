@@ -112,7 +112,7 @@ pub(super) fn watch(model: &Model, run: &str, trial: bool) -> RunWatch {
                 step: row.step.id().clone(),
                 number: row.number,
                 depth: row.depth,
-                state: StepState::NotReached,
+                state: StepState::NotYet,
                 tries: 0,
                 started_at: None,
                 ended_at: None,
@@ -917,7 +917,7 @@ fn a_try_shows_what_each_step_would_do_in_the_list_and_beside_the_picture(cx: &m
         );
         assert_eq!(
             states(window),
-            ["Running", "Not reached", "Not reached", "Not reached"]
+            ["Running", "Not yet", "Not yet", "Not yet"]
         );
         // It is looked at and not worked on.
         assert!(!there(window, "workflow-steps-handle-look"));
@@ -952,7 +952,7 @@ fn a_try_shows_what_each_step_would_do_in_the_list_and_beside_the_picture(cx: &m
         "Some of this is too long to show here, so it was cut.",
     ];
     desk.with(cx, |window, _| {
-        assert_eq!(states(window), ["Done", "Done", "Would do", "Not reached"]);
+        assert_eq!(states(window), ["Done", "Done", "Would do", "Not yet"]);
         assert_eq!(detail(window, "workflow-steps-run-move"), would);
         assert!(label(window, "workflow-steps-run-look-time").ends_with(" and took 2 seconds."));
         // A step the try has not come to says no more than that.
@@ -1037,7 +1037,7 @@ fn a_run_is_shown_on_the_version_it_was_made_from_and_editing_comes_back(cx: &mu
         due_at: Timestamp(1_800_000_000_000),
     });
     run.steps[0].state = StepState::Done;
-    run.steps[1].state = StepState::Refused;
+    run.steps[1].state = StepState::SaidNo;
     run.steps[2].state = StepState::Failed;
     run.steps[2].why = Some("There is no file called \"a.pdf\" there.".to_owned());
     run.steps[2].tries = 2;
@@ -1058,7 +1058,7 @@ fn a_run_is_shown_on_the_version_it_was_made_from_and_editing_comes_back(cx: &mu
              were when it started."
         );
         // A step that is gone from the workflow is still in the run.
-        assert_eq!(label(window, "workflow-steps-state-sure"), "Refused");
+        assert_eq!(label(window, "workflow-steps-state-sure"), "Said no");
         assert_eq!(label(window, "workflow-steps-state-move"), "Did not work");
         assert_eq!(
             label(window, "workflow-steps-run-move-why"),

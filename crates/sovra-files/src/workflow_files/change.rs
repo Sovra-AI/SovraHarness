@@ -14,15 +14,17 @@
 
 use std::io::{self, Read as _, Seek as _, Write as _};
 
-use cap_std::fs::{File, Permissions};
+use cap_std::fs::{File, Metadata, Permissions};
 use sovra_core::workflow_files::CallWatch;
-use sovra_core::workflows::{ActionCall, RepeatKey, TextRule, Value, in_quotes};
+use sovra_core::workflows::{
+    ActionCall, FileSeen, FilesSeen, RepeatKey, TextRule, Value, in_quotes,
+};
 
 use super::faults::Point;
 use super::fingerprint::{CHUNK, Fingerprint, Marking, ReadStop, of_file};
 use super::folder::{
-    Folder, Opened, Placed, Seen, create_new, look, open_file, place_new, place_over, still_names,
-    sync_folder,
+    Folder, Opened, Placed, Seen, create_new, look, open_file, place_new, place_over,
+    still_as_found, still_names, sync_folder,
 };
 use super::record::Record;
 use super::{
@@ -89,6 +91,16 @@ fn in_both(file: &str, from: &Folder, into: &Folder) -> String {
     )
 }
 
+/// The same, when the original was left because it is no longer what was
+/// copied.
+fn in_both_and_changed(file: &str, from: &Folder, into: &Folder) -> String {
+    let so = in_both(file, from, into);
+    format!(
+        "{}, because the first one changed while it was being moved.",
+        so.trim_end_matches('.')
+    )
+}
+
 fn no_mark_in_record() -> Halt {
     Halt::Unsure(
         "Sovra's own record of this step does not say which file it was working on.".to_owned(),
@@ -113,6 +125,50 @@ fn mark_of(
             ))
         }
     })
+}
+
+/// Refuses when `mark` is not the mark of the file a person was asked about.
+fn as_asked(
+    asked: Option<&FilesSeen>,
+    mark: &Fingerprint,
+    file: &str,
+    folder: &Folder,
+) -> Result<(), Halt> {
+    match asked.and_then(|asked| asked.refuses(&mark.text(), file, folder.name())) {
+        Some(why) => Err(Halt::Refused(why)),
+        None => Ok(()),
+    }
+}
+
+/// What a move that replaces was found to land on, for one that a person was
+/// asked about.
+enum InTheWay {
+    /// Nobody was asked what may be replaced, or nothing may be: the step
+    /// that places the file decides alone.
+    NotAsked,
+    Nothing,
+    /// The very file a person was asked about.
+    This(Metadata),
+}
+
+impl InTheWay {
+    /// Whether that is still so, directly before the file is placed.
+    fn is_still(&self, into: &Folder, file: &str) -> bool {
+        match self {
+            Self::NotAsked => true,
+            Self::Nothing => matches!(look(&into.dir, file), Ok(Seen::Nothing)),
+            Self::This(found) => still_as_found(&into.dir, file, found),
+        }
+    }
+}
+
+/// Why a file that was looked at a moment ago is not touched after all.
+fn at_the_last_moment(file: &str, folder: &Folder) -> String {
+    format!(
+        "{} in {} was changed at the last moment, so Sovra left it alone.",
+        in_quotes(file),
+        in_quotes(folder.name())
+    )
 }
 
 /// Whether a file that is written anew may still be run as a program when the
@@ -390,6 +446,57 @@ impl LocalWorkflowFiles {
         }
     }
 
+    /// What `given` names as its file, in the folder its input `folder`
+    /// names, for a question that is about to be asked. It opens nothing that
+    /// a step may not open.
+    pub(super) fn seen(
+        &self,
+        given: &Given<'_>,
+        folder: &str,
+        watch: &CallWatch,
+    ) -> Result<FileSeen, Halt> {
+        let file = given.text("file")?;
+        refuse_working_name(file)?;
+        let folder = self.open_folder(given.text(folder)?)?;
+        match look(&folder.dir, file).map_err(|_| cannot_look(&folder))? {
+            Seen::Nothing => Ok(FileSeen::NotThere),
+            Seen::File(_) | Seen::Folder | Seen::Link | Seen::Other => {
+                let mut opened = open_file(&folder, file, &self.faults)?;
+                let mark = mark_of(&mut opened, file, &folder, watch)?;
+                Ok(FileSeen::There { mark: mark.text() })
+            }
+        }
+    }
+
+    /// What the move `call` would replace, `seen` being what is there now.
+    /// Refused when that is not what the person was asked about.
+    fn in_the_way(
+        &self,
+        call: &ActionCall,
+        plan: &Moving<'_>,
+        seen: &Seen,
+        watch: &CallWatch,
+    ) -> Result<InTheWay, Halt> {
+        let Some(asked) = call
+            .asked_about
+            .as_ref()
+            .filter(|asked| plan.replace && asked.replaces.is_some())
+        else {
+            return Ok(InTheWay::NotAsked);
+        };
+        match seen {
+            Seen::Nothing => Ok(InTheWay::Nothing),
+            Seen::File(_) | Seen::Folder | Seen::Link | Seen::Other => {
+                let mut opened = open_file(&plan.into, plan.file, &self.faults)?;
+                let mark = mark_of(&mut opened, plan.file, &plan.into, watch)?.text();
+                match asked.refuses_replacing(Some(&mark), plan.file, plan.into.name()) {
+                    Some(why) => Err(Halt::Refused(why)),
+                    None => Ok(InTheWay::This(opened.found)),
+                }
+            }
+        }
+    }
+
     // ---- files.copy ------------------------------------------------------
 
     /// `files.copy`: a copy of a file under a new name, never over anything.
@@ -425,6 +532,16 @@ impl LocalWorkflowFiles {
         if !matches!(seen, Seen::Nothing) {
             return Err(Halt::Refused(taken(&seen, name, &into)));
         }
+        let asked = call
+            .asked_about
+            .as_ref()
+            .filter(|asked| asked.file.is_some());
+        // Read once more than a copy needs, so that nothing at all is written
+        // for a file nobody said yes to.
+        if asked.is_some() {
+            let mark = mark_of(&mut source, file, &from, watch)?;
+            as_asked(asked, &mark, file, &from)?;
+        }
         if !watch.begin_changes() {
             return Err(out_of_time());
         }
@@ -435,7 +552,11 @@ impl LocalWorkflowFiles {
             MayRun::No
         };
         let staged = self.stage(&call.key, &mut source, file, &into, may_run, watch)?;
-        if let Err(halt) = self.note_started(call, Some(&staged.mark)) {
+        // What was really copied is what counts: the file may have been
+        // written to since it was read above.
+        if let Err(halt) = as_asked(asked, &staged.mark, file, &from)
+            .and_then(|()| self.note_started(call, Some(&staged.mark)))
+        {
             Self::unstage(&into, &staged.name);
             return Err(halt);
         }
@@ -562,16 +683,11 @@ impl LocalWorkflowFiles {
             return Err(out_of_time());
         }
         self.faults.reach(Point::BeforeRemove)?;
-        // The name must still be the file that was read: something else may
-        // have taken the name since.
-        if !still_names(&folder.dir, file, &copy.found) {
+        // It must still be the file that was read: something else may have
+        // taken the name since, or have been written to it.
+        if !still_as_found(&folder.dir, file, &copy.found) {
             self.take_back_note(call);
-            return Err(Halt::Refused(format!(
-                "{} in {} was changed at the last moment, so Sovra left it \
-                 alone.",
-                in_quotes(file),
-                in_quotes(place)
-            )));
+            return Err(Halt::Refused(at_the_last_moment(file, &folder)));
         }
         let removed = if self.faults.fails(Point::BeforeRemove) {
             Err(io::ErrorKind::Other)
@@ -740,14 +856,27 @@ impl LocalWorkflowFiles {
         })
     }
 
-    /// Takes the file out of the folder it came from, once it is known to be
-    /// in the folder it was going to. Says whether it is gone.
-    fn remove_source(&self, plan: &Moving<'_>, source: &Opened) -> bool {
-        !self.faults.fails(Point::BeforeRemoveSource)
-            // Only the very file that was read: another may have taken its
-            // name since.
-            && still_names(&plan.from.dir, plan.file, &source.found)
-            && plan.from.dir.remove_file(plan.file).is_ok()
+    /// Takes the original out of the folder it came from, once the file is
+    /// known to be in the folder it was going to.
+    ///
+    /// `source` is the original as it was before it was read. It is removed
+    /// only while it is still exactly that: whatever was written to it since
+    /// is in no other file. When it is not, both files stay, and a person
+    /// decides.
+    fn remove_source(&self, plan: &Moving<'_>, source: &Opened) -> Result<(), Halt> {
+        let (file, from, into) = (plan.file, &plan.from, &plan.into);
+        self.faults.reach(Point::BeforeRemoveSource)?;
+        // Somebody else took it away. The file is where it was going.
+        if matches!(look(&from.dir, file), Ok(Seen::Nothing)) {
+            return Ok(());
+        }
+        if !still_as_found(&from.dir, file, &source.found) {
+            return Err(Halt::Unsure(in_both_and_changed(file, from, into)));
+        }
+        if self.faults.fails(Point::BeforeRemoveSource) || from.dir.remove_file(file).is_err() {
+            return Err(Halt::Unsure(in_both(file, from, into)));
+        }
+        Ok(())
     }
 
     fn carry_move(
@@ -767,11 +896,14 @@ impl LocalWorkflowFiles {
                 Evidence::Finished => return Ok(mark),
                 Evidence::InBoth => {
                     // An earlier call got the file there and stopped before
-                    // it took it from here. Finishing is all that is left.
-                    let source = open_file(from, file, &self.faults)?;
-                    if !self.remove_source(plan, &source) {
-                        return Err(Halt::Unsure(in_both(file, from, into)));
+                    // it took it from here. Finishing is all that is left. The
+                    // original is read again, so that what is removed is what
+                    // was copied and nothing written to it since.
+                    let mut source = open_file(from, file, &self.faults)?;
+                    if mark_of(&mut source, file, from, watch)? != mark {
+                        return Err(Halt::Unsure(in_both_and_changed(file, from, into)));
                     }
+                    self.remove_source(plan, &source)?;
                     sync_folder(&from.dir);
                     return Ok(mark);
                 }
@@ -812,6 +944,7 @@ impl LocalWorkflowFiles {
                 in_quotes(from.name())
             )));
         }
+        as_asked(call.asked_about.as_ref(), &mark, file, from)?;
         // For the words only: the step that moves the file is what refuses a
         // name that is taken.
         let seen = look(&into.dir, file).map_err(|_| cannot_look(into))?;
@@ -828,6 +961,7 @@ impl LocalWorkflowFiles {
                 return Err(Halt::Refused(Self::name_taken(plan, &seen)));
             }
         }
+        let in_the_way = self.in_the_way(call, plan, &seen, watch)?;
         self.note_started(call, Some(&mark))?;
         self.faults.reach(Point::RecordStarted)?;
         if !watch.begin_changes() {
@@ -835,6 +969,15 @@ impl LocalWorkflowFiles {
             return Err(out_of_time());
         }
         self.faults.reach(Point::BeforePlace)?;
+        // The last look before the step that cannot be taken back.
+        if call.asked_about.is_some() && !still_as_found(&from.dir, file, &source.found) {
+            self.take_back_note(call);
+            return Err(Halt::Refused(at_the_last_moment(file, from)));
+        }
+        if !in_the_way.is_still(into, file) {
+            self.take_back_note(call);
+            return Err(Halt::Refused(at_the_last_moment(file, into)));
+        }
         let placed = if self.faults.other_disk() {
             Placed::OtherDisk
         } else if plan.replace {
@@ -864,7 +1007,9 @@ impl LocalWorkflowFiles {
                 self.take_back_note(call);
                 return Err(Halt::Refused(Self::could_not_move(plan, kind)));
             }
-            Placed::OtherDisk => self.move_across(call, plan, &mut source, &mark, watch)?,
+            Placed::OtherDisk => {
+                self.move_across(call, plan, &mut source, &mark, &in_the_way, watch)?;
+            }
         }
         sync_folder(&from.dir);
         sync_folder(&into.dir);
@@ -916,6 +1061,7 @@ impl LocalWorkflowFiles {
         plan: &Moving<'_>,
         source: &mut Opened,
         mark: &Fingerprint,
+        in_the_way: &InTheWay,
         watch: &CallWatch,
     ) -> Result<(), Halt> {
         let (file, from, into) = (plan.file, &plan.from, &plan.into);
@@ -944,6 +1090,16 @@ impl LocalWorkflowFiles {
             return Err(give_up(super::OUT_OF_TIME.to_owned()));
         }
         self.faults.reach(Point::BeforePublish)?;
+        // Writing the file can take long, and what it would replace may have
+        // been worked on meanwhile.
+        if !in_the_way.is_still(into, file) {
+            return Err(give_up(at_the_last_moment(file, into)));
+        }
+        // So may the file itself. It is still in one folder only, and stays
+        // there as it is now.
+        if !still_as_found(&from.dir, file, &source.found) {
+            return Err(give_up(at_the_last_moment(file, from)));
+        }
         let published = if plan.replace {
             place_over(&into.dir, &staged.name, &into.dir, file)
         } else {
@@ -964,10 +1120,7 @@ impl LocalWorkflowFiles {
         }
         self.faults.reach(Point::Published)?;
         sync_folder(&into.dir);
-        self.faults.reach(Point::BeforeRemoveSource)?;
-        if !self.remove_source(plan, source) {
-            return Err(Halt::Unsure(in_both(file, from, into)));
-        }
+        self.remove_source(plan, source)?;
         self.faults.reach(Point::SourceRemoved)?;
         Ok(())
     }

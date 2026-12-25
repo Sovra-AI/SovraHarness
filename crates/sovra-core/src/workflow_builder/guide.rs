@@ -67,6 +67,10 @@ pub struct ActionGuide {
     pub inputs: Vec<InputGuide>,
     /// What it gives back, for a later step to use: each field and its kind.
     pub gives_back: serde_json::Value,
+    /// What the person reads for each of those, such as "the number of
+    /// files", so that whoever reads this guide calls it the same.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub gives_back_in_words: BTreeMap<String, String>,
 }
 
 /// Everything a workflow can be built from.
@@ -753,6 +757,11 @@ fn action_guide(pick: &PickableAction, catalogue: &ActionCatalogue) -> Option<Ac
         needs: spec.connection.map(crate::workflows::ConnectionKind::words),
         inputs,
         gives_back: serde_json::to_value(&spec.output).unwrap_or(serde_json::Value::Null),
+        gives_back_in_words: spec
+            .output
+            .keys()
+            .filter_map(|field| Some((field.clone(), pick.action.output_label(field)?.words())))
+            .collect(),
     })
 }
 

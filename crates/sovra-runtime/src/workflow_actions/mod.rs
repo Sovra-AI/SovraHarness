@@ -33,10 +33,12 @@ use sovra_core::notifications::{Posted, workflow_notice};
 use sovra_core::workflow_chat::{
     WORKFLOW_WRITER, workflow_chat_id, workflow_chat_line, workflow_chat_thread,
 };
-use sovra_core::workflow_files::{CallWatch, StoppedWhen, WorkflowFiles, inputs_refused};
+use sovra_core::workflow_files::{
+    CallWatch, StoppedWhen, WorkflowFiles, inputs_refused, is_held_to_its_file,
+};
 use sovra_core::workflows::{
-    ActionCall, ActionName, ActionOutcome, ActionRunner, ActionSpec, BuiltinAction, RepeatKey,
-    RunId, Value, WorkflowId, in_quotes,
+    ActionCall, ActionName, ActionOutcome, ActionRunner, ActionSpec, BuiltinAction, Covered,
+    FilesSeen, RepeatKey, RunId, Value, WorkflowId, in_quotes,
 };
 
 use crate::artifacts::{ArtifactRuntime, NotKept};
@@ -175,10 +177,20 @@ fn nothing() -> Value {
     Value::record([])
 }
 
+/// Tells a worker to stop as soon as nobody waits for it any more, however
+/// that came about: its time was over, or the run was stopped.
+struct NobodyWaits(Arc<CallWatch>);
+
+impl Drop for NobodyWaits {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
 impl BuiltinActionRunner {
-    /// How long the call may still take, or `None` when its time is up.
-    fn time_left(&self, call: &ActionCall) -> Option<Duration> {
-        let left = call.deadline.0.saturating_sub((self.now)().0);
+    /// How long is left until `deadline`, or `None` when it has passed.
+    fn time_left(&self, deadline: Timestamp) -> Option<Duration> {
+        let left = deadline.0.saturating_sub((self.now)().0);
         u64::try_from(left)
             .ok()
             .filter(|left| *left > 0)
@@ -206,7 +218,7 @@ impl BuiltinActionRunner {
         if let Some(reason) = inputs_refused(&spec, &call.inputs) {
             return did_not_happen(reason);
         }
-        let Some(time_left) = self.time_left(call) else {
+        let Some(time_left) = self.time_left(call.deadline) else {
             return did_not_happen(NO_TIME_LEFT);
         };
         match action {
@@ -482,6 +494,28 @@ impl ActionRunner for BuiltinActionRunner {
         let outcome = self.carry_out_checked(call).await;
         log(call, false, &outcome);
         outcome
+    }
+
+    async fn look_at(&self, covers: &Covered, deadline: Timestamp) -> Option<FilesSeen> {
+        // Answered from what the action is, before any thread is asked for:
+        // a question about anything else waits for nothing.
+        if !BuiltinAction::named(&covers.action).is_some_and(is_held_to_its_file) {
+            return None;
+        }
+        let Some(time_left) = self.time_left(deadline) else {
+            return Some(FilesSeen::NOT_READ);
+        };
+        let watch = Arc::new(CallWatch::new());
+        let _until_then = NobodyWaits(Arc::clone(&watch));
+        let look = tokio::task::spawn_blocking({
+            let files = Arc::clone(&self.files);
+            let covers = covers.clone();
+            move || files.look(&covers, &watch)
+        });
+        match tokio::time::timeout(time_left, look).await {
+            Ok(Ok(seen)) => seen,
+            Ok(Err(_)) | Err(_) => Some(FilesSeen::NOT_READ),
+        }
     }
 
     async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {

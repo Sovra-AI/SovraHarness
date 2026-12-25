@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::acted_from::read_as_written;
 use super::*;
+use crate::time_zone::LocalZone;
 use crate::workflows::store::{RunEnding, RunIndex, RunSummary};
 use crate::workflows::testing::Trial;
 use crate::workflows::trial_report::trial_result;
@@ -43,7 +44,10 @@ fn gone_trial() -> Outcome {
 /// Everything that says how a trial in `state` ended must say that its
 /// workflow was gone.
 fn says_the_workflow_was_gone(state: &RunState, definition: &Definition) {
-    assert_eq!(run_view(state, definition).status, TRIAL_WORDS);
+    assert_eq!(
+        run_view(state, definition, &LocalZone::utc()).status,
+        TRIAL_WORDS
+    );
     assert_eq!(
         RunIndex::of(state).summary,
         RunSummary::Ended {
@@ -140,7 +144,7 @@ fn a_real_run_may_end_so_only_with_nothing_running_and_nothing_stopped() {
     let state = run.state();
     assert_eq!(state.outcome(), Some(&Outcome::WorkflowGone));
     assert_eq!(
-        run_view(&state, &run.definition).status,
+        run_view(&state, &run.definition, &LocalZone::utc()).status,
         "It ended because Sovra no longer has the version of the workflow it started with."
     );
     assert_eq!(

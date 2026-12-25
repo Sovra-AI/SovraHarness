@@ -282,6 +282,36 @@ pub(super) fn still_names(dir: &Dir, name: &str, found: &Metadata) -> bool {
     matches!(look(dir, name), Ok(Seen::File(now)) if same_file(&now, found))
 }
 
+/// Whether the name `name` in `dir` is still the open file `found` describes,
+/// and nobody has written to it since. A file can be written anew without
+/// becoming another one. Its size, its date and the time of its last change
+/// then say so.
+pub(super) fn still_as_found(dir: &Dir, name: &str, found: &Metadata) -> bool {
+    matches!(
+        look(dir, name),
+        Ok(Seen::File(now))
+            if same_file(&now, found)
+                && now.len() == found.len()
+                && now.modified().ok() == found.modified().ok()
+                && last_changed_alike(&now, found)
+    )
+}
+
+/// Whether the system noted the same last change for both. A program can set
+/// a file's date back, and cannot set this back.
+#[cfg(unix)]
+fn last_changed_alike(one: &Metadata, other: &Metadata) -> bool {
+    use cap_std::fs::MetadataExt as _;
+    (one.ctime(), one.ctime_nsec()) == (other.ctime(), other.ctime_nsec())
+}
+
+/// Windows keeps such a time and nothing in the workspace reaches it yet. The
+/// size and the date decide there.
+#[cfg(not(unix))]
+fn last_changed_alike(_one: &Metadata, _other: &Metadata) -> bool {
+    true
+}
+
 /// Makes a new, empty file called `name` in `dir`, to write. It fails when
 /// anything of that name is there, a link included.
 ///
@@ -346,7 +376,16 @@ pub(super) fn place_new(
     match from.hard_link(from_name, to, to_name) {
         Ok(()) => {
             faults.reach(Point::HasBothNames)?;
-            if faults.fails(Point::HasBothNames) || from.remove_file(from_name).is_err() {
+            // Many programs save by giving a new file the old name. One that
+            // did so since is not what was placed, and is left alone.
+            let still_both = matches!(
+                (look(from, from_name), look(to, to_name)),
+                (Ok(Seen::File(old)), Ok(Seen::File(new))) if same_file(&old, &new)
+            );
+            if faults.fails(Point::HasBothNames)
+                || !still_both
+                || from.remove_file(from_name).is_err()
+            {
                 Ok(Placed::Both)
             } else {
                 Ok(Placed::Done)

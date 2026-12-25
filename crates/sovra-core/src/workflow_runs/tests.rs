@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::workflow_desk::{HelperRequest, InUse, InUseVersion};
 use crate::workflows::{
-    ActedFrom, ActionName, Covered, Definition, DoStep, Edit, Expiry, FieldKind, Input, Lost,
-    Occurrence, Step, StepId, StepState, Value, WaitOpened, builtin_actions, check,
+    ActedFrom, ActionName, Covered, Definition, DoStep, Edit, Expiry, FieldKind, FileSeen, Input,
+    Lost, Occurrence, Step, StepId, StepState, Value, WaitOpened, builtin_actions, check,
 };
 use crate::{Command, Event, WorkspaceState};
 
@@ -338,6 +338,69 @@ fn a_yes_or_no_question_shows_what_a_yes_lets_through_and_when_it_runs_out() {
     );
     let row = QuestionRow::of(&last, "Morning note".into(), false, &builtin_actions());
     assert!(row.covers.unwrap().cannot_be_undone);
+}
+
+#[test]
+fn a_question_says_so_when_there_was_no_file_to_look_at() {
+    let step = StepId::from("move");
+    let moving = Covered {
+        step: step.clone(),
+        occurrence: Occurrence::default(),
+        action: ActionName::from("files.move"),
+        connection: None,
+        inputs: BTreeMap::from([
+            ("file".to_owned(), Value::text("a.pdf")),
+            ("from".to_owned(), Value::text("/home/sam/Inbox")),
+            ("into".to_owned(), Value::text("/home/sam/Paid")),
+        ]),
+        class: EffectClass::CanBeUndone,
+        leaves_computer: false,
+        undo: None,
+        stand_ins: BTreeMap::new(),
+    };
+    let mut open = opened(
+        Asked::Question {
+            text: "File it?".into(),
+            answer: AskKind::Approval,
+        },
+        Some(moving),
+        None,
+    );
+    let covers = |open: &OpenWait| {
+        QuestionRow::of(open, "Tidy".into(), false, &builtin_actions())
+            .covers
+            .expect("it stands before a step")
+    };
+    let bare = covers(&open);
+    assert_eq!(bare.places.len(), 2, "{bare:?}");
+    let found = |file| {
+        Some(FilesSeen {
+            file: Some(file),
+            replaces: None,
+        })
+    };
+    // A file that was there is in the question by its name, and its mark is
+    // nobody's to read.
+    open.wait.files = found(FileSeen::There {
+        mark: "b3-5-c0ffee".to_owned(),
+    });
+    assert_eq!(covers(&open), bare);
+    for (file, sentence) in [
+        (
+            FileSeen::NotThere,
+            "There was no file of that name there when this was asked.",
+        ),
+        (
+            FileSeen::NotRead,
+            "Sovra could not read the file when this was asked.",
+        ),
+    ] {
+        open.wait.files = found(file);
+        let told = covers(&open);
+        // It is said after the action's own sentence, and is no place.
+        assert_eq!(told.words, format!("{}. {sentence}", bare.words));
+        assert_eq!(told.places, bare.places);
+    }
 }
 
 #[test]

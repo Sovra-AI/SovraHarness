@@ -465,6 +465,16 @@ If you choose twice for the same thing, the last choice counts. Closing the
 step waits until Sovra has looked, so that you see it if a folder cannot be
 used.
 
+#### Ask before a file is copied or moved
+
+When an **Ask me first** that asks yes or no stands directly before a step that
+copies or moves a file, your yes is for the file as it was when you were asked.
+If what is in it changes before you answer, Sovra leaves the file alone, says
+that it has changed since the question was asked, and asks you what to do. Look
+at the file, and press **Try again from here** if it is still the one you mean.
+The same holds for the file that a step would replace. If there was no such
+file when the question was asked, the question says so.
+
 ### When it starts
 
 Press the **When** box in the picture, or the first line of the step list.
@@ -557,8 +567,22 @@ turned off first, and the sheet offers **Turn it off**.
 
 Deleting takes the workflow off the Workflows page and out of
 [Artifacts](teams-and-artifacts.md). Sovra has no way to bring a deleted workflow back.
-What was saved of it stays in Sovra's data folder on this computer.
 The pane closes and the Workflows page says that it was deleted.
+
+The history of its runs is deleted too: what each run was given, what it gave
+back, its questions and your answers. A run that is still going is stopped
+first. These stay:
+
+- the files, folders and notes its runs made or moved;
+- its own chat;
+- the workflow as it was saved, in Sovra's data folder on this computer,
+  where no page shows it any more.
+
+### How many runs are kept
+
+Sovra keeps the last 1,000 runs of each workflow, tries included. When there
+are more, the ones that started first are deleted. A run that has not ended
+is never deleted this way, and neither is one that started today.
 
 ## Describe a task
 

@@ -19,7 +19,7 @@ mod parts;
 mod start;
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -40,7 +40,7 @@ use gpui_kit::{
 use sovra_core::workflow_desk::DeskRefusal;
 use sovra_core::workflows::{
     ActionCatalogue, Definition, Edit, Finding, FindingKind, Report, Slot, Step, StepId,
-    apply_edits, sentences,
+    apply_edits, in_quotes, sentences,
 };
 use sovra_core::{LocalZone, Timestamp};
 
@@ -284,6 +284,10 @@ struct Refused {
 }
 
 type Key = (String, FieldId);
+
+/// The inputs a step may have, each by the name it is saved under, with the
+/// label over its field.
+pub(super) type FieldNames = BTreeMap<String, String>;
 
 /// The part a new step is chosen in, as a [`Key`] names it.
 const NEW: &str = "new";
@@ -1586,18 +1590,23 @@ impl StepEditor {
     }
 
     /// The input of a **Do** step a finding is about, when its words name one.
-    fn input_named(finding: &Finding, inputs: &BTreeSet<String>) -> Option<String> {
+    /// They call it by its label, and by the name it is saved under when the
+    /// action does not take it.
+    fn input_named<'a>(finding: &Finding, inputs: &'a FieldNames) -> Option<&'a str> {
         inputs
             .iter()
-            .find(|name| finding.message.contains(&format!("\"{name}\"")))
-            .cloned()
+            .find(|(name, label)| {
+                finding.message.contains(&in_quotes(label))
+                    || finding.message.contains(&in_quotes(name))
+            })
+            .map(|(name, _)| name.as_str())
     }
 
     /// The findings to show beside the input called `input`.
-    pub(super) fn findings_beside(&self, input: &str, all: &BTreeSet<String>) -> Vec<&Finding> {
+    pub(super) fn findings_beside(&self, input: &str, all: &FieldNames) -> Vec<&Finding> {
         self.findings()
             .into_iter()
-            .filter(|finding| Self::input_named(finding, all).as_deref() == Some(input))
+            .filter(|finding| Self::input_named(finding, all) == Some(input))
             .collect()
     }
 
@@ -1738,7 +1747,7 @@ impl StepEditor {
     /// What stands over the fields: a refusal that belongs to no field, what
     /// the last change did, and what the checker found that belongs to no
     /// field.
-    fn top_notes(&self, beside_fields: &BTreeSet<String>, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn top_notes(&self, beside_fields: &FieldNames, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut notes = Vec::new();
         if let Some(refused) = &self.refused
             && refused.subject == self.subject_key()

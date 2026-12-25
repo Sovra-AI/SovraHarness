@@ -9,9 +9,11 @@ mod asked;
 mod changes;
 mod crashes;
 mod escapes;
+mod said_yes_to;
 // Windows has no folder or file of the names these tests need.
 #[cfg(unix)]
 mod names;
+mod original;
 mod own;
 mod reads;
 mod sequences;
@@ -148,6 +150,7 @@ fn call(action: BuiltinAction, number: u8, given: &[(&str, Value)]) -> ActionCal
         deadline: Timestamp(i64::MAX),
         leaves_computer: false,
         trial: false,
+        asked_about: None,
     }
 }
 

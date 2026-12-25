@@ -19,6 +19,10 @@
 //! that same transaction. Two writers racing for one position touch the same
 //! rows, so the engine lets one commit and the other is run again and refused.
 //!
+//! A run is forgotten in one transaction too: its entries, its questions, its
+//! timers and its row. Its row in `workflow_trigger` stays, so the event that
+//! started it never starts another run.
+//!
 //! **An entry is kept as the text of its JSON, never as database values.** The
 //! database has its own numbers, tells "missing" from "null" in its own way and
 //! keeps the names of a row in its own order. A journal entry is named by the
@@ -36,9 +40,9 @@
 use async_trait::async_trait;
 use sovra_core::group::ContentHash;
 use sovra_core::workflows::{
-    DueTimer, JournalEntry, JournalHead, MAX_RUNS_LISTED, OpenWait, RunCursor, RunId, RunIndex,
-    RunListing, RunSummary, StartClaim, StartedBy, StoredJournal, TimerRef, TriggerEventId,
-    WaitOpened, WorkflowError, WorkflowId, WorkflowStore, fold,
+    DueTimer, EndedRun, Forget, Forgotten, JournalEntry, JournalHead, MAX_RUNS_LISTED, OpenWait,
+    RunCursor, RunId, RunIndex, RunListing, RunSummary, StartClaim, StartedBy, StoredJournal,
+    TimerRef, TriggerEventId, WaitOpened, WorkflowError, WorkflowId, WorkflowStore, fold,
 };
 use sovra_core::{MemoryError, Timestamp};
 use surrealdb::IndexedResults;
@@ -185,6 +189,36 @@ pub(crate) const LIST_RUNS_AFTER: &str = "SELECT run, in_progress, trial, index_
 pub(crate) const COUNT_RUNS_AFTER: &str = "SELECT count() AS total FROM workflow_run WHERE workflow = $workflow AND listed = true AND started_at <= $at AND (started_at < $at OR run_key < $key) GROUP ALL;";
 pub(crate) const COUNT_RUNS: &str = "SELECT count() AS total FROM workflow_run WHERE workflow = $workflow AND listed = true GROUP ALL;";
 
+/// Every workflow with a run, and how many runs it has. It reads every run's
+/// row, so it is asked when a driver starts and when a workflow was deleted,
+/// and not for each run.
+const WORKFLOWS_WITH_RUNS: &str =
+    "SELECT workflow, count() AS total FROM workflow_run GROUP BY workflow;";
+/// The runs of a workflow that are over and that no list shows. There are
+/// none unless a run's first entry was damaged.
+pub(crate) const ENDED_RUNS_NOT_LISTED: &str = "SELECT run, started_at, run_key FROM workflow_run WHERE workflow = $workflow AND listed = false AND in_progress = false ORDER BY started_at ASC, run_key ASC LIMIT $limit;";
+/// The runs of a workflow that are over, the ones that started first at the
+/// front: [`LIST_RUNS`] read from its other end.
+pub(crate) const ENDED_RUNS: &str = "SELECT run, started_at, run_key FROM workflow_run WHERE workflow = $workflow AND listed = true AND in_progress = false ORDER BY started_at ASC, run_key ASC LIMIT $limit;";
+
+/// Removes everything kept of a run, in one transaction, and leaves the event
+/// that started it recorded as used.
+///
+/// Whether the run is in progress is read from its own row in the transaction
+/// that removes it, against the row every writer of this run also writes. So
+/// a run is never removed under an entry that is being written, and one that
+/// moved on in between is looked at again. A row that does not say plainly
+/// that the run is over counts as a run in progress.
+const FORGET_RUN: &str = "BEGIN TRANSACTION;
+LET $place = type::record('workflow_run', [$run]);
+LET $head = (SELECT in_progress FROM ONLY $place);
+IF $head != NONE AND $head.in_progress != false AND $unfinished_too != true { THROW 'sovra-workflow/in-progress'; };
+DELETE workflow_entry WHERE run = $run RETURN NONE;
+DELETE workflow_wait WHERE run = $run RETURN NONE;
+DELETE workflow_timer WHERE run = $run RETURN NONE;
+DELETE $place RETURN NONE;
+COMMIT TRANSACTION;";
+
 /// The form of the index kept on a run's row, written on every row and
 /// recorded for the folder once every row has it. A folder that has not
 /// recorded this number may hold rows in an earlier form: the first form had
@@ -237,6 +271,8 @@ enum Refusal {
     },
     StaleOwner,
     AlreadyUsed,
+    /// The run to forget is not over.
+    InProgress,
 }
 
 impl Refusal {
@@ -254,6 +290,7 @@ impl Refusal {
             ("wrong-run", Self::WrongRun),
             ("stale-owner", Self::StaleOwner),
             ("already-used", Self::AlreadyUsed),
+            ("in-progress", Self::InProgress),
         ]
         .into_iter()
         .find(|(name, _)| said.starts_with(name))
@@ -318,6 +355,18 @@ struct RunRow {
 #[derive(SurrealValue)]
 struct CountRow {
     total: i64,
+}
+
+#[derive(SurrealValue)]
+struct WorkflowCountRow {
+    workflow: String,
+    total: i64,
+}
+
+#[derive(SurrealValue)]
+struct EndedRow {
+    run: String,
+    started_at: Option<i64>,
 }
 
 #[derive(SurrealValue)]
@@ -795,7 +844,8 @@ impl SurrealStore {
         let run = RunId::new(row.run);
         for _ in 0..TRIES {
             let Some(rows) = self.read_rows(doing, &run).await? else {
-                // The row was there a moment ago, and rows are never removed.
+                // The row was there a moment ago, and no run is forgotten
+                // while the folder is being opened.
                 return Err(WorkflowError::NotFound(run.to_string()));
             };
             let count = rows.count;
@@ -1067,7 +1117,7 @@ impl WorkflowStore for SurrealStore {
                 expected: first.seq,
                 found,
             }),
-            Err(refusal @ (Refusal::NotFound | Refusal::StaleOwner)) => {
+            Err(refusal @ (Refusal::NotFound | Refusal::StaleOwner | Refusal::InProgress)) => {
                 Err(unexpected(DOING, refusal))
             }
         }
@@ -1104,7 +1154,9 @@ impl WorkflowStore for SurrealStore {
                 found,
             }),
             Err(Refusal::StaleOwner) => Err(WorkflowError::StaleOwner),
-            Err(refusal @ Refusal::AlreadyUsed) => Err(unexpected(DOING, refusal)),
+            Err(refusal @ (Refusal::AlreadyUsed | Refusal::InProgress)) => {
+                Err(unexpected(DOING, refusal))
+            }
         }
     }
 
@@ -1273,6 +1325,103 @@ impl WorkflowStore for SurrealStore {
         Ok(latest)
     }
 
+    async fn workflows_with_runs(&self) -> Result<Vec<(WorkflowId, u64)>, WorkflowError> {
+        const DOING: &str = "counting every workflow's runs";
+        let mut response = self
+            .workflow_query(
+                DOING,
+                WORKFLOWS_WITH_RUNS,
+                surrealdb::types::Object::default(),
+            )
+            .await?
+            .map_err(|refusal| unexpected(DOING, refusal))?;
+        let rows: Vec<WorkflowCountRow> =
+            response.take(0).map_err(|error| failed(DOING, &error))?;
+        let mut counted = rows
+            .into_iter()
+            .map(|row| {
+                Ok((
+                    WorkflowId::new(row.workflow),
+                    read_back(row.total, "count of runs")?,
+                ))
+            })
+            .collect::<Result<Vec<_>, WorkflowError>>()?;
+        counted.sort();
+        Ok(counted)
+    }
+
+    async fn ended_runs(
+        &self,
+        workflow: &WorkflowId,
+        limit: usize,
+    ) -> Result<Vec<EndedRun>, WorkflowError> {
+        const DOING: &str = "finding a workflow's first runs";
+        let limit = limit.min(MAX_RUNS_LISTED);
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        // Each statement is read through the index the list is read from. The
+        // order the two make together is put to the core's rule below.
+        let mut response = self
+            .workflow_query(
+                DOING,
+                &format!("{ENDED_RUNS_NOT_LISTED}\n{ENDED_RUNS}"),
+                (
+                    "workflow",
+                    named(workflow.as_str(), "workflow")?,
+                    "limit",
+                    i64::try_from(limit).unwrap_or(i64::MAX),
+                ),
+            )
+            .await?
+            .map_err(|refusal| unexpected(DOING, refusal))?;
+        let mut rows: Vec<EndedRow> = response.take(0).map_err(|error| failed(DOING, &error))?;
+        let listed: Vec<EndedRow> = response.take(1).map_err(|error| failed(DOING, &error))?;
+        rows.extend(listed);
+        let ended = rows
+            .into_iter()
+            .map(|row| EndedRun {
+                run: RunId::new(row.run),
+                started_at: row.started_at.map(Timestamp),
+            })
+            .collect();
+        Ok(EndedRun::first(ended, limit))
+    }
+
+    async fn forget_run(&self, run: &RunId, which: Forget) -> Result<Forgotten, WorkflowError> {
+        const DOING: &str = "removing a run";
+        let unfinished_too = match which {
+            Forget::OnlyEnded => false,
+            Forget::EvenUnfinished => true,
+        };
+        let removed = self
+            .workflow_query(
+                DOING,
+                FORGET_RUN,
+                (
+                    "run",
+                    named(run.as_str(), "run")?,
+                    "unfinished_too",
+                    unfinished_too,
+                ),
+            )
+            .await?;
+        match removed {
+            Ok(_) => {
+                tracing::debug!(%run, "workflow run removed");
+                Ok(Forgotten::Gone)
+            }
+            Err(Refusal::InProgress) => Ok(Forgotten::InProgress),
+            Err(
+                refusal @ (Refusal::NotFound
+                | Refusal::WrongRun
+                | Refusal::Conflict { .. }
+                | Refusal::StaleOwner
+                | Refusal::AlreadyUsed),
+            ) => Err(unexpected(DOING, refusal)),
+        }
+    }
+
     async fn open_waits(&self) -> Result<Vec<OpenWait>, WorkflowError> {
         const DOING: &str = "listing open questions";
         let mut response = self
@@ -1355,6 +1504,10 @@ mod tests {
         assert_eq!(
             Refusal::read("sovra-workflow/already-used"),
             Some(Refusal::AlreadyUsed)
+        );
+        assert_eq!(
+            Refusal::read("sovra-workflow/in-progress"),
+            Some(Refusal::InProgress)
         );
         // Anything else is the database's own failure, never a refusal.
         assert_eq!(Refusal::read("Transaction write conflict"), None);

@@ -426,7 +426,7 @@ fn a_file_is_one_name_and_the_engines_own_words_say_why_not(cx: &mut TestAppCont
         );
         assert_eq!(
             label(window, "workflow-step-part-file-finding-0"),
-            "Needs fixing: Step 2 is missing its \"file\"."
+            "Needs fixing: Step 2 is missing its \"File\"."
         );
         assert!(!there(window, "workflow-step-finding-0"));
         assert!(
@@ -2034,7 +2034,7 @@ fn an_if_reports_what_it_looks_at_and_what_it_checks(cx: &mut TestAppContext) {
     stage.with(cx, |window, _| {
         assert_eq!(
             label(window, "workflow-step-look-at"),
-            "It looks at the count from step 1."
+            "It looks at the number of files from step 1."
         );
         // A number is, is more than, or is one of.
         assert_eq!(offers(window), ["is", "more", "one-of"]);

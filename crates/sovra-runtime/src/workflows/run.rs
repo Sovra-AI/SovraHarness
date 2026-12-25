@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use sovra_core::Timestamp;
 use sovra_core::workflows::{
-    ActionCall, ActionName, ActionOutcome, AttemptOutcome, Definition, DefinitionHash, Effect,
-    JournalEntry, Outcome, RunEvent, RunId, RunIndex, RunState, StepId, StepPlanned,
-    TriggerEventId, WorkflowError, WorkflowId, next,
+    ActionCall, ActionName, ActionOutcome, AttemptOutcome, Covered, Definition, DefinitionHash,
+    Effect, FilesSeen, JournalEntry, Outcome, RunEvent, RunId, RunIndex, RunState, StepId,
+    StepPlanned, TriggerEventId, WaitOpened, WorkflowError, WorkflowId, next,
 };
 use tokio::sync::broadcast;
 
@@ -92,6 +92,8 @@ pub(super) struct RunFacts {
     pub(super) started_at: Timestamp,
     /// When the run's own time is over.
     pub(super) deadline: Timestamp,
+    /// It was stopped, by a person or by a limit.
+    pub(super) stopped: bool,
     /// For a trial run, the copy of the workflow it is run on. A trial is
     /// never counted as a run of its workflow and never waits its turn.
     pub(super) trial: Option<DefinitionHash>,
@@ -193,6 +195,7 @@ pub(super) async fn carry(
         definition: None,
         held: turn != Turn::Go,
         asked_runner: BTreeSet::new(),
+        looked: None,
         facts: None,
         stop: None,
     };
@@ -210,6 +213,21 @@ pub(super) async fn carry(
     }
 }
 
+/// What came of having the files of a step looked at.
+enum Look {
+    Found(FilesSeen),
+    /// The step is held to no file.
+    NoFile,
+    /// The run was stopped meanwhile.
+    Stopped,
+}
+
+/// A look at the files of one step, for the question about it.
+struct Looked {
+    covers: Covered,
+    files: FilesSeen,
+}
+
 struct Carrier {
     shared: Arc<Shared>,
     run: RunId,
@@ -220,6 +238,9 @@ struct Carrier {
     /// Tries the runner was already asked about in this task, so that it is
     /// asked once and not in a loop.
     asked_runner: BTreeSet<(StepId, u32)>,
+    /// What was found in the files of the step a question is about to be
+    /// asked about, until that question is written.
+    looked: Option<Looked>,
     /// What a journal that could not be folded still shows.
     facts: Option<RunFacts>,
     /// A stop that was asked for and is not in the journal yet. It is tried
@@ -237,6 +258,7 @@ impl Carrier {
                 trigger: state.trigger().cloned(),
                 started_at,
                 deadline,
+                stopped: state.stopped().is_some(),
                 trial: state.definition_hash().filter(|_| state.is_trial()),
             }),
             _ => self.facts.clone(),
@@ -294,6 +316,7 @@ impl Carrier {
                         trigger: Some(trigger.clone()),
                         started_at: first.at,
                         deadline: Timestamp(i64::MAX),
+                        stopped: false,
                         trial: trial.as_ref().map(|_| *definition),
                     }),
                     RunEvent::Resumed
@@ -445,9 +468,9 @@ impl Carrier {
     async fn perform(&mut self, effect: Effect) -> Result<(), Halt> {
         match effect {
             Effect::RunStep { planned } => self.run_step(planned).await,
-            // Each of these is one entry and nothing else: a question is
-            // shown by whoever reads the journal, and a wait is kept by the
-            // store's index, not by this task.
+            Effect::OpenWait { wait } => self.ask(wait).await,
+            // Each of these is one entry and nothing else: a wait is kept by
+            // the store's index, not by this task.
             //
             // The core asks for no undo today: `Effect` has no such case.
             // When it gains one, this match stops compiling here.
@@ -456,12 +479,85 @@ impl Carrier {
             // asked of a gate or a runner for it: nothing is carried out.
             Effect::WouldDo { .. }
             | Effect::GiveUpWaiting { .. }
-            | Effect::OpenWait { .. }
             | Effect::SetTimer { .. }
             | Effect::FireTimer { .. }
             | Effect::ExpireWait { .. }
             | Effect::ReachLimit { .. }
             | Effect::Finish { .. } => self.write(effect.event()).await,
+        }
+    }
+
+    /// Asks a question: writes it down, and whoever reads the journal shows
+    /// it.
+    ///
+    /// A question about a step that works on a file is asked once the file
+    /// has been looked at, so a yes is a yes to what is in it. The look is
+    /// taken first and the question then worked out afresh by the loop: the
+    /// person has the whole of the question's time however long the look
+    /// took, and a run that was stopped meanwhile asks nothing.
+    async fn ask(&mut self, wait: WaitOpened) -> Result<(), Halt> {
+        let Some(covers) = self.state.to_look_at(&wait).cloned() else {
+            return self.write(RunEvent::WaitOpened(wait)).await;
+        };
+        if let Some(looked) = self.looked.take_if(|looked| looked.covers == covers) {
+            let wait = self
+                .state
+                .with_files(wait, looked.files)
+                .map_err(Halt::fault)?;
+            return self.write(RunEvent::WaitOpened(wait)).await;
+        }
+        let look = self.look_at(&covers).await?;
+        match look {
+            Look::Found(files) => {
+                self.looked = Some(Looked { covers, files });
+                Ok(())
+            }
+            Look::NoFile => self.write(RunEvent::WaitOpened(wait)).await,
+            Look::Stopped => Ok(()),
+        }
+    }
+
+    /// Has the runner look at the files of the step `covers`, for no longer
+    /// than the step itself would have: what cannot be read in that time
+    /// cannot be copied or moved in it either.
+    async fn look_at(&mut self, covers: &Covered) -> Result<Look, Halt> {
+        let step_time = self
+            .definition
+            .as_ref()
+            .map_or(0, |definition| definition.limits.step_time_ms);
+        let mut over = self
+            .shared
+            .now()
+            .0
+            .saturating_add(i64::try_from(step_time).unwrap_or(i64::MAX));
+        // Nothing is asked once the run's own time is over.
+        if let Some(run_over) = self.state.deadline() {
+            over = over.min(run_over.0);
+        }
+        let over = Timestamp(over);
+        let runner = Arc::clone(&self.shared.ports.runner);
+        let longest = self.shared.ports.settings.longest_nap;
+        let looking = runner.look_at(covers, over);
+        tokio::pin!(looking);
+        loop {
+            let nap = until(self.shared.now(), over).min(longest);
+            tokio::select! {
+                found = &mut looking => {
+                    return Ok(found.map_or(Look::NoFile, Look::Found));
+                }
+                // A stop does not wait for a disk.
+                () = self.mail.arrived() => {
+                    self.take_mail().await?;
+                    if self.state.stopped().is_some() {
+                        return Ok(Look::Stopped);
+                    }
+                }
+                () = tokio::time::sleep(nap) => {}
+            }
+            if self.shared.now() >= over {
+                tracing::info!(run = %self.run, step = %covers.step, "the files of a workflow step could not be looked at in time");
+                return Ok(Look::Found(FilesSeen::NOT_READ));
+            }
         }
     }
 

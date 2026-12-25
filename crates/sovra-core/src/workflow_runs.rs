@@ -32,8 +32,8 @@ use crate::group::ContentHash;
 use crate::workflow_desk::{DeskFailure, PersonAt, StaysOff, WorkflowStanding};
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Answer, AskKind, Asked, Choice, Definition, DefinitionHash,
-    EffectClass, FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView, TrialNote,
-    TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words,
+    EffectClass, FilesSeen, FormField, OpenWait, Report, RunCursor, RunId, StartedBy, StepView,
+    TrialNote, TrialResult, WaitId, When, WhenExpired, Who, WorkflowId, people_words,
 };
 
 /// What a person is told when they ask for something before the part of
@@ -41,6 +41,10 @@ use crate::workflows::{
 pub const STARTING_UP: &str = "Sovra is still starting up. Try again in a moment.";
 /// What a screen shows for a run that waits behind another of its workflow.
 pub const WAITING_ITS_TURN: &str = "Waiting for its turn.";
+/// What a screen shows for a run that waits only for runs that were stopped
+/// and have not finished their last step.
+pub const WAITS_FOR_A_STOPPED_RUN: &str =
+    "It starts when the run that was stopped has finished its last step.";
 /// How many of a workflow's runs one page of its list holds.
 pub const MAX_RUNS_SHOWN: usize = 50;
 /// How many of a workflow's runs a screen keeps at once, however many pages
@@ -804,7 +808,9 @@ impl MadeFrom {
 /// that went wrong was going to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoveredRow {
-    /// The action as a sentence with the real values in it.
+    /// The action as a sentence with the real values in it. When there was
+    /// no file to look at as this was asked, a full stop and a second
+    /// sentence that says so.
     pub words: String,
     /// Every place the action can reach, in full, one sentence each.
     pub places: Vec<String>,
@@ -903,7 +909,10 @@ impl QuestionRow {
             words: asked.words(),
             kind,
             covers: open.wait.covers.as_ref().map(|covered| CoveredRow {
-                words: covered.words(catalogue),
+                words: match open.wait.files.as_ref().and_then(FilesSeen::told) {
+                    Some(told) => format!("{}. {told}", covered.words(catalogue)),
+                    None => covered.words(catalogue),
+                },
                 places: covered.places(catalogue),
                 cannot_be_undone: covered.class == EffectClass::Final,
                 leaves_computer: covered.leaves_computer,
