@@ -44,10 +44,14 @@ use sovra_core::workflows::{
 };
 use sovra_core::{LocalZone, Timestamp};
 
+use super::fixes::Fix;
 use super::parts::shown;
-use super::step_words::{NewStep, SpanUnit, finding_look, kind_icon, kind_of, new_step};
+use super::step_words::{
+    NewStep, SpanUnit, finding_look, kind_icon, kind_of, new_step, wrapping_button,
+};
 use super::words::{has_hidden, visible};
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
+pub(super) use edits::typed_value;
 use parts::Owner;
 
 /// What the person did in the editor. The editor has changed nothing.
@@ -60,6 +64,10 @@ pub enum StepEditorEvent {
     /// The person is done with the whole workflow, and nothing they typed is
     /// waiting any more ([`StepEditor::request_leave`]).
     Leave,
+    /// It asks, over the fields, about text that would be lost. The person may
+    /// have pressed at the end of a long step, so the question has to be
+    /// brought into view.
+    Asks,
     /// Let the person choose a folder for this input of this step, then call
     /// [`StepEditor::folder_picked`] with where it is, or
     /// [`StepEditor::folder_window_failed`] when no folder window can open.
@@ -72,6 +80,8 @@ pub enum StepEditorEvent {
         input: String,
         location: String,
     },
+    /// Something said here is put right in another part: open that one.
+    GoTo(EditorSubject),
 }
 
 /// What the editor shows.
@@ -369,6 +379,9 @@ pub struct StepEditor {
     subject: Option<EditorSubject>,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    /// The list of actions and the list of earlier results scroll inside it.
+    actions_scroll: ScrollHandle,
+    sources_scroll: ScrollHandle,
     width_class: WidthClass,
     /// The text boxes of what is shown now.
     fields: HashMap<FieldId, Field>,
@@ -392,6 +405,9 @@ pub struct StepEditor {
     picker: Option<Picker>,
     choosing_action: bool,
     how: HashMap<Key, How>,
+    /// The inputs the person chose to leave for later, in this workflow. Any
+    /// other blank opens ready to be filled in.
+    left: HashSet<Key>,
     units: HashMap<Key, SpanUnit>,
     more: bool,
     /// The step that is being removed, while the editor asks about the steps
@@ -454,6 +470,8 @@ impl StepEditor {
             subject: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            actions_scroll: ScrollHandle::new(),
+            sources_scroll: ScrollHandle::new(),
             width_class: WidthClass::Expanded,
             fields: HashMap::new(),
             drafts: HashMap::new(),
@@ -465,6 +483,7 @@ impl StepEditor {
             picker: None,
             choosing_action: false,
             how: HashMap::new(),
+            left: HashSet::new(),
             units: HashMap::new(),
             more: false,
             removing: false,
@@ -1296,6 +1315,7 @@ impl StepEditor {
         self.drafts.clear();
         self.problems.clear();
         self.how.clear();
+        self.left.clear();
         self.units.clear();
         self.names.clear();
         self.typed_folders.clear();
@@ -1442,6 +1462,7 @@ impl StepEditor {
         if !self.unsaved().is_empty() {
             self.closing = Closing::Asking;
             self.scroll.set_offset(gpui_kit::Point::default());
+            cx.emit(StepEditorEvent::Asks);
             cx.notify();
             false
         } else if self.sent.is_empty() && !looking {
@@ -1533,12 +1554,14 @@ impl StepEditor {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.stay();
                                 cx.notify();
-                            })),
+                            }))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button("workflow-step-leave-yes", "Leave it", cx)
                             .accessibility_label("Leave it. What you typed is not saved")
-                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                            .map(design::in_sight),
                     ),
             )
             .into_any_element(),
@@ -1590,20 +1613,56 @@ impl StepEditor {
             .collect()
     }
 
-    pub(super) fn finding_line(id: String, finding: &Finding, cx: &App) -> AnyElement {
+    /// A finding as a line, with a button to each part it can be put right
+    /// in that is not the one on screen.
+    pub(super) fn finding_line(
+        &self,
+        id: &str,
+        finding: &Finding,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let (icon, word) = finding_look(finding.severity);
         let ink = match finding.severity {
             sovra_core::workflows::Severity::Error => cx.theme().danger,
             sovra_core::workflows::Severity::Warning => cx.theme().warning,
         };
-        Self::line(
-            id,
+        let line = Self::line(
+            id.to_owned(),
             icon,
             Some(ink),
             format!("{word}: {}", finding.message),
             Role::Note,
             cx,
-        )
+        );
+        let elsewhere = Fix::all(finding, &self.definition)
+            .into_iter()
+            .filter_map(|fix| {
+                let words = fix.words(&self.definition);
+                match fix {
+                    Fix::Open(subject) if self.subject.as_ref() != Some(&subject) => {
+                        Some((subject, words))
+                    }
+                    Fix::Open(_) | Fix::Rename => None,
+                }
+            });
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .child(line)
+            .children(elsewhere.enumerate().map(|(at, (subject, words))| {
+                wrapping_button(
+                    SharedString::from(format!("{id}-go-{at}")),
+                    IconName::ArrowRight,
+                    words,
+                    cx,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(StepEditorEvent::GoTo(subject.clone()));
+                }))
+                .map(design::in_sight)
+            }))
+            .into_any_element()
     }
 
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1684,7 +1743,8 @@ impl StepEditor {
                     .ghost()
                     .flex_shrink_0()
                     .accessibility_label("Close this step")
-                    .on_click(cx.listener(|this, _, _, cx| this.request_close(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.request_close(cx)))
+                    .map(design::in_sight),
             )
             .into_any_element()
     }
@@ -1692,7 +1752,7 @@ impl StepEditor {
     /// What stands over the fields: a refusal that belongs to no field, what
     /// the last change did, and what the checker found that belongs to no
     /// field.
-    fn top_notes(&self, beside_fields: &FieldNames, cx: &App) -> Vec<AnyElement> {
+    fn top_notes(&self, beside_fields: &FieldNames, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut notes = Vec::new();
         if let Some(refused) = &self.refused
             && refused.subject == self.subject_key()
@@ -1720,11 +1780,7 @@ impl StepEditor {
             if Self::input_named(finding, beside_fields).is_some() {
                 continue;
             }
-            notes.push(Self::finding_line(
-                format!("workflow-step-finding-{shown}"),
-                finding,
-                cx,
-            ));
+            notes.push(self.finding_line(&format!("workflow-step-finding-{shown}"), finding, cx));
             shown += 1;
         }
         notes
@@ -1930,6 +1986,13 @@ impl StepEditor {
                     .min_w_0()
                     .flex_wrap()
                     .gap(t.space.compact)
+                    // Close is at the top, which a long step has scrolled away.
+                    .child(
+                        design::button("workflow-step-done", "Done", cx)
+                            .accessibility_label("Done with this step")
+                            .on_click(cx.listener(|this, _, _, cx| this.request_close(cx)))
+                            .map(design::in_sight),
+                    )
                     .child(
                         design::button("workflow-step-remove", "Remove this step", cx)
                             .ghost()
@@ -1942,7 +2005,8 @@ impl StepEditor {
                                 }
                                 let step = remove_id.clone();
                                 this.send(&FieldId::Remove, vec![Edit::RemoveStep { step }], cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     ),
             )
             .when(self.removing && inside > 0, |section| {
@@ -1984,17 +2048,16 @@ impl StepEditor {
                                         cx,
                                     )
                                     .danger()
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            let step = confirm.clone();
-                                            this.removing = false;
-                                            this.send(
-                                                &FieldId::Remove,
-                                                vec![Edit::RemoveStep { step }],
-                                                cx,
-                                            );
-                                        },
-                                    )),
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let step = confirm.clone();
+                                        this.removing = false;
+                                        this.send(
+                                            &FieldId::Remove,
+                                            vec![Edit::RemoveStep { step }],
+                                            cx,
+                                        );
+                                    }))
+                                    .map(design::in_sight),
                                 )
                                 .child(
                                     design::button("workflow-step-remove-no", "Keep them", cx)
@@ -2002,7 +2065,8 @@ impl StepEditor {
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.removing = false;
                                             cx.notify();
-                                        })),
+                                        }))
+                                        .map(design::in_sight),
                                 ),
                         ),
                 )
@@ -2092,8 +2156,8 @@ impl Render for StepEditor {
                     .min_w_0()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(form),
+                    .child(form)
+                    .map(|area| design::follows_keyboard(&self.scroll, area)),
             ),
         }
     }

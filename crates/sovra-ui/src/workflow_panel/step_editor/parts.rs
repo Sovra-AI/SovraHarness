@@ -163,12 +163,11 @@ impl StepEditor {
             .gap(t.space.compact)
             .sovra_text(TextRole::Caption, cx)
             .text_color(t.text_secondary)
-            .child(
-                Icon::new(icon)
-                    .size(t.layout.icon_small)
+            .child(design::status_icon(icon, |icon| {
+                icon.size(t.layout.icon_small)
                     .flex_shrink_0()
-                    .text_color(ink.unwrap_or(t.text_secondary)),
-            )
+                    .text_color(ink.unwrap_or(t.text_secondary))
+            }))
             .child(div().flex_1().min_w_0().whitespace_normal().child(text))
             .into_any_element()
     }
@@ -277,6 +276,7 @@ impl StepEditor {
                 block.child(Self::help(format!("{}-help", field.dom()), help, cx))
             })
             .child(input)
+            .child(design::label_in_sight())
             .children(self.field_notes(field, cx))
             .into_any_element()
     }
@@ -325,8 +325,10 @@ impl StepEditor {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 pick(this, at, window, cx);
                             }))
+                            .map(design::in_sight)
                     })),
             )
+            .child(design::label_in_sight())
             .into_any_element()
     }
 
@@ -355,6 +357,13 @@ impl StepEditor {
             .count();
         let mut rows = Vec::new();
         let (mut box_at, mut chip_at) = (0, 0);
+        let own = own_ids(
+            "piece",
+            pieces.iter().filter_map(|piece| match piece {
+                Piece::Words(_) => None,
+                Piece::From(reference) => Some(shown(result_words(&definition, reference))),
+            }),
+        );
         for piece in &pieces {
             match piece {
                 Piece::Words(words) => {
@@ -391,85 +400,88 @@ impl StepEditor {
                         }
                     };
                     let remove_from = owner.clone();
+                    let row = h_flex()
+                        .id(SharedString::from(dom.clone()))
+                        .test_support()
+                        .role(Role::Group)
+                        .aria_label(words.clone())
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(t.space.compact)
+                        .child(
+                            h_flex()
+                                .max_w_full()
+                                .min_w_0()
+                                .items_center()
+                                .gap(t.space.hair)
+                                .px(t.space.small)
+                                .py(t.space.hair)
+                                .rounded(t.radius.pill)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .sovra_surface(Surface::Subtle, cx)
+                                .sovra_text(TextRole::Caption, cx)
+                                .child(
+                                    Icon::new(IconName::Link)
+                                        .size(t.layout.icon_small)
+                                        .flex_shrink_0(),
+                                )
+                                .child(div().min_w_0().whitespace_normal().child(words.clone())),
+                        )
+                        .child(
+                            design::round_icon_button(
+                                SharedString::from(format!("{dom}-earlier")),
+                                w.plus,
+                            )
+                            .icon(IconName::ArrowUp)
+                            .ghost()
+                            .accessibility_label(SharedString::from(format!(
+                                "Move {words} earlier in the text"
+                            )))
+                            .tooltip("Move earlier in the text")
+                            .on_click(cx.listener(mover(true)))
+                            .map(design::in_sight),
+                        )
+                        .child(
+                            design::round_icon_button(
+                                SharedString::from(format!("{dom}-later")),
+                                w.plus,
+                            )
+                            .icon(IconName::ArrowDown)
+                            .ghost()
+                            .accessibility_label(SharedString::from(format!(
+                                "Move {words} later in the text"
+                            )))
+                            .tooltip("Move later in the text")
+                            .on_click(cx.listener(mover(false)))
+                            .map(design::in_sight),
+                        )
+                        .child(
+                            design::round_icon_button(
+                                SharedString::from(format!("{dom}-remove")),
+                                w.plus,
+                            )
+                            .icon(IconName::X)
+                            .ghost()
+                            .accessibility_label(SharedString::from(format!(
+                                "Take {words} out of the text"
+                            )))
+                            .tooltip("Take out of the text")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let build = |this: &Self| this.piece_removed(&remove_from, at);
+                                let field = FieldId::Pieces(remove_from.clone());
+                                this.send_reshaping(&field, None, build, cx);
+                            }))
+                            .map(design::in_sight),
+                        );
                     rows.push(
-                        h_flex()
-                            .id(SharedString::from(dom.clone()))
-                            .test_support()
-                            .role(Role::Group)
-                            .aria_label(words.clone())
+                        div()
+                            .id(own[chip_at].clone())
                             .w_full()
                             .min_w_0()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(t.space.compact)
-                            .child(
-                                h_flex()
-                                    .max_w_full()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap(t.space.hair)
-                                    .px(t.space.small)
-                                    .py(t.space.hair)
-                                    .rounded(t.radius.pill)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .sovra_surface(Surface::Subtle, cx)
-                                    .sovra_text(TextRole::Caption, cx)
-                                    .child(
-                                        Icon::new(IconName::Link)
-                                            .size(t.layout.icon_small)
-                                            .flex_shrink_0(),
-                                    )
-                                    .child(
-                                        div().min_w_0().whitespace_normal().child(words.clone()),
-                                    ),
-                            )
-                            .child(
-                                design::round_icon_button(
-                                    SharedString::from(format!("{dom}-earlier")),
-                                    w.plus,
-                                )
-                                .icon(IconName::ArrowUp)
-                                .ghost()
-                                .accessibility_label(SharedString::from(format!(
-                                    "Move {words} earlier in the text"
-                                )))
-                                .tooltip("Move earlier in the text")
-                                .on_click(cx.listener(mover(true))),
-                            )
-                            .child(
-                                design::round_icon_button(
-                                    SharedString::from(format!("{dom}-later")),
-                                    w.plus,
-                                )
-                                .icon(IconName::ArrowDown)
-                                .ghost()
-                                .accessibility_label(SharedString::from(format!(
-                                    "Move {words} later in the text"
-                                )))
-                                .tooltip("Move later in the text")
-                                .on_click(cx.listener(mover(false))),
-                            )
-                            .child(
-                                design::round_icon_button(
-                                    SharedString::from(format!("{dom}-remove")),
-                                    w.plus,
-                                )
-                                .icon(IconName::X)
-                                .ghost()
-                                .accessibility_label(SharedString::from(format!(
-                                    "Take {words} out of the text"
-                                )))
-                                .tooltip("Take out of the text")
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        let build =
-                                            |this: &Self| this.piece_removed(&remove_from, at);
-                                        let field = FieldId::Pieces(remove_from.clone());
-                                        this.send_reshaping(&field, None, build, cx);
-                                    },
-                                )),
-                            )
+                            .child(row)
                             .into_any_element(),
                     );
                     chip_at += 1;
@@ -499,7 +511,8 @@ impl StepEditor {
                         let picker = Picker::Piece(toggle.clone());
                         this.picker = (this.picker.as_ref() != Some(&picker)).then_some(picker);
                         cx.notify();
-                    })),
+                    }))
+                    .map(design::in_sight),
                 ),
             )
             .when(open, |block| {
@@ -614,6 +627,7 @@ impl StepEditor {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.source_picked(&reference, cx);
                     }))
+                    .map(design::in_sight)
                     .into_any_element(),
                 );
             }
@@ -627,7 +641,8 @@ impl StepEditor {
                     .max_h(t.workflow.picker_max_height)
                     .overflow_y_scroll()
                     .gap(t.space.hair)
-                    .children(rows),
+                    .children(rows)
+                    .map(|area| design::follows_keyboard(&self.sources_scroll, area)),
             )
             .into_any_element()
     }
@@ -693,6 +708,9 @@ impl StepEditor {
             let hay = format!("{title} {description}").to_lowercase();
             looked_for.split_whitespace().all(|word| hay.contains(word))
         };
+        // What is called by the words that were typed comes before what only
+        // mentions them.
+        let mut mentions = Vec::new();
         let row = |id: String,
                    icon: IconName,
                    title: &str,
@@ -731,12 +749,18 @@ impl StepEditor {
                         ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.kind_picked(&picked, cx)))
+                .map(design::in_sight)
                 .into_any_element()
         };
         let mut rows = Vec::new();
         for pick in offered {
             if matches(pick.title, pick.description) {
-                rows.push(row(
+                let list = if matches(pick.title, "") {
+                    &mut rows
+                } else {
+                    &mut mentions
+                };
+                list.push(row(
                     format!("workflow-step-action-{}", pick.action.name()),
                     IconName::Play,
                     pick.title,
@@ -750,7 +774,12 @@ impl StepEditor {
             for picked in NewStep::OTHERS {
                 let kind = picked.kind();
                 if matches(kind.title(), kind.about()) {
-                    rows.push(row(
+                    let list = if matches(kind.title(), "") {
+                        &mut rows
+                    } else {
+                        &mut mentions
+                    };
+                    list.push(row(
                         format!("workflow-step-new-{}", kind.key()),
                         picked.icon(),
                         kind.title(),
@@ -761,6 +790,7 @@ impl StepEditor {
                 }
             }
         }
+        rows.append(&mut mentions);
         if rows.is_empty() {
             rows.push(Self::help(
                 "workflow-step-actions-none".to_owned(),
@@ -786,7 +816,8 @@ impl StepEditor {
                         list.max_h(t.workflow.picker_max_height).overflow_y_scroll()
                     })
                     .gap(t.space.hair)
-                    .children(rows),
+                    .children(rows)
+                    .map(|area| design::follows_keyboard(&self.actions_scroll, area)),
             )
             .into_any_element()
     }
@@ -821,4 +852,28 @@ impl StepEditor {
             .child(list)
             .into_any_element()
     }
+}
+/// An `id` for each row of a list that says what the row is, which its place does
+/// not. The next row comes to the place of one that is taken out. By its place its
+/// button would be the one that was just pressed and would still have the keyboard,
+/// so that a second Enter takes it out as well. Of rows that hold the same, each
+/// gets another `id` when one of them goes.
+pub(super) fn own_ids<T: AsRef<str>>(
+    kind: &str,
+    rows: impl IntoIterator<Item = T>,
+) -> Vec<SharedString> {
+    let rows: Vec<T> = rows.into_iter().collect();
+    let same = |among: &[T], row: &T| {
+        among
+            .iter()
+            .filter(|other| other.as_ref() == row.as_ref())
+            .count()
+    };
+    rows.iter()
+        .enumerate()
+        .map(|(at, row)| {
+            let (before, all) = (same(&rows[..at], row), same(&rows, row));
+            SharedString::from(format!("{kind} {before} of {all} {}", row.as_ref()))
+        })
+        .collect()
 }

@@ -4,15 +4,30 @@
 use std::borrow::Cow;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, button::Button, h_flex};
 use gpui_kit::{
     AnyElement, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, div,
 };
 
+use sovra_core::workflow_runs::{RunAsked, RunRefusal, WhyNot};
+
 use super::words::visible;
 use crate::design::{self, SovraStyled as _, TextRole};
+
+/// Whether workflows stay stopped because what Sovra kept of the stop cannot
+/// be read any more. The person may let them run all the same, by a press of
+/// its own after reading why.
+pub(crate) fn cannot_read_the_stop(refusal: &RunRefusal) -> bool {
+    refusal.asked == RunAsked::ResumeEverything && refusal.kind == WhyNot::Confirm
+}
+
+/// The second press after such a refusal.
+pub(crate) fn run_without_the_stop(id: &'static str, cx: &App) -> Button {
+    design::button(id, "Let them run again anyway", cx)
+        .accessibility_label("Let workflows run again, although this stop cannot be read")
+}
 
 /// How loud a line of words is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,14 +1,14 @@
 //! A saved workflow on the Artifacts page: it is listed as its own kind, shown
-//! as source, and not typed over there.
+//! as the sentences its own page uses, opened from there, and not typed over.
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext, px, size};
+use gpui_kit::{AppContext as _, ScrollDelta, TestAppContext, point, px, size};
 use sovra_core::artifacts::{
     Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource, KINDS,
 };
 use sovra_core::models::InterfaceScale;
-use sovra_core::workflow_desk::saved_text;
+use sovra_core::workflow_desk::{DeskCommand, saved_text};
 use sovra_core::workflows::{
     ActionName, Definition, DoStep, Input, Step, StepId, Value, WorkflowId,
 };
@@ -57,7 +57,7 @@ fn note() -> Artifact {
 }
 
 #[gpui_kit::test]
-fn a_saved_workflow_is_its_own_kind_and_opens_as_source(cx: &mut TestAppContext) {
+fn a_saved_workflow_reads_as_its_steps_and_opens_in_its_own_place(cx: &mut TestAppContext) {
     let kind_index = KINDS
         .iter()
         .position(|info| info.kind == ArtifactKind::Workflow)
@@ -98,18 +98,18 @@ fn a_saved_workflow_is_its_own_kind_and_opens_as_source(cx: &mut TestAppContext)
                 // the first screenful, as every kind's chip does.
                 let chip_in_view = chip.visible();
 
-                // The card shows the saved form as source lines, inside the card.
+                // The card says what the workflow does, inside the card.
                 let card = window.find(("artifact-card", 0usize)).bounds();
                 let blurb = window.find(("artifact-blurb", 0usize));
                 let lines = blurb.label().unwrap_or_default().to_owned();
                 assert!(
-                    lines.contains("schema_version"),
-                    "the card should show source at {where_}: {lines}"
+                    lines.contains("Hello from a workflow") && !lines.contains('{'),
+                    "the card should say the steps at {where_}: {lines}"
                 );
                 let drawn = blurb.bounds();
                 assert!(
                     drawn.left() >= card.left() - px(1.) && drawn.right() <= card.right() + px(1.),
-                    "source runs outside the card at {where_}: {drawn:?} in {card:?}"
+                    "the steps run outside the card at {where_}: {drawn:?} in {card:?}"
                 );
 
                 if chip_in_view {
@@ -121,20 +121,29 @@ fn a_saved_workflow_is_its_own_kind_and_opens_as_source(cx: &mut TestAppContext)
                     );
                 }
 
-                // Opening it previews the source. Nothing runs it from here.
+                // Opening it shows its steps. Nothing runs it from here.
                 shell.update(cx, |shell, cx| shell.open_artifact("art-2-0", cx));
                 window.render_frame(cx);
                 let page = window.find("sovra-artifacts-view").bounds();
                 let preview = window.find("artifact-preview");
-                let source = preview.label().unwrap_or_default().to_owned();
+                let steps = preview.label().unwrap_or_default().to_owned();
                 assert!(
-                    source.contains("\"chat.say\"") && source.contains("Hello from a workflow"),
-                    "the open workflow should be its source at {where_}: {source}"
+                    steps.contains("Hello from a workflow") && !steps.contains("schema_version"),
+                    "the open workflow should be its steps at {where_}: {steps}"
                 );
+                // When it starts, and its one step.
+                for line in 0..2_usize {
+                    let row = window.find(("artifact-workflow-line", line));
+                    let words = row.label().unwrap_or_default();
+                    assert!(
+                        !words.is_empty() && steps.contains(words),
+                        "line {line} at {where_}: {words}"
+                    );
+                }
                 let drawn = preview.bounds();
                 assert!(
                     drawn.left() >= page.left() && drawn.right() <= page.right(),
-                    "the source runs off the page at {where_}: {drawn:?} in {page:?}"
+                    "the steps run off the page at {where_}: {drawn:?} in {page:?}"
                 );
                 assert!(
                     window.try_find("artifact-open-browser").is_none(),
@@ -145,14 +154,49 @@ fn a_saved_workflow_is_its_own_kind_and_opens_as_source(cx: &mut TestAppContext)
                     "a workflow is not typed over on this page at {where_}"
                 );
                 // Copying and deleting are still offered. In the smallest
-                // window they sit below the source, reached by scrolling.
+                // window they sit below the steps, reached by scrolling.
                 for id in ["artifact-copy", "artifact-delete"] {
                     assert!(window.try_find(id).is_some(), "{id} at {where_}");
                 }
+                // The button that stands out is above the steps. At double size
+                // in the smallest window only its top is in sight at first.
+                let way_in = window.find("artifact-open-workflow");
+                assert_eq!(way_in.label(), Some("Open workflow"), "{where_}");
+                assert!(way_in.visible(), "{where_}");
+                assert!(
+                    way_in.bounds().bottom() <= window.find("artifact-preview").bounds().top(),
+                    "{where_}"
+                );
+                let below = way_in.bounds().bottom() - page.bottom();
+                if below > px(0.) {
+                    window.scroll(
+                        "sovra-artifacts-view",
+                        ScrollDelta::Pixels(point(px(0.), -below)),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                }
+                window.click("artifact-open-workflow", cx);
+                window.render_frame(cx);
+                assert!(
+                    window.try_find("sovra-artifacts-view").is_none(),
+                    "the workflow opens in its own place at {where_}"
+                );
                 window.remove_window();
             })
             .expect("the window is open");
             let sent: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+            let opened = sent
+                .iter()
+                .filter(|command| {
+                    matches!(
+                        command,
+                        Command::WorkflowDesk(DeskCommand::Open { id })
+                            if *id == WorkflowId::from("art-2-0")
+                    )
+                })
+                .count();
+            assert_eq!(opened, 1, "{where_}: {sent:?}");
             assert!(
                 !sent.iter().any(|command| matches!(
                     command,
@@ -168,4 +212,60 @@ fn a_saved_workflow_is_its_own_kind_and_opens_as_source(cx: &mut TestAppContext)
         }
     }
     cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+}
+
+/// A workflow Sovra cannot read is not hidden: it shows the text it was saved as.
+#[gpui_kit::test]
+fn a_workflow_sovra_cannot_read_shows_its_saved_text(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| {
+        sovra_ui::init(client, cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+    });
+    let mut shell = None;
+    let window = cx.open_window(size(px(1100.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.expect("the shell is built with its window");
+    let mut damaged = workflow();
+    damaged.content = "{ \"half\": a file".into();
+    events
+        .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![damaged])))
+        .expect("the scripted runtime is listening");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(NavTab::Artifacts, cx);
+            shell.open_artifact("art-2-0", cx);
+        });
+        window.render_frame(cx);
+        let preview = window.find("artifact-preview");
+        assert_eq!(preview.label(), Some("{ \"half\": a file"));
+        // Its own page says what is wrong with it.
+        assert!(window.try_find("artifact-open-workflow").is_some());
+
+        // Before the last press of Delete, what goes with it is said.
+        assert!(window.try_find("artifact-delete-history").is_none());
+        window.click("artifact-delete", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("artifact-delete-history").label(),
+            Some(
+                "The history of its runs is deleted too. The files, folders and notes they made \
+                 stay, and so does its chat."
+            )
+        );
+        window.click("artifact-delete", cx);
+    })
+    .expect("the window is open");
+    let deletes = std::iter::from_fn(|| commands.try_recv().ok())
+        .filter(|command| {
+            matches!(command, Command::Artifacts(ArtifactCommand::Delete { id }) if id == "art-2-0")
+        })
+        .count();
+    assert_eq!(deletes, 1, "the first press deletes nothing");
 }

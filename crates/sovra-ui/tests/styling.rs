@@ -40,6 +40,8 @@ mod file_knowledge;
 mod help_hint;
 #[path = "styling/history_skill_pill.rs"]
 mod history_skill_pill;
+#[path = "styling/keyboard_in_sight.rs"]
+mod keyboard_in_sight;
 #[path = "styling/knowledge_profile.rs"]
 mod knowledge_profile;
 #[path = "styling/memory_citations.rs"]
@@ -100,6 +102,12 @@ mod workflow_building;
 mod workflow_editing;
 #[path = "styling/workflow_flow.rs"]
 mod workflow_flow;
+#[path = "styling/workflow_questions.rs"]
+mod workflow_questions;
+#[path = "styling/workflow_running.rs"]
+mod workflow_running;
+#[path = "styling/workflow_runs.rs"]
+mod workflow_runs;
 #[path = "styling/workflow_sample.rs"]
 mod workflow_sample;
 #[path = "styling/workflow_step_editor.rs"]

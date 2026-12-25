@@ -18,6 +18,7 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, FollowMode, InteractiveElement as _,
     IntoElement, ListAlignment, ListState, ParentElement as _, Rems, Render, Role,
@@ -659,6 +660,26 @@ pub(crate) fn render_chat_column(
         )
         .children(welcome.then(|| render_welcome(state, cx)))
         .children(help.is_none().then(|| transcript.clone().cached(area)))
+        // A question a workflow waits on stands over the message box of its
+        // own chat. A long one scrolls, so the box is never pushed out.
+        .children(shell.chat_questions(cx).map(|questions| {
+            let scroll = questions.read(cx).chat_scroll().clone();
+            h_flex()
+                .id("chat-workflow-questions")
+                .test_support()
+                .role(Role::ScrollView)
+                .aria_label("Questions from this workflow")
+                .w_full()
+                .flex_shrink_1()
+                .min_h(t.layout.compact_control_height)
+                .max_h(relative(0.6))
+                .overflow_y_scroll()
+                .items_start()
+                .justify_center()
+                .py(t.space.compact)
+                .child(column(cx).child(questions))
+                .map(|area| design::follows_keyboard(&scroll, area))
+        }))
         .children(crate::project_prep::render(shell, cx).map(|card| {
             h_flex()
                 .w_full()

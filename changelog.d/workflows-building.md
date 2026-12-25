@@ -13,9 +13,8 @@
 - **Each workflow has a chat of its own.** Opening a workflow opens that chat,
   listed under **Scheduled** in the chat list, with the workflow beside it.
   Another chat does not show the workflow.
-- **Workflows still cannot run.** The page says so. **Describe a task in
-  chat** on the Workflows page still only shows your words back; ask in an
-  ordinary chat to have the helper build a draft.
+- **Describe a task in chat** on the Workflows page still only shows your words
+  back. Ask in an ordinary chat to have the helper build a draft.
 - **The pane you just opened beside the chat is the one you see.** A screen,
   a workflow and the code panel share one place beside the chat. Opening one
   now brings it in front of the others, which come back when it is closed.

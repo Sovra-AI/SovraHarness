@@ -15,6 +15,7 @@
 
 mod rows;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -29,10 +30,13 @@ use gpui_kit::{
     Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     Window, div, list, px,
 };
+use sovra_core::LocalZone;
 use sovra_core::workflows::{
     BoxKind, Definition, Edit, FlowScene, Report, Sentence, SequenceRef, Severity, Slot, StepId,
+    StepView, WouldKind,
 };
 
+use super::run_step;
 use super::step_words::{finding_look, kind_icon, mark_icon, wrapping_button};
 use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use rows::{Found, RowKind, Rows, StepRow};
@@ -96,6 +100,28 @@ enum Drag {
 /// How many frames after a row is asked for the list looks at it again.
 const REVEAL_FRAMES: u8 = 2;
 
+/// What every step did in a run, or would do in a try, for the list to say
+/// under each.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunSteps {
+    steps: HashMap<StepId, StepView>,
+    zone: LocalZone,
+}
+
+impl RunSteps {
+    /// `zone` is the person's own clock, for when each step started.
+    #[must_use]
+    pub fn new(steps: &[StepView], zone: LocalZone) -> Self {
+        Self {
+            steps: steps
+                .iter()
+                .map(|step| (step.step.clone(), step.clone()))
+                .collect(),
+            zone,
+        }
+    }
+}
+
 /// A workflow as a list of sentences. See the module documentation.
 pub struct StepsList {
     definition: Rc<Definition>,
@@ -105,6 +131,7 @@ pub struct StepsList {
     rows: Rc<Rows>,
     selected: Option<StepId>,
     editable: bool,
+    run: Option<Rc<RunSteps>>,
     focus: FocusHandle,
     list: ListState,
     width_class: WidthClass,
@@ -167,6 +194,7 @@ impl StepsList {
             rows: Rc::new(Rows::default()),
             selected: None,
             editable: true,
+            run: None,
             // The list is one stop for the Tab key; the buttons of the row
             // the keyboard is on are the stops after it.
             focus: cx.focus_handle().tab_index(0).tab_stop(true),
@@ -261,6 +289,20 @@ impl StepsList {
         self.rebuild(cx);
     }
 
+    /// Shows a run of this workflow, or a try: each step says how it stands
+    /// and what it did, or would do. `None` shows the workflow alone.
+    pub fn set_run(&mut self, run: Option<RunSteps>, cx: &mut Context<Self>) {
+        if self.run.as_deref() == run.as_ref() {
+            return;
+        }
+        self.run = run.map(Rc::new);
+        // A row is as tall as what is said under it.
+        let top = self.list.logical_scroll_top();
+        self.list.reset(self.rows.all.len());
+        self.list.scroll_to(top);
+        cx.notify();
+    }
+
     /// The step the keyboard is on. `None` on the **When** and before the
     /// person has used the keyboard or pressed a row.
     #[must_use]
@@ -294,6 +336,20 @@ impl StepsList {
             }
             Some(_) | None => self.list.scroll_to(top),
         }
+    }
+
+    /// The list shows the row the keyboard is on. It is to be in sight in what
+    /// scrolls around the list as well.
+    fn row_in_sight(&self, focused: bool) -> impl IntoElement + use<> {
+        let (list, row) = (self.list.clone(), self.cursor_row());
+        design::mark_in_sight(
+            "workflow-steps-sight",
+            focused.then(|| row.map_or(0, |row| row + 1)),
+            move |drawn, _| {
+                let Some(row) = row else { return Some(drawn) };
+                Some(list.bounds_for_item(row)?.intersect(&drawn))
+            },
+        )
     }
 
     fn cursor_row(&self) -> Option<usize> {
@@ -1083,7 +1139,8 @@ impl StepsList {
                 design::button(named("workflow-steps-edit", id), "Open", cx)
                     .icon(IconName::PenLine)
                     .accessibility_label(SharedString::from(format!("Open {}", row.short)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open(at, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.open(at, cx)))
+                    .map(design::in_sight),
             )
             .when(self.editable, |actions| {
                 actions
@@ -1094,7 +1151,8 @@ impl StepsList {
                             .disabled(up.is_none())
                             .accessibility_label(lands(up, "up"))
                             .tooltip(lands(up, "up"))
-                            .on_click(cx.listener(mover(up))),
+                            .on_click(cx.listener(mover(up)))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button(named("workflow-steps-down", id), "Move down", cx)
@@ -1103,7 +1161,8 @@ impl StepsList {
                             .disabled(down.is_none())
                             .accessibility_label(lands(down, "down"))
                             .tooltip(lands(down, "down"))
-                            .on_click(cx.listener(mover(down))),
+                            .on_click(cx.listener(mover(down)))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button(named("workflow-steps-move", id), "Move to…", cx)
@@ -1119,7 +1178,8 @@ impl StepsList {
                                 // The arrow keys belong to the list itself.
                                 window.focus(&this.focus, cx);
                                 this.start_moving(at, cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button(named("workflow-steps-remove", id), "Remove", cx)
@@ -1131,7 +1191,8 @@ impl StepsList {
                             )))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.remove(at, false, cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     )
             })
             .into_any_element()
@@ -1185,7 +1246,8 @@ impl StepsList {
                         .danger()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.remove(at, true, cx);
-                        })),
+                        }))
+                        .map(design::in_sight),
                     )
                     .child(
                         design::button(named("workflow-steps-remove-no", id), "Keep them", cx)
@@ -1193,7 +1255,8 @@ impl StepsList {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.removing = None;
                                 cx.notify();
-                            })),
+                            }))
+                            .map(design::in_sight),
                     ),
             )
             .into_any_element()
@@ -1218,13 +1281,27 @@ impl StepsList {
             (Mode::Idle | Mode::Adding { .. }, Drag::None | Drag::Press { .. }) => false,
         };
 
+        let run = self.run.clone();
+        let ran = run
+            .as_deref()
+            .and_then(|run| Some((run.steps.get(id)?, &run.zone)));
+        // A try judges the call as it would be made, which can be stricter
+        // or milder than the step in general.
+        let marks_of = ran
+            .and_then(|(step, _)| step.would.as_ref())
+            .filter(|would| would.kind == WouldKind::Do)
+            .map_or(&row.marks, |would| &would.marks);
+
         // What a screen reader says after the row's name.
-        let mut said: Vec<String> = row
-            .label
-            .iter()
-            .map(|label| format!("Your name for it: {label}."))
-            .collect();
-        said.extend(row.marks.iter().map(|mark| format!("{}.", mark.words())));
+        let mut said: Vec<String> = ran
+            .map(|(step, zone)| run_step::said(step, zone))
+            .unwrap_or_default();
+        said.extend(
+            row.label
+                .iter()
+                .map(|label| format!("Your name for it: {label}.")),
+        );
+        said.extend(marks_of.iter().map(|mark| format!("{}.", mark.words())));
         said.extend(
             row.blanks
                 .iter()
@@ -1301,7 +1378,7 @@ impl StepsList {
                 this.open(at, cx);
             }));
 
-        let marks = (!row.marks.is_empty()).then(|| {
+        let marks = (!marks_of.is_empty()).then(|| {
             h_flex()
                 .id(named("workflow-steps-marks", id))
                 .test_support()
@@ -1312,7 +1389,7 @@ impl StepsList {
                 .gap_y(t.space.hair)
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .children(row.marks.iter().map(|mark| {
+                .children(marks_of.iter().map(|mark| {
                     h_flex()
                         .flex_shrink_0()
                         .items_center()
@@ -1413,6 +1490,12 @@ impl StepsList {
                             .text_color(t.text_secondary)
                             .child(label.clone())
                     }))
+                    .children(ran.map(|(step, _)| {
+                        run_step::state_tag(named("workflow-steps-state", id), step, cx)
+                    }))
+                    .children(ran.and_then(|(step, zone)| {
+                        run_step::details(&format!("workflow-steps-run-{id}"), step, zone, cx)
+                    }))
                     .children(marks)
                     .children(blanks)
                     .children(Self::found_lines(
@@ -1420,7 +1503,8 @@ impl StepsList {
                         &row.findings,
                         cx,
                     ))
-                    .when(on && !self.choosing(), |card| {
+                    // A run is looked at, not worked on.
+                    .when(on && run.is_none() && !self.choosing(), |card| {
                         card.child(self.step_actions(at, row, cx))
                     })
                     .when(self.removing.as_ref() == Some(id), |card| {
@@ -1458,7 +1542,7 @@ impl StepsList {
                  choose where with the arrow keys, then press Enter. Tab reaches the buttons of \
                  the step you are on."
             } else {
-                "Arrow keys move between steps. Enter opens a step."
+                "Arrow keys move between steps."
             })
             .track_focus(&self.focus)
             .relative()
@@ -1506,8 +1590,10 @@ impl StepsList {
                     self.list.clone(),
                     cx.processor(|this, at: usize, window, cx| this.row(at, window, cx)),
                 )
-                .size_full(),
+                .size_full()
+                .map(design::list_beside_others),
             )
+            .child(self.row_in_sight(focused))
     }
 }
 
