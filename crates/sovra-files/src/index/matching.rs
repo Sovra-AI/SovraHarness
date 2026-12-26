@@ -161,6 +161,26 @@ pub(super) fn language_fill_in(
     }
 }
 
+/// Drops every language's word-stem table. A later search in that language fills a
+/// new one from the passages that are left.
+pub(super) fn forget_languages(db: &Connection) -> rusqlite::Result<()> {
+    let tables = db
+        .prepare(
+            "SELECT name FROM sqlite_schema WHERE name GLOB 'index_stems_*' AND sql LIKE 'CREATE VIRTUAL TABLE%'",
+        )?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for table in tables {
+        db.execute_batch(&format!(
+            "DROP TRIGGER {table}_insert; DROP TRIGGER {table}_delete; DROP TABLE {table};"
+        ))?;
+    }
+    if table_exists(db, "index_language_state")? {
+        db.execute("DELETE FROM index_language_state", [])?;
+    }
+    Ok(())
+}
+
 /// Another connection holds the database; the work can be tried again later.
 pub(super) fn busy(error: &rusqlite::Error) -> bool {
     matches!(

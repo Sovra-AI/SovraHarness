@@ -91,6 +91,12 @@ walker (1 thread) ──bounded jobs (2×readers)──▶ readers (N threads) �
   the authority for notices and completeness; both share one exclusion rule.
 - **One walker.** Directory iteration is cheap next to extraction. Capability-relative,
   no-follow opens are kept; the bounded job channel caps open file handles.
+- **One kind of place.** On Linux the walk, the early count and the change notifications
+  compare the device of each folder with the one above it. Where it differs, the type of the
+  file system decides: kernel views, images, networked and in-memory ones are left out, real
+  disks are read ([the rule](../crates/sovra-files/src/index/mounts.rs)).
+- **A size that is not true** ends the read after one extra byte, because the memory set aside
+  for a file relies on that size. The file is reported as not read.
 - **N readers** = available cores − 1, between 1 and 8. When the folder already has saved
   files, each reader opens a read-only SQLite connection (WAL allows concurrent readers),
   so unchanged files can skip extraction. A first scan does not open those connections.

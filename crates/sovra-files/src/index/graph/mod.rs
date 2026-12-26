@@ -1,6 +1,7 @@
 //! Reviewed knowledge records share the index's access grants and source lineage.
 //! Grant removal nulls evidence links permanently, including across re-grants.
 
+pub(super) mod forget;
 mod read;
 pub(super) mod write;
 

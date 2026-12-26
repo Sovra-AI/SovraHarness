@@ -28,7 +28,7 @@ use sovra_core::file_index::{
     ScanObserver,
 };
 
-use super::{db_error, digest, io_error, now, save_root, writing};
+use super::{db_error, digest, io_error, mounts, now, save_root, unwanted, writing};
 
 mod activity;
 mod read;
@@ -88,6 +88,11 @@ fn run_observed(
         .map_err(|e| db_error(&e))?;
     let dir = Dir::open_ambient_dir(&root.path, cap_std::ambient_authority())
         .map_err(|e| io_error(&e))?;
+    if mounts::is_kernel(&dir) {
+        // Listed before such folders were refused.
+        unwanted::queue(db, &root.id, "")?;
+        return Err(IndexError(mounts::REFUSED.into()));
+    }
     let expected: String = db
         .query_row(
             "SELECT identity FROM index_roots WHERE id=?1",
@@ -334,8 +339,12 @@ impl Scan<'_> {
         // Shared so the walker's sends fail once every reader has gone.
         let job_rx = Arc::new(Mutex::new(job_rx));
         let (out_tx, out_rx) = sync_channel::<Outcome>(readers * 4);
-        let options = self.root.scan_options;
-        let excluded = self.excluded.clone();
+        let scope = walk::Scope {
+            options: self.root.scan_options,
+            excluded: self.excluded.clone(),
+            mounts: mounts::Mounts::new(&dir),
+            cleared: unwanted::places(self.db, &self.root.id)?,
+        };
         let context = read::ReadContext {
             root_id: self.root.id.clone(),
             root_path: self.root.path.clone(),
@@ -354,26 +363,21 @@ impl Scan<'_> {
                 .map_err(|e| db_error(&e))?,
         };
         let counter_dir = dir.try_clone().ok();
-        let count_excluded = self.excluded.clone();
-        std::thread::scope(|scope| {
+        std::thread::scope(|threads| {
             if let Some(counter_dir) = counter_dir {
-                let shared = &shared;
-                scope.spawn(move || {
-                    walk::count(counter_dir, options, count_excluded.as_deref(), shared);
-                });
+                let (scope, shared) = (&scope, &shared);
+                threads.spawn(move || walk::count(counter_dir, scope, shared));
             }
             let walker = {
-                let (shared, out) = (&shared, out_tx.clone());
-                scope.spawn(move || {
-                    walk::walk(dir, options, excluded.as_deref(), shared, &job_tx, &out)
-                })
+                let (scope, shared, out) = (&scope, &shared, out_tx.clone());
+                threads.spawn(move || walk::walk(dir, scope, shared, &job_tx, &out))
             };
             let workers: Vec<_> = (0..readers)
                 .map(|slot| {
                     let live = self.observer;
                     let (context, shared) = (&context, &shared);
                     let (jobs, out) = (Arc::clone(&job_rx), out_tx.clone());
-                    scope.spawn(move || read::work(context, shared, &jobs, &out, live, slot + 1))
+                    threads.spawn(move || read::work(context, shared, &jobs, &out, live, slot + 1))
                 })
                 .collect();
             drop((out_tx, job_rx));
@@ -383,13 +387,16 @@ impl Scan<'_> {
             }
             // Dropping the receiver unblocks any stage waiting to send.
             drop(out_rx);
-            let unread = walker.join().map_err(|_| {
+            let walked = walker.join().map_err(|_| {
                 IndexError("The folder walk stopped unexpectedly. Refresh to retry.".into())
             });
             // Joined explicitly so a reader crash is an ordinary, recoverable scan error.
             let readers_ok = workers.into_iter().all(|worker| worker.join().is_ok());
             written?;
-            let unread = unread?;
+            let walk::Walked { unread, kernel } = walked?;
+            for folder in kernel {
+                unwanted::queue(self.db, &self.root.id, &folder)?;
+            }
             if !readers_ok {
                 return Err(IndexError(
                     "Reading stopped unexpectedly. Files already saved were kept; refresh to retry."
@@ -636,7 +643,8 @@ impl Scan<'_> {
         }
         let mut bytes = Vec::new();
         let mut buffer = vec![0_u8; 64 * 1024];
-        let mut reader = file.by_ref().take(source_limit + 1);
+        // One byte more than the size shows whether that size is true.
+        let mut reader = file.by_ref().take(before.len() + 1);
         loop {
             if self.observer.cancelled() {
                 return Ok(None);
@@ -649,15 +657,11 @@ impl Scan<'_> {
             bytes.extend_from_slice(&buffer[..count]);
             self.root.progress.bytes_read += count as u64;
         }
-        let after = file.metadata().map_err(|e| io_error(&e))?;
-        if bytes.len() as u64 > source_limit
-            || before.len() != after.len()
-            || before.modified().ok() != after.modified().ok()
-        {
-            return Err(IndexError(
-                "The file changed while being read. Refresh the folder to retry.".into(),
-            ));
-        }
+        whole(
+            bytes.len(),
+            before,
+            &file.metadata().map_err(|e| io_error(&e))?,
+        )?;
         let read = ReadFile {
             name: name.to_owned(),
             path: path.to_owned(),
@@ -996,6 +1000,24 @@ impl<'a> Writer<'a> {
         }
         Ok(media_type)
     }
+}
+
+/// Checks that what was read is the whole saved file. The kernel and some connected
+/// services make files up when they are opened and state a size that is not true; the
+/// memory set aside for a file relies on that size.
+fn whole(read: usize, before: &Metadata, after: &Metadata) -> Result<(), IndexError> {
+    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        return Err(IndexError(
+            "The file changed while being read. Refresh the folder to retry.".into(),
+        ));
+    }
+    if read as u64 != before.len() {
+        return Err(IndexError(
+            "This file does not hold the amount of data its size states, so it was left out. The system or a connected service makes such files up when they are opened. Save a copy as an ordinary file to include it."
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Extract with panic isolation: a decoder bug on one damaged file becomes that file's

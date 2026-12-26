@@ -12,6 +12,7 @@ use sovra_core::file_index::{
 };
 
 use super::io_error;
+use super::mounts::{Device, Mounts};
 
 const MAX_WATCHED_DIRS: usize = 2_048;
 
@@ -47,14 +48,17 @@ pub(super) fn start(
     );
     let dir =
         Dir::open_ambient_dir(&scope, cap_std::ambient_authority()).map_err(|e| io_error(&e))?;
+    let mounts = Mounts::new(&dir);
     let mut budget = Budget {
         options,
-        ..Budget::default()
+        mounts,
+        directories: 0,
+        entries: 0,
     };
     let mut paths = guard.0.paths_mut();
     register(
         paths.as_mut(),
-        &dir,
+        (&dir, mounts.listed()),
         &scope,
         excluded.as_deref(),
         0,
@@ -68,16 +72,16 @@ pub(super) fn start(
     Ok(Box::new(guard))
 }
 
-#[derive(Default)]
 struct Budget {
     options: ScanOptions,
+    mounts: Mounts,
     directories: usize,
     entries: u64,
 }
 
 fn register(
     watcher: &mut dyn notify::PathsMut,
-    dir: &Dir,
+    (dir, device): (&Dir, Device),
     path: &Path,
     excluded: Option<&Path>,
     depth: usize,
@@ -115,7 +119,11 @@ fn register(
             .is_dir()
         {
             let child = dir.open_dir_nofollow(name).map_err(|e| io_error(&e))?;
-            register(watcher, &child, &child_path, excluded, depth + 1, budget)?;
+            // The scan leaves this file system out as well.
+            if let Ok(device) = budget.mounts.enter(device, &child) {
+                let child = (&child, device);
+                register(watcher, child, &child_path, excluded, depth + 1, budget)?;
+            }
         }
     }
     Ok(())

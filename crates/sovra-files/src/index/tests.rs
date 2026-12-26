@@ -3,6 +3,7 @@ mod automatic;
 mod catalogue;
 mod documents;
 mod graph;
+mod growth;
 mod history;
 mod legacy_text;
 mod live;
@@ -15,6 +16,7 @@ mod semantic;
 mod structured;
 mod summary;
 mod training;
+mod unwanted;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -47,6 +49,72 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// The database exactly as an older version made it, to be filled with plain SQL.
+fn older(fixture: &Fixture, version: i64) -> Connection {
+    let store = fixture.store();
+    crate::private_directory(&store.directory).unwrap();
+    let db = Connection::open(store.directory.join("files.sqlite3")).unwrap();
+    matching::register(&db).unwrap();
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
+        .unwrap();
+    migrate(&db, 0, version).unwrap();
+    db
+}
+
+pub(super) fn plain_root(id: &str, path: &str) -> IndexedRoot {
+    IndexedRoot {
+        id: id.into(),
+        path: path.into(),
+        status: IndexStatus::Ready,
+        progress: IndexProgress::default(),
+        issues: vec![],
+        completed_at: Some(1),
+        auto_refresh: true,
+        scan_options: sovra_core::file_index::ScanOptions::default(),
+        train_ok: false,
+    }
+}
+
+/// A listed folder as version 17 saved it. Nothing is read from the path.
+fn older_root(db: &Connection, id: &str, path: &str) {
+    db.execute(
+        "INSERT INTO index_roots(id,path,identity,generation,details) VALUES(?1,?2,'1:2:None',3,?3)",
+        params![id, path, encode(&plain_root(id, path)).unwrap()],
+    )
+    .unwrap();
+}
+
+/// One read file as version 17 saved it.
+fn older_file(db: &Connection, root: &str, path: &str, text: &str, note: Option<&str>) -> String {
+    let id = format!("file:{root}:{path}");
+    let version = format!("version:{root}:{path}");
+    let chunk = digest(text.as_bytes());
+    let (name, directory, extension) = super::catalogue::path_parts(path);
+    db.execute("INSERT INTO index_files(id,root_id,path,identity,current_version,generation,available,filename,directory,extension,byte_size,observed,modified,extraction,detail)
+        VALUES(?1,?2,?3,'1:9:None',?4,3,1,?5,?6,?7,?8,100,50,'text',?9)",
+        params![id, root, path, version, name, directory, extension, i64::try_from(text.len()).unwrap(), note]).unwrap();
+    db.execute("INSERT INTO index_versions(id,file_id,digest,mime,note,observed,modified,extractor_revision) VALUES(?1,?2,?3,'text/plain',?4,100,50,'extract-v10')",
+        params![version, id, chunk, note]).unwrap();
+    db.execute(
+        "INSERT INTO index_chunks(id,body) VALUES(?1,?2) ON CONFLICT DO NOTHING",
+        params![chunk, text],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO index_version_chunks VALUES(?1,0,?2,1,1)",
+        params![version, chunk],
+    )
+    .unwrap();
+    db.execute("INSERT INTO index_observations(file_id,version_id,path,identity,present,byte_size,modified,extraction,note,recorded,observed,origin)
+        VALUES(?1,?2,?3,'1:9:None',1,?4,50,'text',?5,100,100,'scan')",
+        params![id, version, path, i64::try_from(text.len()).unwrap(), note]).unwrap();
+    id
+}
+
+fn count(db: &Connection, sql: &str) -> i64 {
+    db.query_row(sql, [], |row| row.get(0)).unwrap()
 }
 
 #[derive(Default)]

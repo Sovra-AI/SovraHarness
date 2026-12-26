@@ -232,6 +232,19 @@ leaves the list. Re-adding a folder does not restore old revoked access
 references. A cancelled or incomplete scan does not mark all unvisited files
 as deleted.
 
+On Linux, a folder can contain other drives and parts of the system. Sovra reads
+ordinary disks inside it, and leaves these out:
+
+- network drives, connected services such as a mounted cloud drive, and temporary storage
+- read-only app and disc images
+- the system's own view of running programs and devices (`/proc`, `/sys`), which holds no
+  saved files and can show passwords
+
+The **Scan report** names each one. Add a network drive or an image as its own folder to
+include it. The system's own view can't be added. If an earlier version of Sovra stored
+files from it, they are deleted while Sovra runs, and the scan report says so. On macOS
+and Windows no drive is left out for this reason.
+
 Folder settings control document-reading budgets and optional meaning search.
 For supported formats, partial-reading warnings, saved-text navigation, and
 resource limits, see [Files](files.md#folder-indexing-versus-attachments).
