@@ -3,6 +3,7 @@
 //! routing tree.
 
 mod conversations;
+mod unfinished;
 use conversations::ConversationRun;
 
 use crate::agui::{AgUiWidget, ChatMessage};
@@ -458,6 +459,9 @@ pub struct WorkspaceState {
     pub is_generating: bool,
     /// Live model retry status for this conversation only. Never saved with its messages.
     pub is_reconnecting: bool,
+    /// How often Sovra has asked the AI again without any answer. Never saved.
+    /// See [`Self::is_trying_again`].
+    tries_unanswered: u32,
     pub schedules: Vec<ScheduleItem>,
     pub schedule_runs: Vec<ScheduleRun>,
     /// This computer's time zone, as the runtime reports it (with the
@@ -588,6 +592,7 @@ impl WorkspaceState {
             file_setup: None,
             is_generating: false,
             is_reconnecting: false,
+            tries_unanswered: 0,
             schedules: default_schedules(),
             code: crate::code::CodeState::default(),
             training: crate::training::TrainingState::default(),
@@ -1318,6 +1323,7 @@ impl WorkspaceState {
     /// Stops the visible turn and discards queued work so Stop cannot trigger another request.
     pub fn interrupt_generation(&mut self) {
         self.is_reconnecting = false;
+        self.tries_unanswered = 0;
         self.is_generating = false;
         self.queued_prompts.clear();
         self.queued_schedule_runs
@@ -1344,6 +1350,7 @@ impl WorkspaceState {
         message.occurred_at = Some(self.observed_at);
         self.messages.push(message);
         self.is_reconnecting = false;
+        self.tries_unanswered = 0;
         self.is_generating = true;
         self.sync_active_thread();
     }
@@ -1472,6 +1479,7 @@ impl WorkspaceState {
 
     fn fold_event(&mut self, event: &Event) -> Option<String> {
         self.runtime_status.apply(event);
+        self.count_tries(event);
         if self.is_reconnecting
             && matches!(
                 event,
@@ -1790,7 +1798,7 @@ impl WorkspaceState {
             }
             Event::AgentError { message, .. } => {
                 self.is_generating = false;
-                self.append_or_extend_assistant(&format!("Note: {message}"));
+                self.append_note(message);
                 self.sync_active_thread();
                 self.dequeue_next_prompt()
             }
@@ -1921,7 +1929,7 @@ impl WorkspaceState {
                 let id = self.fresh_message_id("assistant");
                 self.messages.push(ChatMessage::assistant(
                     id,
-                    format!("Note: {message}"),
+                    unfinished::note(message),
                     "Just now",
                     Vec::new(),
                 ));
@@ -1983,16 +1991,21 @@ impl WorkspaceState {
         }
     }
 
+    /// The reply that new words belong to, once it has begun.
+    fn open_reply(&mut self) -> Option<&mut ChatMessage> {
+        self.messages.last_mut().filter(|last| {
+            last.role == crate::agui::MessageRole::Assistant
+                && last.timestamp == "Just now"
+                && !last
+                    .widgets
+                    .iter()
+                    .any(|widget| matches!(widget, AgUiWidget::CodeWriting { .. }))
+        })
+    }
+
     fn append_or_extend_assistant(&mut self, chunk: &str) {
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
-            && last.timestamp == "Just now"
-            && !last
-                .widgets
-                .iter()
-                .any(|widget| matches!(widget, AgUiWidget::CodeWriting { .. }))
-        {
-            last.text.push_str(chunk);
+        if let Some(reply) = self.open_reply() {
+            reply.text.push_str(chunk);
             return;
         }
         let id = self.fresh_message_id("assistant");

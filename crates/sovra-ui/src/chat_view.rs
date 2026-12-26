@@ -120,7 +120,7 @@ pub(crate) struct ChatPresentation {
     /// timer. By conversation: a turn keeps running while another chat is open.
     pub(crate) turn_started: HashMap<String, Instant>,
     /// Last rendered (generating, reconnecting) pair for the live row's height.
-    last_status: (bool, bool),
+    last_status: (bool, bool, bool),
     pub(crate) composer_focused: bool,
     pub(crate) composer_options_open: bool,
     /// "Share with group" on messages.
@@ -313,7 +313,7 @@ impl ChatPresentation {
             pi: crate::raspberry_pi_gpio_view::PiChatPresentation::default(),
             session_id: String::new(),
             turn_started: HashMap::new(),
-            last_status: (false, false),
+            last_status: (false, false, false),
             composer_focused: false,
             composer_options_open: false,
             share: crate::chat_share::ChatShare::default(),
@@ -358,7 +358,11 @@ impl ChatPresentation {
         } else {
             self.turn_started.remove(&state.session_id);
         }
-        let status = (state.is_generating, state.is_reconnecting);
+        let status = (
+            state.is_generating,
+            state.is_reconnecting,
+            state.is_trying_again(),
+        );
         if status != self.last_status {
             self.last_status = status;
             // The streaming row gains/loses its live line and action row.
@@ -1215,6 +1219,8 @@ fn waiting_pill(
 ) -> impl IntoElement + use<> {
     let label = if state.is_reconnecting {
         "Reconnecting…"
+    } else if state.is_trying_again() {
+        "No answer yet. Trying again…"
     } else {
         "Sovra is thinking…"
     };
@@ -2504,6 +2510,8 @@ mod tests {
         };
         for (event, expected) in [
             (retry(), Some("Sovra is thinking…")),
+            (retry(), Some("No answer yet. Trying again…")),
+            (retry(), Some("No answer yet. Trying again…")),
             (step, None),
             (retry(), Some("Reconnecting…")),
             (answer, Some("Sovra is writing")),

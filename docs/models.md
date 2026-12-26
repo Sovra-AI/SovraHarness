@@ -233,9 +233,10 @@ API references, and version-specific ports and setup requirements.
 
 ### If your internet drops during a reply
 
-Chat shows **Sovra is thinking…** while waiting for the first result, even if
-Sovra needs several attempts. If the connection drops after work has appeared,
-you’ll see **Reconnecting…**. Leave the conversation running. You can switch
+Chat shows **Sovra is thinking…** while waiting for the first result. When two
+attempts have brought no answer, it says **No answer yet. Trying again…** and how
+long it has been. If the connection drops after work has appeared, you’ll see
+**Reconnecting…**. Leave the conversation running. You can switch
 chats or press **Stop** to cancel. A paired phone shows the conversation running
 on your computer. If you see “OpenRouter request failed before the server returned
 a response”, the computer lost contact with the AI service before receiving
@@ -254,6 +255,13 @@ computer reports no route to the service, cannot resolve its name, or loses
 the OpenRouter connection before the response headers arrive, Sovra tries
 for up to an hour with pauses of at most 30 seconds. Check the key or
 account if the service refuses access or reports insufficient credit.
+
+When Sovra gives up, or the reply breaks off, the chat says so in a paragraph of
+its own: the AI stopped before it was finished, or didn’t answer, and your message
+is kept. Try again, or choose another model. The words after **From the AI’s
+service** are the service’s own message, for whoever helps you. A refused key, a
+reply that needs more credit than you have and a lost OpenRouter connection are
+explained instead.
 
 The AI can be working before any words appear. Each attempt allows 30 seconds
 to connect and normally ten minutes between reads. For streaming OpenRouter

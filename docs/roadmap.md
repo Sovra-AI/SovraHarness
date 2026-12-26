@@ -80,6 +80,13 @@ From [Models](models.md).
      optionally offered as a plugin's suggested connection. Hosted Foundry
      agents speak the Responses API, which Sovra does not support yet.
 
+- **Say what to do for each kind of failure.** When a reply ends early, the chat says the same plain
+  sentence for almost every failure, with the message of the AI’s service after it. A refused key, too
+  little credit and a lost OpenRouter connection have words of their own. The kind of failure is known
+  where the call is made and lost on the way: it has to go through `Event::AgentError` into the saved
+  message, so that the chat can offer the right next step and fold the technical message away.
+  [Models](models.md#if-your-internet-drops-during-a-reply).
+
 ## Workflows
 
 From the [workflows implementation plan](superpowers/plans/2026-12-24-workflows-implementation-plan.md)
