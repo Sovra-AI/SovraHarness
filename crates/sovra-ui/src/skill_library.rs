@@ -38,11 +38,12 @@ pub(crate) enum SkillCategoryFilter {
     Presentation,
     Workspace,
     Custom,
+    Workflows,
     Plugins,
 }
 
 impl SkillCategoryFilter {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::All,
         Self::Research,
         Self::Files,
@@ -51,6 +52,7 @@ impl SkillCategoryFilter {
         Self::Presentation,
         Self::Workspace,
         Self::Custom,
+        Self::Workflows,
         Self::Plugins,
     ];
 
@@ -64,6 +66,7 @@ impl SkillCategoryFilter {
             Self::Presentation => "skill-filter-presentation",
             Self::Workspace => "skill-filter-workspace",
             Self::Custom => "skill-filter-custom",
+            Self::Workflows => "skill-filter-workflows",
             Self::Plugins => "skill-filter-plugins",
         }
     }
@@ -79,6 +82,7 @@ impl SkillCategoryFilter {
             Self::Presentation => "Presentation",
             Self::Workspace => "Workspace",
             Self::Custom => OWN,
+            Self::Workflows => WORKFLOWS,
             Self::Plugins => "Plugins",
         };
         GROUPS.iter().find(|group| group.key == key)
@@ -96,6 +100,10 @@ impl SkillCategoryFilter {
     fn matches(self, skill: &Skill) -> bool {
         self.group()
             .is_none_or(|group| group.key == group_key(skill))
+    }
+
+    const fn shows_workflows(self) -> bool {
+        matches!(self, Self::All | Self::Workflows)
     }
 }
 
@@ -187,7 +195,7 @@ impl SkillLibrary {
                 self.notice = format!("Your changes are still here. Try saving again. {message}");
             }
             SkillEvent::Loaded { .. } | SkillEvent::Saved(_) => self.notice = "Saving…".into(),
-            SkillEvent::Found { .. } => {}
+            SkillEvent::Found { .. } | SkillEvent::Workflows(_) => {}
         }
     }
 
@@ -606,6 +614,7 @@ fn render_categories(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let all_matches = shell.skills.search_all(query);
+    let workflows = shell.workflows_on_skills(query).len();
 
     h_flex()
         .id("skill-category-filters")
@@ -614,8 +623,16 @@ fn render_categories(
         .flex_wrap()
         .gap(t.space.compact)
         .children(SkillCategoryFilter::ALL.into_iter().filter_map(|cat| {
-            let count = all_matches.iter().filter(|s| cat.matches(s)).count();
-            if cat == SkillCategoryFilter::Custom && count == 0 && view.category != cat {
+            let mut count = all_matches.iter().filter(|s| cat.matches(s)).count();
+            if cat.shows_workflows() {
+                count += workflows;
+            }
+            // A group that is only there for some people.
+            let own = matches!(
+                cat,
+                SkillCategoryFilter::Custom | SkillCategoryFilter::Workflows
+            );
+            if own && count == 0 && view.category != cat {
                 return None;
             }
             let selected = view.category == cat;
@@ -626,7 +643,11 @@ fn render_categories(
                 .px(t.space.small)
                 .selected(selected)
                 .toggled(selected)
-                .accessibility_label(format!("{}, {count} skills", cat.label()));
+                .accessibility_label(if cat == SkillCategoryFilter::Workflows {
+                    format!("{}, {count}", cat.label())
+                } else {
+                    format!("{}, {count} skills", cat.label())
+                });
             let chip = if selected {
                 chip.primary()
             } else {
@@ -651,16 +672,25 @@ struct Group {
 }
 
 const OWN: &str = "Your skills";
+/// The group of the workflows that are on. No skill has it, whatever it says of itself.
+const WORKFLOWS: &str = "Your workflows";
 const OTHER: &str = "";
 
 /// Page order: your own first, everyday helpers next, shortcuts to Sovra's pages last.
-const GROUPS: [Group; 9] = [
+const GROUPS: [Group; 10] = [
     Group {
         key: OWN,
         heading: "Made by you",
         blurb: "Recipes you taught Sovra in your own words.",
         icon: IconName::BookOpen,
         tone: |tiles| tiles.categories[4],
+    },
+    Group {
+        key: WORKFLOWS,
+        heading: WORKFLOWS,
+        blurb: "Tasks you turned on in Workflows. Each does the same steps every time.",
+        icon: IconName::Workflow,
+        tone: |tiles| tiles.neutral,
     },
     Group {
         key: "Plugins",
@@ -732,7 +762,7 @@ fn group_key(skill: &Skill) -> &'static str {
     }
     GROUPS
         .iter()
-        .find(|group| group.key != OTHER && group.key == skill.category)
+        .find(|group| ![OTHER, WORKFLOWS].contains(&group.key) && group.key == skill.category)
         .map_or(OTHER, |group| group.key)
 }
 
@@ -842,7 +872,13 @@ fn render_skills_catalog(
         .filter(|(_, skill)| view.category.matches(skill))
         .collect();
 
-    if matches.is_empty() {
+    let workflows = if view.category.shows_workflows() {
+        shell.workflows_on_skills(query)
+    } else {
+        Vec::new()
+    };
+
+    if matches.is_empty() && workflows.is_empty() {
         return v_flex()
             .id("skills-empty-state")
             .test_support()
@@ -877,20 +913,26 @@ fn render_skills_catalog(
         view.category == SkillCategoryFilter::All && query.trim().is_empty() && !has_own;
     let mut sections = v_flex().w_full().gap(t.space.section);
     for group in &GROUPS {
-        let members: Vec<(usize, &Skill)> = matches
-            .iter()
-            .copied()
-            .filter(|(_, skill)| group_key(skill) == group.key)
-            .collect();
-        if members.is_empty() {
+        let tone = (group.tone)(&t.tiles);
+        let cards: Vec<AnyElement> = if group.key == WORKFLOWS {
+            workflows
+                .iter()
+                .enumerate()
+                .map(|(index, workflow)| crate::workflow_shortcuts::card(workflow, index, tone, cx))
+                .collect()
+        } else {
+            matches
+                .iter()
+                .filter(|(_, skill)| group_key(skill) == group.key)
+                .map(|(index, skill)| {
+                    card(skill, *index, tone, view, can_share, cx).into_any_element()
+                })
+                .collect()
+        };
+        if cards.is_empty() {
             continue;
         }
-        let tone = (group.tone)(&t.tiles);
-        let count = members.len();
-        let cards = members
-            .into_iter()
-            .map(|(index, skill)| card(skill, index, tone, view, can_share, cx).into_any_element())
-            .collect();
+        let count = cards.len();
         sections = sections.child(
             v_flex()
                 .w_full()
@@ -1372,11 +1414,8 @@ fn card(
                         return;
                     }
                     if let Some(draft) = &coding_draft {
-                        shell
-                            .state
-                            .set_room(sovra_core::teams::TeamRoom::ordinary());
                         shell.select_tab(sovra_core::NavTab::Chat, cx);
-                        shell.fill_composer_draft(draft, window, cx);
+                        shell.offer_words_to_sovra(draft, window, cx);
                         return;
                     }
                     if run_name == "say-settings"
@@ -1389,7 +1428,7 @@ fn card(
                         return;
                     }
                     if run_name == "local-storage" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::LocalStorage,
                             "",
                             window,
@@ -1398,7 +1437,7 @@ fn card(
                         return;
                     }
                     if run_name == "start-supabase" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::LocalSupabase,
                             "",
                             window,
@@ -1407,7 +1446,7 @@ fn card(
                         return;
                     }
                     if run_name == "raspberry-pi" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::RaspberryPi,
                             "",
                             window,
@@ -1416,7 +1455,7 @@ fn card(
                         return;
                     }
                     if run_name == "browse-the-web" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::BrowseWeb,
                             &browse_example,
                             window,
@@ -1425,7 +1464,7 @@ fn card(
                         return;
                     }
                     if run_name == "install-chrome-plugin" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::InstallChromePlugin,
                             "",
                             window,
@@ -1434,7 +1473,7 @@ fn card(
                         return;
                     }
                     if run_name == "find-patterns" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::DiscoverPatterns,
                             &chat_query,
                             window,
@@ -1443,7 +1482,7 @@ fn card(
                         return;
                     }
                     if let Some(action) = pattern_action(&run_name) {
-                        shell.run_skill_action(action, &chat_query, window, cx);
+                        shell.press_skill_action(action, &chat_query, window, cx);
                         return;
                     }
                     let draft = shell.composer_input.read(cx).value();
@@ -1451,7 +1490,7 @@ fn card(
                         crate::widgets::skill_pill::leading_skill(&shell.skills, &draft)
                             .map_or(draft.as_ref(), |(_, range)| draft[range.end..].trim_start());
                     if let Some(action) = code_action(&run_name) {
-                        shell.run_skill_action(action, arguments, window, cx);
+                        shell.press_skill_action(action, arguments, window, cx);
                     } else {
                         shell.stage_skill(&run_name, arguments, window, cx);
                     }
@@ -1474,51 +1513,51 @@ fn card(
                     if let Some(platform) = install_phone {
                         shell.check_phone_release(platform, cx);
                     } else if example_name == "plugins" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::Plugins,
                             "",
                             window,
                             cx,
                         );
                     } else if example_name == "local-storage" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::LocalStorage,
                             &example_arguments,
                             window,
                             cx,
                         );
                     } else if example_name == "start-supabase" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::LocalSupabase,
                             "",
                             window,
                             cx,
                         );
                     } else if example_name == "browse-the-web" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::BrowseWeb,
                             &example_arguments,
                             window,
                             cx,
                         );
                     } else if example_name == "install-chrome-plugin" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::InstallChromePlugin,
                             "",
                             window,
                             cx,
                         );
                     } else if example_name == "find-patterns" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::DiscoverPatterns,
                             &example_arguments,
                             window,
                             cx,
                         );
                     } else if let Some(action) = pattern_action(&example_name) {
-                        shell.run_skill_action(action, &example_arguments, window, cx);
+                        shell.press_skill_action(action, &example_arguments, window, cx);
                     } else if let Some(action) = code_action(&example_name) {
-                        shell.run_skill_action(action, &example_arguments, window, cx);
+                        shell.press_skill_action(action, &example_arguments, window, cx);
                     } else {
                         shell.stage_skill(&example_name, &example_arguments, window, cx);
                     }

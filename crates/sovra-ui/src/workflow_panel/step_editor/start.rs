@@ -1,10 +1,9 @@
 //! What the step editor shows for what starts a workflow, and for the limits
 //! every workflow has.
 
-use std::collections::BTreeSet;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::ButtonVariants as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, Role, Styled as _, Window};
 use sovra_core::Timestamp;
 use sovra_core::workflows::{Edit, Limits, Overlap, StartDay, StartTime, When};
@@ -12,7 +11,7 @@ use sovra_core::workflows::{Edit, Limits, Overlap, StartDay, StartTime, When};
 use super::super::step_words::{SpanUnit, join_span, split_span};
 use super::edits::{instant_text, moment};
 use super::parts::{Option2, pick};
-use super::{FieldId, StepEditor};
+use super::{FieldId, FieldNames, StepEditor};
 use crate::design;
 
 /// One limit a workflow has that is a number or a length of time.
@@ -201,7 +200,7 @@ const fn clock_of(start: Option<StartTime>) -> (u8, u8) {
 }
 
 impl StepEditor {
-    /// When the workflow would next start if it were turned on now, read on
+    /// The next of its times, read on
     /// the person's own clock. `None` when it starts by hand, when its start
     /// time cannot be used, and before the editor has been told the time.
     fn next_start(&self) -> Option<String> {
@@ -213,12 +212,12 @@ impl StepEditor {
         }
         let at = sovra_core::next_run_after(cadence.to_cadence()?, &self.zone, self.now);
         if at.0 <= self.now.0 {
-            return Some("That time has already passed, so it would not start.".to_owned());
+            return Some("That time has already passed.".to_owned());
         }
         let written = instant_text(&self.zone, at);
         let clock = written.split_once(' ').map_or("", |(_, clock)| clock);
         Some(format!(
-            "If you turn it on now, it next starts on {} at {clock}.",
+            "The next time is {} at {clock}.",
             self.zone.day_words(at)
         ))
     }
@@ -263,7 +262,7 @@ impl StepEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut parts = self.top_notes(&BTreeSet::new(), cx);
+        let mut parts = self.top_notes(&FieldNames::new(), cx);
         let when = self.definition.when;
         let mut start =
             Self::section("workflow-step-start-part", "When it starts", cx).child(Self::choices(
@@ -460,7 +459,8 @@ impl StepEditor {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.more = !this.more;
                         cx.notify();
-                    })),
+                    }))
+                    .map(design::in_sight),
                 )
                 .into_any_element(),
         );

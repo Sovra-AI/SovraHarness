@@ -13,12 +13,11 @@
 - **Each workflow has a chat of its own.** Opening a workflow opens that chat,
   listed under **Scheduled** in the chat list, with the workflow beside it.
   Another chat does not show the workflow.
-- **Workflows still cannot run.** The page says so.
 - **The pane you just opened beside the chat is the one you see.** A screen,
   a workflow and the code panel share one place beside the chat. Opening one
   now brings it in front of the others, which come back when it is closed.
 - **Skills and the tour say what Workflows can do now.** The **Automate a
   task** card, its help and the tour's Workflows stop said Sovra could not
   build a workflow. They now say you can build one by hand on the Workflows
-  page or ask Sovra's helper in chat to draft one, and that workflows cannot
-  be run in this version yet.
+  page or ask Sovra's helper in chat to draft one, then try it, turn it on and
+  run it.

@@ -17,6 +17,8 @@
 //! - **Undo is for this run.** The way back from a change is kept in memory
 //!   and is never saved.
 
+mod shortcuts;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -29,9 +31,9 @@ use sovra_core::artifacts::{
 };
 use sovra_core::workflow_desk::{
     Asked, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, Deleted, DeskCommand,
-    DeskEvent, DeskFailure, DeskRecord, DeskRefusal, HelperAnswer, HelperRequest, KeptWhy,
-    MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, OnWorkflow, PersonAt, Proposal, ProposalId, Proposer,
-    Settled, Tried, TurnOnFacts, TurnedOff, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding,
+    DeskEvent, DeskFailure, DeskRecord, DeskRefusal, GONE, HelperAnswer, HelperRequest, KeptWhy,
+    MAX_PICKED_FOLDER_BYTES, MAX_WORKFLOWS, PersonAt, Proposal, ProposalId, Proposer, Settled,
+    Tried, TurnOnFacts, TurnedOff, UNTITLED, ViewParts, WorkflowRow, WorkflowStanding,
     WorkflowView, decide, evaluate_proposal, order_rows, saved_text, turn_on_blockers,
     version_in_use, version_with_hash, view_where, widened_words,
 };
@@ -46,6 +48,8 @@ use tokio::sync::{Notify, oneshot};
 use crate::artifacts::ArtifactRuntime;
 use crate::workflows::DefinitionSource;
 
+pub(crate) use shortcuts::ShortcutLink;
+
 /// Changes that may wait their turn. A drag sends many small ones.
 const QUEUE: usize = 256;
 /// How long stopping waits for a change that is being saved.
@@ -53,7 +57,6 @@ const STOP_WAIT: Duration = Duration::from_secs(10);
 
 const NOT_SAVED: &str = "Sovra could not save this change, so it was not made. Try again.";
 const COULD_NOT_OPEN: &str = "Your workflows could not be opened. Try again.";
-const GONE: &str = "That workflow is no longer here.";
 const BUSY: &str = "Too many changes are waiting. Wait a moment and try again.";
 const NOT_DELETED: &str = "Sovra could not delete this workflow. It is still saved.";
 const DESK_CLOSED: &str = "The part of Sovra that keeps workflows has shut down.";
@@ -106,9 +109,9 @@ enum Message {
         ids: BTreeSet<WorkflowId>,
         reply: oneshot::Sender<Result<BTreeSet<WorkflowId>, String>>,
     },
-    /// Every workflow that is on.
-    OnList {
-        reply: oneshot::Sender<Result<Vec<OnWorkflow>, String>>,
+    /// Which workflows are on.
+    WhichAreOn {
+        reply: oneshot::Sender<Result<BTreeSet<WorkflowId>, String>>,
     },
     /// A try of a workflow ended, and whatever runs workflows says how. The
     /// desk knows nothing more of who sent it.
@@ -132,7 +135,32 @@ pub(crate) struct WorkflowDesk {
     folders: Folders,
     /// Told each time a workflow is deleted.
     deleted: Arc<Notify>,
+    /// Told each workflow that was turned on or off, or deleted.
+    turned: Arc<TurnedOnOrOff>,
     task: tokio::task::JoinHandle<()>,
+}
+
+/// The workflows that were turned on or off, or deleted, since someone last
+/// asked. A name is in it once however often it happened, so it holds no more
+/// than there are workflows and the desk never waits for whoever listens.
+#[derive(Default)]
+struct TurnedOnOrOff {
+    since: Mutex<BTreeSet<WorkflowId>>,
+    rung: Notify,
+}
+
+impl TurnedOnOrOff {
+    fn note(&self, id: &WorkflowId) {
+        self.since
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.clone());
+        self.rung.notify_one();
+    }
+
+    fn take(&self) -> BTreeSet<WorkflowId> {
+        std::mem::take(&mut *self.since.lock().unwrap_or_else(PoisonError::into_inner))
+    }
 }
 
 /// Finds where a folder a person picked really is.
@@ -251,6 +279,16 @@ impl WorkflowTitles {
     }
 }
 
+/// Whom the desk tells what becomes of the workflows.
+pub(crate) struct DeskTells {
+    /// The window.
+    pub(crate) events: Sender<Event>,
+    /// Whoever ends the runs of one that was turned off.
+    pub(crate) turned_off: Sender<(WorkflowId, PersonAt)>,
+    /// Skills, which gives each one that is on a shortcut.
+    pub(crate) shortcuts: ShortcutLink,
+}
+
 impl WorkflowDesk {
     /// `files` looks at this computer's folders for a person who picks one.
     /// It is the same port the runner of the built-in actions is built with.
@@ -262,10 +300,14 @@ impl WorkflowDesk {
         artifacts: ArtifactRuntime,
         files: Option<Arc<dyn WorkflowFiles>>,
         can_try: bool,
-        events: Sender<Event>,
-        turned_off: Sender<(WorkflowId, PersonAt)>,
+        tells: DeskTells,
         handle: &tokio::runtime::Handle,
     ) -> Self {
+        let DeskTells {
+            events,
+            turned_off,
+            shortcuts,
+        } = tells;
         let (messages, inbox) = async_channel::bounded(QUEUE);
         let folders = Folders {
             files,
@@ -277,9 +319,11 @@ impl WorkflowDesk {
         let actions = builtin_actions();
         let catalogue = DeskCatalogue::new(&actions);
         let deleted = Arc::new(Notify::new());
+        let turned = Arc::new(TurnedOnOrOff::default());
         let worker = Worker {
             turned_off,
             deleted: Arc::clone(&deleted),
+            turned: Arc::clone(&turned),
             titles: titles.clone(),
             artifacts,
             records: store.map_or_else(|| Records::Session(BTreeMap::new()), Records::Store),
@@ -291,6 +335,8 @@ impl WorkflowDesk {
             quiet: false,
             folders: folders.clone(),
             can_try,
+            shortcuts,
+            read: BTreeMap::new(),
         };
         let task = handle.spawn(worker.run(inbox));
         Self {
@@ -300,6 +346,7 @@ impl WorkflowDesk {
             catalogue,
             folders,
             deleted,
+            turned,
             task,
         }
     }
@@ -350,6 +397,7 @@ impl WorkflowDesk {
             messages: self.messages.clone(),
             catalogue: self.catalogue.clone(),
             deleted: Arc::clone(&self.deleted),
+            turned: Arc::clone(&self.turned),
         }
     }
 
@@ -385,6 +433,7 @@ pub(crate) struct DeskReader {
     messages: Sender<Message>,
     catalogue: DeskCatalogue,
     deleted: Arc<Notify>,
+    turned: Arc<TurnedOnOrOff>,
 }
 
 impl DeskReader {
@@ -520,16 +569,24 @@ impl DeskReader {
         self.deleted.notified().await;
     }
 
-    /// Every workflow that is on, with the version in use and what starts it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "starting workflows at their time is its caller, and arrives later"
-        )
-    )]
-    pub(crate) async fn on_workflows(&self) -> Result<Vec<OnWorkflow>, String> {
-        self.asked(|reply| Message::OnList { reply }).await?
+    /// Which workflows are on, by the desk's records alone. What each of them
+    /// is, [`Self::standing`] says one at a time, so that five hundred of them
+    /// never keep a person's command waiting.
+    pub(crate) async fn which_are_on(&self) -> Result<BTreeSet<WorkflowId>, String> {
+        self.asked(|reply| Message::WhichAreOn { reply }).await?
+    }
+
+    /// Returns once a workflow was turned on or off, or deleted, since this
+    /// last returned, and says which. There is one listener: what starts
+    /// workflows at their time.
+    pub(crate) async fn turned_on_or_off(&self) -> BTreeSet<WorkflowId> {
+        loop {
+            let turned = self.turned.take();
+            if !turned.is_empty() {
+                return turned;
+            }
+            self.turned.rung.notified().await;
+        }
     }
 }
 
@@ -796,6 +853,9 @@ struct Worker {
     /// Told that a workflow was deleted, so whatever keeps the history of its
     /// runs lets go of it.
     deleted: Arc<Notify>,
+    /// Told each workflow that was turned on or off, or deleted, so whatever
+    /// starts workflows at their time plans again.
+    turned: Arc<TurnedOnOrOff>,
     /// Each workflow's title, written whenever the desk reads the workflow.
     titles: WorkflowTitles,
     /// The list of actions in `catalogue`, where others read it.
@@ -806,11 +866,25 @@ struct Worker {
     folders: Folders,
     /// Whether this Sovra can try a workflow at all.
     can_try: bool,
+    shortcuts: ShortcutLink,
+    /// What each version in use says of itself, for its shortcut.
+    read: BTreeMap<WorkflowId, shortcuts::Read>,
 }
 
 impl Worker {
     async fn run(mut self, inbox: Receiver<Message>) {
-        while let Ok(message) = inbox.recv().await {
+        loop {
+            let message = tokio::select! {
+                message = inbox.recv() => match message {
+                    Ok(message) => message,
+                    Err(_) => return,
+                },
+                () = self.shortcuts.others_taken() => {
+                    self.follow_catalogue();
+                    self.name_shortcuts().await;
+                    continue;
+                }
+            };
             self.follow_catalogue();
             match message {
                 Message::Command(command) => self.answer(command).await,
@@ -848,13 +922,15 @@ impl Worker {
                 Message::DeletedAmong { ids, reply } => {
                     let _ = reply.send(self.deleted_among(ids).await);
                 }
-                Message::OnList { reply } => {
-                    let _ = reply.send(self.on_workflows().await);
+                Message::WhichAreOn { reply } => {
+                    let _ = reply.send(self.which_are_on().await);
                 }
                 Message::Tried { id, tried, reply } => {
                     let _ = reply.send(self.tried(&id, tried).await.map_err(Stop::words));
                 }
             }
+            // Whatever was turned on, off, renamed or deleted has its answer by now.
+            self.name_shortcuts().await;
         }
     }
 
@@ -976,35 +1052,15 @@ impl Worker {
         Ok(deleted)
     }
 
-    async fn on_workflows(&mut self) -> Result<Vec<OnWorkflow>, String> {
+    async fn which_are_on(&mut self) -> Result<BTreeSet<WorkflowId>, String> {
         self.load().await.map_err(Stop::words)?;
-        let on: Vec<(WorkflowId, DeskRecord)> = self
+        Ok(self
             .entries
             .iter()
             .flat_map(BTreeMap::iter)
             .filter(|(_, entry)| entry.record.on)
-            .map(|(id, entry)| (id.clone(), entry.record.clone()))
-            .collect();
-        let mut found = Vec::new();
-        for (id, record) in on {
-            let Ok(artifact) = self.saved(&id).await else {
-                continue;
-            };
-            match version_in_use(&id, &record, &artifact.versions) {
-                Ok(Some(version)) => found.push(OnWorkflow {
-                    id,
-                    title: version.definition.title.clone(),
-                    hash: version.in_use.hash,
-                    when: version.definition.when,
-                }),
-                // It is on and has nothing that can be run: left out, and
-                // said to whoever tries to run it.
-                Ok(None) | Err(_) => {
-                    tracing::warn!(workflow = %id, "a workflow is on with no version that can be run");
-                }
-            }
-        }
-        Ok(found)
+            .map(|(id, _)| id.clone())
+            .collect())
     }
 
     /// The saved artifact of a workflow, read now.
@@ -1025,6 +1081,7 @@ impl Worker {
         }
         self.catalogue = now;
         self.shown_catalogue.put(&self.catalogue);
+        self.read.clear();
         for entry in self.entries.iter_mut().flat_map(BTreeMap::values_mut) {
             entry.history.clear();
         }
@@ -1246,7 +1303,12 @@ impl Worker {
             tracing::warn!(workflow = %id, %error, "a workflow's record could not be saved");
             Stop::failed(NOT_SAVED)
         })?;
-        self.entry(id)?.record = record;
+        let entry = self.entry(id)?;
+        let turned = entry.record.on != record.on || entry.record.in_use != record.in_use;
+        entry.record = record;
+        if turned {
+            self.turned.note(id);
+        }
         Ok(())
     }
 
@@ -1963,6 +2025,7 @@ impl Worker {
         }
         self.titles.forget(id);
         self.deleted.notify_one();
+        self.turned.note(id);
         tracing::info!(workflow = %id, "workflow deleted");
         self.emit(DeskEvent::Deleted { id: id.clone() }).await;
         Ok(())
@@ -2057,7 +2120,8 @@ fn unread_row(artifact: &Artifact, record: &DeskRecord, problem: Option<String>)
 #[cfg(test)]
 mod tests {
     use sovra_core::workflows::{
-        ActionName, DoStep, Input, SequenceRef, Slot, Step, Value, WaitFor, WaitStep, When,
+        ActionName, DoStep, Input, SequenceRef, SetTime, Slot, StartTime, Step, Value, WaitFor,
+        WaitStep, When,
     };
 
     use super::*;
@@ -2082,8 +2146,11 @@ mod tests {
                 artifacts.clone(),
                 None,
                 true,
-                sender,
-                turned_off,
+                DeskTells {
+                    events: sender,
+                    turned_off,
+                    shortcuts: ShortcutLink::pair().1,
+                },
                 &tokio::runtime::Handle::current(),
             );
             Self {
@@ -2333,6 +2400,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn whoever_starts_workflows_at_their_time_hears_which_was_turned_on_or_off() {
+        let fixture = Fixture::new();
+        let desk = fixture.desk.reader();
+        let told = || async {
+            tokio::time::timeout(Duration::from_secs(10), desk.turned_on_or_off())
+                .await
+                .expect("the desk says which one")
+        };
+        let DeskEvent::Created { view: made, .. } = fixture
+            .person(DeskCommand::CreateDraft {
+                request_id: 1,
+                title: "Say hello".into(),
+                description: String::new(),
+                by: Proposer::Person,
+            })
+            .await
+        else {
+            panic!("made");
+        };
+        let id = made.id.clone();
+        let daily = StartTime::Daily { hour: 8, minute: 0 };
+        let edits = vec![
+            say("hello"),
+            Edit::SetWhen {
+                when: When::AtATime { cadence: daily },
+            },
+        ];
+        let DeskEvent::Changed { view, .. } = fixture
+            .person(DeskCommand::ApplyEdits {
+                id: id.clone(),
+                edits,
+                by: Proposer::Person,
+                from: PersonAt::ThisComputer,
+            })
+            .await
+        else {
+            panic!("a step and a time are added");
+        };
+        assert_eq!(desk.standing(&id).await.unwrap().set_time(), None);
+
+        // Making and changing it turned nothing on or off.
+        fixture.turn_on(&view).await;
+        assert_eq!(told().await, BTreeSet::from([id.clone()]));
+        let standing = desk.standing(&id).await.unwrap();
+        let in_use = standing.in_use.clone().unwrap().in_use;
+        assert_eq!(
+            standing.set_time(),
+            Some(SetTime {
+                start: daily,
+                since: in_use.at,
+            })
+        );
+
+        // Off, and then deleted.
+        fixture
+            .person(DeskCommand::TurnOff {
+                id: id.clone(),
+                by: PersonAt::ThisComputer,
+            })
+            .await;
+        assert_eq!(told().await, BTreeSet::from([id.clone()]));
+        fixture
+            .person(DeskCommand::Delete {
+                id: id.clone(),
+                by: PersonAt::ThisComputer,
+            })
+            .await;
+        assert_eq!(told().await, BTreeSet::from([id.clone()]));
+        // Nothing more is said while nothing more happens.
+        assert!(desk.turned.take().is_empty());
+    }
+
+    #[tokio::test]
     async fn a_quiet_read_answers_the_asker_and_tells_no_screen() {
         let fixture = Fixture::new();
         let desk = fixture.desk.reader();
@@ -2568,7 +2708,7 @@ mod tests {
         assert!(!standing.on);
         assert_eq!(standing.in_use, None);
         assert_eq!(standing.title, "Say hello");
-        assert_eq!(desk.on_workflows().await.unwrap(), Vec::new());
+        assert_eq!(desk.which_are_on().await, Ok(BTreeSet::new()));
         assert_eq!(definitions.definition(&id, first.hash).await, Ok(None));
 
         fixture.turn_on(&first).await;
@@ -2577,15 +2717,7 @@ mod tests {
         let in_use = standing.in_use.unwrap();
         assert_eq!(in_use.definition, first.definition);
         assert_eq!(in_use.in_use.hash, first.hash);
-        assert_eq!(
-            desk.on_workflows().await.unwrap(),
-            [OnWorkflow {
-                id: id.clone(),
-                title: "Say hello".into(),
-                hash: first.hash,
-                when: When::ByHand,
-            }]
-        );
+        assert_eq!(desk.which_are_on().await, Ok(BTreeSet::from([id.clone()])));
 
         // The working copy moves on. What runs does not.
         let DeskEvent::Changed { view: second, .. } = fixture
@@ -2621,8 +2753,6 @@ mod tests {
                 .await,
             Ok(None)
         );
-        assert_eq!(desk.on_workflows().await.unwrap()[0].title, "Greet");
-
         // Off: nothing is on, and the version last in use is still known.
         assert!(matches!(
             fixture
@@ -2635,7 +2765,8 @@ mod tests {
         ));
         let standing = desk.standing(&id).await.unwrap();
         assert!(!standing.on && standing.in_use.is_some());
-        assert_eq!(desk.on_workflows().await.unwrap(), Vec::new());
+        assert_eq!(standing.set_time(), None);
+        assert_eq!(desk.which_are_on().await, Ok(BTreeSet::new()));
 
         assert!(desk.standing(&WorkflowId::from("art-0-0")).await.is_err());
     }
@@ -2697,9 +2828,9 @@ mod tests {
              Sovra will not run it. Turn it on again."
         );
         assert_eq!(
-            desk.on_workflows().await.unwrap(),
-            Vec::new(),
-            "it is not offered to whatever starts runs"
+            desk.which_are_on().await,
+            Ok(BTreeSet::from([id.clone()])),
+            "it is on, and nothing can be run"
         );
         // The working copy was not handed out in its place.
         let definitions = DeskDefinitions::new(desk.clone());
@@ -2756,6 +2887,7 @@ mod tests {
             asked: Mutex::new(None),
             turned_off: async_channel::unbounded().0,
             deleted: Arc::default(),
+            turned: Arc::default(),
             titles: WorkflowTitles::default(),
             shown_catalogue: DeskCatalogue::new(&ActionCatalogue::default()),
             quiet: false,
@@ -2766,6 +2898,8 @@ mod tests {
                 at_once: Arc::new(tokio::sync::Semaphore::new(FOLDERS_AT_ONCE)),
             },
             can_try: true,
+            shortcuts: ShortcutLink::pair().1,
+            read: BTreeMap::new(),
             entries: Some(BTreeMap::from([(
                 id.clone(),
                 Entry {

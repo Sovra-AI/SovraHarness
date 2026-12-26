@@ -38,7 +38,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _,
+    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, Focusable as _,
     InteractiveElement as _, IntoElement, KeyBinding, ListAlignment, ListState, ParentElement as _,
     Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
     TestSupportExt as _, WeakEntity, Window, div, list,
@@ -293,6 +293,8 @@ struct Carried {
     /// The board the chat said the project is for. A new project starts with it; a
     /// project that already has a board keeps its own.
     device: Option<sovra_core::code::DeviceTarget>,
+    /// A press on a phone put these words here, and nobody typed them.
+    by_phone: bool,
 }
 
 struct Snapshot {
@@ -500,6 +502,8 @@ pub(crate) struct CodeView {
     pending: Option<CodeCommand>,
     retry: Option<CodeCommand>,
     notice: Option<String>,
+    /// A shortcut's words that would take the place of an unsent message.
+    offered: Option<crate::unsent::Offered>,
     /// A plain message above the box (a built-in command's answer), not an error.
     info: Option<String>,
     /// Which sent prompt Up/Down is showing in the box, by session (0 = the latest).
@@ -579,6 +583,8 @@ pub(crate) struct CodeView {
     files_cache: std::cell::RefCell<Option<(String, u64, std::rc::Rc<files::FilesView>)>>,
     /// A request carried over from chat, placed in the next open session's composer.
     carried: Option<Carried>,
+    /// What a press on a phone put into each session's box. Nobody typed it.
+    phone_words: crate::phone_words::PhoneWords,
     /// Who asked for the command in `pending`.
     asked: Asked,
     /// Who asked for the command in `retry`, so Retry repeats it the same way.
@@ -935,6 +941,7 @@ impl CodeView {
             pending: None,
             retry: None,
             notice: None,
+            offered: None,
             info: None,
             recalled: HashMap::new(),
             mention_query: HashMap::new(),
@@ -997,6 +1004,7 @@ impl CodeView {
             waiting: std::cell::RefCell::default(),
             files_cache: std::cell::RefCell::new(None),
             carried: None,
+            phone_words: crate::phone_words::PhoneWords::default(),
             asked: Asked::Person,
             retry_asked: Asked::Person,
             wanted_folder: None,
@@ -1211,12 +1219,13 @@ impl CodeView {
     }
 
     /// Puts a request from chat into the composer of the session that is open, or
-    /// the next one opened.
-    pub(crate) fn prefill(&mut self, prompt: String, cx: &mut Context<Self>) {
+    /// the next one opened. `by_phone`: a press on a phone did, and nobody typed it.
+    pub(crate) fn prefill(&mut self, prompt: String, by_phone: bool, cx: &mut Context<Self>) {
         self.carried = Some(Carried {
             prompt,
             send: false,
             device: None,
+            by_phone,
         });
         cx.notify();
     }
@@ -1243,6 +1252,7 @@ impl CodeView {
             prompt: request,
             send: true,
             device,
+            by_phone: false,
         });
         self.wanted_folder = Some(name.clone());
         // Not a session control: it never holds up the Start page's buttons.
@@ -1776,7 +1786,53 @@ impl CodeView {
             .get(&session.id)
             .map(|draft| draft.input.read(cx).value());
         let draft = live.as_deref().unwrap_or(&session.draft);
-        !draft.is_empty() && draft != text
+        draft != text && !self.phone_words.free(&session.id, draft)
+    }
+
+    /// The words a shortcut brought here that wait in the box for somebody to send.
+    pub(crate) fn words_to_send(&self) -> Option<&str> {
+        self.carried
+            .as_ref()
+            .filter(|carried| !carried.send && !carried.prompt.is_empty())
+            .map(|carried| carried.prompt.as_str())
+    }
+
+    /// The question over the box: a shortcut's words, or the message somebody was
+    /// writing there.
+    fn unsent_question(
+        &self,
+        session_id: &str,
+        draft: &Entity<TextareaState>,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let offered = self
+            .offered
+            .as_ref()
+            .filter(|offered| offered.conversation == session_id)?;
+        let answer = |replace: bool| {
+            let draft = draft.downgrade();
+            cx.listener(move |view: &mut Self, _: &ClickEvent, window, cx| {
+                let (Some(offered), Some(draft)) = (view.offered.take(), draft.upgrade()) else {
+                    return;
+                };
+                if replace {
+                    let by_phone = crate::remote_control_view::is_remote_input(cx);
+                    view.phone_words
+                        .put(&offered.conversation, &offered.words, by_phone);
+                    draft.update(cx, |input, cx| input.set_value(offered.words, window, cx));
+                }
+                draft.read(cx).focus_handle(cx).focus(window, cx);
+                cx.notify();
+            })
+        };
+        Some(crate::unsent::question(
+            "code-unsent",
+            &offered.words,
+            false,
+            answer(false),
+            answer(true),
+            cx,
+        ))
     }
 
     /// Submits a phone message through the active Code session's normal send path
@@ -2212,6 +2268,7 @@ impl CodeView {
     /// Empties the box and the saved copy of it. Emptying the box alone leaves
     /// the sent words on disk, and the next start would offer them again.
     fn clear_draft(&mut self, session_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.phone_words.forget(session_id);
         if let Some(draft) = self.drafts.get(session_id) {
             draft
                 .input
@@ -3006,6 +3063,10 @@ impl CodeView {
                 }
                 if matches!(event, InputEvent::Change) {
                     let draft = input.read(cx).value().to_string();
+                    view.phone_words.changed(&session_id, &draft);
+                    // Writing on is an answer: what is written stays.
+                    view.offered
+                        .take_if(|offered| offered.conversation == session_id);
                     // One edit can raise several change events; save each text once.
                     if draft == sent {
                         return;
@@ -4178,11 +4239,29 @@ impl CodeView {
                 );
             }
             if !carried.prompt.is_empty() {
-                draft.update(cx, |input, cx| {
-                    input.set_value(carried.prompt.clone(), window, cx);
-                });
-                if carried.send {
-                    self.submit(&session.id, carried.prompt, window, cx);
+                let held = draft.read(cx).value().to_string();
+                let nobodys = self.phone_words.free(&session.id, &held);
+                let lost = !nobodys && crate::unsent::would_lose(&held, &carried.prompt);
+                if lost && !carried.send {
+                    // Somebody's unsent message is not written over: the box asks.
+                    self.offered = Some(crate::unsent::Offered {
+                        conversation: session.id.clone(),
+                        words: carried.prompt,
+                        ordinary_room: false,
+                    });
+                } else {
+                    self.phone_words
+                        .put(&session.id, &carried.prompt, carried.by_phone && nobodys);
+                    draft.update(cx, |input, cx| {
+                        input.set_value(carried.prompt.clone(), window, cx);
+                    });
+                    if carried.send {
+                        self.submit(&session.id, carried.prompt, window, cx);
+                        // It was sent already. What was being written here goes on.
+                        if lost && draft.read(cx).value().is_empty() {
+                            draft.update(cx, |input, cx| input.set_value(held, window, cx));
+                        }
+                    }
                 }
             }
         }
@@ -4663,6 +4742,7 @@ impl CodeView {
                         // Room for the box's drag edge, which straddles its top border.
                         .pt(t.space.small)
                         .pb(t.space.medium)
+                        .children(self.unsent_question(&session.id, &draft, cx))
                         .children(slash_menu)
                         .children(mention_menu)
                         .children(modes)
@@ -5241,12 +5321,7 @@ impl CodeView {
         cx.notify();
     }
 
-    fn open_clicked(
-        &mut self,
-        _: &gpui_kit::ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_clicked(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.choose_folder(window, cx);
     }
 }
@@ -5302,6 +5377,16 @@ impl Render for CodeView {
                 cx.listener(|view, _, _, cx| view.end_box_drag(cx)),
             )
             .on_action(cx.listener(|view, _: &ClosePanel, window, cx| {
+                // A question over the box is closed first: the message there stays.
+                let open = view.active(cx).map(|session| session.id);
+                if view
+                    .offered
+                    .take_if(|offered| Some(&offered.conversation) == open.as_ref())
+                    .is_some()
+                {
+                    cx.notify();
+                    return;
+                }
                 // Esc closes what is open first; only with nothing to close does
                 // it step back to the Agents page.
                 let closing = view.panels.rename

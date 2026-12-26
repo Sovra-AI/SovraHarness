@@ -45,16 +45,29 @@ WhatsApp.
    that place immediately. Coding-page skills, such as a goal or a code review, open
    Code instead of filling a shortcut. **Build a website or get help with code** fills
    an ordinary sentence.
+
+   A message you typed and did not send is never written over. **Try in chat** puts
+   the shortcut in front of it. An example cannot be combined with it, so Sovra
+   keeps your message, names the example in a line over the box and lets you choose
+   **Keep my message** or **Replace it**. Escape keeps it, and so does writing on.
+   The box in Code asks the same way. In a small window, something open that covers
+   the chat, such as a workflow, is put away so that you see the box. Buttons
+   that only open a page leave the box alone. From a paired phone the button changes
+   nothing and says that a draft waits on the computer.
 3. You can also type `/` in the message box. Use Tab to complete a shortcut,
    then type your request. Press Enter on the full shortcut alone to see help.
+
+Workflows that are on stand in a group of their own, **Your workflows**, each marked
+**Workflow** with its name in quotes. **Run** starts it, and so does its shortcut. See
+[Run a workflow by its name](workflows.md#run-a-workflow-by-its-name).
 
 Press **New Chat** or send `/new` and choose **Start fresh chat**.
 The cursor goes to the empty message box. Send `/help` and choose
 **Browse all skills**. Every new chat also shows an animated reminder
 to try `/help`, even before you connect an AI. That
 shortcut is drawn as a book icon in a pill.
-The reminder stops when you start a draft; reduced-motion settings show the
-complete reminder without animation.
+The reminder types `/help` three times and then stands still. It also goes when you
+start a draft; reduced-motion settings show the complete reminder without animation.
 
 An explicit shortcut selects a procedure before model execution. Some actions,
 such as opening a page, do not need a model call. Model procedures keep your

@@ -436,6 +436,7 @@ impl Computer {
                     })
                 })),
                 workflows: Some(WorkflowServices {
+                    clock: None,
                     store: take_runs_store,
                     actions: WorkflowActions::Runner(Arc::new(Runner {
                         world: Arc::clone(&self.world),

@@ -186,6 +186,13 @@ In **Chat** or **Code**, type your message and tap **Send**. If your
 connection drops, let Sovra reconnect, then read the conversation before
 sending again. Your computer may already have received the message.
 
+If Sovra asks you to send or clear a draft, somebody typed something on the
+computer and has not sent it. Finish it there first. An example that a button
+on your phone put in the message box does not count, and neither does a message
+from your phone that Sovra could not carry out: your next message takes its
+place. Sovra tells you when something you sent was not carried out, and your
+phone keeps the words.
+
 If Sovra asks you to review attachments, open the original chat. Wait for
 the files to finish preparing and check what is attached. Remove any files
 you do not want to send. If you have files waiting in **Code**, review them
@@ -444,9 +451,22 @@ For a chat with files, send the chat ID and `expect_attachments: true` from
 that open chat. A text-only request refuses staged files in Chat or Code.
 Both actions leave a different unsent draft untouched. Send or clear that
 draft on the computer before sending a new message from the phone.
+Words that nobody at the computer typed are no draft. When a press on a phone
+puts an example or a shortcut's name into an empty message box, as **Try in
+chat** does, the next `send_chat` or `send_code` takes their place, from
+whichever phone it comes. So it is with what `send_chat` itself left in the
+box: a message Sovra did not carry out, such as an unknown shortcut, or the
+rest of one, such as `garden` after `/knowledge garden`.
+Sovra compares the box with exactly what was left there, so one
+letter typed on the computer makes the text a draft, and it stays one when the
+letter is taken out again. Words that stood in the box before the press stay a
+draft too, and so does what a button pressed on the computer puts there.
+Files waiting beside the words are refused as before.
 For either send action, `delivered: true` means the desktop handled the
-request. Check `notice` for a refusal and inspect the conversation for the
-result before retrying.
+request, not that the words went to a helper. Check `notice`: when words of a
+`send_chat` message still wait on the computer, it says so, or says why.
+Keep the person's text then, and show the notice. Inspect the conversation for
+the result before retrying.
 
 Ordinary input results contain `input_delivered: true` and a human-readable `next` hint.
 Delivery is not proof a chat finished or a save succeeded. Scroll `lines` is signed:
@@ -1677,8 +1697,8 @@ sorted, and mean nothing by their order.
 **Schedules**: `nav_tabs` has 15 entries and the entry's `id` and `label` are
 `Workflows`. The page says what a workflow is, lists the person's workflows,
 starts an empty one and opens Chat to describe a task. A workflow can be
-built by hand or by Sovra's helper, and cannot be run from the screen yet. The page
-says so. See [Workflows](workflows.md). What a phone will read and do without the
+built, tried, turned on, run, stopped and answered from a phone. See
+[Workflows](workflows.md). What a phone reads and does without the
 window is under [Workflows by message](#workflows-by-message).
 
 `crates/sovra-ui/tests/styling/more_pages_phone.rs` opens the page through the
@@ -1693,13 +1713,14 @@ checked on the desktop by `crates/sovra-ui/tests/styling/workflow_building.rs`.
 | The page's title | `Heading` | `Workflows`, with `active_tab` and `active_tab_title` `Workflows` |
 | What a workflow is | `Note` | `A workflow is a task Sovra does the same way every time. …` |
 | The everyday example | `Note` | `For example: “When an invoice arrives, read it, ask me if it is over 500, then file it.”` |
-| Start describing a task | `Button` | `Describe a task in chat`. It opens Chat with `/workflows ` in the message box; a phone follows to its Chat screen. Sent with words after it, the shortcut asks Sovra's helper, who answers with a [plan](#the-plan-for-a-workflow). That text is a draft like any other, so `send_chat` with other words is refused until it is sent or cleared. A phone can ask in one request instead: `send_chat` with `/workflows` and the task |
+| Start describing a task | `Button` | `Describe a task in chat`. It opens Chat with `/workflows ` in the message box; a phone follows to its Chat screen. Sent with words after it, the shortcut asks Sovra's helper, who answers with a [plan](#the-plan-for-a-workflow). Pressed on a phone, that text is no draft: `send_chat` with other words takes its place, until somebody types in it on the computer. Pressed on the computer, it is a draft like any other. A phone can ask in one request instead: `send_chat` with `/workflows` and the task |
 | Start an empty workflow | `Button` | `Start an empty workflow`. It opens a `Group` named `A new workflow` in place: a `TextInput` named `Name for the new workflow`, and the buttons `Create the workflow and open it` and `Cancel`. A refusal is an `Alert` under the box |
-| What the two ways to begin do, and what this version cannot | `Note` | `Describe a task and Sovra's helper shows you a short plan. … Workflows cannot be run from the screen yet.`, always on the page |
+| What the two ways to begin do, and what comes after | `Note` | `Describe a task and Sovra's helper shows you a short plan. … One with a set time starts by itself once it is on.`, always on the page |
+| All workflows at once | `Group`, `Button`, `Status`, `Alert` | `All workflows`, holding `Stop everything: every run, and no new ones until you say so`. While everything is stopped it holds who stopped them and from where, and `Let workflows run again`. What could not be stopped is an alert |
 | The list | `Group`, `Heading` | `Your workflows` names both |
 | The list is on its way, or empty | `Status`, `Note` | `Looking for your workflows…`, then `You have no workflows yet. …` when there are none |
 | The list could not be read | `Alert`, `Button` | The reason, and `Look for your workflows again` |
-| One workflow | `Button` | `<name>. On.` or `<name>. Off.`, then any of `Changes not in use yet.`, `A change is waiting for you.`, `Not ready yet.`, `Ready to try.` and `Ready to turn on.`, then `Open this workflow`. Pressing it opens Chat with the workflow beside it |
+| One workflow | `Button` | `<name>. On.` or `<name>. Off.`, then any of `Changes not in use yet.`, `A change is waiting for you.`, `Not ready yet.`, `Ready to try.` and `Ready to turn on.`, then `Running.`, `Being tried.` or `Needs you.` while something of it is going, or `Last run <when>. <how it ended>` (`Last try …`), then `Open this workflow`. Pressing it opens Chat with the workflow beside it |
 | A workflow that cannot be opened | `Group`, `Note`, `Button` | The group is named `<name>. On.` or `<name>. Off.` and the reason. The note is `This workflow cannot be opened. <reason>`. `Turn off <name>` is there while it is on, and `Delete <name>` becomes `Click again to delete <name>` after the first press |
 | Something happened to a workflow | `Status` | `“<name>” was deleted.`, or the reason a row's own button was refused |
 | The skill is switched off | `Note`, `Button` | `The “Automate a task” skill is switched off, …` and `Open Skills to turn on Automate a task`, in place of `Describe a task in chat` |
@@ -1748,15 +1769,23 @@ a workflow yet; this is what the desktop reports.
 | Its state | `Status` | One of `Draft: <n> things to fill in`, `Ready to try`, `Ready to turn on`, `On`, `On. Changes not in use yet`, `Off`, `Off: <n> things to fill in`, `A change is waiting for your answer` |
 | What just happened | `Status` | `Saved.`, `Undone. Saved.`, `Kept as version <n>.` and the like |
 | On and off | `Switch` | `This workflow is off. Turn it on`, `This workflow is off. It cannot be turned on yet` (disabled), `This workflow is on. Turn it off`; `checked` while on |
-| Why it cannot be turned on | `Group`, `Note` | `Before it can be turned on` names the group; each reason is a note named `To fix: <reason>` |
+| Why it cannot be turned on | `Group`, `Note`, `Button` | `Before it can be turned on` names the group; each reason is a note named `To fix: <reason>`, with buttons to where it is put right, such as `Open step 2` or `Open its limits` |
+| Trying, turning on and running | `Button` | `Try it. Nothing is changed or sent`, `Turn on this workflow`, `Run this workflow` (`Run this workflow now` when it has a set time), `See the change Sovra's helper suggests`. Each is there only when it can be meant, and `disabled` while it waits for an answer |
+| Why a press did nothing | `Alert`, `Note` | The reason, then `To fix: <what>` for each thing to put right |
+| Something is running, or a run is shown | `Group`, `Status`, `Button` | `What is running`, over the pane and never scrolled away. The status is `Simulated`, `Running`, `Waiting its turn`, `Needs you`, `A run that has ended`, `A try is going` or `<n> runs are going`. The buttons are `Stop this run`, `Stop this try`, `Stop the run that is going` or `Stop all <n> runs`, `Show it: the run that is going`, and `Back to editing` |
+| How a run stands or ended | `Group`, `Status`, `Heading`, `Note` | `This run` or `Simulated`; its sentence; who started it, when and how long it took; for a try, `The try worked` or `The try did not work`, and `What the try did and did not check` |
+| A step of a run | in the step's description, `Label` | Its state first: `Would do`, `Not reached`, `Waiting`, `Running`, `Done`, `Did not work`, `Needs you`, `Put back`, `Cannot tell`, `Refused` or `Skipped`, then what it would do or why it did not work |
+| A question | `Group`, `Heading`, `Blockquote`, `Note`, `Button` | `“<name>” asks you`, `“<name>” needs you` or `Trying “<name>”`. `In the workflow's words: <question>` is not Sovra's; the notes under it are. `Yes` and `No`, or one button for each choice and `None of these: stop`, or a form with `Send this as your answer` and `Do not answer: stop`, or what a step that did not work offers. A try has `See what happens if nobody answers`. In the workflow's chat it stands over the message box, with `Show the run`. What has to be read is the `Group` named `What you are asked`. Until its start and its end have both been in sight on the computer, every answer that lets the run go on is `disabled` and the note under the buttons is `Read to the end first`, or `Read it from the start first` when only the end was: scroll `Workflow`, or `Questions from this workflow` in the chat. `No` and what only stops the run are never `disabled` for this |
+| Everything is stopped | `Note`, `Button` | `Worth knowing: <who stopped them>`, `Let workflows run again` |
 | Sovra's helper built parts of it | `Note`, `Group`, `Button` | `Worth knowing: Sovra's helper built parts of this. Read what it can do before you turn it on.`, until the first turn-on. Pressing the switch then opens the sheet `Read what this can do before you turn it on`, with `Turn it on` and `Not now` |
 | Undo and Redo | `Button` | `Undo`, `Redo`; `disabled` when there is nothing to undo or redo |
 | The card and the versions | `Button` | `What this can do`, `Versions`; `selected` while their sheet is open |
 | More | `Button`, `Group` | `More things you can do with this workflow`, then a group `More` with `Keep this version` and `Delete this workflow` |
 | A refusal | `Alert` | The reason and the fix, in the desk's words: under the picture or the list for a change made there, and under its field for a change made in the step editor |
-| The two tabs | `TabList`, `Button` | `Ways to look at this workflow`, with `Flow: the workflow as a picture` and `Steps: the workflow as a list`. The one that is showing ends in `. Showing`. A phone's narrow pane opens on Steps |
+| The three tabs | `TabList`, `Button` | `Ways to look at this workflow`, with `Flow: the workflow as a picture`, `Steps: the workflow as a list` and `Runs: every time it ran or was tried`. The one that is showing ends in `. Showing`. A phone's narrow pane opens on Steps |
 | The picture | `ListBox` | `Workflow picture`, under Flow. A phone reads and changes the workflow from Steps |
 | The step list | `ListBox`, `ListBoxOption`, `Status` | `Workflow steps`, under Steps. The first option is when the workflow starts; each other is `Step <number>. <sentence>`, with its marks, `Still to fill in: <question>` and `Needs fixing: …` or `Worth knowing: …` in its description. Pressing a step opens it and shows the buttons `Open step <number>`, `Move up. It will go here: <place>`, `Move down. …`, `Move step <number> to another place. …` and `Remove step <number>`. A gap is a button `Add a step: <place>`. The status under the list says what to do next |
+| Its runs | `Group`, `Button`, `Note`, `Status` | `Runs of this workflow, newest first`, under Runs. Each is one button: `Simulated.` for a try, where it is while it is going, how it ended, who started it, when, how long it took, and `Open this run`. `and <n> older runs`, with `Show older runs`. `Starts that did not happen`, each `Worth knowing: <when>. <why>` |
 | The step editor | `Group`, `ScrollView`, `Label`, `Heading`, `Button` | `Step editor`, in place of the picture or the list in a narrow pane, under a button `Back to the steps` or `Back to the picture`. Its fields scroll in `This step, top to bottom`. The label is `Step <number>`, `What starts this workflow` or `New step. <place>`, the heading is the step's sentence, and `Close this step` closes it |
 | A field of a step | `Group`, `RadioGroup`, `TextInput`, `Switch`, `Note`, `Alert` | Each thing a step needs is a group named `<label> (needed)` or `<label> (optional)`, with `How to give it` (`Type it`, `Use something from an earlier step`, `Write text with earlier results in it`, `Leave it for later`). A box that is typed in and not saved has the note `Not saved yet. Press Enter or leave this box to save it.` Why text cannot be used, and `Not changed. <reason>` when a change is refused, are alerts under the field |
 | A folder | `Note`, `Button`, `Alert`, `TextInput` | `Not chosen yet.` or `Chosen: <location>`, with `Choose a folder…` and `Leave it for later`. Pressed from a phone, `Choose a folder…` opens no window on the computer: the alert `The folder window opens on the computer itself, where a phone cannot see it. Type where the folder is instead.` appears with a `TextInput` named `Where the folder is` |

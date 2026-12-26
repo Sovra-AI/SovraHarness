@@ -181,6 +181,48 @@ async fn a_start_that_was_already_with_the_driver_is_stopped_at_once() {
     assert_eq!(window.runs_going(), 0);
 }
 
+/// Nobody pressed the start, so nobody hears of it: the history of the run says
+/// that it was stopped, and from where.
+#[tokio::test]
+async fn a_stop_also_stops_the_run_that_a_set_time_was_starting() {
+    let store = Arc::<InMemory>::default();
+    let sovra = Sovra::ready_with(Arc::clone(&store)).await;
+    let on = sovra
+        .asking_from(When::AtATime {
+            cadence: StartTime::Daily { hour: 8, minute: 0 },
+        })
+        .await;
+    let reader = sovra.runs.reader();
+    let standing = sovra.desk.reader().standing(&on.id).await;
+    let since = standing.unwrap().set_time().unwrap().since;
+    for (after, stop) in [
+        (1, stop_workflow(&on, on_the_phone())),
+        (2, WorkflowCommand::StopEverything { by: on_the_phone() }),
+    ] {
+        store.starts.shut();
+        let due_at = Timestamp(since.0 + after * 60_000);
+        let (went, ()) = tokio::join!(sovra.due(&on.id, since, due_at), async {
+            store.starts.holds_somebody().await;
+            sovra.runs.send(stop);
+            while !sovra.runs.messages.is_empty() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            store.starts.open();
+        });
+        assert_eq!(went, DueWent::Went(TurnWent::Started));
+        let newest = loop {
+            let newest = reader.runs(&on.id, None, 1).await.unwrap().runs.remove(0);
+            if !newest.in_progress {
+                break newest;
+            }
+            assert!(!newest.needs_you, "it went on to its question");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        assert_eq!(newest.started_by, Some(StartedBy::AtATime { due_at }));
+        assert_eq!(newest.status, "You stopped it, from \"Sam's phone\".");
+    }
+}
+
 #[tokio::test]
 async fn a_stop_that_comes_once_the_run_has_begun_is_not_followed_by_it_has_started() {
     let window = Window::open().await;

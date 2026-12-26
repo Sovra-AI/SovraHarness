@@ -89,7 +89,8 @@ impl OnTheirWay {
         }
     }
 
-    fn start(&mut self, workflow: &WorkflowId) -> Place {
+    /// A start of `workflow`: a press, or its set time that has come.
+    pub(super) fn start(&mut self, workflow: &WorkflowId) -> Place {
         self.forget_what_is_done();
         let place = Place {
             starts: Some(workflow.clone()),

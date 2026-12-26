@@ -137,7 +137,7 @@ impl Shell {
     }
 
     /// Lets go of the screen and gives its place beside the chat back.
-    fn drop_screen(&mut self) {
+    pub(crate) fn drop_screen(&mut self) {
         self.screen.open = None;
         self.side.close(SidePane::Screen);
     }

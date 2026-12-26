@@ -782,6 +782,8 @@ async fn serve(
     let load_skills = skill_store.is_some() || plugin_store.is_some();
     let screen_store = plugin_store.clone();
     let code_tools = Arc::new(plugins::code::CodeTools::default());
+    // A workflow's shortcut never has a skill's name, so the two tell each other theirs.
+    let (skill_shortcuts, workflow_shortcuts) = workflow_desk::ShortcutLink::pair();
     let skills = skills::SkillsRuntime::start(
         skill_store,
         plugins::PluginServices {
@@ -791,6 +793,7 @@ async fn serve(
             engine: plugin_code,
             code: Arc::clone(&code_tools),
         },
+        skill_shortcuts,
         events.clone(),
         commands_tx.clone(),
         &handle,
@@ -874,8 +877,11 @@ async fn serve(
         workflow_files,
         // With nothing that runs workflows, none can be tried either.
         workflow_services.is_some(),
-        events.clone(),
-        workflow_turned_off,
+        workflow_desk::DeskTells {
+            events: events.clone(),
+            turned_off: workflow_turned_off,
+            shortcuts: workflow_shortcuts,
+        },
         &handle,
     );
     let workflow_builders =
@@ -1063,6 +1069,8 @@ async fn serve(
                 store: services.store,
                 runner,
                 settings: services.settings,
+                clock: services.clock,
+                records: memory.clone(),
             }
         }),
         workflow_desk.reader(),

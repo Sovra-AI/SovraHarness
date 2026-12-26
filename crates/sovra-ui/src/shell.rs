@@ -138,6 +138,7 @@ pub struct Shell {
     pub(crate) chat: ChatPresentation,
     pub(crate) preparation: crate::project_prep::PreparationView,
     focus_handle: FocusHandle,
+    pub(crate) keyboard: crate::keyboard::KeyboardPlace,
     history_compact: bool,
     history_overlay_open: bool,
     /// The pane beside the chat: which one shows, docked or over the chat.
@@ -156,6 +157,10 @@ pub struct Shell {
     text_drafts: std::collections::HashMap<String, String>,
     /// Text to put into the message box on the next frame (a restored draft).
     pub(crate) pending_composer_text: Option<String>,
+    /// What a press on a phone put into each chat's message box. Nobody typed it.
+    pub(crate) phone_words: crate::phone_words::PhoneWords,
+    /// The chat whose unsent message stays in the box while a button's action runs.
+    pub(crate) draft_stays: Option<String>,
     /// Lets a first "delete" click expire if it is not followed by a second.
     delete_confirm_timer: Option<Task<()>>,
     _rename_events: Subscription,
@@ -173,6 +178,8 @@ pub struct Shell {
     pub(crate) workflows: crate::workflows_view::WorkflowsPage,
     /// The workflow open beside the chat (`workflow_panel/pane.rs`).
     pub(crate) workflow_pane: Entity<crate::workflow_panel::pane::WorkflowPane>,
+    /// The questions workflows wait on (`workflow_panel/questions.rs`).
+    pub(crate) workflow_questions: Entity<crate::workflow_panel::questions::Questions>,
     pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) notifications_ui: crate::notifications_view::NotificationsUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
@@ -300,6 +307,8 @@ impl Shell {
         // has been clicked. The shell itself stays outside the tab order.
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
+        // Before the pages, so that one that knows a better place has the last word.
+        let keyboard = crate::keyboard::KeyboardPlace::new(window, cx);
         let composer_placeholder = design::chrome(cx, ChromeKey::ChatComposerPlaceholder);
         let login_name_placeholder = design::chrome(cx, ChromeKey::LoginNamePlaceholder);
         let login_email_placeholder = design::chrome(cx, ChromeKey::LoginEmailPlaceholder);
@@ -319,7 +328,12 @@ impl Shell {
                     shift: false,
                 } => shell.submit_composer(window, cx),
                 InputEvent::Change => {
-                    if !shell.composer_input.read(cx).value().is_empty() {
+                    let held = shell.composer_input.read(cx).value();
+                    // Until a restored draft is drawn, the box holds another chat's text.
+                    if shell.pending_composer_text.is_none() {
+                        shell.phone_words.changed(&shell.state.session_id, &held);
+                    }
+                    if !held.is_empty() {
                         shell
                             .started_chat_drafts
                             .insert(shell.state.session_id.clone());
@@ -816,6 +830,11 @@ impl Shell {
                                     } else {
                                         crate::knowledge_view::PatternPlace::Found(message.clone())
                                     };
+                            } else if let sovra_core::skills::SkillEvent::Workflows(workflows) =
+                                event
+                            {
+                                // Whatever Skills says at the moment is about something else.
+                                shell.skills.set_workflows(workflows.clone());
                             } else {
                                 shell.skill_library.notice = match shell.skills.apply(event) {
                                     Ok(issues) => issues.join("\n"),
@@ -1299,6 +1318,9 @@ impl Shell {
                         if let sovra_core::Event::WorkflowDesk(event) = &event {
                             shell.workflow_desk_event(event, cx);
                         }
+                        if let sovra_core::Event::Workflow(event) = &event {
+                            shell.workflow_run_event(event, cx);
+                        }
                         if matches!(&event, sovra_core::Event::Auth(_)) {
                             shell.models.update(cx, |models, cx| {
                                 models.google.sign_in_email.clone_from(&shell.state.google.sign_in_email);
@@ -1578,7 +1600,13 @@ impl Shell {
         };
         let workflow_pane = {
             let shell = shell_handle.clone();
-            cx.new(|cx| crate::workflow_panel::pane::WorkflowPane::new(shell, window, cx))
+            cx.new(|cx| {
+                crate::workflow_panel::pane::WorkflowPane::new(shell, session_namespace, window, cx)
+            })
+        };
+        let workflow_questions = {
+            let shell = shell_handle.clone();
+            cx.new(|_| crate::workflow_panel::questions::Questions::new(shell))
         };
         let decisions_view = {
             let shell = shell_handle.clone();
@@ -1615,7 +1643,7 @@ impl Shell {
             window,
             |shell, _, ask: &crate::google_card::TryAsking, window, cx| {
                 shell.select_tab(NavTab::Chat, cx);
-                shell.fill_composer_draft(&ask.prompt, window, cx);
+                shell.offer_words(&ask.prompt, window, cx);
             },
         );
         let try_asking = cx.subscribe_in(
@@ -1623,7 +1651,7 @@ impl Shell {
             window,
             |shell, _, ask: &crate::google_card::TryAsking, window, cx| {
                 shell.select_tab(NavTab::Chat, cx);
-                shell.fill_composer_draft(&ask.prompt, window, cx);
+                shell.offer_words(&ask.prompt, window, cx);
             },
         );
         let team_ask = cx.subscribe_in(
@@ -1651,6 +1679,7 @@ impl Shell {
             _open_groups: open_groups,
             _install_phone: install_phone,
             focus_handle,
+            keyboard,
             history_compact: Self::sidebar_rail(window),
             history_overlay_open: false,
             side: crate::side_pane::SideSlot::new(design::WidthClass::of_window(window), cx),
@@ -1661,6 +1690,8 @@ impl Shell {
             composer_input,
             text_drafts: std::collections::HashMap::new(),
             pending_composer_text: None,
+            phone_words: crate::phone_words::PhoneWords::default(),
+            draft_stays: None,
             delete_confirm_timer: None,
             _rename_events: rename_events,
             started_chat_drafts: std::collections::HashSet::new(),
@@ -1673,8 +1704,9 @@ impl Shell {
             screen: crate::screen_pane::ScreenPane::default(),
             workflows: crate::workflows_view::WorkflowsPage::new(window, cx),
             workflow_pane,
+            workflow_questions,
             voice: crate::voice_view::VoiceUi::default(),
-            notifications_ui: crate::notifications_view::NotificationsUi::default(),
+            notifications_ui: crate::notifications_view::NotificationsUi::new(cx),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
             explorer,
             file_index,
@@ -1761,6 +1793,7 @@ impl Shell {
         self.window_title.clear();
         // Root's Tab bindings need a focus path, as in `new`.
         self.focus_handle.focus(window, cx);
+        self.keyboard = crate::keyboard::KeyboardPlace::new(window, cx);
         // The old window went without telling the box it lost the keyboard.
         self.chat.composer_focused = false;
         if std::mem::take(&mut self.forget_password) {
@@ -1778,6 +1811,11 @@ impl Shell {
                 WebPage::Screen(id) => self.reopen_screen(id, cx),
             }
         }
+    }
+
+    /// What takes the keyboard when no smaller area can.
+    pub(crate) fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
     }
 
     /// The window is about to go and this shell stays. Everything that lives inside
@@ -1946,8 +1984,10 @@ impl Shell {
     /// Puts words that belong to the open Code project (`/goal pause`) in its box,
     /// ready to send there. New work goes through [`Self::route_to_code`] instead.
     pub(crate) fn continue_in_code(&mut self, prompt: String, cx: &mut Context<Self>) {
+        // The words of a shortcut typed in chat are still in its box here.
+        let by_phone = self.free_for_a_phone(cx);
         self.code_view
-            .update(cx, |view, cx| view.prefill(prompt, cx));
+            .update(cx, |view, cx| view.prefill(prompt, by_phone, cx));
         self.select_tab(NavTab::Code, cx);
     }
 
@@ -2175,7 +2215,12 @@ impl Shell {
         if let Some(room) = &ask.room {
             self.state.open_distinct_room(room.clone());
         } else if let Some(id) = &ask.member {
-            self.fill_composer_draft(&format!("@{id} "), window, cx);
+            // What is typed already is for them, too, unless it is for somebody else.
+            let typed = self.draft_in_the_box(cx);
+            let takes_along =
+                !self.nobody_typed_the_draft(cx) && !typed.trim_start().starts_with(['@', '/']);
+            let typed = if takes_along { typed.trim_start() } else { "" };
+            self.offer_words(&format!("@{id} {typed}"), window, cx);
         } else {
             // A new helper chat. The conversation already open keeps its transcript.
             self.state
@@ -2505,6 +2550,8 @@ impl Shell {
         self.chat.plan_edits.clear();
         self.close_workflow(cx);
         self.workflow_pane.update(cx, |pane, _| pane.forget_typed());
+        self.workflow_questions
+            .update(cx, |questions, _| questions.forget());
         self.refresh(cx);
     }
 
@@ -2536,11 +2583,12 @@ impl Shell {
                 cx.notify();
                 return;
             }
+            let free = self.free_for_a_phone(cx);
             if self.state.chat_project().is_none_or(|p| p.id != id) {
                 self.clear_composer(window, cx);
                 self.start_project_chat(&id, window, cx);
                 if self.state.chat_project().is_none_or(|p| p.id != id) {
-                    self.fill_composer_draft(&text, window, cx);
+                    self.put_words(&text, free, window, cx);
                     self.skill_menu.notice = Some(
                         "I couldn’t open that project. Your message hasn’t been sent. Open Projects and choose it there.".into(),
                     );
@@ -2549,7 +2597,8 @@ impl Shell {
                 }
                 let draft = self.composer_input.read(cx).value().to_string();
                 if !draft.is_empty() && !question.is_empty() {
-                    self.fill_composer_draft(&format!("{draft}\n{question}"), window, cx);
+                    let free = free && self.nobody_typed_the_draft(cx);
+                    self.put_words(&format!("{draft}\n{question}"), free, window, cx);
                     self.project_draft_notice(
                         "This project already had a draft. Review both parts before sending.",
                         window,
@@ -2561,7 +2610,7 @@ impl Shell {
                     return;
                 }
             }
-            self.fill_composer_draft(question, window, cx);
+            self.put_words(question, free, window, cx);
             text = question.into();
         }
         if self.project_navigation(&text, window, cx) {
@@ -2585,6 +2634,9 @@ impl Shell {
             && self.state.is_project_document_request(invocation.arguments)
         {
             text = invocation.arguments.into();
+        }
+        if self.submit_workflow(&text, window, cx) || self.show_named_workflow(&text, window, cx) {
+            return;
         }
         // Pressing Enter on an empty box while a skill's help card is open triggers
         // its primary action (or in-chat connector setup), giving full keyboard access
@@ -2982,6 +3034,10 @@ impl Shell {
 
     pub(crate) fn clear_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.skill_menu = crate::skill_menu::MenuState::default();
+        if self.box_is_left_alone() {
+            return;
+        }
+        self.phone_words.forget(&self.state.session_id);
         self.composer_input
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
@@ -3003,6 +3059,47 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// Writes the message in the box anew: a shortcut or a project's name in it was
+    /// completed, or a shortcut was carried out and only its words are left.
+    /// [`Self::offer_words`] is for words that have nothing to do with it.
+    pub(crate) fn rewrite_words(
+        &mut self,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.box_is_left_alone() {
+            return;
+        }
+        let free = self.free_for_a_phone(cx);
+        self.put_words(words, free, window, cx);
+    }
+
+    /// Fills the message box, and says whether nobody at the computer typed the words.
+    pub(crate) fn put_words(
+        &mut self,
+        words: &str,
+        free: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.fill_composer_draft(words, window, cx);
+        self.phone_words.put(&self.state.session_id, words, free);
+    }
+
+    /// Whether a phone pressed just now and nobody typed what the message box holds.
+    pub(crate) fn free_for_a_phone(&self, cx: &App) -> bool {
+        crate::remote_control_view::is_remote_input(cx) && self.nobody_typed_the_draft(cx)
+    }
+
+    /// Whether the open chat's message box is empty, or holds what a press on a phone
+    /// put there and nobody has touched since.
+    pub(crate) fn nobody_typed_the_draft(&self, cx: &App) -> bool {
+        let live = self.composer_input.read(cx).value();
+        let held = self.pending_composer_text.as_deref().unwrap_or(&live);
+        self.phone_words.free(&self.state.session_id, held)
+    }
+
     /// Populate and submit the Chat composer for an atomic phone request.
     /// Dismisses autocomplete so bare `/skill` or `@project` text submits directly
     /// instead of only inserting a suggestion chip.
@@ -3012,14 +3109,61 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (String, Option<String>) {
-        self.fill_composer_draft(text, window, cx);
+        // Whatever Sovra leaves of the message in the box is the phone's, unless the
+        // very same words were typed here before.
+        let free = self.nobody_typed_the_draft(cx);
+        // The message takes the place of a draft that was still to be drawn, too.
+        self.pending_composer_text = None;
+        self.put_words(text, free, window, cx);
         self.skill_menu.dismissed = true;
         self.skill_menu.notice = None;
+        let asked_in = self.state.session_id.clone();
+        let said = self.state.messages.len() + self.state.queued_prompts.len();
         self.submit_composer(window, cx);
-        (
-            self.state.session_id.clone(),
-            self.skill_menu.notice.clone(),
-        )
+        let notice = self
+            .skill_menu
+            .notice
+            .clone()
+            .or_else(|| self.left_unsent(&asked_in, said, cx));
+        (self.state.session_id.clone(), notice)
+    }
+
+    /// What a phone is told when words of its message still wait here and nothing
+    /// else said so. It keeps the message then, so nothing of it is lost.
+    fn left_unsent(&self, asked_in: &str, said: usize, cx: &App) -> Option<String> {
+        let live = self.composer_input.read(cx).value();
+        let left = if self.state.session_id != asked_in {
+            self.text_drafts.get(asked_in).map_or("", String::as_str)
+        } else if self.state.messages.len() + self.state.queued_prompts.len() > said {
+            return None;
+        } else {
+            self.pending_composer_text.as_deref().unwrap_or(&live)
+        };
+        if left.trim().is_empty() || !self.phone_words.free(asked_in, left) {
+            return None;
+        }
+        let code = (self.state.active_tab == NavTab::Code)
+            .then(|| self.code_view.read(cx).words_to_send())
+            .flatten();
+        // Somebody is writing there: Code asks them, and the phone hears why.
+        if let Some(words) = code
+            && let Some(open) = self.state.code.active_session()
+            && self.code_view.read(cx).would_replace_draft(open, words, cx)
+        {
+            return Some(
+                "Nothing was sent. Send or clear the draft in Code on your computer first.".into(),
+            );
+        }
+        Some(match code {
+            Some(words) => format!(
+                "Nothing was sent yet. “{}” is in the message box on Code. Open Code and send it there.",
+                crate::phone_words::quoted(words)
+            ),
+            None => format!(
+                "Nothing was sent. “{}” is still in the message box on your computer.",
+                crate::phone_words::quoted(left)
+            ),
+        })
     }
 
     fn say_enabled(&self) -> bool {
@@ -3129,10 +3273,10 @@ impl Shell {
     ) {
         let typed = self.composer_input.read(cx).value().to_string();
         if typed.trim().is_empty() {
-            self.fill_composer_draft(command, window, cx);
+            self.offer_words(command, window, cx);
         } else if !typed.trim_start().starts_with('/') {
             let draft = format!("{}{}", command, typed.trim_start());
-            self.fill_composer_draft(&draft, window, cx);
+            self.offer_words(&draft, window, cx);
         }
         self.composer_input
             .read(cx)
@@ -3162,9 +3306,12 @@ impl Shell {
     ) {
         self.start_new_chat(window, cx);
         let text = format!("/build-ui {description}");
+        let waits = description.trim().is_empty();
+        let free = waits && self.free_for_a_phone(cx);
+        self.phone_words.put(&self.state.session_id, &text, free);
         self.composer_input
             .update(cx, |input, cx| input.set_value(text, window, cx));
-        if !description.trim().is_empty() {
+        if !waits {
             self.submit_composer(window, cx);
         }
     }
@@ -3241,12 +3388,14 @@ impl Shell {
         );
         self.keep_text_draft(&previous, cx);
         let draft = self.text_drafts.remove(&thread.id).unwrap_or_default();
+        let free = self.phone_words.free(&thread.id, &draft);
         self.pending_composer_text = None;
         self.forget_pending_delete(cx);
         self.persist_thread(&previous, cx);
         self.clear_composer(window, cx);
         if !draft.is_empty() {
             self.fill_composer_draft(&draft, window, cx);
+            self.phone_words.put(&thread.id, &draft, free);
         }
         self.select_tab(NavTab::Chat, cx);
         self.composer_input
@@ -3550,6 +3699,12 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// The unsent text of a conversation that is not the open one.
+    #[cfg(test)]
+    pub(crate) fn draft_of(&self, session_id: &str) -> Option<&str> {
+        self.text_drafts.get(session_id).map(String::as_str)
+    }
+
     /// Remembers the unsent text of `session_id` (the conversation being left).
     fn keep_text_draft(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if session_id == self.state.session_id {
@@ -3560,6 +3715,7 @@ impl Shell {
             .pending_composer_text
             .take()
             .unwrap_or_else(|| self.composer_input.read(cx).value().to_string());
+        self.phone_words.changed(session_id, &text);
         if text.trim().is_empty() {
             self.text_drafts.remove(session_id);
         } else {
@@ -3704,6 +3860,7 @@ impl Shell {
         self.state.observe_time(wall_time());
         let owned = session_id.to_owned();
         self.text_drafts.remove(&owned);
+        self.phone_words.forget(&owned);
         if self.state.delete_thread(&owned) {
             let _ = cx
                 .global::<RuntimeClient>()
@@ -4266,6 +4423,9 @@ impl Render for Shell {
         });
         v_flex()
             .id("sovra-shell")
+            // What a screen reader says when the keyboard is on the page itself.
+            .role(Role::Group)
+            .aria_label(self.state.active_tab.label())
             .track_focus(&self.focus_handle)
             .tab_stop(false)
             .size_full()
@@ -4791,55 +4951,56 @@ impl Shell {
                 if design::is_rtl(cx) {
                     body = body.flex_row_reverse();
                 }
+                // One pane at most sits beside the chat; `side_pane.rs` says which and how.
+                let pane = self.side_pane(cx);
+                // What a pane covers is not drawn. Under it, it would still take the
+                // Tab key and be read out, though nobody can see it.
+                let uncovered = !self.side.covers_chat();
+                let drawer = uncovered && self.history_compact && self.history_overlay_open;
                 body = body
-                    .child(
+                    .children(uncovered.then(|| {
                         self.sidebar
                             .clone()
-                            .cached(crate::sidebar::Sidebar::area(sidebar_collapsed, cx)),
-                    )
-                    .child(center)
+                            .cached(crate::sidebar::Sidebar::area(sidebar_collapsed, cx))
+                    }))
+                    .children(uncovered.then_some(center))
                     // Pressing anywhere beside the drawer puts it away. A plugin page
                     // steps aside for the drawer, so a stuck one would hide the page.
-                    .children(
-                        (self.history_compact && self.history_overlay_open).then(|| {
-                            div()
-                                .id("sidebar-drawer-backdrop")
-                                .test_support()
-                                .absolute()
-                                .inset_0()
-                                .occlude()
-                                .on_click(cx.listener(|shell, _, _, cx| {
-                                    shell.history_overlay_open = false;
-                                    shell.refresh(cx);
-                                }))
-                        }),
-                    )
-                    .children(
-                        (self.history_compact && self.history_overlay_open).then(|| {
-                            let mut overlay = div().absolute().top_0().h_full().occlude();
-                            overlay = if design::is_rtl(cx) {
-                                overlay.right_0()
-                            } else {
-                                overlay.left_0()
-                            };
-                            overlay.child(render_sidebar(
-                                &self.state,
-                                &self.skills,
-                                connections_summary.as_deref(),
-                                &crate::sidebar::HistoryInputs {
-                                    search: &self.history_search_input,
-                                    rename: &self.rename_thread_input,
-                                },
-                                // A drawer scrolls as one list so conversation history
-                                // cannot squeeze its navigation out of a small window.
-                                SidebarChrome::Short,
-                                &self.drawer_keys,
-                                cx,
-                            ))
-                        }),
-                    );
-                // One pane at most sits beside the chat; `side_pane.rs` says which and how.
-                body = body.children(self.side_pane(cx));
+                    .children(drawer.then(|| {
+                        div()
+                            .id("sidebar-drawer-backdrop")
+                            .test_support()
+                            .absolute()
+                            .inset_0()
+                            .occlude()
+                            .on_click(cx.listener(|shell, _, _, cx| {
+                                shell.history_overlay_open = false;
+                                shell.refresh(cx);
+                            }))
+                    }))
+                    .children(drawer.then(|| {
+                        let mut overlay = div().absolute().top_0().h_full().occlude();
+                        overlay = if design::is_rtl(cx) {
+                            overlay.right_0()
+                        } else {
+                            overlay.left_0()
+                        };
+                        overlay.child(render_sidebar(
+                            &self.state,
+                            &self.skills,
+                            connections_summary.as_deref(),
+                            &crate::sidebar::HistoryInputs {
+                                search: &self.history_search_input,
+                                rename: &self.rename_thread_input,
+                            },
+                            // A drawer scrolls as one list so conversation history
+                            // cannot squeeze its navigation out of a small window.
+                            SidebarChrome::Short,
+                            &self.drawer_keys,
+                            cx,
+                        ))
+                    }));
+                body = body.children(pane);
                 v_flex()
                     .flex_1()
                     .min_h_0()

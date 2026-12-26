@@ -14,6 +14,8 @@
 //!   hold, and how a sentence writes them on one line;
 //! - `start_time.rs`: when a workflow starts by the clock, in a stored form
 //!   of its own ([`StartTime`]);
+//! - `timetable.rs`: when a workflow that is on starts next, which of its times
+//!   were missed, and whether the clock can be gone by ([`Timetable`]);
 //! - `effects.rs`: what an action declares about itself ([`ActionSpec`],
 //!   [`EffectClass`]): its sentence, its inputs and which of them are places
 //!   ([`PlaceKind`]), its result, its class and its undo. What text with a
@@ -83,6 +85,7 @@ mod store;
 mod summary;
 #[cfg(test)]
 mod testing;
+mod timetable;
 mod trial_report;
 mod view;
 
@@ -146,6 +149,10 @@ pub use store::{
     WorkflowStore,
 };
 pub use summary::{CanDoCard, Sentence, can_do_card, people_words, result_words, sentences};
+pub use timetable::{
+    CLOCK_SETTLES, ClockIs, ClockWatch, Look, MAX_NOT_STARTED_KEPT, NextStart, NotStarted, SetTime,
+    TIMETABLE_RECORD, Timetable, TurnWent, WhyNotStarted, look, started_by_itself_words,
+};
 pub(crate) use trial_report::try_end;
 pub use trial_report::{
     EndedEarly, TrialNote, TrialNoteKind, TrialResult, TryEnd, WhyEarly, trial_notes, trial_result,

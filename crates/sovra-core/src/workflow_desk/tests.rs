@@ -931,8 +931,9 @@ fn each_reason_a_workflow_stays_off_has_a_kind_and_the_kinds_say_what_comes_next
     assert_eq!(kinds(&looked_at_another), [StaysOff::Changed]);
     assert_eq!(next(&looked_at_another), None);
 
-    // What is to fix names what was found and the step it is about, so a
-    // button can lead there. Past a few, the rest is one reason more.
+    // What is to fix names what was found, and the step and the field it is
+    // about, so a button can lead there. Past a few, the rest is one reason
+    // more.
     let blanks: Vec<Step> = (0..BLOCKERS_SHOWN + 2)
         .map(|index| {
             Step::Do(DoStep {
@@ -966,6 +967,7 @@ fn each_reason_a_workflow_stays_off_has_a_kind_and_the_kinds_say_what_comes_next
         StaysOff::ToFix {
             finding: FindingKind::Blank,
             step: Some(StepId::from("s0")),
+            input: Some("text".to_owned()),
         }
     );
     assert_eq!(found.last(), Some(&StaysOff::MoreToFix));
@@ -991,6 +993,7 @@ fn a_workflow_that_anything_keeps_off_is_never_called_ready_to_turn_on() {
         StaysOff::ToFix {
             finding: FindingKind::Blank,
             step: None,
+            input: None,
         },
         StaysOff::MoreToFix,
         StaysOff::NotTried,

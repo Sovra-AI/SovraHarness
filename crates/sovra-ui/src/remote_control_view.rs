@@ -737,7 +737,7 @@ fn with_remote_input<T>(
     result
 }
 
-fn execute_send_chat(
+pub(crate) fn execute_send_chat(
     shell: &gpui_kit::Entity<Shell>,
     chat: Option<&str>,
     text: &str,
@@ -760,10 +760,11 @@ fn execute_send_chat(
                 ));
             }
             // Inspect omits the contents of text inputs. Never silently replace
-            // words the person hasn't sent, even just after a chat switch.
+            // words the person hasn't sent, even just after a chat switch. What a
+            // press on a phone put there is nobody's, until somebody touches it.
             let live = view.composer_input.read(cx).value();
             let draft = view.pending_composer_text.as_deref().unwrap_or(&live);
-            if !draft.is_empty() && draft != text {
+            if draft != text && !view.nobody_typed_the_draft(cx) {
                 return Err(failure(
                     ErrorCode::InvalidRequest,
                     "Send or clear the draft in Chat on your computer first.",

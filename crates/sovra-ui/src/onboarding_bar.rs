@@ -415,7 +415,7 @@ fn render_tour_actions(step: TourStep, cx: &mut Context<Shell>) -> impl IntoElem
             design::button("tour-try-sample-btn", "Try a question", cx)
                 .small()
                 .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.fill_composer_draft(
+                    shell.offer_words(
                         "Explain what Sovra can help me do in 3 simple bullet points.",
                         window,
                         cx,

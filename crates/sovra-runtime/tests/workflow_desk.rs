@@ -39,6 +39,8 @@ pub(crate) struct DiskStore {
     dir: PathBuf,
     /// Writes fail, as a full or busy disk would make them.
     broken: AtomicBool,
+    /// The kind of each record that could not be written, in their order.
+    refused: std::sync::Mutex<Vec<String>>,
 }
 
 impl DiskStore {
@@ -48,12 +50,19 @@ impl DiskStore {
         Arc::new(Self {
             dir: dir.to_owned(),
             broken: AtomicBool::new(false),
+            refused: std::sync::Mutex::default(),
         })
     }
 
     /// Every write fails from now on, or works again.
     pub(crate) fn break_writes(&self, broken: bool) {
         self.broken.store(broken, Ordering::SeqCst);
+    }
+
+    /// How many records of this kind could not be written so far.
+    pub(crate) fn refused(&self, kind: &str) -> usize {
+        let refused = self.refused.lock().expect("no test died holding it");
+        refused.iter().filter(|one| *one == kind).count()
     }
 
     fn artifact_path(dir: &Path, id: &str) -> PathBuf {
@@ -201,7 +210,11 @@ impl MemoryStore for DiskStore {
     }
 
     async fn save_record(&self, row: &RecordRow, expected: u64) -> Result<(), MemoryError> {
-        self.check()?;
+        if let Err(error) = self.check() {
+            let mut refused = self.refused.lock().expect("no test died holding it");
+            refused.push(row.kind.clone());
+            return Err(error);
+        }
         let path = Self::record_path(&self.dir, &row.kind, &row.id);
         let current = std::fs::read_to_string(&path)
             .ok()
@@ -438,7 +451,7 @@ fn act(name: &str, action: &str, inputs: &[(&str, &str)]) -> Step {
     })
 }
 
-fn say(name: &str, text: &str) -> Step {
+pub(crate) fn say(name: &str, text: &str) -> Step {
     act(name, "chat.say", &[("text", text)])
 }
 
@@ -450,14 +463,14 @@ fn notify(name: &str) -> Step {
     )
 }
 
-fn add(index: usize, step: Step) -> Edit {
+pub(crate) fn add(index: usize, step: Step) -> Edit {
     Edit::AddStep {
         at: Slot::new(SequenceRef::Top, index),
         step,
     }
 }
 
-fn rename(title: &str) -> Edit {
+pub(crate) fn rename(title: &str) -> Edit {
     Edit::Rename {
         title: Some(title.to_owned()),
         description: None,
@@ -476,7 +489,7 @@ fn step_names(view: &WorkflowView) -> Vec<&str> {
 // The steps of a test
 // ---------------------------------------------------------------------------
 
-fn create(client: &Client, events: &Events, title: &str) -> Box<WorkflowView> {
+pub(crate) fn create(client: &Client, events: &Events, title: &str) -> Box<WorkflowView> {
     send(
         client,
         DeskCommand::CreateDraft {
@@ -516,7 +529,7 @@ fn edit_as(
 }
 
 /// The person makes a change that is accepted.
-fn change(
+pub(crate) fn change(
     client: &Client,
     events: &Events,
     id: &WorkflowId,
@@ -621,7 +634,7 @@ fn try_and_answer(
 
 /// Turns the workflow on as a person does: a workflow that has not been
 /// tried as it is now is tried first.
-fn turn_on(client: &Client, events: &Events, view: &WorkflowView) -> DeskEvent {
+pub(crate) fn turn_on(client: &Client, events: &Events, view: &WorkflowView) -> DeskEvent {
     let needs_a_try = view
         .turn_on_words()
         .contains(&sovra_core::workflow_desk::TRY_IT_FIRST);

@@ -7,6 +7,7 @@ mod connectors;
 mod help;
 #[cfg(test)]
 mod tests;
+mod workflows;
 
 use std::collections::BTreeSet;
 
@@ -18,6 +19,10 @@ pub use connectors::{
     required_connector,
 };
 pub use help::SkillCapability;
+pub use workflows::{
+    MAX_FORMER_NAMES, Naming, NotCalled, Offered, SENTENCES_SHOWN, Shortcut, Shortcuts, Standing,
+    WorkflowSkill, name_workflows,
+};
 
 pub const MAX_SKILL_BYTES: usize = 64 * 1024;
 pub const MAX_SKILLS: usize = 256;
@@ -280,6 +285,9 @@ pub enum SkillEvent {
         skills: Vec<Skill>,
         issues: Vec<String>,
     },
+    /// The workflows that have a shortcut, whenever one of them changes. They are no
+    /// skills: see [`SkillCatalog::workflow_call`].
+    Workflows(Vec<WorkflowSkill>),
     /// A requested save completed and its catalogue refresh succeeded.
     Saved(Box<Skill>),
     Error(String),
@@ -311,6 +319,8 @@ pub trait SkillResources: Send + Sync + std::fmt::Debug {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCatalog {
     skills: Vec<Skill>,
+    /// Kept apart, so that nothing that looks for a skill finds a workflow.
+    workflows: Vec<WorkflowSkill>,
 }
 
 impl Default for SkillCatalog {
@@ -337,7 +347,10 @@ impl SkillCatalog {
                 }
             }
         }
-        Ok(Self { skills })
+        Ok(Self {
+            skills,
+            workflows: Vec::new(),
+        })
     }
 
     pub fn skills(&self) -> &[Skill] {
@@ -361,34 +374,27 @@ impl SkillCatalog {
         if base.is_empty() {
             base = "my-skill".into();
         }
-        let used: BTreeSet<_> = self
-            .skills
-            .iter()
-            .flat_map(|skill| {
-                std::iter::once(skill.name.as_str()).chain(skill.aliases.iter().map(String::as_str))
-            })
-            .collect();
+        let used = self.taken_names();
         // There are more candidates than occupied names, including aliases and
         // disabled skills. Truncating only ASCII preserves the protocol limit.
         (1..=used.len() + 1)
-            .map(|index| {
-                if index == 1 {
-                    base.clone()
-                } else {
-                    let suffix = format!("-{index}");
-                    let prefix = &base[..base.len().min(64 - suffix.len())];
-                    format!("{}{suffix}", prefix.trim_end_matches('-'))
-                }
-            })
-            .find(|candidate| !used.contains(candidate.as_str()))
+            .map(|number| workflows::numbered(&base, number))
+            .find(|candidate| !used.contains(candidate))
             .expect("more distinct candidate names than occupied names")
     }
 
     pub fn apply(&mut self, event: &SkillEvent) -> Result<Vec<String>, SkillError> {
         match event {
             SkillEvent::Loaded { skills, issues } => {
-                *self = Self::new(skills.clone())?;
+                let mut loaded = Self::new(skills.clone())?;
+                // The skills were read again; the workflows are as they were.
+                loaded.workflows = std::mem::take(&mut self.workflows);
+                *self = loaded;
                 Ok(issues.clone())
+            }
+            SkillEvent::Workflows(workflows) => {
+                self.workflows.clone_from(workflows);
+                Ok(Vec::new())
             }
             SkillEvent::Error(message) => Err(SkillError(message.clone())),
             SkillEvent::Saved(_) | SkillEvent::Found { .. } => Ok(Vec::new()),
@@ -463,6 +469,9 @@ impl SkillCatalog {
             return Ok(None);
         }
         let skill = self.find(token).ok_or_else(|| {
+            if let Some(refusal) = self.not_a_skill(token) {
+                return refusal;
+            }
             if token.eq_ignore_ascii_case("say") || token.eq_ignore_ascii_case("say-settings") {
                 return SkillError(
                     "Say is unavailable. Open Plugins and add or turn on Say.".into(),

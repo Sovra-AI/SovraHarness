@@ -35,8 +35,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sovra_core::workflow_runs::{EverythingStopped, WAITS_FOR_A_STOPPED_RUN};
 use sovra_core::workflows::{
-    ActedFrom, ActionCatalogue, ActionRunner, Definition, DefinitionHash, MAX_RUNS_KEPT,
-    NotRunReason, RunId, RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult,
+    ActedFrom, ActionCatalogue, ActionRunner, CLOCK_SETTLES, Definition, DefinitionHash,
+    MAX_RUNS_KEPT, NotRunReason, RunId, RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult,
     TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
 };
 use sovra_core::{LocalZone, Timestamp};
@@ -212,8 +212,9 @@ impl std::fmt::Debug for WorkflowClock {
     }
 }
 
-/// How long the driver waits for things that are not a step's own deadline.
-/// The defaults suit a running Sovra; a test shortens them.
+/// How long the driver, and what starts workflows at their set time, wait for
+/// things that are not a step's own deadline. The defaults suit a running
+/// Sovra; a test shortens them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DriverSettings {
     /// The longest the timer sleeps before it looks at the store again. The
@@ -248,6 +249,13 @@ pub struct DriverSettings {
     /// that started first go when it has more, and none that started today
     /// ([`runs_to_forget`](sovra_core::workflows::runs_to_forget)).
     pub runs_kept: u64,
+    /// How long the clock must have gone evenly before a workflow starts by
+    /// it.
+    pub clock_settles: Duration,
+    /// How many workflows are started together when many are due, and the
+    /// pause before the next ones.
+    pub starts_at_once: usize,
+    pub between_starts: Duration,
 }
 
 impl Default for DriverSettings {
@@ -264,6 +272,9 @@ impl Default for DriverSettings {
             set_aside_kept: 500,
             notices_kept: 256,
             runs_kept: MAX_RUNS_KEPT,
+            clock_settles: CLOCK_SETTLES,
+            starts_at_once: 4,
+            between_starts: Duration::from_secs(1),
         }
     }
 }

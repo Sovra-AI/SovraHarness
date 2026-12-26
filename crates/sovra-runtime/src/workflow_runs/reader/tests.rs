@@ -13,15 +13,16 @@ use sovra_core::workflow_runs::StartAnswer;
 use sovra_core::workflows::{
     ActedFrom, ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep,
     Definition, DueTimer, Edit, EndedRun, Forget, Forgotten, JournalEntry, JournalHead, OnExpiry,
-    OpenWait, RunEvent, RunIndex, RunListing, SequenceRef, Slot, StartClaim, StartedBy, Step,
-    StepId, StoredJournal, Template, TriggerEventId, Value, Who, WorkflowError, WorkflowStore,
-    builtin_actions,
+    OpenWait, RunEvent, RunIndex, RunListing, SequenceRef, Slot, StartClaim, StartTime, StartedBy,
+    Step, StepId, StoredJournal, Template, TriggerEventId, TurnWent, Value, When, Who,
+    WhyNotStarted, WorkflowError, WorkflowStore, builtin_actions,
 };
 use sovra_core::{Event, Timestamp};
 
 use super::*;
 use crate::artifacts::ArtifactRuntime;
 use crate::workflow_desk::WorkflowDesk;
+use crate::workflow_runs::set_times::{DueStart, DueWent};
 use crate::workflow_runs::{
     BringUp, GATHER, WorkflowRuns, WorkflowStoreGiver, WorkflowStoreTaker, workflow_store_handoff,
 };
@@ -429,7 +430,18 @@ impl Sovra {
                 let _ = screens.send(event).await;
             }
         });
-        let desk = WorkflowDesk::start(None, artifacts, None, true, desk_says, turned_off, &handle);
+        let desk = WorkflowDesk::start(
+            None,
+            artifacts,
+            None,
+            true,
+            crate::workflow_desk::DeskTells {
+                events: desk_says,
+                turned_off,
+                shortcuts: crate::workflow_desk::ShortcutLink::pair().1,
+            },
+            &handle,
+        );
         let services = store.map(|store| BringUp {
             store,
             runner: Arc::new(SaysYes),
@@ -439,6 +451,8 @@ impl Sovra {
                 save_pause: Duration::from_millis(2),
                 ..DriverSettings::default()
             },
+            clock: None,
+            records: None,
         });
         let runs = WorkflowRuns::start(services, desk.reader(), told_off, sender, &handle);
         Self {
@@ -505,13 +519,22 @@ impl Sovra {
         .await
     }
 
-    /// A workflow that is on and asks "Go ahead?".
+    /// A workflow that is on, starts by hand and asks "Go ahead?".
     async fn asking(&self) -> Box<WorkflowView> {
         self.on_with(ask("ask")).await
     }
 
+    /// The same, started from `when`.
+    async fn asking_from(&self, when: When) -> Box<WorkflowView> {
+        self.on_from(when, ask("ask")).await
+    }
+
     /// A workflow that is on and does `step`.
     async fn on_with(&self, step: Step) -> Box<WorkflowView> {
+        self.on_from(When::ByHand, step).await
+    }
+
+    async fn on_from(&self, when: When, step: Step) -> Box<WorkflowView> {
         let made = self
             .person(DeskCommand::CreateDraft {
                 request_id: 1,
@@ -523,10 +546,13 @@ impl Sovra {
         let built = self
             .person(DeskCommand::ApplyEdits {
                 id: made.id.clone(),
-                edits: vec![Edit::AddStep {
-                    at: Slot::new(SequenceRef::Top, 0),
-                    step,
-                }],
+                edits: vec![
+                    Edit::SetWhen { when },
+                    Edit::AddStep {
+                        at: Slot::new(SequenceRef::Top, 0),
+                        step,
+                    },
+                ],
                 by: Proposer::Person,
                 from: PersonAt::ThisComputer,
             })
@@ -541,6 +567,20 @@ impl Sovra {
             by: PersonAt::ThisComputer,
         })
         .await
+    }
+
+    /// Says that the set time `due_at` has come, for the turning on at
+    /// `since`.
+    async fn due(&self, workflow: &WorkflowId, since: Timestamp, due_at: Timestamp) -> DueWent {
+        let (reply, answer) = oneshot::channel();
+        let due = DueStart {
+            workflow: workflow.clone(),
+            since,
+            due_at,
+        };
+        let sent = self.runs.messages.send(Message::Due { due, reply }).await;
+        assert!(sent.is_ok(), "the service is running");
+        answer.await.expect("the service answers")
     }
 
     /// Everything the screens have been told and nobody has read yet.
@@ -838,4 +878,73 @@ fn nothing_of_the_helpers_holds_the_persons_door() {
             assert!(!source.contains(door), "{door}");
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// A set time that has come
+// ---------------------------------------------------------------------------
+
+/// What the loop's own tests cannot bring about for certain: the person does
+/// something between the loop's last look and its asking for the start.
+#[tokio::test]
+async fn a_time_starts_what_it_was_planned_for_and_once() {
+    let sovra = Sovra::ready().await;
+    let on = sovra
+        .asking_from(When::AtATime {
+            cadence: StartTime::Daily { hour: 8, minute: 0 },
+        })
+        .await;
+    let desk = sovra.desk.reader();
+    let standing = desk.standing(&on.id).await.expect("the desk is read");
+    let since = standing.set_time().expect("it has a set time").since;
+    let reader = sovra.runs.reader();
+    let runs = || async { reader.runs(&on.id, None, 10).await.expect("a page").runs };
+    let (first, second) = (Timestamp(since.0 + 60_000), Timestamp(since.0 + 120_000));
+
+    // It was planned for a turning on that is not the one now.
+    let earlier = Timestamp(since.0 - 1);
+    assert_eq!(
+        sovra.due(&on.id, earlier, first).await,
+        DueWent::TurnedAgain
+    );
+    assert_eq!(runs().await.len(), 0);
+
+    let started = DueWent::Went(TurnWent::Started);
+    assert_eq!(sovra.due(&on.id, since, first).await, started);
+    question(&reader).await;
+    // The run in the way of the first time is the one it started.
+    assert_eq!(sovra.due(&on.id, since, first).await, started);
+    assert_eq!(
+        sovra.due(&on.id, since, second).await,
+        DueWent::Went(TurnWent::NotStarted(WhyNotStarted::StillGoing))
+    );
+    let only = runs().await;
+    assert_eq!(only.len(), 1);
+    assert_eq!(
+        only[0].started_by,
+        Some(StartedBy::AtATime { due_at: first })
+    );
+
+    let by = PersonAt::ThisComputer;
+    sovra.desk.send(DeskCommand::TurnOff {
+        id: on.id.clone(),
+        by: by.clone(),
+    });
+    assert_eq!(
+        sovra.due(&on.id, since, second).await,
+        DueWent::Went(TurnWent::NotStarted(WhyNotStarted::TurnedOff))
+    );
+    sovra.desk.send(DeskCommand::Delete {
+        id: on.id.clone(),
+        by,
+    });
+    assert_eq!(sovra.due(&on.id, since, second).await, DueWent::TurnedAgain);
+    // Nobody asked to watch the run, so no screen was given it.
+    let told = sovra.told_so_far();
+    assert!(
+        !told
+            .iter()
+            .any(|event| matches!(event, WorkflowEvent::Run { .. })),
+        "{told:?}"
+    );
 }

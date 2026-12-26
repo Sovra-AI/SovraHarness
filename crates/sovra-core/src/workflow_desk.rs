@@ -30,9 +30,9 @@ use crate::records::RecordRow;
 use crate::time_zone::LocalZone;
 use crate::workflows::{
     ActionCatalogue, Applied, CanDoCard, Definition, DefinitionHash, Edit, EndedEarly, FindingKind,
-    MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, StepId, TrialResult,
-    TryEnd, Widening, WorkflowId, apply_edits, can_do_card, check, sentences, that_fit, try_end,
-    widenings,
+    MAX_DEFINITION_BYTES, PhoneName, Refusal, RefusalKind, Report, Sentence, SetTime, StepId,
+    TrialResult, TryEnd, When, Widening, WorkflowId, apply_edits, can_do_card, check, sentences,
+    that_fit, try_end, widenings,
 };
 
 /// The kind the desk's own record is saved under, beside company records.
@@ -49,6 +49,8 @@ pub const MAX_WORKFLOWS: usize = 500;
 pub const VERSIONS_SHOWN: usize = 50;
 /// The name a workflow has until it is given one.
 pub const UNTITLED: &str = "Untitled workflow";
+/// Said of a workflow that was deleted.
+pub const GONE: &str = "That workflow is no longer here.";
 /// How many of the checker's findings a refusal to turn on spells out.
 const BLOCKERS_SHOWN: usize = 5;
 
@@ -590,10 +592,13 @@ pub enum StaysOff {
     /// The workflow is not what the person was looking at any more.
     Changed,
     /// The checker found something to fill in or fix: which kind of thing,
-    /// and the step it is about when it is about one.
+    /// the step it is about when it is about one, and the input of that step,
+    /// by the name it is saved under
+    /// ([`Finding::input`](crate::workflows::Finding::input)).
     ToFix {
         finding: FindingKind,
         step: Option<StepId>,
+        input: Option<String>,
     },
     /// There are more things to fix than are spelled out.
     MoreToFix,
@@ -770,6 +775,7 @@ pub fn turn_on_blockers(facts: &TurnOnFacts<'_>) -> Vec<TurnOnReason> {
         let kind = StaysOff::ToFix {
             finding: finding.kind,
             step: finding.step.clone(),
+            input: finding.input.clone(),
         };
         TurnOnReason::new(kind, finding.message.as_str())
     }));
@@ -923,6 +929,9 @@ pub struct DeskRecord {
     /// workflow another one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tried: Option<Tried>,
+    /// What it is called under `/`, now and before.
+    #[serde(default, skip_serializing_if = "crate::skills::Shortcuts::is_empty")]
+    pub shortcuts: crate::skills::Shortcuts,
 }
 
 impl DeskRecord {
@@ -1848,16 +1857,19 @@ pub struct WorkflowStanding {
     pub in_use: Option<InUseVersion>,
 }
 
-/// A workflow that is on, as whatever starts runs needs it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OnWorkflow {
-    pub id: WorkflowId,
-    /// The title of the version in use.
-    pub title: String,
-    /// The version in use.
-    pub hash: DefinitionHash,
-    /// What starts a run of the version in use.
-    pub when: crate::workflows::When,
+impl WorkflowStanding {
+    /// What starts it by the clock, and since when, for a workflow that is on
+    /// and starts at a set time.
+    pub fn set_time(&self) -> Option<SetTime> {
+        let version = self.in_use.as_ref().filter(|_| self.on)?;
+        match version.definition.when {
+            When::ByHand => None,
+            When::AtATime { cadence } => Some(SetTime {
+                start: cadence,
+                since: version.in_use.at,
+            }),
+        }
+    }
 }
 
 /// The version of `id` that is in use: the kept version the record names,

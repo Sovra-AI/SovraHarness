@@ -969,6 +969,131 @@ async fn a_tool_only_a_person_could_use_does_not_exist_to_be_called() {
     chat.stop().await;
 }
 
+/// `/<name>` is for a person. A model that knows it, from the workflow, a page or its own
+/// guess, starts nothing with it: not as a skill, not through a schedule, and not by saying
+/// it. Neither does what somebody sends to a chat over a phone service.
+#[tokio::test]
+async fn a_model_does_not_start_a_workflow_by_its_shortcut() {
+    use sovra_core::skills::SkillEvent;
+    use sovra_core::workflow_runs::{WorkflowCommand, WorkflowEvent};
+    let chat = Chat::start().await;
+    let on = turned_on(&chat).await;
+    let named = chat
+        .event(
+            |event| matches!(event, Event::Skills(SkillEvent::Workflows(all)) if !all.is_empty()),
+        )
+        .await;
+    let Event::Skills(SkillEvent::Workflows(named)) = named else {
+        unreachable!("it was just looked at")
+    };
+    assert_eq!(named[0].name, "say-hello");
+
+    let told = chat
+        .person_says(
+            CHAT,
+            "Which of my skills says hello?",
+            vec![
+                Says::Call("load_skill", json!({"name": "say-hello"})),
+                Says::Call("load_skill", json!({"name": "/say-hello"})),
+                Says::Call("load_skill", json!({"name": "Say hello"})),
+                Says::Call("load_skill", json!({"query": "hello"})),
+                Says::Call(
+                    "load_skill",
+                    json!({"name": "say-hello", "resource": "run.md"}),
+                ),
+                // The helper for schedules has the tool that makes one.
+                Says::Call("SchedulerAgent", json!({"request": "Send /say-hello soon"})),
+                Says::Call(
+                    "create_schedule",
+                    json!({"name": "Hello", "cadence": "in 1 minute", "prompt": "/say-hello"}),
+                ),
+                Says::Words("It could not be scheduled."),
+                Says::Words("/say-hello"),
+            ],
+        )
+        .await;
+    assert_eq!(told.len(), 6, "{told:?}");
+    for (index, result) in told.iter().enumerate() {
+        let said = result.to_string();
+        assert!(!said.contains("Say hello"), "call {index} shows it: {said}");
+        assert_eq!(
+            index != 3 && index != 5,
+            said.contains("error"),
+            "call {index}: {said}"
+        );
+    }
+    assert!(
+        chat.requests().iter().any(|request| {
+            request
+                .body
+                .to_string()
+                .contains("a schedule cannot run one")
+        }),
+        "the helper for schedules is told why"
+    );
+
+    // And nothing it is told of before it asks has the name in it.
+    for request in chat.requests() {
+        let tools = request.body["tools"].to_string();
+        assert!(!tools.contains("say-hello") && !tools.contains("Say hello"));
+        let system = request.body["messages"][0].to_string();
+        assert!(!system.contains("say-hello"), "{system}");
+    }
+
+    // The same words as a prompt that nobody typed into the window.
+    let run = |session: &str| {
+        chat.client
+            .send(Command::RunPrompt {
+                context: None,
+                session_id: session.into(),
+                prompt: "/say-hello".into(),
+            })
+            .unwrap();
+    };
+    run(CHAT);
+    let refused = chat
+        .event(|event| {
+            matches!(
+                event,
+                Event::AgentError { .. } | Event::AgentCompleted { .. }
+            )
+        })
+        .await;
+    let Event::AgentError { message, .. } = refused else {
+        panic!("it is refused: {refused:?}")
+    };
+    assert!(message.contains("Only a person starts one"), "{message}");
+
+    // Sent over a phone service they are words for the model, and no shortcut at all.
+    let before = chat.requests().len();
+    *chat.script.lock().unwrap() = VecDeque::from([Says::Words("Hello!")]);
+    run(&sovra_core::connections::telegram_session_id("42"));
+    let asked = tokio::time::timeout(WAIT, async {
+        while chat.requests().len() == before {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(asked.is_ok(), "the model is asked");
+
+    // The try before it was turned on is all that ever ran.
+    chat.client
+        .send(Command::Workflow(WorkflowCommand::ListRuns {
+            workflow: on.id.clone(),
+        }))
+        .unwrap();
+    let Event::Workflow(WorkflowEvent::Runs { runs }) = chat
+        .event(|event| matches!(event, Event::Workflow(WorkflowEvent::Runs { .. })))
+        .await
+    else {
+        unreachable!("it was just looked at")
+    };
+    assert_eq!(runs.runs.len(), 1, "{runs:?}");
+    assert!(runs.runs[0].trial);
+    assert!(runs.not_run.is_empty(), "nothing even asked: {runs:?}");
+    chat.stop().await;
+}
+
 // ---------------------------------------------------------------------------
 // Who is given the tools
 // ---------------------------------------------------------------------------

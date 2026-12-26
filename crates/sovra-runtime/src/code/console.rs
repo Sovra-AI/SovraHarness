@@ -251,7 +251,7 @@ impl Console {
                 }
                 (command, Some(program.after))
             }
-            None => (CommandBuilder::new_default_prog(), None),
+            None => (shell(), None),
         };
         command.cwd(folder);
         command.env("TERM", "xterm-256color");
@@ -400,6 +400,24 @@ impl Console {
         lock(&self.parser).set_size(size(rows), size(cols));
         Ok(())
     }
+}
+
+/// The person's own shell, as their terminal starts it.
+#[cfg(not(all(test, unix)))]
+fn shell() -> CommandBuilder {
+    CommandBuilder::new_default_prog()
+}
+
+/// A plain shell for the tests. The person's own reads their start-up files first. That is
+/// most of a terminal test's time, more than it waits for on a busy computer, and not what
+/// it is about. This one says nothing before a command's output. The price: no test starts
+/// the shell a person really gets, the one line above.
+#[cfg(all(test, unix))]
+fn shell() -> CommandBuilder {
+    let mut shell = CommandBuilder::new("/bin/sh");
+    shell.env_remove("ENV");
+    shell.env("PS1", "");
+    shell
 }
 
 impl Drop for Console {

@@ -32,7 +32,8 @@ use sovra_core::group::{
     DetailStatus, GroupCommand, OpHash, SharedArtifact, SharingState, check_artifact, lineage_ids,
     sharing_state,
 };
-use sovra_core::{Command, Timestamp, format_relative_time};
+use sovra_core::workflows::{Definition, Sentence, WorkflowId, builtin_actions, sentences};
+use sovra_core::{Command, LocalZone, Timestamp, format_relative_time};
 
 use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
@@ -115,13 +116,33 @@ enum CardBlurb {
     },
 }
 
+/// A saved workflow as its steps read, the way its own page says them. `None`
+/// for every other kind, and for a workflow Sovra cannot read: that one shows
+/// the text it was saved as.
+fn workflow_sentences(
+    kind: ArtifactKind,
+    content: &str,
+    zone: &LocalZone,
+) -> Option<Vec<Sentence>> {
+    if kind != ArtifactKind::Workflow {
+        return None;
+    }
+    let definition = Definition::from_json(content).ok()?;
+    Some(sentences(&definition, &builtin_actions(), zone))
+}
+
 /// `sentence` is only asked for when the card shows words, not source.
 fn card_blurb(
     kind: ArtifactKind,
     language: &str,
     content: &str,
+    zone: &LocalZone,
     sentence: impl FnOnce() -> String,
 ) -> CardBlurb {
+    if let Some(steps) = workflow_sentences(kind, content, zone) {
+        let steps: Vec<String> = steps.into_iter().map(|step| step.text).collect();
+        return CardBlurb::Sentence(snippet(&steps.join(" ")));
+    }
     if kind.previews_as_source() {
         let lines = source_card_lines(content);
         if !lines.is_empty() {
@@ -264,6 +285,87 @@ pub(crate) fn coloured_source(
         .rounded(t.chat.code_radius)
         .bg(t.code_background)
         .children(rows)
+        .into_any_element()
+}
+
+/// The open piece in its box, named with its own text.
+fn open_piece(
+    id: &'static str,
+    text_id: impl Into<gpui_kit::ElementId>,
+    kind: ArtifactKind,
+    language: &str,
+    content: &str,
+    zone: &LocalZone,
+    cx: &gpui_kit::App,
+) -> gpui_kit::AnyElement {
+    let t = design::tokens(cx);
+    let steps = workflow_sentences(kind, content, zone);
+    let role = if steps.is_some() {
+        gpui_kit::Role::List
+    } else if kind.previews_as_source() {
+        gpui_kit::Role::Code
+    } else {
+        gpui_kit::Role::Article
+    };
+    let name = match &steps {
+        Some(steps) => {
+            let lines: Vec<String> = steps.iter().map(|step| step.text.clone()).collect();
+            bounded_reading(&lines.join("\n"))
+        }
+        None => bounded_reading(content),
+    };
+    let body = match steps {
+        Some(steps) => step_lines(steps, cx),
+        None => open_piece_body(text_id, kind, language, content, cx),
+    };
+    div()
+        .id(id)
+        .test_support()
+        .role(role)
+        .aria_label(name)
+        .w_full()
+        .min_w_0()
+        .p(t.space.medium)
+        .sovra_surface(Surface::Subtle, cx)
+        .sovra_text(TextRole::Reading, cx)
+        .child(body)
+        .into_any_element()
+}
+
+/// A workflow to read: its number and its sentence on a line for each step,
+/// further in under the **If** it belongs to.
+fn step_lines(steps: Vec<Sentence>, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
+    let t = design::tokens(cx);
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.small)
+        .children(steps.into_iter().enumerate().map(|(index, step)| {
+            h_flex()
+                .id(("artifact-workflow-line", index))
+                .test_support()
+                .role(gpui_kit::Role::ListItem)
+                .aria_label(step.text.clone())
+                .w_full()
+                .min_w_0()
+                .items_start()
+                .gap(t.space.small)
+                .pl(t.workflow.list_inset(step.depth, true))
+                .children(step.number.map(|number| {
+                    div()
+                        .flex_shrink_0()
+                        .min_w(t.workflow.list_number)
+                        .text_color(t.text_secondary)
+                        .child(number)
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(design::paragraph(step.text)),
+                )
+        }))
         .into_any_element()
 }
 
@@ -599,6 +701,7 @@ impl ArtifactsView {
 
     fn glance(&self, with_cards: bool, cx: &Context<Self>) -> Option<GroupGlance> {
         let shell = self.shell.upgrade()?;
+        let zone = shell.read(cx).state.local_zone_or_utc();
         let groups = shell.read(cx).groups(cx);
         let group = groups.group.as_ref()?;
         let cards = groups
@@ -611,9 +714,13 @@ impl ArtifactsView {
                 kind: artifact.kind,
                 shared_by: artifact.shared_by.clone(),
                 shared_at: artifact.shared_at,
-                blurb: card_blurb(artifact.kind, &artifact.language, &artifact.content, || {
-                    snippet(&artifact.content)
-                }),
+                blurb: card_blurb(
+                    artifact.kind,
+                    &artifact.language,
+                    &artifact.content,
+                    &zone,
+                    || snippet(&artifact.content),
+                ),
                 two_versions: matches!(artifact.status, DetailStatus::Disputed { .. }),
                 space_label: groups.space_label(&artifact.space),
             })
@@ -875,6 +982,13 @@ impl ArtifactsView {
     ) -> Option<T> {
         let shell = self.shell.upgrade()?;
         Some(read(&shell.read(cx).workspace().artifacts))
+    }
+
+    /// The person's time zone, for a moment a workflow's **Wait** names.
+    fn zone(&self, cx: &Context<Self>) -> LocalZone {
+        self.shell.upgrade().map_or_else(LocalZone::utc, |shell| {
+            shell.read(cx).state.local_zone_or_utc()
+        })
     }
 
     fn build_status(&self, id: &str, cx: &Context<Self>) -> Option<String> {
@@ -1209,6 +1323,7 @@ impl ArtifactsView {
             total,
         } = data;
         let page_count = matching.div_ceil(PAGE_SIZE).max(1);
+        let zone = self.zone(cx);
         let mut filters = h_flex()
             .id("artifact-folders")
             .test_support()
@@ -1387,7 +1502,7 @@ impl ArtifactsView {
                 .gap(t.space.medium)
                 .children(shown.iter().enumerate().map(|(index, artifact)| {
                     // Cards keep their place in the whole list as their id.
-                    artifact_card(artifact, page * PAGE_SIZE + index, now, cx)
+                    artifact_card(artifact, page * PAGE_SIZE + index, now, &zone, cx)
                 }))
                 .into_any_element()
         };
@@ -1821,32 +1936,18 @@ impl ArtifactsView {
                 Err(error) => div().child(error).into_any_element(),
             }
         } else {
-            let preview_role = if artifact.kind.previews_as_source() {
-                gpui_kit::Role::Code
-            } else {
-                gpui_kit::Role::Article
-            };
-            div()
-                .id("artifact-preview")
-                .test_support()
-                .role(preview_role)
-                .aria_label(bounded_reading(&artifact.content))
-                .w_full()
-                .min_w_0()
-                .p(t.space.medium)
-                .sovra_surface(Surface::Subtle, cx)
-                .sovra_text(TextRole::Reading, cx)
-                .child(open_piece_body(
-                    (
-                        "artifact-preview-text",
-                        artifact.updated_at.millis().unsigned_abs(),
-                    ),
-                    artifact.kind,
-                    &artifact.language,
-                    &artifact.content,
-                    cx,
-                ))
-                .into_any_element()
+            open_piece(
+                "artifact-preview",
+                (
+                    "artifact-preview-text",
+                    artifact.updated_at.millis().unsigned_abs(),
+                ),
+                artifact.kind,
+                &artifact.language,
+                &artifact.content,
+                &self.zone(cx),
+                cx,
+            )
         };
         let explanation = if artifact.versions.is_empty() {
             info.explanation.to_owned()
@@ -1862,6 +1963,19 @@ impl ArtifactsView {
                 }
             )
         };
+        // It is tried, changed and turned on in its own place, not here.
+        let open_workflow = (artifact.kind == ArtifactKind::Workflow).then(|| {
+            let workflow = WorkflowId::from(artifact.id.as_str());
+            h_flex().w_full().min_w_0().child(
+                design::primary_button("artifact-open-workflow", "Open workflow", cx)
+                    .icon(Icon::new(kind_icon(ArtifactKind::Workflow)))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Some(shell) = view.shell.upgrade() {
+                            shell.update(cx, |shell, cx| shell.open_workflow(workflow.clone(), cx));
+                        }
+                    })),
+            )
+        });
         // Name and writing lead. Actions and folder controls stay, below the preview,
         // so a short window shows the piece before the button cluster.
         v_flex()
@@ -1960,6 +2074,8 @@ impl ArtifactsView {
                         info.label
                     ))),
             )
+            // Above the steps: a long workflow would push it out of sight.
+            .children(open_workflow)
             .child(body)
             .when(!self.editing, |detail| {
                 detail.child(
@@ -1973,6 +2089,17 @@ impl ArtifactsView {
                 )
             })
             .when(!self.editing, |detail| detail.child(actions))
+            .children(
+                (self.confirm_delete && artifact.kind == ArtifactKind::Workflow).then(|| {
+                    crate::workflow_panel::parts::said(
+                        "artifact-delete-history",
+                        crate::workflow_panel::words::DELETES_THE_HISTORY,
+                        gpui_kit::Role::Note,
+                        crate::workflow_panel::parts::Tone::Plain,
+                        cx,
+                    )
+                }),
+            )
             .children(
                 self.build_status(&artifact.id, cx)
                     .map(|message| {
@@ -2128,31 +2255,18 @@ impl ArtifactsView {
                 })),
             );
         }
-        let preview_role = if artifact.kind.previews_as_source() {
-            gpui_kit::Role::Code
-        } else {
-            gpui_kit::Role::Article
-        };
-        let preview = div()
-            .id("shared-artifact-preview")
-            .test_support()
-            .role(preview_role)
-            .aria_label(bounded_reading(&artifact.content))
-            .w_full()
-            .min_w_0()
-            .p(t.space.medium)
-            .sovra_surface(Surface::Subtle, cx)
-            .sovra_text(TextRole::Reading, cx)
-            .child(open_piece_body(
-                (
-                    "shared-artifact-preview-text",
-                    artifact.shared_at.millis().unsigned_abs(),
-                ),
-                artifact.kind,
-                &artifact.language,
-                &artifact.content,
-                cx,
-            ));
+        let preview = open_piece(
+            "shared-artifact-preview",
+            (
+                "shared-artifact-preview-text",
+                artifact.shared_at.millis().unsigned_abs(),
+            ),
+            artifact.kind,
+            &artifact.language,
+            &artifact.content,
+            &self.zone(cx),
+            cx,
+        );
         v_flex()
             .id("shared-artifact-detail")
             .test_support()
@@ -2404,6 +2518,7 @@ fn artifact_card(
     artifact: &Artifact,
     index: usize,
     now: Timestamp,
+    zone: &LocalZone,
     cx: &mut Context<ArtifactsView>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -2476,9 +2591,13 @@ fn artifact_card(
         )
         .child(render_card_blurb(
             ("artifact-blurb", index),
-            &card_blurb(artifact.kind, &artifact.language, &artifact.content, || {
-                artifact.preview()
-            }),
+            &card_blurb(
+                artifact.kind,
+                &artifact.language,
+                &artifact.content,
+                zone,
+                || artifact.preview(),
+            ),
             cx,
         ))
         .children(unkept.then(|| {

@@ -1201,9 +1201,11 @@ fn atomic_send_chat_submits_multiline_and_bare_skill_with_guards(cx: &mut TestAp
 
 /// A phone asks for a workflow in one message. It goes to Sovra's helper in the chat the
 /// answer names, as if it was typed there: the person sees their words in that chat at
-/// once, and then the helper's plan as a card. The page's own way into Chat leaves the
-/// shortcut waiting in the message box, which is a draft like any other: a message sent
-/// over it is refused in words. The shortcut sent alone opens the page.
+/// once, and then the helper's plan as a card. The page's own way into Chat, pressed here
+/// at the computer, leaves the shortcut waiting in the message box, which is a draft like
+/// any other: a message sent over it is refused in words. The shortcut sent alone opens
+/// the page. Pressed on the phone it is no draft, which `styling/phone_words.rs` goes
+/// through.
 #[gpui_kit::test]
 fn a_phone_asks_for_a_workflow_in_one_message(cx: &mut TestAppContext) {
     use sovra_core::workflow_builder::{Plan, PlanCard, PlanId};

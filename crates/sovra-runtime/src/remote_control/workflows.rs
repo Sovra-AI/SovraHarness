@@ -727,6 +727,7 @@ impl Shared {
             | WorkflowEvent::Runs { .. }
             | WorkflowEvent::MoreRuns { .. }
             | WorkflowEvent::Latest { .. }
+            | WorkflowEvent::SetTimes { .. }
             | WorkflowEvent::Questions { .. }
             | WorkflowEvent::Standing(_) => Went::refused(
                 WhyNot::NotNow,

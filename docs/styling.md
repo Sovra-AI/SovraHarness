@@ -572,6 +572,9 @@ no pane has docking rules of its own.
   `layout.inspector_width`. Below Large the pane covers the chat. **Full
   size** makes a docked pane cover the chat and **Show the chat** puts it
   back.
+- **What it covers is not drawn.** While a pane covers the chat, the chat and the
+  sidebar are left out of the window, so neither the Tab key nor a screen reader
+  goes under it. Closed, or beside the chat again, everything is reached as before.
 - **The keyboard.** A pane the person opened, or one that covers the chat,
   takes the keyboard, and Tab goes on to its controls. A pane that opens by
   itself beside the chat leaves the keyboard in the message box, so a sentence
@@ -608,6 +611,53 @@ impl Render for MyView {
 ```
 
 A missing size is a new semantic token in `design/tokens.rs`, never a literal in a view.
+
+### The keyboard in an area that scrolls
+
+Use this wherever a page, a pane or a list scrolls and holds controls. The Tab
+key goes to a control below the edge as well, and without this nobody sees where
+the keyboard is.
+
+```rust,ignore
+div()
+    .id("my-page")
+    .overflow_y_scroll()
+    .child(
+        v_flex()
+            .child(design::button("save", "Save", cx).on_click(..).map(design::in_sight))
+            .child(div().id("sound").child(Switch::new("sound-on")).map(design::group_in_sight))
+            .child(v_flex().child(label).child(Input::new(&self.name)).child(design::label_in_sight())),
+    )
+    // The last word on the area. It sets `track_scroll` as well.
+    .map(|page| design::follows_keyboard(&self.scroll, page))
+```
+
+- `design::follows_keyboard` lets the area follow. It moves only when the keyboard has just come
+  to something that is not wholly in sight, by as little as shows it, and never for a click or
+  the wheel. It moves at once, with and without `cx.reduce_motion()`. An area inside another one
+  has a line of its own, and what it cannot show it asks of the area around it.
+- A GPUI `List` follows the keyboard by itself. Where it lies in an area that scrolls, wrap it in
+  `design::list_beside_others`, or it forgets what the controls beside it asked for.
+- `design::in_sight` is for a button, and `design::group_in_sight` for whatever holds another kind
+  of control. A text box needs neither: GPUI lets it ask by itself.
+- `design::label_in_sight` keeps the words over a field in sight with it, where both fit.
+- `design::mark_in_sight` is for a picture or a list that holds the keyboard as a whole and moves a
+  mark with the arrow keys. It says where the marked part is.
+
+### When the control with the keyboard goes away
+
+Many buttons are gone once they are pressed: **Dismiss**, **Turn on**, an answer. `keyboard.rs`
+looks after this for the whole window. The area around the button gets the keyboard, never the
+button beside it, so a second Enter sets nothing off. The next Tab goes on from where the button
+was. A view does two things for it:
+
+- An area whose buttons go away tracks a focus handle that is no tab stop, and has an `id`, a role
+  and a name. A screen reader then says the name, for example “Notifications”.
+- Items that take each other’s place, such as the next question where the last one was, are each
+  inside an element with an `id` made from what the item is, not from its place in the list. With
+  the place alone the next item’s button counts as the one that was just pressed, keeps the
+  keyboard, and a second Enter presses it. The rule in short: a row whose button removes it needs
+  an identity of its own.
 
 ### Verification
 

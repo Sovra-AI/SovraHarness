@@ -240,7 +240,10 @@ Closing the window while something runs leaves Sovra running with the access it
 already had. It gives agents nothing new: a step that needs permission waits, and the
 computer's notice about it has no buttons and only opens that agent. Phone
 access that is on keeps Sovra running with no time limit, so paired phones can reach
-this computer with no window open. They keep the same typed actions, allowing a step
+this computer with no window open. A workflow that is on with a set time still to come
+keeps it running too, and starts then as the person turned it on. While every workflow
+is stopped, none keeps it running (test:
+`while_everything_is_stopped_no_set_time_keeps_sovra`). The phones keep the same typed actions, allowing a step
 included, and screen control is refused while no window is open. A password
 typed but not sent is cleared when the person signs in or out with the window closed.
 Plugin and screen pages end with the window, and so does listening through the
@@ -573,7 +576,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
 | Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
 | Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
-| Turn a workflow on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own and the ones that hold passwords, sign-ins or programs that start by themselves. No step sends anything over the network, and no screen starts a run yet ([Workflows](#workflows)) |
+| Turn a workflow on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own and the ones that hold passwords, sign-ins or programs that start by themselves. No step sends anything over the network, and a run starts by a person's press or at the time set in a workflow that is on ([Workflows](#workflows)) |
 
 **Review coverage and evidence limits.**
 The source review covered credential selection/storage, native OAuth, native
@@ -931,11 +934,10 @@ not been exercised on macOS or Windows.
 **The boundary.** A workflow is a saved list of steps. A person turns it on, and from
 then on its steps act with the person's own file access, without a card for each step.
 Its words may be written by a model, and its steps may read files that someone else
-wrote. In this version a person can build a workflow. Turning one on waits for a trial of
-exactly that version that worked. No screen sends the command that starts a run or the
-one that starts a trial, and nothing starts a run at a set time. The app does start the
-service that carries both out, so the rest of this entry is about what that service would
-do.
+wrote. A person can build a workflow, try it, turn it on and run it from its pane.
+Turning one on waits for a trial of exactly that version that worked. A person's press
+starts a run, and so does the time that is set in a workflow that is on, with nobody
+there.
 
 **What a step can do.** Eleven actions exist and none leaves this computer: show a
 notice, write a line in the workflow's chat, save a note and remove it, list files, read
@@ -1021,6 +1023,15 @@ Three of these only put another back and cannot be steps.
   while Sovra is open. After a restart, only a run and a try still know theirs; every other
   act is judged by what is there then. The phone app has to show what it is sent: the
   computer cannot check that it did.
+- **A shortcut is for a person.** A workflow that is on has a name under `/`, and it is no
+  `Skill`: what a model, a schedule or a prompt can find has none of them
+  ([`workflows.rs`](../crates/sovra-core/src/skills/workflows.rs)). The runtime refuses a
+  prompt or a schedule that starts with such a name. The window alone asks for it, for
+  what was typed there or sent from a paired phone. A skill always keeps its name. Tests:
+  `nothing_that_looks_for_a_skill_finds_a_workflow`,
+  `a_model_does_not_start_a_workflow_by_its_shortcut`,
+  `a_schedule_and_a_prompt_do_not_start_a_workflow`,
+  `a_skill_has_the_name_first_whenever_it_comes`.
 - **A run keeps to the version that was turned on.** The desk hands out that version by
   its hash and never the copy being edited. Tests:
   `a_press_is_refused_unless_the_workflow_is_on_and_is_what_the_person_sees`,
@@ -1107,6 +1118,21 @@ Three of these only put another back and cannot be steps.
   hundred in a day. Tests:
   `only_so_many_tries_of_a_workflow_go_at_once_and_a_press_sent_twice_is_not_one_more`,
   `only_so_many_tries_of_a_workflow_start_in_one_day`.
+- **A set time starts what a person turned on, and once.** The time is the event the run is
+  claimed under, so a restart, a clock that is set back or a time asked for twice adds no
+  run. What starts is the version that was turned on, only while it is on, and never for a
+  time before that. Every limit of a press holds, and a stop of everything refuses it.
+  Several missed times are one run
+  ([`timetable.rs`](../crates/sovra-core/src/workflows/timetable.rs),
+  [`set_times.rs`](../crates/sovra-runtime/src/workflow_runs/set_times.rs)). Tests:
+  `a_workflow_starts_at_its_time_as_it_was_turned_on_and_moves_no_screen`,
+  `killed_as_the_start_is_saved_it_does_not_start_again`,
+  `a_clock_that_is_set_back_over_a_time_starts_no_second_run`,
+  `turned_off_a_moment_before_its_time_it_does_not_start`,
+  `a_time_that_comes_while_everything_is_stopped_is_written_down_and_not_lost`.
+  Whoever can set this computer's clock can bring a set time forward. A clock that jumps is
+  watched for a minute before anything starts by it, which helps against a clock that is
+  wrong for a moment and not against a person.
 - **A stop holds from the moment it is asked for**, also while it cannot be saved: the
   run starts nothing, and saving is tried until it works. Tests:
   `a_stop_the_store_does_not_take_is_kept_and_the_run_never_goes_on`,
@@ -1141,6 +1167,38 @@ Three of these only put another back and cannot be steps.
   `a_question_asked_while_a_workflow_is_tried_says_so_behind_the_bell`,
   `a_yes_given_to_a_try_is_no_yes_to_a_real_run_and_the_other_way_round`,
   `a_yes_given_to_a_try_lets_nothing_through_in_a_real_run_on_the_real_database`.
+- **The card that asks says what a yes covers.** It is drawn from the question's own
+  record and never from a sentence of the workflow: what the step does, with its real
+  values, every place in full, what cannot be undone, by when to answer and what happens
+  then. Words that come from the workflow or a file stand in a marked block apart from
+  Sovra's. The answer names the run and the question as they were read, and one that no
+  longer fits does nothing and says so
+  ([`questions.rs`](../crates/sovra-ui/src/workflow_panel/questions.rs)). Tests:
+  `a_yes_or_no_shows_exactly_what_a_yes_does_and_takes_one_press`,
+  `an_answer_that_no_longer_fits_says_so_on_the_card_or_in_its_place`,
+  `a_question_of_a_try_says_so_and_only_there_can_the_wait_be_skipped`,
+  `only_someone_who_may_answer_gets_the_buttons`.
+- **A yes waits until the whole question was on screen.** So does every other answer that
+  lets the run go on: a choice, a form, trying a step again, carrying on. **No** and leaving
+  a step as it is never wait. The card counts as read when both its start and its end have
+  been painted inside what the scrolling area around it leaves in sight, for that exact
+  question (`content`); a changed question starts again. This shows that it was on screen,
+  not that it was read: someone can go from the start to the end in one jump. The check is
+  the window's, not the service's. Tests:
+  `a_long_question_is_read_to_its_end_before_a_yes`,
+  `the_end_of_a_long_question_is_reached_and_answered_by_keyboard_alone`,
+  `a_question_come_upon_from_below_is_read_from_its_start`,
+  `what_was_read_in_one_place_counts_in_the_other_until_the_question_changes`,
+  `only_an_answer_that_lets_the_workflow_go_on_waits`.
+- **A press starts what was on screen, once.** **Try it** and **Run** carry the hash of the
+  version that was drawn and a name made up for that press, so a press that is delivered
+  twice is one run
+  ([`running.rs`](../crates/sovra-ui/src/workflow_panel/pane/running.rs)). Tests:
+  `a_workflow_is_tried_then_turned_on_then_run_each_with_one_press`,
+  `run_waits_while_there_are_changes_that_are_not_in_use`,
+  `no_two_presses_have_one_name`.
+- **Letting workflows run again names the stop that was read.** A newer stop holds. Test:
+  `a_stop_of_everything_says_who_and_is_lifted_by_its_own_name`.
 - **A workflow is turned on only after a trial of exactly that version worked**
   ([`turn_on_blockers`](../crates/sovra-core/src/workflow_desk.rs)). Any change needs a new
   trial. The version last turned on needs none. This holds a person to one look at what the
@@ -1245,10 +1303,10 @@ online or shared folder is treated as an ordinary folder.
 **Not protected in this version:**
 
 - The words of a question, a message and a notice are the workflow's own, and nothing
-  judges what they say. Sovra says which workflow a notice or a question is from. The pane
-  shows a line break or a character that does not show as a mark, and so do the Workflows
-  page and the card with a plan. What stands under a notice's title and a line in the chat
-  are drawn as they are.
+  judges what they say. The card that asks marks them as the workflow's, and Sovra says
+  which workflow a notice or a question is from. The pane shows a line break or a character
+  that does not show as a mark, and so do the Workflows page and the card with a plan. What
+  stands under a notice's title and a line in the chat are drawn as they are.
 - Not every change by the helper that matters is counted as doing more. The words of a
   question, a file name inside the same folder, a second use of an action that names no
   folder, a shorter wait, and two changing steps that trade places are made at once. The
@@ -1276,7 +1334,9 @@ online or shared folder is treated as an ordinary folder.
 - A stop that the store cannot take is in memory only until the store works again. If
   Sovra closes before then, a stop of one run is lost, and that run goes on at the next
   start. A run of a workflow that is off is stopped before anything takes it up again.
-- A paired phone can do what the pane offers, turning on and deleting included. Turning a
+- A paired phone can do what the pane offers: turning on, running, stopping, answering and
+  deleting included. A run, a stop and an answer are recorded with the phone's name (tests:
+  `a_press_on_a_phone_is_the_phones`, `an_answer_from_a_phone_is_the_phones`). Turning a
   workflow on is recorded with the phone's name (test:
   `a_workflow_turned_on_from_a_phone_is_recorded_as_turned_on_there`), and so is turning
   one off, in the runs it stops as well (test:
@@ -1313,8 +1373,7 @@ cut in the middle of a write, and a folder shared from another computer are list
 
 **Not built.** Connected services, web requests, model steps, code steps and devices in a
 workflow; the check that would decide what may leave and to where; marks that follow
-text from outside; putting a step back; starting at a set time; deleting the history of
-one run; and the screens for running, trying, watching and answering. The card says "There is a way
+text from outside; putting a step back; and deleting the history of one run. The card says "There is a way
 back, but Sovra cannot do it for you yet" of a change whose way back is known. None of
 those later parts is assessed here.
 
@@ -1323,5 +1382,6 @@ Evidence: [desk](../crates/sovra-runtime/src/workflow_desk.rs),
 [run service](../crates/sovra-runtime/src/workflow_runs.rs),
 [action runner](../crates/sovra-runtime/src/workflow_actions/mod.rs),
 [helper tools](../crates/sovra-adk/src/workflows.rs),
-[pane](../crates/sovra-ui/src/workflow_panel/pane.rs).
+[pane](../crates/sovra-ui/src/workflow_panel/pane.rs),
+[question card](../crates/sovra-ui/src/workflow_panel/questions.rs).
 

@@ -10,8 +10,14 @@
 
 pub(crate) use sovra_core::shown_words::{has_hidden, visible};
 use sovra_core::workflow_desk::{KeptWhy, NextStep, VersionRow, WorkflowRow, WorkflowView};
-use sovra_core::workflows::{Sentence, StepId, in_quotes};
+use sovra_core::workflow_runs::LatestRun;
+use sovra_core::workflows::{Sentence, StartedBy, StepId, in_quotes};
 use sovra_core::{LocalZone, Timestamp};
+
+/// Said wherever a workflow can be deleted, before the last press.
+pub(crate) const DELETES_THE_HISTORY: &str = "The history of its runs is deleted too. The files, \
+                                              folders and notes they made stay, and so does its \
+                                              chat.";
 
 /// "3 things", "1 thing".
 fn things(count: usize) -> String {
@@ -64,6 +70,55 @@ pub(crate) fn row_marks(row: &WorkflowRow) -> Vec<&'static str> {
         marks.push(next.words());
     }
     marks
+}
+
+/// What a list row says while something of its workflow is going.
+pub(crate) fn going_word(latest: &LatestRun) -> Option<&'static str> {
+    if latest.needs_you {
+        Some("Needs you")
+    } else if latest.going == 0 {
+        None
+    } else if latest.going == 1 && latest.last.in_progress && latest.last.trial {
+        Some("Being tried")
+    } else {
+        Some("Running")
+    }
+}
+
+/// When a workflow last ran and how that ended. `None` while its newest run
+/// is still going, which [`going_word`] says.
+pub(crate) fn last_run_words(latest: &LatestRun, zone: &LocalZone) -> Option<String> {
+    let last = &latest.last;
+    if last.in_progress {
+        return None;
+    }
+    let what = if last.trial { "Last try" } else { "Last run" };
+    let when = last
+        .started_at
+        .map_or_else(String::new, |at| format!(" {}", when_words(zone, at)));
+    Some(format!("{what}{when}. {}", last.status))
+}
+
+/// Who or what started a run, when, and how long it took: "You started it.
+/// Today · 14:05. It took 3 seconds."
+pub(crate) fn run_words(
+    started_by: Option<&StartedBy>,
+    started_at: Option<Timestamp>,
+    ended_at: Option<Timestamp>,
+    zone: &LocalZone,
+) -> String {
+    let mut said: Vec<String> = Vec::new();
+    said.extend(started_by.map(|by| match started_at {
+        Some(started) => by.words_at(started, zone),
+        None => by.words(),
+    }));
+    if let Some(started) = started_at {
+        said.push(format!("{}.", when_words(zone, started)));
+        if let Some(ended) = ended_at {
+            said.push(format!("It took {}.", took_words(started, ended)));
+        }
+    }
+    said.join(" ")
 }
 
 /// Everything a list row says, as one sentence for a screen reader and a phone.
@@ -125,6 +180,33 @@ pub(crate) fn when_words(zone: &LocalZone, at: Timestamp) -> String {
         .and_then(|(_, rest)| rest.get(..5))
         .unwrap_or_default();
     format!("{} · {clock}", zone.day_words(at))
+}
+
+/// How long something took, in the two largest parts that say it: "3
+/// seconds", "1 hour and 5 minutes".
+pub(crate) fn took_words(from: Timestamp, to: Timestamp) -> String {
+    let seconds = to.0.saturating_sub(from.0) / 1000;
+    if seconds < 1 {
+        return "less than a second".to_owned();
+    }
+    let parts = [
+        (seconds / 86_400, "day"),
+        (seconds / 3_600 % 24, "hour"),
+        (seconds / 60 % 60, "minute"),
+        (seconds % 60, "second"),
+    ];
+    let first = parts.iter().position(|(count, _)| *count > 0);
+    let said: Vec<String> = parts
+        .iter()
+        .skip(first.unwrap_or(0))
+        .take(2)
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, unit)| {
+            let many = if *count == 1 { "" } else { "s" };
+            format!("{count} {unit}{many}")
+        })
+        .collect();
+    said.join(" and ")
 }
 
 /// How one line of a suggestion differs from the workflow as it is.
@@ -355,6 +437,22 @@ mod tests {
         );
         assert_eq!(numbered(&after[2]), "2. Do: move the file.");
         assert_eq!(numbered(&after[0]), "When I press Run.");
+    }
+
+    #[test]
+    fn how_long_a_run_took_is_said_in_its_two_largest_parts() {
+        for (ms, said) in [
+            (-5, "less than a second"),
+            (999, "less than a second"),
+            (1_000, "1 second"),
+            (61_000, "1 minute and 1 second"),
+            (120_000, "2 minutes"),
+            (3_600_000 + 5 * 60_000 + 9_000, "1 hour and 5 minutes"),
+            (3_605_000, "1 hour"),
+            (2 * 86_400_000 + 3_600_000, "2 days and 1 hour"),
+        ] {
+            assert_eq!(took_words(Timestamp(100), Timestamp(100 + ms)), said);
+        }
     }
 
     #[test]

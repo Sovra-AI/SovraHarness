@@ -33,8 +33,8 @@ use sovra_core::{Command, Event};
 use sovra_ui::design;
 
 use super::workflow_building::{
-    Desk, MODES, Model, SIZES, add, box_of, check_fits, desk, frames, label, press, press_box,
-    reveal, settle, show_flow, step, stop, tab_reaches, there, unfinished, wait, wheel,
+    Desk, MODES, Model, SIZES, add, box_of, check_fits, desk, frames, label, out_of_sight, press,
+    press_box, reveal, settle, show_flow, step, stop, tab_reaches, there, unfinished, wait, wheel,
 };
 use super::workflow_sample::{act, ask, blank, branch, say, text};
 
@@ -87,7 +87,7 @@ fn sentence(model: &Model, name: &str) -> String {
         .clone()
 }
 
-fn value(window: &Window, id: &str) -> String {
+pub(super) fn value(window: &Window, id: &str) -> String {
     window
         .find(id.to_owned())
         .value()
@@ -96,7 +96,7 @@ fn value(window: &Window, id: &str) -> String {
 }
 
 /// Replaces what a text box holds, without leaving it.
-fn type_into(window: &mut Window, cx: &mut App, id: &str, words: &str) {
+pub(super) fn type_into(window: &mut Window, cx: &mut App, id: &str, words: &str) {
     window.click(id.to_owned(), cx);
     window.press("secondary-a", cx);
     window.press("backspace", cx);
@@ -112,7 +112,7 @@ fn fill(window: &mut Window, cx: &mut App, id: &str, words: &str) {
 }
 
 /// Shows the Steps tab, as a person does in a pane that opened on the picture.
-fn show_steps(desk: &Desk, cx: &mut TestAppContext) {
+pub(super) fn show_steps(desk: &Desk, cx: &mut TestAppContext) {
     desk.with(cx, |window, cx| press(window, "workflow-tab-steps", cx));
     desk.with(cx, |window, _| {
         assert!(there(window, "workflow-steps-list"));
@@ -120,7 +120,7 @@ fn show_steps(desk: &Desk, cx: &mut TestAppContext) {
 }
 
 /// Opens a step from its line in the step list.
-fn open_from_list(desk: &Desk, cx: &mut TestAppContext, name: &str) {
+pub(super) fn open_from_list(desk: &Desk, cx: &mut TestAppContext, name: &str) {
     let line = format!("workflow-steps-sentence-{name}");
     desk.with(cx, |window, cx| window.click(line, cx));
     desk.with(cx, |window, _| {
@@ -270,11 +270,13 @@ fn the_list_is_shown_first_where_the_picture_reads_badly_and_the_choice_is_kept(
                 // Which one is showing is said in words, not by colour alone.
                 assert!(label(window, shown).ends_with(". Showing"), "{where_}");
                 assert!(!label(window, other).ends_with(". Showing"), "{where_}");
-                // There is no tab for runs: nothing shows a run yet.
-                assert!(!there(window, "workflow-tab-runs"), "{where_}");
                 check_fits(
                     window,
-                    &["workflow-tab-flow", "workflow-tab-steps"],
+                    &[
+                        "workflow-tab-flow",
+                        "workflow-tab-steps",
+                        "workflow-tab-runs",
+                    ],
                     &where_,
                 );
                 // What is shown has room: it is never squeezed to a strip.
@@ -926,6 +928,66 @@ fn a_step_is_added_from_the_list_and_from_the_picture_through_one_chooser(cx: &m
 // ---------------------------------------------------------------------------
 // Leaving the editor
 // ---------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn the_keyboard_never_goes_out_of_sight_in_the_smallest_window(cx: &mut TestAppContext) {
+    // Each part with its fields and lists: a file and two folders, a question
+    // and what is still blank.
+    let mv = act(
+        "mv",
+        BuiltinAction::FilesMove,
+        &[
+            ("file", text("invoice.pdf")),
+            ("from", blank("Which folder?")),
+            ("into", blank("Where to?")),
+        ],
+    );
+    let parts = [
+        ("note", note("note")),
+        ("sure", ask("sure", "Carry on?")),
+        ("mv", mv),
+        ("pause", wait("pause")),
+    ];
+    let round = |desk: &Desk, what: &str, at_least: usize, cx: &mut TestAppContext| {
+        for key in ["tab", "shift-tab"] {
+            let (came_to, hidden) = desk.with(cx, |window, cx| {
+                out_of_sight(window, "workflow-pane", key, 70, cx)
+            });
+            assert!(hidden.is_empty(), "{what}: {hidden:#?}");
+            assert!(
+                came_to >= at_least,
+                "{what}: {key} came to {came_to} controls"
+            );
+        }
+    };
+    let small = (640., 420., 200);
+    for (name, one) in parts {
+        let desk = desk(cx, small, ThemeMode::Light);
+        desk.open(cx, &Model::new("w1", "Morning summary", &[add(0, one)]));
+        show_flow(&desk, cx);
+        round(&desk, "the picture", 8, cx);
+        show_steps(&desk, cx);
+        round(&desk, "the steps", 8, cx);
+        desk.with(cx, |window, cx| {
+            press(window, format!("workflow-steps-sentence-{name}"), cx);
+        });
+        desk.with(cx, |window, _| {
+            assert!(there(window, "workflow-step-editor"), "{name} opens");
+        });
+        round(&desk, name, 12, cx);
+        desk.with(cx, |window, _| window.remove_window());
+    }
+
+    // What a new step can do is a list that scrolls inside the pane.
+    let desk = desk(cx, small, ThemeMode::Dark);
+    desk.open(cx, &Model::new("w1", "Morning summary", &[]));
+    show_steps(&desk, cx);
+    desk.with(cx, |window, cx| {
+        press(window, ("workflow-steps-add", 0usize), cx);
+    });
+    round(&desk, "a new step", 20, cx);
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+}
 
 #[gpui_kit::test]
 fn another_step_asks_nothing_and_close_asks_once_about_text_that_cannot_be_saved(
@@ -1605,13 +1667,13 @@ fn a_folder_found_after_the_workflow_was_closed_changes_nothing(cx: &mut TestApp
 const PHONE: DeviceId = DeviceId([9; 32]);
 
 /// One request from a paired phone, answered the way the phone receives it,
-/// and what the window sent to the desk before it answered.
-fn phone(
+/// and what the window sent before it answered.
+pub(super) fn phone(
     desk: &Desk,
     cx: &mut TestAppContext,
     revision: Option<&str>,
     request: UiRequest,
-) -> (Json, Vec<DeskCommand>) {
+) -> (Json, Vec<Command>) {
     desk.events
         .send_blocking(Event::RemoteControl(Box::new(RemoteEvent::UiRequest {
             generation: PHONE,
@@ -1632,8 +1694,7 @@ fn phone(
                     result.unwrap_or_else(|failure| panic!("the phone was refused: {failure:?}"));
                 return (reply, sent);
             }
-            Command::WorkflowDesk(command) => sent.push(command),
-            _ => {}
+            command => sent.push(command),
         }
     }
 }
@@ -1641,6 +1702,17 @@ fn phone(
 /// The phone presses the control with this name, against a fresh look.
 /// Returns what that sent to the desk.
 fn phone_presses(desk: &Desk, cx: &mut TestAppContext, name: &str) -> Vec<DeskCommand> {
+    phone_sends(desk, cx, name)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::WorkflowDesk(command) => Some(command),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The same, with everything that was sent.
+pub(super) fn phone_sends(desk: &Desk, cx: &mut TestAppContext, name: &str) -> Vec<Command> {
     let (look, _) = phone(desk, cx, None, UiRequest::Inspect {});
     let target = look["elements"]
         .as_array()
@@ -1657,12 +1729,12 @@ fn phone_presses(desk: &Desk, cx: &mut TestAppContext, name: &str) -> Vec<DeskCo
         look["revision"].as_str(),
         UiRequest::Click { target },
     );
-    sent.extend(desk.sent());
+    sent.extend(std::iter::from_fn(|| desk.commands.try_recv().ok()));
     sent
 }
 
 /// The phone called "Test phone" connects.
-fn connect_phone(desk: &Desk, cx: &mut TestAppContext) {
+pub(super) fn connect_phone(desk: &Desk, cx: &mut TestAppContext) {
     desk.events
         .send_blocking(Event::RemoteControl(Box::new(RemoteEvent::State(
             RemoteState {
@@ -1858,6 +1930,69 @@ fn what_just_appeared_is_brought_into_view_in_a_short_pane(cx: &mut TestAppConte
             );
             window.remove_window();
         });
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+    }
+}
+
+/// The end of a long step has its own way back. When it has to ask first, the
+/// question is where the person can see it.
+#[gpui_kit::test]
+fn a_step_is_closed_from_its_end_too(cx: &mut TestAppContext) {
+    for size in SIZES {
+        let where_ = format!("{size:?}");
+        let desk = desk(cx, size, ThemeMode::Dark);
+        let model = Model::new(
+            "w1",
+            "Morning summary",
+            &[add(0, wait("pause")), add(1, stop("end"))],
+        );
+        desk.open(cx, &model);
+        show_steps(&desk, cx);
+        desk.with(cx, |window, cx| {
+            reveal(window, "workflow-pane", "workflow-steps-sentence-pause", cx);
+            window.click("workflow-steps-sentence-pause", cx);
+        });
+        desk.with(cx, |window, cx| {
+            reveal_in_editor(window, "workflow-step-wait-for", cx);
+            type_into(window, cx, "workflow-step-wait-for", "soon");
+        });
+        desk.with(cx, |window, cx| {
+            reveal_in_editor(window, "workflow-step-done", cx);
+            assert_eq!(
+                label(window, "workflow-step-done"),
+                "Done with this step",
+                "{where_}"
+            );
+            window.click("workflow-step-done", cx);
+        });
+        desk.with(cx, frames);
+        desk.with(cx, |window, cx| {
+            let pane = window.find("workflow-pane").bounds();
+            let asked = window.find("workflow-step-leave").bounds();
+            assert!(
+                asked.top() >= pane.top() - px(1.) && asked.top() < pane.bottom() - px(40.),
+                "the question is out of sight at {where_}: {asked:?} in {pane:?}"
+            );
+            reveal_in_editor(window, "workflow-step-leave-yes", cx);
+            window.click("workflow-step-leave-yes", cx);
+        });
+        desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-step-editor"), "{where_}");
+        });
+        // With nothing to ask, it closes at once.
+        desk.with(cx, |window, cx| {
+            reveal(window, "workflow-pane", "workflow-steps-sentence-pause", cx);
+            window.click("workflow-steps-sentence-pause", cx);
+        });
+        desk.with(cx, |window, cx| {
+            reveal_in_editor(window, "workflow-step-done", cx);
+            window.click("workflow-step-done", cx);
+        });
+        desk.with(cx, |window, _| {
+            assert!(!there(window, "workflow-step-editor"), "{where_}");
+            window.remove_window();
+        });
+        assert_eq!(desk.sent(), [], "{where_}");
         cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
     }
 }

@@ -21,6 +21,7 @@ use sovra_core::workflows::{RunCursor, RunId, WorkflowId};
 use tokio::sync::oneshot;
 
 use super::SHUT_DOWN;
+use super::set_times::{DueStart, DueWent};
 
 /// What reaches the service.
 pub(super) enum Message {
@@ -30,6 +31,16 @@ pub(super) enum Message {
         reply: Option<oneshot::Sender<WorkflowEvent>>,
     },
     Read(Read),
+    /// The set time of a workflow has come. Only [`super::set_times`] sends
+    /// this, and it is no person's.
+    Due {
+        due: DueStart,
+        reply: oneshot::Sender<DueWent>,
+    },
+    /// A workflow did not start at its time, and that is written down.
+    NotStarted {
+        workflow: WorkflowId,
+    },
 }
 
 pub(super) type Reply<T> = oneshot::Sender<Result<T, RunsNotRead>>;

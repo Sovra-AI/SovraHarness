@@ -29,7 +29,7 @@ use sovra_core::workflows::{
     WorkflowId, WorkflowStore, builtin_actions,
 };
 use sovra_core::{AgentConfig, Command, Event, MemoryStore};
-use sovra_runtime::workflows::DriverSettings;
+use sovra_runtime::workflows::{DriverSettings, WorkflowClock};
 use sovra_runtime::{
     Client, RuntimeServices, WorkflowActions, WorkflowServices, WorkflowStoreGiver,
     WorkflowStoreTaker, workflow_store_handoff,
@@ -39,6 +39,7 @@ use crate::workflow_desk::{DiskStore, Events, pause, recv, stop, wait_ready};
 use crate::workflows::support::{Disk, Life, Store};
 
 mod history;
+mod set_times;
 
 // ---------------------------------------------------------------------------
 // A runner that does what it is told and writes down what it was asked
@@ -173,6 +174,8 @@ struct Computer {
     disk: Arc<Disk>,
     script: Arc<Script>,
     settings: DriverSettings,
+    /// The clock workflows go by. `None` is the computer's own.
+    clock: Option<WorkflowClock>,
     /// Where workflows themselves are kept, when they are to outlive a
     /// runtime too.
     saved: Option<(tempfile::TempDir, Arc<DiskStore>)>,
@@ -184,6 +187,7 @@ impl Computer {
             disk: Arc::new(Disk::default()),
             script: Arc::new(Script::default()),
             settings: settings(),
+            clock: None,
             saved: None,
         }
     }
@@ -258,6 +262,7 @@ impl Computer {
                         Arc::clone(&self.script) as Arc<dyn ActionRunner>
                     ),
                     settings: self.settings,
+                    clock: self.clock.clone(),
                 }),
                 ..RuntimeServices::default()
             },

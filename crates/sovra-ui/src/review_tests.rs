@@ -71,6 +71,52 @@ mod tests {
         );
     }
 
+    /// A phone's message can arrive before the draft of a chat just opened is drawn.
+    #[gpui_kit::test]
+    fn a_phones_message_takes_the_place_of_its_words_before_they_are_drawn(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::remote_control_view::{execute_send_chat, set_remote_input};
+        let (window, shell, _commands) = open(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.send_prompt_text("Hello", window, cx));
+            let first = shell.read(cx).state.session_id.clone();
+            for (by_phone, typed) in [(true, ""), (false, ""), (true, "x")] {
+                set_remote_input(by_phone, cx);
+                shell.update(cx, |shell, cx| {
+                    shell.offer_words("/write ", window, cx);
+                    set_remote_input(false, cx);
+                    if !typed.is_empty() {
+                        shell.composer_input.update(cx, |input, cx| {
+                            input.insert(typed, window, cx);
+                        });
+                    }
+                    shell.start_new_chat(window, cx);
+                });
+                window.render_frame(cx);
+                shell.update(cx, |shell, cx| shell.select_thread(&first, cx));
+                assert_eq!(
+                    shell.read(cx).pending_composer_text.as_deref(),
+                    Some(format!("/write {typed}").as_str()),
+                    "the draft waits for the next frame"
+                );
+                let sent =
+                    execute_send_chat(&shell, Some(&first), "Other words", false, window, cx);
+                window.render_frame(cx);
+                if by_phone && typed.is_empty() {
+                    assert!(sent.is_ok(), "nobody typed what waited");
+                    assert_eq!(composer(&shell, cx), "", "and it does not come back");
+                } else {
+                    let failure = sent.err().expect("somebody's words waited");
+                    assert!(failure.message.contains("draft"), "{}", failure.message);
+                    assert_eq!(composer(&shell, cx), format!("/write {typed}"));
+                }
+                shell.update(cx, |shell, cx| shell.clear_composer(window, cx));
+            }
+        })
+        .unwrap();
+    }
+
     #[gpui_kit::test]
     fn unsent_words_stay_with_their_conversation(cx: &mut TestAppContext) {
         let (window, shell, _commands) = open(cx);

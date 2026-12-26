@@ -374,7 +374,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if message != typed {
-            self.fill_composer_draft(message, window, cx);
+            // It holds what was typed: nothing is lost, and nothing else asks.
+            self.rewrite_words(message, window, cx);
         }
         self.focus_message_box(window, cx);
     }

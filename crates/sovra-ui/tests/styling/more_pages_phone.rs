@@ -9,7 +9,7 @@
 //! - `Models` holds **Your chat AI** and **Browse all models**; the sidebar, and so
 //!   the **More** menu, has no separate page for the chat AI.
 //! - `Workflows` says what a workflow is, offers **Describe a task in chat**, says how
-//!   one is built, and that running one is not in this version.
+//!   one is built, and what can be done with it then.
 //! - Interactive controls (including `Team` member cards, `Schedules` rows, `Skills` cards,
 //!   and `Artifacts` tabs) stay visible, distinct, and tappable on phones.
 //! - Remote-only OS file pickers (`Training -> Use a text file`, `Knowledge -> Add folders`,
@@ -268,10 +268,10 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
                     .is_some_and(|els| els.iter().any(|el| {
                         el["role"] == "Note"
                             && el["label"].as_str().is_some_and(|label| {
-                                label.contains("cannot be run from the screen yet")
+                                label.contains("starts by itself once it is on")
                             })
                     })),
-                "Workflows does not say what this version cannot do: {}",
+                "Workflows does not say what this version can do: {}",
                 names(&view)
             );
             assert!(

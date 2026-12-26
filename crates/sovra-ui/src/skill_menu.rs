@@ -12,7 +12,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div,
 };
 use sovra_core::NavTab;
-use sovra_core::skills::{Skill, SkillAction, SkillKind, slash_query};
+use sovra_core::skills::{Offered, SkillAction, SkillKind};
 
 use crate::design::{self, SovraStyled as _, TextRole};
 use crate::shell::Shell;
@@ -46,6 +46,8 @@ pub(crate) struct MenuState {
     pub(crate) selected: usize,
     pub(crate) dismissed: bool,
     pub(crate) notice: Option<String>,
+    /// A button's words that would take the place of an unsent message.
+    pub(crate) offered: Option<crate::unsent::Offered>,
     pub(crate) connector_installing: std::collections::BTreeSet<sovra_core::skills::ConnectorId>,
     pub(crate) connector_errors:
         std::collections::BTreeMap<sovra_core::skills::ConnectorId, String>,
@@ -55,9 +57,9 @@ pub(crate) struct MenuState {
 }
 
 impl Shell {
-    /// The skills the slash menu offers, borrowed from the catalogue: this runs on
-    /// every key press and every frame, so nothing is copied.
-    pub(crate) fn skill_matches(&self, cx: &gpui_kit::App) -> Option<Vec<&Skill>> {
+    /// The skills and workflows the slash menu offers, borrowed from the catalogue: this
+    /// runs on every key press and every frame, so nothing is copied.
+    pub(crate) fn skill_matches(&self, cx: &gpui_kit::App) -> Option<Vec<Offered<'_>>> {
         if self.skill_menu.dismissed || self.skill_menu.help.is_some() {
             return None;
         }
@@ -70,9 +72,14 @@ impl Shell {
         {
             return None;
         }
-        let text = input.value();
-        let query = slash_query(&text, input.cursor())?;
-        Some(self.skills.search(query))
+        self.skills.menu(&input.value(), input.cursor())
+    }
+
+    /// The line the slash menu stands on, which is what Enter and Tab take.
+    pub(crate) fn chosen_under_slash(&self, cx: &gpui_kit::App) -> Option<Offered<'_>> {
+        let offered = self.skill_matches(cx)?;
+        let last = offered.len().checked_sub(1)?;
+        Some(offered[self.skill_menu.selected.min(last)])
     }
 
     /// The first word can also be a helper's handle. Preserve its routing
@@ -162,7 +169,7 @@ impl Shell {
         let draft = format!("{draft}{rest}");
         if matches!(self.state.projects.book.reference(&draft), Some(Ok((id, question))) if question == rest.trim() && self.state.projects.book.get(&id).is_some_and(|p| p.name == name))
         {
-            self.fill_composer_draft(&format!("{shortcut}{draft}"), window, cx);
+            self.rewrite_words(&format!("{shortcut}{draft}"), window, cx);
         } else {
             self.skill_menu.dismissed = true;
             self.skill_menu.notice = Some(
@@ -202,18 +209,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(matches) = self.skill_matches(cx) else {
-            return false;
-        };
-        let Some(name) = matches
-            .get(
-                self.skill_menu
-                    .selected
-                    .min(matches.len().saturating_sub(1)),
-            )
-            .map(|skill| skill.name.clone())
-        else {
-            return false;
+        let name = match self.chosen_under_slash(cx) {
+            None => return false,
+            Some(Offered::Workflow(workflow)) => {
+                let name = workflow.name.clone();
+                self.stage_workflow_shortcut(&name, window, cx);
+                return true;
+            }
+            Some(Offered::Skill(skill)) => skill.name.clone(),
         };
         // A fully typed project shortcut is already a complete request.
         // Partial names and Tab still autocomplete without invoking the action.
@@ -256,12 +259,22 @@ impl Shell {
             self.open_plugin_workspace(plugin_id.clone(), cx);
             return;
         }
-        if skill.kind == SkillKind::Procedure {
-            self.state.set_room(sovra_core::teams::TeamRoom::ordinary());
-        }
-        let draft = format!("/{} {arguments}", skill.name);
+        let procedure = skill.kind == SkillKind::Procedure;
+        let name = skill.name.clone();
         self.select_tab(NavTab::Chat, cx);
-        self.fill_composer_draft(&draft, window, cx);
+        // A shortcut with no words of its own is for what is typed already.
+        let typed = self.draft_in_the_box(cx);
+        let arguments = if arguments.is_empty() && !self.nobody_typed_the_draft(cx) {
+            crate::unsent::written(&typed)
+        } else {
+            arguments
+        };
+        let draft = format!("/{name} {arguments}");
+        if procedure {
+            self.offer_words_to_sovra(&draft, window, cx);
+        } else {
+            self.offer_words(&draft, window, cx);
+        }
         self.composer_input
             .read(cx)
             .focus_handle(cx)
@@ -377,8 +390,20 @@ impl Shell {
         }
         self.pending_helper_setup = None;
         self.skill_menu.notice = None;
+        // It is sent at once, so what somebody is writing meanwhile steps aside for it.
+        let writing = self.draft_in_the_box(cx);
+        let free = self.phone_words.free(&self.state.session_id, &writing);
+        let chat = self.state.session_id.clone();
+        self.pending_composer_text = None;
+        self.clear_composer(window, cx);
         self.stage_skill(&command, prompt, window, cx);
         self.submit_composer(window, cx);
+        if !writing.trim().is_empty()
+            && self.state.session_id == chat
+            && self.composer_input.read(cx).value().is_empty()
+        {
+            self.put_words(&writing, free, window, cx);
+        }
     }
 
     /// [`Self::run_skill_action`] for a shortcut typed in Code's own message box.
@@ -394,11 +419,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let writing = self.composer_input.read(cx).value().to_string();
+        let free = self.phone_words.free(&self.state.session_id, &writing);
         self.skill_menu.notice = None;
         self.run_skill_action(action, arguments, window, cx);
         let said = self.skill_menu.notice.take();
         if !writing.is_empty() && self.composer_input.read(cx).value().is_empty() {
             self.fill_composer_draft(&writing, window, cx);
+            self.phone_words.put(&self.state.session_id, &writing, free);
         }
         match said {
             Some(said) if self.state.active_tab == NavTab::Code => {
@@ -456,7 +483,7 @@ impl Shell {
                 | SkillAction::TryHelperFirst
                 | SkillAction::LabelTeaching
         ) {
-            self.fill_composer_draft(arguments, window, cx);
+            self.rewrite_words(arguments, window, cx);
         }
         match action {
             SkillAction::Dictate => self.voice_skill(false, arguments, window, cx),
@@ -756,7 +783,7 @@ impl Shell {
                     &models.read(cx).services,
                     arguments,
                 );
-                self.fill_composer_draft("", window, cx);
+                self.clear_composer(window, cx);
                 self.select_tab(NavTab::Chat, cx);
                 self.persist_active_thread(cx);
                 self.refresh(cx);
@@ -808,6 +835,8 @@ impl Shell {
                     self.plugins.begin_chrome_install();
                     cx.notify();
                 } else {
+                    // The words are sent, so they leave the message box.
+                    self.clear_composer(window, cx);
                     self.select_tab(NavTab::Chat, cx);
                     self.send_prompt_text(request, window, cx);
                 }
@@ -921,7 +950,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if key == "escape" && self.skill_menu.help.take().is_some() {
+        // Escape keeps the message that a button's words would have replaced.
+        if key == "escape"
+            && (self.skill_menu.help.take().is_some() || self.skill_menu.offered.take().is_some())
+        {
             cx.stop_propagation();
             window.prevent_default();
             cx.notify();
@@ -1038,7 +1070,18 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                             }))
                     }),
             )
-            .children(matches.into_iter().enumerate().map(|(index, skill)| {
+            .children(matches.into_iter().enumerate().map(|(index, offered)| {
+                let skill = match offered {
+                    Offered::Skill(skill) => skill,
+                    Offered::Workflow(workflow) => {
+                        return crate::workflow_shortcuts::menu_line(
+                            workflow,
+                            index,
+                            index == selected,
+                            cx,
+                        );
+                    }
+                };
                 let name = skill.name.clone();
                 design::button(("skill-command", index), "", cx)
                     .ghost()
@@ -1060,6 +1103,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.choose_skill(&name, window, cx);
                     }))
+                    .into_any_element()
             })),
     )
 }
@@ -1073,7 +1117,7 @@ mod tests {
     use gpui_kit::component::{Root, Theme, ThemeMode};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, px, size};
-    use sovra_core::{Command, models::InterfaceScale};
+    use sovra_core::{Command, models::InterfaceScale, skills::Skill};
     use sovra_runtime::Client;
 
     fn viewport(width: f32, height: f32) -> gpui_kit::Size<gpui_kit::Pixels> {
@@ -2517,7 +2561,10 @@ for two";
         let expected = shell.read_with(cx, |shell, cx| {
             let matches = shell.skill_matches(cx).unwrap();
             assert_eq!(shell.skill_menu.selected, matches.len() - 1);
-            format!("/{} ", matches.last().unwrap().name)
+            let Some(Offered::Skill(last)) = matches.last() else {
+                panic!("the last line is a skill");
+            };
+            format!("/{} ", last.name)
         });
         cx.simulate_keystrokes(window.into(), "tab");
         shell.read_with(cx, |shell, cx| {
@@ -2780,6 +2827,13 @@ for two";
             click_visible(window, ("skill-try-example", service_index), cx);
             window.render_frame(cx);
             assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
+            assert_eq!(
+                shell.read(cx).composer_input.read(cx).value().as_ref(),
+                "Keep my unfinished question",
+                "an example does not write over it"
+            );
+            window.click(("composer-unsent", 2_usize), cx);
+            window.render_frame(cx);
             assert_eq!(
                 shell.read(cx).composer_input.read(cx).value().as_ref(),
                 service_copy.sample_draft

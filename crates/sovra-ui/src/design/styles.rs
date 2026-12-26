@@ -217,8 +217,13 @@ pub(crate) fn text_with_slash_pills(prefix: &str, text: &str, cx: &App) -> Div {
             );
         }
         if !piece.is_empty() {
+            // A long piece wraps in the width there is. Without a width of its
+            // own it would run on past the edge.
             children.push(
                 div()
+                    .min_w_0()
+                    .max_w_full()
+                    .whitespace_normal()
                     .child(SharedString::from(piece.to_string()))
                     .into_any_element(),
             );
@@ -325,4 +330,49 @@ pub fn page_header(
                         .id("page-description"),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::component::Root;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, Context, IntoElement, Render, Window, px, size};
+    use sovra_runtime::Client;
+
+    use super::*;
+
+    const LONG: &str = "Build a workflow by hand, try it and see what each step would do, then \
+                        turn it on and run it whenever you like. Say /workflow to start.";
+
+    struct Narrow;
+
+    impl Render for Narrow {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(300.)).child(
+                div()
+                    .id("narrow")
+                    .test_support()
+                    .w_full()
+                    .sovra_text(TextRole::Body, cx)
+                    .child(text_with_slash_pills("narrow", LONG, cx)),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_long_text_with_a_shortcut_wraps_in_the_width_there_is(cx: &mut gpui_kit::TestAppContext) {
+        let (client, _, _) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let window = cx.open_window(size(px(600.), px(400.)), |window, cx| {
+            let view = cx.new(|_| Narrow);
+            Root::new(view, window, cx)
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // One line would be cut off at the edge of the box.
+            let height = window.find("narrow").bounds().size.height;
+            assert!(height > px(80.), "{height:?}");
+        })
+        .expect("the window is open");
+    }
 }

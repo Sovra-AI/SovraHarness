@@ -1,0 +1,206 @@
+//! The names workflows have under `/`.
+//!
+//! The desk gives them, because it is the only writer of what is kept with a workflow, and
+//! tells the skills which workflows have one. The skills tell the desk which names are
+//! theirs: a skill always wins, also one that comes later.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use sovra_core::skills::{Naming, Shortcuts, Standing, WorkflowSkill, name_workflows};
+use sovra_core::workflow_desk::{InUse, version_in_use};
+use sovra_core::workflows::{When, WorkflowId, sentences};
+use tokio::sync::watch;
+
+use super::Worker;
+
+/// How many deleted workflows are remembered while Sovra is open, so that their name says
+/// that they are gone.
+const DELETED_REMEMBERED: usize = 50;
+
+/// The desk's end of what it and the skills tell each other.
+pub(crate) struct ShortcutLink {
+    /// Every name and alias of a skill, once they have been read.
+    taken: watch::Receiver<Option<BTreeSet<String>>>,
+    shown: watch::Sender<Arc<Vec<WorkflowSkill>>>,
+}
+
+impl ShortcutLink {
+    /// The two ends.
+    pub(crate) fn pair() -> (crate::skills::Shortcuts, Self) {
+        let (told, taken) = watch::channel(None);
+        let (shown, workflows) = watch::channel(Arc::default());
+        (
+            crate::skills::Shortcuts {
+                taken: told,
+                workflows,
+            },
+            Self { taken, shown },
+        )
+    }
+
+    /// Waits until the skills' names are others. Never, once there are no skills any more.
+    pub(super) async fn others_taken(&mut self) {
+        if self.taken.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// What a version in use says of itself. It never changes, so it is read once.
+pub(super) struct Read {
+    of: InUse,
+    title: String,
+    by_itself: bool,
+    does: Vec<String>,
+    more: usize,
+    /// Why it cannot be run, when it cannot even be read.
+    broken: Option<String>,
+}
+
+impl Worker {
+    /// Gives every workflow that was ever turned on its name, and tells the skills when
+    /// anything they show has changed.
+    pub(super) async fn name_shortcuts(&mut self) {
+        let Some(taken) = self.shortcuts.taken.borrow_and_update().clone() else {
+            return;
+        };
+        // Tried again at the next message; whoever asked for the list was told.
+        if self.load().await.is_err() {
+            return;
+        }
+        self.read_versions_in_use().await;
+        for (id, shortcuts) in self.changed_names(&taken) {
+            self.keep_name(&id, shortcuts).await;
+        }
+        let mut now = self.shown_workflows();
+        self.shortcuts.shown.send_if_modified(|shown| {
+            let gone = shown
+                .iter()
+                .filter(|before| now.iter().all(|workflow| workflow.id != before.id))
+                .map(|before| WorkflowSkill {
+                    standing: Standing::Deleted,
+                    ..before.clone()
+                });
+            let gone: Vec<_> = gone.collect();
+            let over = gone.len().saturating_sub(DELETED_REMEMBERED);
+            now.extend(gone.into_iter().skip(over));
+            let news = **shown != now;
+            if news {
+                tracing::debug!(workflows = now.len(), "the workflows' shortcuts changed");
+                *shown = Arc::new(std::mem::take(&mut now));
+            }
+            news
+        });
+    }
+
+    /// Reads the versions in use that were not read yet.
+    async fn read_versions_in_use(&mut self) {
+        let unread: Vec<(WorkflowId, InUse)> = self
+            .entries
+            .iter()
+            .flatten()
+            .filter_map(|(id, entry)| Some((id, entry.record.in_use.as_ref()?)))
+            .filter(|(id, in_use)| self.read.get(*id).is_none_or(|read| read.of != **in_use))
+            .map(|(id, in_use)| (id.clone(), in_use.clone()))
+            .collect();
+        for (id, of) in unread {
+            let Ok(artifact) = self.saved(&id).await else {
+                continue;
+            };
+            let Ok(entry) = self.entry(&id) else {
+                continue;
+            };
+            let read = match version_in_use(&id, &entry.record, &artifact.versions) {
+                Ok(None) => continue,
+                Ok(Some(version)) => {
+                    let all = sentences(&version.definition, &self.catalogue, &crate::user_zone());
+                    let (does, more) = WorkflowSkill::sentences(&all);
+                    Read {
+                        of,
+                        title: version.definition.title,
+                        by_itself: match version.definition.when {
+                            When::AtATime { .. } => true,
+                            When::ByHand => false,
+                        },
+                        does,
+                        more,
+                        broken: None,
+                    }
+                }
+                Err(why) => Read {
+                    of,
+                    title: entry.row.title.clone(),
+                    by_itself: false,
+                    does: Vec::new(),
+                    more: 0,
+                    broken: Some(why),
+                },
+            };
+            self.read.insert(id, read);
+        }
+    }
+
+    fn changed_names(&self, taken: &BTreeSet<String>) -> Vec<(WorkflowId, Shortcuts)> {
+        let named: Vec<Naming<'_>> = self
+            .entries
+            .iter()
+            .flatten()
+            .filter_map(|(id, entry)| {
+                Some(Naming {
+                    id,
+                    title: &self.read.get(id)?.title,
+                    created_at: entry.row.created_at,
+                    shortcuts: &entry.record.shortcuts,
+                })
+            })
+            .collect();
+        name_workflows(&named, taken)
+    }
+
+    async fn keep_name(&mut self, id: &WorkflowId, shortcuts: Shortcuts) {
+        let Ok(entry) = self.entry(id) else {
+            return;
+        };
+        let mut record = entry.record.clone();
+        record.shortcuts.clone_from(&shortcuts);
+        if self.write_record(id, record).await.is_err()
+            && let Ok(entry) = self.entry(id)
+        {
+            // It was logged. The name holds until Sovra closes, and is saved with the
+            // next change of this record.
+            entry.record.shortcuts = shortcuts;
+        }
+    }
+
+    /// The workflows with a name, as the skills show them.
+    fn shown_workflows(&self) -> Vec<WorkflowSkill> {
+        self.entries
+            .iter()
+            .flatten()
+            .filter_map(|(id, entry)| {
+                let read = self.read.get(id)?;
+                let shortcuts = &entry.record.shortcuts;
+                Some(WorkflowSkill {
+                    id: id.clone(),
+                    name: shortcuts.now.as_ref()?.name.clone(),
+                    former: shortcuts
+                        .before
+                        .iter()
+                        .map(|before| before.name.clone())
+                        .collect(),
+                    title: read.title.clone(),
+                    version: read.of.hash,
+                    standing: match (&read.broken, entry.record.on) {
+                        (_, false) => Standing::Off,
+                        (Some(why), true) => Standing::CannotRun(why.clone()),
+                        (None, true) => Standing::On,
+                    },
+                    by_itself: read.by_itself,
+                    does: read.does.clone(),
+                    more: read.more,
+                })
+            })
+            .collect()
+    }
+}

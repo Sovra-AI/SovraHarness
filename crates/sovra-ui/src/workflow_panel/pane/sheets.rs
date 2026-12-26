@@ -6,17 +6,23 @@
 //! Every sheet has a heading and **Close**, takes the keyboard when it opens,
 //! and closes with Escape.
 
-use gpui_kit::component::{Sizable as _, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Sizable as _, button::ButtonVariants, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::workflow_desk::{DeskCommand, VersionRow, WorkflowView};
-use sovra_core::workflows::{CanDoCard, DefinitionHash, Finding, FindingKind, Severity};
+use sovra_core::workflows::{
+    CanDoCard, Definition, DefinitionHash, Finding, FindingKind, Severity,
+};
 
 use super::{Sheet, WorkflowPane};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::workflow_panel::fixes::Fix;
 use crate::workflow_panel::parts::{self, Sign, Tone};
+use crate::workflow_panel::step_words::wrapping_button;
 use crate::workflow_panel::words;
 
 /// The sign a finding is shown with.
@@ -108,7 +114,8 @@ impl WorkflowPane {
                         design::button("workflow-sheet-close", "Close", cx)
                             .small()
                             .flex_shrink_0()
-                            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx))),
+                            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
+                            .map(design::in_sight),
                     ),
             )
             .child(
@@ -189,12 +196,20 @@ impl WorkflowPane {
             ));
         }
         for (at, finding) in errors.enumerate() {
-            card = card.child(parts::signed(
-                ("workflow-card-error", at),
-                sign_of(finding),
-                finding.message.clone(),
-                cx,
-            ));
+            card = card
+                .child(parts::signed(
+                    ("workflow-card-error", at),
+                    sign_of(finding),
+                    finding.message.clone(),
+                    cx,
+                ))
+                .children(Self::ways_to_fix(
+                    &format!("workflow-card-error-go-{at}"),
+                    finding,
+                    &view.definition,
+                    false,
+                    cx,
+                ));
         }
         let mut warnings = view.report.warnings().peekable();
         if warnings.peek().is_some() {
@@ -205,14 +220,59 @@ impl WorkflowPane {
             ));
         }
         for (at, finding) in warnings.enumerate() {
-            card = card.child(parts::signed(
-                ("workflow-card-warning", at),
-                Sign::WorthKnowing,
-                finding.message.clone(),
-                cx,
-            ));
+            card = card
+                .child(parts::signed(
+                    ("workflow-card-warning", at),
+                    Sign::WorthKnowing,
+                    finding.message.clone(),
+                    cx,
+                ))
+                .children(Self::ways_to_fix(
+                    &format!("workflow-card-warning-go-{at}"),
+                    finding,
+                    &view.definition,
+                    false,
+                    cx,
+                ));
         }
         card.into_any_element()
+    }
+
+    /// The buttons under a finding that open the parts it can be put right in.
+    /// The first of them stands out when it is what the workflow needs next.
+    pub(super) fn ways_to_fix(
+        id: &str,
+        finding: &Finding,
+        definition: &Definition,
+        stands_out: bool,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let t = design::tokens(cx);
+        let ways = Fix::all(finding, definition);
+        if ways.is_empty() {
+            return None;
+        }
+        Some(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .gap(t.space.compact)
+                .children(ways.into_iter().enumerate().map(|(at, fix)| {
+                    let words = fix.words(definition);
+                    wrapping_button(named(format!("{id}-{at}")), IconName::ArrowRight, words, cx)
+                        .when(stands_out && at == 0, ButtonVariants::primary)
+                        .on_click(cx.listener(move |pane, _, window, cx| match fix.clone() {
+                            Fix::Open(subject) => pane.go_to(subject, cx),
+                            Fix::Rename => {
+                                pane.sheet = Sheet::None;
+                                pane.begin_rename(window, cx);
+                            }
+                        }))
+                        .map(design::in_sight)
+                }))
+                .into_any_element(),
+        )
     }
 
     fn versions(
@@ -349,15 +409,16 @@ impl WorkflowPane {
                                 .on_click(cx.listener(move |pane, _, _, cx| {
                                     pane.sheet = Sheet::Versions { restore: None };
                                     pane.ask(|id| DeskCommand::RestoreVersion { id, version }, cx);
-                                })),
+                                }))
+                                .map(design::in_sight),
                         )
                         .child(
-                            design::button("workflow-restore-no", "Not now", cx).on_click(
-                                cx.listener(|pane, _, _, cx| {
+                            design::button("workflow-restore-no", "Not now", cx)
+                                .on_click(cx.listener(|pane, _, _, cx| {
                                     pane.sheet = Sheet::Versions { restore: None };
                                     cx.notify();
-                                }),
-                            ),
+                                }))
+                                .map(design::in_sight),
                         ),
                 )
                 .into_any_element();
@@ -385,7 +446,8 @@ impl WorkflowPane {
                                 restore: Some(version),
                             };
                             cx.notify();
-                        })),
+                        }))
+                        .map(design::in_sight),
                 ),
             )
             .into_any_element()
@@ -396,7 +458,8 @@ impl WorkflowPane {
         let t = design::tokens(cx);
         let title = &view.definition.title;
         let keep = design::button("workflow-delete-no", "Keep it", cx)
-            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)));
+            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
+            .map(design::in_sight);
         let row = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
         let sheet = v_flex().w_full().min_w_0().gap(t.space.small);
         if view.on {
@@ -413,11 +476,11 @@ impl WorkflowPane {
                 ))
                 .child(
                     row.child(
-                        design::button("workflow-delete-turn-off", "Turn it off", cx).on_click(
-                            cx.listener(|pane, _, _, cx| {
+                        design::button("workflow-delete-turn-off", "Turn it off", cx)
+                            .on_click(cx.listener(|pane, _, _, cx| {
                                 pane.turn_off(cx);
-                            }),
-                        ),
+                            }))
+                            .map(design::in_sight),
                     )
                     .child(keep),
                 )
@@ -451,6 +514,15 @@ impl WorkflowPane {
                 Tone::Plain,
                 cx,
             ))
+            // At both questions: this is what the person cannot get back, and
+            // what they need not fear for.
+            .child(parts::said(
+                "workflow-delete-runs",
+                words::DELETES_THE_HISTORY,
+                Role::Note,
+                Tone::Plain,
+                cx,
+            ))
             .child(
                 row.child(
                     design::button("workflow-delete-yes", yes, cx)
@@ -463,7 +535,8 @@ impl WorkflowPane {
                                 pane.keyboard = Some(super::Keyboard::Sheet);
                                 cx.notify();
                             }
-                        })),
+                        }))
+                        .map(design::in_sight),
                 )
                 .child(keep),
             )
@@ -516,11 +589,13 @@ impl WorkflowPane {
                         design::primary_button("workflow-use-yes", "Use this version", cx)
                             .on_click(cx.listener(move |pane, _, _, cx| {
                                 pane.turn_on(read, true, cx);
-                            })),
+                            }))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button("workflow-use-no", "Not now", cx)
-                            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx))),
+                            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
+                            .map(design::in_sight),
                     ),
             )
             .into_any_element()
@@ -550,15 +625,16 @@ impl WorkflowPane {
                     .flex_wrap()
                     .gap(t.space.small)
                     .child(
-                        design::primary_button("workflow-first-yes", "Turn it on", cx).on_click(
-                            cx.listener(move |pane, _, _, cx| {
+                        design::primary_button("workflow-first-yes", "Turn it on", cx)
+                            .on_click(cx.listener(move |pane, _, _, cx| {
                                 pane.turn_on(read, true, cx);
-                            }),
-                        ),
+                            }))
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button("workflow-first-no", "Not now", cx)
-                            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx))),
+                            .on_click(cx.listener(|pane, _, _, cx| pane.close_sheet(cx)))
+                            .map(design::in_sight),
                     ),
             )
             .into_any_element()

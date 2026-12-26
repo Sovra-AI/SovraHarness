@@ -1,7 +1,6 @@
 //! Workflows has a place: a page that says what a workflow is, one way into chat
 //! to describe a task, and the `/workflows` shortcut with its other names. Words
-//! after the shortcut go to Sovra's helper; a workflow cannot run in this version,
-//! and the page says so.
+//! after the shortcut go to Sovra's helper.
 
 #![allow(
     clippy::unwrap_used,
@@ -201,14 +200,14 @@ fn the_workflows_page_explains_itself_and_fits_at_every_test_size(cx: &mut TestA
                     "{where_}: {:?}",
                     example.label()
                 );
-                // It says plainly what this version cannot do, and names no
+                // It says plainly what this version can do, and names no
                 // workflow it does not have.
                 let status = window.find("workflows-status");
                 assert_eq!(status.role(), Some(Role::Note), "{where_}");
                 assert!(
                     status
                         .label()
-                        .is_some_and(|words| words.contains("cannot be run from the screen yet")),
+                        .is_some_and(|words| words.contains("starts by itself once it is on")),
                     "{where_}: {:?}",
                     status.label()
                 );
@@ -524,6 +523,32 @@ fn a_chat_with_files_is_left_for_a_new_one_and_a_draft_is_kept(cx: &mut TestAppC
     })
     .unwrap();
     asks_the_helper(&desk, "file my invoices", "a draft", cx);
+}
+
+/// The button of Workflows that leads to the message box finds it with somebody's words
+/// in it. What they are about to send is not thrown away.
+#[gpui_kit::test]
+fn the_button_keeps_a_message_that_was_not_sent(cx: &mut TestAppContext) {
+    const MINE: &str = "Dear Sam, about Friday";
+    let desk = desk(cx, (1280., 900., 100), ThemeMode::Dark);
+    let shell = desk.shell.clone();
+    cx.update_window(desk.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(NavTab::Chat, cx);
+            shell.fill_composer_draft(MINE, window, cx);
+            shell.select_tab(NavTab::Workflows, cx);
+        });
+
+        // The bare shortcut goes in front of it.
+        reveal(window, "workflows-describe", cx);
+        window.click("workflows-describe", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+        assert_eq!(message_box(window), format!("/workflows {MINE}"));
+        window.remove_window();
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

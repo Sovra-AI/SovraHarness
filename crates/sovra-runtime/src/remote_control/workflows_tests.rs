@@ -115,8 +115,11 @@ async fn a_workflow_whose_file_cannot_be_read_is_turned_off_and_said_to_be() {
         artifacts.clone(),
         None,
         true,
-        sender,
-        turned_off,
+        crate::workflow_desk::DeskTells {
+            events: sender,
+            turned_off,
+            shortcuts: crate::workflow_desk::ShortcutLink::pair().1,
+        },
         &Handle::current(),
     );
     let person = desk.person();

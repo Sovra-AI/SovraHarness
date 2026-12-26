@@ -1004,6 +1004,13 @@ and a live check through Development MCP; then `cargo xtask release`,
 `check-release`, the release commit, the push to main, and the site's source
 version.
 
+Every test run needs the built-in search model: `cargo xtask fetch-embedder`
+once in each worktree, before the first build. Without it the test
+`folder_meaning::cv_finds_a_profile_in_chat_and_knowledge_without_a_service`
+returns at once and counts as passed. That is what it did in the seven full
+runs before the one on `c66bd93d`, so they do not prove that a file is found
+by its meaning. The run on `c66bd93d` had the model and does.
+
 ---
 
 ## 13. State of work today
@@ -1015,33 +1022,40 @@ version.
 | The same move on the phones | `chore/chat-ai-in-models` in each phone repository | Tests, fixtures and comments updated; draft pull requests open. Android: unit tests pass, no emulator run. iPhone: protocol tests pass in a Linux container; **not built in Xcode, not run on a simulator or device** |
 | Crash test | `feat/workflows` | Merged |
 | Workflow core | `feat/workflows` | Merged: definitions, checker, journal, the function that says what to do next, the store port, the sentences and the card. An independent review found 14 defects and proved each with a failing test; all 14 are fixed and the 25 tests are kept as a regression suite |
-| Flow layout and its canvas | `feat/workflows` | Merged: a workflow becomes boxes, lines, an undo lane and drop targets, and a native view draws it with pan, zoom, keyboard and drag. The canvas is on no page yet, so it has not been checked in a running app |
+| Flow layout and its canvas | `feat/workflows` | Merged: a workflow becomes boxes, lines, an undo lane and drop targets, and a native view draws it with pan, zoom, keyboard and drag. The building screens below use it, and it was checked there in a running build |
 | Checked edits | `feat/workflows` | Merged: every change is a small checked edit with an exact way back, and a function says what a change would newly allow |
-| Built-in actions and the port that runs them | `feat/workflows` | Merged as declarations: notify, say in chat, save a note, list, read, copy and move files, make a folder. Nothing carries them out yet |
+| Built-in actions and the port that runs them | `feat/workflows` | Merged as declarations: notify, say in chat, save a note, list, read, copy and move files, make a folder. A later row says who carries them out |
 | Store adapter | `feat/workflows` | Merged: runs are kept in the database, with the sync setting stated. A 250-kill run on the journal lost nothing; a power cut is not tested |
-| The Workflows place | `feat/workflows` | Merged: a sidebar entry after Schedules, a first page, a tour stop, the **Automate a task** skill with `/workflows`, and one shared slot for the pane beside chat. Checked in a running build. The page says plainly that building and running are not available yet |
+| The Workflows place | `feat/workflows` | Merged: a sidebar entry after Schedules, a first page, a tour stop, the **Automate a task** skill with `/workflows`, and one shared slot for the pane beside chat. Checked in a running build. The building and run screens below have since filled the page |
 | Folders and full sentences in the core | `feat/workflows` | Merged: a workflow names the exact folders it reaches, a sentence says everything a step will do, an action that only undoes another cannot be used as a step, and everything that goes into a run's history is bounded in size |
 | The driver | `feat/workflows` | Merged: carries runs forward, resumes after a restart, wakes for timers and questions, stops on command, and refuses anything that leaves this computer until the gate exists. Its tests stop it at every point; the whole runtime suite passes |
 | Saved workflows and the editing commands | `feat/workflows` | Merged: a workflow is a saved artifact, every edit is saved at once, undo and redo, versions, on and off. A change from Sovra's helper that lets a workflow that has been on do more waits for the person; nothing lets the helper turn a workflow on |
 | The built-in actions, carried out for real | `feat/workflows` | Merged: notify, say in the workflow's chat, save and remove a note, list, read, copy and move files, make a folder. File names cannot reach outside the chosen folder, and Sovra's own folders are closed to workflows. Tested on Linux only |
 | The helper's chat tools | `feat/workflows` | Merged: Sovra's helper can list, read, plan, create a draft and propose edits from an ordinary chat. A hostile-model test tries fourteen ways to turn on, accept, delete, restore or run, and none works |
-| Running a workflow from the app | `feat/workflows` | Merged: the app starts the driver on the real database with the real actions; commands run a workflow by hand, watch it, answer its question and stop it. Tested in the app crate with a kill and restart. No screen sends these commands yet |
+| Running a workflow from the app | `feat/workflows` | Merged: the app starts the driver on the real database with the real actions; commands run a workflow by hand, watch it, answer its question and stop it. Tested in the app crate with a kill and restart. The run screens send these commands |
 | The building screens | `feat/workflows` | Merged and checked in a running build: the Workflows page lists and creates workflows; a pane beside the chat shows the picture wired to real edits, undo and redo, what it can do, versions, on and off, and a change the helper suggests |
 | Changing every step by hand | `feat/workflows` | Merged and checked in a running build: the pane has **Flow** and **Steps**, and every kind of step, the start and a real folder are filled in by hand |
-| **Try it**, below the screen | `feat/workflows` | Merged: a try goes through a workflow as it is open and changes nothing, and a workflow is turned on only after a try of exactly that version has worked. No screen has the button yet, so a new workflow cannot be turned on until the run screens land |
-| Security read-through | `feat/workflows` | 17 findings from reading the code. The two most serious that were confirmed in the code are fixed, with most of the rest; what is still open is in the [security assessment](../../security-assessment.md#workflows) and is being fixed before anything reaches `main` |
-| The plan card | `feat/workflows-plan-card` | Written: a plan with **Build it**, which only a person can press. Most tests have run; its live check has not |
-| The run screens; what a screen is told about runs; messages for the phones | `feat/workflows-run-screens`, `feat/workflows-run-contract`, `feat/workflows-phone-wire` | In progress |
-| The phone apps | `feat/workflows` in each phone repository | In progress, from the agreed page of messages. The iPhone app cannot be built or run on this computer |
+| **Try it**, below the screen | `feat/workflows` | Merged: a try goes through a workflow as it is open and changes nothing, and a workflow is turned on only after a try of exactly that version has worked. The run screens have the button |
+| What a screen is told about runs | `feat/workflows` | Merged: every run and open question with the words a screen shows, what became of each press, and what is still kept when Sovra closes. The run screens show it |
+| Security read-through | `feat/workflows` | 17 findings from reading the code. Both rounds of fixes are merged. The first: every name or word that is not Sovra's own stands in quotes, notices name their workflow, a stop that was damaged on disk can be lifted, and more of Sovra's and the system's folders are closed. The second: a yes covers what is in the file, a move never removes an original that changed meanwhile, and the history of runs is deleted with its workflow and limited in number. What is still open is in the [security assessment](../../security-assessment.md#workflows) and is fixed before anything reaches `main`. A look at the running app has since found that a copy which is cut off by a crash leaves its half in the person's folder while Sovra says that nothing was changed; that is being fixed and is also needed before `main` |
+| The plan card | `feat/workflows-phone-wire` | Written: a plan with **Build it**, which only a person can press. Its tests pass; its live check with a model has not been done |
+| The run screens | `feat/workflows`, `feat/workflows-run-screens` | Merged: **Try it**, **Turn on**, **Run** and **Stop**, the live picture, **Runs**, questions in the pane, the chat and the bell, and what to do when a step goes wrong. That branch was looked at twice in a running build, the second time by keyboard, in the smallest window, with double text and in both themes. A few later fixes are on the branch, and a stop that was damaged on disk has still to be seen on screen |
+| Messages for the phones | `feat/workflows-phone-wire` | Built and tested below the screen. The form of the messages is settled, with examples that the code itself makes. The branch is still to be merged with the run screens; that may change sentences |
+| Starting at a set time | `feat/workflows` | Merged: a workflow that is on starts at its time, a missed start is made up for once, and Sovra stays open for it when the window is closed. Core and runtime: 3,841 tests passed. Never looked at in a running app, and never tried on a computer that really slept |
+| A skill for each workflow | `feat/workflows` | Merged: a workflow that is on has a name, stands on Skills and in the menu under `/`, and runs when a person sends its name, here or from a paired phone. No model, schedule, Telegram or WhatsApp message starts one that way. Tested below the screen and in headless windows, never opened in a running app. The line in the chat that says what came of it is still to come |
+| The phone apps | `feat/workflows` in each phone repository | Draft pull requests [Android #48](https://github.com/Sovra-AI/SovraAndroid/pull/48) and [iPhone #37](https://github.com/Sovra-AI/SovraiOSNative/pull/37). Android was tested on an emulator at three sizes against a test computer, never against a real desktop. The iPhone app cannot be built or run on this computer: only what compiles on Linux was tested. Both are being brought to the settled form of the messages |
 
 The table records each piece as it stands. On `feat/workflows` a person can
-build a whole workflow by hand, and Sovra's helper can draft one in chat.
-Nothing on screen tries or runs one yet, and because a try has to work first,
-a new workflow cannot be turned on until that button is there. The last full
-check of the branch was 5,423 tests on 25 December: 5,421 passed, one test
-expected older wording and is corrected, and one slow test of the Code page
-failed under load and passed when it ran alone. Nothing of the engine is on
-`main`.
+build a workflow by hand, or have Sovra's helper draft one in chat, then try
+it, turn it on, run it, answer its questions, stop it and read its history.
+One with a set time starts by itself once it is on, and one that is on also
+runs when its name is sent in chat. The last full check of the branch, on 26
+December, was the tests of the eight crates that workflows touch, on
+`aa571d50`: 5,864 of 5,865 passed. The one that failed tests saved details in
+memory, which nothing here touches; alone it passed three times. Only this
+plan and the roadmap have changed since. The merged branch itself has not been
+looked at in a running app, and `cargo xtask ci` has not been run on it.
+Nothing of the engine is on `main`.
 
 ## 14. What cannot be proven on this computer
 

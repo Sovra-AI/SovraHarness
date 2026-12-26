@@ -869,9 +869,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "workflows",
             "Automate a task",
-            // Temporary (plan wave 2): the last sentence goes once a workflow
-            // can be run from the Workflows page.
-            "Describe a task you want done the same way every time, like filing each new invoice. Sovra's helper shows you a short plan, and makes a draft for you once you press Build it. You can also build a workflow by hand, step by step, on the Workflows page. Workflows cannot be run in this version yet.",
+            "Describe a task you want done the same way every time, like filing each new invoice. Sovra's helper shows you a short plan, and makes a draft for you once you press Build it. You can also build a workflow by hand, step by step, on the Workflows page. Then try it without changing anything, turn it on and run it. One that is on also stands on Skills, and runs when you send its name in chat.",
             SkillAction::Workflows,
             &["workflow", "automate"],
         ),

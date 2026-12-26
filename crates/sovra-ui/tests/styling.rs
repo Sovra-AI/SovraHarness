@@ -40,6 +40,8 @@ mod file_knowledge;
 mod help_hint;
 #[path = "styling/history_skill_pill.rs"]
 mod history_skill_pill;
+#[path = "styling/keyboard_in_sight.rs"]
+mod keyboard_in_sight;
 #[path = "styling/knowledge_profile.rs"]
 mod knowledge_profile;
 #[path = "styling/memory_citations.rs"]
@@ -60,6 +62,8 @@ mod microsoft;
 mod more_pages_phone;
 #[path = "styling/notifications.rs"]
 mod notifications;
+#[path = "styling/phone_words.rs"]
+mod phone_words;
 #[path = "styling/plugins.rs"]
 mod plugins;
 #[path = "styling/pool_cards.rs"]
@@ -86,6 +90,8 @@ mod storage;
 mod terminal;
 #[path = "styling/training.rs"]
 mod training;
+#[path = "styling/unsent.rs"]
+mod unsent;
 #[path = "styling/voice.rs"]
 mod voice;
 #[path = "styling/whatsapp_link.rs"]
@@ -98,8 +104,16 @@ mod workflow_editing;
 mod workflow_flow;
 #[path = "styling/workflow_plan.rs"]
 mod workflow_plan;
+#[path = "styling/workflow_questions.rs"]
+mod workflow_questions;
+#[path = "styling/workflow_running.rs"]
+mod workflow_running;
+#[path = "styling/workflow_runs.rs"]
+mod workflow_runs;
 #[path = "styling/workflow_sample.rs"]
 mod workflow_sample;
+#[path = "styling/workflow_shortcuts.rs"]
+mod workflow_shortcuts;
 #[path = "styling/workflow_step_editor.rs"]
 mod workflow_step_editor;
 #[path = "styling/workflow_steps.rs"]

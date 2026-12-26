@@ -328,12 +328,11 @@ impl Skill {
                 "Runs scheduled lookups or prepares timed messages on this computer.",
                 "Lets you pause, resume, run now or delete any task from Schedules.",
             ],
-            // Temporary (plan wave 2): the last line goes once a workflow can be
-            // run from the Workflows page.
             "workflows" => &[
                 "Turns what you describe into a short plan. Nothing is built until you press Build it.",
                 "Used by itself, it opens the Workflows page, where yours are kept and can be built by hand.",
-                "What it makes is a draft that stays off. A workflow cannot be run in this version yet.",
+                "What it makes is a draft that stays off. You try it without changing anything, turn it on, then run it.",
+                "Each one that is on also stands on Skills, and runs when you send its name in chat, like /morning-summary.",
             ],
             "note" => &[
                 "Save a note in the current project or choose one with @.",

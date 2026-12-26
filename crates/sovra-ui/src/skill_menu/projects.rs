@@ -1,6 +1,7 @@
 //! Keep project shortcuts on the same confirmation, storage and error paths
 //! as commands typed directly into the project chat.
 use super::*;
+use sovra_core::skills::Skill;
 
 pub(super) fn shortcut(skill: &Skill) -> bool {
     skill.enabled
@@ -110,7 +111,12 @@ impl Shell {
                 return;
             }
         };
-        self.fill_composer_draft(&draft, window, cx);
+        if self.box_is_left_alone() {
+            // Pressed, not typed: what waits in the box is something else.
+            self.offer_words(&draft, window, cx);
+            return;
+        }
+        self.rewrite_words(&draft, window, cx);
         if draft.starts_with("@ ") {
             self.composer_input.update(cx, |input, cx| {
                 input.set_selected_range(1..1, cx);
