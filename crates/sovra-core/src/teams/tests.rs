@@ -702,7 +702,7 @@ fn a_workflows_line_reaches_the_team_as_content_and_is_nobodys_turn() {
         panic!("it is on one line: {prompt}");
     };
     assert!(
-        written.starts_with("[Workflow]: Written by the workflow this chat belongs to."),
+        written.starts_with("[Workflow]: Written by a workflow, not by the person or a helper."),
         "{written}"
     );
     assert!(written.ends_with(r#"\"Now\""}"#), "{written}");

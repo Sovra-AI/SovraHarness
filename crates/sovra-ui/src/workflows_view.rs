@@ -187,6 +187,7 @@ impl WorkflowsPage {
             | WorkflowEvent::SetTimes { .. }
             | WorkflowEvent::Runs { .. }
             | WorkflowEvent::MoreRuns { .. }
+            | WorkflowEvent::Followed { .. }
             | WorkflowEvent::Questions { .. }
             | WorkflowEvent::Standing(_)
             | WorkflowEvent::Stopped { .. }

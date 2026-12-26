@@ -680,6 +680,21 @@ says why it did not start. What runs is the version in use. Changes that are not
 in use yet stay as they are. `/help morning-summary` opens the workflow and
 starts nothing.
 
+The chat you sent the name in says what came of it, in one line under the name
+**Workflow**. The line changes as the run goes on:
+
+- `Started "Morning summary".`, and after that where the run stands.
+- `Needs you` when it waits for you.
+- How it ended.
+- `"Morning summary" was not started.` and why, when nothing was started. When
+  the message box already said why, for example because the workflow is off, the
+  chat does not say it again.
+
+**Open the run** under the line opens that run. The line is saved with the chat and
+goes on changing after you close Sovra and open it again. A paired phone shows the
+line without the button. If you delete the chat, the line goes with it, and the run
+goes on. Pressing **Run** on Skills or in the workflow writes no line.
+
 About the shortcut:
 
 - It uses the letters a to z, digits and hyphens. Accents are left out. A name

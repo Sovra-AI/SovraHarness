@@ -19,8 +19,8 @@ use sovra_core::workflow_desk::{
 };
 use sovra_core::workflow_runs::{
     MAX_RUNS_SHOWN, MAX_TRIES_A_DAY, MAX_TRIES_AT_ONCE, MadeFrom, QuestionKind, QuestionRow,
-    RunAsked, RunRefusal, RunsState, StartAnswer, StopWhat, TryAnswer, WhyNot, WorkflowCommand,
-    WorkflowEvent,
+    RunAsked, RunRefusal, RunRow, RunsState, StartAnswer, StopWhat, TryAnswer, WhyNot,
+    WorkflowCommand, WorkflowEvent,
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Definition,
@@ -553,6 +553,24 @@ impl Screen {
             by,
             unreadable_too,
         });
+    }
+
+    fn follow(&self, runs: &[&RunId]) {
+        let runs = runs.iter().map(|run| (*run).clone()).collect();
+        self.client
+            .send(Command::FollowWorkflowRuns { runs })
+            .expect("the runtime takes it");
+    }
+
+    /// The next news of the followed `run`, once it says `status`.
+    fn hears_of(&mut self, run: &RunId, status: &str) -> RunRow {
+        self.next(|event| match event {
+            WorkflowEvent::Followed { rows, .. } => rows
+                .iter()
+                .find(|row| row.run == *run && row.status == status)
+                .cloned(),
+            _ => None,
+        })
     }
 
     /// The question `run` is waiting on, once the screen shows it.
@@ -1109,6 +1127,80 @@ fn every_press_that_starts_no_run_is_listed_with_its_reason() {
         list(&mut screen, &stopped, 2),
         ["Every workflow was stopped then."; 2]
     );
+    screen.close();
+}
+
+// ---------------------------------------------------------------------------
+// Following a run for a line in a chat
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_followed_run_is_told_of_until_it_has_ended_whatever_is_on_screen() {
+    let computer = Computer::that_keeps_workflows();
+    let mut screen = computer.start();
+    let followed = screen.asking_workflow("Followed");
+    let shown = screen.asking_workflow("Shown");
+    let first = screen.started(&followed, "press-1");
+    let missing = RunId::from("no-such-run");
+    screen.follow(&[&first, &missing]);
+    // It asks, and one that is not there is said to be gone.
+    let row = screen.hears_of(&first, "Waiting for an answer.");
+    assert!(row.in_progress && row.needs_you && !row.trial);
+    let gone = screen.told.iter().find_map(|event| match event {
+        WorkflowEvent::Followed { gone, .. } if !gone.is_empty() => Some(gone.clone()),
+        _ => None,
+    });
+    assert_eq!(gone, Some(vec![missing]));
+
+    // Another workflow's run is watched and listed now, and is the newest.
+    let other = screen.started(&shown, "press-2");
+    screen.send(WorkflowCommand::ListRuns {
+        workflow: shown.id.clone(),
+    });
+    screen.question(&other);
+    // Sovra closes while it waits, and asks again when it is open: at once,
+    // before anything can be run.
+    screen.close();
+    let mut screen = computer.start_with(WorkflowStoreTaker::ready(computer.store()));
+    screen.follow(&[&first]);
+    let row = screen.hears_of(&first, "Waiting for an answer.");
+    assert!(row.in_progress && row.needs_you);
+    let refused = |event: &WorkflowEvent| matches!(event, WorkflowEvent::Refused(_));
+    assert!(!screen.told.iter().any(refused), "nobody pressed for it");
+
+    let question = screen.question(&first);
+    screen.answer(&question, Answer::Yes);
+    let ended = "It finished. Every step that should run has run.";
+    let row = screen.hears_of(&first, ended);
+    assert!(!row.in_progress && !row.needs_you && row.ended_at.is_some());
+
+    // That was the last of it: what is done next says nothing of it.
+    let heard = screen.told.len();
+    let question = screen.question(&other);
+    screen.answer(&question, Answer::Yes);
+    screen.quiet();
+    let again = screen.told[heard..].iter().any(|event| {
+        matches!(event, WorkflowEvent::Followed { rows, .. } if rows.iter().any(|row| row.run == first))
+    });
+    assert!(!again, "a run that has ended is not told of again");
+    screen.close();
+}
+
+#[test]
+fn a_press_that_could_not_be_saved_is_answered_by_its_name() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("On a full disk");
+    computer.disk.break_starts(true);
+    screen.press(&on, "press-1");
+    let refusal = screen.refusal();
+    assert_eq!(refusal.press.as_deref(), Some("press-1"));
+    assert_eq!((refusal.kind, refusal.run), (WhyNot::NotNow, None));
+    assert_eq!(
+        refusal.reason,
+        "Sovra could not read or save this run just now. Try again."
+    );
+    computer.disk.break_starts(false);
     screen.close();
 }
 

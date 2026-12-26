@@ -199,6 +199,19 @@ async fn a_start_that_was_already_with_the_driver_is_stopped_at_once() {
     assert_eq!(told.iter().filter(stopped).count(), 1);
     only_says_stopped(&told, RunAsked::Run);
     assert_eq!(window.runs_going(), 0);
+    // The run that came of it is named, for the line in the chat the name was
+    // sent in to lead to.
+    let named = told.iter().find_map(|event| match event {
+        WorkflowEvent::Refused(refusal) => refusal.run.clone(),
+        _ => None,
+    });
+    let rows = window.store.rows();
+    let began = rows
+        .runs
+        .iter()
+        .find(|(_, kept)| kept.workflow == window.first.id);
+    assert_eq!(named.as_ref(), began.map(|(run, _)| run));
+    assert!(named.is_some());
 }
 
 /// Nobody pressed the start, so nobody hears of it: the history of the run says

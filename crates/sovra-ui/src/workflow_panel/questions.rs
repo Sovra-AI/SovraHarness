@@ -359,6 +359,7 @@ impl Questions {
             | WorkflowEvent::SetTimes { .. }
             | WorkflowEvent::Runs { .. }
             | WorkflowEvent::MoreRuns { .. }
+            | WorkflowEvent::Followed { .. }
             | WorkflowEvent::Standing(_)
             | WorkflowEvent::Stopped { .. }
             | WorkflowEvent::Resumed => return,
@@ -1512,8 +1513,17 @@ impl Shell {
     }
 
     /// Opens a workflow on one of its runs.
-    fn open_run(&mut self, workflow: WorkflowId, run: RunId, trial: bool, cx: &mut Context<Self>) {
-        if self.workflow_pane_on_screen(cx).is_none() {
+    pub(crate) fn open_run(
+        &mut self,
+        workflow: WorkflowId,
+        run: RunId,
+        trial: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let on_screen = self
+            .workflow_pane_on_screen(cx)
+            .and_then(WorkflowPane::wanted);
+        if on_screen != Some(&workflow) {
             self.open_workflow(workflow, cx);
         }
         self.workflow_pane

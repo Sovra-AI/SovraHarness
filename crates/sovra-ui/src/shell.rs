@@ -1397,6 +1397,16 @@ impl Shell {
                             shell.chat.share.set_groups(groups);
                         }
                     }
+                    // A line about a workflow is kept in the chat its name was sent
+                    // in, and news of its run is asked for once.
+                    threads_to_persist.extend(shell.state.take_chats_with_workflow_news());
+                    let runs = shell.state.take_runs_to_follow();
+                    if !runs.is_empty() {
+                        let _ = cx
+                            .global::<RuntimeClient>()
+                            .0
+                            .send(Command::FollowWorkflowRuns { runs });
+                    }
                     let persisted = !threads_to_persist.is_empty();
                     for session in threads_to_persist {
                         shell.persist_thread(&session, cx);
@@ -3910,7 +3920,11 @@ impl Shell {
         let reply = thread
             .messages
             .iter()
-            .find(|m| m.role == sovra_core::MessageRole::Assistant && !m.text.trim().is_empty())
+            .find(|m| {
+                m.role == sovra_core::MessageRole::Assistant
+                    && !sovra_core::workflow_chat::is_workflow_line(m)
+                    && !m.text.trim().is_empty()
+            })
             .map_or_else(String::new, |m| m.text.clone());
         let _ = cx
             .global::<RuntimeClient>()

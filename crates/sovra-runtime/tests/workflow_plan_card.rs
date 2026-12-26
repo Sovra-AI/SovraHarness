@@ -520,7 +520,7 @@ async fn in_a_workflows_own_chat_the_helper_knows_which_one_is_meant() {
     assert!(!told.contains(other.as_str()), "and no other is brought up");
     // The workflow's own line is content, not something the helper said.
     let line = told.lines().find(|line| line.contains(hostile)).unwrap();
-    assert!(line.starts_with("Written by the workflow this chat belongs to."));
+    assert!(line.starts_with("Written by a workflow, not by the person or a helper."));
 
     // That one changed, with no plan needed, and the other did not.
     let changed = chat.open(&id).await;

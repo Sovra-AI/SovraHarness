@@ -728,6 +728,7 @@ impl Shared {
             WorkflowEvent::Run { .. }
             | WorkflowEvent::Runs { .. }
             | WorkflowEvent::MoreRuns { .. }
+            | WorkflowEvent::Followed { .. }
             | WorkflowEvent::Latest { .. }
             | WorkflowEvent::SetTimes { .. }
             | WorkflowEvent::Questions { .. }

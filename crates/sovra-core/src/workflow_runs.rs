@@ -315,6 +315,8 @@ pub struct RunRefusal {
     pub asked: RunAsked,
     pub kind: WhyNot,
     pub workflow: Option<WorkflowId>,
+    /// The run it is about. For a press of **Run**, the one that had begun
+    /// when a stop came, and was stopped at once.
     pub run: Option<RunId>,
     /// The press of **Run** or **Try it** it answers, when it answers one.
     pub press: Option<String>,
@@ -1148,6 +1150,15 @@ pub enum WorkflowEvent {
     SetTimes {
         rows: BTreeMap<WorkflowId, SetTimeRow>,
     },
+    /// How runs stand that lines in chats are about: the answer to
+    /// [`crate::Command::FollowWorkflowRuns`], and news of them afterwards.
+    /// A run that has ended is not told of again.
+    Followed {
+        /// Those that changed since they were last told.
+        rows: Vec<RunRow>,
+        /// Sovra does not have these runs any more.
+        gone: Vec<RunId>,
+    },
     /// The newest page of the listed workflow's runs: the answer to
     /// [`WorkflowCommand::ListRuns`], and news of it afterwards.
     Runs { runs: Box<WorkflowRuns> },
@@ -1318,6 +1329,8 @@ impl RunsState {
                     more.saturating_add(questions.len().saturating_sub(MAX_QUESTIONS_SHOWN));
             }
             WorkflowEvent::Standing(standing) => self.standing = standing.clone(),
+            // Lines in chats say it, and nothing else reads it.
+            WorkflowEvent::Followed { .. } => {}
             WorkflowEvent::Stopped { .. }
             | WorkflowEvent::Resumed
             | WorkflowEvent::Answered { .. }

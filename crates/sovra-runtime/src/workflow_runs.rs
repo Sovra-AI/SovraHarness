@@ -32,6 +32,7 @@
 //!   not told the desk of, and looks at them again after missed notices and
 //!   once a minute, so an end nobody announced is heard of all the same.
 
+mod followed;
 mod on_their_way;
 mod reader;
 mod set_times;
@@ -49,8 +50,8 @@ use sovra_core::workflow_desk::{HelperAnswer, PersonAt, Tried, WorkflowStanding}
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
     LatestRun, MAX_NOT_RUN_SHOWN, MAX_QUESTIONS_SHOWN, MAX_RUNS_SHOWN, MadeFrom, NotRunRow,
-    QuestionRow, RunRow, RunWatch, RunsStanding, STARTING_UP, SetTimeRow, StartAnswer, StopWhat,
-    TriesSoFar, TryAnswer, WAITING_ITS_TURN, WhyNot, WorkflowCommand, WorkflowEvent,
+    QuestionRow, RunRefusal, RunRow, RunWatch, RunsStanding, STARTING_UP, SetTimeRow, StartAnswer,
+    StopWhat, TriesSoFar, TryAnswer, WAITING_ITS_TURN, WhyNot, WorkflowCommand, WorkflowEvent,
     WorkflowRuns as ListedRuns, may_run_now, may_try_now, next_starts, press_is_sound,
     room_for_a_try,
 };
@@ -64,6 +65,7 @@ use sovra_core::{MemoryStore, Timestamp};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 
+use self::followed::Followed;
 use self::on_their_way::{OnTheirWay, Place, Stop};
 use self::reader::{Message, Read, RunsOverview, RunsPage};
 pub(crate) use self::reader::{OpenQuestions, OpenedRun, RunsNotRead, RunsReader};
@@ -297,6 +299,7 @@ impl WorkflowRuns {
             told_standing: None,
             told_latest: BTreeMap::new(),
             told_from: None,
+            followed: Followed::default(),
             turned_off_early: BTreeMap::new(),
             store: None,
             settings,
@@ -330,6 +333,13 @@ impl WorkflowRuns {
             let _ = self
                 .events
                 .try_send(Event::Workflow(WorkflowEvent::Refused(refusal)));
+        }
+    }
+
+    /// Has the screens be told how `runs` stand until each has ended.
+    pub(crate) fn follow(&self, runs: Vec<RunId>) {
+        if self.messages.try_send(Message::Follow { runs }).is_err() {
+            tracing::warn!("too much waits to be done to follow runs for lines in chats");
         }
     }
 
@@ -626,6 +636,9 @@ struct Marked {
     /// what is kept beside it. They are read again as the others are, but
     /// nobody is told that something is missing because of it.
     rows_without_run: BTreeSet<WorkflowId>,
+    /// Followed runs that were just asked for or could not be read. Nobody is
+    /// told that something is missing because of these either.
+    lines: BTreeSet<RunId>,
     /// What a person asked to be shown, so it is told even when nothing
     /// changed.
     asked: BTreeSet<Shown>,
@@ -638,7 +651,7 @@ struct Marked {
 
 impl Marked {
     fn any(&self) -> bool {
-        self.missing() || !self.rows_without_run.is_empty()
+        self.missing() || !self.rows_without_run.is_empty() || !self.lines.is_empty()
     }
 
     /// Whether what the screens were told last may not be how things are.
@@ -712,6 +725,8 @@ struct Service {
     told_latest: BTreeMap<WorkflowId, LatestRun>,
     /// The watched run whose workflow the screens have already been given.
     told_from: Option<RunId>,
+    /// The runs that lines in chats are about.
+    followed: Followed,
     /// Workflows turned off before the driver was up. Their runs are stopped
     /// once it is.
     turned_off_early: BTreeMap<WorkflowId, PersonAt>,
@@ -768,6 +783,11 @@ impl Service {
                     Ok(Message::Due { due, reply }) => self.start_due(due, reply),
                     Ok(Message::NotStarted { workflow }) => {
                         self.marked.workflows.insert(workflow);
+                    }
+                    // Without a driver they are told of once it is up, with
+                    // everything else.
+                    Ok(Message::Follow { runs }) => {
+                        self.marked.lines.extend(self.followed.add(runs));
                     }
                     Err(_) => break,
                 },
@@ -1280,6 +1300,7 @@ impl Service {
                 again.runs.extend(marked.runs);
                 again.workflows.extend(marked.workflows);
                 again.rows_without_run = marked.rows_without_run;
+                again.lines = marked.lines;
                 again.everything = marked.everything;
                 again.every_workflow = marked.every_workflow;
                 again.overall = true;
@@ -1342,6 +1363,15 @@ impl Service {
                         self.parts.tell(not_done(&command, &error, false)).await;
                     }
                 }
+            }
+        }
+
+        let followed = self.followed.among(&marked);
+        if !followed.is_empty() {
+            let (news, unread) = self.followed.news(&driver, followed, &needs_you).await;
+            again.lines = unread;
+            if let Some(news) = news {
+                self.parts.tell(news).await;
             }
         }
 
@@ -1433,6 +1463,7 @@ impl Service {
         self.marked.runs.extend(again.runs);
         self.marked.workflows.extend(again.workflows);
         self.marked.rows_without_run.extend(again.rows_without_run);
+        self.marked.lines.extend(again.lines);
         self.marked.everything |= again.everything;
         self.marked.every_workflow |= again.every_workflow;
         self.marked.overall |= again.overall;
@@ -2158,7 +2189,10 @@ async fn stopped_meanwhile(
     } else {
         stopped
     };
-    WorkflowEvent::Refused(command.refused(kind, why))
+    WorkflowEvent::Refused(RunRefusal {
+        run: run.cloned(),
+        ..command.refused(kind, why)
+    })
 }
 
 /// One set time that has come: as a press of **Run**, the desk says whether
@@ -2623,13 +2657,17 @@ async fn settle_what_was_left(
 // Saying why not
 // ---------------------------------------------------------------------------
 
-/// The event for a command the driver did not carry out.
+/// The event for a command the driver did not carry out. A press of **Run**
+/// is always told by its name that it started nothing, whatever the reason:
+/// more than one place may wait to hear of it.
 fn not_done(command: &WorkflowCommand, error: &DriverError, starting: bool) -> WorkflowEvent {
     let (words, refused) = words_of(error, starting);
-    if refused {
+    if !refused {
+        tracing::warn!(%error, asked = ?command.asked(), "a workflow command could not be carried out");
+    }
+    if refused || starting {
         WorkflowEvent::Refused(command.refused(kind_of(error), words))
     } else {
-        tracing::warn!(%error, asked = ?command.asked(), "a workflow command could not be carried out");
         WorkflowEvent::Failed { message: words }
     }
 }

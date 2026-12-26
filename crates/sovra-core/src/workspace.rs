@@ -3,7 +3,9 @@
 //! routing tree.
 
 mod conversations;
+mod workflow_lines;
 use conversations::ConversationRun;
+use workflow_lines::WorkflowLines;
 
 use crate::agui::{AgUiWidget, ChatMessage};
 use crate::chat_history::{ChatHistoryFilter, ChatThread, NEW_CHAT_TITLE};
@@ -509,6 +511,8 @@ pub struct WorkspaceState {
     /// Runs, open questions and whether everything is stopped, folded from
     /// [`Event::Workflow`].
     pub workflow_runs: crate::workflow_runs::RunsState,
+    /// The lines in chats about workflows whose names were sent there.
+    workflow_lines: WorkflowLines,
     /// Shared, so the Decisions page reads it on every redraw without
     /// copying every record; a decision event copies it only while a reader
     /// still holds the old one.
@@ -642,6 +646,7 @@ impl WorkspaceState {
             workflow_desk: crate::workflow_desk::DeskState::default(),
             workflow_plans: crate::workflow_builder::PlansState::default(),
             workflow_runs: crate::workflow_runs::RunsState::default(),
+            workflow_lines: WorkflowLines::default(),
             decisions: std::sync::Arc::default(),
             records: std::sync::Arc::default(),
             projects: crate::projects::ProjectsState::default(),
@@ -1075,7 +1080,7 @@ impl WorkspaceState {
         let first_assistant = thread
             .messages
             .iter()
-            .find(|m| m.role == crate::agui::MessageRole::Assistant && !m.text.trim().is_empty())?;
+            .find(|m| workflow_lines::is_a_reply(m) && !m.text.trim().is_empty())?;
         self.titled_threads.insert(session_id.to_owned());
         Some((
             session_id.to_owned(),
@@ -1372,7 +1377,11 @@ impl WorkspaceState {
     }
 
     fn append_user_turn(&mut self, prompt: &str) {
-        if self.messages.is_empty()
+        // A line a workflow wrote is nobody's first message.
+        if self
+            .messages
+            .iter()
+            .all(crate::workflow_chat::is_workflow_line)
             && !self.user_renamed_threads.contains(&self.session_id)
             && let Some(placeholder) = crate::teams::room_title(&self.room, &self.team.members)
             && let Some(thread) = self
@@ -1605,6 +1614,7 @@ impl WorkspaceState {
                     self.messages.clone_from(&active.messages);
                     self.room.clone_from(&active.room);
                 }
+                self.find_workflow_lines(threads.iter().map(|thread| thread.id.as_str()));
                 None
             }
             Event::Models(model_event) => {
@@ -1705,6 +1715,7 @@ impl WorkspaceState {
             Event::WorkflowPlan(event) => self.settle_plan(event),
             Event::Workflow(event) => {
                 self.workflow_runs.apply(event);
+                self.tell_chats_of_workflows(event);
                 None
             }
             Event::Decisions(event) => {
@@ -1802,10 +1813,9 @@ impl WorkspaceState {
                 // otherwise run together as "board.Let me check".
                 let joined = std::mem::take(&mut self.step_since_text)
                     && !text.starts_with(char::is_whitespace)
-                    && self.messages.last().is_some_and(|last| {
-                        last.role == crate::agui::MessageRole::Assistant
-                            && last.text.ends_with(|c: char| !c.is_whitespace())
-                    });
+                    && self
+                        .last_reply()
+                        .is_some_and(|last| last.text.ends_with(|c: char| !c.is_whitespace()));
                 if joined {
                     self.append_or_extend_assistant(&format!("\n\n{text}"));
                 } else {
@@ -1896,10 +1906,9 @@ impl WorkspaceState {
                         ChatMessage::assistant(message_id.clone(), "", "Just now", vec![widget]);
                     author.clone_into(&mut message.author);
                     if matches!(activity, crate::LiveActivity::CodeWriting { .. })
-                        && self.messages.last().is_some_and(|last| {
-                            last.role == crate::MessageRole::Assistant
-                                && last.timestamp == "Just now"
-                        })
+                        && self
+                            .last_reply()
+                            .is_some_and(|last| last.timestamp == "Just now")
                     {
                         self.messages.insert(self.messages.len() - 1, message);
                     } else {
@@ -2029,8 +2038,7 @@ impl WorkspaceState {
     }
 
     fn append_or_extend_assistant(&mut self, chunk: &str) {
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
+        if let Some(last) = self.last_reply_mut()
             && last.timestamp == "Just now"
             && !last
                 .widgets
@@ -2052,8 +2060,7 @@ impl WorkspaceState {
         let steps =
             |work: &crate::work::WorkActivity| work.steps.len() + work.hidden_steps as usize;
         let before = self
-            .messages
-            .last()
+            .last_reply()
             .and_then(|last| {
                 last.widgets.iter().find_map(|widget| match widget {
                     AgUiWidget::WorkLog(work) => Some(steps(work)),
@@ -2066,8 +2073,7 @@ impl WorkspaceState {
             self.step_since_text = true;
         }
         let widget = AgUiWidget::WorkLog(work);
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
+        if let Some(last) = self.last_reply_mut()
             && last.timestamp == "Just now"
             && last.speaker.is_none()
             && !last
@@ -2148,8 +2154,7 @@ impl WorkspaceState {
         {
             card.standing.clone_from(standing);
         }
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
+        if let Some(last) = self.last_reply_mut()
             && !last
                 .widgets
                 .iter()
@@ -2211,9 +2216,7 @@ impl WorkspaceState {
     /// Takes the card that asked for an AI off the end of the chat, now that
     /// there is one.
     fn clear_setup_card(&mut self) {
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
-        {
+        if let Some(last) = self.last_reply_mut() {
             let before = last.widgets.len();
             last.widgets.retain(|widget| {
                 !matches!(widget, AgUiWidget::Components { surface_id, .. } | AgUiWidget::SurfaceCard { surface_id, .. }

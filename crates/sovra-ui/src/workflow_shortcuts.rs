@@ -2,7 +2,9 @@
 //! what `/<name>` does when a person sends it, here or from their paired phone.
 //!
 //! All of it ends in [`Shell::run_workflow`], which opens the workflow and presses the
-//! same **Run** as its button does. What came of it is said there.
+//! same **Run** as its button does. What came of it is said there, and for a name that was
+//! sent also in the chat it was sent in: one line, drawn by [`line_about_a_run`], that
+//! `sovra_core` writes and keeps true (`workspace/workflow_lines.rs`).
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -13,9 +15,12 @@ use gpui_kit::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
     div,
 };
+use sovra_core::ChatMessage;
 use sovra_core::skills::{Offered, Standing, WorkflowSkill};
+use sovra_core::workflow_chat::RunByName;
 use sovra_core::workflows::{DefinitionHash, WorkflowId, in_quotes};
 
+use crate::chat_view::member_avatar;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 use crate::skill_library::tile;
@@ -64,8 +69,13 @@ impl Shell {
         };
         match runs {
             Ok(runs) => {
+                // Running it opens the workflow's own chat.
+                let chat = self.state.session_id.clone();
                 self.clear_composer(window, cx);
-                self.run_workflow(&runs, cx);
+                if let Some(press) = self.run_workflow(&runs, cx) {
+                    self.state
+                        .workflow_named_in(&chat, press, runs.id, runs.title);
+                }
             }
             Err(reason) => {
                 self.skill_menu.notice = Some(reason);
@@ -123,13 +133,14 @@ impl Shell {
     }
 
     /// Opens the workflow in its own place and presses **Run** there, for the person whose
-    /// press this is. It starts the version in use, also while changes wait there.
-    fn run_workflow(&mut self, runs: &Runs, cx: &mut Context<Self>) {
+    /// press this is. It starts the version in use, also while changes wait there. Gives
+    /// back the name of the press, when there was one.
+    fn run_workflow(&mut self, runs: &Runs, cx: &mut Context<Self>) -> Option<String> {
         let by = person_at(&self.state, cx);
         self.open_workflow(runs.id.clone(), cx);
         self.workflow_pane.update(cx, |pane, cx| {
-            pane.run(Version::InUse(runs.version), runs.by_itself, by, cx);
-        });
+            pane.run(Version::InUse(runs.version), runs.by_itself, by, cx)
+        })
     }
 
     /// The workflows that fit what is searched for on Skills.
@@ -141,6 +152,7 @@ impl Shell {
 /// What a press of **Run** here starts.
 struct Runs {
     id: WorkflowId,
+    title: String,
     version: DefinitionHash,
     /// It has a time of its own, so this is **Run now**.
     by_itself: bool,
@@ -150,6 +162,7 @@ impl Runs {
     fn of(workflow: &WorkflowSkill) -> Self {
         Self {
             id: workflow.id.clone(),
+            title: workflow.title.clone(),
             version: workflow.version,
             by_itself: workflow.by_itself,
         }
@@ -200,6 +213,71 @@ pub(crate) fn menu_line(
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.stage_workflow_shortcut(&name, window, cx);
         }))
+        .into_any_element()
+}
+
+/// The line in a chat about a workflow whose name was sent there, with the way to its run.
+///
+/// It is drawn as plain text: the workflow's title is in it, and no title makes a link.
+pub(crate) fn line_about_a_run(
+    message: &ChatMessage,
+    about: &RunByName,
+    index: usize,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let t = design::tokens(cx);
+    let icon = message
+        .speaker
+        .as_ref()
+        .map_or("", |speaker| speaker.icon.as_str());
+    let words = visible(&message.text).into_owned();
+    let to_open = about.run.clone().map(|run| (about.workflow.clone(), run));
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap(t.chat.row_gap)
+        .child(member_avatar(icon, t.chat.avatar, cx))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .items_start()
+                .gap(t.space.small)
+                .child(
+                    v_flex()
+                        .id(("workflow-line", index))
+                        .test_support()
+                        .role(gpui_kit::Role::Article)
+                        .aria_label(format!("{MARK}: {words}"))
+                        .w_full()
+                        .min_w_0()
+                        .gap(t.space.compact)
+                        .child(
+                            div()
+                                .mt(t.space.compact)
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(t.text_secondary)
+                                .child(MARK),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .sovra_text(TextRole::Reading, cx)
+                                .child(words),
+                        ),
+                )
+                .children(to_open.map(|(workflow, run)| {
+                    design::button(("workflow-line-open", index), "Open the run", cx)
+                        .small()
+                        .icon(IconName::Workflow)
+                        .accessibility_label(format!("Open the run: {}", in_quotes(&about.title)))
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.open_run(workflow.clone(), run.clone(), false, cx);
+                        }))
+                })),
+        )
         .into_any_element()
 }
 
