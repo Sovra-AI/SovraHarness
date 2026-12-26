@@ -8,6 +8,7 @@
 //! row, and the compiler lists every `match` to update. Content is plain text,
 //! so every artifact can be previewed, copied and saved as a normal file.
 
+pub mod library;
 mod project;
 pub use project::WebsiteProject;
 

@@ -158,10 +158,15 @@ impl Shell {
         }
     }
 
+    pub(crate) fn has_chat_screen(&self) -> bool {
+        self.shown_screen().is_some()
+    }
+
     fn shown_screen(&self) -> Option<&OpenScreen> {
-        self.screen.open.as_ref().filter(|open| {
-            open.chat == self.state.session_id && self.state.active_tab == NavTab::Chat
-        })
+        self.screen
+            .open
+            .as_ref()
+            .filter(|open| open.chat == self.state.session_id && self.state.showing_chat())
     }
 
     /// The page Development mode may inspect while the screen is on show.

@@ -115,8 +115,8 @@ async fn os_version(os: HostOs) -> Option<String> {
 /// (Linux), else through the system's Perl (macOS has no `setsid` program).
 pub(super) async fn login_environment(host: &HostSystem) -> Vec<(OsString, OsString)> {
     let new_session = match host.shell {
-        ShellKind::Bash => new_session_program().await,
-        ShellKind::Zsh | ShellKind::Sh | ShellKind::PowerShell => None,
+        ShellKind::Bash | ShellKind::Zsh => new_session_program().await,
+        ShellKind::Sh | ShellKind::PowerShell => None,
     };
     probe_login_environment(host, new_session).await
 }

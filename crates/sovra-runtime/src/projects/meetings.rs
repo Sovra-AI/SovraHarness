@@ -9,7 +9,7 @@ use std::sync::{Arc, Weak};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 
 #[derive(Clone)]
-pub(crate) struct Meetings(Arc<Shared>);
+pub(crate) struct Meetings(pub(super) Arc<Shared>);
 
 pub(super) enum Write {
     Project(Box<Project>),
@@ -24,6 +24,10 @@ pub(super) struct Pending {
 }
 
 enum Edit {
+    Link {
+        link: super::phone::Link,
+        reply: oneshot::Sender<Result<u64, String>>,
+    },
     Meeting {
         draft: MeetingDraft,
         reply: oneshot::Sender<Result<(Project, usize), String>>,
@@ -43,6 +47,16 @@ impl ProjectsRuntime {
 }
 
 impl Meetings {
+    pub(crate) async fn link(
+        &self,
+        project: String,
+        link: super::phone::Link,
+    ) -> Result<u64, String> {
+        self.0
+            .enqueue(project, |reply| Edit::Link { link, reply })
+            .await
+    }
+
     pub(crate) async fn book(&self) -> Result<Arc<ProjectBook>, String> {
         self.0.gate.book().await
     }
@@ -92,7 +106,7 @@ impl Shared {
             .map_err(|_| NOT_OPEN.to_owned())?;
         tokio::time::timeout(std::time::Duration::from_secs(8), answer)
             .await
-            .map_err(|_| "Saving took too long. Check the project before trying again.".to_owned())?
+            .map_err(|_| super::phone::OUTCOME_UNKNOWN.to_owned())?
             .map_err(|_| CHANGED_ELSEWHERE.to_owned())?
     }
 }
@@ -105,6 +119,9 @@ impl Pending {
             return;
         };
         match self.edit {
+            Edit::Link { link, reply } => {
+                let _ = reply.send(link.apply(shared, &self.project).await);
+            }
             Edit::Meeting { draft, reply } => {
                 let result = Self::persist(shared, &self.project, draft).await;
                 let _ = reply.send(result);

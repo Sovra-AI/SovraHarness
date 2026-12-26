@@ -39,6 +39,8 @@ impl Sources {
             Branch::Overview => {
                 let mut page = MapPage::default();
                 page.hubs();
+                let projects = self.control.projects().book().await;
+                let file_roots = self.files.clone();
                 let (files, facts, sources, artifacts, groups) = tokio::join!(
                     self.map_files(Branch::Overview, history, cpu),
                     self.map_facts(None, history),
@@ -58,11 +60,43 @@ impl Sources {
                 }
                 page.merge(artifacts);
                 page.merge(groups);
+                match projects {
+                    Ok(book) => {
+                        page.projects(&book);
+                        if let Some(store) = file_roots
+                            && let Ok(roots) =
+                                tokio::task::spawn_blocking(move || store.list()).await
+                            && let Ok(roots) = roots
+                        {
+                            for root in roots {
+                                page.project_root(&book, &root.path, &root.id);
+                            }
+                        }
+                    }
+                    Err(e) => page.notices.push(format!("Projects · {e}")),
+                }
+                Ok(page)
+            }
+            Branch::ProjectRecords {
+                id,
+                revision,
+                after,
+            } => {
+                let book = self.control.projects().book().await?;
+                let mut page = MapPage::default();
+                page.project_records(&book, &id, revision, after)?;
                 Ok(page)
             }
             Branch::Facts(cursor) => self.map_facts(cursor, history).await,
             Branch::Sources(cursor) => self.map_sources(cursor, history).await,
-            Branch::Artifacts(cursor) => Ok(self.artifacts.map_page(cursor, history).await),
+            Branch::Artifacts(cursor) => {
+                let mut page = self.artifacts.map_page(cursor, history).await;
+                match self.control.projects().book().await {
+                    Ok(book) => page.project_artifacts(&book),
+                    Err(e) => page.notices.push(format!("Projects · {e}")),
+                }
+                Ok(page)
+            }
             Branch::GroupRecords(id, after) => {
                 Ok(self.groups.map_page(history, Some((&id, after))).await)
             }
@@ -263,6 +297,21 @@ fn map_search(query: &str, report: Exploration) -> MapPage {
                 page.branch(&part, Some(Branch::Passage(reference)));
                 (Layer::Files, part)
             }
+            Citation::Project { id, node, .. } => {
+                let project = format!("project:{id}");
+                page.project_ids.insert(node.clone(), id);
+                if node != project {
+                    page.describe(
+                        Layer::Projects,
+                        node.clone(),
+                        &e.title,
+                        &e.provenance,
+                        DetailLevel::Reference,
+                    );
+                    page.link(&project, &node, "contains", true);
+                }
+                (Layer::Projects, node)
+            }
             Citation::Artifact { id, .. } => (Layer::Artifacts, format!("artifact:{id}")),
             Citation::User { source_id, .. } => {
                 (Layer::Personal, format!("source:{}", source_id.0))
@@ -275,6 +324,9 @@ fn map_search(query: &str, report: Exploration) -> MapPage {
             format!("{}\n{}", e.provenance, e.wording),
         );
         page.member(layer, &key);
+        if let Some(id) = page.project_ids.get(&source).cloned() {
+            page.project_ids.insert(key.clone(), id);
+        }
         page.link(&key, &source, "excerpt from", false);
         ids.push(key);
     }

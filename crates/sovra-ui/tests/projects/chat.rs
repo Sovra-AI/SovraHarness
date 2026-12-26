@@ -70,9 +70,22 @@ fn type_here(page: &Page, text: &str, cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_real_composer_and_slash_menu_stay_inside_projects(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    assert!(page.shows(cx, "chat-composer-input"));
+    page.type_text(cx, "chat-composer-input", "/no");
+    assert!(page.shows(cx, "skill-command-menu"));
+    assert_unsent(&page);
+    page.shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.workspace().active_tab, super::NavTab::Projects);
+        assert_eq!(shell.workspace().chat_project().unwrap().id, "kitchen");
+    });
+}
+
+#[gpui_kit::test]
 fn project_note_starter_sends_once_on_enter_and_keeps_the_chat_in_context(cx: &mut TestAppContext) {
     let page = project_page(cx);
-    assert!(page.shows(cx, "project-chat-composer"));
+    assert!(page.shows(cx, "sovra-composer-bar"));
     page.click(cx, "project-chat-note");
     type_here(&page, "Check delivery", cx);
     assert!(
@@ -90,9 +103,9 @@ fn project_note_starter_sends_once_on_enter_and_keeps_the_chat_in_context(cx: &m
     );
     assert!(page.shows(cx, "chat-project-strip"));
     assert!(page.shows(cx, "chat-project-help"));
-    page.click(cx, "chat-project-meetings");
+    page.click(cx, "project-meetings");
     assert!(page.shows(cx, "project-meetings-panel"));
-    assert!(page.shows(cx, "project-chat-input"));
+    assert!(page.shows(cx, "chat-composer-input"));
 }
 
 #[gpui_kit::test]
@@ -111,7 +124,7 @@ fn unsent_project_message_stays_with_its_project_and_can_be_sent_from_the_board(
     open_card(&page, cx, "Kitchen refit");
     page.click(cx, "project-board");
     assert_unsent(&page);
-    page.click(cx, "project-chat-send");
+    page.click(cx, "composer-send-btn");
     assert_eq!(
         prompts(&page),
         [(
@@ -126,11 +139,11 @@ fn another_project_mention_does_not_redirect_a_private_message(cx: &mut TestAppC
     let page = project_page(cx);
     page.type_text(
         cx,
-        "project-chat-input",
+        "chat-composer-input",
         "@Garden add note: keep this private",
     );
-    page.click(cx, "project-chat-send");
-    assert!(page.shows(cx, "projects-notice"));
+    page.click(cx, "composer-send-btn");
+    assert!(page.shows(cx, "skill-command-notice"));
     assert_unsent(&page);
     assert!(
         !page.shows(cx, "project-chat-note"),
@@ -139,18 +152,54 @@ fn another_project_mention_does_not_redirect_a_private_message(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn a_project_message_never_sends_an_existing_conversation_draft_without_review(
-    cx: &mut TestAppContext,
-) {
+fn switching_views_keeps_the_existing_draft_and_never_sends_it(cx: &mut TestAppContext) {
     let page = project_page(cx);
-    page.click(cx, "project-new-chat");
     page.type_text(cx, "chat-composer-input", "Unfinished message");
-    page.click(cx, "chat-project-open");
-    page.type_text(cx, "project-chat-input", "Show board");
-    page.click(cx, "project-chat-send");
-    assert!(page.shows(cx, "skill-command-notice"));
-    assert_eq!(prompts(&page), []);
-    assert!(page.shows(cx, "chat-project-strip"));
+    page.click(cx, "project-board");
+    page.click(cx, "project-expand");
+    assert!(!page.shows(cx, "chat-composer-input"));
+    page.click(cx, "project-tools");
+    assert!(page.shows(cx, "chat-composer-input"));
+    assert_unsent(&page);
+    page.click(cx, "composer-send-btn");
+    assert_eq!(
+        prompts(&page),
+        [("kitchen".into(), "Unfinished message".into())]
+    );
+    assert!(page.shows(cx, "project-workspace"));
+}
+
+#[gpui_kit::test]
+fn project_history_and_regular_drafts_stay_separate(cx: &mut TestAppContext) {
+    let page = open(cx, 1440., 900., vec![kitchen()]);
+    let ordinary = page
+        .shell
+        .read_with(cx, |shell, _| shell.workspace().session_id.clone());
+    page.type_text(cx, "chat-composer-input", "Personal draft");
+    page.go(cx);
+    open_card(&page, cx, "Kitchen refit");
+    ask_project(&page, cx, "Add note: Delivery");
+    assert_eq!(
+        prompts(&page),
+        [("kitchen".into(), "Add note: Delivery".into())]
+    );
+    page.click(cx, "project-history");
+    assert!(page.shows(cx, ("project-chat", 0usize)));
+    assert!(!page.shows(cx, ("chat-thread-row", 0usize)));
+    cx.update_window(page.window.into(), |_, window, cx| {
+        super::click_in_sidebar(window, "nav-chat", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert!(!page.shows(cx, "project-workspace"));
+    assert!(!page.shows(cx, ("chat-thread-row", 0usize)));
+    page.shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.workspace().session_id, ordinary);
+    });
+    page.click(cx, "composer-send-btn");
+    assert!(std::iter::from_fn(||page.commands.try_recv().ok()).any(|command|matches!(command,
+        Command::RunPrompt{session_id,prompt,..} if session_id==ordinary && prompt=="Personal draft")));
 }
 
 #[gpui_kit::test]
@@ -174,16 +223,16 @@ fn project_chat_controls_fit_narrow_and_wide_windows_in_both_themes(cx: &mut Tes
             for mode in [ThemeMode::Light, ThemeMode::Dark] {
                 Theme::change(mode, Some(window), cx);
                 window.render_frame(cx);
-                let area = window.find("projects-page").bounds();
+                let area = window.find("project-workspace").bounds();
                 for id in [
-                    "project-chat-composer",
-                    "project-chat-input",
-                    "project-chat-send",
+                    "sovra-composer-bar",
+                    "chat-composer-input",
+                    "composer-send-btn",
                     "project-chat-note",
                     "project-chat-todo",
                     "project-chat-meeting",
                     "project-chat-help",
-                    "project-record",
+                    "project-tools",
                 ] {
                     let item = window.find(id).bounds();
                     assert!(
@@ -191,7 +240,16 @@ fn project_chat_controls_fit_narrow_and_wide_windows_in_both_themes(cx: &mut Tes
                         "{id} {item:?} in {area:?} at {scale}%"
                     );
                 }
-                assert_eq!(window.find("project-chat-send").disabled(), Some(true));
+                assert_eq!(window.find("composer-send-btn").disabled(), Some(true));
+                let input = window.find("chat-composer-input").bounds();
+                let header = window.find("project-workspace-header").bounds();
+                assert!(
+                    input.top() >= header.bottom() && input.bottom() <= area.bottom(),
+                    "{input:?} outside {area:?}"
+                );
+                if let Some(panel) = window.try_find("project-inspector") {
+                    assert!(input.right() <= panel.bounds().left());
+                }
             }
         })
         .expect("project window");
@@ -199,8 +257,8 @@ fn project_chat_controls_fit_narrow_and_wide_windows_in_both_themes(cx: &mut Tes
 }
 
 fn ask_project(page: &Page, cx: &mut TestAppContext, request: &str) {
-    page.type_text(cx, "project-chat-input", request);
-    page.click(cx, "project-chat-send");
+    page.type_text(cx, "chat-composer-input", request);
+    page.click(cx, "composer-send-btn");
 }
 
 fn ask_chat(page: &Page, cx: &mut TestAppContext, request: &str) {
@@ -374,7 +432,7 @@ fn same_project_mention_and_shift_enter_keep_a_multiline_note_together(cx: &mut 
     let page = project_page(cx);
     page.type_text(
         cx,
-        "project-chat-input",
+        "chat-composer-input",
         "@project Kitchen refit: Add note Budget: Quote",
     );
     press(&page, cx, "shift-enter");

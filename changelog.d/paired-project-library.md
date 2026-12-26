@@ -1,0 +1,1 @@
+- **Continue a project from a paired phone.** Open project chats, look up documents and meeting notes, and link saved work with confirmation. Recording details are visible on the phone while playback stays on your computer.

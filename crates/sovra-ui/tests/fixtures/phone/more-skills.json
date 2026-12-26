@@ -105,7 +105,7 @@
         "x": 272.0,
         "y": 50.0,
         "width": 992.0,
-        "height": 22102.5
+        "height": 22123.5
       }
     },
     {
@@ -3782,7 +3782,7 @@
     },
     {
       "target": "7280229acd679362",
-      "label": "Take meeting notes and add to-dos\nTake notes in a project. Turn action lines and commitments into cards on its board. Add a time to a to-do for a reminder.\nOpen Kitchen refit and write “Action: Call Malik”. Save the meeting to add the card.",
+      "label": "Take meeting notes and add to-dos\nTake notes in a project. Turn action lines and commitments into cards on its board. Add a time to a to-do for a reminder.\nOpen Kitchen refit and write “Action: Call Malik”. Choose to add actions and save the meeting to add the card.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -3821,7 +3821,7 @@
         "x": 625.0,
         "y": 7751.0,
         "width": 286.0,
-        "height": 62.0
+        "height": 80.0
       }
     },
     {
@@ -4154,7 +4154,7 @@
     },
     {
       "target": "d7b865bf8147e7d8",
-      "label": "Record a project meeting\nReview recording options for your microphone, computer audio or screen. Availability depends on your computer. Get everyone’s permission before you confirm and start.\nReview microphone recording options for this project.",
+      "label": "Record a project meeting\nReview recording options for your microphone, computer audio or screen. Recordings appear in Artifacts and your project. Get everyone’s permission before you confirm and start.\nReview microphone recording options for this project.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -4166,7 +4166,7 @@
     },
     {
       "target": "37d974df194e2b8b",
-      "label": "Keep chats, files and tasks for one thing together\nKeep chats, files, notes and saved work together. Ask for answers with document references. Open Board to track tasks or type “Show board” and “Move card 1 to Done” in a project chat. Link a coding project with Add. Share lets you choose a group and review a copy. From regular chat, try @project Kitchen refit: What files are in this project?\nAdd your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a card: Check delivery dates”.",
+      "label": "Keep chats, files and tasks for one thing together\nKeep chats, notes and saved work together. Try “Bring up my board”, “Add an agent” or “Add this folder” followed by its full path. Use Add to link a coding project and Share to review a group copy. In regular chat try @project Kitchen refit: What files are in this project?\nAdd your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a card: Check delivery dates”.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -4203,7 +4203,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 8765.5,
+        "y": 8723.5,
         "width": 286.0,
         "height": 98.0
       }
@@ -5270,7 +5270,7 @@
     },
     {
       "target": "26e64b8e10cc74ac",
-      "label": "Connect folders on your computer\nLet Sovra read folders on your computer so you can ask about them. It shows what it's finding as it goes and sorts everything into plain groups like photos, bills and letters.\nPick a folder and watch Sovra read it: you'll see how far along it is, about how long is left, and what it finds — photos, letters, bills — sorted into everyday groups like Money, Health and Travel.",
+      "label": "Connect folders on your computer\nChoose a folder to read. Inside a project, review the folder for that project. It shows what it's finding as it goes and sorts everything into plain groups like photos, bills and letters.\nPick a folder and watch Sovra read it: you'll see how far along it is, about how long is left, and what it finds — photos, letters, bills — sorted into everyday groups like Money, Health and Travel.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -5618,7 +5618,7 @@
     },
     {
       "target": "5704e255d73f60d5",
-      "label": "Explore your connected sources\nOpen one map of your local knowledge, follow connections back to their sources, or search for matching wording and measurements.\nOpen the knowledge map and follow a connection, or find a measurement across your folders, statements and saved tables.",
+      "label": "Explore your connected sources\nExplore your project meetings, tasks, saved details and connected files together. Follow links back to their sources or search for matching words and measurements.\nFind a project meeting, board task or measurement and follow its connections to the original sources.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -5655,9 +5655,9 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 13419.0,
+        "y": 13440.0,
         "width": 286.0,
-        "height": 80.0
+        "height": 62.0
       }
     },
     {
@@ -6625,7 +6625,7 @@
         "x": 272.0,
         "y": 16098.5,
         "width": 320.0,
-        "height": 502.0
+        "height": 523.0
       }
     },
     {
@@ -6635,7 +6635,7 @@
         "x": 608.0,
         "y": 16098.5,
         "width": 320.0,
-        "height": 502.0
+        "height": 523.0
       }
     },
     {
@@ -6645,7 +6645,7 @@
         "x": 944.0,
         "y": 16098.5,
         "width": 320.0,
-        "height": 502.0
+        "height": 523.0
       }
     },
     {
@@ -6662,7 +6662,7 @@
     },
     {
       "target": "dbab1da86cbafa07",
-      "label": "Chat with one helper or a chosen group\nOpens a new chat with your helpers and leaves this conversation as it is. A question can ask one helper or several, and the same helper can answer two parts at once. Ask everyone when you want the whole group.\nResearch tea and coffee, sort out sleep, write a letter, plan a budget, pack for a trip, and check a contract. A question can ask one helper or several, and the same helper can answer two parts at once.",
+      "label": "Chat with one helper or a chosen group\nChoose helpers for the current project chat, or start a separate helper conversation in regular Chat. A question can ask one helper or several, and the same helper can answer two parts at once. Ask everyone when you want the whole group.\nResearch tea and coffee, sort out sleep, write a letter, plan a budget, pack for a trip, and check a contract. A question can ask one helper or several, and the same helper can answer two parts at once.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -6674,7 +6674,7 @@
     },
     {
       "target": "2ad393b73c300eea",
-      "label": "Open your saved work library\nFind saved documents, code and website projects using folders, favorites, search and sorting.\nOpens your saved documents, checklists, tables, code and website projects. Use folders, favorites, search and sorting to find your work.",
+      "label": "Open your saved work library\nSearch saved work, documents, meeting notes and recordings by project. In a project chat, try “Show artifacts” or “Show recordings”.\nFind project files, notes, meetings, recordings and saved replies. Open a saved reply and choose Add to project to reuse it.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -6699,7 +6699,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16239.5,
+        "y": 16281.5,
         "width": 286.0,
         "height": 80.0
       }
@@ -6709,7 +6709,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16323.5,
+        "y": 16344.5,
         "width": 286.0,
         "height": 116.0
       }
@@ -6721,7 +6721,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16459.5,
+        "y": 16480.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6733,7 +6733,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16503.5,
+        "y": 16524.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6745,7 +6745,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16503.5,
+        "y": 16524.5,
         "width": 161.0,
         "height": 36.0
       }
@@ -6757,7 +6757,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16503.5,
+        "y": 16524.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6769,7 +6769,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16547.5,
+        "y": 16568.5,
         "width": 161.0,
         "height": 36.0
       }
@@ -6781,7 +6781,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16547.5,
+        "y": 16568.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6793,7 +6793,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16547.5,
+        "y": 16568.5,
         "width": 161.0,
         "height": 36.0
       }
@@ -6803,7 +6803,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 16616.5,
+        "y": 16637.5,
         "width": 320.0,
         "height": 468.5
       }
@@ -6813,7 +6813,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 16616.5,
+        "y": 16637.5,
         "width": 320.0,
         "height": 468.5
       }
@@ -6823,7 +6823,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 16616.5,
+        "y": 16637.5,
         "width": 320.0,
         "height": 468.5
       }
@@ -6835,7 +6835,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16633.5,
+        "y": 16654.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -6847,7 +6847,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16633.5,
+        "y": 16654.5,
         "width": 286.0,
         "height": 67.5
       }
@@ -6859,7 +6859,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16633.5,
+        "y": 16654.5,
         "width": 286.0,
         "height": 67.5
       }
@@ -6869,7 +6869,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16778.5,
+        "y": 16799.5,
         "width": 286.0,
         "height": 62.0
       }
@@ -6879,7 +6879,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16885.0,
+        "y": 16906.0,
         "width": 286.0,
         "height": 80.0
       }
@@ -6889,7 +6889,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16906.0,
+        "y": 16927.0,
         "width": 286.0,
         "height": 62.0
       }
@@ -6901,7 +6901,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16988.0,
+        "y": 17009.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -6913,7 +6913,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16988.0,
+        "y": 17009.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -6925,7 +6925,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16988.0,
+        "y": 17009.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -6937,7 +6937,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17032.0,
+        "y": 17053.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -6949,7 +6949,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17032.0,
+        "y": 17053.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -6961,7 +6961,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17032.0,
+        "y": 17053.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -6971,7 +6971,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 17101.0,
+        "y": 17122.0,
         "width": 320.0,
         "height": 443.0
       }
@@ -6981,7 +6981,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 17101.0,
+        "y": 17122.0,
         "width": 320.0,
         "height": 443.0
       }
@@ -6991,7 +6991,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 17101.0,
+        "y": 17122.0,
         "width": 320.0,
         "height": 443.0
       }
@@ -7003,7 +7003,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17118.0,
+        "y": 17139.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -7015,7 +7015,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17118.0,
+        "y": 17139.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -7027,7 +7027,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17118.0,
+        "y": 17139.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -7037,7 +7037,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17284.0,
+        "y": 17305.0,
         "width": 286.0,
         "height": 44.0
       }
@@ -7047,7 +7047,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17305.0,
+        "y": 17326.0,
         "width": 286.0,
         "height": 62.0
       }
@@ -7057,7 +7057,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17347.0,
+        "y": 17368.0,
         "width": 286.0,
         "height": 80.0
       }
@@ -7069,7 +7069,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17447.0,
+        "y": 17468.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -7081,7 +7081,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17447.0,
+        "y": 17468.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -7093,7 +7093,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17447.0,
+        "y": 17468.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -7105,7 +7105,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17491.0,
+        "y": 17512.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -7117,7 +7117,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17491.0,
+        "y": 17512.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -7129,7 +7129,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17491.0,
+        "y": 17512.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -7139,7 +7139,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 17560.0,
+        "y": 17581.0,
         "width": 320.0,
         "height": 610.0
       }
@@ -7149,7 +7149,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 17560.0,
+        "y": 17581.0,
         "width": 320.0,
         "height": 610.0
       }
@@ -7159,7 +7159,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 17560.0,
+        "y": 17581.0,
         "width": 320.0,
         "height": 610.0
       }
@@ -7171,7 +7171,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17577.0,
+        "y": 17598.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -7183,7 +7183,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17577.0,
+        "y": 17598.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -7195,7 +7195,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17577.0,
+        "y": 17598.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -7205,7 +7205,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17764.0,
+        "y": 17785.0,
         "width": 286.0,
         "height": 116.0
       }
@@ -7215,7 +7215,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17806.0,
+        "y": 17827.0,
         "width": 286.0,
         "height": 98.0
       }
@@ -7225,7 +7225,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17911.0,
+        "y": 17932.0,
         "width": 286.0,
         "height": 98.0
       }
@@ -7237,7 +7237,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18029.0,
+        "y": 18050.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -7249,7 +7249,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18029.0,
+        "y": 18050.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -7261,7 +7261,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18029.0,
+        "y": 18050.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -7273,7 +7273,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18073.0,
+        "y": 18094.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -7285,7 +7285,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18073.0,
+        "y": 18094.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -7297,7 +7297,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18073.0,
+        "y": 18094.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -7309,7 +7309,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18117.0,
+        "y": 18138.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -7321,7 +7321,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18117.0,
+        "y": 18138.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -7333,7 +7333,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18117.0,
+        "y": 18138.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -7343,7 +7343,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 18186.0,
+        "y": 18207.0,
         "width": 320.0,
         "height": 485.0
       }
@@ -7353,7 +7353,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 18186.0,
+        "y": 18207.0,
         "width": 320.0,
         "height": 485.0
       }
@@ -7363,7 +7363,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 18186.0,
+        "y": 18207.0,
         "width": 320.0,
         "height": 485.0
       }
@@ -7375,7 +7375,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18203.0,
+        "y": 18224.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -7387,7 +7387,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18203.0,
+        "y": 18224.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -7399,7 +7399,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18203.0,
+        "y": 18224.0,
         "width": 286.0,
         "height": 67.5
       }
@@ -7409,7 +7409,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18348.0,
+        "y": 18369.0,
         "width": 286.0,
         "height": 206.0
       }
@@ -7419,7 +7419,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18369.0,
+        "y": 18390.0,
         "width": 286.0,
         "height": 134.0
       }
@@ -7429,7 +7429,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18412.5,
+        "y": 18433.5,
         "width": 286.0,
         "height": 134.0
       }
@@ -7441,7 +7441,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18574.0,
+        "y": 18595.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -7453,7 +7453,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18574.0,
+        "y": 18595.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -7465,7 +7465,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18574.0,
+        "y": 18595.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -7477,7 +7477,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18618.0,
+        "y": 18639.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -7489,7 +7489,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18618.0,
+        "y": 18639.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -7501,7 +7501,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18618.0,
+        "y": 18639.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -7511,7 +7511,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 18687.0,
+        "y": 18708.0,
         "width": 320.0,
         "height": 498.5
       }
@@ -7521,7 +7521,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 18687.0,
+        "y": 18708.0,
         "width": 320.0,
         "height": 498.5
       }
@@ -7531,7 +7531,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 18687.0,
+        "y": 18708.0,
         "width": 320.0,
         "height": 498.5
       }
@@ -7543,7 +7543,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18704.0,
+        "y": 18725.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -7555,7 +7555,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18704.0,
+        "y": 18725.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -7567,7 +7567,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18704.0,
+        "y": 18725.0,
         "width": 286.0,
         "height": 67.5
       }
@@ -7577,7 +7577,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18891.0,
+        "y": 18912.0,
         "width": 286.0,
         "height": 116.0
       }
@@ -7587,7 +7587,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18933.0,
+        "y": 18954.0,
         "width": 286.0,
         "height": 134.0
       }
@@ -7597,7 +7597,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18934.5,
+        "y": 18955.5,
         "width": 286.0,
         "height": 134.0
       }
@@ -7609,7 +7609,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19088.5,
+        "y": 19109.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7621,7 +7621,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19088.5,
+        "y": 19109.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7633,7 +7633,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19088.5,
+        "y": 19109.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7645,7 +7645,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19132.5,
+        "y": 19153.5,
         "width": 161.0,
         "height": 36.0
       }
@@ -7657,7 +7657,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19132.5,
+        "y": 19153.5,
         "width": 161.0,
         "height": 36.0
       }
@@ -7669,7 +7669,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19132.5,
+        "y": 19153.5,
         "width": 161.0,
         "height": 36.0
       }
@@ -7679,7 +7679,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 19201.5,
+        "y": 19222.5,
         "width": 320.0,
         "height": 533.0
       }
@@ -7689,7 +7689,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 19201.5,
+        "y": 19222.5,
         "width": 320.0,
         "height": 533.0
       }
@@ -7699,7 +7699,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 19201.5,
+        "y": 19222.5,
         "width": 320.0,
         "height": 533.0
       }
@@ -7711,7 +7711,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19218.5,
+        "y": 19239.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7723,7 +7723,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19218.5,
+        "y": 19239.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7735,7 +7735,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19218.5,
+        "y": 19239.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7745,7 +7745,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19384.5,
+        "y": 19405.5,
         "width": 286.0,
         "height": 116.0
       }
@@ -7755,7 +7755,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19447.5,
+        "y": 19468.5,
         "width": 286.0,
         "height": 152.0
       }
@@ -7765,7 +7765,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19447.5,
+        "y": 19468.5,
         "width": 286.0,
         "height": 170.0
       }
@@ -7777,7 +7777,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19637.5,
+        "y": 19658.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7789,7 +7789,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19637.5,
+        "y": 19658.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7801,7 +7801,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19637.5,
+        "y": 19658.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7813,7 +7813,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19681.5,
+        "y": 19702.5,
         "width": 161.0,
         "height": 36.0
       }
@@ -7825,7 +7825,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19681.5,
+        "y": 19702.5,
         "width": 161.0,
         "height": 36.0
       }
@@ -7837,7 +7837,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19681.5,
+        "y": 19702.5,
         "width": 161.0,
         "height": 36.0
       }
@@ -7847,7 +7847,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 19750.5,
+        "y": 19771.5,
         "width": 320.0,
         "height": 458.0
       }
@@ -7857,7 +7857,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 19750.5,
+        "y": 19771.5,
         "width": 320.0,
         "height": 458.0
       }
@@ -7867,7 +7867,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 19750.5,
+        "y": 19771.5,
         "width": 320.0,
         "height": 458.0
       }
@@ -7879,7 +7879,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19767.5,
+        "y": 19788.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7891,7 +7891,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19767.5,
+        "y": 19788.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7903,7 +7903,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19767.5,
+        "y": 19788.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7913,7 +7913,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19933.5,
+        "y": 19954.5,
         "width": 286.0,
         "height": 152.0
       }
@@ -7923,7 +7923,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19975.5,
+        "y": 19996.5,
         "width": 286.0,
         "height": 116.0
       }
@@ -7933,7 +7933,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19975.5,
+        "y": 19996.5,
         "width": 286.0,
         "height": 116.0
       }
@@ -7945,7 +7945,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20111.5,
+        "y": 20132.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7957,7 +7957,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20111.5,
+        "y": 20132.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7969,7 +7969,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20111.5,
+        "y": 20132.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7981,7 +7981,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20155.5,
+        "y": 20176.5,
         "width": 161.0,
         "height": 36.0
       }
@@ -7993,7 +7993,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20155.5,
+        "y": 20176.5,
         "width": 161.0,
         "height": 36.0
       }
@@ -8005,7 +8005,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20155.5,
+        "y": 20176.5,
         "width": 161.0,
         "height": 36.0
       }
@@ -8015,7 +8015,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 20224.5,
+        "y": 20245.5,
         "width": 320.0,
         "height": 399.5
       }
@@ -8025,7 +8025,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 20224.5,
+        "y": 20245.5,
         "width": 320.0,
         "height": 399.5
       }
@@ -8035,7 +8035,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 20224.5,
+        "y": 20245.5,
         "width": 320.0,
         "height": 399.5
       }
@@ -8047,7 +8047,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20241.5,
+        "y": 20262.5,
         "width": 286.0,
         "height": 67.5
       }
@@ -8059,7 +8059,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20241.5,
+        "y": 20262.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -8071,7 +8071,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20241.5,
+        "y": 20262.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -8081,7 +8081,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20386.5,
+        "y": 20407.5,
         "width": 286.0,
         "height": 44.0
       }
@@ -8091,7 +8091,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20407.5,
+        "y": 20428.5,
         "width": 286.0,
         "height": 44.0
       }
@@ -8101,7 +8101,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20409.0,
+        "y": 20430.0,
         "width": 286.0,
         "height": 98.0
       }
@@ -8113,7 +8113,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20483.0,
+        "y": 20504.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -8125,7 +8125,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20483.0,
+        "y": 20504.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -8137,7 +8137,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20527.0,
+        "y": 20548.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -8149,7 +8149,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20527.0,
+        "y": 20548.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -8161,7 +8161,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20527.0,
+        "y": 20548.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -8173,7 +8173,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20571.0,
+        "y": 20592.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -8185,7 +8185,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20571.0,
+        "y": 20592.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8197,7 +8197,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20571.0,
+        "y": 20592.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8207,7 +8207,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 20640.0,
+        "y": 20661.0,
         "width": 320.0,
         "height": 427.0
       }
@@ -8217,7 +8217,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 20640.0,
+        "y": 20661.0,
         "width": 320.0,
         "height": 427.0
       }
@@ -8227,7 +8227,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 20640.0,
+        "y": 20661.0,
         "width": 320.0,
         "height": 427.0
       }
@@ -8239,7 +8239,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20657.0,
+        "y": 20678.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -8251,7 +8251,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20657.0,
+        "y": 20678.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -8263,7 +8263,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20657.0,
+        "y": 20678.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -8273,7 +8273,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20802.0,
+        "y": 20823.0,
         "width": 286.0,
         "height": 44.0
       }
@@ -8283,7 +8283,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20802.0,
+        "y": 20823.0,
         "width": 286.0,
         "height": 62.0
       }
@@ -8293,7 +8293,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20844.0,
+        "y": 20865.0,
         "width": 286.0,
         "height": 62.0
       }
@@ -8305,7 +8305,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20926.0,
+        "y": 20947.0,
         "width": 185.0,
         "height": 36.0
       }
@@ -8317,7 +8317,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20926.0,
+        "y": 20947.0,
         "width": 168.0,
         "height": 36.0
       }
@@ -8329,7 +8329,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20970.0,
+        "y": 20991.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -8341,7 +8341,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20970.0,
+        "y": 20991.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -8353,7 +8353,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20970.0,
+        "y": 20991.0,
         "width": 118.0,
         "height": 36.0
       }
@@ -8365,7 +8365,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21014.0,
+        "y": 21035.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8377,7 +8377,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21014.0,
+        "y": 21035.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8389,7 +8389,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21014.0,
+        "y": 21035.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -8399,7 +8399,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 21083.0,
+        "y": 21104.0,
         "width": 320.0,
         "height": 506.0
       }
@@ -8409,7 +8409,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 21083.0,
+        "y": 21104.0,
         "width": 320.0,
         "height": 506.0
       }
@@ -8419,7 +8419,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 21083.0,
+        "y": 21104.0,
         "width": 320.0,
         "height": 506.0
       }
@@ -8431,7 +8431,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21100.0,
+        "y": 21121.0,
         "width": 286.0,
         "height": 40.0
       }
@@ -8443,7 +8443,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21100.0,
+        "y": 21121.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -8455,7 +8455,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21100.0,
+        "y": 21121.0,
         "width": 286.0,
         "height": 40.0
       }
@@ -8465,7 +8465,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21261.0,
+        "y": 21282.0,
         "width": 286.0,
         "height": 44.0
       }
@@ -8475,7 +8475,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21287.0,
+        "y": 21308.0,
         "width": 286.0,
         "height": 44.0
       }
@@ -8485,7 +8485,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21366.0,
+        "y": 21387.0,
         "width": 286.0,
         "height": 62.0
       }
@@ -8497,7 +8497,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21448.0,
+        "y": 21469.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -8509,7 +8509,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21448.0,
+        "y": 21469.0,
         "width": 168.0,
         "height": 36.0
       }
@@ -8521,7 +8521,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21492.0,
+        "y": 21513.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -8533,7 +8533,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21492.0,
+        "y": 21513.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -8545,7 +8545,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21492.0,
+        "y": 21513.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -8557,7 +8557,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21536.0,
+        "y": 21557.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8569,7 +8569,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21536.0,
+        "y": 21557.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8581,7 +8581,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21536.0,
+        "y": 21557.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -8591,7 +8591,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 21605.0,
+        "y": 21626.0,
         "width": 320.0,
         "height": 383.0
       }
@@ -8603,7 +8603,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21622.0,
+        "y": 21643.0,
         "width": 286.0,
         "height": 40.0
       }
@@ -8613,7 +8613,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21783.0,
+        "y": 21804.0,
         "width": 286.0,
         "height": 44.0
       }
@@ -8625,7 +8625,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21847.0,
+        "y": 21868.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -8637,7 +8637,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21891.0,
+        "y": 21912.0,
         "width": 161.0,
         "height": 36.0
       }
@@ -8649,7 +8649,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21935.0,
+        "y": 21956.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8659,7 +8659,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 22036.0,
+        "y": 22057.0,
         "width": 992.0,
         "height": 116.5
       }
@@ -8671,7 +8671,7 @@
       "visible": false,
       "bounds": {
         "x": 1080.0,
-        "y": 22076.0,
+        "y": 22097.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8760,5 +8760,5 @@
   ],
   "code_session": null,
   "revision": "d0d2a7be81e867f8",
-  "view": "5d693746a503451f"
+  "view": "2612abc607e6ca11"
 }

@@ -43,6 +43,20 @@ enum OptionKey {
     LinkedLayout,
 }
 
+fn layer_colours(tokens: &design::SovraTokens) -> [gpui_kit::Hsla; Layer::ALL.len()] {
+    let ink = tokens.graph;
+    [
+        ink.detail,
+        ink.version,
+        ink.subject,
+        ink.chat,
+        ink.message,
+        ink.saved_from,
+        ink.focus,
+        tokens.accent.indigo,
+    ]
+}
+
 struct Hover {
     node: usize,
     neighbours: BTreeSet<usize>,
@@ -278,6 +292,7 @@ impl Shell {
                         | Branch::Sources(_)
                         | Branch::Artifacts(_)
                         | Branch::GroupRecords(..)
+                        | Branch::ProjectRecords { .. }
                 ) {
                     return None;
                 }
@@ -344,6 +359,25 @@ impl Shell {
                             &self.state.connections.groups,
                         );
                     }
+                    if incoming
+                        .nodes
+                        .values()
+                        .any(|node| node.layer == Layer::Projects && node.id.starts_with("chat:"))
+                    {
+                        for thread in self
+                            .state
+                            .threads
+                            .iter()
+                            .filter(|thread| thread.is_active())
+                        {
+                            if let Some(node) =
+                                incoming.nodes.get_mut(&format!("chat:{}", thread.id))
+                                && node.layer == Layer::Projects
+                            {
+                                node.label.clone_from(&thread.title);
+                            }
+                        }
+                    }
                     s.data.merge(incoming);
                     s.rebuild();
                 }
@@ -357,15 +391,19 @@ impl Shell {
         let invalidate = match event {
             Event::FileIndex(IndexEvent::Roots(roots)) => {
                 let ids = roots.iter().map(|r| r.id.clone()).collect();
-                let removed = !s.roots.is_subset(&ids);
+                let changed = s.roots != ids;
                 s.roots = ids;
-                removed
+                changed
             }
             Event::Memory(MemoryEvent::Review(r)) => matches!(
                 r.result,
                 Ok(MemoryReviewResult::Changed(_) | MemoryReviewResult::SourceStopped(_))
             ),
-            Event::Artifacts(ArtifactEvent::Deleted { .. } | ArtifactEvent::Saved(_))
+            Event::Projects(
+                sovra_core::projects::ProjectEvent::Changed(_)
+                | sovra_core::projects::ProjectEvent::Loaded(_),
+            )
+            | Event::Artifacts(ArtifactEvent::Deleted { .. } | ArtifactEvent::Saved(_))
             | Event::Connections(
                 ConnectionEvent::PeopleChanged(_)
                 | ConnectionEvent::GroupsChanged(_)
@@ -477,15 +515,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
     if s.filters_open {
         let mut layers = h_flex().flex_wrap().gap(t.space.compact);
         let ink = t.graph;
-        let colours = [
-            ink.detail,
-            ink.version,
-            ink.subject,
-            ink.chat,
-            ink.message,
-            ink.saved_from,
-            ink.focus,
-        ];
+        let colours = layer_colours(&t);
         for layer in Layer::ALL {
             let enabled = !s.hidden.contains(&layer);
             layers = layers.child(
@@ -870,8 +900,17 @@ fn inspector(s: &MapView, index: usize, cx: &mut Context<Shell>) -> impl IntoEle
                 .aria_label(node.detail.clone())
                 .sovra_text(TextRole::Body, cx)
                 .min_w_0()
-                .child(node.detail.clone()),
+                .whitespace_normal()
+                .child(design::paragraph(node.detail.clone())),
         );
+    if let Some(project) = s.data.project_ids.get(&dot.id) {
+        let id = project.clone();
+        panel = panel.child(
+            design::button("atlas-open-project", "Open project", cx)
+                .self_start()
+                .on_click(cx.listener(move |shell, _, _, cx| shell.open_project(&id, cx))),
+        );
+    }
     if let Some(Some(branch)) = s.data.branches.get(&dot.id) {
         let branch = branch.clone();
         let owner = dot.id.clone();

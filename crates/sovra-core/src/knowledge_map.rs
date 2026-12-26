@@ -1,5 +1,7 @@
 //! Local review of all knowledge sources. Keep record identity, evidence and collection
 //! membership separate so a shared display name never silently becomes a fact.
+mod projects;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
@@ -20,9 +22,10 @@ pub enum Layer {
     Artifacts,
     People,
     Groups,
+    Projects,
 }
 impl Layer {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Files,
         Self::Findings,
         Self::Relationships,
@@ -30,6 +33,7 @@ impl Layer {
         Self::Artifacts,
         Self::People,
         Self::Groups,
+        Self::Projects,
     ];
     pub const fn label(self) -> &'static str {
         match self {
@@ -40,6 +44,7 @@ impl Layer {
             Self::Artifacts => "Saved work",
             Self::People => "People",
             Self::Groups => "Group knowledge",
+            Self::Projects => "Projects",
         }
     }
     pub fn hub(self) -> String {
@@ -51,7 +56,10 @@ impl Layer {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Branch {
     Overview,
-    Files { root: String, after: String },
+    Files {
+        root: String,
+        after: String,
+    },
     Observations(crate::file_index::FileHistoryQuery),
     Historical(crate::file_index::HistoryPassageRef),
     Passage(PassageRef),
@@ -69,6 +77,11 @@ pub enum Branch {
     Artifacts(Option<String>),
     GroupRecords(String, crate::group::OpHash),
     Artifact(String, Option<usize>),
+    ProjectRecords {
+        id: String,
+        revision: u64,
+        after: usize,
+    },
     Search(String),
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -103,6 +116,8 @@ pub struct Link {
 #[derive(Clone, Default, Debug, Eq, PartialEq)]
 pub struct MapPage {
     pub nodes: BTreeMap<String, Node>,
+    /// Verified destinations, separate from the untrusted text of each point.
+    pub project_ids: BTreeMap<String, String>,
     pub links: BTreeSet<Link>,
     /// Some opens a branch; None marks an exhausted branch even when records repeat.
     pub branches: BTreeMap<String, Option<Branch>>,
@@ -163,6 +178,7 @@ impl MapPage {
         for node in other.nodes.into_values() {
             self.insert_node(node);
         }
+        self.project_ids.append(&mut other.project_ids);
         self.links.append(&mut other.links);
         self.branches.append(&mut other.branches);
         self.notices.append(&mut other.notices);

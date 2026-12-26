@@ -32,8 +32,8 @@ impl Scene {
     )]
     pub(super) fn build(data: &MapPage, linked: bool) -> Self {
         let mut scene = Self::default();
-        let mut counts = [0usize; 7];
-        let mut seen = [0usize; 7];
+        let mut counts = [0usize; Layer::ALL.len()];
+        let mut seen = [0usize; Layer::ALL.len()];
         for n in data.nodes.values() {
             if n.id != n.layer.hub() {
                 counts[n.layer as usize] += 1;
@@ -50,6 +50,7 @@ impl Scene {
                 (525., 785.),
                 (245., 740.),
                 (190., 505.),
+                (810., 472.),
             ][slot];
             let hub = n.id == n.layer.hub();
             let (x, y) = if hub {

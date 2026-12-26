@@ -22,7 +22,7 @@ const LINK: &str =
     "Try “Link note Budget to meeting Weekly” to copy the current note into the meeting.";
 
 /// Match complete command words without changing Unicode text or its byte offsets.
-fn after<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+pub(super) fn after<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let head = text.get(..prefix.len())?;
     let rest = &text[prefix.len()..];
     (head.eq_ignore_ascii_case(prefix)
@@ -30,7 +30,7 @@ fn after<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     .then(|| rest.trim_start())
 }
 
-fn after_any<'a>(text: &'a str, commands: &[&str]) -> Option<&'a str> {
+pub(super) fn after_any<'a>(text: &'a str, commands: &[&str]) -> Option<&'a str> {
     commands.iter().find_map(|s| after(text, s))
 }
 
@@ -151,7 +151,7 @@ pub fn note_request(text: &str) -> Option<NoteRequest> {
             text: text.trim().into(),
         });
     }
-    let rest = after_any(noun, &["project note", "note"])?;
+    let rest = after_any(noun, &["project note", "note", "project notes", "notes"])?;
     if let Some(meeting) = after_any(
         rest,
         &[
@@ -234,7 +234,37 @@ impl Project {
 mod tests {
     use super::*;
     use crate::Timestamp;
-    use crate::projects::{MeetingDraft, ProjectBook, ProjectRequest};
+    use crate::projects::{MeetingDraft, ProjectBook, ProjectRequest, note_title};
+
+    #[test]
+    fn pasted_notes_use_words_instead_of_markdown_and_chat_ids() {
+        let text =
+            "## 1. msg-user-3\n\nFind the PDFs in ADGM\n\n## 2. msg-user-5\nAction: Call Malik";
+        assert_eq!(note_title(text), "Find the PDFs in ADGM");
+        assert_eq!(note_title("# Budget\nMonday"), "Budget");
+        let legacy = ProjectSource {
+            path: "## 1. msg-user-3 find the pdfs.md".into(),
+            kind: SourceKind::Note,
+            on: true,
+            shared: false,
+        };
+        assert_eq!(legacy.label(), "find the pdfs");
+        assert_eq!(
+            legacy.path.to_str(),
+            Some("## 1. msg-user-3 find the pdfs.md")
+        );
+        let mut book = ProjectBook::default();
+        let project = book.create("test", "Test", Timestamp(1)).unwrap();
+        for start in ["add notes", "new notes", "save project notes", "add note:"] {
+            assert_eq!(
+                project.request(&format!("{start}\n{text}")),
+                Some(ProjectRequest::Note(NoteRequest::New {
+                    title: String::new(),
+                    text: text.into(),
+                }))
+            );
+        }
+    }
 
     #[test]
     fn new_notes_keep_their_content_and_use_full_command_words() {

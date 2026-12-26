@@ -227,6 +227,40 @@ mod tests {
     use crate::{AgUiEvent, Timestamp};
 
     #[test]
+    fn previewing_a_project_never_creates_history_or_reuses_a_main_chat() {
+        let mut state = WorkspaceState::new(1);
+        let main = state.session_id.clone();
+        state
+            .projects
+            .book
+            .create("one", "One", Timestamp(1))
+            .unwrap();
+        state
+            .projects
+            .book
+            .create("two", "Two", Timestamp(2))
+            .unwrap();
+        assert!(!state.visit_project_chat("missing"));
+        assert!(state.visit_project_chat("one"));
+        let first = state.session_id.clone();
+        assert_ne!(first, main);
+        assert_eq!(state.chat_project().unwrap().id, "one");
+        assert!(state.projects.book.of_chat(&first).is_none());
+        assert!(state.visit_project_chat("two"));
+        assert_ne!(first, state.session_id);
+        assert_eq!(state.start_new_chat().id, main);
+        assert!(state.visit_project_chat("one"));
+        assert_eq!(state.session_id, first);
+        assert_eq!(state.start_project_chat("one").unwrap().id, first);
+        assert_eq!(state.projects.book.of_chat(&first).unwrap().id, "one");
+        state.record_project_request("Add note: delivery");
+        assert!(state.visit_project_chat("two"));
+        assert!(state.visit_project_chat("one"));
+        assert_eq!(state.session_id, first);
+        assert_eq!(state.messages[0].text, "Add note: delivery");
+    }
+
+    #[test]
     fn a_project_lookup_keeps_its_question_as_the_title_even_in_the_background() {
         for question in [
             "What files are in this project?",

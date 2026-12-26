@@ -210,7 +210,7 @@ fn started(prefix: &[u8], source: RecordingSource) -> bool {
         RecordingSource::Screen if prefix.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) => {
             &[0x1f, 0x43, 0xb6, 0x75]
         }
-        RecordingSource::System
+        RecordingSource::System | RecordingSource::Microphone
             if prefix.starts_with(b"RIFF") && prefix.get(8..12) == Some(b"WAVE") =>
         {
             b"data"
@@ -223,11 +223,25 @@ fn started(prefix: &[u8], source: RecordingSource) -> bool {
         .is_some_and(|index| prefix.len() > index + 32)
 }
 
-fn has_data(path: &Path, source: RecordingSource) -> bool {
+pub(super) fn has_data(path: &Path, source: RecordingSource) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    has_data_file(&mut file, source)
+}
+
+pub(super) fn has_data_file(file: &mut File, source: RecordingSource) -> bool {
     let mut prefix = [0u8; 8192];
-    File::open(path)
-        .and_then(|mut f| f.read(&mut prefix))
-        .is_ok_and(|n| started(&prefix[..n], source))
+    let mut filled = 0;
+    while filled < prefix.len() {
+        match file.read(&mut prefix[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
+    started(&prefix[..filled], source)
 }
 
 /// The blocking worker is the sole owner of the recorder. Cancellation,

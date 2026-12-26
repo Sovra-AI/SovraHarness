@@ -2,14 +2,45 @@
 
 A project brings together chats, files, meetings, saved work and tasks for a
 kitchen refit, a course or a client. Chats in a project can use what you add to it,
-and what is said in a project stays there.
+and your personal Knowledge map links back to the project.
 
 ## Start one
 
 1. Open **Projects**.
 2. Type a name and press **Create project**. A name is all it needs.
-3. Ask in the message box on the project page or choose a suggestion.
-   **New chat** starts a separate conversation in the same project.
+3. Type in the message box at the bottom, or choose a suggestion. Type `/`
+   for the same skills and keyboard controls as regular Chat. The project
+   name stays at the top throughout the conversation.
+
+## Arrange your workspace
+
+Open **Chats** in the project tools to search titles, pin or rename a
+conversation and reopen it. The regular Chat list excludes project conversations.
+**New chat** starts a separate conversation in this project. **Chat** in the
+left sidebar returns to your regular conversation. Each keeps its own draft.
+
+On a wide window, project tools appear beside the conversation. Use **Wider**,
+**Narrower**, **Expand**, **Split view** or **Hide tools** to adjust the space.
+On smaller windows, press **Tools** to open a full view and **Back to chat**
+to continue where you were. The arrow at the top returns to all projects.
+
+- **Overview** brings recent conversations, sources and saved work together.
+- **Agents** lets you choose a helper or a group for this conversation.
+  Use **Add a helper** to create one for your team. On a small screen open
+  **Tools** first. You can also type `/agents` in the project.
+- **Artifacts** brings together saved replies, linked work, enabled files,
+  folders, notes, meetings and recordings. Search here to stay in this project.
+  Save a reply here by choosing **Save** under it in the project chat.
+  To reuse work from another chat, open it in the main
+  [Artifacts library](teams-and-artifacts.md#organize-project-work) and
+  choose **Add to project** or **Manage projects**.
+- In **Artifacts**, choose **Build a view**,
+  then describe a [screen](screens.md), for example a checklist for moving
+  house. Building a screen requires a model that can use tools. Each screen
+  keeps its own permission checks.
+- In **Knowledge**, open the [map](knowledge.md) to follow links between
+  projects, chats, sources, meetings and tasks. A project chat still looks
+  up documents only in that project's enabled sources.
 
 You can also type `/projects Kitchen refit` in a chat. It opens the page with the
 name filled in; you press **Create project**.
@@ -19,6 +50,12 @@ project** under its name in the chat list. Choose a project, or type the name of
 a new one. From inside a project, use **Add → A chat you already had**.
 
 ## Add things
+
+Type `Add this folder` followed by its full path in the project chat. For
+example, try `Add this folder "/home/ann/Kitchen quotes"`. Check both the
+location and the project name before pressing **Add** on your computer.
+**Cancel** leaves the request in the box for editing. You can also use
+`Add file` with a path or `/index-folder` within the project.
 
 Press **Add**, or drag files and folders onto the project's page or onto the
 conversation in one of its chats. A file dropped on the message box goes with that
@@ -32,9 +69,12 @@ message only, as in any chat.
 | A coding project | Links to its workspace in Code. The files stay there. |
 | A chat | Moved into the project with everything said in it. |
 
-Above the message box, press the count of items **switched on** to see the
-same files, folders and notes as on the project's page. The switch controls
-what the next lookup can use.
+Choose **Context** or press the source count above the message box. Each
+switch controls what the next lookup can use. Select an enabled note to read
+it inside the project. Try `Open note Budget` or `Open file Plan.pdf` in chat.
+For scanned folders, choose a file from the list. The reader shows extracted
+text in parts, so the layout may differ from the original. If the scan is
+still running, wait for it to finish and press **Try again**.
 
 **Reading…** means the item is queued or being checked. **Scanned** means
 the scan finished. **Scanned · partial** means some items were skipped or
@@ -43,12 +83,9 @@ scan and show its status together. Press the circular arrow to refresh,
 or **Try again** after a failure. Refreshing a copy reads the copy in the
 project. Add the original file again to bring in changes made elsewhere.
 
-Press **Board** beside the count to see the project's tasks. **Back to chat**
-returns to the same conversation. Use **More → Instructions** on the
-project's page for anything every chat there should know.
-
-**Chats** and **Saved work** appear on the page once there are some. Saved work
-lists what you saved from the project's chats; it is also in **Artifacts**.
+Press **Board** or type “Bring up my board” to work with the project's
+tasks beside the chat. Use **More → Instructions** for anything every chat
+in the project should know.
 
 ## Ask about the project
 
@@ -62,7 +99,7 @@ you want from **Projects**.
 
 - **What files are in this project?** lists switched-on sources and up to
   200 indexed names. Check the reading status if files are missing.
-- **Show saved work** lists items saved from chats in this project.
+- **Show artifacts** or **Show saved work** opens the project library.
   Ask about an item by name to read it with an AI that can use tools.
 - **What’s in this project?** shows the board, files, saved work and coding links.
   Ordinary project questions give the AI a short inventory. Long lists and
@@ -102,7 +139,7 @@ Without a title, the first few words become the name.
 | Adjust a reminder | `Set reminder for card 1 tomorrow at 9am`, `Clear reminder for card 1` |
 | Put away or recover a card | `Archive card 1`, `List archived cards`, `Restore card 1` |
 | Manage documents | `Add files`, `Add folder`, `Show sources`, `Turn off source Plan.pdf`, `Refresh source Plan.pdf` |
-| Find work | `Show chats`, `Open chat Estimates`, `Show artifacts`, `Open artifact Quote`, `Link coding project` |
+| Find work | `Show chats`, `Open chat Estimates`, `Show artifacts`, `Show recordings`, `Open artifact Quote`, `Link coding project` |
 | Update the project | `Rename project`, `Project instructions`, `Add chat` |
 | Review a change | `Share project with Family`, `Remove note Budget`, `Delete project` |
 
@@ -146,11 +183,29 @@ need it. Allow the relevant system permissions and try again if prompted.
 Sovra does not switch to another source if your selection is unavailable.
 Recording stops at two hours or about 1 GB, whichever comes first.
 
-Choose **Record → Open recordings** to find the files. They stay in
+After **Stop and save**, choose **View in Artifacts** to open the project's
+**Artifacts** tab filtered to **Recordings**. The recording belongs to the
+project where you started it, even if you switch projects before stopping.
+Press the recording row to play it in your computer's media player (or choose
+**Play** from the main **Artifacts → Recordings** page). Later, type
+**Show recordings** in the project or choose **Record → View recordings**.
+Earlier recordings in Sovra's original format appear there too.
+
+Choose **Record → Open folder** to manage the files. They stay in
 `recordings/project-<id>` in the [data folder](configuration.md), outside
 the project's searchable files and group copies. Recordings are separate
 from written notes. They are not transcribed or removed when you put a
 project away. Delete unwanted files in the folder.
+
+## Projects on a paired phone
+
+In a compatible iOS or Android app, choose a project to open its conversations
+or start a new one. Check the project name above the chat before sending.
+Open Artifacts to search by project or type. You can read saved work,
+project notes, meetings and indexed file text. A folder lists indexed names.
+The recording card tells you which computer project holds the clip. Play it
+on that computer. To reuse a saved document, choose the destination project
+and confirm. Removing a link keeps the original.
 
 ## Take meeting notes
 
@@ -166,9 +221,10 @@ project away. Delete unwanted files in the folder.
    Alex will check the delivery date
    ```
 
-3. Review the two proposed cards. **Save & add cards** saves the meeting
-   and adds the actions to **To do**. Switch off adding cards to save only
-   the notes. Action detection works locally without a chat model.
+3. Review the two proposed cards. On desktop, **Save meeting** keeps just
+   the notes by default. To make tasks, switch on adding cards and choose
+   **Save & add cards**. On a phone check the switch before saving.
+   Action detection works locally without a chat model.
 4. Reopen the meeting to edit the notes and see the linked cards and their
    current status. In a project chat, try `Show meetings` or ask for a
    summary by meeting title.
@@ -233,8 +289,9 @@ looks up to the AI you chose, as any chat does.
 
 ## Take things out, or delete a project
 
-- Press a file, folder or note to open it in the app your computer uses for it. That is
-  how to read or change a note, including one that came from a group.
+- Press an enabled file, folder or note under **Context** to open it in the
+  built-in read-only reader inside the project. To add text to a note, use
+  `Append to note …` in project chat.
 - The cross beside a thing asks once more, then takes it out. Your own files and
   folders are never touched. A folder that only this project used is also
   disconnected from search.

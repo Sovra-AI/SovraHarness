@@ -35,14 +35,21 @@ impl std::fmt::Debug for ScopedFiles {
     }
 }
 
-struct Allowed {
+pub(super) struct Allowed {
     scope: FileScope,
     /// Connected folders this chat may read something in, by index ID.
     roots: BTreeMap<String, PathBuf>,
 }
 
 impl Allowed {
-    fn file(&self, root_id: &str, path: &str) -> bool {
+    pub(super) fn one(scope: FileScope, id: String, root: PathBuf) -> Self {
+        Self {
+            scope,
+            roots: BTreeMap::from([(id, root)]),
+        }
+    }
+
+    pub(super) fn file(&self, root_id: &str, path: &str) -> bool {
         self.roots
             .get(root_id)
             .is_some_and(|root| self.scope.allows(root, path))
@@ -50,7 +57,7 @@ impl Allowed {
 
     /// Folders inside the readable ones that this chat may not read, so a
     /// listing leaves them out of its counts as well as its names.
-    fn hidden(&self) -> Vec<(String, String)> {
+    pub(super) fn hidden(&self) -> Vec<(String, String)> {
         let walled: Vec<&PathBuf> = match &self.scope {
             FileScope::Ordinary { private } => private.iter().collect(),
             FileScope::Project { sources, .. } => sources

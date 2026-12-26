@@ -209,6 +209,90 @@ impl RemoteData {
             }
         };
         let value = match query {
+            DataQuery::ProjectChats { project } => {
+                let Some(service) = self.meetings else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Projects on the computer first.",
+                    );
+                };
+                let open = self
+                    .open_chat
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                service.chats(&project, open.as_deref()).await
+            }
+            DataQuery::Library {
+                project,
+                filter,
+                query,
+                offset,
+            } => {
+                let (Some(service), Some(artifacts)) = (self.meetings, self.artifacts) else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Artifacts on the computer first.",
+                    );
+                };
+                service
+                    .library(
+                        &artifacts,
+                        data::library::Page {
+                            project: project.as_deref(),
+                            filter: filter.as_deref(),
+                            query: query.as_deref().unwrap_or_default(),
+                            offset,
+                        },
+                    )
+                    .await
+            }
+            DataQuery::LibraryItem {
+                project,
+                item_kind,
+                id,
+                updated_at_ms,
+                offset,
+            } => {
+                let (Some(service), Some(artifacts)) = (self.meetings, self.artifacts) else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Artifacts on the computer first.",
+                    );
+                };
+                service
+                    .library_item(
+                        &artifacts,
+                        project.as_deref(),
+                        &item_kind,
+                        &id,
+                        updated_at_ms,
+                        offset,
+                    )
+                    .await
+            }
+            DataQuery::LibraryLink {
+                project,
+                id,
+                revision,
+                updated_at_ms,
+                linked,
+            } => {
+                let (Some(service), Some(artifacts)) = (self.meetings, self.artifacts) else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Artifacts on the computer first.",
+                    );
+                };
+                let link = crate::projects::phone::Link {
+                    artifacts,
+                    id: id.clone(),
+                    revision,
+                    updated_at_ms,
+                    linked,
+                };
+                service.link(project.clone(),link).await.map(|revision|serde_json::json!({"project":project,"id":id,"linked":linked,"revision":revision}))
+            }
             DataQuery::MeetingProjects {} => {
                 let Some(service) = self.meetings else {
                     return failure(
@@ -277,9 +361,28 @@ impl RemoteData {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone();
-                threads(MAX_PAGE)
-                    .await
-                    .map(|threads| data::chats(&threads, limit, open.as_deref()))
+                let book = match self.meetings {
+                    Some(service) => match service.book().await {
+                        Ok(book) => Some(book),
+                        Err(message) => return failure(ErrorCode::StorageUnavailable, &message),
+                    },
+                    None => None,
+                };
+                threads(MAX_PAGE).await.map(|threads| {
+                    let mut value = data::chats(&threads, limit, open.as_deref());
+                    if let (Some(book), Some(rows)) = (book, value["chats"].as_array_mut()) {
+                        for row in rows {
+                            if let Some(project) = row["id"]
+                                .as_str()
+                                .and_then(|id| book.of_chat(id))
+                                .filter(|p| p.is_active())
+                            {
+                                row["project"] = project.id.clone().into();
+                            }
+                        }
+                    }
+                    value
+                })
             }
             DataQuery::Messages {
                 chat,
@@ -522,6 +625,15 @@ impl RemoteData {
         };
         match value {
             Ok(value) => RemoteResponse::Result { value },
+            Err(error)
+                if error == crate::projects::phone::STALE
+                    || error == crate::projects::reader::CHANGED =>
+            {
+                failure(ErrorCode::StaleObservation, &error)
+            }
+            Err(error) if error == crate::projects::phone::OUTCOME_UNKNOWN => {
+                failure(ErrorCode::OutcomeUnknown, &error)
+            }
             Err(error) => failure(ErrorCode::StorageUnavailable, &error),
         }
     }

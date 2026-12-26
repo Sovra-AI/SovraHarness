@@ -144,7 +144,7 @@ impl Shell {
                 cx,
             );
         } else {
-            if self.state.active_tab != sovra_core::NavTab::Chat {
+            if !self.state.showing_chat() {
                 self.select_tab(sovra_core::NavTab::Chat, cx);
             }
             self.voice.open = true;

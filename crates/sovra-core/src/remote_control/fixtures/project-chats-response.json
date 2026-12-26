@@ -1,0 +1,16 @@
+{
+  "chats": [
+    {
+      "id": "chat-1",
+      "title": "Plan",
+      "kind": "chat",
+      "project": "kitchen",
+      "preview": "Delivery",
+      "updated_at_ms": 1798220000000,
+      "messages": 2,
+      "pinned": false
+    }
+  ],
+  "total": 1,
+  "open": "chat-1"
+}
