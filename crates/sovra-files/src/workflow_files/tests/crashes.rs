@@ -8,7 +8,6 @@ use sovra_core::workflow_files::WorkflowFiles as _;
 
 use super::*;
 use crate::workflow_files::faults::Point;
-use crate::workflow_files::working_name;
 
 const NEVER_STARTED: &str = "Sovra has no record of starting this step, so nothing was changed.";
 const STOPPED: &str = "This step was stopped part-way.";
@@ -117,7 +116,6 @@ fn copy_crashes(disk: Disk, cases: &[(Point, Left, Asked)]) {
         let copy = copy_call(&desk, 1, "large.bin", "Inbox", "Archive", "copy.bin");
         let result = copied("copy.bin", &content);
         let made = desk.path("Archive").join("copy.bin");
-        let working = working_name(&copy.key);
 
         set(&desk.files, disk);
         desk.files.faults.crash_at(point);
@@ -131,14 +129,19 @@ fn copy_crashes(disk: Disk, cases: &[(Point, Left, Asked)]) {
         assert_eq!(there, left == Left::New, "{point:?}");
         // Nothing but the copy and Sovra's own working file is in the folder.
         for name in desk.names("Archive") {
-            assert!(name == "copy.bin" || name == working, "{point:?}: {name}");
+            assert!(
+                name == "copy.bin" || is_working_name(&name),
+                "{point:?}: {name}"
+            );
         }
 
         // Sovra is opened again.
         let restarted = desk.restarted();
         set(&restarted, disk);
         assert_asked(&restarted, &copy, "Archive", asked, &result);
-        assert!(!desk.has("Archive", &working), "{point:?}");
+        let mut left = desk.names("Archive");
+        left.retain(|name| is_working_name(name));
+        assert_eq!(left, [] as [&str; 0], "{point:?}");
         // The same call again finishes the work and leaves nothing behind.
         assert_eq!(happened(run(&restarted, &copy)), result, "{point:?}");
         assert_eq!(desk.names("Archive"), ["copy.bin"], "{point:?}");
@@ -198,7 +201,6 @@ fn move_crashes(disk: Disk, replace: bool, cases: &[(Point, Left, Asked)]) {
         let result = copied("large.bin", &content);
         let source = desk.path("Inbox").join("large.bin");
         let arrived = desk.path("Paid").join("large.bin");
-        let working = working_name(&moving.key);
 
         set(&desk.files, disk);
         desk.files.faults.crash_at(point);
@@ -224,14 +226,19 @@ fn move_crashes(disk: Disk, replace: bool, cases: &[(Point, Left, Asked)]) {
         };
         assert_eq!(found, left, "{point:?}");
         for name in desk.names("Paid") {
-            assert!(name == "large.bin" || name == working, "{point:?}: {name}");
+            assert!(
+                name == "large.bin" || is_working_name(&name),
+                "{point:?}: {name}"
+            );
         }
         assert!(desk.names("Inbox").len() <= 1, "{point:?}");
 
         let restarted = desk.restarted();
         set(&restarted, disk);
         assert_asked(&restarted, &moving, "Paid", asked, &result);
-        assert!(!desk.has("Paid", &working), "{point:?}");
+        let mut left = desk.names("Paid");
+        left.retain(|name| is_working_name(name));
+        assert_eq!(left, [] as [&str; 0], "{point:?}");
         assert_eq!(happened(run(&restarted, &moving)), result, "{point:?}");
         assert_eq!(desk.names("Inbox"), [] as [&str; 0], "{point:?}");
         assert_eq!(desk.names("Paid"), ["large.bin"], "{point:?}");

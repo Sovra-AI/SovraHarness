@@ -18,9 +18,7 @@ use std::io::{self, Read as _, Seek as _, Write as _};
 
 use cap_std::fs::{File, Metadata, Permissions};
 use sovra_core::workflow_files::CallWatch;
-use sovra_core::workflows::{
-    ActionCall, FileSeen, FilesSeen, RepeatKey, TextRule, Value, in_quotes,
-};
+use sovra_core::workflows::{ActionCall, FileSeen, FilesSeen, TextRule, Value, in_quotes};
 
 use super::faults::Point;
 use super::fingerprint::{CHUNK, Fingerprint, Marking, ReadStop, of_file};
@@ -31,8 +29,8 @@ use super::folder::{
 use super::record::Record;
 use super::unfinished::clear;
 use super::{
-    Given, Halt, LocalWorkflowFiles, of_earlier_start, out_of_time, refuse_working_name,
-    started_earlier, working_name,
+    Given, Halt, LocalWorkflowFiles, new_working_name, of_earlier_start, out_of_time,
+    refuse_working_name, started_earlier,
 };
 
 /// What a copy and a move give back: the name the file has where it now is,
@@ -204,10 +202,61 @@ fn permissions_like(original: &Permissions, _may_run: MayRun) -> Permissions {
     original.clone()
 }
 
-/// A file written under its working name, whole and on the disk.
+/// Where a file is about to be written.
+struct Writing<'a> {
+    into: &'a Folder,
+    /// The working name it is written under. It is in the call's note.
+    name: String,
+    may_run: MayRun,
+}
+
+/// Said when `file` in `into` is not what Sovra put there a moment ago.
+fn changed_meanwhile(file: &str, into: &Folder) -> String {
+    format!(
+        "Something else changed {} at the same moment, so Sovra cannot be sure what is now in {}.",
+        in_quotes(file),
+        in_quotes(into.name())
+    )
+}
+
+/// Where a file is about to be written.
 struct Staged {
     name: String,
     mark: Fingerprint,
+    /// The file itself, still open. While it is, no other file on that disk
+    /// can be taken for it.
+    file: File,
+}
+
+impl Staged {
+    /// Whether `name` in `folder` means the file that was written, and not
+    /// another one of that name.
+    fn is_called(&self, name: &str, folder: &Folder) -> bool {
+        self.file
+            .metadata()
+            .is_ok_and(|written| still_names(&folder.dir, name, &written))
+    }
+
+    /// Why the file Sovra wrote in `into` is not given its own name. `alone`
+    /// says what Sovra did when nothing has its working name any more, and
+    /// `beside` when something else has.
+    fn lost(&self, into: &Folder, alone: &str, beside: &str) -> Halt {
+        let place = in_quotes(into.name());
+        Halt::Refused(
+            if matches!(look(&into.dir, &self.name), Ok(Seen::Nothing)) {
+                format!(
+                    "The file Sovra was writing in {place} was taken away before it was finished, so \
+                 Sovra {alone}."
+                )
+            } else {
+                format!(
+                    "What is called {} in {place} is no longer the file Sovra was writing, so Sovra \
+                 {beside}.",
+                    in_quotes(&self.name)
+                )
+            },
+        )
+    }
 }
 
 /// Why writing the working file stopped.
@@ -255,8 +304,10 @@ pub(super) struct Moving<'a> {
 impl LocalWorkflowFiles {
     /// Clears away the working name beside a file that has its own name now.
     /// The step is done with or without it, and why it stayed is in the log.
-    fn clear_beside(&self, into: &Folder, key: &RepeatKey) {
-        let _ = clear(into, key, &self.faults);
+    fn clear_beside(&self, into: &Folder, working: Option<&str>) {
+        if let Some(name) = working {
+            let _ = clear(into, name, &self.faults);
+        }
     }
 
     /// Copies everything in `source` into `out`, working out its mark on the
@@ -294,22 +345,23 @@ impl LocalWorkflowFiles {
         Ok(marking.finish())
     }
 
-    /// Writes `source` under this call's working name in `into`. The caller
-    /// has written down that it does. On any failure the working file is
+    /// Writes `source` where `to` says. The caller has written down that it
+    /// does. On any failure the working file is
     /// cleared away again before this returns.
     fn stage(
         &self,
         call: &ActionCall,
         source: &mut Opened,
         what: &str,
-        into: &Folder,
-        may_run: MayRun,
+        to: Writing<'_>,
         watch: &CallWatch,
     ) -> Result<Staged, Halt> {
-        let name = working_name(&call.key);
+        let Writing {
+            into,
+            name,
+            may_run,
+        } = to;
         let place = into.name();
-        // An earlier start of this call may have left its working file.
-        clear(into, &call.key, &self.faults).map_err(Halt::Refused)?;
         let cannot_write = |error: &io::Error| {
             tracing::debug!(kind = ?error.kind(), "a workflow working file could not be written");
             match error.kind() {
@@ -328,7 +380,7 @@ impl LocalWorkflowFiles {
                 ),
             }
         };
-        let give_up = |why: String| self.give_up(call, into, Halt::Refused(why));
+        let give_up = |why: String| self.give_up(call, into, &name, Halt::Refused(why));
         let mut out =
             create_new(&into.dir, &name).map_err(|error| give_up(cannot_write(&error)))?;
         self.faults.reach(Point::TempCreated)?;
@@ -350,8 +402,8 @@ impl LocalWorkflowFiles {
         };
         self.faults.reach(Point::BeforePermissions)?;
         let allowed = self.allow(&out, permissions_like(&source.found.permissions(), may_run));
-        drop(out);
         if let Err(kind) = allowed {
+            drop(out);
             tracing::debug!(
                 ?kind,
                 "a workflow working file could not be given its permissions"
@@ -364,7 +416,11 @@ impl LocalWorkflowFiles {
             )));
         }
         self.faults.reach(Point::TempSynced)?;
-        Ok(Staged { name, mark })
+        Ok(Staged {
+            name,
+            mark,
+            file: out,
+        })
     }
 
     /// Gives an open working file the permissions it is to have.
@@ -499,7 +555,7 @@ impl LocalWorkflowFiles {
         {
             // An earlier call with this key made the copy and never got to
             // say so. Its working name may still be beside the copy.
-            self.clear_beside(&into, &call.key);
+            self.clear_beside(&into, started.working.as_deref());
             let result = copied(name, &mark);
             self.note_done(call, Some(&mark), &result);
             return Ok(result);
@@ -521,7 +577,9 @@ impl LocalWorkflowFiles {
             let mark = mark_of(&mut source, file, &from, watch)?;
             as_asked(asked, &mark, file, &from)?;
         }
-        self.note_writing(call)?;
+        self.clear_earlier(earlier, &into)?;
+        let working = new_working_name(&call.key);
+        self.note_writing(call, &working)?;
         self.faults.reach(Point::RecordWriting)?;
         if !watch.begin_changes() {
             self.take_back_note(call);
@@ -533,12 +591,17 @@ impl LocalWorkflowFiles {
         } else {
             MayRun::No
         };
-        let staged = self.stage(call, &mut source, file, &into, may_run, watch)?;
-        let give_up = |halt: Halt| self.give_up(call, &into, halt);
+        let to = Writing {
+            into: &into,
+            name: working,
+            may_run,
+        };
+        let staged = self.stage(call, &mut source, file, to, watch)?;
+        let give_up = |halt: Halt| self.give_up(call, &into, &staged.name, halt);
         // What was really copied is what counts: the file may have been
         // written to since it was read above.
         as_asked(asked, &staged.mark, file, &from)
-            .and_then(|()| self.note_started(call, Some(&staged.mark)))
+            .and_then(|()| self.note_started(call, Some(&staged.mark), Some(&staged.name)))
             .map_err(give_up)?;
         self.faults.reach(Point::RecordStarted)?;
         // The last look before the step that cannot be taken back.
@@ -546,11 +609,22 @@ impl LocalWorkflowFiles {
             return Err(give_up(out_of_time()));
         }
         self.faults.reach(Point::BeforePublish)?;
+        // Only what was written here gets the name, whoever else uses this
+        // folder.
+        if !staged.is_called(&staged.name, &into) {
+            self.take_back_note(call);
+            let not_put = format!(
+                "did not put {} in {}",
+                in_quotes(name),
+                in_quotes(into.name())
+            );
+            return Err(staged.lost(&into, &not_put, &format!("left it there and {not_put}")));
+        }
         match place_new(&into.dir, &staged.name, &into.dir, name, &self.faults)? {
             Placed::Done => {}
             // The copy has its name. Only Sovra's working name is left
             // beside it, and a second try at removing that costs nothing.
-            Placed::Both => self.clear_beside(&into, &call.key),
+            Placed::Both => self.clear_beside(&into, Some(&staged.name)),
             Placed::NameTaken => {
                 let seen = seen_now(&into, name);
                 return Err(give_up(Halt::Refused(taken(&seen, name, &into))));
@@ -649,7 +723,7 @@ impl LocalWorkflowFiles {
                 in_quotes(place)
             )));
         }
-        self.note_started(call, Some(&expected))?;
+        self.note_started(call, Some(&expected), None)?;
         self.faults.reach(Point::RecordStarted)?;
         if !watch.begin_changes() {
             self.take_back_note(call);
@@ -867,11 +941,11 @@ impl LocalWorkflowFiles {
                 .map_err(of_earlier_start)?
             {
                 Evidence::Finished => {
-                    self.clear_beside(into, &call.key);
+                    self.clear_beside(into, started.working.as_deref());
                     return Ok(mark);
                 }
                 Evidence::InBoth => {
-                    self.clear_beside(into, &call.key);
+                    self.clear_beside(into, started.working.as_deref());
                     // An earlier call got the file there and stopped before
                     // it took it from here. Finishing is all that is left. The
                     // original is read again, so that what is removed is what
@@ -939,7 +1013,8 @@ impl LocalWorkflowFiles {
             }
         }
         let in_the_way = self.in_the_way(call, plan, &seen, watch)?;
-        self.note_started(call, Some(&mark))?;
+        self.clear_earlier(earlier, into)?;
+        self.note_started(call, Some(&mark), None)?;
         self.faults.reach(Point::RecordStarted)?;
         if !watch.begin_changes() {
             self.take_back_note(call);
@@ -966,12 +1041,7 @@ impl LocalWorkflowFiles {
             Placed::Done => {
                 // What arrived must be the file that was read.
                 if !still_names(&into.dir, file, &source.found) {
-                    return Err(Halt::Unsure(format!(
-                        "Something else changed {} at the same moment, so Sovra cannot \
-                         be sure what is now in {}.",
-                        in_quotes(file),
-                        in_quotes(into.name())
-                    )));
+                    return Err(Halt::Unsure(changed_meanwhile(file, into)));
                 }
                 self.faults.reach(Point::Placed)?;
             }
@@ -1042,14 +1112,21 @@ impl LocalWorkflowFiles {
         watch: &CallWatch,
     ) -> Result<(), Halt> {
         let (file, from, into) = (plan.file, &plan.from, &plan.into);
-        let give_up = |why: String| self.give_up(call, into, Halt::Refused(why));
-        let or_give_up = |halt: Halt| self.give_up(call, into, halt);
+        let working = new_working_name(&call.key);
         // Nothing was moved, and nothing will be until the whole file is
         // written there: that is what a note says from here on.
-        self.note_writing(call).map_err(or_give_up)?;
+        self.note_writing(call, &working)
+            .map_err(|halt| self.give_up(call, into, &working, halt))?;
         self.faults.reach(Point::RecordWriting)?;
         // A move is the same file somewhere else, on whichever disk that is.
-        let staged = self.stage(call, source, file, into, MayRun::AsBefore, watch)?;
+        let to = Writing {
+            into,
+            name: working,
+            may_run: MayRun::AsBefore,
+        };
+        let staged = self.stage(call, source, file, to, watch)?;
+        let or_give_up = |halt: Halt| self.give_up(call, into, &staged.name, halt);
+        let give_up = |why: String| or_give_up(Halt::Refused(why));
         if staged.mark != *mark {
             return Err(give_up(format!(
                 "{} changed while Sovra was moving it, so Sovra left it in {}.",
@@ -1057,7 +1134,8 @@ impl LocalWorkflowFiles {
                 in_quotes(from.name())
             )));
         }
-        self.note_started(call, Some(mark)).map_err(or_give_up)?;
+        self.note_started(call, Some(mark), Some(&staged.name))
+            .map_err(or_give_up)?;
         if watch.stopped() {
             return Err(give_up(super::OUT_OF_TIME.to_owned()));
         }
@@ -1072,6 +1150,17 @@ impl LocalWorkflowFiles {
         if !still_as_found(&from.dir, file, &source.found) {
             return Err(give_up(at_the_last_moment(file, from)));
         }
+        // Only what was written here gets the name, whoever else uses this
+        // folder. The original stays when it cannot.
+        if !staged.is_called(&staged.name, into) {
+            self.take_back_note(call);
+            let file = in_quotes(file);
+            return Err(staged.lost(
+                into,
+                &format!("left {file} in {}", in_quotes(from.name())),
+                &format!("left both it and {file} where they are"),
+            ));
+        }
         let published = if plan.replace {
             place_over(&into.dir, &staged.name, &into.dir, file)
         } else {
@@ -1079,7 +1168,7 @@ impl LocalWorkflowFiles {
         };
         match published {
             Placed::Done => {}
-            Placed::Both => self.clear_beside(into, &call.key),
+            Placed::Both => self.clear_beside(into, Some(&staged.name)),
             Placed::NameTaken => {
                 return Err(give_up(Self::name_taken(plan, &seen_now(into, file))));
             }
@@ -1090,6 +1179,15 @@ impl LocalWorkflowFiles {
         }
         self.faults.reach(Point::Published)?;
         sync_folder(&into.dir);
+        // The original goes only while what arrived is what was written: it
+        // may be the only whole file there is.
+        if !staged.is_called(file, into) {
+            return Err(Halt::Unsure(format!(
+                "{} It is still in {} too.",
+                changed_meanwhile(file, into),
+                in_quotes(from.name())
+            )));
+        }
         self.remove_source(plan, source)?;
         self.faults.reach(Point::SourceRemoved)?;
         Ok(())
@@ -1154,7 +1252,7 @@ impl LocalWorkflowFiles {
                 )));
             }
         }
-        self.note_started(call, None)?;
+        self.note_started(call, None, None)?;
         self.faults.reach(Point::RecordStarted)?;
         if !watch.begin_changes() {
             self.take_back_note(call);

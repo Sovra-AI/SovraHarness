@@ -952,16 +952,25 @@ Three of these only put another back and cannot be steps.
   `a_step_that_leaves_this_computer_is_refused_and_no_runner_is_called`. This is a
   refusal of everything, not a judgment of what may go where.
 - **What Sovra removes by itself is only its own unfinished file.** A file step that was cut
-  off can leave part of a file in the person's folder. Its name is made from the step's key
-  and noted on the disk before the first byte. Sovra removes that one name in that one
-  folder, only while it is an ordinary file, and never by a pattern: a link, a folder, and
-  the file of another run or another computer stay
+  off can leave part of a file in the person's folder. Its name is new for each start and
+  noted on the disk before the first byte. Sovra removes that one name in that one
+  folder, only while it is an ordinary file, and never by a pattern: a link, a folder, the
+  file of another run or another computer, and a part whose note was lost stay
   ([`unfinished.rs`](../crates/sovra-files/src/workflow_files/unfinished.rs)). Tests:
   `a_copy_is_written_down_before_its_first_byte`,
-  `what_an_earlier_sovra_left_without_writing_it_down_is_cleared_away_too`,
+  `what_stands_in_no_note_of_this_sovras_is_never_touched`,
+  `what_another_computer_is_writing_is_not_cleared_away`,
   `what_is_not_the_file_sovra_was_writing_stays`,
   `a_run_clears_away_what_its_own_call_left_and_nothing_else`,
   `a_copy_that_is_still_being_written_is_left_alone`.
+- **An original is removed only when what Sovra wrote has arrived.** In a move between two
+  disks the file is written under its working name, compared with the open file directly
+  before it gets its own name, and compared again before the original goes. So two computers
+  that carry out the same step in one shared folder never leave half a file in place of a
+  whole one ([`change.rs`](../crates/sovra-files/src/workflow_files/change.rs)). Tests:
+  `a_move_between_two_disks_never_loses_the_file_to_another_computers_half`,
+  `a_move_between_two_disks_that_lost_what_it_wrote_leaves_the_original`,
+  `an_original_is_removed_only_while_what_arrived_is_what_was_written`.
 - **The helper cannot decide for the person.** Its requests have no form for turning on,
   accepting, restoring, deleting, running, stopping or answering
   ([`workflow_desk.rs`](../crates/sovra-core/src/workflow_desk.rs),

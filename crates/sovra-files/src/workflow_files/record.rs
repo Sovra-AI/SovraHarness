@@ -8,8 +8,9 @@
 //! four things it can say:
 //!
 //! - nothing: no call with this key ever got as far as changing anything;
-//! - writing: a call was writing a file under its working name, and nothing
-//!   has the file's own name yet. All there can be is that part of a file;
+//! - writing: a call was writing a file under the working name that stands in
+//!   the record, and nothing has the file's own name yet. All there can be is
+//!   that part of a file;
 //! - started: a call was about to change something, and the folder itself
 //!   must be looked at to see how far it got;
 //! - done: the call finished, and this is what it gave back.
@@ -23,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use sovra_core::Timestamp;
 use sovra_core::workflow_files::record_may_go;
 use sovra_core::workflows::{RepeatKey, Value};
+
+use super::is_working_name;
 
 /// How long ago the file at `path` was last written, in milliseconds before
 /// `now`. `None` when the disk does not say.
@@ -40,8 +43,7 @@ const MAX_RECORD_BYTES: u64 = 64 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Stage {
-    /// Written down before the first byte of a working file. The file's name
-    /// is made from the key, so this note names that file.
+    /// Written down before the first byte of a working file, with its name.
     Writing,
     Started,
     Done,
@@ -57,29 +59,47 @@ pub(super) struct Record {
     /// The mark of the file the call was working on, once it was known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) fingerprint: Option<String>,
+    /// The name of the file the call was writing, until it has the file's own
+    /// name. Only what is named here is ever taken for this call's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) working: Option<String>,
     /// What the call gave back, once it had finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) result: Option<Value>,
 }
 
 impl Record {
-    pub(super) fn writing(action: &str) -> Self {
+    pub(super) fn writing(action: &str, working: &str) -> Self {
         Self {
             version: VERSION,
             action: action.to_owned(),
             stage: Stage::Writing,
             fingerprint: None,
+            working: Some(working.to_owned()),
             result: None,
         }
     }
 
-    pub(super) fn started(action: &str, fingerprint: Option<String>) -> Self {
+    pub(super) fn started(
+        action: &str,
+        fingerprint: Option<String>,
+        working: Option<&str>,
+    ) -> Self {
         Self {
             version: VERSION,
             action: action.to_owned(),
             stage: Stage::Started,
             fingerprint,
+            working: working.map(str::to_owned),
             result: None,
+        }
+    }
+
+    /// The same record, naming `working` as the file that was being written.
+    pub(super) fn with_working(self, working: String) -> Self {
+        Self {
+            working: Some(working),
+            ..self
         }
     }
 
@@ -89,6 +109,7 @@ impl Record {
             action: action.to_owned(),
             stage: Stage::Done,
             fingerprint,
+            working: None,
             result: Some(result),
         }
     }
@@ -161,6 +182,18 @@ impl Records {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "a record of another form",
+            ));
+        }
+        // What stands here may be removed from a person's folder, so it is
+        // never any name but one of Sovra's own.
+        if record
+            .working
+            .as_deref()
+            .is_some_and(|name| !is_working_name(name))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a working file with a name that is not Sovra's",
             ));
         }
         Ok(Some(record))
@@ -257,7 +290,7 @@ mod tests {
         let records = Records::new(scratch.path().join("deep").join("records"));
         assert_eq!(records.read(&key(1)).unwrap(), None);
 
-        let started = Record::started("files.copy", Some("b3-1-aa".to_owned()));
+        let started = Record::started("files.copy", Some("b3-1-aa".to_owned()), None);
         records.write(&key(1), &started).unwrap();
         assert_eq!(records.read(&key(1)).unwrap(), Some(started));
         // Another key has its own record.
@@ -291,7 +324,7 @@ mod tests {
         let folder = scratch.path().join("records");
         let records = Records::new(folder.clone());
         records
-            .write(&key(3), &Record::started("files.move", None))
+            .write(&key(3), &Record::started("files.move", None, None))
             .unwrap();
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&folder), 0o700);
@@ -305,7 +338,7 @@ mod tests {
         assert_eq!(mode(&folder), 0o700);
         open();
         records
-            .write(&key(4), &Record::started("files.move", None))
+            .write(&key(4), &Record::started("files.move", None, None))
             .unwrap();
         assert_eq!(mode(&folder), 0o700);
         // Nothing is made just to be closed.
@@ -324,6 +357,8 @@ mod tests {
             "{",
             "{\"version\":2,\"action\":\"files.copy\",\"stage\":\"done\"}",
             "{\"version\":1,\"action\":\"files.copy\",\"stage\":\"half\"}",
+            "{\"version\":1,\"action\":\"files.copy\",\"stage\":\"writing\",\
+             \"working\":\"thesis.txt\"}",
         ] {
             fs::write(&path, damaged).unwrap();
             let error = records.read(&key(4)).unwrap_err();

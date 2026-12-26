@@ -4,7 +4,6 @@ use sovra_core::workflow_files::{CallWatch, WorkflowFiles as _};
 use sovra_core::workflows::{BuiltinAction, MAX_FILES_LISTED, MAX_TEXT_READ_BYTES, Value};
 
 use super::*;
-use crate::workflow_files::working_name;
 
 fn list_call(desk: &Desk, folder: &str, ending: Option<&str>) -> ActionCall {
     let mut given = vec![("folder", text(&desk.folder(folder)))];
@@ -65,7 +64,7 @@ fn a_list_holds_the_ordinary_files_of_the_folder_in_the_order_of_their_names() {
             std::os::unix::net::UnixListener::bind(desk.path("Inbox").join("pipe.pdf")).unwrap();
     }
     // A file Sovra is still writing is half a file, and is not listed.
-    desk.write("Inbox", &working_name(&key(9)), b"half");
+    desk.write("Inbox", &a_working_name(), b"half");
 
     let result = happened(desk.run(&list_call(&desk, "Inbox", None)));
     assert_eq!(
@@ -276,7 +275,7 @@ fn what_is_not_a_text_file_is_refused_in_plain_words() {
         );
     }
     // A name Sovra keeps for a file it is still writing.
-    let working = working_name(&key(4));
+    let working = a_working_name();
     desk.write("Inbox", &working, b"half a file");
     assert_eq!(
         refused(&working),

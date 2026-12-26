@@ -3357,13 +3357,21 @@ own records as they were.
   for a link while a call runs changes nothing outside it: the call carries on
   in the folder it opened.
 - **A new file is written under a working name first**
-  (`.sovra-<32 hex>.part`, made from the call's key), put on the disk, and
-  only then given its own name in one step that fails when the name is taken.
+  (`.sovra-<32 hex>.part`), put on the disk, and only then given its own name in
+  one step that fails when the name is taken.
   On Linux that step is a rename that refuses to replace (`renameat2`). Where
   there is none, a second name is made for the file and the working name
   removed. No step may list, read, move or make a working name.
+- **The working name is new for each start, and stands in Sovra's own record.**
+  The call's key would not do: a workflow that starts at a set time on two
+  computers has the same key on both, and both may write into one shared folder.
+- **Only what was written gets the file's own name.** Directly before, the file
+  that was written, still open, is compared with what now has the working name.
+  If that is another file or nothing, nothing is put there, the original of a
+  move stays, and the reason says so. Between two disks the file that arrived is
+  compared once more before the original is removed.
 - **What is left of a file that was being written is cleared away.** Sovra
-  writes down that it is writing before the first byte, so a part that was left
+  writes down the working name before the first byte, so a part that was left
   when Sovra was ended is known by its exact name. It goes when Sovra asks how
   the call ended, before the same call is made again, when Sovra starts again,
   and at **Try again** and **Leave it**. A call that is still going is left
@@ -3371,8 +3379,8 @@ own records as they were.
   that one folder is looked at, never every `.sovra-*.part`: two runs, or two
   computers, may use the folder. Only an ordinary file is removed. A link, a
   folder or anything else of that name stays. Whatever stays is named, with its
-  folder. A Sovra before this one wrote its record only when the whole file was
-  there, so without a record the name is looked for as well.
+  folder. A part whose record was lost stays and is not touched, for another
+  computer may be writing it.
 - **A file that was written whole goes only while it is still somewhere else**:
   under its own name, or where it came from. Otherwise it is the only one left,
   so it stays, and the reason says where.
@@ -3426,7 +3434,7 @@ record folder and never in a folder a workflow names:
 | Record | Means | A call with that key | Asked afterwards |
 | --- | --- | --- | --- |
 | None | No call ever got as far as changing anything | Runs | "It did not happen" |
-| Writing | A call was writing a file under its working name, and nothing had the file's own name | Clears the part away and runs. When it cannot, it does nothing and names the file | Clears the part away: "it did not happen", with what was stopped and whether anything is left |
+| Writing | A call was writing a file under the working name in the record, and nothing had the file's own name | Clears the part away and runs. When it cannot, it does nothing and names the file | Clears the part away: "it did not happen", with what was stopped and whether anything is left |
 | Started | A call was about to change something | Looks at the folders first: finishes, gives back the result, or says it cannot tell | "It happened" only when the folders show the finished thing; otherwise "cannot tell" |
 | Done | The call finished, with this result | Changes nothing and gives the result back | "It happened", with the result |
 
@@ -3435,7 +3443,9 @@ record folder and never in a folder a workflow names:
 - **"Done" is not checked against the folder again.** A copy that was made
   and then removed by hand is still a copy that happened, and making it again
   would be a second action.
-- **A record that cannot be read is never taken for no record.**
+- **A record that cannot be read is never taken for no record.** One that names
+  a working file with any other kind of name counts as such, so no record can
+  make Sovra remove a file of the person's.
 - **The folder of records is the person's alone** on Linux and macOS: it is made
   so, and made so again when Sovra starts and at every record. On Windows it has
   the rights of Sovra's data folder, which is inside the person's own.

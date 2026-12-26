@@ -6,7 +6,6 @@ use sovra_core::workflow_files::WorkflowFiles as _;
 
 use super::*;
 use crate::workflow_files::faults::Point;
-use crate::workflow_files::working_name;
 
 const NEVER_STARTED: &str = "Sovra has no record of starting this step, so nothing was changed.";
 const STOPPED: &str = "Sovra was stopped while it was writing \"film.bin\" into \"Invoice 17\".";
@@ -25,7 +24,7 @@ fn cut_off() -> (Desk, ActionCall, String) {
     let (desk, copy) = a_film();
     desk.files.faults.crash_at(Point::TempPartWritten);
     cannot_tell(desk.run(&copy));
-    let part = working_name(&copy.key);
+    let part = desk.half_written("Invoice 17");
     assert_eq!(desk.names("Invoice 17"), [part.as_str()]);
     (desk, copy, part)
 }
@@ -55,31 +54,45 @@ fn a_copy_is_written_down_before_its_first_byte() {
 }
 
 #[test]
-fn what_an_earlier_sovra_left_without_writing_it_down_is_cleared_away_too() {
+fn what_stands_in_no_note_of_this_sovras_is_never_touched() {
     let (desk, copy, part) = cut_off();
-    // An earlier Sovra wrote its note only when the whole file was there.
-    fs::remove_file(
-        desk.path("sovra-records")
-            .join(format!("{}.json", copy.key)),
-    )
-    .unwrap();
-    // The part of another run's file is nobody's business here.
-    let other = working_name(&key(9));
-    desk.write("Invoice 17", &other, b"another computer writes this");
+    let note = desk
+        .path("sovra-records")
+        .join(format!("{}.json", copy.key));
+    let whole_note = fs::read_to_string(&note).unwrap();
+    // The note was lost. For all Sovra knows another computer is writing the
+    // file at this moment.
+    fs::remove_file(&note).unwrap();
     let restarted = desk.restarted();
-    assert_eq!(
-        did_not_happen(restarted.already_happened(&copy)),
-        format!("{STOPPED} Nothing of it is left there.")
-    );
-    assert!(!desk.has("Invoice 17", &part));
-    assert_eq!(
-        desk.read("Invoice 17", &other),
-        b"another computer writes this"
-    );
     assert_eq!(
         did_not_happen(restarted.already_happened(&copy)),
         NEVER_STARTED
     );
+    restarted.clear_away(&copy);
+    assert_eq!(desk.names("Invoice 17"), [part.as_str()]);
+    // It is not in the way of the same call either.
+    happened(run(&restarted, &copy));
+    assert_eq!(desk.names("Invoice 17"), [part.as_str(), "film.bin"]);
+
+    // A note that names no file, as the build before this one wrote it.
+    fs::remove_file(desk.path("Invoice 17").join("film.bin")).unwrap();
+    let named = format!(",\"working\":\"{part}\"");
+    assert!(whole_note.contains(&named), "{whole_note}");
+    fs::write(&note, whole_note.replace(&named, "")).unwrap();
+    assert_eq!(
+        did_not_happen(restarted.already_happened(&copy)),
+        format!("{STOPPED} A part of it may still be there.")
+    );
+    assert_eq!(desk.names("Invoice 17"), [part.as_str()]);
+
+    // And one that names a file of the person's.
+    desk.write("Invoice 17", "thesis.txt", b"years of work");
+    fs::write(&note, whole_note.replace(&part, "thesis.txt")).unwrap();
+    cannot_tell(restarted.already_happened(&copy));
+    cannot_tell(run(&restarted, &copy));
+    restarted.clear_away(&copy);
+    assert_eq!(desk.read("Invoice 17", "thesis.txt"), b"years of work");
+    assert_eq!(desk.names("Invoice 17"), [part.as_str(), "thesis.txt"]);
 }
 
 #[test]
@@ -121,9 +134,10 @@ fn a_call_that_ends_itself_says_so_when_its_part_stays() {
         }
     });
     desk.files.faults.fail_at(Point::BeforeClear);
-    let part = working_name(&copy.key);
+    let why = did_not_happen(desk.files.carry_out(&copy, &watch));
+    let part = desk.half_written("Invoice 17");
     assert_eq!(
-        did_not_happen(desk.files.carry_out(&copy, &watch)),
+        why,
         format!(
             "The time this step was given ran out before it was finished. Sovra could not remove \
              the part it had written, \"{part}\" in \"Invoice 17\". You can delete that file."
@@ -220,7 +234,7 @@ fn a_file_that_was_written_whole_goes_only_while_there_is_another() {
     let (desk, copy) = a_film();
     desk.files.faults.crash_at(Point::BeforePublish);
     cannot_tell(desk.run(&copy));
-    let part = working_name(&copy.key);
+    let part = desk.half_written("Invoice 17");
     let restarted = desk.restarted();
     // Somebody deleted the film. What Sovra wrote is all there is.
     fs::remove_file(desk.path("Films").join("film.bin")).unwrap();
@@ -242,7 +256,6 @@ fn a_file_that_was_written_whole_goes_only_while_there_is_another() {
 #[test]
 fn a_copy_that_is_still_being_written_is_left_alone() {
     let (desk, copy) = a_film();
-    let part = working_name(&copy.key);
     let (reached, half_way) = std::sync::mpsc::channel();
     let (go_on, waits) = std::sync::mpsc::channel::<()>();
     desk.files.faults.on_reach(move |point| {
@@ -254,6 +267,7 @@ fn a_copy_that_is_still_being_written_is_left_alone() {
     std::thread::scope(|scope| {
         let copying = scope.spawn(|| desk.run(&copy));
         half_way.recv().unwrap();
+        let part = desk.half_written("Invoice 17");
         desk.files.clear_away(&copy);
         assert!(desk.has("Invoice 17", &part));
         go_on.send(()).unwrap();
@@ -263,4 +277,32 @@ fn a_copy_that_is_still_being_written_is_left_alone() {
         );
     });
     assert_eq!(desk.names("Invoice 17"), ["film.bin"]);
+}
+
+#[test]
+fn a_part_that_a_second_start_could_not_clear_away_is_known_afterwards_too() {
+    let (desk, copy) = a_film();
+    // The first start wrote the whole file and was ended before it gave it
+    // its name. Its note says that it had started.
+    desk.files.faults.crash_at(Point::BeforePublish);
+    cannot_tell(desk.run(&copy));
+    let first = desk.half_written("Invoice 17");
+    // The second is stopped half way, and cannot clear up after itself.
+    let restarted = std::sync::Arc::new(desk.restarted());
+    let watch = std::sync::Arc::new(CallWatch::new());
+    let nobody_waits = std::sync::Arc::clone(&watch);
+    let same = std::sync::Arc::clone(&restarted);
+    restarted.faults.on_reach(move |point| {
+        if point == Point::TempPartWritten {
+            nobody_waits.stop();
+            same.faults.fail_at(Point::BeforeClear);
+        }
+    });
+    let why = cannot_tell(restarted.carry_out(&copy, &watch));
+    let part = desk.half_written("Invoice 17");
+    assert_ne!(part, first);
+    assert_eq!(why.matches(&part).count(), 1, "{why}");
+    // It is still in the note, so it goes when it can.
+    desk.restarted().clear_away(&copy);
+    assert_eq!(desk.names("Invoice 17"), [] as [&str; 0]);
 }
