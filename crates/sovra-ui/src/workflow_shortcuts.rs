@@ -182,15 +182,49 @@ pub(crate) fn menu_line(
     let name = workflow.name.clone();
     let title = in_quotes(&workflow.title);
     let label = format!("/{name}. {MARK} {title}. Runs when you send it");
+    let t = design::tokens(cx);
     design::button(("skill-command", index), "", cx)
         .ghost()
         .selected(selected)
         .w_full()
         .justify_start()
         .icon(IconName::Workflow)
-        .child(mark(cx))
-        .child(div().min_w_0().truncate().child(title))
-        .child(div().min_w_0().truncate().child(format!("/{name}")))
+        // The title tells two workflows apart, so it has the room first. What stands after
+        // it goes below it where both do not fit.
+        .h_auto()
+        .py(t.space.hair)
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .flex_wrap()
+                .gap_x(t.space.small)
+                .child(
+                    div()
+                        .id(("skill-command-title", index))
+                        .test_support()
+                        .min_w_0()
+                        .max_w_full()
+                        .whitespace_normal()
+                        .line_clamp(3)
+                        .child(title),
+                )
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .max_w_full()
+                        .gap(t.space.small)
+                        .child(mark(cx))
+                        .child(
+                            div()
+                                .id(("skill-command-name", index))
+                                .test_support()
+                                .min_w_0()
+                                .truncate()
+                                .child(format!("/{name}")),
+                        ),
+                ),
+        )
         .accessibility_label(label.clone())
         .tooltip(label)
         .on_click(cx.listener(move |shell, _, window, cx| {

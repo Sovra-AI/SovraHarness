@@ -656,10 +656,11 @@ Every workflow that is on is a skill, too. It has a shortcut made of its name:
 
 - **On Skills** it stands under **Your workflows**, with what it does and
   **Run**. **Run now** is the same for a workflow that has a set time.
-- **In chat**, type `/` and the first letters of its name. The menu marks it
-  **Workflow** and shows its name in quotes. Press Enter to take it, and Enter
-  again to run it. Holding Enter only takes it. You can type the name as you
-  wrote it, in any alphabet.
+- **In chat**, type `/` and the first letters of its name. The menu shows its
+  name in quotes and marks it **Workflow**. In a small window, or with large
+  text, the mark and the shortcut stand below the name. Press Enter to take it,
+  and Enter again to run it. Holding Enter only takes it. You can type the name
+  as you wrote it, in any alphabet.
 - **From a paired phone**, send `/morning-summary` as a message.
 
 All three open the workflow and press **Run** there, with the same checks and
