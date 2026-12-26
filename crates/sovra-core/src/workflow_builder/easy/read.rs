@@ -1420,7 +1420,9 @@ impl<'a> Reader<'a> {
             .any(|shape| matches!(shape, Shape::List(of) if matches!(**of, Shape::Record(_))));
         let of_files = known.folder.as_ref().filter(|_| lists)?;
         let id = short_name(&spec.name);
+        let title = json!({ "title": self.title });
         let file = the_file_named_in(parts)
+            .or_else(|| the_file_named_in(title.as_object()?))
             .map_or_else(|| json!({ "blank": "Which file?" }), |file| json!(file));
         let mut looks = parts.clone();
         looks.insert(
@@ -1553,8 +1555,10 @@ fn the_file_named_in(parts: &Map<String, Json>) -> Option<&str> {
     parts.values().for_each(|value| texts(value, &mut found));
     let mut names = found
         .into_iter()
+        // What stands in braces is a result.
+        .flat_map(|text| text.split('{'))
+        .map(|text| text.split_once('}').map_or(text, |(_, after)| after))
         .flat_map(str::split_whitespace)
-        .filter(|word| !word.contains(['{', '}']))
         .map(|word| word.trim_matches(|letter: char| !letter.is_alphanumeric()))
         .filter(is_a_name);
     let one = names.next()?;

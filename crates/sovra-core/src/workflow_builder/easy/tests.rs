@@ -649,6 +649,22 @@ fn words_looked_for_in_a_list_of_files_are_told_where_they_are_read() {
         wrong(&says).write.unwrap()[0]["file"],
         json!({ "blank": "Which file?" })
     );
+    // Nor is a result, also with spaces around it.
+    let says = json!([
+        list_step(),
+        { "if": "{ list.files }", "contains": "milk", "then": [{ "stop": "list.txt has it." }] },
+    ]);
+    assert_eq!(wrong(&says).write.unwrap()[0]["file"], "list.txt");
+    // The name of the workflow may say it.
+    let named = json!({ "name": "Look for milk in list.txt", "steps": [
+        list_step(),
+        { "if": "{list.count}", "contains": "milk", "then": [{ "stop": "It has milk." }] },
+    ] });
+    let refused = read_on(&empty(), &named).unwrap_err();
+    assert_eq!(
+        refused.wrong[0].write.as_ref().unwrap()[0]["file"],
+        "list.txt"
+    );
     // With nothing there that holds a text, nothing is shown.
     let nothing = json!([
         { "ask": "Is that right?" },
