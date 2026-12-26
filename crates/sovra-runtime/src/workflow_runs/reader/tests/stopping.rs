@@ -87,6 +87,13 @@ impl Window {
         self.sovra.told_so_far()
     }
 
+    /// Why the starts of `workflow` that did not happen did not.
+    async fn not_started(&self, workflow: &WorkflowId) -> Vec<String> {
+        let page = self.sovra.runs.reader().runs(workflow, None, 5).await;
+        let not_run = page.expect("the list is given").not_run;
+        not_run.into_iter().map(|row| row.why).collect()
+    }
+
     fn runs_going(&self) -> usize {
         let rows = self.store.rows();
         let going = rows
@@ -159,6 +166,19 @@ async fn a_start_the_desk_answers_after_a_later_stop_never_begins() {
                     .all(|kept| kept.workflow != view.id),
                 "{from:?}: a run began"
             );
+
+            // A press of **Run** that a stop came before is listed, with what
+            // was so then. A try is no start of the workflow.
+            let listed = window.not_started(&view.id).await;
+            let why = match from {
+                StopFrom::TheWindow | StopFrom::ThePhone => "It was stopped before it began.",
+                StopFrom::Everything => "Every workflow was stopped then.",
+            };
+            if asked == RunAsked::Try {
+                assert_eq!(listed, [""; 0], "{from:?}");
+            } else {
+                assert_eq!(listed, [why], "{from:?}");
+            }
         }
     }
 }

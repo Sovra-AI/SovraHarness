@@ -970,7 +970,11 @@ fn a_second_run_is_skipped_queued_or_not_run_as_the_workflows_limits_say() {
         _ => None,
     });
     assert_eq!(listed.workflow, queueing.id);
-    assert_eq!(listed.not_run[0].why, why);
+    // The list says what was so then; the day it speaks of may be over.
+    assert_eq!(
+        listed.not_run[0].why,
+        "The workflow had reached its limit on runs for that day."
+    );
     let going_row = listed.runs.iter().find(|row| row.run == going).unwrap();
     assert!(going_row.needs_you && !going_row.waiting_its_turn);
     let waiting_row = listed.runs.iter().find(|row| row.run == waiting).unwrap();
@@ -1044,11 +1048,11 @@ fn every_press_that_starts_no_run_is_listed_with_its_reason() {
     for (view, why) in [
         (
             &of_the_day,
-            "This workflow has reached its limit on runs for today.",
+            "The workflow had reached its limit on runs for that day.",
         ),
         (
             &full,
-            "Too many runs of this workflow are already waiting their turn.",
+            "Too many runs of the workflow were already waiting their turn.",
         ),
     ] {
         let going = screen.started(view, &format!("first-{}", view.id));
@@ -1103,7 +1107,7 @@ fn every_press_that_starts_no_run_is_listed_with_its_reason() {
     }
     assert_eq!(
         list(&mut screen, &stopped, 2),
-        ["Every workflow is stopped until you let them run again."; 2]
+        ["Every workflow was stopped then."; 2]
     );
     screen.close();
 }

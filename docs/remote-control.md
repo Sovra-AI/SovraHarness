@@ -1096,7 +1096,7 @@ it is first. While everything is stopped neither `try` nor `run` can be pressed,
   "next": "<opaque>",
   "older": 240,
   "not_started": [
-    {"at_ms": 1765330000000, "why": "This workflow has reached its limit on runs for today."}
+    {"at_ms": 1765330000000, "why": "The workflow had reached its limit on runs for that day."}
   ],
   "gone": null
 }
@@ -1104,12 +1104,13 @@ it is first. While everything is stopped neither `try` nor `run` can be pressed,
 
 Send `next` as `after` for the page that follows. Null means nothing is older.
 `older` counts what comes after this page. `not_started` lists starts that did not
-happen, the newest first, at most 50, and is empty on every page but the first. A run
-with `waiting_its_turn` has not begun: `started_at_ms` is when it was asked for.
+happen, the newest first, at most 50, and is empty on every page but the first. Its
+`why` says what was so then. A run with `waiting_its_turn` has not begun:
+`started_at_ms` is when it was asked for.
 
 **A run that started by itself** says so in `started`, with the time on the computer's
-clock. One that started late also says when it was due and why. A set time at which no
-run started is in `not_started`: `at_ms` is then when it was due.
+clock. One that started late also says when it was due and most likely why. A set time
+at which no run started is in `not_started`: `at_ms` is then when it was due.
 
 #### `workflow_run`
 

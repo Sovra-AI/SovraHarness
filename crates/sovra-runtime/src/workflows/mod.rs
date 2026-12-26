@@ -36,8 +36,8 @@ use async_trait::async_trait;
 use sovra_core::workflow_runs::{EverythingStopped, WAITS_FOR_A_STOPPED_RUN};
 use sovra_core::workflows::{
     ActedFrom, ActionCatalogue, ActionRunner, CLOCK_SETTLES, Definition, DefinitionHash,
-    MAX_RUNS_KEPT, NotRunReason, RunId, RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult,
-    TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
+    EVERYTHING_WAS_STOPPED, MAX_RUNS_KEPT, NotRunReason, RunId, RunState, RunView, TRIAL_COPY_GONE,
+    TrialNote, TrialResult, TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
 };
 use sovra_core::{LocalZone, Timestamp};
 use tokio::sync::Notify;
@@ -387,15 +387,29 @@ pub enum NotRunWhy {
     StillGoing,
     /// The workflow was turned off since the person looked.
     TurnedOff,
+    /// The workflow was stopped after the press and before a run came of it.
+    StoppedFirst,
 }
 
 impl NotRunWhy {
+    /// As it is said at that moment, to whoever pressed.
     pub fn words(self) -> &'static str {
         match self {
             Self::Limit(limit) => limit.words(),
             Self::EverythingStopped => "Every workflow is stopped until you let them run again.",
+            Self::StillGoing | Self::TurnedOff | Self::StoppedFirst => self.words_then(),
+        }
+    }
+
+    /// As the list of starts that did not happen says it: what was so then.
+    /// Where a set time can have the same reason, it has the same words.
+    pub const fn words_then(self) -> &'static str {
+        match self {
+            Self::Limit(limit) => limit.words_then(),
+            Self::EverythingStopped => EVERYTHING_WAS_STOPPED,
             Self::StillGoing => "The run before it was still going, so this one was skipped.",
             Self::TurnedOff => "The workflow was off then.",
+            Self::StoppedFirst => "It was stopped before it began.",
         }
     }
 }

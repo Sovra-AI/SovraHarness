@@ -3440,10 +3440,19 @@ pub enum NotRunReason {
 }
 
 impl NotRunReason {
+    /// As it is said at that moment, to whoever asked for the run.
     pub fn words(self) -> &'static str {
         match self {
             Self::DailyLimit => "This workflow has reached its limit on runs for today.",
             Self::QueueFull => "Too many runs of this workflow are already waiting their turn.",
+        }
+    }
+
+    /// As a list says it afterwards, when it may no longer be so.
+    pub const fn words_then(self) -> &'static str {
+        match self {
+            Self::DailyLimit => "The workflow had reached its limit on runs for that day.",
+            Self::QueueFull => "Too many runs of the workflow were already waiting their turn.",
         }
     }
 }

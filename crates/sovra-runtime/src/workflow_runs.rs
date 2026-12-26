@@ -1579,7 +1579,7 @@ async fn did_not_start(
             .filter(|not_run| not_run.workflow == *workflow)
             .map(|not_run| NotRunRow {
                 at: not_run.at,
-                why: not_run.why.words().to_owned(),
+                why: not_run.why.words_then().to_owned(),
             }),
     );
     rows.sort_by_key(|row| Reverse(row.at));
@@ -2038,12 +2038,8 @@ async fn run_now(
             Err(no) => {
                 // It was turned off since the person looked. The other
                 // refusals ask for something first, and are no start yet.
-                if !standing.on
-                    && let Err(error) = driver
-                        .did_not_start(request(seen), NotRunWhy::TurnedOff)
-                        .await
-                {
-                    tracing::warn!(%workflow, %error, "a start that did not happen could not be listed");
+                if !standing.on {
+                    list_as_not_started(driver, request(seen), NotRunWhy::TurnedOff).await;
                 }
                 return WorkflowEvent::Refused(command.refused(no.kind, no.reason));
             }
@@ -2055,6 +2051,12 @@ async fn run_now(
     };
     place.after_the_stops_before_it().await;
     if let Some(stop) = place.stopped(None) {
+        let why = match &stop.what {
+            StopWhat::Everything => NotRunWhy::EverythingStopped,
+            StopWhat::TurnedOff(_) => NotRunWhy::TurnedOff,
+            StopWhat::Workflow(_) | StopWhat::Run(_) => NotRunWhy::StoppedFirst,
+        };
+        list_as_not_started(driver, request, why).await;
         return stopped_meanwhile(driver, command, None, stop).await;
     }
     let answer = match driver.start_run(request).await {
@@ -2067,6 +2069,7 @@ async fn run_now(
                 NotRunWhy::EverythingStopped => WhyNot::Stopped,
                 NotRunWhy::Limit(_) | NotRunWhy::StillGoing => WhyNot::Limit,
                 NotRunWhy::TurnedOff => WhyNot::Off,
+                NotRunWhy::StoppedFirst => WhyNot::Changed,
             },
             why: why.words().to_owned(),
         },
@@ -2090,6 +2093,15 @@ async fn run_now(
         workflow: workflow.clone(),
         press: press.to_owned(),
         answer,
+    }
+}
+
+/// Puts a press that never reached the driver's own rules on the list of
+/// starts that did not happen, so that every one of them can be read there.
+async fn list_as_not_started(driver: &WorkflowDriver, request: StartRequest, why: NotRunWhy) {
+    let workflow = request.workflow.clone();
+    if let Err(error) = driver.did_not_start(request, why).await {
+        tracing::warn!(%workflow, %error, "a start that did not happen could not be listed");
     }
 }
 
@@ -2211,6 +2223,8 @@ async fn start_at_its_time(
             NotRunWhy::Limit(why) => why.into(),
             NotRunWhy::StillGoing => WhyNotStarted::StillGoing,
             NotRunWhy::TurnedOff => WhyNotStarted::TurnedOff,
+            // Said of a press only.
+            NotRunWhy::StoppedFirst => WhyNotStarted::CouldNot,
         },
         Err(error) => {
             tracing::warn!(%workflow, %error, "a workflow could not be started at its time");

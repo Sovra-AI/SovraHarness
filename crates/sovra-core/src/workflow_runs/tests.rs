@@ -613,7 +613,7 @@ fn the_state_follows_the_watched_run_the_listed_runs_and_the_questions() {
             older: 0,
             not_run: vec![NotRunRow {
                 at: Timestamp(9),
-                why: "This workflow has reached its limit on runs for today.".into(),
+                why: "The workflow had reached its limit on runs for that day.".into(),
             }],
         }),
     });

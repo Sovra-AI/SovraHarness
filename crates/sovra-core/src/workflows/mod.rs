@@ -151,9 +151,9 @@ pub use store::{
 };
 pub use summary::{CanDoCard, Sentence, can_do_card, people_words, result_words, sentences};
 pub use timetable::{
-    CLOCK_SETTLES, ClockIs, ClockWatch, Look, MAX_NOT_STARTED_KEPT, NextStart, NotStarted, SetTime,
-    TIMETABLE_RECORD, Timetable, TurnWent, WhyNotStarted, look, started_by_itself_words,
-    time_on_the_clock,
+    CLOCK_SETTLES, ClockIs, ClockWatch, EVERYTHING_WAS_STOPPED, Look, MAX_NOT_STARTED_KEPT,
+    NextStart, NotStarted, SetTime, TIMETABLE_RECORD, Timetable, TurnWent, WhyNotStarted, look,
+    started_by_itself_words, time_on_the_clock,
 };
 pub(crate) use trial_report::try_end;
 pub use trial_report::{

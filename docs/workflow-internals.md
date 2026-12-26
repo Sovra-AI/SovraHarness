@@ -1578,11 +1578,13 @@ what only the driver knows said first:
   in the core's words. It writes nothing and does not use the event up, so
   the same press with less still starts its run.
 - **A start that did not happen is kept**, on a list of at most 200, with
-  why: a daily limit, a full queue, or everything stopped. It claimed
-  nothing, so the same event can still start a run later. A skip is the
-  workflow's own setting and is not listed. The list is the driver's and goes
-  when Sovra closes. A set time that did not start its run, a skip included,
-  is written down by [what starts workflows at their
+  why: a daily limit, a full queue, a run still going, the workflow off,
+  everything stopped, or a stop that came before the run did. It claimed
+  nothing, so the same event can still start a run later. Whoever pressed
+  hears the reason as it is at that moment (`NotRunWhy::words`), and the list
+  says what was so then (`words_then`), in the words set times have. The list
+  is the driver's and goes when Sovra closes. A set time that did not start
+  its run is not on it, a skip included: it is written down by [what starts workflows at their
   time](#starting-at-a-set-time).
 
 ### Carrying a run

@@ -37,6 +37,9 @@ use crate::time_zone::{LocalTime, LocalZone, civil_from_days, month_name};
 /// The kind of the saved record that holds one workflow's [`Timetable`].
 pub const TIMETABLE_RECORD: &str = "workflow_times";
 
+/// Said of a start that did not happen because everything was stopped.
+pub const EVERYTHING_WAS_STOPPED: &str = "Every workflow was stopped then.";
+
 /// How many starts that did not happen are kept for one workflow. The oldest
 /// go first.
 pub const MAX_NOT_STARTED_KEPT: usize = 50;
@@ -425,13 +428,9 @@ impl NotStarted {
             WhyNotStarted::StillGoing => {
                 "The run before it was still going, so this one was skipped.".to_owned()
             }
-            WhyNotStarted::EverythingStopped => "Every workflow was stopped then.".to_owned(),
-            WhyNotStarted::DailyLimit => {
-                "The workflow had reached its limit on runs for that day.".to_owned()
-            }
-            WhyNotStarted::QueueFull => {
-                "Too many runs of the workflow were already waiting their turn.".to_owned()
-            }
+            WhyNotStarted::EverythingStopped => EVERYTHING_WAS_STOPPED.to_owned(),
+            WhyNotStarted::DailyLimit => NotRunReason::DailyLimit.words_then().to_owned(),
+            WhyNotStarted::QueueFull => NotRunReason::QueueFull.words_then().to_owned(),
             WhyNotStarted::TurnedOff => "The workflow was turned off just before.".to_owned(),
             WhyNotStarted::NoVersion => "Sovra could not find the version of the workflow that \
                                          was turned on. Turn it on again."
