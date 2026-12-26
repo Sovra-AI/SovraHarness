@@ -5,9 +5,11 @@
 //! A folder cannot be asked whether a key was already carried out. This
 //! record can. It is written and on the disk **before** the first change a
 //! call makes, and again when the call has finished, so afterwards there are
-//! three things it can say:
+//! four things it can say:
 //!
 //! - nothing: no call with this key ever got as far as changing anything;
+//! - writing: a call was writing a file under its working name, and nothing
+//!   has the file's own name yet. All there can be is that part of a file;
 //! - started: a call was about to change something, and the folder itself
 //!   must be looked at to see how far it got;
 //! - done: the call finished, and this is what it gave back.
@@ -38,6 +40,9 @@ const MAX_RECORD_BYTES: u64 = 64 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Stage {
+    /// Written down before the first byte of a working file. The file's name
+    /// is made from the key, so this note names that file.
+    Writing,
     Started,
     Done,
 }
@@ -58,6 +63,16 @@ pub(super) struct Record {
 }
 
 impl Record {
+    pub(super) fn writing(action: &str) -> Self {
+        Self {
+            version: VERSION,
+            action: action.to_owned(),
+            stage: Stage::Writing,
+            fingerprint: None,
+            result: None,
+        }
+    }
+
     pub(super) fn started(action: &str, fingerprint: Option<String>) -> Self {
         Self {
             version: VERSION,
@@ -185,9 +200,9 @@ impl Records {
     /// Clears away the records of calls that finished long ago, and says how
     /// many went. The rule is the core's ([`record_may_go`]): only a record
     /// marked done, and only once it is older than any run can be. A record
-    /// of a call that started and never said it finished is never cleared,
-    /// nor is one that cannot be read: each may be the only sign that
-    /// something was changed.
+    /// of a call that was writing or had started and never said it finished
+    /// is never cleared, nor is one that cannot be read: each may be the only
+    /// sign that something was changed.
     ///
     /// A record's age is taken from when its file was last written, measured
     /// against `now`.

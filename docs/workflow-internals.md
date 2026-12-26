@@ -3344,6 +3344,18 @@ own records as they were.
   On Linux that step is a rename that refuses to replace (`renameat2`). Where
   there is none, a second name is made for the file and the working name
   removed. No step may list, read, move or make a working name.
+- **What is left of a file that was being written is cleared away.** Sovra
+  writes down that it is writing before the first byte, so a part that was left
+  when Sovra was ended is known by its exact name. It goes when Sovra asks how
+  the call ended, and before the same call is made again. Only that one name in
+  that one folder is looked at, never every `.sovra-*.part`: two runs, or two
+  computers, may use the folder. Only an ordinary file is removed. A link, a
+  folder or anything else of that name stays. Whatever stays is named, with its
+  folder. A Sovra before this one wrote its record only when the whole file was
+  there, so without a record the name is looked for as well.
+- **A file that was written whole goes only while it is still somewhere else**:
+  under its own name, or where it came from. Otherwise it is the only one left,
+  so it stays, and the reason says where.
 - **Nobody else reads a file while it is written.** On Linux and macOS the
   working file is made for the person alone. Before it gets its own name it is
   given the permissions of the file it is made from, so the same people may use
@@ -3394,11 +3406,12 @@ record folder and never in a folder a workflow names:
 | Record | Means | A call with that key | Asked afterwards |
 | --- | --- | --- | --- |
 | None | No call ever got as far as changing anything | Runs | "It did not happen" |
+| Writing | A call was writing a file under its working name, and nothing had the file's own name | Clears the part away and runs. When it cannot, it does nothing and names the file | Clears the part away: "it did not happen", with what was stopped and whether anything is left |
 | Started | A call was about to change something | Looks at the folders first: finishes, gives back the result, or says it cannot tell | "It happened" only when the folders show the finished thing; otherwise "cannot tell" |
 | Done | The call finished, with this result | Changes nothing and gives the result back | "It happened", with the result |
 
-- **The record is on the disk before the first change.** A call that cannot
-  write it changes nothing.
+- **The record is on the disk before the first change**, the first byte of a
+  working file included. A call that cannot write it changes nothing.
 - **"Done" is not checked against the folder again.** A copy that was made
   and then removed by hand is still a copy that happened, and making it again
   would be a second action.
@@ -3411,8 +3424,8 @@ record folder and never in a folder a workflow names:
 - **Old records are cleared when the runner is built.** `record_may_go` is
   the rule: only a record marked done, and only once its file is more than
   ninety days old (`FINISHED_RECORD_KEPT_MS`), three times the longest a run
-  may last. A record marked started is never cleared, and neither is one that
-  cannot be read: each may be the only sign that something was changed.
+  may last. A record marked writing or started is never cleared, and neither is
+  one that cannot be read: each may be the only sign that something was changed.
 
 ### What is not done, and not proven
 
@@ -3427,8 +3440,9 @@ record folder and never in a folder a workflow names:
   the workspace reaches a bin. The copy is removed only while it is exactly
   what the step made, so the file it was copied from still holds its content
   unless someone has removed that too.
-- **Stray working files are not cleared away.** A working file is left only
-  by a crash, and is cleared by the next call with the same key.
+- **A part of a file can stay.** When the folder is not there, or Sovra may no
+  longer change it, the part of a file a crash left is not removed. The step
+  says so and names it.
 - **The Workflow pane sends `ResolveFolder` for every folder a person
   chooses or types**
   ([Finding where a picked folder really is](#finding-where-a-picked-folder-really-is)),

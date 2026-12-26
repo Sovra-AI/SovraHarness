@@ -18,6 +18,7 @@ mod own;
 mod reads;
 mod sequences;
 mod trial;
+mod unfinished;
 
 use std::collections::BTreeMap;
 use std::fs;

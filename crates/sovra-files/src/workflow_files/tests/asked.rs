@@ -6,6 +6,7 @@ use sovra_core::workflows::Value;
 
 use super::*;
 use crate::workflow_files::faults::Point;
+use crate::workflow_files::working_name;
 
 const NEVER_STARTED: &str = "Sovra has no record of starting this step, so nothing was changed.";
 const EARLIER: &str = "Sovra started this step earlier and cannot tell whether it finished. ";
@@ -120,8 +121,17 @@ fn a_call_that_started_and_is_then_refused_is_not_called_did_not_happen() {
     // one had begun to change the folder, so nobody can vouch for it.
     assert_eq!(
         cannot_tell(run(&restarted, &copy)),
-        format!("{EARLIER}There is no file called \"a.pdf\" in \"Inbox\".")
+        format!(
+            "{EARLIER}There is no file called \"a.pdf\" in \"Inbox\". What Sovra had written is \
+             still in \"Archive\", as \"{}\".",
+            working_name(&copy.key)
+        )
     );
+    // It is the only one there is, so it stays.
+    assert_eq!(desk.read("Archive", &working_name(&copy.key)), b"invoice");
+    // That a later call was refused does not say what the first one did.
+    let asked = cannot_tell(restarted.already_happened(&copy));
+    assert!(asked.starts_with(EARLIER), "{asked}");
     let fresh = copy_call(&desk, 2, "a.pdf", "Inbox", "Archive", "a.pdf");
     assert_eq!(
         did_not_happen(run(&restarted, &fresh)),

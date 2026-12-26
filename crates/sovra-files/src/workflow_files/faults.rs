@@ -14,6 +14,8 @@ use super::Halt;
 pub(super) enum Point {
     /// A file has been looked at and is about to be opened.
     BeforeOpen,
+    /// Sovra has written down that it is about to write a working file.
+    RecordWriting,
     /// The working file exists and is empty.
     TempCreated,
     /// Part of the content is in the working file.
@@ -48,6 +50,8 @@ pub(super) enum Point {
     BeforeMakeFolder,
     /// The folder has been made.
     FolderMade,
+    /// A working file is about to be cleared away.
+    BeforeClear,
     /// Sovra has written down that it finished.
     RecordDone,
 }
