@@ -54,6 +54,12 @@ enum Request {
         request: StartRequest,
         reply: oneshot::Sender<Result<StartOutcome, DriverError>>,
     },
+    /// A start that was refused before it came to the driver.
+    NotStarted {
+        request: StartRequest,
+        why: NotRunWhy,
+        reply: oneshot::Sender<()>,
+    },
     /// One press of **Try it**.
     Trial {
         request: TrialRequest,
@@ -259,6 +265,21 @@ impl WorkflowDriver {
     /// been read back, so those are counted.
     pub async fn start_run(&self, request: StartRequest) -> Result<StartOutcome, DriverError> {
         self.ask(|reply| Request::Start { request, reply }).await?
+    }
+
+    /// Puts a start that was refused before it came to the driver on the
+    /// not-run list, beside those the driver did not start itself.
+    pub async fn did_not_start(
+        &self,
+        request: StartRequest,
+        why: NotRunWhy,
+    ) -> Result<(), DriverError> {
+        self.ask(|reply| Request::NotStarted {
+            request,
+            why,
+            reply,
+        })
+        .await
     }
 
     /// Answers an open question: who answered, where they were, what, and
@@ -711,6 +732,14 @@ impl Supervisor {
     /// True when the driver is to stop.
     async fn handle(&mut self, request: Request) -> bool {
         match request {
+            Request::NotStarted {
+                request,
+                why,
+                reply,
+            } => {
+                self.did_not_run(&request, request.trigger.event(), self.shared.now(), why);
+                let _ = reply.send(());
+            }
             Request::Start { request, reply } => {
                 if self.recovering.is_empty() {
                     let outcome = self.start(request).await;
@@ -865,7 +894,10 @@ impl Supervisor {
             }
         }
         let queued = match may_start(&definition.limits, load, &started_by) {
-            StartDecision::Skip => return Ok(StartOutcome::Skipped),
+            StartDecision::Skip => {
+                self.did_not_run(&request, trigger, now, NotRunWhy::StillGoing);
+                return Ok(StartOutcome::Skipped);
+            }
             StartDecision::NotRun { why } => {
                 return Ok(self.did_not_run(&request, trigger, now, NotRunWhy::Limit(why)));
             }
@@ -1024,8 +1056,12 @@ impl Supervisor {
         Ok(TrialStarted::Started { run })
     }
 
-    /// Puts a start that did not happen on the list a person can read. The
+    /// Puts a press that started no run on the list a person can read. The
     /// oldest is forgotten first, so the list never grows without end.
+    ///
+    /// A set time is not put here: whoever asked for it writes it down with
+    /// the workflow's other set times, and one that comes every few minutes
+    /// would push the presses out.
     fn did_not_run(
         &mut self,
         request: &StartRequest,
@@ -1033,6 +1069,10 @@ impl Supervisor {
         at: Timestamp,
         why: NotRunWhy,
     ) -> StartOutcome {
+        if trigger.is_a_time() {
+            tracing::info!(workflow = %request.workflow, "workflow run did not start at its time");
+            return StartOutcome::NotRun { why };
+        }
         let kept = self.shared.ports.settings.not_run_kept.max(1);
         while self.not_run.len() >= kept {
             self.not_run.pop_front();

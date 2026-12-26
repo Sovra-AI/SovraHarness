@@ -142,6 +142,9 @@ async fn a_start_by_itself_is_still_skipped_for_a_run_that_was_stopped() {
     let mut due = rig.request("two", "none");
     due.trigger = StartTrigger::AtATime { due_at: rig.now() };
     assert_eq!(driver.start_run(due).await, Ok(StartOutcome::Skipped));
+    // It is written down with the workflow's other set times, and takes no
+    // room from the presses that are listed here.
+    assert_eq!(driver.report().await.unwrap().not_run, []);
 
     rig.world.let_go();
     assert_eq!(ended(&driver, &first).await, stopped_by_me());

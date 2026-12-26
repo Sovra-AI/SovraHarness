@@ -197,6 +197,7 @@ impl WorkflowsPage {
             | WorkflowEvent::SetTimes { .. }
             | WorkflowEvent::Runs { .. }
             | WorkflowEvent::MoreRuns { .. }
+            | WorkflowEvent::Followed { .. }
             | WorkflowEvent::Questions { .. }
             | WorkflowEvent::Standing(_)
             | WorkflowEvent::Stopped { .. }
@@ -286,8 +287,7 @@ impl Shell {
         self.select_tab(NavTab::Chat, cx);
         self.send_prompt_text(&message, window, cx);
         if with_files {
-            self.skill_menu.notice = Some(NEW_CHAT.to_owned());
-            cx.notify();
+            self.say_taken(NEW_CHAT, cx);
         }
     }
 

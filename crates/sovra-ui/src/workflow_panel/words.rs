@@ -11,7 +11,7 @@
 pub(crate) use sovra_core::shown_words::{has_hidden, visible};
 use sovra_core::workflow_desk::{KeptWhy, NextStep, VersionRow, WorkflowRow, WorkflowView};
 use sovra_core::workflow_runs::LatestRun;
-use sovra_core::workflows::{Sentence, StartedBy, StepId, in_quotes};
+use sovra_core::workflows::{Sentence, StartedBy, StepId, in_quotes, time_on_the_clock};
 use sovra_core::{LocalZone, Timestamp};
 
 /// Said wherever a workflow can be deleted, before the last press.
@@ -172,14 +172,9 @@ pub(crate) fn changed_by(row: &VersionRow) -> String {
     }
 }
 
-/// A day and a time on the person's own clock: "Today · 14:05".
+/// A day and a time on the person's own clock: "Today · 8:05".
 pub(crate) fn when_words(zone: &LocalZone, at: Timestamp) -> String {
-    let stamp = zone.rfc3339(at);
-    let clock = stamp
-        .split_once('T')
-        .and_then(|(_, rest)| rest.get(..5))
-        .unwrap_or_default();
-    format!("{} · {clock}", zone.day_words(at))
+    format!("{} · {}", zone.day_words(at), time_on_the_clock(at, zone))
 }
 
 /// How long something took, in the two largest parts that say it: "3

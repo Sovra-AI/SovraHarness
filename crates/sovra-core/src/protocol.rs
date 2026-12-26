@@ -66,6 +66,11 @@ pub enum Command {
     /// Running workflows: start one now, stop, answer a question, look at a
     /// run. Every one of these is a person's.
     Workflow(crate::workflow_runs::WorkflowCommand),
+    /// Asks how these runs stand, and to be told when that changes, until each
+    /// has ended: a line in a chat says it. No person presses this.
+    FollowWorkflowRuns {
+        runs: Vec<crate::workflows::RunId>,
+    },
     /// Groups of people and their computers.
     Group(crate::group::GroupCommand),
     RunWithFiles {

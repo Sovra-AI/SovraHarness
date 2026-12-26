@@ -39,6 +39,10 @@ pub(super) enum Message {
         due: DueStart,
         reply: oneshot::Sender<DueWent>,
     },
+    /// Lines in chats are about these runs. Only the window says so.
+    Follow {
+        runs: Vec<RunId>,
+    },
     /// A workflow did not start at its time, and that is written down.
     NotStarted {
         workflow: WorkflowId,

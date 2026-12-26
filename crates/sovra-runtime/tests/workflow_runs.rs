@@ -19,8 +19,8 @@ use sovra_core::workflow_desk::{
 };
 use sovra_core::workflow_runs::{
     MAX_RUNS_SHOWN, MAX_TRIES_A_DAY, MAX_TRIES_AT_ONCE, MadeFrom, QuestionKind, QuestionRow,
-    RunAsked, RunRefusal, RunsState, StartAnswer, StopWhat, TryAnswer, WhyNot, WorkflowCommand,
-    WorkflowEvent,
+    RunAsked, RunRefusal, RunRow, RunsState, StartAnswer, StopWhat, TryAnswer, WhyNot,
+    WorkflowCommand, WorkflowEvent,
 };
 use sovra_core::workflows::{
     ActionCall, ActionName, ActionOutcome, ActionRunner, Answer, AskKind, AskStep, Definition,
@@ -555,6 +555,24 @@ impl Screen {
         });
     }
 
+    fn follow(&self, runs: &[&RunId]) {
+        let runs = runs.iter().map(|run| (*run).clone()).collect();
+        self.client
+            .send(Command::FollowWorkflowRuns { runs })
+            .expect("the runtime takes it");
+    }
+
+    /// The next news of the followed `run`, once it says `status`.
+    fn hears_of(&mut self, run: &RunId, status: &str) -> RunRow {
+        self.next(|event| match event {
+            WorkflowEvent::Followed { rows, .. } => rows
+                .iter()
+                .find(|row| row.run == *run && row.status == status)
+                .cloned(),
+            _ => None,
+        })
+    }
+
     /// The question `run` is waiting on, once the screen shows it.
     fn question(&mut self, run: &RunId) -> QuestionRow {
         let run = run.clone();
@@ -970,12 +988,219 @@ fn a_second_run_is_skipped_queued_or_not_run_as_the_workflows_limits_say() {
         _ => None,
     });
     assert_eq!(listed.workflow, queueing.id);
-    assert_eq!(listed.not_run[0].why, why);
+    // The list says what was so then; the day it speaks of may be over.
+    assert_eq!(
+        listed.not_run[0].why,
+        "The workflow had reached its limit on runs for that day."
+    );
     let going_row = listed.runs.iter().find(|row| row.run == going).unwrap();
     assert!(going_row.needs_you && !going_row.waiting_its_turn);
     let waiting_row = listed.runs.iter().find(|row| row.run == waiting).unwrap();
     assert!(waiting_row.waiting_its_turn && !waiting_row.needs_you);
     assert_eq!(waiting_row.status, "Waiting for its turn.");
+    screen.close();
+}
+
+/// Someone at the window, and someone at a phone.
+fn both_places() -> [(&'static str, PersonAt); 2] {
+    let phone = PersonAt::Phone {
+        device: "Sam's phone".into(),
+    };
+    [("window", PersonAt::ThisComputer), ("phone", phone)]
+}
+
+#[test]
+fn every_press_that_starts_no_run_is_listed_with_its_reason() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let press = |screen: &Screen, view: &WorkflowView, press: String, by: PersonAt| {
+        screen.send(WorkflowCommand::RunNow {
+            workflow: view.id.clone(),
+            seen: view.hash,
+            press,
+            by,
+            scheduled_too: false,
+        });
+    };
+    // Shown once; after that the list follows by itself.
+    let list = |screen: &mut Screen, view: &WorkflowView, count: usize| -> Vec<String> {
+        screen.until("the starts that did not happen", |screen| {
+            let listed = screen.runs.listed.as_ref()?;
+            let reasons: Vec<String> = listed.not_run.iter().map(|row| row.why.clone()).collect();
+            (listed.workflow == view.id && reasons.len() == count).then_some(reasons)
+        })
+    };
+    let show = |screen: &mut Screen, view: &WorkflowView| {
+        screen.send(WorkflowCommand::ListRuns {
+            workflow: view.id.clone(),
+        });
+        list(screen, view, 0);
+    };
+    let limited = |screen: &mut Screen, title: &str, queue_at_most: u32, runs_per_day: u32| {
+        let made = screen.build(title, vec![say("first", "Starting"), ask("ask")]);
+        let limits = Limits {
+            overlap: Overlap::Queue,
+            queue_at_most,
+            runs_per_day,
+            ..Limits::starter()
+        };
+        let changed = screen.change(&made.id, vec![Edit::SetLimits { limits }]);
+        screen.turn_on(&changed)
+    };
+
+    // A run is still going, and the workflow skips one then.
+    let skips = screen.asking_workflow("Skips");
+    let going = screen.started(&skips, "skips");
+    screen.question(&going);
+    show(&mut screen, &skips);
+    for (place, by) in both_places() {
+        press(&screen, &skips, format!("skips-{place}"), by);
+        assert_eq!(screen.start_answer(), StartAnswer::Skipped, "{place}");
+    }
+    let skipped = "The run before it was still going, so this one was skipped.";
+    assert_eq!(list(&mut screen, &skips, 2), [skipped; 2]);
+
+    // The limit of the day, and too many that wait.
+    let of_the_day = limited(&mut screen, "Once a day", 5, 1);
+    let full = limited(&mut screen, "One waits", 1, 9);
+    for (view, why) in [
+        (
+            &of_the_day,
+            "The workflow had reached its limit on runs for that day.",
+        ),
+        (
+            &full,
+            "Too many runs of the workflow were already waiting their turn.",
+        ),
+    ] {
+        let going = screen.started(view, &format!("first-{}", view.id));
+        screen.question(&going);
+        if view.id == full.id {
+            screen.press(view, "waits");
+            assert!(matches!(screen.start_answer(), StartAnswer::Queued { .. }));
+        }
+        show(&mut screen, view);
+        for (place, by) in both_places() {
+            press(&screen, view, format!("{place}-{}", view.id), by);
+            let answer = screen.start_answer();
+            assert_eq!(answer.why_not(), Some(WhyNot::Limit), "{place}");
+        }
+        assert_eq!(list(&mut screen, view, 2), [why; 2]);
+    }
+
+    // Turned off since the person looked. What asks them for something first
+    // is no start yet, and a workflow that is not there has no list.
+    let off = screen.asking_workflow("Turned off");
+    let newer = screen.build("Another", vec![say("only", "Hello")]);
+    show(&mut screen, &off);
+    screen.run(&off.id, newer.hash, "another version", false);
+    assert_eq!(screen.refusal().kind, WhyNot::Changed);
+    let turned_off = screen.desk(DeskCommand::TurnOff {
+        id: off.id.clone(),
+        by: PersonAt::ThisComputer,
+    });
+    assert!(matches!(turned_off, DeskEvent::TurnedOff { .. }));
+    for (place, by) in both_places() {
+        press(&screen, &off, format!("off-{place}"), by);
+        assert_eq!(screen.refusal().kind, WhyNot::Off, "{place}");
+    }
+    assert_eq!(
+        list(&mut screen, &off, 2),
+        ["The workflow was off then."; 2]
+    );
+
+    // Everything was stopped.
+    let stopped = screen.asking_workflow("Stopped");
+    show(&mut screen, &stopped);
+    screen.send(WorkflowCommand::StopEverything {
+        by: PersonAt::ThisComputer,
+    });
+    screen.until("the stop", |screen| {
+        screen.runs.standing.everything_stopped.clone()
+    });
+    for (place, by) in both_places() {
+        press(&screen, &stopped, format!("stopped-{place}"), by);
+        let answer = screen.start_answer();
+        assert_eq!(answer.why_not(), Some(WhyNot::Stopped), "{place}");
+    }
+    assert_eq!(
+        list(&mut screen, &stopped, 2),
+        ["Every workflow was stopped then."; 2]
+    );
+    screen.close();
+}
+
+// ---------------------------------------------------------------------------
+// Following a run for a line in a chat
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_followed_run_is_told_of_until_it_has_ended_whatever_is_on_screen() {
+    let computer = Computer::that_keeps_workflows();
+    let mut screen = computer.start();
+    let followed = screen.asking_workflow("Followed");
+    let shown = screen.asking_workflow("Shown");
+    let first = screen.started(&followed, "press-1");
+    let missing = RunId::from("no-such-run");
+    screen.follow(&[&first, &missing]);
+    // It asks, and one that is not there is said to be gone.
+    let row = screen.hears_of(&first, "Waiting for an answer.");
+    assert!(row.in_progress && row.needs_you && !row.trial);
+    let gone = screen.told.iter().find_map(|event| match event {
+        WorkflowEvent::Followed { gone, .. } if !gone.is_empty() => Some(gone.clone()),
+        _ => None,
+    });
+    assert_eq!(gone, Some(vec![missing]));
+
+    // Another workflow's run is watched and listed now, and is the newest.
+    let other = screen.started(&shown, "press-2");
+    screen.send(WorkflowCommand::ListRuns {
+        workflow: shown.id.clone(),
+    });
+    screen.question(&other);
+    // Sovra closes while it waits, and asks again when it is open: at once,
+    // before anything can be run.
+    screen.close();
+    let mut screen = computer.start_with(WorkflowStoreTaker::ready(computer.store()));
+    screen.follow(&[&first]);
+    let row = screen.hears_of(&first, "Waiting for an answer.");
+    assert!(row.in_progress && row.needs_you);
+    let refused = |event: &WorkflowEvent| matches!(event, WorkflowEvent::Refused(_));
+    assert!(!screen.told.iter().any(refused), "nobody pressed for it");
+
+    let question = screen.question(&first);
+    screen.answer(&question, Answer::Yes);
+    let ended = "It finished. Every step that should run has run.";
+    let row = screen.hears_of(&first, ended);
+    assert!(!row.in_progress && !row.needs_you && row.ended_at.is_some());
+
+    // That was the last of it: what is done next says nothing of it.
+    let heard = screen.told.len();
+    let question = screen.question(&other);
+    screen.answer(&question, Answer::Yes);
+    screen.quiet();
+    let again = screen.told[heard..].iter().any(|event| {
+        matches!(event, WorkflowEvent::Followed { rows, .. } if rows.iter().any(|row| row.run == first))
+    });
+    assert!(!again, "a run that has ended is not told of again");
+    screen.close();
+}
+
+#[test]
+fn a_press_that_could_not_be_saved_is_answered_by_its_name() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let on = screen.asking_workflow("On a full disk");
+    computer.disk.break_starts(true);
+    screen.press(&on, "press-1");
+    let refusal = screen.refusal();
+    assert_eq!(refusal.press.as_deref(), Some("press-1"));
+    assert_eq!((refusal.kind, refusal.run), (WhyNot::NotNow, None));
+    assert_eq!(
+        refusal.reason,
+        "Sovra could not read or save this run just now. Try again."
+    );
+    computer.disk.break_starts(false);
     screen.close();
 }
 

@@ -737,6 +737,30 @@ fn with_remote_input<T>(
     result
 }
 
+/// What a phone hears of a message it sent, when there is more to say than that it was
+/// taken.
+///
+/// A phone app puts the words back into its own message box when the answer has a
+/// `notice`, and the person sends them again. So nothing that was taken may come as one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PhoneHears {
+    /// It was taken: what it waits for, or what Sovra is doing about it.
+    Told(String),
+    /// Nothing was taken or started, and why.
+    NotTaken(String),
+}
+
+impl PhoneHears {
+    /// Says it in the answer to the phone. The only place where either field is written.
+    fn say_in(hears: Option<Self>, answer: &mut serde_json::Value) {
+        match hears {
+            None => {}
+            Some(Self::Told(words)) => answer["told"] = words.into(),
+            Some(Self::NotTaken(words)) => answer["notice"] = words.into(),
+        }
+    }
+}
+
 pub(crate) fn execute_send_chat(
     shell: &gpui_kit::Entity<Shell>,
     chat: Option<&str>,
@@ -825,15 +849,13 @@ pub(crate) fn execute_send_chat(
             });
             check_phone_input(cx)?;
         }
-        let (chat_session, notice) =
+        let (chat_session, hears) =
             shell.update(cx, |shell, cx| shell.submit_phone_chat(text, window, cx));
         let mut value = serde_json::json!({
             "delivered": true,
             "chat_session": chat_session,
         });
-        if let Some(notice) = notice {
-            value["notice"] = notice.into();
-        }
+        PhoneHears::say_in(hears, &mut value);
         Ok(crate::development_view::Output::Data(value))
     })
 }
@@ -891,16 +913,14 @@ fn execute_send_code(
             check_phone_input(cx)?;
         }
         let code_view = shell.read(cx).code_view.clone();
-        let notice = code_view.update(cx, |code, cx| {
+        let not_taken = code_view.update(cx, |code, cx| {
             code.submit_phone_code(&code_session, text, window, cx)
         });
         let mut value = serde_json::json!({
             "delivered": true,
             "code_session": code_session,
         });
-        if let Some(notice) = notice {
-            value["notice"] = notice.into();
-        }
+        PhoneHears::say_in(not_taken.map(PhoneHears::NotTaken), &mut value);
         Ok(crate::development_view::Output::Data(value))
     })
 }

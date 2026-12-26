@@ -26,6 +26,7 @@ use gpui_kit::{
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
 use sovra_core::models::ChromeKey;
+use sovra_core::workflow_chat::RunByName;
 use sovra_core::{AgUiWidget, ChatMessage, MessageRole, ResponseModel, WorkspaceState};
 
 use crate::agui_widgets::render_agui_widget;
@@ -464,6 +465,7 @@ impl ChatPresentation {
             }
             let segments = match message.role {
                 MessageRole::User => 1,
+                MessageRole::Assistant if RunByName::of(message).is_some() => 1,
                 MessageRole::Assistant => self
                     .markdown
                     .get(&index)
@@ -567,11 +569,7 @@ impl ChatPresentation {
 
 /// The turn is running but no assistant message exists yet: show a waiting row.
 fn awaiting_first_output(state: &WorkspaceState) -> bool {
-    state.is_generating
-        && state
-            .messages
-            .last()
-            .is_none_or(|message| message.role != MessageRole::Assistant)
+    state.is_generating && state.last_reply().is_none()
 }
 
 /// `SovraSRX`'s elapsed format: `42s`, `3m`, `3m 12s`.
@@ -974,6 +972,11 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
         Some(Row::Message { message, segment }) => match state.messages.get(message) {
             Some(msg) if msg.role == MessageRole::User => (
                 render_user_message(shell, msg, message, cx).into_any_element(),
+                message_gap,
+                message_gap,
+            ),
+            Some(msg) if let Some(about) = RunByName::of(msg) => (
+                crate::workflow_shortcuts::line_about_a_run(msg, about, message, cx),
                 message_gap,
                 message_gap,
             ),

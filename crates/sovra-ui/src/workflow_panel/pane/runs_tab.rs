@@ -323,7 +323,7 @@ mod tests {
         assert_eq!(marks(&row), [""; 0]);
         assert_eq!(
             about(&row, &LocalZone::utc()),
-            "Started by itself at 0:00. 1 January 1970 · 00:00. It took 1 minute and 5 seconds."
+            "Started by itself at 0:00. 1 January 1970 · 0:00. It took 1 minute and 5 seconds."
         );
         (row.trial, row.in_progress, row.needs_you) = (true, true, true);
         assert_eq!(marks(&row), ["Simulated", "Needs you"]);

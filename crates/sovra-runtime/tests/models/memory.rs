@@ -42,8 +42,17 @@ struct Store {
     review_actions: Mutex<Vec<sovra_core::MemoryAction>>,
     generation: AtomicU64,
     enabled: AtomicBool,
+    /// Storage has not heard yet that remembering is on, whatever it was told.
+    behind: AtomicBool,
 }
 impl Store {
+    /// What storage says of remembering now.
+    fn policy(&self) -> MemoryPolicy {
+        MemoryPolicy {
+            enabled: self.enabled.load(Ordering::SeqCst) && !self.behind.load(Ordering::SeqCst),
+            generation: self.generation.load(Ordering::SeqCst),
+        }
+    }
     fn episode_id(input: &MemoryInput) -> EpisodeId {
         EpisodeId(format!("episode:{}", input.key))
     }
@@ -217,10 +226,7 @@ impl MemoryStore for Store {
     }
     async fn memory_policy(&self) -> Result<MemoryPolicy, MemoryError> {
         self.policy_reads.fetch_add(1, Ordering::SeqCst);
-        Ok(MemoryPolicy {
-            enabled: self.enabled.load(Ordering::SeqCst),
-            generation: self.generation.load(Ordering::SeqCst),
-        })
+        Ok(self.policy())
     }
     async fn set_memory_enabled(&self, enabled: bool) -> Result<MemoryPolicy, MemoryError> {
         if self.enabled.swap(enabled, Ordering::SeqCst) != enabled {
@@ -229,7 +235,7 @@ impl MemoryStore for Store {
         if !enabled {
             *self.pending.lock().unwrap() = None;
         }
-        self.memory_policy().await
+        Ok(self.policy())
     }
     async fn enqueue_memory(&self, input: MemoryInput) -> Result<EpisodeId, MemoryError> {
         if let Some(started) = &self.enqueue_started {

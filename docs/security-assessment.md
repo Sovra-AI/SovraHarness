@@ -1302,7 +1302,9 @@ Tests: `a_forgotten_run_leaves_nothing_but_the_event_it_used`,
 
 **What leaves by another way.** The AI a chat uses gets a workflow's names, steps and full
 folder locations when the helper reads or builds it. In a workflow's own chat, the AI
-gets the lines a run wrote there, which can hold a file's name or text. Each goes as a
+gets the lines a run wrote there, which can hold a file's name or text. A chat in which a
+workflow's name was sent holds one line about that run, with the workflow's name and how
+the run stands or why it did not start. Each goes as a
 user message that says a workflow wrote it, and that it is neither the person's request
 nor an instruction; the words follow in one quote they cannot end themselves
 (`SaidBy::as_sent` in

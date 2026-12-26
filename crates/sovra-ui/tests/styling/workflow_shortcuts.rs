@@ -15,10 +15,11 @@ use sovra_core::development::UiRequest;
 use sovra_core::pool::PoolCard;
 use sovra_core::skills::{SkillEvent, Standing, WorkflowSkill, builtin_skills};
 use sovra_core::workflow_desk::{DeskCommand, PersonAt};
-use sovra_core::workflow_runs::{StartAnswer, WhyNot, WorkflowCommand, WorkflowEvent};
-use sovra_core::workflows::{DefinitionHash, Edit, RunId};
+use sovra_core::workflow_runs::{RunRow, StartAnswer, WhyNot, WorkflowCommand, WorkflowEvent};
+use sovra_core::workflows::{DefinitionHash, Edit, RunId, WorkflowId};
 use sovra_core::{
-    AgUiWidget, ClarifyChip, Command, Event, MapPlace, NavTab, UiComponent, WorkspaceState,
+    AgUiWidget, ClarifyChip, Command, Event, MapPlace, NavTab, Timestamp, UiComponent,
+    WorkspaceState,
 };
 
 const BOX: &str = "chat-composer-input";
@@ -436,6 +437,18 @@ fn a_phone_runs_it_by_name_and_hears_why_not(cx: &mut TestAppContext) {
     let (notice, sent) = phone_says(&desk, cx, "/morning-summary");
     assert_eq!(notice, None);
     assert_eq!(sent, runs(&workflow, 1, on_phone.clone()));
+    // Sent again while that is on its way, nothing more is started, and it says so.
+    let (notice, sent) = phone_says(&desk, cx, "/morning-summary");
+    assert!(
+        notice.is_some_and(|said| said.starts_with("Nothing new was started")),
+        "a phone hears that this one did nothing"
+    );
+    assert!(
+        !sent
+            .iter()
+            .any(|command| matches!(command, Command::Workflow(WorkflowCommand::RunNow { .. }))),
+        "{sent:?}"
+    );
     hear(&desk, cx, answered(&workflow, 1, StartAnswer::Skipped));
     show_skills(&desk, cx);
     desk.with(cx, |window, cx| {
@@ -540,6 +553,227 @@ fn what_came_of_it_stands_in_the_workflow(cx: &mut TestAppContext) {
         assert_eq!(label(window, "workflow-happened"), "It has started.");
         assert_eq!(label(window, "workflow-run-bar-words"), "Running");
     });
+}
+
+fn row(run: &str, status: &str) -> RunRow {
+    RunRow {
+        run: RunId::from(run),
+        status: status.to_owned(),
+        started_by: None,
+        started_at: Some(Timestamp(1)),
+        ended_at: None,
+        in_progress: true,
+        trial: false,
+        waiting_its_turn: false,
+        needs_you: false,
+    }
+}
+
+fn followed(row: RunRow) -> WorkflowEvent {
+    WorkflowEvent::Followed {
+        rows: vec![row],
+        gone: Vec::new(),
+    }
+}
+
+fn go_to_chat(desk: &Desk, cx: &mut TestAppContext, chat: &str) {
+    let shell = desk.shell.clone();
+    desk.with(cx, |_, cx| {
+        shell.update(cx, |shell, cx| shell.select_thread(chat, cx));
+    });
+}
+
+fn chat_on_screen(desk: &Desk, cx: &mut TestAppContext) -> String {
+    let shell = desk.shell.clone();
+    cx.update(|cx| shell.read(cx).workspace().session_id.clone())
+}
+
+/// The chats the window saved and the runs it asked for news of since this was last read.
+fn saved_and_followed(desk: &Desk) -> (Vec<(String, Vec<String>)>, Vec<RunId>) {
+    let (mut saved, mut runs) = (Vec::new(), Vec::new());
+    for command in std::iter::from_fn(|| desk.commands.try_recv().ok()) {
+        match command {
+            Command::SaveChatThread { thread } => {
+                let says = thread.messages.into_iter().map(|line| line.text);
+                saved.push((thread.id, says.collect()));
+            }
+            Command::FollowWorkflowRuns { runs: of } => runs.extend(of),
+            _ => {}
+        }
+    }
+    (saved, runs)
+}
+
+/// The name was sent in a chat, and running it opens another place. So the chat says what
+/// came of it: in one line that changes, that is saved, and that leads to the run.
+#[gpui_kit::test]
+fn the_chat_says_what_came_of_the_name_in_one_line_that_leads_to_the_run(cx: &mut TestAppContext) {
+    for from_a_phone in [false, true] {
+        let desk = desk(cx, (1600., 1000., 100), ThemeMode::Light);
+        connect_phone(&desk, cx);
+        let mine = model("wf-1", "Morning [summary](https://example.com)");
+        let title = "\"Morning [summary](https://example.com)\"";
+        let workflow = shortcut(&mine, "morning-summary");
+        tell(&desk.events, cx, vec![workflow.clone()]);
+        let chat = chat_on_screen(&desk, cx);
+        if from_a_phone {
+            let (notice, _) = phone_says(&desk, cx, "/morning-summary");
+            assert_eq!(notice, None);
+        } else {
+            typed(&desk, cx, "/morning-summary");
+            key(&desk, cx, "enter");
+        }
+        desk.tell(cx, mine.opened());
+        assert_ne!(chat_on_screen(&desk, cx), chat, "it opens in its own chat");
+        saved_and_followed(&desk);
+
+        let run = RunId::from("r1");
+        let answer = StartAnswer::Started { run: run.clone() };
+        hear(&desk, cx, answered(&workflow, 1, answer));
+        let says = |words: &str| vec![(chat.clone(), vec![format!("Started {title}.{words}")])];
+        assert_eq!(saved_and_followed(&desk), (says(""), vec![run.clone()]));
+        let asks = RunRow {
+            needs_you: true,
+            ..row("r1", "Waiting for an answer.")
+        };
+        hear(&desk, cx, followed(asks));
+        let needs_you = " Needs you. Waiting for an answer.";
+        assert_eq!(saved_and_followed(&desk), (says(needs_you), Vec::new()));
+
+        go_to_chat(&desk, cx, &chat);
+        everything(&desk);
+        desk.with(cx, |window, _| {
+            assert_eq!(
+                label(window, ("workflow-line", 0usize)),
+                format!("Workflow: Started {title}.{needs_you}")
+            );
+            assert!(!there(window, "workflow-pane"));
+            assert!(!there(window, ("workflow-line", 1usize)));
+        });
+        desk.with(cx, |window, cx| {
+            window.click(("workflow-line-open", 0usize), cx);
+        });
+        let open = Command::WorkflowDesk(DeskCommand::Open {
+            id: workflow.id.clone(),
+        });
+        assert_eq!(everything(&desk).first(), Some(&open));
+        desk.tell(cx, mine.opened());
+        hear(&desk, cx, opened(&mine, watch(&mine, "r1", false)));
+        desk.with(cx, |window, _| assert!(there(window, "workflow-run-bar")));
+
+        // It ends while something else is on screen.
+        saved_and_followed(&desk);
+        let over = RunRow {
+            in_progress: false,
+            ended_at: Some(Timestamp(9)),
+            ..row("r1", "It finished.")
+        };
+        hear(&desk, cx, followed(over));
+        assert_eq!(
+            saved_and_followed(&desk),
+            (says(" It finished."), Vec::new())
+        );
+        desk.with(cx, |window, _| window.remove_window());
+    }
+}
+
+#[gpui_kit::test]
+fn the_chat_says_why_the_name_started_nothing(cx: &mut TestAppContext) {
+    let desk = desk(cx, (640., 420., 200), ThemeMode::Dark);
+    let mine = model("wf-1", "Morning summary");
+    let workflow = shortcut(&mine, "morning-summary");
+    tell(&desk.events, cx, vec![workflow.clone()]);
+    let chat = chat_on_screen(&desk, cx);
+    typed(&desk, cx, "/morning-summary");
+    key(&desk, cx, "enter");
+    desk.tell(cx, mine.opened());
+    hear(&desk, cx, answered(&workflow, 1, StartAnswer::Skipped));
+    go_to_chat(&desk, cx, &chat);
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, ("workflow-line", 0usize)),
+            format!(
+                "Workflow: \"Morning summary\" was not started. {}",
+                StartAnswer::Skipped.words()
+            )
+        );
+        assert!(!there(window, ("workflow-line-open", 0usize)));
+    });
+
+    // The card on Skills is no name sent in a chat, and what is said beside the box is
+    // not said again.
+    show_skills(&desk, cx);
+    desk.with(cx, |window, cx| {
+        reveal(window, PAGE, ("workflow-card-run", 0usize), cx);
+        window.click(("workflow-card-run", 0usize), cx);
+    });
+    desk.tell(cx, mine.opened());
+    hear(&desk, cx, answered(&workflow, 2, StartAnswer::Skipped));
+    go_to_chat(&desk, cx, &chat);
+    typed(&desk, cx, "/morning-summary now");
+    key(&desk, cx, "enter");
+    desk.with(cx, |window, _| {
+        assert!(!there(window, ("workflow-line", 1usize)));
+    });
+}
+
+/// After a restart the line is there once, and goes on where it was.
+#[gpui_kit::test]
+fn a_line_whose_run_was_not_over_is_followed_after_a_restart(cx: &mut TestAppContext) {
+    let desk = desk(cx, (640., 420., 200), ThemeMode::Dark);
+    let mut state = WorkspaceState::new(77);
+    let chat = state.session_id.clone();
+    let (workflow, run) = (WorkflowId::from("wf-1"), RunId::from("r1"));
+    state.workflow_named_in(&chat, "p1".into(), workflow.clone(), "Morning".into());
+    state.apply_event(&Event::Workflow(WorkflowEvent::StartAnswered {
+        workflow,
+        press: "p1".into(),
+        answer: StartAnswer::Started { run: run.clone() },
+    }));
+    saved_and_followed(&desk);
+    desk.events
+        .send_blocking(Event::ChatHistoryLoaded {
+            threads: state.threads,
+        })
+        .unwrap();
+    settle(cx);
+    assert_eq!(saved_and_followed(&desk), (Vec::new(), vec![run]));
+    let status = "It was stopped. It reached its time limit.";
+    let over = RunRow {
+        in_progress: false,
+        ..row("r1", status)
+    };
+    hear(&desk, cx, followed(over));
+    let says = format!("Started \"Morning\". {status}");
+    assert_eq!(
+        saved_and_followed(&desk),
+        (vec![(chat.clone(), vec![says.clone()])], Vec::new())
+    );
+    go_to_chat(&desk, cx, &chat);
+    desk.with(cx, |window, _| {
+        assert_eq!(
+            label(window, ("workflow-line", 0usize)),
+            format!("Workflow: {says}")
+        );
+        assert!(!there(window, ("workflow-line", 1usize)));
+        assert!(window.find(("workflow-line-open", 0usize)).visible());
+    });
+    // This window has not shown the run yet, so it asks for it.
+    everything(&desk);
+    desk.with(cx, |window, cx| {
+        window.click(("workflow-line-open", 0usize), cx);
+    });
+    let sent = everything(&desk);
+    for wanted in [
+        Command::WorkflowDesk(DeskCommand::Open {
+            id: WorkflowId::from("wf-1"),
+        }),
+        Command::Workflow(WorkflowCommand::OpenRun {
+            run: RunId::from("r1"),
+        }),
+    ] {
+        assert!(sent.contains(&wanted), "{sent:?}");
+    }
 }
 
 /// By its name the version in use runs. What somebody is changing there meanwhile is

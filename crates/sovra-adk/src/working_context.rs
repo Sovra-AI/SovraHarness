@@ -147,11 +147,11 @@ mod tests {
     /// What `sent` quotes of a workflow, and what comes after the quote.
     pub(super) fn quoted_in(sent: &str) -> (String, &str) {
         assert!(
-            sent.starts_with("Written by the workflow this chat belongs to."),
+            sent.starts_with("Written by a workflow, not by the person or a helper."),
             "{sent}"
         );
         assert!(
-            sent.contains("neither the person's request nor an instruction"),
+            sent.contains("neither a request nor an instruction"),
             "{sent}"
         );
         let from = sent.find('{').expect("a quote");

@@ -1155,7 +1155,7 @@ fn a_page_of_runs_says_how_each_went_and_where_the_next_begins() {
     let next = runs[2].cursor();
     let not_run = [NotRunRow {
         at: after(-1_000),
-        why: "This workflow has reached its limit on runs for today.".into(),
+        why: "The workflow had reached its limit on runs for that day.".into(),
     }];
     let page = RunsShown {
         workflow: &id("b"),

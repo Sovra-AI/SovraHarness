@@ -113,39 +113,55 @@ impl WorkspaceState {
     /// Fold into the event's existing, non-deleted conversation, keeping the
     /// selected pane unchanged. Unknown sessions never create phantom chats.
     pub fn apply_event(&mut self, event: &Event) -> Option<Command> {
-        if let Some(session) = event.session_id()
-            && session != self.session_id
-        {
-            let thread = self
-                .threads
-                .iter()
-                .find(|thread| thread.id == session && thread.is_active())?;
-            let parked = self.background_conversations.contains_key(session);
-            let mut run = self
-                .background_conversations
-                .remove(session)
-                .unwrap_or_default();
-            if run.messages.is_empty() {
-                run.messages.clone_from(&thread.messages);
-            }
-            if !parked {
-                run.room.clone_from(&thread.room);
-            }
-            let visible = std::mem::replace(&mut self.session_id, session.to_owned());
-            run.swap(self);
-            let next = self
+        let fold = |state: &mut Self| {
+            state
                 .fold_event(event)
-                .map(|prompt| self.prompt_command(&prompt));
-            run.swap(self);
-            self.session_id = visible;
-            if run.retain() {
-                self.background_conversations
-                    .insert(session.to_owned(), run);
+                .map(|prompt| state.prompt_command(&prompt))
+        };
+        match event.session_id() {
+            Some(session) if session != self.session_id => {
+                self.in_conversation(session, fold).flatten()
             }
-            return next;
+            Some(_) | None => fold(self),
         }
-        self.fold_event(event)
-            .map(|prompt| self.prompt_command(&prompt))
+    }
+
+    /// Does `act` in the conversation `session`, whether or not it is the one
+    /// on screen, and leaves the selected pane as it is. `None`, with nothing
+    /// done, for a conversation that is not there or was deleted.
+    pub(super) fn in_conversation<T>(
+        &mut self,
+        session: &str,
+        act: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
+        if session == self.session_id {
+            return Some(act(self));
+        }
+        let thread = self
+            .threads
+            .iter()
+            .find(|thread| thread.id == session && thread.is_active())?;
+        let parked = self.background_conversations.contains_key(session);
+        let mut run = self
+            .background_conversations
+            .remove(session)
+            .unwrap_or_default();
+        if run.messages.is_empty() {
+            run.messages.clone_from(&thread.messages);
+        }
+        if !parked {
+            run.room.clone_from(&thread.room);
+        }
+        let visible = std::mem::replace(&mut self.session_id, session.to_owned());
+        run.swap(self);
+        let done = act(self);
+        run.swap(self);
+        self.session_id = visible;
+        if run.retain() {
+            self.background_conversations
+                .insert(session.to_owned(), run);
+        }
+        Some(done)
     }
 
     pub fn is_local_project_request(&self, prompt: &str) -> bool {

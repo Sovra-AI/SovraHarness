@@ -1516,7 +1516,8 @@ does it and `from` is where they are
 | `finish_wait_now(run, wait)` | Treats an open question of a trial as unanswered now. Refused for a real run |
 | `run(run)` | One run read back as a `RunSnapshot`: its state, its steps as `RunView`, why its journal cannot be trusted when it cannot, whether it waits its turn, whether the driver set it aside, whether it is a trial, and for a trial that has ended what it worked out |
 | `runs_in_progress()`, `open_questions()` | What the store's index lists |
-| `report()` | The driver's own accounting: its tasks, the runs it knows, the runs waiting their turn, the not-run list, the runs it set aside |
+| `report()` | The driver's own accounting: its tasks, the runs it knows, the runs waiting their turn, the presses that started no run and why (the newest 200, until Sovra closes; a set time is written down with the timetable instead), the runs it set aside |
+| `did_not_start(StartRequest, why)` | Puts a press that was refused before it came to the driver, because the workflow was off, on that same list |
 | `subscribe()` | Notices of what changed |
 | `recovered()`, `look_at_timers()`, `shutdown()` | Wait until unfinished runs are read back; look at the clock now; stop |
 
@@ -1577,11 +1578,13 @@ what only the driver knows said first:
   in the core's words. It writes nothing and does not use the event up, so
   the same press with less still starts its run.
 - **A start that did not happen is kept**, on a list of at most 200, with
-  why: a daily limit, a full queue, or everything stopped. It claimed
-  nothing, so the same event can still start a run later. A skip is the
-  workflow's own setting and is not listed. The list is the driver's and goes
-  when Sovra closes. A set time that did not start its run, a skip included,
-  is written down by [what starts workflows at their
+  why: a daily limit, a full queue, a run still going, the workflow off,
+  everything stopped, or a stop that came before the run did. It claimed
+  nothing, so the same event can still start a run later. Whoever pressed
+  hears the reason as it is at that moment (`NotRunWhy::words`), and the list
+  says what was so then (`words_then`), in the words set times have. The list
+  is the driver's and goes when Sovra closes. A set time that did not start
+  its run is not on it, a skip included: it is written down by [what starts workflows at their
   time](#starting-at-a-set-time).
 
 ### Carrying a run
@@ -2149,6 +2152,37 @@ function behind the button, the card on Skills and the name. The button asks for
 the version on screen, once what was typed is saved. The other two ask for the
 version in use, whatever is being changed in the pane (`Version`). The service
 that runs workflows checks everything again.
+
+#### The line in the chat where the name was sent
+
+Running a workflow opens the workflow's own chat, so the chat the name was sent in
+gets one line about what came of it.
+
+- **The window remembers the press.** `submit_workflow` notes the open chat before
+  the workflow opens, and gives it to `WorkspaceState::workflow_named_in` with the
+  name of the press. `StartAnswered`, or a `Refused` with that press, writes the line
+  (`crates/sovra-core/src/workspace/workflow_lines.rs`). A press that was never sent
+  writes nothing, because the box or the pane has said why.
+- **The line is a workflow's line** (`workflow_chat_line`), with
+  `AgUiWidget::WorkflowRun(RunByName)` beside its words: the workflow, the title it
+  had, the run, and whether the line is finished. Its id is made from the press, so an
+  answer that comes twice writes one line. The title stands in quotes (`in_quotes`),
+  and the chat draws the line as plain text, so a title makes no link.
+- **`Command::FollowWorkflowRuns` asks for news of its run.** The screen is otherwise
+  told only of the newest run of each workflow and the one it watches. The service
+  sends `WorkflowEvent::Followed` with a row for each followed run, whenever what the
+  row says has changed, until the run has ended; `gone` names those Sovra no longer
+  has (`crates/sovra-runtime/src/workflow_runs/followed.rs`). It follows 256 runs at
+  most. No person presses this, so it is no `WorkflowCommand` and is never refused.
+- **After a restart the same line goes on.** When chats are loaded, the window looks
+  for lines that are not finished and follows their runs again.
+- **It is nobody's reply.** `last_reply` passes over it, so an answer that is being
+  written is never added to it. A line that comes while an answer is being written
+  goes in before that answer.
+- **A deleted chat gets no line**, and the line is written nowhere else.
+- **The window owns this line.** It is in an ordinary chat, which only the window
+  saves. `keep_workflow_lines` leaves it as the window has it, also in a workflow's
+  own chat.
 
 ### One try that worked comes first
 
@@ -3300,8 +3334,8 @@ own records as they were.
   is written.
 - **A workflow's line says who wrote it.** `workflow_chat_line` builds it: on
   the assistant's side of the chat, with `speaker.member_id` starting
-  `workflow:`. `is_workflow_line` is there for a renderer to ask, and no
-  screen asks it yet: the chat shows the line under the name "Workflow". The
+  `workflow:`. `is_workflow_line` tells such a line from a reply. The chat
+  shows the line under the name "Workflow". The
   line's id is made from the call's key, and a line whose id is already in the
   chat is not added again.
 - **To an AI, a workflow's line is nobody's reply and nobody's request.**
@@ -3343,7 +3377,7 @@ own records as they were.
   twice would write its words twice into the same line.
 - **A window's save never drops a workflow's line.** When the window saves a
   thread that is a workflow's chat, the chat worker reads what is stored and
-  `keep_workflow_lines` lays the window's copy over it: every line a workflow
+  `keep_workflow_lines` lays the window's copy over it: every line a run
   wrote that the copy lacks is kept at its place, a line that is in both stays
   as it was stored, and everything else (the person's lines, a helper's, the
   title, the pin) is the window's. If what is stored cannot be read, the save
@@ -3758,7 +3792,9 @@ save it.
 given a capital and a full stop ("What was asked is not what this answer was
 given to."). What a database said is never shown: a store that could not be
 read or written is `Failed`, with "Sovra could not read or save this run just
-now. Try again."
+now. Try again." A press of **Run** is `Refused` in the same words instead, with the
+kind `not_now` and the name of the press: the workflow and the chat its name was sent
+in both wait for the answer to that press.
 
 ### The question before the first try
 
@@ -3916,7 +3952,8 @@ of the workflow, tries included, ended ones too, the newest first.
 | `Questions { questions, more }` | Every open question as a `QuestionRow`: the workflow's title, the question in words, what kind of answer it takes and the choices, what a yes lets through (`Covered::words` and `Covered::places` with the built-in catalogue), when it runs out of time, who may answer and who is asked next (`who_words`, `if_nobody_words`), the hash an answer must name, and whether it was asked in a try |
 | `Standing(RunsStanding)` | How many runs are in progress, how many wait for the person, how many questions are open, and the stop that is in force while everything is stopped: its name, who did it and from where. A try in progress is counted among the runs in progress |
 | `Stopped`, `Resumed`, `Answered`, `FinishedNow`, `StartAnswered`, `TryAnswered` | That the command was carried out |
-| `Refused(RunRefusal)`, `Failed { message }` | Why not, as a kind and in plain words. A refusal a person can put right lists what to fix (`to_fix`) |
+| `Followed { rows, gone }` | How the runs asked for with `Command::FollowWorkflowRuns` stand, for [the line in a chat](#the-line-in-the-chat-where-the-name-was-sent), and which of them Sovra no longer has |
+| `Refused(RunRefusal)`, `Failed { message }` | Why not, as a kind and in plain words. A refusal a person can put right lists what to fix (`to_fix`). The refusal of a press of **Run** names the run (`run`) when one had begun and was stopped at once |
 
 - **A run is drawn from the version it was made from**, never from the
   workflow as it is now (`MadeFrom`). For a try that is the copy it was run on.

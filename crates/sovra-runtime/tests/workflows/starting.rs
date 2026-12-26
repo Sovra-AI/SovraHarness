@@ -106,8 +106,13 @@ async fn a_workflow_that_skips_does_not_start_a_second_run_while_one_is_going() 
         .unwrap();
     assert_eq!(again, StartOutcome::AlreadyStarted { run: first.clone() });
     assert_eq!(rig.disk.runs(), std::slice::from_ref(&first));
-    // A skip is the workflow's own setting, so it is not on the not-run list.
-    assert_eq!(driver.report().await.unwrap().not_run, []);
+    // The press is on the not-run list, once, with the reason.
+    let not_run = driver.report().await.unwrap().not_run;
+    let listed: Vec<_> = not_run.iter().map(|one| (&one.trigger, one.why)).collect();
+    assert_eq!(
+        listed,
+        [(&TriggerEventId::by_hand("press-2"), NotRunWhy::StillGoing)]
+    );
 
     say(&driver, &first, &asked, Answer::Yes).await.unwrap();
     assert_eq!(ended(&driver, &first).await, Outcome::Done);

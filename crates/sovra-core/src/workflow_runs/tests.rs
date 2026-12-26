@@ -73,6 +73,8 @@ fn a_run_says_on_the_persons_clock_what_started_it() {
         by_itself.words_at(Timestamp(8 * 3_600_000 + 500), &zone),
         "Started by itself at 8:00."
     );
+    // With no start known it names no time, and does not say that it was on time.
+    assert_eq!(by_itself.words(), "It started by itself.");
 }
 
 // ---------------------------------------------------------------------------
@@ -611,7 +613,7 @@ fn the_state_follows_the_watched_run_the_listed_runs_and_the_questions() {
             older: 0,
             not_run: vec![NotRunRow {
                 at: Timestamp(9),
-                why: "This workflow has reached its limit on runs for today.".into(),
+                why: "The workflow had reached its limit on runs for that day.".into(),
             }],
         }),
     });

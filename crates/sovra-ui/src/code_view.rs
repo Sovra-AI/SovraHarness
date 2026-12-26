@@ -1840,7 +1840,8 @@ impl CodeView {
     }
 
     /// Submits a phone message through the active Code session's normal send path
-    /// and returns any immediate refusal notice.
+    /// and returns why nothing was taken or started, when that is so. Every
+    /// [`Self::notice`] of a message says that.
     pub(crate) fn submit_phone_code(
         &mut self,
         session_id: &str,

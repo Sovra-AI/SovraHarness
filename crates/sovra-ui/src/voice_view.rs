@@ -236,6 +236,11 @@ impl Shell {
             }
             self.start_dictation(cx);
         }
+        // Voice stays on the computer. Somebody who sent this from a phone hears why
+        // nothing was started.
+        if crate::remote_control_view::is_remote_input(cx) {
+            self.skill_menu.notice.clone_from(&self.voice.state.notice);
+        }
         self.refresh(cx);
     }
 }

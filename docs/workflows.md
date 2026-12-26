@@ -292,7 +292,10 @@ how the run ended and shows no steps.
 
 **Starts that did not happen** lists the times a run did not start, with the
 reason. Set times stay in the list, the newest 50 of them. A start you pressed
-yourself is listed until Sovra is closed.
+yourself, here or on your phone, is listed until Sovra is closed: one that was
+skipped because a run was still going, one past the limits, one that came when
+the workflow was off or every workflow was stopped, and one you stopped before it
+began. The reason says what was so then.
 
 ### Changes not in use yet
 
@@ -683,6 +686,21 @@ the same questions. What came of it stands there too: the run, or a line that
 says why it did not start. What runs is the version in use. Changes that are not
 in use yet stay as they are. `/help morning-summary` opens the workflow and
 starts nothing.
+
+The chat you sent the name in says what came of it, in one line under the name
+**Workflow**. The line changes as the run goes on:
+
+- `Started "Morning summary".`, and after that where the run stands.
+- `Needs you` when it waits for you.
+- How it ended.
+- `"Morning summary" was not started.` and why, when nothing was started. When
+  the message box already said why, for example because the workflow is off, the
+  chat does not say it again.
+
+**Open the run** under the line opens that run. The line is saved with the chat and
+goes on changing after you close Sovra and open it again. A paired phone shows the
+line without the button. If you delete the chat, the line goes with it, and the run
+goes on. Pressing **Run** on Skills or in the workflow writes no line.
 
 About the shortcut:
 

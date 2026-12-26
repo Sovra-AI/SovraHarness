@@ -82,15 +82,15 @@ impl Shell {
             .global::<RuntimeClient>()
             .0
             .send(Command::Skills(command));
-        let notice = if sent.is_ok() {
+        if sent.is_ok() {
             self.pattern_place = PatternPlace::Looking;
-            LOOKING
+            LOOKING.clone_into(&mut self.skill_library.notice);
+            self.say_taken(LOOKING, cx);
         } else {
             self.pattern_place = PatternPlace::Unavailable;
-            COULD_NOT_LOOK
-        };
-        notice.clone_into(&mut self.skill_library.notice);
-        self.skill_menu.notice = Some(notice.to_owned());
+            COULD_NOT_LOOK.clone_into(&mut self.skill_library.notice);
+            self.skill_menu.notice = Some(COULD_NOT_LOOK.to_owned());
+        }
         cx.notify();
     }
 

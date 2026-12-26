@@ -102,6 +102,9 @@ pub enum AgUiWidget {
     /// The plan for a new workflow, with **Build it**, **Change the plan** and
     /// **Not now**. Only a press of **Build it** lets the helper build.
     WorkflowPlan(crate::workflow_builder::PlanCard),
+    /// What came of sending a workflow's name in this chat. The message's own
+    /// words say it; this is what they are about, and leads to the run.
+    WorkflowRun(crate::workflow_chat::RunByName),
 }
 
 /// Live activity payload for AG-UI `ACTIVITY_SNAPSHOT` (team card or research board).

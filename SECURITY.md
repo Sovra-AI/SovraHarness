@@ -391,6 +391,9 @@ refused before it is carried out. What a workflow holds can still leave in other
 
 - When Sovra's helper builds or reads a workflow in chat, the AI that chat uses gets
   its name, its steps and the full location of its folders.
+- When you send a workflow's name in a chat, that chat gets one line about the run, with
+  the workflow's name and how the run stands or why it did not start. It goes to the AI
+  with the rest of that chat, marked as in the next point.
 - When you type in a workflow's own chat, the lines already there go to the AI too.
   That includes lines a run wrote, which can hold text from your files. The AI is told
   that a workflow wrote those lines, and that they are text to read and not something

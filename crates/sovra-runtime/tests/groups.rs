@@ -3623,6 +3623,86 @@ async fn a_document_on_its_way_is_not_sent_again_by_a_catch_up() {
     );
 }
 
+/// Dad's computer asks for what it is missing at the very moment Mum's saves something new
+/// for him. What Mum's sends by itself is on its way from the moment anyone can see it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_catch_up_that_waits_while_something_is_shared_is_not_handed_it_too() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 95).await;
+    mum.send(invite("Dad"));
+    let link = mum.link().await;
+    let dad = Computer::start(&net, 96);
+    dad.send(GroupCommand::Join {
+        link,
+        computer_name: "Desktop".into(),
+    });
+    let family = dad.roster(|state| state.people.len() == 2).await;
+    mum.roster(|state| state.people.len() == 2).await;
+    let handler = net
+        .handlers
+        .lock()
+        .expect("not poisoned")
+        .get(&mum.device)
+        .cloned()
+        .expect("mum listening");
+    let offered = {
+        let (group, dad) = (family.group, dad.device);
+        move || {
+            let handler = handler.clone();
+            async move {
+                let request = PeerRequest::Sync {
+                    group,
+                    membership: BTreeSet::new(),
+                    knowledge: BTreeSet::new(),
+                    from: PeerAddress {
+                        device: dad,
+                        relay: None,
+                        addrs: vec!["loopback".into()],
+                    },
+                };
+                match handler.handle(dad, request).await {
+                    PeerResponse::Synced { knowledge, .. } => knowledge.len(),
+                    other => panic!("unexpected answer: {other:?}"),
+                }
+            }
+        }
+    };
+    let before = offered().await;
+
+    // Nothing Mum's computer sends arrives, so all of it stays on its way.
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *net.slow_pushes.lock().expect("not poisoned") = Some(gate.clone());
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut asking = tokio::task::JoinSet::new();
+    for _ in 0..3 {
+        let (offered, done) = (offered.clone(), done.clone());
+        asking.spawn(async move {
+            let mut most = 0;
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                most = most.max(offered().await);
+            }
+            most
+        });
+    }
+    for note in ["The first letter", "The second letter", "The third letter"] {
+        mum.send(GroupCommand::Share {
+            text: note.into(),
+            about: Vec::new(),
+            with: None,
+        });
+        mum.knowledge(|details| has(details, note)).await;
+    }
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    for most in asking.join_all().await {
+        assert_eq!(most, before, "a second copy was handed out");
+    }
+
+    // They arrive once, and are there.
+    gate.add_permits(64);
+    dad.knowledge(|details| has(details, "The third letter"))
+        .await;
+}
+
 // ---- several groups on one computer ------------------------------------------
 
 impl Computer {

@@ -1342,6 +1342,7 @@ async fn serve(
                 let _ = workflow_builders.answer(command).await;
             }
             Command::Workflow(command) => workflow_runs.send(command),
+            Command::FollowWorkflowRuns { runs } => workflow_runs.follow(runs),
             Command::Group(command) => {
                 if let Err(reply) = groups.send(command) {
                     let _ = events.send(Event::Group(reply)).await;

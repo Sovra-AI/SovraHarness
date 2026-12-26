@@ -10,6 +10,11 @@
 
 use std::fmt::Write as _;
 
+mod by_name;
+
+pub use by_name::RunByName;
+pub(crate) use by_name::line_of_a_press;
+
 use crate::chat_history::{ChatThread, ConversationKind};
 use crate::workflows::WorkflowId;
 use crate::{AgUiEvent, ChatMessage, Event, MessageRole, Speaker, Timestamp};
@@ -207,7 +212,9 @@ pub fn keep_workflow_lines(stored: &ChatThread, mut snapshot: ChatThread) -> Cha
         .messages
         .iter()
         .enumerate()
-        .filter(|(_, line)| is_workflow_line(line))
+        // The line about a run that was started by name is written by the
+        // window, which alone knows how it reads now.
+        .filter(|(_, line)| is_workflow_line(line) && RunByName::of(line).is_none())
         .collect();
     if written.is_empty() {
         return snapshot;

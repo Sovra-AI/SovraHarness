@@ -97,6 +97,7 @@ mod hostile_words;
 #[cfg(test)]
 mod regressions;
 
+pub use crate::schedules::clock;
 pub use acted_from::{ActedFrom, MAX_PHONE_NAME_CHARS, PhoneName};
 pub use actions::{ActionCall, ActionOutcome, ActionRunner, RunnerGap, runner_gaps};
 pub use address::{SequenceRef, Slot};
@@ -150,8 +151,9 @@ pub use store::{
 };
 pub use summary::{CanDoCard, Sentence, can_do_card, people_words, result_words, sentences};
 pub use timetable::{
-    CLOCK_SETTLES, ClockIs, ClockWatch, Look, MAX_NOT_STARTED_KEPT, NextStart, NotStarted, SetTime,
-    TIMETABLE_RECORD, Timetable, TurnWent, WhyNotStarted, look, started_by_itself_words,
+    CLOCK_SETTLES, ClockIs, ClockWatch, EVERYTHING_WAS_STOPPED, Look, MAX_NOT_STARTED_KEPT,
+    NextStart, NotStarted, SetTime, TIMETABLE_RECORD, Timetable, TurnWent, WhyNotStarted, look,
+    started_by_itself_words, time_on_the_clock,
 };
 pub(crate) use trial_report::try_end;
 pub use trial_report::{
