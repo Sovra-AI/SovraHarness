@@ -1118,7 +1118,8 @@ it. Show `words`, for a state that is not in the table too.
 `why` says in a sentence why a step stands there. It can be there for `failed`,
 `needs_you`, `cannot_tell`, `refused`, `said_no` and `nobody_answered`, for a `waiting`
 step that is about to be tried again, and for a `not_reached` step the run was waiting
-at when it stopped. A try that ended because of an answer, or for want of one, says why
+at when it stopped. It is there for a `done` step when a person said that it was done:
+"You said that this was done. Sovra did not see it happen itself." A try that ended because of an answer, or for want of one, says why
 in `try_result`, and its step does not. Show it whenever it is there, for any state.
 `trouble` says why Sovra does nothing more with the run, or is null.
 
@@ -1657,6 +1658,7 @@ sorted, and mean nothing by their order.
 | `workflow-gone-response.json`, `workflow-unchanged-response.json` | One that is gone, and one that did not change |
 | `workflow-runs-request.json`, `workflow-runs-response.json` | A page of runs, with a try, one in progress and a start that did not happen |
 | `workflow-run-request.json`, `workflow-run-response.json` | A run that waits for a decision about a step, made from an older version |
+| `workflow-run-said-done-response.json` | The same run after the person said that the step was done: the step says so, and so does `words` |
 | `workflow-run-states-response.json` | A run with one step in each state |
 | `workflow-try-response.json` | A try that found a problem, with every kind of `would` |
 | `workflow-try-worked-response.json` | A try that worked, and what it did not check |

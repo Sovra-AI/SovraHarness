@@ -3798,6 +3798,13 @@ of the workflow, tries included, ended ones too, the newest first.
   reason, that it was cut off, who said no, or that nobody answered. It is one
   line of at most 500 bytes, and is there for a step that did not work, was
   refused, cannot be told, or is about to be tried again.
+- **What a person said was done is not told as if Sovra had seen it.** After
+  **It did happen: carry on** the step stands at `Done` and its `why` says who
+  said so, from where, and that Sovra did not see it happen itself. The run's
+  sentence says it too (`RunState::ending_words`) in place of "Every step that
+  should run has run", in the run and in every list. A run that ended before
+  this was added keeps its old sentence in the list, and says it when it is
+  opened.
 - **A question about a step that went wrong comes with advice**
   (`QuestionRow::advice`). Where **It did happen: carry on** is offered, nobody
   knows whether the step was done, and the person is told to look first and

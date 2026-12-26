@@ -10,7 +10,7 @@ use crate::workflow_desk::{
 };
 use crate::workflow_runs::{CoveredRow, EverythingStopped, MAX_RUNS_SHOWN};
 use crate::workflows::{
-    ActionName, ActionOutcome, Answer, AskKind, AskStep, Comparison, DoStep, Edit, Effect,
+    ActionName, ActionOutcome, Answer, AskKind, AskStep, Choice, Comparison, DoStep, Edit, Effect,
     FileSeen, FilesSeen, FormField, IfStep, Input, JournalEntry, OnExpiry, OpenWait, Outcome,
     Reference, RunEvent, RunState, StartedBy, Step, StepPlanned, StepState, StopStep, Template,
     TriggerEventId, Value, WaitFor, WaitId, WaitStep, WouldKind, builtin_actions, fold, next,
@@ -1387,6 +1387,46 @@ fn a_run_is_drawn_from_the_version_it_was_made_from() {
     assert_eq!(
         read_back(&damaged, &gone, None, &asks)["run"]["trouble"],
         "Part of this run's history is missing."
+    );
+}
+
+/// The step stands at `done`, and says that Sovra has it from the person.
+#[test]
+fn a_run_whose_step_the_person_said_was_done_says_so() {
+    let (mut carried, trouble) = a_run_that_lost_its_answer("run-7c21");
+    let kept = MadeFrom::Kept(std::sync::Arc::new(finished()));
+    let page = read_back(
+        &carried.watch(),
+        &kept,
+        Some(&finished()),
+        &[trouble.clone()],
+    );
+    assert_eq!(page["run"]["steps"][3]["state"], "cannot_tell");
+    assert_eq!(page["run"]["steps"][3]["why"], IN_BOTH);
+
+    carried.is_answered(
+        &trouble,
+        Answer::Decision {
+            choice: Choice::CarryOn,
+        },
+    );
+    assert_eq!(carried.goes_on(reads("paid on 3 May")), None);
+    let page = read_back(&carried.watch(), &kept, Some(&finished()), &[]);
+    let run = &page["run"];
+    assert_eq!(run["steps"][3]["state"], "done");
+    assert_eq!(run["steps"][3]["words"], "Done");
+    assert_eq!(
+        run["steps"][3]["why"],
+        "You said from \"Sam's phone\" that this was done. Sovra did not see it happen itself."
+    );
+    assert_eq!(
+        run["words"],
+        "It finished. You said from \"Sam's phone\" that one of its steps was done. Sovra did not \
+         see that happen itself. It said: \"All done\"."
+    );
+    is_the_example(
+        "workflow-run-said-done-response.json",
+        &with_view(page, None),
     );
 }
 

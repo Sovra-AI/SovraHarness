@@ -219,7 +219,7 @@ fn changed_meanwhile(file: &str, into: &Folder) -> String {
     )
 }
 
-/// Where a file is about to be written.
+/// A file written under its working name, whole and on the disk.
 struct Staged {
     name: String,
     mark: Fingerprint,

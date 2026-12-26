@@ -125,7 +125,7 @@ pub enum RunSummary {
     },
     Ended {
         outcome: RunEnding,
-        /// The core's own sentence for how it ended ([`Outcome::words`]),
+        /// The core's own sentence for how it ended ([`RunState::ending_words`]),
         /// cut to [`MAX_LISTED_WORDS_BYTES`].
         words: String,
     },
@@ -141,7 +141,10 @@ impl RunSummary {
             RunStatus::Finished { outcome } => {
                 return Self::Ended {
                     outcome: RunEnding::of(&outcome),
-                    words: cut_to(outcome.words(), MAX_LISTED_WORDS_BYTES),
+                    words: cut_to(
+                        state.ending_words().unwrap_or_else(|| outcome.words()),
+                        MAX_LISTED_WORDS_BYTES,
+                    ),
                 };
             }
             RunStatus::Running => RunProgress::Running,

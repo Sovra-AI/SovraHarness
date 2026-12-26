@@ -12,3 +12,6 @@
   a step was done, the question now gives the reason, for example that the file in
   the folder is not the one Sovra was copying. On a phone it also says to look
   first, and which answer is right if the step was done.
+- **A step you said was done says that it was you.** After **It did happen: carry
+  on**, the step and the run say who said so and from where, and that Sovra did
+  not see it happen itself.

@@ -843,6 +843,22 @@ fn said_no_words(by: &Who, from: &ActedFrom) -> String {
     }
 }
 
+/// That a person said that `what` was done: "this", or one or more of the
+/// steps of a run. Whoever reads it is told next that Sovra did not see it.
+pub(super) fn said_done_words(by: &Who, from: Option<&ActedFrom>, what: &str) -> String {
+    let from = from.and_then(ActedFrom::words);
+    match by {
+        Who::Me => {
+            let from = from.map_or_else(String::new, |from| format!(" {from}"));
+            format!("You said{from} that {what} done.")
+        }
+        Who::Person { .. } => {
+            let from = from.map_or_else(String::new, |from| format!(", {from},"));
+            format!("{} said{from} that {what} done.", named_in(by, "you"))
+        }
+    }
+}
+
 /// How a run ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -2207,6 +2223,62 @@ impl RunState {
 
     pub(super) fn decision_on(&self, step: &StepId, attempt: u32) -> Option<Choice> {
         self.trouble(step, attempt).and_then(WaitState::decision)
+    }
+
+    /// Who said, and from where, that the step was done when Sovra could not
+    /// tell. `None` when nobody had to. What a person decided is never
+    /// overwritten by a late word, so this stays true of the step.
+    pub(super) fn said_done(&self, step: &StepId) -> Option<(&Who, &ActedFrom)> {
+        let last = self.attempts(step).last()?;
+        match self.trouble(step, last.planned.attempt)?.end.as_ref()? {
+            WaitEnd::Answered {
+                by,
+                from,
+                answer:
+                    Answer::Decision {
+                        choice: Choice::CarryOn,
+                    },
+            } => Some((by, from)),
+            WaitEnd::Answered { .. } | WaitEnd::Expired | WaitEnd::Settled { .. } => None,
+        }
+    }
+
+    /// How the run ended, in words a person can read, on one line. `None`
+    /// while it goes on. It is [`Outcome::words`], and for a run that came to
+    /// its end it also says when that rests on a person's word: Sovra does
+    /// not know then that every step has run.
+    pub fn ending_words(&self) -> Option<String> {
+        let outcome = self.outcome()?;
+        let said: Vec<_> = self
+            .steps
+            .keys()
+            .filter_map(|step| self.said_done(step))
+            .collect();
+        let Some((by, from)) = said.first().copied() else {
+            return Some(outcome.words());
+        };
+        let and_then = match outcome {
+            Outcome::Done => String::new(),
+            Outcome::StoppedByStep { message, .. } => format!(" It said: {}.", in_quotes(message)),
+            // It ended for another reason, and says that. The step says the
+            // rest.
+            Outcome::Stopped { .. }
+            | Outcome::Refused { .. }
+            | Outcome::NobodyAnswered { .. }
+            | Outcome::RefusedByGate { .. }
+            | Outcome::Failed { .. }
+            | Outcome::WorkflowGone
+            | Outcome::Trial { .. } => return Some(outcome.words()),
+        };
+        let from = said.iter().all(|(_, other)| *other == from).then_some(from);
+        let what = match said.len() {
+            1 => "one of its steps was".to_owned(),
+            steps => format!("{steps} of its steps were"),
+        };
+        Some(on_one_line(&format!(
+            "It finished. {} Sovra did not see that happen itself.{and_then}",
+            said_done_words(by, from, &what)
+        )))
     }
 
     /// How often `action` has been used: every try of it, and in a trial
