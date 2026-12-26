@@ -34,8 +34,8 @@ use crate::workflow_runs::{
 };
 use crate::workflows::{
     ActedFrom, ActionCatalogue, Definition, EndedEarly, FieldKind, Finding, FindingKind, MAX_STEPS,
-    Mark, RunCursor, RunId, SequenceRef, Severity, StepId, StepView, WhenExpired, Who, WorkflowId,
-    WouldView, layout, sentences, that_fit,
+    Mark, RunCursor, RunId, SequenceRef, Severity, StartedBy, StepId, StepView, WhenExpired, Who,
+    WorkflowId, WouldView, layout, sentences, that_fit,
 };
 use crate::{LocalZone, Timestamp};
 
@@ -277,6 +277,9 @@ pub struct RunsBeside {
     /// The open questions that are read out.
     pub questions: Vec<QuestionRow>,
     pub standing: RunsStanding,
+    /// When each workflow that is on and has a set time starts next, in one
+    /// sentence ([`crate::workflow_runs::next_starts`]).
+    pub next_starts: BTreeMap<WorkflowId, String>,
 }
 
 /// What a phone says while Sovra reads its runs back.
@@ -323,6 +326,18 @@ impl RunsNow<'_> {
     }
 }
 
+/// Adds when a workflow that is `on` starts next, where there is something to
+/// say. There is no such field on any other.
+fn add_next_start(page: &mut Value, workflow: &WorkflowId, on: bool, runs: RunsNow<'_>) {
+    let words = runs
+        .overview()
+        .filter(|_| on)
+        .and_then(|overview| overview.next_starts.get(workflow));
+    if let Some(words) = words {
+        page["next_start"] = words.as_str().into();
+    }
+}
+
 impl RunsBeside {
     /// The names of the open questions of one workflow.
     fn questions_of(&self, workflow: &WorkflowId) -> Vec<String> {
@@ -363,7 +378,7 @@ pub fn workflows(rows: &[WorkflowRow], runs: RunsNow<'_>) -> Value {
         .into_iter()
         .map(|row| {
             let latest = overview.and_then(|overview| overview.latest.get(&row.id));
-            json!({
+            let mut listed = json!({
                 "id": row.id,
                 "name": name(&row.shown_as),
                 "on": row.on,
@@ -385,7 +400,9 @@ pub fn workflows(rows: &[WorkflowRow], runs: RunsNow<'_>) -> Value {
                 })),
                 "problem": row.problem,
                 "changed_at_ms": row.updated_at.0,
-            })
+            });
+            add_next_start(&mut listed, &row.id, row.on, runs);
+            listed
         })
         .collect();
     json!({
@@ -554,7 +571,7 @@ pub fn workflow(
     let (when, when_cut) = cut(&when, MAX_LINE_CHARS);
     let (tried, run, turn_on) = may_be_pressed(view, runs);
     let description = view.definition.description.trim();
-    json!({
+    let mut page = json!({
         "workflow": {
             "id": view.id,
             "name": name(&view.definition.title),
@@ -600,7 +617,9 @@ pub fn workflow(
                 .map_or_else(Vec::new, |overview| overview.questions_of(&view.id)),
         },
         "gone": null,
-    })
+    });
+    add_next_start(&mut page["workflow"], &view.id, view.on, runs);
+    page
 }
 
 /// That a try ended early, why, and what to do. Null for any other.
@@ -651,7 +670,18 @@ pub fn gone(what: &str, why: &str) -> Value {
 // Runs
 // ---------------------------------------------------------------------------
 
-fn run_row(row: &RunRow, questions: &[QuestionRow]) -> Value {
+/// Who or what started a run, and from where. One that started by itself says
+/// at what time, and why when it was late.
+fn started_words(
+    by: Option<&StartedBy>,
+    at: Option<Timestamp>,
+    zone: &LocalZone,
+) -> Option<String> {
+    let by = by?;
+    Some(at.map_or_else(|| by.words(), |at| by.words_at(at, zone)))
+}
+
+fn run_row(row: &RunRow, questions: &[QuestionRow], zone: &LocalZone) -> Value {
     let open = questions
         .iter()
         .filter(|question| question.run == row.run)
@@ -659,7 +689,7 @@ fn run_row(row: &RunRow, questions: &[QuestionRow]) -> Value {
     json!({
         "run": row.run,
         "words": row.status,
-        "started": row.started_by.as_ref().map(crate::workflows::StartedBy::words),
+        "started": started_words(row.started_by.as_ref(), row.started_at, zone),
         "started_at_ms": ms(row.started_at),
         "ended_at_ms": ms(row.ended_at),
         "in_progress": row.in_progress,
@@ -685,11 +715,15 @@ pub struct RunsShown<'a> {
 }
 
 /// [`RunsShown`], with the questions its runs have open.
-pub fn workflow_runs(page: &RunsShown<'_>, questions: &[QuestionRow]) -> Value {
+pub fn workflow_runs(page: &RunsShown<'_>, questions: &[QuestionRow], zone: &LocalZone) -> Value {
     json!({
         "id": page.workflow,
         "name": name(page.title),
-        "runs": page.runs.iter().map(|row| run_row(row, questions)).collect::<Vec<_>>(),
+        "runs": page
+            .runs
+            .iter()
+            .map(|row| run_row(row, questions, zone))
+            .collect::<Vec<_>>(),
         "next": page.next.map(cursor_name),
         "older": page.older,
         "not_started": page
@@ -773,7 +807,7 @@ pub fn workflow_run(
             "same_as_now": watch.definition.is_some() && watch.definition == now,
             "simulated": watch.trial,
             "words": watch.status,
-            "started": watch.started_by.as_ref().map(crate::workflows::StartedBy::words),
+            "started": started_words(watch.started_by.as_ref(), watch.started_at, zone),
             "started_at_ms": ms(watch.started_at),
             "ended_at_ms": ms(watch.ended_at),
             "in_progress": watch.in_progress,

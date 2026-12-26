@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
 use crate::group::ContentHash;
+use crate::time_zone::LocalZone;
 use crate::workflow_desk::{DeskFailure, PersonAt, StaysOff, WorkflowStanding};
 use crate::workflow_files::told_of_its_file;
 use crate::workflows::{
@@ -626,6 +627,35 @@ pub struct SetTimeRow {
     /// The newest start that did not happen; [`NotStarted::words`] says it.
     /// All that are kept are in [`WorkflowRuns::not_run`].
     pub not_started: Option<NotStarted>,
+}
+
+fn next_start(
+    standing: &RunsStanding,
+    set_times: &BTreeMap<WorkflowId, SetTimeRow>,
+    workflow: &WorkflowId,
+) -> Option<NextStart> {
+    if standing.everything_stopped.is_some() {
+        return None;
+    }
+    set_times.get(workflow).map(|row| row.next)
+}
+
+/// When each of these workflows starts next, in one sentence, for a screen
+/// that has no clock of the person's to say it by. Empty while everything is
+/// stopped, as [`RunsState::next_start`] is.
+pub fn next_starts(
+    standing: &RunsStanding,
+    set_times: &BTreeMap<WorkflowId, SetTimeRow>,
+    zone: &LocalZone,
+    now: Timestamp,
+) -> BTreeMap<WorkflowId, String> {
+    set_times
+        .keys()
+        .filter_map(|workflow| {
+            let next = next_start(standing, set_times, workflow)?;
+            Some((workflow.clone(), next.words(zone, now)))
+        })
+        .collect()
 }
 
 /// A start that did not happen.
@@ -1300,10 +1330,7 @@ impl RunsState {
     /// set time or is off, and while everything is stopped: no time is the
     /// right one to name until workflows are let run again.
     pub fn next_start(&self, workflow: &WorkflowId) -> Option<NextStart> {
-        if self.standing.everything_stopped.is_some() {
-            return None;
-        }
-        self.set_times.get(workflow).map(|row| row.next)
+        next_start(&self.standing, &self.set_times, workflow)
     }
 
     /// The workflow the watched run was made from: what a screen draws it

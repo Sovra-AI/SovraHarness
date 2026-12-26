@@ -60,7 +60,7 @@ fn a_set_time_counts_only_while_the_workflow_is_on() {
 
 #[test]
 fn a_run_says_on_the_persons_clock_what_started_it() {
-    let zone = crate::LocalZone::utc();
+    let zone = LocalZone::utc();
     let by_hand = StartedBy::ByHand {
         by: Who::Me,
         from: ActedFrom::ThisComputer,

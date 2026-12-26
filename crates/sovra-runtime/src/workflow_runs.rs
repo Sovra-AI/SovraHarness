@@ -49,9 +49,10 @@ use sovra_core::workflow_desk::{HelperAnswer, PersonAt, Tried, WorkflowStanding}
 use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
     LatestRun, MAX_NOT_RUN_SHOWN, MAX_QUESTIONS_SHOWN, MAX_RUNS_SHOWN, MadeFrom, NotRunRow,
-    QuestionRow, RunRow, RunWatch, RunsStanding, STARTING_UP, StartAnswer, StopWhat, TriesSoFar,
-    TryAnswer, WAITING_ITS_TURN, WhyNot, WorkflowCommand, WorkflowEvent,
-    WorkflowRuns as ListedRuns, may_run_now, may_try_now, press_is_sound, room_for_a_try,
+    QuestionRow, RunRow, RunWatch, RunsStanding, STARTING_UP, SetTimeRow, StartAnswer, StopWhat,
+    TriesSoFar, TryAnswer, WAITING_ITS_TURN, WhyNot, WorkflowCommand, WorkflowEvent,
+    WorkflowRuns as ListedRuns, may_run_now, may_try_now, next_starts, press_is_sound,
+    room_for_a_try,
 };
 use sovra_core::workflows::{
     ActedFrom, ActionCatalogue, ActionRunner, MAX_RUNS_LISTED, OnExpiry, OpenWait, Outcome,
@@ -60,7 +61,7 @@ use sovra_core::workflows::{
     builtin_actions, runner_gaps, trial_result,
 };
 use sovra_core::{MemoryStore, Timestamp};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 
 use self::on_their_way::{OnTheirWay, Place, Stop};
@@ -305,6 +306,7 @@ impl WorkflowRuns {
             looking: JoinSet::new(),
             jobs: JoinSet::new(),
             starting_by_the_clock: JoinSet::new(),
+            set_times: watch::channel(BTreeMap::new()).1,
             messages: messages.clone(),
             notices: None,
         };
@@ -732,6 +734,8 @@ struct Service {
     /// The one task that waits for set times. It is there once the driver is
     /// up, and ends before it.
     starting_by_the_clock: JoinSet<()>,
+    /// What that task last told the screens.
+    set_times: watch::Receiver<BTreeMap<WorkflowId, SetTimeRow>>,
     /// The way in to this service, for that task.
     messages: Sender<Message>,
     /// What the driver says has changed, once it is up.
@@ -915,6 +919,8 @@ impl Service {
                         ..After::default()
                     }
                 });
+                let (known, set_times) = watch::channel(BTreeMap::new());
+                self.set_times = set_times;
                 let times = SetTimes::new(
                     self.parts.desk.clone(),
                     self.parts.times.clone(),
@@ -922,6 +928,7 @@ impl Service {
                     self.settings,
                     self.parts.events.clone(),
                     self.messages.clone(),
+                    known,
                 );
                 self.starting_by_the_clock.spawn(times.keep());
                 self.marked.everything = true;
@@ -1081,6 +1088,12 @@ impl Service {
                     .map(|standing| RunsOverview {
                         standing: standing.clone(),
                         latest: self.told_latest.values().cloned().collect(),
+                        next_starts: next_starts(
+                            standing,
+                            &self.set_times.borrow(),
+                            &self.parts.clock.zone(),
+                            self.parts.clock.now(),
+                        ),
                     });
                 let _ = reply.send(overview.ok_or_else(could_not_read));
             }

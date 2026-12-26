@@ -938,10 +938,26 @@ workflows yet. Make one on your computer, or describe a task in a chat."
 | `suggestions` | 0, or 1 when any change Sovra's helper suggests waits for an answer: "A change is waiting for you on your computer". The answer about one workflow has their number |
 | `questions` | Open questions, those of tries included. Above 0: "Needs you" |
 | `running` | Runs and tries that have started and not ended. Above 0: "Running" |
+| `next_start` | Only there when it is on, starts by itself and there is something to say: [when it starts next](#workflow-next-start). Show it as it is |
 | `last_run` | The newest run or try, or null. `words` says how it ended or where it stands. When `simulated`, put "Simulated" beside it |
 | `problem` | Why it cannot be opened, or null. When there is one, show it, and offer only `turn_off` |
 | `overall.stopped` | Null, or `{"stop": "…", "words": "Every workflow is stopped. You stopped them, from \"Sam's phone\"."}`. Keep `stop` for `let_run_again` |
 | `runs.state` | `ready`. `starting` while Sovra reads back what it was doing. `unavailable` when this computer cannot run workflows. In the last two, `words` says so, `last_run` is null and the counts are 0. Treat another value as `unavailable` |
+
+<a id="workflow-next-start"></a>
+
+**When it starts next.** `next_start` is one sentence in Sovra's words, on a row of the
+list and on the `workflow` itself:
+
+| When | `next_start` |
+| --- | --- |
+| Its time is to come | "Next: Monday 28 December at 8:00." |
+| Its time has come, or was missed and is made up for | "Due at 8:00. Starts in a moment." |
+| It has no time left | Why, and what the person has to do: "Its last time has passed. To have it start again, choose another time." |
+
+The field is **not there** when the workflow is off, when it starts only by hand, while
+Sovra starts up and while every workflow is stopped. A time is the time on the
+computer's clock, so never work it out on the phone.
 
 #### `workflow`
 
@@ -1030,6 +1046,7 @@ workflows yet. Make one on your computer, or describe a task in a chat."
 | `in_use.lines` | How that version reads, when it is another one than the answer shows, whether the workflow is on or off. Head it "What runs now" while it is on, and "The version last turned on" while it is off. Each line is `{"number": "2.1", "depth": 1, "text": "…", "cut": false}`, in reading order: first what starts it, then its steps. `number` is null for a line that is no step, such as "Otherwise:". Null when what is shown is that version |
 | `in_use.not_read` | Null, or why that version cannot be read. It stands in place of `lines`, under the same heading, and is there while the workflow is off too. Show it. Sovra does not run that version, and `can_now_do_more` is empty because nobody knows |
 | `when` | What starts it. Show it above the steps. `at_a_time` is true when it starts by itself |
+| `next_start` | Only there when it is on, starts by itself and there is something to say: [when it starts next](#workflow-next-start). Show it under the name |
 | `steps` | Every step in reading order, at most 200. Show `number` and `text`, moved in by `depth`. Sovra makes no workflow with more. A file that has more shows the first 200, and `notes` says how many it has |
 | `under` | Null, or the **If** a step stands in and which of its two lists. `part` is `then` or `otherwise`. Write `words` once above the first step of each list, for another value too |
 | `text` | The step as a sentence. One over 2,000 characters ends in `…` and `cut` is true |
@@ -1089,6 +1106,10 @@ Send `next` as `after` for the page that follows. Null means nothing is older.
 `older` counts what comes after this page. `not_started` lists starts that did not
 happen, the newest first, at most 50, and is empty on every page but the first. A run
 with `waiting_its_turn` has not begun: `started_at_ms` is when it was asked for.
+
+**A run that started by itself** says so in `started`, with the time on the computer's
+clock. One that started late also says when it was due and why. A set time at which no
+run started is in `not_started`: `at_ms` is then when it was due.
 
 #### `workflow_run`
 
@@ -1718,9 +1739,11 @@ sorted, and mean nothing by their order.
 | `ready-features-response.json` | `ready` with `features` |
 | `workflows-request.json`, `workflows-response.json` | The list: each mark a row can have, one that cannot be opened, everything stopped |
 | `workflows-starting-response.json` | The list while Sovra starts up |
+| `workflows-set-time-response.json` | The list with `next_start` on the one that is on and starts by itself |
 | `workflow-request.json`, `workflow-response.json` | A workflow that was never on, with an **If**, a blank and a mark |
 | `workflow-turn-on-response.json` | One that is ready, with a question to ask before turning it on |
 | `workflow-on-response.json` | One that is on as it is: **Turn on** is unavailable, and says why |
+| `workflow-set-time-response.json` | One that is on and starts by itself, with `at_a_time` and `next_start` |
 | `workflow-suggestion-response.json` | One that would be ready, and a suggestion waits for an answer |
 | `workflow-tried-early-response.json` | One whose last try ended early, which is what keeps it off |
 | `workflow-changed-response.json` | One that is on and was changed since, with how the version in use reads |
@@ -1728,8 +1751,10 @@ sorted, and mean nothing by their order.
 | `workflow-many-notes-response.json` | One with 54 things to fill in, of which 50 are sent |
 | `workflow-gone-response.json`, `workflow-unchanged-response.json` | One that is gone, and one that did not change |
 | `workflow-runs-request.json`, `workflow-runs-response.json` | A page of runs, with a try, one in progress and a start that did not happen |
+| `workflow-runs-set-time-response.json` | Runs that started by themselves, one at its time and one late, and two set times at which none started |
 | `workflow-run-request.json`, `workflow-run-response.json` | A run that waits for a decision about a step, made from an older version |
 | `workflow-run-said-done-response.json` | The same run after the person said that the step was done: the step says so, and so does `words` |
+| `workflow-run-late-response.json` | A run that started by itself long after it was due: `started` says when that was and why |
 | `workflow-run-states-response.json` | A run with one step in each state |
 | `workflow-try-response.json` | A try that found a problem, with every kind of `would` |
 | `workflow-try-worked-response.json` | A try that worked, and what it did not check |

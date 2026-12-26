@@ -425,6 +425,7 @@ impl Shared {
                     .collect(),
                 questions,
                 standing: overview.standing,
+                next_starts: overview.next_starts,
             })),
             Err(RunsNotRead::Starting) => Ok(Runs::Starting),
             Err(RunsNotRead::Unavailable(why)) => Ok(Runs::Unavailable(why)),
@@ -523,6 +524,7 @@ impl Shared {
                 not_run: &page.not_run,
             },
             &open.questions,
+            &zone(),
         ))
     }
 

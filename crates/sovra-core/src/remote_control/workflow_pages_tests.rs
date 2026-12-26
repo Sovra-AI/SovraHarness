@@ -8,13 +8,16 @@ use crate::workflow_builder::Plan;
 use crate::workflow_desk::{
     DeskRecord, NextStep, ProposalId, StoredProposal, Tried, ViewParts, evaluate_proposal, view,
 };
-use crate::workflow_runs::{CoveredRow, EverythingStopped, MAX_RUNS_SHOWN};
+use crate::workflow_runs::{
+    CoveredRow, EverythingStopped, MAX_RUNS_SHOWN, SetTimeRow, next_starts,
+};
 use crate::workflows::{
     ActionName, ActionOutcome, Answer, AskKind, AskStep, AttemptOutcome, Choice, Comparison,
-    DoStep, Edit, Effect, FileSeen, FilesSeen, FormField, IfStep, Input, JournalEntry, OnExpiry,
-    OpenWait, Outcome, Reference, RunEvent, RunState, StartedBy, Step, StepPlanned, StepState,
-    StopStep, Template, TriggerEventId, Value, WaitFor, WaitId, WaitStep, WouldKind,
-    builtin_actions, fold, next, run_view, start, start_trial, trial_notes, trial_result, wake_at,
+    DoStep, Edit, Effect, FileSeen, FilesSeen, FormField, IfStep, Input, JournalEntry, NextStart,
+    NotStarted, OnExpiry, OpenWait, Outcome, Reference, RunEvent, RunState, StartTime, StartedBy,
+    Step, StepPlanned, StepState, StopStep, Template, TriggerEventId, Value, WaitFor, WaitId,
+    WaitStep, When, WhyNotStarted, WouldKind, builtin_actions, fold, next, run_view, start,
+    start_trial, trial_notes, trial_result, wake_at,
 };
 
 const AT: Timestamp = Timestamp(1_765_350_000_000);
@@ -120,6 +123,15 @@ fn finished() -> Definition {
         "notify.show",
         &[("title", text("Invoices")), ("text", text("Not paid yet"))],
     )];
+    definition
+}
+
+/// The same, every day at `hour`.
+fn every_day_at(hour: u8) -> Definition {
+    let mut definition = finished();
+    definition.when = When::AtATime {
+        cadence: StartTime::Daily { hour, minute: 0 },
+    };
     definition
 }
 
@@ -285,7 +297,30 @@ fn overview() -> RunsBeside {
             questions: 1,
             everything_stopped: None,
         },
+        next_starts: BTreeMap::new(),
     }
+}
+
+const HOUR_MS: i64 = 3_600_000;
+
+/// What the service says of the one workflow that has a set time.
+fn starts_next(
+    workflow: &str,
+    next: NextStart,
+    stopped: Option<EverythingStopped>,
+) -> BTreeMap<WorkflowId, String> {
+    let row = SetTimeRow {
+        next,
+        not_started: None,
+    };
+    let standing = RunsStanding {
+        in_progress: 0,
+        needs_you: 0,
+        questions: 0,
+        everything_stopped: stopped,
+    };
+    let set_times = BTreeMap::from([(id(workflow), row)]);
+    next_starts(&standing, &set_times, &LocalZone::utc(), AT)
 }
 
 fn row(name: &str, title: &str) -> WorkflowRow {
@@ -531,6 +566,86 @@ fn a_workflow_says_every_step_where_it_stands_and_what_is_still_to_do() {
     assert_eq!(shown["run"]["can"], false);
     assert_eq!(shown["tried"], Json::Null);
     is_the_example("workflow-response.json", &with_view(page.clone(), None));
+}
+
+#[test]
+fn the_list_says_when_a_workflow_with_a_set_time_starts_next() {
+    let rows = [
+        WorkflowRow {
+            on: true,
+            ..row("c", "Water the plants")
+        },
+        WorkflowRow {
+            on: true,
+            updated_at: after(-1_000),
+            ..row("b", "File my invoices")
+        },
+        // It has a time to start at, and is off.
+        WorkflowRow {
+            next: Some(NextStep::TurnOn),
+            updated_at: after(-2_000),
+            ..row("a", "Morning summary")
+        },
+    ];
+    let at_eight = NextStart::At(after(HOUR_MS));
+    let mut beside = overview();
+    beside.next_starts = starts_next("c", at_eight, None);
+    beside.next_starts.extend(starts_next("a", at_eight, None));
+    let page = workflows(&rows, RunsNow::Ready(&beside));
+    let said: Vec<(&str, Option<&Json>)> = page["workflows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["id"].as_str().unwrap(), row.get("next_start")))
+        .collect();
+    let next = json!("Next: Wednesday 10 December at 8:00.");
+    assert_eq!(said, [("b", None), ("c", Some(&next)), ("a", None)]);
+    is_the_example("workflows-set-time-response.json", &with_view(page, None));
+}
+
+#[test]
+fn a_workflow_with_a_set_time_says_when_it_starts_next() {
+    let definition = every_day_at(8);
+    let mine = definition.id.to_string();
+    let page_of = |record: &DeskRecord, next_starts| {
+        let beside = RunsBeside {
+            next_starts,
+            ..overview()
+        };
+        workflow(
+            &seen(&definition, record),
+            RunsNow::Ready(&beside),
+            &builtin_actions(),
+            &LocalZone::utc(),
+        )
+    };
+    let at_eight = NextStart::At(after(HOUR_MS));
+    let page = page_of(&on(&definition), starts_next(&mine, at_eight, None));
+    let shown = &page["workflow"];
+    assert_eq!(
+        shown["when"],
+        json!({"text": "When: every day at 8:00.", "at_a_time": true, "cut": false})
+    );
+    assert_eq!(shown["next_start"], "Next: Wednesday 10 December at 8:00.");
+    is_the_example("workflow-set-time-response.json", &with_view(page, None));
+
+    let next_start = |record: &DeskRecord, next, stopped| {
+        let page = page_of(record, starts_next(&mine, next, stopped));
+        page["workflow"].get("next_start").cloned()
+    };
+    let due = NextStart::Due(after(-60_000));
+    assert_eq!(
+        next_start(&on(&definition), due, None),
+        Some(json!("Due at 6:59. Starts in a moment."))
+    );
+    // Nothing is said of one that is off, or while everything is stopped.
+    assert_eq!(next_start(&tried(&definition), at_eight, None), None);
+    let stopped = EverythingStopped {
+        stop: RunId::from("run-stop-1"),
+        by: Who::Me,
+        from: Some(ActedFrom::ThisComputer),
+    };
+    assert_eq!(next_start(&on(&definition), at_eight, Some(stopped)), None);
 }
 
 #[test]
@@ -1036,7 +1151,7 @@ fn a_page_of_runs_says_how_each_went_and_where_the_next_begins() {
         not_run: &not_run,
     };
     let questions = [a_question("b", "run-7c21")];
-    let first = workflow_runs(&page, &questions);
+    let first = workflow_runs(&page, &questions, &LocalZone::utc());
     assert_eq!(first["runs"][0]["questions"], 1);
     assert_eq!(first["runs"][1]["simulated"], true);
     assert_eq!(
@@ -1052,13 +1167,83 @@ fn a_page_of_runs_says_how_each_went_and_where_the_next_begins() {
         not_run: &[],
         ..page
     };
-    let last = workflow_runs(&last, &[]);
+    let last = workflow_runs(&last, &[], &LocalZone::utc());
     assert_eq!(last["next"], Json::Null);
     assert_eq!(last["not_started"], json!([]));
     for bad in ["", "run-1", "x/run-1", "1/", "1/a\nb"] {
         assert_eq!(cursor_named(bad), None, "{bad:?}");
     }
     const { assert!(MAX_RUNS_SHOWN >= 20, "a phone's own page fits") };
+}
+
+#[test]
+fn runs_that_started_by_themselves_say_when_and_why_one_was_late() {
+    let by_itself = |run: &str, due_at: Timestamp, late: i64| RunRow {
+        started_by: Some(StartedBy::AtATime { due_at }),
+        started_at: Some(Timestamp(due_at.0 + late)),
+        ended_at: Some(Timestamp(due_at.0 + late + 4_000)),
+        ..run_row_of(run, false)
+    };
+    // Eight in the morning, today and on the days before.
+    let days_ago = |days: i64| after(HOUR_MS - days * 24 * HOUR_MS);
+    let long = by_itself("run-15", days_ago(4), 23 * HOUR_MS + HOUR_MS / 2);
+    let runs = [
+        by_itself("run-18", days_ago(0), 900),
+        by_itself("run-17", days_ago(1), 2 * 60_000),
+        by_itself("run-16", days_ago(2), 5 * HOUR_MS),
+        RunRow {
+            ended_at: Some(Timestamp(days_ago(3).0 + HOUR_MS)),
+            ..long
+        },
+    ];
+    let not_started = |due_at, why| {
+        let one = NotStarted { due_at, why };
+        NotRunRow {
+            at: due_at,
+            why: one.why_words(&LocalZone::utc(), days_ago(0)),
+        }
+    };
+    let since = days_ago(7);
+    let not_run = [
+        not_started(days_ago(3), WhyNotStarted::StillGoing),
+        not_started(days_ago(5), WhyNotStarted::Missed { since }),
+    ];
+    let next = runs[3].cursor();
+    let page = RunsShown {
+        workflow: &id("c"),
+        title: "Water the plants",
+        runs: &runs,
+        next: next.as_ref(),
+        older: 14,
+        not_run: &not_run,
+    };
+    let page = workflow_runs(&page, &[], &LocalZone::utc());
+    let said: Vec<&str> = page["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|run| run["started"].as_str())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "Started by itself at 8:00.",
+            "Started by itself at 8:02. It was due at 8:00.",
+            "Started by itself at 13:00. It was due at 8:00. Most likely Sovra was closed or the \
+             computer was asleep then.",
+            "Started by itself at 7:30. It was due on Saturday 6 December at 8:00. Most likely \
+             Sovra was closed or the computer was asleep then.",
+        ]
+    );
+    assert_eq!(
+        page["not_started"][1]["why"],
+        "Most likely Sovra was closed or the computer was asleep, at this time and at every one \
+         since Wednesday 3 December at 8:00. Missed times are made up for by one run."
+    );
+    is_the_example(
+        "workflow-runs-set-time-response.json",
+        &with_view(page, None),
+    );
 }
 
 fn stands(step: &str, state: StepState) -> StepView {
@@ -1124,6 +1309,21 @@ struct Carried {
 }
 
 impl Carried {
+    /// Started by itself, `late` after it was due.
+    fn by_itself(definition: &Definition, run: &str, late: i64) -> Self {
+        let run = RunId::from(run);
+        let due_at = Timestamp(AT.0 - late);
+        let first = start(
+            definition,
+            &builtin_actions(),
+            run.clone(),
+            TriggerEventId::at_a_time(due_at),
+            BTreeMap::new(),
+            StartedBy::AtATime { due_at },
+        );
+        Self::begun(definition, run, first.unwrap())
+    }
+
     /// Started from a phone.
     fn out(definition: &Definition, run: &str, trial: bool) -> Self {
         let run = RunId::from(run);
@@ -1147,13 +1347,17 @@ impl Carried {
                 by_a_phone(),
             )
         };
+        Self::begun(definition, run, first.unwrap())
+    }
+
+    fn begun(definition: &Definition, run: RunId, first: RunEvent) -> Self {
         let mut carried = Self {
             run,
             definition: definition.clone(),
             entries: Vec::new(),
             now: AT.0,
         };
-        carried.write(first.unwrap());
+        carried.write(first);
         carried
     }
 
@@ -1431,6 +1635,27 @@ fn a_run_whose_step_the_person_said_was_done_says_so() {
         "workflow-run-said-done-response.json",
         &with_view(page, None),
     );
+}
+
+#[test]
+fn a_run_that_started_late_says_when_it_was_due_and_why() {
+    // It is seven now.
+    let definition = every_day_at(2);
+    let mut carried = Carried::by_itself(&definition, "run-5e02", 5 * HOUR_MS);
+    let asked = carried.goes_on(reads("paid on 3 May")).unwrap();
+    let kept = MadeFrom::Kept(std::sync::Arc::new(definition.clone()));
+    let page = read_back(
+        &carried.watch(),
+        &kept,
+        Some(&definition),
+        std::slice::from_ref(&asked),
+    );
+    assert_eq!(
+        page["run"]["started"],
+        "Started by itself at 7:00. It was due at 2:00. Most likely Sovra was closed or the \
+         computer was asleep then."
+    );
+    is_the_example("workflow-run-late-response.json", &with_view(page, None));
 }
 
 #[test]

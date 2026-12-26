@@ -25,7 +25,7 @@ use sovra_core::workflow_builder::{BUILD_IT, PlanStanding};
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowView};
 use sovra_core::workflows::{
     ActionName, AskKind, AskStep, DefinitionHash, DoStep, Edit, Input, OnExpiry, RunId,
-    SequenceRef, Slot, Step, StepId, Template, Value as Given, Who, WorkflowId,
+    SequenceRef, Slot, StartTime, Step, StepId, Template, Value as Given, When, Who, WorkflowId,
 };
 use sovra_core::{Command, Event};
 use sovra_runtime::{Client, RemoteConfig};
@@ -623,6 +623,66 @@ async fn a_phone_tries_turns_on_runs_and_answers_with_the_window_closed() {
 // ---------------------------------------------------------------------------
 // One press
 // ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_phone_is_told_when_a_workflow_with_a_set_time_starts_next() {
+    let computer = Computer::start().await;
+    let mut phone = computer.phone().await;
+    let by_hand = computer.workflow("By hand", vec![say("one")]).await;
+    let made = computer.workflow("Every morning", vec![say("one")]).await;
+    let timed = computer
+        .desk(DeskCommand::ApplyEdits {
+            id: made.id,
+            edits: vec![Edit::SetWhen {
+                when: When::AtATime {
+                    cadence: StartTime::Daily { hour: 8, minute: 0 },
+                },
+            }],
+            by: Proposer::Person,
+            from: PersonAt::ThisComputer,
+        })
+        .await;
+    let DeskEvent::Changed { view: timed, .. } = timed else {
+        panic!("the time is set: {timed:?}")
+    };
+    assert_eq!(phone.workflow(&timed.id).await.get("next_start"), None);
+    phone.puts_into_use(1, &by_hand).await;
+    phone.puts_into_use(3, &timed).await;
+
+    let one = |id: &WorkflowId| DataQuery::Workflow {
+        id: id.as_str().into(),
+        view: None,
+    };
+    let page = phone
+        .until(one(&timed.id), |page| {
+            page["workflow"].get("next_start").is_some()
+        })
+        .await;
+    let next = &page["workflow"]["next_start"];
+    let words = next.as_str().unwrap();
+    assert!(
+        words.starts_with("Next: ") && words.ends_with(" at 8:00."),
+        "{words}"
+    );
+    let list = phone.ask(DataQuery::Workflows { view: None }).await;
+    let said_of = |id: &WorkflowId| {
+        let rows = list["workflows"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["id"] == id.as_str()).unwrap();
+        row.get("next_start")
+    };
+    assert_eq!(said_of(&timed.id), Some(next));
+    assert_eq!(said_of(&by_hand.id), None);
+
+    let off = WorkflowOperation::TurnOff {
+        id: timed.id.clone(),
+    };
+    assert_eq!(phone.does(5, off).await["outcome"], "done");
+    phone
+        .until(one(&timed.id), |page| {
+            page["workflow"].get("next_start").is_none()
+        })
+        .await;
+}
 
 #[tokio::test]
 async fn one_press_is_done_once_however_often_it_is_sent() {
