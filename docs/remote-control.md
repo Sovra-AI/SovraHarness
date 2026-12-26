@@ -1302,7 +1302,7 @@ be read by name either until others are answered: say "3 more on your computer".
 | `asks` | The workflow's own question. Null when a step went wrong |
 | `trouble` | What went wrong, why, and at its end what helps to decide, all in Sovra's words. Show all of it: it can be several sentences. Null for a question of the workflow's own. Exactly one of `asks` and `trouble` is there |
 | `about` | Sovra's own description of the action the question is about, written from what is really there: the real file, the real words, the real person. With `asks`, it is what a yes lets Sovra do. With `trouble`, it is what the step was going to do, and what **Try again** does. Null when there is no such action |
-| `about.text` | The exact content, all of it. **It is never cut**. A sentence can follow about a file that Sovra looked for as it asked: `There was no file of that name in the folder "Invoices" when this was asked.` |
+| `about.text` | The exact content, all of it. **It is never cut**. A sentence can follow about a file that Sovra looked for as it asked: `There was no file of that name in the folder "Invoices" when this was asked.` With `trouble`, that look is later than the reason `trouble` gives, and the sentence says so: `Sovra looked again as it asked you this, and there was no file of that name in the folder "Invoices".` |
 | `about.places` | Every folder or address the action can reach, in full, with the part it plays |
 | `about.cannot_be_undone` | "Cannot be undone" |
 | `about.leaves_this_computer` | "Leaves this computer" |

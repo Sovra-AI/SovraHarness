@@ -122,12 +122,17 @@ const fn folder_of_its_file(action: BuiltinAction) -> Option<&'static str> {
 
 /// What a person is told beside a question about the step `covers`, when
 /// `files` says that there was no file to look at
-/// ([`FilesSeen::told`]).
-pub fn told_of_its_file(covers: &Covered, files: &FilesSeen) -> Option<String> {
+/// ([`FilesSeen::told`]). `went_wrong` when the question is what to do about
+/// that step, which was tried already.
+pub fn told_of_its_file(covers: &Covered, files: &FilesSeen, went_wrong: bool) -> Option<String> {
     let folder = BuiltinAction::named(&covers.action)
         .and_then(folder_of_its_file)
         .and_then(|input| covers.folder_called(input));
-    files.told(folder.as_deref())
+    if went_wrong {
+        files.told_after_it_went_wrong(folder.as_deref())
+    } else {
+        files.told(folder.as_deref())
+    }
 }
 
 /// What carries the file actions out on this computer.

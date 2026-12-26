@@ -192,7 +192,7 @@
           "Folder to move from: it can change things in \"/home/sam/Invoices\".",
           "Folder to move into: it can change things in \"/home/sam/Paid\"."
         ],
-        "text": "Move \"a.pdf\" from \"Invoices\" into \"Paid\". There was no file of that name in the folder \"Invoices\" when this was asked."
+        "text": "Move \"a.pdf\" from \"Invoices\" into \"Paid\". Sovra looked again as it asked you this, and there was no file of that name in the folder \"Invoices\"."
       },
       "answer": {
         "choices": [
@@ -225,5 +225,5 @@
       "you_may_answer": true
     }
   ],
-  "view": "c01dde970fda8233"
+  "view": "5cfca51c6232bbae"
 }

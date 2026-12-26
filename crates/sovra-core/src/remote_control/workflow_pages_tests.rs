@@ -10,11 +10,11 @@ use crate::workflow_desk::{
 };
 use crate::workflow_runs::{CoveredRow, EverythingStopped, MAX_RUNS_SHOWN};
 use crate::workflows::{
-    ActionName, ActionOutcome, Answer, AskKind, AskStep, Choice, Comparison, DoStep, Edit, Effect,
-    FileSeen, FilesSeen, FormField, IfStep, Input, JournalEntry, OnExpiry, OpenWait, Outcome,
-    Reference, RunEvent, RunState, StartedBy, Step, StepPlanned, StepState, StopStep, Template,
-    TriggerEventId, Value, WaitFor, WaitId, WaitStep, WouldKind, builtin_actions, fold, next,
-    run_view, start, start_trial, trial_notes, trial_result, wake_at,
+    ActionName, ActionOutcome, Answer, AskKind, AskStep, AttemptOutcome, Choice, Comparison,
+    DoStep, Edit, Effect, FileSeen, FilesSeen, FormField, IfStep, Input, JournalEntry, OnExpiry,
+    OpenWait, Outcome, Reference, RunEvent, RunState, StartedBy, Step, StepPlanned, StepState,
+    StopStep, Template, TriggerEventId, Value, WaitFor, WaitId, WaitStep, WouldKind,
+    builtin_actions, fold, next, run_view, start, start_trial, trial_notes, trial_result, wake_at,
 };
 
 const AT: Timestamp = Timestamp(1_765_350_000_000);
@@ -1210,7 +1210,7 @@ impl Carried {
     }
 
     /// A question about a step that works on a file is asked once Sovra has
-    /// looked at the file. It is there until the step could not find it.
+    /// looked at the file. It is there unless the step could not find it.
     fn having_looked(&self, effect: Effect) -> Effect {
         let state = self.state();
         let Effect::OpenWait { wait } = &effect else {
@@ -1219,12 +1219,15 @@ impl Carried {
         let Some(covers) = state.to_look_at(wait) else {
             return effect;
         };
-        let file = if state.attempts(&covers.step).is_empty() {
+        let not_found = state.attempts(&covers.step).last().is_some_and(|tried| {
+            matches!(&tried.outcome, Some(AttemptOutcome::Failed { reason }) if reason == NO_SUCH_FILE)
+        });
+        let file = if not_found {
+            FileSeen::NotThere
+        } else {
             FileSeen::There {
                 mark: "first".into(),
             }
-        } else {
-            FileSeen::NotThere
         };
         let files = FilesSeen {
             file: Some(file),

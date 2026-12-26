@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use sovra_core::workflow_files::WorkflowFiles as _;
+use sovra_core::workflow_files::{WorkflowFiles as _, told_of_its_file};
 use sovra_core::workflows::{Covered, FileSeen, FilesSeen, Occurrence, StepId};
 
 use super::*;
@@ -101,6 +101,36 @@ fn a_look_finds_what_is_in_the_file_and_in_the_one_it_would_replace() {
     assert_eq!(
         did_not_happen(desk.files.already_happened(&replace)),
         NEVER_STARTED
+    );
+}
+
+/// Sovra wrote down why it cannot tell, was closed, and asks once it is open
+/// again. The file was taken away in between.
+#[test]
+fn a_question_about_a_move_nobody_knows_of_never_says_two_things_at_once() {
+    let desk = an_invoice();
+    let moving = the_move(&desk, 1);
+    desk.files.faults.crash_at(Point::BeforePlace);
+    cannot_tell(desk.run(&moving));
+    desk.write("Archive", "a.pdf", b"invoice 93");
+    let reason = cannot_tell(desk.restarted().already_happened(&moving));
+    assert!(
+        reason.ends_with("\"a.pdf\" is in both \"Inbox\" and \"Archive\"."),
+        "{reason}"
+    );
+    let told = || {
+        let files = look(&desk, &moving).expect("a move works on a file");
+        told_of_its_file(&covered(&moving), &files, true)
+    };
+    // Asked right after it, the file is there, and nothing more is said.
+    assert_eq!(told(), None);
+    fs::remove_file(desk.path("Inbox").join("a.pdf")).expect("somebody takes it away");
+    assert_eq!(
+        told().as_deref(),
+        Some(
+            "Sovra looked again as it asked you this, and there was no file of that name in the \
+             folder \"Inbox\"."
+        )
     );
 }
 

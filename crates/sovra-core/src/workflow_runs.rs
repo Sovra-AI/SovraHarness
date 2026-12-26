@@ -938,6 +938,7 @@ impl QuestionRow {
                 }
             }
         };
+        let went_wrong = matches!(kind, QuestionKind::Decision { .. });
         Self {
             run: open.run.clone(),
             workflow: open.workflow.clone(),
@@ -950,7 +951,7 @@ impl QuestionRow {
                     .wait
                     .files
                     .as_ref()
-                    .and_then(|files| told_of_its_file(covered, files))
+                    .and_then(|files| told_of_its_file(covered, files, went_wrong))
                 {
                     Some(told) => format!("{}. {told}", covered.words(catalogue)),
                     None => covered.words(catalogue),
