@@ -395,6 +395,7 @@ mod tests {
                 });
             for output in [
                 response("```json\n{}\n```"),
+                response(&VALID.replace("I live in Lisbon", "I live in Rome")),
                 response(&VALID.replace("\"replaces\":null", "\"replaces\":\"fact:unknown\"")),
                 response(&"x".repeat(MAX_MEMORY_OUTPUT_BYTES + 1)),
                 truncated,
@@ -410,18 +411,6 @@ mod tests {
                 harness.memory_output = OutputMode::JsonSchema;
                 assert!(harness.extract_memories(&source(), &[]).await.is_err());
             }
-            // An invented quote leaves nothing to keep, and asking again changes nothing.
-            let invented = VALID.replace("I live in Lisbon", "I live in Rome");
-            let model = Arc::new(Model {
-                response: response(&invented),
-                requests: Mutex::new(Vec::new()),
-            });
-            let harness =
-                AdkHarness::with_llm_and_tools(&AgentConfig::default(), model, Vec::new()).unwrap();
-            assert_eq!(
-                harness.extract_memories(&source(), &[]).await.unwrap(),
-                Vec::new()
-            );
         });
     }
 
@@ -434,10 +423,7 @@ mod tests {
                     "complete structured output",
                 ),
                 (
-                    VALID.replace(
-                        "[\"Lisbon\"]",
-                        &format!("[\"private-fixture{}\"]", "x".repeat(256)),
-                    ),
+                    VALID.replace("I live in Lisbon", "private-fixture-quote"),
                     "bounded user-authored evidence",
                 ),
                 (

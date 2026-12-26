@@ -403,6 +403,13 @@ fn assistant_fixture() -> Fixture {
 }
 
 fn assistant_fixture_with_gate(gate: Option<Arc<Mutex<mpsc::Receiver<()>>>>) -> Fixture {
+    assistant_fixture_answering(gate, || "Fixture answer.".into())
+}
+
+fn assistant_fixture_answering(
+    gate: Option<Arc<Mutex<mpsc::Receiver<()>>>>,
+    answer: impl Fn() -> String + Send + Sync + 'static,
+) -> Fixture {
     Fixture::with_server(Server::new(move |request| {
         if request.path == "/v1/models" {
             return Reply::json(&json!({"data":[{"id":"memory-fixture"}]}));
@@ -414,7 +421,7 @@ fn assistant_fixture_with_gate(gate: Option<Arc<Mutex<mpsc::Receiver<()>>>>) -> 
         }
         let mut body = format!(
             "data: {}\n\n",
-            json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"memory-fixture","choices":[{"index":0,"delta":{"role":"assistant","content":"Fixture answer."},"finish_reason":null}]})
+            json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"memory-fixture","choices":[{"index":0,"delta":{"role":"assistant","content":answer()},"finish_reason":null}]})
         );
         let end = format!(
             "data: {}\n\ndata: [DONE]\n\n",
@@ -730,7 +737,12 @@ fn visible_turn(driver: &mut Driver, workspace: &mut sovra_core::WorkspaceState,
 #[test]
 fn linked_helper_recall_survives_restart_and_ancestor_withdrawal_removes_only_its_descendants() {
     for team in [false, true] {
-        let fixture = assistant_fixture();
+        // Numbered, because only the latest of the same sentence is sent along.
+        let answers = std::sync::atomic::AtomicUsize::new(1);
+        let fixture = assistant_fixture_answering(None, move || {
+            let number = answers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            format!("Fixture answer {number}.")
+        });
         let mut driver = fixture.start();
         let mut workspace = sovra_core::WorkspaceState::new_at(89, sovra_core::Timestamp(100));
         let prompt = if team {
@@ -742,7 +754,7 @@ fn linked_helper_recall_survives_restart_and_ancestor_withdrawal_removes_only_it
         let first = workspace
             .messages
             .iter()
-            .find(|m| m.text == "Fixture answer.")
+            .find(|m| m.text.starts_with("Fixture answer"))
             .unwrap()
             .source
             .clone()
@@ -764,7 +776,7 @@ fn linked_helper_recall_survives_restart_and_ancestor_withdrawal_removes_only_it
             .messages
             .iter()
             .rev()
-            .find(|m| m.text == "Fixture answer.")
+            .find(|m| m.text.starts_with("Fixture answer"))
             .unwrap()
             .source
             .clone()

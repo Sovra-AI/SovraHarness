@@ -1358,6 +1358,7 @@ mod tests {
 
     #[test]
     fn the_size_of_a_model_decides_where_its_note_stands() {
+        use NotePlace::{BeforeConversation, BeforeMessage};
         use sovra_core::models::ProviderKind;
         let place = |authentication, size: Option<&str>| {
             let mut connection = ModelConnection::new("local", ProviderKind::Ollama);
@@ -1368,7 +1369,6 @@ mod tests {
             };
             NotePlace::for_model(&connection, &model)
         };
-        use NotePlace::{BeforeConversation, BeforeMessage};
         assert_eq!(
             place(Authentication::None, Some("7.6B")),
             BeforeConversation

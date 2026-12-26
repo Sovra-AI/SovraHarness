@@ -369,14 +369,16 @@ pub fn parse_memory_candidates(
 /// As [`parse_memory_candidates`], for details proposed for the first time: one that does
 /// not quote the message is left out and the others stay. Seen live: a small AI closed a
 /// quote with a full stop where the message had a comma, and every detail in the message was
-/// asked for three times and lost.
+/// asked for three times and lost. When none of them quotes the message it is an error, so the
+/// person sees that nothing was saved.
 pub fn parse_proposed_memories(
     source: &Episode,
     output: &str,
     known: &[FactId],
 ) -> Result<Vec<MemoryCandidate>, MemoryError> {
-    let mut proposed = parse_output(output)?;
-    proposed.retain_mut(|candidate| {
+    let proposed = parse_output(output)?;
+    let mut kept = proposed.clone();
+    kept.retain_mut(|candidate| {
         if !source.content.contains(&candidate.evidence) {
             candidate.evidence = candidate
                 .evidence
@@ -385,7 +387,8 @@ pub fn parse_proposed_memories(
         }
         !candidate.evidence.is_empty() && source.content.contains(&candidate.evidence)
     });
-    checked(source, proposed, known)
+    let memories = if kept.is_empty() { proposed } else { kept };
+    checked(source, memories, known)
 }
 
 fn parse_output(output: &str) -> Result<Vec<MemoryCandidate>, MemoryError> {
@@ -601,9 +604,11 @@ mod output_tests {
         );
         assert!(kept.iter().all(|memory| memory.validate(&source).is_ok()));
         assert_eq!(
-            parse_proposed_memories(&source, &proposed(&["Ana lives in Rome"]), &[]).unwrap(),
+            parse_proposed_memories(&source, &proposed(&[]), &[]).unwrap(),
             Vec::new()
         );
+        // With nothing left to keep, the person is told instead of the detail going quietly.
+        assert!(parse_proposed_memories(&source, &proposed(&["Ana lives in Rome"]), &[]).is_err());
         // Choosing between details already found stays all or nothing.
         assert!(parse_memory_candidates(&source, &output, &[]).is_err());
         assert!(parse_proposed_memories(&source, "Nothing to add.", &[]).is_err());

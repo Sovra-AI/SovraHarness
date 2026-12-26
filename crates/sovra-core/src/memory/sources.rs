@@ -479,16 +479,11 @@ mod review_tests {
         let user = EpisodeKind::UserMessage;
         let sources = || {
             [
-                evidence(
-                    "asked",
-                    user.clone(),
-                    "Which of the two cities is larger?",
-                    1,
-                ),
-                evidence("old", user.clone(), "I moved to Rome.", 2),
-                evidence("new", user.clone(), "i moved to rome", 5),
+                evidence("asked", user, "Which of the two cities is larger?", 1),
+                evidence("old", user, "I moved to Rome.", 2),
+                evidence("new", user, "i moved to rome", 5),
                 evidence("reply", EpisodeKind::AgentMessage, "I moved to Rome.", 3),
-                evidence("other", user.clone(), "I moved to Paris.", 4),
+                evidence("other", user, "I moved to Paris.", 4),
             ]
         };
         let ids = |asked| {
