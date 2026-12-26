@@ -68,19 +68,23 @@ pub(crate) enum NotePlace {
     BeforeMessage,
 }
 
-impl NotePlace {
-    /// 7B and 30B were measured; the line between them is a guess on the side of the
-    /// better answer.
-    const SMALL_BILLIONS: f64 = 20.0;
+/// 7B and 30B were measured; the line between them is a guess on the side of the better
+/// answer.
+const SMALL_BILLIONS: f64 = 20.0;
 
+/// Whether this AI is a small one, which needs some things put to it more plainly.
+pub(crate) fn is_small(connection: &ModelConnection, model: &ModelInfo) -> bool {
+    sovra_core::parse_params_billions(model.parameter_size.as_deref()).map_or(
+        // A server that asks for no key is on this computer or beside it, and seldom
+        // says how large its models are.
+        connection.authentication == Authentication::None,
+        |billions| billions < SMALL_BILLIONS,
+    )
+}
+
+impl NotePlace {
     pub(crate) fn for_model(connection: &ModelConnection, model: &ModelInfo) -> Self {
-        let small = sovra_core::parse_params_billions(model.parameter_size.as_deref()).map_or(
-            // A server that asks for no key is on this computer or beside it, and seldom
-            // says how large its models are.
-            connection.authentication == Authentication::None,
-            |billions| billions < Self::SMALL_BILLIONS,
-        );
-        if small {
+        if is_small(connection, model) {
             Self::BeforeConversation
         } else {
             Self::BeforeMessage

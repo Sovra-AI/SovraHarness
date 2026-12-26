@@ -124,6 +124,12 @@ Every field in the example must have the shown type; use null for absent referen
 Return all qualifying items in this chunk, at most 32 items; content/evidence at most 2048 bytes each. valid_at is a Unix millisecond timestamp \
 only when a real-world date is explicit and unambiguous; otherwise null. These are interpretations, not confirmed facts.";
 
+/// Added for a small AI, last, where it heeds it. Of 20 plain questions qwen2.5-coder 7B
+/// took 9 for facts ("Can I eat peanuts?": "user can eat peanuts") and 1 with this; of 14
+/// messages with a real detail it then missed 1 instead of none. qwen3-coder 30B took no
+/// question for a fact, and missed one more detail with this than its 2 without.
+const ASKS_NOTHING: &str = " A question states nothing: when the source only asks something, return an empty memories array, and never answer the question.";
+
 impl AdkHarness {
     /// No tools, session mutations, provider history or assistant transcript enter this request.
     pub async fn extract_memories(
@@ -208,6 +214,8 @@ impl AdkHarness {
             format!(
                 "{INSTRUCTION} Reconciliation phase: return every extracted_candidates item in its original order, with content, evidence, entities and valid_at unchanged. Only replaces and same_as may change. Use same_as only when the entities and date already match. Do not add or omit candidates."
             )
+        } else if self.small {
+            format!("{INSTRUCTION}{ASKS_NOTHING}")
         } else {
             INSTRUCTION.to_owned()
         };
@@ -374,6 +382,39 @@ mod tests {
                 request.config.as_ref().unwrap().max_output_tokens,
                 Some(8192)
             );
+        });
+    }
+
+    #[test]
+    fn only_a_small_model_is_told_once_more_that_a_question_states_nothing() {
+        futures::executor::block_on(async {
+            for small in [false, true] {
+                let model = Arc::new(Model {
+                    response: response(VALID),
+                    requests: Mutex::new(Vec::new()),
+                });
+                let mut harness = AdkHarness::with_llm_and_tools(
+                    &AgentConfig::default(),
+                    model.clone(),
+                    Vec::new(),
+                )
+                .unwrap();
+                harness.small = small;
+                let found = harness.extract_memories(&source(), &[]).await.unwrap();
+                harness
+                    .reconcile_memories(&source(), &found, &[])
+                    .await
+                    .unwrap();
+                let told = model
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|request| format!("{:?}", request.contents).contains(ASKS_NOTHING.trim()))
+                    .collect::<Vec<_>>();
+                // Choosing between details already found asks nothing about the message.
+                assert_eq!(told, [small, false]);
+            }
         });
     }
 

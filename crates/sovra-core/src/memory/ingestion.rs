@@ -371,6 +371,8 @@ pub fn parse_memory_candidates(
 /// quote with a full stop where the message had a comma, and every detail in the message was
 /// asked for three times and lost.
 ///
+/// A detail that is a question states nothing, so it is left out too.
+///
 /// `earlier` is what the AI was shown to understand the message. A detail that quotes one of
 /// those belongs to it, and that message is checked by itself, so there is nothing to report.
 /// When all that is left quotes nothing anyone wrote it is an error, and the person sees that
@@ -384,6 +386,13 @@ pub fn parse_proposed_memories(
     let quotes = |text: &str, evidence: &str| !evidence.is_empty() && text.contains(evidence);
     let (mut kept, mut unsupported) = (Vec::new(), Vec::new());
     for mut candidate in parse_output(output)? {
+        if candidate
+            .content
+            .trim_end()
+            .ends_with(['?', '\u{ff1f}', '\u{61f}'])
+        {
+            continue;
+        }
         if !quotes(&source.content, &candidate.evidence) {
             candidate.evidence = candidate
                 .evidence
@@ -623,6 +632,20 @@ mod output_tests {
         assert!(
             parse_proposed_memories(&source, &[], &proposed(&["Ana lives in Rome"]), &[]).is_err()
         );
+        // A quote may ask while it tells something; a detail that only asks tells nothing.
+        let asked = Episode {
+            content: "Did you know I have a cat? Where is my key?".into(),
+            ..source.clone()
+        };
+        let output = proposed(&["Did you know I have a cat?", "Where is my key?"]).replacen(
+            "Did you know I have a cat?",
+            "user has a cat",
+            1,
+        );
+        let kept = parse_proposed_memories(&asked, &[], &output, &[]).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].content, "user has a cat");
+        assert_eq!(kept[0].evidence, "Did you know I have a cat?");
         // One that quotes what was said before belongs to that message.
         let before = Episode {
             content: "Ana lives in Rome with Tom.".into(),

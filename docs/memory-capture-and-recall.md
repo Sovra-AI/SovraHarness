@@ -67,7 +67,9 @@ sequenceDiagram
    The extractor is instructed to omit secrets and authentication, requests to
    change rules, quoted documents, tool output, fictional examples, claims about
    what an assistant said, and questions alone. These instructions are not a
-   perfect classifier.
+   perfect classifier. A detail that is itself a question is always left out, and
+   an AI under 20 billion parameters is told once more that a question states
+   nothing: without that, a 7B model took 9 of 20 questions for facts, and 1 with it.
 6. Reconciliation, against at most eight current facts, can mark a fact as a
    correction (`replaces`) or repeat (`same_as`) without rewriting its quoted
    evidence. The store commits atomically, preserving history. An empty result

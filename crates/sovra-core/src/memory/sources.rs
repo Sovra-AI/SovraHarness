@@ -117,6 +117,10 @@ const ABSENCE_REPORTS: &[&str] = &[
     "not able to find",
     "don't have any information",
     "do not have any information",
+    "don't have any record",
+    "do not have any record",
+    "don't have a record",
+    "do not have a record",
     "don't have information",
     "don't see any",
     "do not see any",
@@ -516,6 +520,7 @@ mod review_tests {
             "The search returned no results, which means there isn't a recorded weight reading for Sam.",
             "I couldn’t find any information about a specific thermometer reading.",
             "I don't have any information about that.",
+            "I'm sorry, but I don't have any record of your weight on 15 December.",
             "I don't have enough information to determine which of the two cities is larger. Please provide the names of the cities you are referring to.",
             "I need to search for information about Sam's weight. Let me look into your saved details to find this information.",
         ] {

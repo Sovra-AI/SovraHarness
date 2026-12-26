@@ -19,3 +19,5 @@
   showed a fault under **About you**.
 - **A chosen AI follows what its service says about it.** New abilities or a larger
   memory counted only after Sovra was opened again.
+- **A small AI no longer takes your questions for facts.** "Can I eat peanuts?" could be
+  saved as "user can eat peanuts".
