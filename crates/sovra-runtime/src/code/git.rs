@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sovra_core::code::bring_in;
+use sovra_core::code::git_map::{HISTORY_LIMIT, Repository};
 use sovra_core::code::starting_point::{self, NoCopy};
 use sovra_core::code::{
     FileChange, FileState, GitStatus, GitWorktree, MAX_REVIEW_FILES, alternative_worktree_folder,
@@ -262,19 +263,22 @@ pub(super) async fn checkout_status(dir: &Path) -> Result<Option<GitStatus>, Str
 pub(super) async fn overview(
     dir: &Path,
     checkouts: &[String],
-) -> Result<Option<sovra_core::code::git_map::Repository>, String> {
+) -> Result<Option<Repository>, String> {
     tokio::time::timeout(QUICK, read_overview(dir, checkouts))
         .await
         .map_err(|_| "Checking the worktrees took too long. Try refreshing.".to_owned())?
 }
 
-async fn read_overview(
-    dir: &Path,
-    checkouts: &[String],
-) -> Result<Option<sovra_core::code::git_map::Repository>, String> {
-    use sovra_core::code::git_map::Repository;
-    const LOCAL: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1")];
-    let root = git_with(dir, LOCAL, &["rev-parse", "--show-toplevel"], QUICK).await?;
+// A partial clone can otherwise start a fetch while walking commits. Disallow
+// transports even on Git versions which do not recognize GIT_NO_LAZY_FETCH.
+const MAP_ENV: &[(&str, &str)] = &[
+    ("GIT_NO_LAZY_FETCH", "1"),
+    ("GIT_ALLOW_PROTOCOL", ""),
+    ("GIT_NO_REPLACE_OBJECTS", "1"),
+];
+
+async fn read_overview(dir: &Path, checkouts: &[String]) -> Result<Option<Repository>, String> {
+    let root = git_with(dir, MAP_ENV, &["rev-parse", "--show-toplevel"], QUICK).await?;
     if not_a_repository(&root) {
         return Ok(None);
     }
@@ -282,65 +286,120 @@ async fn read_overview(
         return Err(failure(&root));
     }
     let root = root.stdout.strip_suffix('\n').unwrap_or(&root.stdout);
-    let listed = git_with(
-        dir,
-        LOCAL,
-        &["worktree", "list", "--porcelain", "-z"],
-        QUICK,
-    )
-    .await?;
+    let (listed, refs) = tokio::try_join!(
+        git_with(
+            dir,
+            MAP_ENV,
+            &["worktree", "list", "--porcelain", "-z"],
+            QUICK
+        ),
+        git_with(
+            dir,
+            MAP_ENV,
+            &[
+                "for-each-ref",
+                "--count=10001",
+                "--format=%(refname:lstrip=2)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream:track,nobracket)%00%(subject)",
+                "refs/heads/",
+            ],
+            QUICK
+        ),
+    )?;
     if !listed.success {
         return Err(failure(&listed));
     }
-    let refs = git_with(dir, LOCAL, &[
-        "for-each-ref", "--count=10001",
-        "--format=%(refname:lstrip=2)%00%(objectname:short=8)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(subject)",
-        "refs/heads/",
-    ], QUICK).await?;
     if !refs.success {
         return Err(failure(&refs));
     }
     let mut repo = Repository::parse(root, &listed.stdout, &refs.stdout)?;
+    let has_commits = repo.rows.first().is_some_and(|row| row.commit.is_some());
+    let (log, ()) = tokio::join!(
+        recent_history(dir, has_commits.then_some("HEAD"), HISTORY_LIMIT),
+        check_worktrees(dir, checkouts, &mut repo)
+    );
+    if let Some(log) = log {
+        repo.set_history(&log);
+    }
+    Ok(Some(repo))
+}
+
+async fn recent_history(dir: &Path, revision: Option<&str>, limit: usize) -> Option<String> {
+    let revision = revision?;
+    // Keep real parent IDs, including those outside the displayed window.
+    // Ignore local display settings, notes, mailmap and signature programs.
+    let log = git_with(
+        dir,
+        MAP_ENV,
+        &[
+            "log",
+            &format!("--max-count={limit}"),
+            "--topo-order",
+            "--no-patch",
+            "--no-show-signature",
+            "--no-notes",
+            "--no-use-mailmap",
+            "--no-color",
+            "--no-decorate",
+            "-z",
+            "--format=%H%x00%P%x00%an%x00%ai%x00%s",
+            "--end-of-options",
+            revision,
+            "--",
+        ],
+        // Slow or missing history must not prevent using the map.
+        Duration::from_secs(5),
+    )
+    .await
+    .ok()?;
+    log.success.then_some(log.stdout)
+}
+
+async fn check_worktrees(dir: &Path, checkouts: &[String], repo: &mut Repository) {
+    use futures::StreamExt as _;
+
     // One checkout may contain many agents. Query it just once and cap how
     // many separate status calls even a very large project can require.
-    let mut remaining = 24;
+    let opened: std::collections::HashSet<_> = checkouts.iter().map(Path::new).collect();
+    let mut checks = Vec::new();
     for (index, row) in repo.rows.iter_mut().take(repo.worktrees).enumerate() {
         let Some(tree) = &row.worktree else { continue };
         let folder = if index == 0 {
             dir
-        } else if let Some(known) = checkouts
-            .iter()
-            .find(|known| Path::new(known) == Path::new(&tree.path))
-        {
-            Path::new(known)
+        } else if let Some(&known) = opened.get(Path::new(&tree.path)) {
+            known
         } else {
             continue;
         };
-        if remaining == 0 {
+        checks.push(async move {
+            let status = git_with(
+                folder,
+                MAP_ENV,
+                &[
+                    "-c",
+                    "core.fsmonitor=false",
+                    "status",
+                    "--porcelain=v2",
+                    "--branch",
+                    "--ignore-submodules=none",
+                    "--untracked-files=all",
+                    "-z",
+                ],
+                QUICK,
+            )
+            .await;
+            match status {
+                Ok(output) if output.success => row.set_status(GitStatus::parse(&output.stdout)),
+                _ => row.changes = Some("Couldn’t check local changes".to_owned()),
+            }
+        });
+        if checks.len() == 24 {
             break;
         }
-        remaining -= 1;
-        let status = git_with(
-            folder,
-            LOCAL,
-            &[
-                "-c",
-                "core.fsmonitor=false",
-                "status",
-                "--porcelain=v2",
-                "--branch",
-                "--untracked-files=all",
-                "-z",
-            ],
-            QUICK,
-        )
-        .await;
-        match status {
-            Ok(output) if output.success => row.set_status(&GitStatus::parse(&output.stdout)),
-            _ => row.changes = Some("Couldn’t check local changes".to_owned()),
-        }
     }
-    Ok(Some(repo))
+    // A small parallel window keeps independent checkouts responsive without
+    // starting dozens of competing index scans. Dropping the request stops all.
+    let mut pending = futures::stream::iter(checks).buffer_unordered(3);
+    while pending.next().await.is_some() {}
 }
 
 /// The files in the copy at `folder` that the project it was copied from does not

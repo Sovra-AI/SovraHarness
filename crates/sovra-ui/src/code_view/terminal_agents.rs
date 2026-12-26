@@ -200,23 +200,32 @@ impl CodeView {
             .flex_wrap()
             .min_w_0()
             .child(
-                design::button("code-terminal-settings", "Connections", cx)
-                    .icon(IconName::Bot)
-                    .ghost()
-                    .tooltip("Connect coding helpers and review approvals")
-                    .selected(self.terminals.settings)
-                    .toggled(self.terminals.settings)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        if crate::remote_control_view::is_remote_input(cx) {
-                            return;
-                        }
-                        view.terminals.settings = !view.terminals.settings;
-                        if view.terminals.settings {
-                            view.look_for_helpers(cx);
-                        }
-                        view.terminals.confirm = None;
-                        cx.notify();
-                    })),
+                design::button(
+                    "code-terminal-settings",
+                    if self.width_class == design::WidthClass::Compact {
+                        ""
+                    } else {
+                        "Connections"
+                    },
+                    cx,
+                )
+                .accessibility_label("Connections")
+                .icon(IconName::Bot)
+                .ghost()
+                .tooltip("Connect coding helpers and review approvals")
+                .selected(self.terminals.settings)
+                .toggled(self.terminals.settings)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    if crate::remote_control_view::is_remote_input(cx) {
+                        return;
+                    }
+                    view.terminals.settings = !view.terminals.settings;
+                    if view.terminals.settings {
+                        view.look_for_helpers(cx);
+                    }
+                    view.terminals.confirm = None;
+                    cx.notify();
+                })),
             )
             .child(
                 design::button("code-terminal-refresh", "", cx)

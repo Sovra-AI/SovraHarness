@@ -309,8 +309,8 @@ struct Snapshot {
     projects: Vec<sovra_core::code::projects::ProjectEntry>,
     here: Option<agents::Here>,
     summary_all: String,
-    /// Provider history is visible in Sessions, without keeping a project open.
-    saved_by_project: HashMap<String, usize>,
+    external: session_list::Totals,
+    families: std::rc::Rc<session_list::family::Index>,
     files: Vec<String>,
     sandboxed: bool,
     loaded: bool,
@@ -375,6 +375,7 @@ enum Page {
     /// Every agent at a glance.
     Agents,
     Git,
+    Terminal,
     /// Say what a new agent should do.
     New,
 }
@@ -463,6 +464,7 @@ pub(crate) struct CodeView {
     panels: OpenPanels,
     page: Page,
     git_map: git_map::View,
+    terminal_page: console::TerminalPage,
     terminals: terminal_agents::View,
     overview: session_list::View,
     /// The list of agents: `None` follows the room there is, `Some` is the person's
@@ -981,6 +983,7 @@ impl CodeView {
             pin: Pin::default(),
             reading: None,
             places: HashMap::new(),
+            terminal_page: console::TerminalPage::default(),
             console_focus: cx.focus_handle(),
             console_cols: 0,
             picks: BTreeMap::new(),
@@ -1071,7 +1074,7 @@ impl CodeView {
             .cloned()
     }
 
-    fn snapshot(&self, cx: &App) -> Snapshot {
+    fn snapshot(&mut self, cx: &App) -> Snapshot {
         let shell = self
             .shell
             .upgrade()
@@ -1091,30 +1094,17 @@ impl CodeView {
                 || default_model.clone(),
                 |key| sovra_core::code::code_model_words(Some(key), None, models),
             );
-        let board = state.project_board();
         let mut projects = state.project_entries();
-        let mut saved_by_project = HashMap::new();
-        // Archived work has its own list. Only saved provider sessions need
-        // adding to the existing project totals.
-        let mut saved_all = 0;
-        let mut live = 0;
-        for agent in session_list::roots(&state.board.terminal.agents) {
-            if agent.saved {
-                saved_all += 1;
-            } else {
-                live += 1;
-            }
-            if let Some(project) = projects
-                .iter_mut()
-                .find(|entry| sovra_core::code::projects::same(&entry.folder, &agent.project))
-            {
-                if agent.saved {
-                    *saved_by_project.entry(project.folder.clone()).or_default() += 1;
-                } else {
-                    project.agents += 1;
-                    project.needs_you += usize::from(terminal_agents::needs_input(agent));
-                }
-            }
+        let current = state.current_project().filter(|_| !state.all_projects());
+        let families = session_list::family::Index::for_project(
+            &mut self.overview.index,
+            &state.board.terminal,
+            current.as_deref(),
+        );
+        for project in &mut projects {
+            let counts = families.for_folder(&project.folder);
+            project.agents += counts.live;
+            project.needs_you += counts.waiting;
         }
         let here = if state.all_projects() {
             Some(agents::Here::All)
@@ -1171,12 +1161,13 @@ impl CodeView {
                 .as_ref()
                 .is_none_or(|session| state.is_here(&session.id)),
             active,
-            rows: agents::rows(state, &board, shell.read(cx).models_state(cx)),
-            terminal: board.terminal,
+            rows: agents::rows(state, current.as_deref(), models),
+            terminal: families.terminal.clone(),
             projects,
             here,
-            summary_all: agents::summary_everywhere(&state.board, live, saved_all),
-            saved_by_project,
+            summary_all: agents::summary_everywhere(&state.board, families.all),
+            external: families.here,
+            families,
             sandboxed: state.sandboxed,
             loaded: state.loaded,
             error: state.error.clone(),
@@ -1585,6 +1576,7 @@ impl CodeView {
             }
             CodeEvent::ModeChanged { .. }
             | CodeEvent::ModelChanged { .. }
+            | CodeEvent::SubagentCounts(_)
             | CodeEvent::ModelInUse { .. }
             | CodeEvent::LanguageChanged { .. }
             | CodeEvent::ThinkingChanged { .. }
@@ -3089,6 +3081,7 @@ impl CodeView {
         let t = design::tokens(cx);
         match self.page {
             Page::Git => return self.git_map_page(snapshot, window, cx),
+            Page::Terminal => return self.terminal_page(snapshot, window, cx),
             Page::Agents => return self.agents_page(snapshot, window, cx),
             Page::New => return self.new_agent_page(snapshot, window, cx),
             Page::Start | Page::Session => {}
@@ -3208,6 +3201,7 @@ impl CodeView {
             .gap(t.space.large)
             .p(t.space.large)
             .child(self.transcript(&session, transcript, window, cx))
+            .children(transcript.and_then(|log| self.delegated_tasks(&session.id, log, cx)))
             .children(self.shell.upgrade().and_then(|shell| {
                 let artifact = shell
                     .read(cx)
@@ -3456,7 +3450,7 @@ impl CodeView {
                     .gap(t.space.small)
                     .child({
                         let id = id.clone();
-                        design::button("code-more-console", "Terminal", cx)
+                        design::button("code-more-console", "Session terminal", cx)
                             .ghost()
                             .icon(IconName::SquareTerminal)
                             .accessibility_label("Terminal: your own shell in the project folder")
@@ -4923,11 +4917,7 @@ impl CodeView {
             .child(
                 design::button(
                     "code-toggle-sessions",
-                    if compact && session.is_some() {
-                        ""
-                    } else {
-                        "Projects"
-                    },
+                    if compact { "" } else { "Projects" },
                     cx,
                 )
                 .ghost()
@@ -4940,10 +4930,12 @@ impl CodeView {
                 .tooltip("Switch projects or add a project folder")
                 .selected(rail)
                 .toggled(rail)
-                .children(badge(cx).filter(|_| compact))
+                .children(badge(cx).filter(|_| tight))
                 .on_click(cx.listener(|view, _, _, cx| view.toggle_rail(cx))),
             );
-        if !compact && self.page != Page::Start && !rail {
+        // On smaller windows Projects already contains New project. Keep
+        // the remaining tabs and New session together on one line.
+        if self.width_class.fits_detail_pane() && self.page != Page::Start && !rail {
             bar = bar.child(
                 design::button("code-new-project", "New project", cx)
                     .ghost()
@@ -4953,53 +4945,63 @@ impl CodeView {
             );
         }
         // A narrow bar keeps project switching visible. The list has New session.
-        if !compact {
+        if !compact || session.is_none() {
             bar = bar.child(
-                design::button("code-agents-open", "Sessions", cx)
-                    .ghost()
-                    .icon(IconName::LayoutGrid)
-                    .accessibility_label(agents::summary(snapshot).map_or_else(
-                        || "Sessions".to_owned(),
-                        |summary| format!("Sessions: {summary}"),
-                    ))
-                    .tooltip("What every session is doing")
-                    .selected(self.page == Page::Agents)
-                    .toggled(self.page == Page::Agents)
-                    .children(badge(cx))
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        // Back to the open agent only when it is one of this
-                        // project's; render keeps another project's off screen.
-                        if view.page == Page::Agents {
-                            view.page = Page::Session;
-                            cx.notify();
-                        } else {
-                            view.show_agents(cx);
-                        }
-                    })),
+                design::button(
+                    "code-agents-open",
+                    if compact { "" } else { "Sessions" },
+                    cx,
+                )
+                .ghost()
+                .icon(IconName::LayoutGrid)
+                .accessibility_label(agents::summary(snapshot).map_or_else(
+                    || "Sessions".to_owned(),
+                    |summary| format!("Sessions: {summary}"),
+                ))
+                .tooltip("What every session is doing")
+                .selected(self.page == Page::Agents)
+                .toggled(self.page == Page::Agents)
+                .children(badge(cx))
+                .on_click(cx.listener(|view, _, window, cx| {
+                    // The tab always starts at providers. Back inside a conversation
+                    // keeps the provider, filters and position in the list.
+                    view.overview.clear(window, cx);
+                    view.show_agents(cx);
+                })),
             );
         }
         bar = bar.child(
+            design::button("code-git-map", if compact { "" } else { "Git" }, cx)
+                .ghost()
+                .icon(IconName::GitBranch)
+                .accessibility_label("Git")
+                .tooltip("See this project’s branches and worktrees")
+                .selected(self.page == Page::Git)
+                .toggled(self.page == Page::Git)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    if view.page != Page::Git {
+                        view.show_git_map(cx);
+                    }
+                })),
+        );
+        bar = bar.child(
             design::button(
-                "code-git-map",
-                if compact && session.is_some() {
+                "code-terminal-tab",
+                if compact || (session.is_some() && wordless) {
                     ""
                 } else {
-                    "Git"
+                    "Terminal"
                 },
                 cx,
             )
             .ghost()
-            .icon(IconName::GitBranch)
-            .accessibility_label("Git")
-            .tooltip("See this project’s branches and worktrees")
-            .selected(self.page == Page::Git)
-            .toggled(self.page == Page::Git)
-            .on_click(cx.listener(|view, _, _, cx| {
-                if view.page == Page::Git {
-                    view.show_agents(cx);
-                } else {
-                    view.show_git_map(cx);
-                }
+            .icon(IconName::SquareTerminal)
+            .accessibility_label("Terminal")
+            .tooltip("Open your computer’s terminal in this project")
+            .selected(self.page == Page::Terminal)
+            .toggled(self.page == Page::Terminal)
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.show_terminal_page(window, cx);
             })),
         );
         if !compact && self.page != Page::Agents {
@@ -5088,25 +5090,21 @@ impl CodeView {
         // More there.
         if !compact {
             bar = bar.child(
-                design::button(
-                    "code-console-open",
-                    if wordless { "" } else { "Terminal" },
-                    cx,
-                )
-                .ghost()
-                .icon(IconName::SquareTerminal)
-                .accessibility_label("Terminal: your own shell in the project folder")
-                .tooltip("Your own shell in the project folder")
-                .selected(self.panels.strip == Strip::Console)
-                .toggled(self.panels.strip == Strip::Console)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if view.panels.strip == Strip::Console {
-                        view.panels.strip = Strip::None;
-                        cx.notify();
-                    } else {
-                        view.open_console(&console_id, window, cx);
-                    }
-                })),
+                design::button("code-console-open", "", cx)
+                    .ghost()
+                    .icon(IconName::PanelBottom)
+                    .accessibility_label("Session terminal")
+                    .tooltip("Show a terminal above this conversation")
+                    .selected(self.panels.strip == Strip::Console)
+                    .toggled(self.panels.strip == Strip::Console)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if view.panels.strip == Strip::Console {
+                            view.panels.strip = Strip::None;
+                            cx.notify();
+                        } else {
+                            view.open_console(&console_id, window, cx);
+                        }
+                    })),
             );
             bar = bar.child(
             design::button("code-review", if wordless { "" } else { "Review" }, cx)
@@ -5236,7 +5234,8 @@ impl CodeView {
     }
 
     fn toggle_rail(&mut self, cx: &mut Context<Self>) {
-        let shown = self.rail_shown(&self.snapshot(cx), cx);
+        let snapshot = self.snapshot(cx);
+        let shown = self.rail_shown(&snapshot, cx);
         self.rail_open = Some(!shown);
         cx.notify();
     }

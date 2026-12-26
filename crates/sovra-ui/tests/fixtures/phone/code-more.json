@@ -150,12 +150,25 @@
       }
     },
     {
+      "target": "f58b8aecce3fba91",
+      "label": "Terminal",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 775.0,
+        "y": 42.0,
+        "width": 32.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "13fb4e7af1079a07",
       "label": "New session",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 775.0,
+        "x": 815.0,
         "y": 42.0,
         "width": 149.0,
         "height": 36.0
@@ -168,7 +181,7 @@
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 932.0,
+        "x": 972.0,
         "y": 42.0,
         "width": 32.0,
         "height": 36.0
@@ -180,7 +193,7 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 972.0,
+        "x": 1012.0,
         "y": 42.0,
         "width": 125.0,
         "height": 36.0
@@ -188,7 +201,7 @@
     },
     {
       "target": "4bcf19cabf970361",
-      "label": "Terminal: your own shell in the project folder",
+      "label": "Session terminal",
       "role": "Button",
       "visible": true,
       "checked": false,
@@ -1180,7 +1193,7 @@
       }
     },
     {
-      "target": "5b827bc109f6cf56",
+      "target": "e0fe18a76f1ef7bc",
       "label": "Describe your next code change",
       "role": "MultilineTextInput",
       "visible": true,
@@ -1192,7 +1205,7 @@
       }
     },
     {
-      "target": "91de26093d9f5463",
+      "target": "9bd8c84a84e2741c",
       "visible": true,
       "bounds": {
         "x": 289.0,
@@ -1645,7 +1658,7 @@
       }
     }
   ],
-  "total": 144,
+  "total": 145,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -1726,6 +1739,6 @@
     }
   ],
   "code_session": "garden",
-  "revision": "7d2bedd85485d7ff",
-  "view": "14cd5f9410e8dee7"
+  "revision": "d40704197b7e9ecd",
+  "view": "cfb60690f72d95bb"
 }

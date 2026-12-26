@@ -111,6 +111,16 @@ fn internal(text: &str) -> bool {
         "<subagent_notification",
         "<tool_result",
         "<thinking>",
+        "<task-notification",
+        "<agent-message",
+        "<session-message",
+        "<local-command-",
+        "<command-name>",
+        "<command-message>",
+        "<monitor-event",
+        "<user_query>",
+        "<user_info>",
+        "<background_context>",
     ]
     .iter()
     .any(|tag| lower.contains(tag))
@@ -261,6 +271,10 @@ mod tests {
         let entry = Entry::checked("You", "A private message").unwrap();
         assert!(!format!("{entry:?}").contains("A private"));
         assert!(Entry::checked("Helper", "<system-reminder>Hidden").is_none());
+        assert!(Entry::checked("You", "<task-notification>Hidden").is_none());
+        assert!(Entry::checked("You", "<agent-message from=\"abc\">Hidden").is_none());
+        assert!(Entry::checked("You", "<monitor-event task_id=\"1\">Hidden").is_none());
+        assert!(Entry::checked("You", "<user_query>Hidden").is_none());
         assert!(Entry::checked("You", "bearer sensitive").is_none());
         let mut a = Agent {
             title: Some("<system-reminder>".into()),
@@ -268,6 +282,15 @@ mod tests {
         };
         a.check_labels();
         assert!(a.title.is_none());
+        let mut b = Agent {
+            title: Some("<cross-session-message from=\"uds\">".into()),
+            ..Agent::default()
+        };
+        b.check_labels();
+        assert_eq!(
+            b.title.as_deref(),
+            Some("<cross-session-message from=\"uds\">")
+        );
     }
 
     #[test]

@@ -664,6 +664,17 @@ These selections can contain quoted file text or sensitive information. Review e
 page. Sovra rechecks membership, permission, recipient and the previous version
 under the group write lock. Group document rules apply after sending.
 
+### Interactive project terminal
+
+[Terminal](code-tab.md#project-terminal) uses the existing local
+[pseudo-terminal](../crates/sovra-runtime/src/code/console.rs). A project-only
+request is checked against the current known project. A session selects its
+own checkout. Both open a real shell with the host account's environment and
+permissions. The working directory is a starting point, never a sandbox.
+The full tab guards against remote input and marks the page private for
+paired phone inspection. Development MCP retains its existing local input
+permissions. It gains no command execution endpoint.
+
 ### External terminal sessions
 
 [Discovery](../crates/sovra-runtime/src/code/terminal_agents/discovery.rs)
@@ -829,8 +840,8 @@ and web excerpts, which should be treated as untrusted references.
 Opening Git, refreshing and reviewing a merge use local data. A paired
 phone can read branch names, worktree paths, commit details and changed file
 names for a known project. The desktop and phone can approve a local merge
-or a fast-forward pull after review. The computer rechecks the destination
-and reviewed commits. A pull can contact the configured upstream over HTTPS
+or a fast-forward pull after review. The confirmation must match the kind
+of review. The computer rechecks the destination and reviewed commits. A pull can contact the configured upstream over HTTPS
 or SSH or read an absolute local path. Git prompts and credential helpers
 are disabled. SSH can use existing authentication. These actions never push,
 switch branches or remove the source worktree. Git hooks are disabled and

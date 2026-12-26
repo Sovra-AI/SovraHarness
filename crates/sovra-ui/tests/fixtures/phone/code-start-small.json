@@ -109,7 +109,20 @@
       "bounds": {
         "x": 64.0,
         "y": 42.0,
-        "width": 124.0,
+        "width": 32.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "3cf9b934a7c0c832",
+      "label": "Sessions",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 104.0,
+        "y": 42.0,
+        "width": 32.0,
         "height": 36.0
       }
     },
@@ -120,9 +133,22 @@
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 196.0,
+        "x": 144.0,
         "y": 42.0,
-        "width": 82.0,
+        "width": 32.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "f58b8aecce3fba91",
+      "label": "Terminal",
+      "role": "Button",
+      "visible": true,
+      "checked": false,
+      "bounds": {
+        "x": 184.0,
+        "y": 42.0,
+        "width": 32.0,
         "height": 36.0
       }
     },
@@ -622,7 +648,7 @@
       }
     }
   ],
-  "total": 54,
+  "total": 56,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -703,6 +729,6 @@
     }
   ],
   "code_session": "garden",
-  "revision": "92be6b721d54c011",
-  "view": "ed24ad74d79c8b9a"
+  "revision": "f33ba691df11151d",
+  "view": "930403ba4698f5d3"
 }

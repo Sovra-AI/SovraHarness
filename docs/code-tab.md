@@ -8,8 +8,10 @@ Code works as it is. Opening a project, permission modes, approval cards, undo,
 settings files and running without a window are described in
 [Working in the Code workspace](#working-in-the-code-workspace); the rest of this
 guide covers what the helper can draw on and how to steer it.
-Open **Sessions** to find a conversation. Choose **Live panes** to follow several
-sessions side by side. See [Coding sessions and agents](coding-agents.md).
+Open **Sessions**, choose a provider and open the main session to see its
+subagents. **Live panes** follows several sessions side by side. **Git** shows
+[branches, folders and history](coding-agents.md#how-projects-and-git-fit-together).
+Choose [Terminal](#project-terminal) to type commands yourself.
 
 Developer words (diff, commit, subagent) are used on the Code tab only.
 
@@ -147,8 +149,8 @@ closes it too. Then, in this order:
   [When work can't go in yet](coding-agents.md#when-work-cant-go-in-yet).
 - **Archive this session** moves the conversation and its work to **Archived**.
 
-In a narrow window, where the top bar has no room for them, **Terminal** and **Review
-changes** are under the name in **More** as well.
+In a narrow window, look under the name in **More** for **Session terminal**
+and **Review changes**. The full **Terminal** tab is beside **Git**.
 The list on the left shows sessions that need you first. Choose **Archived** to
 see conversations you put away. **Find a session or project** searches by name or
 folder. The list stays open where there is room. Sovra can keep up to 512 sessions,
@@ -755,8 +757,11 @@ see just its sessions. Work continues in the other projects. **All projects** sh
 sessions from every folder. Project counts include saved terminal sessions and
 count a team once. Sessions you put away are listed separately under **Archived**.
 Open **Git** to see the selected project’s branches, worktrees and
-sessions together. Choose **Review merge** to see what a feature will change,
-or **Pull updates…** to bring in remote work. See
+sessions together. If you opened a folder inside a larger repository, check
+the [top-level folder](https://git-scm.com/docs/git-rev-parse#Documentation/git-rev-parse.txt---show-toplevel)
+shown on the Git page and in the review. A pull or merge can change files
+anywhere in that checkout. Choose **Review merge** to see what a feature will change,
+or **Review pull** to check the remote and destination before **Pull updates**. See
 [Review and merge a branch](coding-agents.md#how-projects-and-git-fit-together).
 
 To add one, press **Projects → New project → Choose a folder…** and browse for a
@@ -914,35 +919,60 @@ its helpers and reply where supported. Use **Sessions → Connections** for
 OpenCode or Google Antigravity setup. On Linux you can also connect future
 approval requests. See [Agents in other terminals](coding-agents.md#agents-in-other-terminals).
 
-**Terminal** in the bar (under More in a narrow window) opens your own shell in the
-project folder (`/code-terminal`, or **Type commands in your project yourself** on
-Skills, opens it too). Type as in any terminal; ⌘V pastes, and so does Ctrl+Shift+V
-on Linux and Windows. Function keys and the arrow keys work in editors and pagers.
-Text pasted into a program that supports it arrives as one paste, so pasted lines
-are not run one by one. To copy, press and drag over the text: it is shown reversed
-and a **Copy** button appears beside it. Press the button, or Ctrl+Shift+C (⌘C on a
-Mac); plain Ctrl+C still stops the program. The selection ends when the terminal
-shows something new, so copy from a screen that has stopped moving (Shift+Page Up
-looks back through earlier output). The cross hides it and it keeps
-running, also when you close Sovra's window; **End terminal** stops the shell and what
-you started in it, and so does quitting Sovra.
+### Project terminal
 
-The **+** beside the title opens another terminal in the same folder, for example one
-for a development server and one for commands. Each session can have four, and Sovra
-keeps sixteen open in all; past that it asks you to end one. Numbered buttons switch
-between a session's terminals, and each keeps running while another shows. A terminal
-is as wide as its box: it is told the new width when the window or the text size
-changes, so programs redraw to fit. In **Sessions → Live panes** each of these terminals
-is a pane of its own beside its session, as tall as that pane, with as many lines as fit
-([Run coding sessions in parallel](coding-agents.md#the-sessions-page)). Under a
-conversation the terminal shows twenty lines.
+Choose **Code → Terminal** beside **Git**, type `/code-terminal` or use **Type
+commands in your project yourself** in Skills. This opens a local shell on
+your computer. You can use it without starting a coding session.
+
+- From **Sessions** or **Git**, the first terminal starts in the selected
+  project. From an open Sovra conversation it starts in that session's
+  folder, including its own worktree. If you have **All projects** selected,
+  choose a project first. A missing folder needs your attention.
+- Check the shell, computer system and **Started in** line. This is where
+  the terminal began. If you change folders with `cd`, use `pwd` on a Mac or
+  Linux to check where you are now. Use the folder selector to open the
+  project folder or a session's copy. Each keeps its own terminals.
+- The **+** opens another terminal in the same starting folder. Use the
+  numbered tabs to switch. Each project or session can have four terminals
+  and Sovra keeps up to sixteen open across the app. Switching pages leaves
+  them running. **End terminal** asks before stopping a running shell and
+  its foreground command. Text you were still typing is discarded. If
+  the shell exits on its own, read the output and exit status, **Close** the tab
+  or **Start again**. Quitting Sovra ends its terminals.
+
+These commands run with your computer account's permissions. Check the
+folder before running a command. Paste with ⌘V or Ctrl+Shift+V. In the full
+tab, if a paste could run several lines immediately, check the warning before
+continuing. Programs that support bracketed paste receive one paste. Function
+keys and arrow keys work in editors and pagers.
+
+Drag to select text and use **Copy**, Ctrl+Shift+C or ⌘C. Ctrl+C still
+interrupts a command. New output clears the selection. Use Shift+Page Up to
+look back. The terminal resizes with the window and text size. At a simple
+prompt, long lines of completed output on screen wrap to fit. The shell
+redraws your current command. Full-screen programs handle their own layout.
+
+To keep a shell beside your work, use **Session terminal** in a conversation
+or **Terminal** in [Live panes](coding-agents.md#the-sessions-page).
+The conversation panel shows twenty lines. Hiding the panel keeps the shell
+running. The full tab uses the available room.
 
 Programs show in their own colours. The sixteen named colours (red, green and so on)
 come from Sovra's theme so they stay readable in light and dark; a program that asks
-for an exact colour gets it. The terminal keeps the last 2,000 lines: turn the mouse
-wheel over it, or press Shift+Page Up and Shift+Page Down, to look back. A note under
-the terminal says when you are looking at earlier output; **Back to newest** or typing
-anything returns to the end.
+for an exact colour gets it. The terminal keeps the last 2,000 lines. Use the
+mouse wheel or Shift+Page Up and Shift+Page Down to look back. In the full tab,
+**Earlier output** appears beside the shell information. In smaller terminal
+panels, look below the output. Choose **Back to newest** or type to return
+to the end.
+
+The design follows [terminal profiles](https://code.visualstudio.com/docs/terminal/profiles)
+and [working directory guidance](https://code.visualstudio.com/docs/terminal/basics#_working-directory).
+It leaves [the line being edited](https://xtermjs.org/docs/api/terminal/interfaces/iterminaloptions/#reflowcursorline)
+to the shell.
+Reliable live folder detection would require [shell integration](https://code.visualstudio.com/docs/terminal/shell-integration#_current-working-directory-detection).
+
+### Review changes
 
 **Review** in the bar lists every file that differs from the last commit, each with its
 changes. Type a branch or commit name and press **Compare** to compare with that

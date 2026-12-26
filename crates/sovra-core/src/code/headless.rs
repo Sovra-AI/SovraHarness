@@ -443,6 +443,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::Integration(_)
         | CodeEvent::TerminalAgents(_)
         | CodeEvent::GitMap(_)
+        | CodeEvent::SubagentCounts(_)
         | CodeEvent::Projects(_)
         | CodeEvent::FolderMissing { .. }
         | CodeEvent::FolderSuggested { .. }
@@ -463,7 +464,8 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
 
 fn kind_name(kind: CallKind) -> &'static str {
     match kind {
-        CallKind::Look => "look",
+        // Keep the existing command-line event contract for delegated tools.
+        CallKind::Look | CallKind::Subagent => "look",
         CallKind::Change => "change",
         CallKind::Command => "command",
         CallKind::Todos => "todos",

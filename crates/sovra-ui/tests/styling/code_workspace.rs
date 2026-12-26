@@ -3048,6 +3048,7 @@ fn the_terminal_shows_its_last_rows_where_the_prompt_is(cx: &mut TestAppContext)
                 console: sovra_core::code::console::FIRST,
                 session_id: "long".into(),
                 screen: Some(sovra_core::code::console::ConsoleScreen {
+                    shell: String::new(),
                     styles: vec![Vec::new(); rows.len()],
                     history: 0,
                     scrolled: 0,

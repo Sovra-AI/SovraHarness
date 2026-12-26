@@ -364,6 +364,15 @@ trusting the agent with the person's account. See
 [Auto](docs/code-tab.md#four-steps) and
 [`catastrophe.rs`](crates/sovra-core/src/code/catastrophe.rs).
 
+### Project terminal
+
+[Code → Terminal](docs/code-tab.md#project-terminal) starts an interactive
+shell under your computer account. It inherits the host environment and can
+access files outside the starting folder. A coding session's approval mode
+does not limit commands you type or paste. Only open projects you trust.
+The full terminal tab blocks paired-phone window control while visible.
+Development mode still allows local UI testing, including keyboard input.
+
 ### Helpers in other terminals
 
 On Linux and macOS, Code checks local processes under your account, including
@@ -493,8 +502,8 @@ and web excerpts, which should be treated as untrusted references.
 Opening Git, refreshing and reviewing a merge use local data. A paired
 phone can read branch names, worktree paths, commit details and changed file
 names for a known project. The desktop and phone can approve a local merge
-or a fast-forward pull after review. The computer rechecks the destination
-and reviewed commits. A pull can contact the configured upstream over HTTPS
+or a fast-forward pull after review. The confirmation must match the kind
+of review. The computer rechecks the destination and reviewed commits. A pull can contact the configured upstream over HTTPS
 or SSH or read an absolute local path. Git prompts and credential helpers
 are disabled. SSH can use existing authentication. These actions never push,
 switch branches or remove the source worktree. Git hooks are disabled and

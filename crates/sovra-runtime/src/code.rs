@@ -986,8 +986,8 @@ struct Actor {
     redo: HashMap<String, Redo>,
     /// Pictures and files waiting for each session's next request.
     attached: HashMap<String, Vec<Attached>>,
-    /// Each session's open terminal; dropping one ends its shell.
-    /// Open terminals, by agent and the terminal's number within it.
+    /// Open terminals by session, project or sign-in key and terminal number.
+    /// Dropping one ends its shell.
     consoles: HashMap<(String, u32), console::Console>,
     /// Each session's service prompts by command name: the service and the prompt.
     service_prompts: HashMap<String, Vec<(String, String, sovra_core::mcp::ServicePrompt)>>,
@@ -1053,8 +1053,14 @@ impl Actor {
             .cloned()
             .collect();
         ending.sort();
+        // All shells can handle their hangups together. Keep the notifications
+        // in order even when one process takes longer to exit.
+        let closing = ending
+            .iter()
+            .filter_map(|key| self.consoles.remove(key))
+            .map(console::Console::close);
+        futures::future::join_all(closing).await;
         for (session_id, console) in ending {
-            self.consoles.remove(&(session_id.clone(), console));
             self.emit(CodeEvent::Console {
                 session_id,
                 console,
@@ -1451,6 +1457,10 @@ impl Actor {
             sandboxed: false,
         })
         .await;
+        if !self.book.subagents.is_empty() {
+            self.emit(CodeEvent::SubagentCounts(self.book.subagents.clone()))
+                .await;
+        }
         for session in self.book.goals.keys() {
             self.emit_goal(session).await;
         }
@@ -1932,13 +1942,15 @@ impl Actor {
             .unwrap_or_default()
     }
 
-    async fn save(&mut self, next: Book) -> Result<(), String> {
+    async fn save(&mut self, mut next: Book) -> Result<(), String> {
         let store = self
             .store
             .as_ref()
             .ok_or("Code session storage is unavailable.")?
             .clone();
         self.worked_saved().await;
+        self.events
+            .with_state(|state| next.subagents.clone_from(&state.subagent_counts));
         store.save(&next).await?;
         self.book = next;
         Ok(())
@@ -1966,6 +1978,8 @@ impl Actor {
             }
         }
         if changed && let Some(store) = self.store.clone() {
+            self.events
+                .with_state(|state| self.book.subagents.clone_from(&state.subagent_counts));
             let (book, events) = (self.book.clone(), self.events.clone());
             self.worked_save = Some(self.spawner.spawn(async move {
                 let saved = store.save(&book).await;
@@ -2571,16 +2585,25 @@ impl Actor {
                 } else {
                     let for_agent = self.consoles.keys().filter(|(id, _)| *id == key.0).count();
                     sovra_core::code::console::may_open(for_agent, self.consoles.len())?;
-                    let folder = PathBuf::from(&self.book.sessions[self.index(&key.0)?].folder);
+                    let folder =
+                        if let Some(project) = sovra_core::code::console::project_folder(&key.0) {
+                            self.known_project(project)
+                                .map(PathBuf::from)
+                                .filter(|path| path.is_absolute())
+                                .ok_or("Choose a project before opening a terminal.")?
+                        } else {
+                            PathBuf::from(&self.book.sessions[self.index(&key.0)?].folder)
+                        };
                     let open = console::Console::open(
-                        &folder,
+                        folder,
                         cols,
                         rows,
                         key.0.clone(),
                         console,
                         self.events.clone(),
                         &self.spawner,
-                    )?;
+                    )
+                    .await?;
                     let screen = open.screen();
                     self.consoles.insert(key.clone(), open);
                     screen
@@ -2607,8 +2630,16 @@ impl Actor {
                 cols,
                 rows,
             } => {
-                if let Some(open) = self.consoles.get(&(session_id, console)) {
+                let key = (session_id, console);
+                if let Some(open) = self.consoles.get(&key) {
                     open.resize(cols, rows)?;
+                    // An idle program need not print anything after a resize.
+                    self.emit(CodeEvent::Console {
+                        session_id: key.0,
+                        console,
+                        screen: Some(open.screen()),
+                    })
+                    .await;
                 }
             }
             CodeCommand::ConsoleScroll {
@@ -2631,20 +2662,17 @@ impl Actor {
                 session_id,
                 console,
             } => {
-                // Dropping it ends the shell. A terminal that was never open (or
-                // is already closed) is told closed again, so the page can rely on it.
-                let was_open = self
-                    .consoles
-                    .remove(&(session_id.clone(), console))
-                    .is_some();
-                // A sign-in closed half way: the helper is asked how it stands now.
-                // One that ended by itself has said so already.
-                if was_open
-                    && let Some(engine) =
+                // Always acknowledge the request, even if the terminal has closed.
+                if let Some(open) = self.consoles.remove(&(session_id.clone(), console)) {
+                    open.close().await;
+                    // A sign-in closed halfway needs a fresh status check.
+                    // One that ended by itself has said so already.
+                    if let Some(engine) =
                         sovra_core::code::engine::sign_in_terminal_engine(&session_id)
-                    && let Some(press) = self.sign_ins.under_way(engine.id)
-                {
-                    self.sign_in_checked(engine, press);
+                        && let Some(press) = self.sign_ins.under_way(engine.id)
+                    {
+                        self.sign_in_checked(engine, press);
+                    }
                 }
                 self.emit(CodeEvent::Console {
                     session_id,
@@ -2827,6 +2855,23 @@ impl Actor {
         Ok(())
     }
 
+    /// The Terminal and Git tabs can open a project with no sessions. Resolve
+    /// their requests to a folder Code knows, never an arbitrary supplied path.
+    fn known_project(&self, project: &str) -> Option<String> {
+        self.projects
+            .iter()
+            .flat_map(|saved| saved.choice.chosen.iter().chain(&saved.choice.known))
+            .find(|folder| sovra_core::code::projects::same(folder, project))
+            .cloned()
+            .or_else(|| {
+                self.book
+                    .sessions
+                    .iter()
+                    .map(sovra_core::code::board::project_of)
+                    .find(|folder| sovra_core::code::projects::same(folder, project))
+            })
+    }
+
     /// There is one Git tab. A new request replaces the old one even if the
     /// project changed, and exits with the other folder readers on shutdown.
     fn git_map(&mut self, project: String, request: u64) {
@@ -2834,17 +2879,7 @@ impl Actor {
         if let Some(previous) = self.browse.remove(&key) {
             previous.abort();
         }
-        let known = self
-            .book
-            .sessions
-            .iter()
-            .map(sovra_core::code::board::project_of)
-            .chain(
-                self.projects
-                    .iter()
-                    .flat_map(|saved| saved.choice.known.iter().cloned()),
-            )
-            .find(|folder| sovra_core::code::projects::same(folder, &project));
+        let known = self.known_project(&project);
         let checkouts: Vec<_> = self
             .book
             .sessions
@@ -5831,7 +5866,8 @@ impl Actor {
         }
         let session_id = sovra_core::code::engine::sign_in_terminal(engine.id);
         let key = (session_id.clone(), sovra_core::code::console::FIRST);
-        if self.consoles.remove(&key).is_some() {
+        if let Some(open) = self.consoles.remove(&key) {
+            open.close().await;
             self.emit(CodeEvent::Console {
                 session_id,
                 console: sovra_core::code::console::FIRST,
@@ -5913,7 +5949,9 @@ impl Actor {
             Ok(open) => {
                 let screen = open.screen();
                 // A terminal left from an earlier try is replaced, never kept beside.
-                self.consoles.insert(key, open);
+                if let Some(previous) = self.consoles.insert(key, open) {
+                    previous.close().await;
+                }
                 self.emit(CodeEvent::Console {
                     session_id,
                     console: sovra_core::code::console::FIRST,
