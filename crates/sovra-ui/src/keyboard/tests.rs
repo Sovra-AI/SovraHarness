@@ -3,7 +3,7 @@
 
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, Window, WindowHandle, px, size};
+use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, Window, WindowHandle};
 use sovra_core::{Command, NavTab, Timestamp};
 use sovra_runtime::Client;
 
@@ -25,7 +25,7 @@ impl Bench {
         let (client, commands, _events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
         let mut held = None;
-        let window = cx.open_window(size(px(1280.), px(900.)), |window, cx| {
+        let window = cx.add_window(|window, cx| {
             let shell = cx.new(|cx| Shell::new(0, window, cx));
             held = Some(shell.clone());
             Root::new(shell, window, cx)
@@ -140,7 +140,7 @@ fn places() -> Vec<Place> {
     vec![
         place(
             "Cancel in the list of models",
-            |shell, window, cx| shell.choose_chat_model(window, cx),
+            Shell::choose_chat_model,
             Press::Button("chat-model-cancel"),
         ),
         place(
@@ -196,7 +196,7 @@ fn places() -> Vec<Place> {
         place(
             "the end of the tour",
             nothing,
-            Press::Calls(|shell, window, cx| shell.next_system_tour_step(window, cx)),
+            Press::Calls(Shell::next_system_tour_step),
         ),
         place(
             "helpers in this chat",
@@ -381,7 +381,7 @@ fn what_is_typed_around_the_box_goes_into_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn escape_goes_straight_back_into_the_message_box(cx: &mut TestAppContext) {
     let bench = Bench::open(cx);
-    bench.act(cx, |shell, window, cx| shell.choose_chat_model(window, cx));
+    bench.act(cx, Shell::choose_chat_model);
     bench.update(cx, |window, cx| window.press("escape", cx));
     assert_eq!(bench.place(cx), (true, false));
     assert_eq!(bench.words(cx), WORDS);
