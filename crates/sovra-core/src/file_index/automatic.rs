@@ -223,6 +223,28 @@ mod tests {
         );
     }
     #[test]
+    fn word_forms_are_shown_in_a_preview_and_left_out_of_an_index() {
+        let zone = crate::LocalZone::utc();
+        let forms = |report: crate::knowledge_analysis::SourceAnalysis| {
+            report
+                .findings
+                .iter()
+                .filter(|f| f.kind == FindingKind::Morphology)
+                .count()
+        };
+        let text = "The gardener gardens in the garden.\n";
+        let preview = crate::knowledge_analysis::analyze(
+            text,
+            &crate::knowledge_analysis::AnalysisOptions::default(),
+            &zone,
+        );
+        assert!(forms(preview.unwrap()) > 0);
+        let indexed =
+            |text| forms(crate::knowledge_analysis::analyze_indexed(text, &zone).unwrap());
+        assert_eq!(indexed(text), 0);
+        assert_eq!(indexed("P1\n2 2\n1 0\n0 1\n"), 1, "a picture's shape stays");
+    }
+    #[test]
     fn subclass_claims_chain_and_declared_endpoint_types_are_respected() {
         let reference = PassageRef {
             root_id: "r".into(),

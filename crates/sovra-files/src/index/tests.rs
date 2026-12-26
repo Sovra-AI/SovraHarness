@@ -1,6 +1,7 @@
 use super::*;
 mod automatic;
 mod catalogue;
+mod claims;
 mod documents;
 mod graph;
 mod growth;

@@ -1,18 +1,31 @@
 //! Brings rows saved by older versions into today's smaller form, a little at a time.
 //!
 //! A note of several hundred kilobytes used to be saved with each file, version, history
-//! entry and scan notice. It is now short and saved with the version only. Going through
-//! a large index takes many short transactions, and a restart carries on in between.
+//! entry and scan notice. It is now short and saved with the version only. Automatic
+//! claims held two copies of each passage they cite, and word forms were saved as if
+//! they said something about a file. Going through a large index takes many short
+//! transactions, and a restart carries on in between.
+//!
+//! What a removed folder leaves in the claims goes the same way.
+
+use std::collections::BTreeMap;
 
 use rusqlite::{Connection, OptionalExtension as _, params};
-use sovra_core::file_index::IndexError;
+use sovra_core::{file_index::IndexError, knowledge_analysis::FindingKind};
 
-use super::{BatchWrites as _, db_error, writing};
+use super::{BatchWrites as _, db_error, derived::json, graph, writing};
 use crate::notes::{MAX_NOTE_BYTES, shortened};
 
 /// Rows looked at, and long notes rewritten, by one step.
 const LOOKED_AT: i64 = 20_000;
 const REWRITTEN: usize = 32;
+/// Records of claims, and findings, that one step deletes or rewrites.
+const RECORDS: usize = 512;
+const FINDINGS: i64 = 4_000;
+
+/// The names these tasks are saved under.
+const CLAIMS: &str = "claims";
+const WORD_FORMS: &str = "word forms";
 
 /// Where a long note is saved. Copies go first, while the version's own note can still
 /// be compared with them.
@@ -67,21 +80,84 @@ const NOTES: &[Notes] = &[
 
 /// Does one small part. Returns whether there may be more to do.
 pub(super) fn step(db: &mut Connection) -> Result<bool, IndexError> {
-    for notes in NOTES {
-        let position: Option<i64> = db
-            .query_row(
-                "SELECT position FROM index_tidy WHERE task=?1",
-                [notes.task],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| db_error(&e))?;
-        if let Some(position) = position {
-            shorten(db, notes, position)?;
-            return Ok(true);
-        }
+    let tasks: BTreeMap<String, i64> = db
+        .prepare("SELECT task,position FROM index_tidy")
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()
+        })
+        .map_err(|e| db_error(&e))?;
+    if let Some(position) = tasks.get(CLAIMS) {
+        claims(db, *position)?;
+    } else if let Some(position) = tasks.get(WORD_FORMS) {
+        word_forms(db, *position)?;
+    } else if let Some((notes, position)) = NOTES
+        .iter()
+        .find_map(|notes| Some((notes, tasks.get(notes.task)?)))
+    {
+        shorten(db, notes, *position)?;
+    } else {
+        return Ok(false);
     }
-    Ok(false)
+    Ok(true)
+}
+
+/// Has the claims gone through again, after files they were read from were deleted.
+pub(super) fn recheck_claims(db: &Connection) -> Result<(), IndexError> {
+    db.execute(
+        "INSERT INTO index_tidy VALUES(?1,0) ON CONFLICT DO UPDATE SET position=0",
+        [CLAIMS],
+    )
+    .map(|_| ())
+    .map_err(|e| db_error(&e))
+}
+
+/// Saves how far a task came, or that it is done.
+fn reached(db: &Connection, task: &str, position: Option<i64>) -> Result<(), IndexError> {
+    match position {
+        Some(position) => db.execute(
+            "UPDATE index_tidy SET position=?2 WHERE task=?1",
+            params![task, position],
+        ),
+        None => db.execute("DELETE FROM index_tidy WHERE task=?1", [task]),
+    }
+    .map(|_| ())
+    .map_err(|e| db_error(&e))
+}
+
+fn claims(db: &mut Connection, position: i64) -> Result<(), IndexError> {
+    let tx = writing(db)?;
+    let position = graph::forget::sweep(&tx, position, LOOKED_AT, RECORDS)?;
+    reached(&tx, CLAIMS, position)?;
+    tx.commit().map_err(|e| db_error(&e))
+}
+
+fn word_forms(db: &mut Connection, position: i64) -> Result<(), IndexError> {
+    let category = json(&FindingKind::Morphology)?;
+    let tx = writing(db)?;
+    let end: Option<i64> = tx
+        .query_row(
+            "SELECT max(id) FROM (SELECT id FROM index_auto_findings WHERE category=?1 AND id>?2 ORDER BY id LIMIT ?3)",
+            params![category, position, FINDINGS],
+            |row| row.get(0),
+        )
+        .map_err(|e| db_error(&e))?;
+    if let Some(end) = end {
+        // The shapes of pictures are saved under the same category, and stay.
+        tx.execute(
+            "DELETE FROM index_auto_findings WHERE category=?1 AND id>?2 AND id<=?3
+             AND instr(detail,', so a search f')>0",
+            params![category, position, end],
+        )
+        .map_err(|e| db_error(&e))?;
+    } else {
+        // What is on screen counts the findings again.
+        tx.execute("UPDATE index_auto_state SET revision=revision+1", [])
+            .map_err(|e| db_error(&e))?;
+    }
+    reached(&tx, WORD_FORMS, end)?;
+    tx.commit().map_err(|e| db_error(&e))
 }
 
 fn shorten(db: &mut Connection, notes: &Notes, position: i64) -> Result<(), IndexError> {
@@ -101,10 +177,7 @@ fn shorten(db: &mut Connection, notes: &Notes, position: i64) -> Result<(), Inde
         )
         .map_err(|e| db_error(&e))?;
     let Some(end) = end else {
-        return db
-            .execute("DELETE FROM index_tidy WHERE task=?1", [task])
-            .map(|_| ())
-            .map_err(|e| db_error(&e));
+        return reached(db, task, None);
     };
     // Asking for the length does not load the note.
     let long: Vec<i64> = db
@@ -125,7 +198,7 @@ fn shorten(db: &mut Connection, notes: &Notes, position: i64) -> Result<(), Inde
                 .collect::<rusqlite::Result<_>>()
         })
         .map_err(|e| db_error(&e))?;
-    let reached = if long.len() < REWRITTEN {
+    let position = if long.len() < REWRITTEN {
         end
     } else {
         long.last().copied().unwrap_or(end)
@@ -157,10 +230,6 @@ fn shorten(db: &mut Connection, notes: &Notes, position: i64) -> Result<(), Inde
         )
         .map_err(|e| db_error(&e))?;
     }
-    tx.execute(
-        "UPDATE index_tidy SET position=?2 WHERE task=?1",
-        params![task, reached],
-    )
-    .map_err(|e| db_error(&e))?;
+    reached(&tx, task, Some(position))?;
     tx.commit().map_err(|e| db_error(&e))
 }

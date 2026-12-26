@@ -55,7 +55,7 @@ fn entry_type(entry: &cap_std::fs::DirEntry) -> std::io::Result<cap_std::fs::Fil
     }
 }
 
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 20;
 
 /// Removing a folder rebuilds the search indexes once when the folder holds at least
 /// one part in this many of all indexed passages; below that, row-by-row is cheaper.
@@ -208,6 +208,7 @@ fn migrate(tx: &Connection, current: i64, target: i64) -> Result<(), IndexError>
             17 => include_str!("semantic_v17.sql"),
             18 => include_str!("unwanted_v18.sql"),
             19 => include_str!("tidy_v19.sql"),
+            20 => include_str!("tidy_v20.sql"),
             _ => unreachable!("every version up to the current one has a step"),
         };
         tx.execute_batch(sql).map_err(|e| db_error(&e))?;
@@ -572,6 +573,17 @@ impl FileIndex for LocalFileIndex {
         } else {
             Vec::new()
         };
+        // Hidden with the folder at once, and deleted in the background.
+        let claims: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM index_knowledge_evidence WHERE root_id=?1)",
+                [root_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| db_error(&error))?;
+        if claims {
+            tidy::recheck_claims(&tx)?;
+        }
         tx.execute("DELETE FROM index_files WHERE root_id=?1", [root_id])
             .map_err(|error| db_error(&error))?;
         tx.execute("DELETE FROM index_chunks WHERE NOT EXISTS (SELECT 1 FROM index_version_chunks vc WHERE vc.chunk_id=index_chunks.id)", []).map_err(|error| db_error(&error))?;

@@ -530,7 +530,7 @@ fn process(db: &mut Connection, job: &Job, zone: &LocalZone) -> Result<()> {
         if graph::write::automatic_cycle(&tx, &draft)? {
             continue;
         }
-        let saved = graph::write::propose(&tx, &draft, &origin, Some(tier))?;
+        let claim = graph::write::record(&tx, &draft, &origin, tier)?;
         for entity in &draft.entities {
             tx.execute_cached(
                 "INSERT OR IGNORE INTO index_auto_terms VALUES(?1,'subject',?2,?3)",
@@ -543,7 +543,7 @@ fn process(db: &mut Connection, job: &Job, zone: &LocalZone) -> Result<()> {
             params![
                 job.file,
                 json(&draft.relations[0].relation)?,
-                saved.id.to_string()
+                claim.to_string()
             ],
         )
         .map_err(|e| db_error(&e))?;

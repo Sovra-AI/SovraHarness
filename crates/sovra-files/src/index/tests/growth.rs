@@ -95,13 +95,16 @@ fn index_growth_measurements() {
     let started = Instant::now();
     store.remove(&root.id).unwrap();
     let remove_ms = millis(started);
+    let started = Instant::now();
+    while store.advance(&LocalZone::utc()).unwrap() {}
+    let forget_ms = millis(started);
     println!(
         "GROWTH {}",
         json!({"first_ms": first_ms, "first": first.progress, "first_status": first.status,
             "analysis_ms": analysis_ms, "after_first": after_first,
             "second_ms": second_ms, "second": second.progress, "second_written": written,
             "status_us": status_us, "passages": status.total,
-            "remove_ms": remove_ms, "after_remove": stored(&store)})
+            "remove_ms": remove_ms, "forget_ms": forget_ms, "after_remove": stored(&store)})
     );
 }
 

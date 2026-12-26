@@ -12,7 +12,7 @@ use sovra_core::file_index::semantic::{EmbeddingVector, SemanticIndex};
 /// A word no other text holds. Every stored form keeps this spelling.
 const SECRET: &str = "zqxsecretvalue";
 
-fn settle(store: &LocalFileIndex) {
+pub(super) fn settle(store: &LocalFileIndex) {
     for _ in 0..1_000 {
         if !store.advance(&LocalZone::utc()).unwrap() {
             return;
@@ -21,7 +21,7 @@ fn settle(store: &LocalFileIndex) {
     panic!("the background work never finished");
 }
 
-fn origin() -> GraphOrigin {
+pub(super) fn origin() -> GraphOrigin {
     GraphOrigin {
         session_id: "session".into(),
         invocation_id: "call".into(),
@@ -30,7 +30,7 @@ fn origin() -> GraphOrigin {
 }
 
 /// A suggestion about one passage that adds one entity.
-fn suggestion(reference: &PassageRef, label: &str) -> GraphDraft {
+pub(super) fn suggestion(reference: &PassageRef, label: &str) -> GraphDraft {
     GraphDraft {
         title: format!("About {label}"),
         evidence: vec![reference.clone()],

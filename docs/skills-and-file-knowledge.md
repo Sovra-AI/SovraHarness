@@ -228,8 +228,10 @@ interrupted, or cancelled scan. **Pause updates** stops automatic updates;
 cancelling a scan also pauses them. **Remove**, then **Remove index**, revokes
 indexed retrieval and deletes that folder's index and saved quotations without
 changing the original files. Sovra says the folder is being removed until it
-leaves the list. Re-adding a folder does not restore old revoked access
-references. A cancelled or incomplete scan does not mark all unvisited files
+leaves the list. The relationships Sovra read from the folder by itself are out of
+sight at once and deleted while it runs. Relationships you accepted keep their
+quotation in the index but are no longer shown, because their source is gone.
+Re-adding a folder does not restore old revoked access references. A cancelled or incomplete scan does not mark all unvisited files
 as deleted.
 
 On Linux, a folder can contain other drives and parts of the system. Sovra reads

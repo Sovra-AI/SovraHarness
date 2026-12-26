@@ -261,7 +261,7 @@ impl FindingKind {
                 "What a table holds: its columns, row count, numeric columns and empty cells. Answers what data a file has."
             }
             Self::Morphology => {
-                "Words matched by their root, so different forms of one word are found together."
+                "The shape of a black and white picture: its size, how much is filled, and how thick the shapes are. For text, a search matches other forms of a word by itself."
             }
             Self::Topology => {
                 "The shape of numeric points across distances, such as clusters or gaps."
@@ -307,6 +307,7 @@ pub fn analyze(
 }
 
 /// Analyze an indexing window, retaining every recognized relationship in that window.
+/// Leaves out word forms, which say nothing about the file.
 pub fn analyze_indexed(text: &str, zone: &LocalZone) -> Result<SourceAnalysis, &'static str> {
     analyze_with_limits(
         text,
@@ -360,7 +361,11 @@ fn analyze_with_limits(
             scope,
         );
         findings.extend(statements.iter().map(Statement::finding));
-        inspect_words(slice, options.language, &mut findings);
+        // A search matches word forms by itself. Saved for a whole index, up to five of
+        // these for every window were most of what automatic analysis stored.
+        if matches!(scope, AnalysisScope::Preview) {
+            inspect_words(slice, options.language, &mut findings);
+        }
         inspect_statements(slice, &mut findings, &mut quantities, scope);
     }
     if end < text.len() {
