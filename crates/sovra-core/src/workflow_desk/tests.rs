@@ -847,7 +847,7 @@ fn a_try_is_kept_only_for_the_workflow_as_it_was_tried() {
     );
     assert!(record.note_try(early.clone()));
     let read = DeskRecord::from_json(&serde_json::to_string(&record).unwrap()).unwrap();
-    assert_eq!(read.tried, Some(early.clone()));
+    assert_eq!(read.tried, Some(early));
     let seen = view_of(&working, &read, &[]);
     assert_eq!(seen.next, Some(NextStep::Try));
     assert_eq!(seen.tried.map(|tried| tried.end()), Some(TryEnd::SaidNo));

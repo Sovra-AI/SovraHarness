@@ -967,7 +967,7 @@ fn a_workflow_with_much_to_fill_in_says_how_much_more_there_is() {
     assert_eq!(one["notes"], json!([]));
     // Every step says something before one says everything.
     for step in one["steps"].as_array().unwrap() {
-        assert!(!step["notes"].as_array().unwrap().is_empty());
+        assert_ne!(step["notes"].as_array().unwrap(), &[] as &[Json]);
     }
     is_the_example("workflow-many-notes-response.json", &page);
 }

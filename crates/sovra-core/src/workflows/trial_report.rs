@@ -187,6 +187,29 @@ pub(crate) fn try_end(worked: bool, fault: bool, ended_early: Option<&EndedEarly
     }
 }
 
+/// Whether a trial that ended like this shows that something is wrong.
+///
+/// The workflow has its own ways of ending. What a person did or did not do is
+/// no fault either: it is in [`TrialResult::ended_early`].
+const fn is_a_fault(end: &Outcome) -> bool {
+    match end {
+        Outcome::Done
+        | Outcome::StoppedByStep { .. }
+        | Outcome::Refused { .. }
+        | Outcome::NobodyAnswered { .. }
+        | Outcome::Stopped {
+            why: StopReason::ByPerson { .. },
+        } => false,
+        Outcome::Stopped {
+            why: StopReason::Limit { .. },
+        }
+        | Outcome::RefusedByGate { .. }
+        | Outcome::Failed { .. }
+        | Outcome::WorkflowGone
+        | Outcome::Trial { .. } => true,
+    }
+}
+
 /// Whether the trial run in `state` went through, for turning the workflow
 /// on. `None` for a run that is not a trial, a trial that has not ended, and
 /// a `definition` that is not the version the trial ran.
@@ -202,30 +225,18 @@ pub fn trial_result(state: &RunState, definition: &Definition) -> Option<TrialRe
     let numbers = definition.numbers();
     let mut problems = Vec::new();
     let ended_early = EndedEarly::of(state, outcome.without_trial());
-    match outcome.without_trial() {
-        gone if gone.is_workflow_gone() => problems.push(
+    let end = outcome.without_trial();
+    if end.is_workflow_gone() {
+        problems.push(
             "Sovra was closed before the try got to the end of the workflow, and the copy it was \
              trying was not kept."
                 .to_owned(),
-        ),
-        // The workflow's own ways of ending.
-        Outcome::Done | Outcome::StoppedByStep { .. } => {}
-        // What a person did or did not do is no fault: it is in `ended_early`.
-        Outcome::Refused { .. }
-        | Outcome::NobodyAnswered { .. }
-        | Outcome::Stopped {
-            why: StopReason::ByPerson { .. },
-        } => {}
-        Outcome::Stopped {
-            why: StopReason::Limit { .. },
-        }
-        | Outcome::RefusedByGate { .. }
-        | Outcome::Failed { .. }
-        | Outcome::WorkflowGone
-        | Outcome::Trial { .. } => problems.push(format!(
+        );
+    } else if is_a_fault(end) {
+        problems.push(format!(
             "The try did not get to the end of the workflow. {}",
             outcome.words()
-        )),
+        ));
     }
     for row in definition.outline() {
         let Some(would) = state.would_of(row.step.id()) else {

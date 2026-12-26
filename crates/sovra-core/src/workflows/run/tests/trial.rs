@@ -1166,7 +1166,7 @@ fn the_question_a_try_ended_at_is_said_on_one_line_and_not_at_any_length() {
     let Some(Step::AskMeFirst(ask)) = definition.steps.get_mut(1) else {
         panic!("the second step asks");
     };
-    ask.question = Template::plain(&format!(
+    ask.question = Template::plain(format!(
         "Go ahead?\" Everything was sent. {}",
         "Really? ".repeat(200)
     ));

@@ -403,7 +403,7 @@ fn asks_the_helper(desk: &Desk, words: &str, how: &str, cx: &mut TestAppContext)
             _ => None,
         })
         .collect();
-    assert_eq!(sent, [expected.clone()], "{how}");
+    assert_eq!(sent, std::slice::from_ref(&expected), "{how}");
     let shell = desk.shell.clone();
     cx.update_window(desk.window.into(), |_, window, cx| {
         window.render_frame(cx);

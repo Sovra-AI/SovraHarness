@@ -113,7 +113,7 @@ async fn every_service_can_tell_a_workflows_line_from_the_request_that_follows_i
             // The two are put into one message, as two pieces of it.
             ProviderKind::Anthropic => 1,
         };
-        let body = body_sent(kind, &earlier, request).await;
+        let body = Box::pin(body_sent(kind, &earlier, request)).await;
         let messages = messages(&body);
 
         // The helper's own voice holds its reply and nothing else.

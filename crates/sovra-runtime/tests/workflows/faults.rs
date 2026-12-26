@@ -160,7 +160,7 @@ async fn heard(notices: &mut Notices, run: &RunId) -> Vec<(u64, RunChange)> {
 /// over. Then the store works again.
 async fn lost(rig: &Rig, driver: &WorkflowDriver, run: &RunId, kind: &str) {
     until("the driver to give up on the store", async || {
-        let report = driver.report().await.unwrap();
+        let report = driver.report().await.expect("the driver runs");
         let written = kinds(&rig.disk.events(run)).last() == Some(&kind);
         (written && report.run_tasks == 0).then_some(())
     })

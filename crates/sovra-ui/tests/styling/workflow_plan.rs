@@ -761,7 +761,7 @@ fn the_draft_opens_beside_the_chat_it_was_asked_for_in_and_moves_nobody(cx: &mut
     let here = desk.session(cx);
     let _ = desk.sent();
     desk.helper_builds(cx, &here, "a", "w1");
-    assert_eq!(desk.opened(), [one.clone()]);
+    assert_eq!(desk.opened(), std::slice::from_ref(&one));
     desk.tell(
         cx,
         Event::WorkflowDesk(DeskEvent::Opened { view: draft("w1") }),
