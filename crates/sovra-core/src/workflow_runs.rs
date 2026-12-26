@@ -473,7 +473,8 @@ pub enum StartAnswer {
     Queued { run: RunId },
     /// This press already started a run. Nothing new was started.
     AlreadyStarted { run: RunId },
-    /// A run is going and the workflow skips a new one meanwhile.
+    /// A run is going and the workflow skips a new one meanwhile. It is on
+    /// the list of starts that did not happen.
     Skipped,
     /// It did not start, and is on the list of starts that did not happen.
     NotRun {

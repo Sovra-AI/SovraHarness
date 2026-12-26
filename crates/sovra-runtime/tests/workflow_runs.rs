@@ -949,6 +949,135 @@ fn a_second_run_is_skipped_queued_or_not_run_as_the_workflows_limits_say() {
     screen.close();
 }
 
+/// Someone at the window, and someone at a phone.
+fn both_places() -> [(&'static str, PersonAt); 2] {
+    let phone = PersonAt::Phone {
+        device: "Sam's phone".into(),
+    };
+    [("window", PersonAt::ThisComputer), ("phone", phone)]
+}
+
+#[test]
+fn every_press_that_starts_no_run_is_listed_with_its_reason() {
+    let computer = Computer::new();
+    let mut screen = computer.start();
+    let press = |screen: &Screen, view: &WorkflowView, press: String, by: PersonAt| {
+        screen.send(WorkflowCommand::RunNow {
+            workflow: view.id.clone(),
+            seen: view.hash,
+            press,
+            by,
+            scheduled_too: false,
+        });
+    };
+    // Shown once; after that the list follows by itself.
+    let list = |screen: &mut Screen, view: &WorkflowView, count: usize| -> Vec<String> {
+        screen.until("the starts that did not happen", |screen| {
+            let listed = screen.runs.listed.as_ref()?;
+            let reasons: Vec<String> = listed.not_run.iter().map(|row| row.why.clone()).collect();
+            (listed.workflow == view.id && reasons.len() == count).then_some(reasons)
+        })
+    };
+    let show = |screen: &mut Screen, view: &WorkflowView| {
+        screen.send(WorkflowCommand::ListRuns {
+            workflow: view.id.clone(),
+        });
+        list(screen, view, 0);
+    };
+    let limited = |screen: &mut Screen, title: &str, queue_at_most: u32, runs_per_day: u32| {
+        let made = screen.build(title, vec![say("first", "Starting"), ask("ask")]);
+        let limits = Limits {
+            overlap: Overlap::Queue,
+            queue_at_most,
+            runs_per_day,
+            ..Limits::starter()
+        };
+        let changed = screen.change(&made.id, vec![Edit::SetLimits { limits }]);
+        screen.turn_on(&changed)
+    };
+
+    // A run is still going, and the workflow skips one then.
+    let skips = screen.asking_workflow("Skips");
+    let going = screen.started(&skips, "skips");
+    screen.question(&going);
+    show(&mut screen, &skips);
+    for (place, by) in both_places() {
+        press(&screen, &skips, format!("skips-{place}"), by);
+        assert_eq!(screen.start_answer(), StartAnswer::Skipped, "{place}");
+    }
+    let skipped = "The run before it was still going, so this one was skipped.";
+    assert_eq!(list(&mut screen, &skips, 2), [skipped; 2]);
+
+    // The limit of the day, and too many that wait.
+    let of_the_day = limited(&mut screen, "Once a day", 5, 1);
+    let full = limited(&mut screen, "One waits", 1, 9);
+    for (view, why) in [
+        (
+            &of_the_day,
+            "This workflow has reached its limit on runs for today.",
+        ),
+        (
+            &full,
+            "Too many runs of this workflow are already waiting their turn.",
+        ),
+    ] {
+        let going = screen.started(view, &format!("first-{}", view.id));
+        screen.question(&going);
+        if view.id == full.id {
+            screen.press(view, "waits");
+            assert!(matches!(screen.start_answer(), StartAnswer::Queued { .. }));
+        }
+        show(&mut screen, view);
+        for (place, by) in both_places() {
+            press(&screen, view, format!("{place}-{}", view.id), by);
+            let answer = screen.start_answer();
+            assert_eq!(answer.why_not(), Some(WhyNot::Limit), "{place}");
+        }
+        assert_eq!(list(&mut screen, view, 2), [why; 2]);
+    }
+
+    // Turned off since the person looked. What asks them for something first
+    // is no start yet, and a workflow that is not there has no list.
+    let off = screen.asking_workflow("Turned off");
+    let newer = screen.build("Another", vec![say("only", "Hello")]);
+    show(&mut screen, &off);
+    screen.run(&off.id, newer.hash, "another version", false);
+    assert_eq!(screen.refusal().kind, WhyNot::Changed);
+    let turned_off = screen.desk(DeskCommand::TurnOff {
+        id: off.id.clone(),
+        by: PersonAt::ThisComputer,
+    });
+    assert!(matches!(turned_off, DeskEvent::TurnedOff { .. }));
+    for (place, by) in both_places() {
+        press(&screen, &off, format!("off-{place}"), by);
+        assert_eq!(screen.refusal().kind, WhyNot::Off, "{place}");
+    }
+    assert_eq!(
+        list(&mut screen, &off, 2),
+        ["The workflow was off then."; 2]
+    );
+
+    // Everything was stopped.
+    let stopped = screen.asking_workflow("Stopped");
+    show(&mut screen, &stopped);
+    screen.send(WorkflowCommand::StopEverything {
+        by: PersonAt::ThisComputer,
+    });
+    screen.until("the stop", |screen| {
+        screen.runs.standing.everything_stopped.clone()
+    });
+    for (place, by) in both_places() {
+        press(&screen, &stopped, format!("stopped-{place}"), by);
+        let answer = screen.start_answer();
+        assert_eq!(answer.why_not(), Some(WhyNot::Stopped), "{place}");
+    }
+    assert_eq!(
+        list(&mut screen, &stopped, 2),
+        ["Every workflow is stopped until you let them run again."; 2]
+    );
+    screen.close();
+}
+
 // ---------------------------------------------------------------------------
 // Stopping
 // ---------------------------------------------------------------------------

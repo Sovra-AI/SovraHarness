@@ -1475,7 +1475,7 @@ async fn did_not_start(
     let presses = driver.report().await?.not_run.into_iter().rev();
     rows.extend(
         presses
-            .filter(|not_run| not_run.workflow == *workflow && !not_run.trigger.is_a_time())
+            .filter(|not_run| not_run.workflow == *workflow)
             .map(|not_run| NotRunRow {
                 at: not_run.at,
                 why: not_run.why.words().to_owned(),
@@ -1888,17 +1888,7 @@ async fn run_now(
     if !press_is_sound(press) {
         return WorkflowEvent::Refused(command.refused(WhyNot::NotNow, BAD_PRESS));
     }
-    let definition = match on_and_in_use(parts, workflow).await {
-        Ok(standing) => match may_run_now(&standing, seen, scheduled_too) {
-            Ok(definition) => definition,
-            Err(no) => return WorkflowEvent::Refused(command.refused(no.kind, no.reason)),
-        },
-        Err(reason) => {
-            let kind = why_no_standing(parts, workflow).await;
-            return WorkflowEvent::Refused(command.refused(kind, reason));
-        }
-    };
-    let request = StartRequest {
+    let request = |definition| StartRequest {
         workflow: workflow.clone(),
         definition,
         trigger: StartTrigger::ByHand {
@@ -1908,6 +1898,27 @@ async fn run_now(
         },
         input: BTreeMap::new(),
     };
+    let request = match on_and_in_use(parts, workflow).await {
+        Ok(standing) => match may_run_now(&standing, seen, scheduled_too) {
+            Ok(definition) => request(definition),
+            Err(no) => {
+                // It was turned off since the person looked. The other
+                // refusals ask for something first, and are no start yet.
+                if !standing.on
+                    && let Err(error) = driver
+                        .did_not_start(request(seen), NotRunWhy::TurnedOff)
+                        .await
+                {
+                    tracing::warn!(%workflow, %error, "a start that did not happen could not be listed");
+                }
+                return WorkflowEvent::Refused(command.refused(no.kind, no.reason));
+            }
+        },
+        Err(reason) => {
+            let kind = why_no_standing(parts, workflow).await;
+            return WorkflowEvent::Refused(command.refused(kind, reason));
+        }
+    };
     let answer = match driver.start_run(request).await {
         Ok(StartOutcome::Started { run }) => StartAnswer::Started { run },
         Ok(StartOutcome::Queued { run }) => StartAnswer::Queued { run },
@@ -1916,7 +1927,8 @@ async fn run_now(
         Ok(StartOutcome::NotRun { why }) => StartAnswer::NotRun {
             kind: match why {
                 NotRunWhy::EverythingStopped => WhyNot::Stopped,
-                NotRunWhy::Limit(_) => WhyNot::Limit,
+                NotRunWhy::Limit(_) | NotRunWhy::StillGoing => WhyNot::Limit,
+                NotRunWhy::TurnedOff => WhyNot::Off,
             },
             why: why.words().to_owned(),
         },
@@ -2010,6 +2022,8 @@ async fn start_at_its_time(
         Ok(StartOutcome::NotRun { why }) => match why {
             NotRunWhy::EverythingStopped => WhyNotStarted::EverythingStopped,
             NotRunWhy::Limit(why) => why.into(),
+            NotRunWhy::StillGoing => WhyNotStarted::StillGoing,
+            NotRunWhy::TurnedOff => WhyNotStarted::TurnedOff,
         },
         Err(error) => {
             tracing::warn!(%workflow, %error, "a workflow could not be started at its time");

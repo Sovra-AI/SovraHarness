@@ -1488,7 +1488,8 @@ does it and `from` is where they are
 | `finish_wait_now(run, wait)` | Treats an open question of a trial as unanswered now. Refused for a real run |
 | `run(run)` | One run read back as a `RunSnapshot`: its state, its steps as `RunView`, why its journal cannot be trusted when it cannot, whether it waits its turn, whether the driver set it aside, whether it is a trial, and for a trial that has ended what it worked out |
 | `runs_in_progress()`, `open_questions()` | What the store's index lists |
-| `report()` | The driver's own accounting: its tasks, the runs it knows, the runs waiting their turn, the not-run list, the runs it set aside |
+| `report()` | The driver's own accounting: its tasks, the runs it knows, the runs waiting their turn, the presses that started no run and why (the newest 200, until Sovra closes; a set time is written down with the timetable instead), the runs it set aside |
+| `did_not_start(StartRequest, why)` | Puts a press that was refused before it came to the driver, because the workflow was off, on that same list |
 | `subscribe()` | Notices of what changed |
 | `recovered()`, `look_at_timers()`, `shutdown()` | Wait until unfinished runs are read back; look at the clock now; stop |
 

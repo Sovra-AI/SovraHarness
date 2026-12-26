@@ -561,7 +561,9 @@ async fn a_trial_is_never_counted_as_a_run_of_its_workflow() {
     // A trial is still not turned away by the limit, or put on that list.
     let after = rig.try_it(&driver, "once", "try-5").await;
     question(&driver, &after).await;
-    assert_eq!(driver.report().await.unwrap().not_run.len(), 1);
+    let listed = driver.report().await.unwrap().not_run;
+    let why: Vec<_> = listed.iter().map(|one| one.why).collect();
+    assert_eq!(why, [NotRunWhy::StillGoing, limit], "the two real presses");
 
     // The queue: a trial takes no place in it and never waits its turn.
     let going = rig.press(&driver, "line", "press-1").await;

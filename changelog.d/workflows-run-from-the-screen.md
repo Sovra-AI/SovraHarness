@@ -20,7 +20,8 @@
 - **Runs lists every run of a workflow.** The newest is first, tries are
   marked, and each says who started it, how long it took and how it ended.
   Press one to see it in the picture and the steps as it was. Starts that did
-  not happen are listed with the reason.
+  not happen are listed with the reason, also one you pressed while a run was
+  still going.
 - **The Workflows page says how each workflow is doing.** It shows when each
   last ran and how that ended, and which one is running or needs you. **Stop
   everything** stops every run at once. Sovra then says who stopped them and

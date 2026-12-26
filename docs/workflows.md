@@ -281,7 +281,9 @@ how the run ended and shows no steps.
 
 **Starts that did not happen** lists the times a run did not start, with the
 reason. Set times stay in the list, the newest 50 of them. A start you pressed
-yourself is listed until Sovra is closed.
+yourself, here or on your phone, is listed until Sovra is closed: one that was
+skipped because a run was still going, one past the limits, and one that came
+when the workflow was off or every workflow was stopped.
 
 ### Changes not in use yet
 

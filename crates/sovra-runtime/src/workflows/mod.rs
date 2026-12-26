@@ -341,9 +341,10 @@ pub enum StartOutcome {
     Queued { run: RunId },
     /// This event already started a run. Nothing new was started.
     AlreadyStarted { run: RunId },
-    /// The workflow skips a run while one is going. Nothing was started.
+    /// The workflow skips a run while one is going. Nothing was started, and
+    /// a press is on the not-run list.
     Skipped,
-    /// It did not start and is on the not-run list.
+    /// It did not start. A press is on the not-run list.
     NotRun { why: NotRunWhy },
 }
 
@@ -382,6 +383,10 @@ pub enum NotRunWhy {
     Limit(NotRunReason),
     /// Everything is stopped until a person lets workflows run again.
     EverythingStopped,
+    /// The run before it had not ended, and the workflow skips one then.
+    StillGoing,
+    /// The workflow was turned off since the person looked.
+    TurnedOff,
 }
 
 impl NotRunWhy {
@@ -389,11 +394,13 @@ impl NotRunWhy {
         match self {
             Self::Limit(limit) => limit.words(),
             Self::EverythingStopped => "Every workflow is stopped until you let them run again.",
+            Self::StillGoing => "The run before it was still going, so this one was skipped.",
+            Self::TurnedOff => "The workflow was off then.",
         }
     }
 }
 
-/// A start that did not happen. Kept so a person can see it and run it by
+/// A press that started no run. Kept so a person can see it and run it by
 /// hand; it claimed nothing, so the same event may still start a run later.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotRun {
