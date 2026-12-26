@@ -387,6 +387,94 @@ fn a_question_is_read_with_every_part_of_it() {
     assert_eq!(question(&read[3]).question, Template::plain("Sure?"));
 }
 
+/// After a yes-or-no question a small AI asks for the yes once more. A no ends the
+/// workflow by itself, so what is under that If simply comes next.
+#[test]
+fn an_if_that_only_asks_for_the_yes_once_more_is_left_out() {
+    let list = json!({ "do": "files.list", "id": "list", "folder": "/home/sam/invoices" });
+    let ask = json!({ "ask": "Is {list.count} right?" });
+    let tell = json!({ "do": "notify.show", "title": "Files", "text": "{list.count}" });
+    let say = json!({ "do": "chat.say", "text": "It was {list.count}." });
+    let kinds = |items: &Json| -> Vec<&'static str> {
+        steps(items)
+            .iter()
+            .map(|step| match step {
+                Step::Do(_) => "do",
+                Step::AskMeFirst(_) => "ask",
+                Step::If(_) => "if",
+                Step::Wait(_) => "wait",
+                Step::Stop(_) => "stop",
+            })
+            .collect()
+    };
+    for asks in [
+        json!({ "if": "{ask.choice}==yes" }),
+        json!({ "if": "{ask.choice}" }),
+        json!({ "if": "{ask.approved}", "equals": true, "otherwise": [{ "stop": "You said no." }] }),
+        // A number holds no text, so only the answer can be meant.
+        json!({ "if": "{list.count}", "contains": "yes" }),
+        json!({ "if": "{list.count}", "equals": "Yes", "otherwise": [{ "stop": "No." }] }),
+    ] {
+        let mut asks = asks;
+        asks["then"] = json!([tell, say]);
+        let read = json!([list, ask, asks]);
+        assert_eq!(kinds(&read), ["do", "ask", "do", "do"], "{asks}");
+        // What comes after it stays after it.
+        let read = json!([list, ask, asks, { "stop": "The end." }]);
+        assert_eq!(kinds(&read), ["do", "ask", "do", "do", "stop"], "{asks}");
+    }
+    // Anything that says more than that stays an If, and so does one that has a name,
+    // because it may be there already.
+    let two = json!([{ "do": "chat.say", "text": "Not moved." }]);
+    for asks in [
+        json!({ "if": "{ask.approved}", "then": [tell], "otherwise": two }),
+        json!({ "if": "{ask.approved}", "id": "yes", "then": [tell] }),
+        json!({ "if": "{list.count}", "is_more_than": 3, "then": [tell] }),
+        json!({ "if": "{list.count}", "equals": 3, "then": [tell] }),
+    ] {
+        assert_eq!(
+            kinds(&json!([list, ask, asks])),
+            ["do", "ask", "if"],
+            "{asks}"
+        );
+    }
+    let yes = json!({ "if": "{ask.approved}", "then": [tell] });
+    assert_eq!(
+        kinds(&json!([list, ask, { "wait": "5 minutes" }, yes])),
+        ["do", "ask", "wait", "if"],
+        "only right after the question"
+    );
+    let choose = json!({ "ask": "Is it right?", "choices": ["Yes", "Not sure"] });
+    let chosen = json!({ "if": "{ask.choice}", "equals": "Yes", "then": [tell] });
+    assert_eq!(
+        kinds(&json!([list, choose, chosen])),
+        ["do", "ask", "if"],
+        "another choice does not end the workflow"
+    );
+}
+
+/// The same, with nothing said of what to look for. That is not certain, so the helper
+/// is shown what to write.
+#[test]
+fn an_if_that_looks_for_a_text_in_a_number_after_a_question_is_told_to_leave_it_out() {
+    let tell = json!({ "do": "notify.show", "title": "Files", "text": "{list.count}" });
+    let read = |asks: Json| {
+        wrong(&json!([
+            { "do": "files.list", "id": "list", "folder": "/home/sam/invoices" },
+            { "ask": "Is {list.count} right?" },
+            asks,
+        ]))
+    };
+    let refused = read(json!({ "if": "{list.count}", "contains": "", "then": [tell] }));
+    assert!(
+        refused.why.contains("A no ends the workflow by itself"),
+        "{refused:?}"
+    );
+    assert_eq!(refused.write.as_ref().unwrap(), &tell);
+    let refused = read(json!({ "if": "{list.count}", "contains": " ", "then": [tell, tell] }));
+    assert_eq!(refused.write.as_ref().unwrap(), &json!([tell, tell]));
+}
+
 /// A small AI has its own names for the answer to a yes-or-no question. There is
 /// only one answer, so each of them is that one.
 #[test]
@@ -402,6 +490,8 @@ fn the_yes_of_a_question_is_known_by_the_names_it_is_given() {
     ] {
         let mut written = written;
         written["then"] = json!([{ "stop": "Done." }]);
+        // With a name of its own it stays an If.
+        written["id"] = json!("if");
         let read = steps(&json!([{ "ask": "Is that right?", "id": "sure" }, written.clone()]));
         let Step::If(found) = &read[1] else {
             panic!("an If")
@@ -419,6 +509,12 @@ fn the_yes_of_a_question_is_known_by_the_names_it_is_given() {
             "{written}"
         );
     }
+    // Written together, as a program would.
+    let read = steps(&json!([
+        { "ask": "Is that right?", "id": "sure" },
+        { "if": "{sure.choice}==yes", "id": "if", "then": [{ "stop": "Done." }] },
+    ]));
+    assert!(matches!(&read[1], Step::If(found) if found.left.step.as_str() == "sure"));
     // Who answered is something else, and it is not made into the answer.
     let refused = wrong(&json!([
         { "ask": "Is that right?", "id": "sure" },
@@ -526,6 +622,51 @@ fn words_looked_for_in_a_list_of_files_are_told_where_they_are_read() {
             { "if": "{read.text}", "contains": "milk", "then": [{ "stop": "Milk." }] },
         ]))
     );
+    // The same mistake with the number of files, and with a text a list does not have.
+    for looks_at in ["{list.count}", "{list.text}", "{list.content}"] {
+        let looks = json!({ "if": looks_at, "contains": "milk", "then": [{ "stop": "Milk." }] });
+        for before in [vec![], vec![json!({ "ask": "Is there milk?" })]] {
+            let mut items = vec![list_step()];
+            items.extend(before);
+            items.push(looks.clone());
+            let again = wrong(&json!(items));
+            assert_eq!(again.write, refused.write, "{items:?}");
+        }
+    }
+    // The name of an action is no name of a file.
+    let says = json!([
+        list_step(),
+        { "if": "{list.text}", "contains": "milk",
+          "then": [{ "do": "chat.say", "text": "list.txt has milk." }] },
+    ]);
+    assert_eq!(wrong(&says).write.unwrap()[0]["file"], "list.txt");
+    let says = json!([
+        list_step(),
+        { "if": "{list.files}", "contains": "milk",
+          "then": [{ "do": "chat.say", "text": "Milk." }] },
+    ]);
+    assert_eq!(
+        wrong(&says).write.unwrap()[0]["file"],
+        json!({ "blank": "Which file?" })
+    );
+    // With nothing there that holds a text, nothing is shown.
+    let nothing = json!([
+        { "ask": "Is that right?" },
+        { "if": "{read.text}", "contains": "milk", "then": [{ "stop": "Milk." }] },
+    ]);
+    assert_eq!(wrong(&nothing).write, None);
+    // A step that could not be read gives nothing, and that is said once, where it is.
+    let first = wrong(&json!([
+        list_step(),
+        { "do": "files.read_text", "id": "read", "folder": "/home/sam/Invoices",
+          "file": "{list.files[0]}" },
+        { "if": "{read.text}", "contains": "milk", "then": [{ "stop": "Milk." }] },
+    ]));
+    assert!(first.words().contains("{list.files[0]}"), "{first:?}");
+    // What is shown for another question can be asked of the result that is shown.
+    let shown = |asks: Json| wrong(&json!([list_step(), asks])).write.unwrap();
+    let many = json!({ "if": "{list.size}", "is_more_than": 3, "then": [{ "stop": "Many." }] });
+    assert_eq!(shown(many)["if"], "{list.count}");
     // The step says itself which file it is about.
     for (says, file) in [
         ("The file list.txt holds milk.", json!("list.txt")),

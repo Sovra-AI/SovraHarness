@@ -2546,6 +2546,16 @@ So the helper writes a workflow in a flat form that reads like the plan:
   `inputs`, one step where a list belongs, a call inside a text or under the tool's
   name. What is not certain is refused, above all a place, or a part that nobody
   reads.
+- **Brackets that are mixed up are put right where that is certain**
+  (`tool_calls.rs`, `closed_where_it_belongs`). After an If a small AI writes `]}}]}` for
+  `]}]}}`, and all else in the call is right. When nothing more follows, everything is
+  closed there. When `"when"` follows, it can only stand beside `"steps"`. When another
+  step follows, it could belong to more than one list, so the call is not read.
+- **An If that only asks for the yes once more is left out** (`goes_on_after`). A no
+  ends a workflow by itself, so what stands under such an If right after a yes-or-no
+  question simply comes next. A yes that is looked for in a number is that answer too,
+  because a number holds no text. An If with an `id` of its own, or with more than a
+  **Stop** under its "otherwise", stays.
 - **A change of a workflow that is there** is `{"change": "list", "folder": "…"}`,
   `{"remove": "ask"}` or `{"move": "ask", "before": "tell"}` in `edits`.
 - **Steps that are there already are not added twice.** `steps` that hold a copy of a
@@ -2554,7 +2564,9 @@ So the helper writes a workflow in a flat form that reads like the plan:
   out only when the helper was told so for this turn (`On::steps_are_all`). Otherwise
   the call is refused.
 - **At most two mistakes are named at once**, each with the place ("Step 2, in
-  "then"") and a step to copy.
+  "then"") and a step to copy. An If that looks at a step with a mistake of its own is
+  not named as well. What is shown can be sent as it is: a result is only offered for a
+  question that can be asked of it.
 - **It is generated too.** The names and lines of the actions, and the schema of a
   step, come from the catalogue. A test writes workflows of every kind in the easy
   form, reads them back and compares the edits. Another sends the schema through the

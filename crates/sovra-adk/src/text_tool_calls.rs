@@ -42,6 +42,8 @@ const KNOWN_BY: [(&str, &str); 3] = [
     ("steps", crate::workflows::EDIT),
     ("edits", crate::workflows::EDIT),
 ];
+/// What stands beside the steps of a workflow and in none of them.
+const BESIDE: [&str; 1] = ["when"];
 /// A reply on such a turn is a call, a question or a few sentences. One that is
 /// longer goes on without end: seen live with qwen2.5-coder:7b.
 const MAX_REPLY_BYTES: usize = 24_000;
@@ -405,7 +407,7 @@ impl State {
             Rule::Workflows if self.troubled || self.finish == Some(FinishReason::MaxTokens) => {
                 None
             }
-            Rule::Workflows => split_loose_tool_call(&self.text, &offered, &KNOWN_BY)
+            Rule::Workflows => split_loose_tool_call(&self.text, &offered, &KNOWN_BY, &BESIDE)
                 .map(|(lead_in, call)| (lead_in, vec![call])),
             Rule::Chat => {
                 // The call may start a blank line earlier than the held text; only

@@ -226,15 +226,18 @@ pub fn split_text_tool_call(text: &str, offered: &[&str]) -> Option<(usize, Text
 
 /// As [`split_text_tool_call`], and more forgiving: for a turn that has only tools
 /// which check the whole of a call before they do anything, and `text` that is the
-/// whole of a reply. Small models end such a call without its last braces, write on
-/// after it, or write what goes into it and not the call.
+/// whole of a reply. Small models end such a call without its last braces, mix up the
+/// ones that close a long list, write on after it, or write what goes into it and not
+/// the call.
 ///
 /// `known_by` names, for a tool, the one part of its arguments no other tool has:
-/// `[("lines", "make_a_plan")]`.
+/// `[("lines", "make_a_plan")]`. `beside` names parts that stand next to such a one and
+/// nowhere deeper.
 pub fn split_loose_tool_call(
     text: &str,
     offered: &[&str],
     known_by: &[(&str, &str)],
+    beside: &[&str],
 ) -> Option<(usize, TextToolCall)> {
     let whole = split_text_tool_call(text, offered);
     // A call that says nothing may have it beside the name of the tool.
@@ -252,7 +255,7 @@ pub fn split_loose_tool_call(
                     .starts_with(['\n', '\r'])
             })
             .find_map(|start| {
-                let value = first_object(&text[start..])?;
+                let value = first_object(&text[start..], known_by, beside)?;
                 loose_call(value, offered, known_by).map(|call| (start, call))
             })
     };
@@ -260,8 +263,9 @@ pub fn split_loose_tool_call(
 }
 
 /// The JSON object `text` opens with, in marks or not, whatever is written after it.
-/// The braces it was not closed with are added, unless it stops inside a text.
-fn first_object(text: &str) -> Option<Value> {
+/// The braces it was not closed with are added, unless it stops inside a text, and
+/// those that were mixed up are put right where that is certain.
+fn first_object(text: &str, known_by: &[(&str, &str)], beside: &[&str]) -> Option<Value> {
     let mut body = text.trim_start();
     for (open, _) in TAGS {
         body = body.strip_prefix(open).unwrap_or(body).trim_start();
@@ -278,20 +282,109 @@ fn first_object(text: &str) -> Option<Value> {
     let first = serde_json::Deserializer::from_str(body)
         .into_iter::<Value>()
         .next();
-    match first? {
-        Ok(value) => Some(value),
+    let read = match first? {
+        Ok(value) => return Some(value),
         Err(error) if error.is_eof() => closed(body),
         // The marks around it end where its braces are missing.
         Err(_) => {
             let marks = TAGS.map(|(_, close)| close);
-            let end = marks
-                .into_iter()
-                .chain(["```"])
-                .filter_map(|close| body.rfind(close))
-                .min()?;
-            closed(&body[..end])
+            let ends = marks.into_iter().chain(["```"]);
+            ends.filter_map(|close| body.rfind(close))
+                .min()
+                .and_then(|end| closed(&body[..end]))
         }
+    };
+    read.or_else(|| closed_where_it_belongs(body, known_by, beside))
+}
+
+/// `body` with the closing brackets it should have where they are mixed up: `]}}]}` for
+/// `]}]}}`. That is only done where what comes next says how much is closed there: nothing
+/// more, or a part that stands beside the list the tool is known by. In between, another
+/// item could belong to more than one list, so such a call is not read.
+fn closed_where_it_belongs(
+    body: &str,
+    known_by: &[(&str, &str)],
+    beside: &[&str],
+) -> Option<Value> {
+    /// What is open, and whether it holds the list a tool is known by.
+    struct Open {
+        close: char,
+        holds_the_list: bool,
     }
+    /// The text `rest` opens with, and what comes after it.
+    fn text_at(rest: &str) -> Option<(&str, &str)> {
+        let inside = rest.strip_prefix('"')?;
+        let mut escaped = false;
+        let end = inside.find(|letter: char| {
+            let ends = letter == '"' && !escaped;
+            escaped = letter == '\\' && !escaped;
+            ends
+        })?;
+        Some((&inside[..end], &inside[end + 1..]))
+    }
+    /// The name `rest` opens with, when that is the name of a part.
+    fn part_at(rest: &str) -> Option<&str> {
+        let (name, after) = text_at(rest.trim_start())?;
+        after.trim_start().starts_with(':').then_some(name)
+    }
+
+    let mut open: Vec<Open> = Vec::new();
+    let mut whole = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(letter) = rest.chars().next() {
+        let after = &rest[letter.len_utf8()..];
+        match letter {
+            '"' => {
+                if let Some(name) = part_at(rest)
+                    && known_by.iter().any(|(part, _)| *part == name)
+                {
+                    open.last_mut()?.holds_the_list = true;
+                }
+                let (_, next) = text_at(rest)?;
+                whole.push_str(&rest[..rest.len() - next.len()]);
+                rest = next;
+                continue;
+            }
+            '{' | '[' => open.push(Open {
+                close: if letter == '{' { '}' } else { ']' },
+                holds_the_list: false,
+            }),
+            '}' | ']' if open.last().is_some_and(|open| open.close == letter) => {
+                open.pop();
+                if open.is_empty() {
+                    whole.push(letter);
+                    break;
+                }
+            }
+            '}' | ']' => {
+                // Mixed up from here to the next thing that is no bracket.
+                rest = rest.trim_start_matches(|next: char| {
+                    matches!(next, '}' | ']') || next.is_whitespace()
+                });
+                let goes_on = rest.starts_with([',', ':', '"', '{', '[']);
+                let is_beside = rest
+                    .strip_prefix(',')
+                    .and_then(part_at)
+                    .is_some_and(|name| beside.contains(&name));
+                match (goes_on, is_beside) {
+                    (false, _) => break,
+                    (true, true) => continue,
+                    (true, false) => return None,
+                }
+            }
+            ',' if part_at(after).is_some_and(|name| beside.contains(&name)) => {
+                // Before the list there is nothing to close yet.
+                if let Some(holds) = open.iter().rposition(|open| open.holds_the_list) {
+                    whole.extend(open.drain(holds + 1..).rev().map(|open| open.close));
+                }
+            }
+            _ => {}
+        }
+        whole.push(letter);
+        rest = after;
+    }
+    whole.extend(open.into_iter().rev().map(|open| open.close));
+    serde_json::from_str(&whole).ok()
 }
 
 /// `body` with the brackets it was left open with.
@@ -424,12 +517,76 @@ mod tests {
         );
     }
 
+    /// Seen live with qwen2.5-coder:7b in every second workflow with an If: all of it is
+    /// right but the brackets after it.
+    #[test]
+    fn brackets_that_are_mixed_up_are_put_right_where_that_is_certain() {
+        let read = |text: &str| {
+            split_loose_tool_call(
+                text,
+                &["make_a_plan", "write_steps"],
+                &[("lines", "make_a_plan"), ("steps", "write_steps")],
+                &["when"],
+            )
+            .map(|(_, call)| call.args)
+        };
+        let steps = json!([
+            { "ask": "Is {n} \\ \"right\"?" },
+            { "if": "{n}", "then": [{ "say": "Yes }]" }], "otherwise": [{ "stop": "No." }] },
+        ]);
+        let listed = serde_json::to_string(&steps).unwrap();
+        // Up to the last bracket that belongs to a step under the If.
+        let until = listed.strip_suffix("}]}]").unwrap();
+        let first = format!(r#"{{"name":"write_steps","arguments":{{"steps":{until}"#);
+        // As it is mostly written, with the start before the steps.
+        let last = format!(
+            r#"{{"name":"write_steps","arguments":{{"name":"Look", "when":"by hand","steps":{until}"#
+        );
+        let all = json!({ "steps": steps, "when": "by hand" });
+        for mixed_up in ["}]}}]", "}]]", "}]}}", "}]}", "}}]", "}]]}]"] {
+            let text = format!(r#"{first}{mixed_up},"when":"by hand"}}}}"#);
+            assert_eq!(read(&text), Some(all.clone()), "{text}");
+            let fenced = format!("I put it right.\n```json\n{text}\n```\n\nIt asks first.");
+            assert_eq!(read(&fenced), Some(all.clone()), "{fenced}");
+        }
+        for mixed_up in ["}]}}]}", "}]}]}]}", "}]} ]}\n]}", "}]]}}", "]", "}}}}}"] {
+            for after in ["", "\n</tool_request>", "\n\nThis asks first.", "\n```"] {
+                let text = format!("{last}{mixed_up}{after}");
+                let mut all = all.clone();
+                all["name"] = json!("Look");
+                assert_eq!(read(&text), Some(all), "{text}");
+            }
+        }
+        // Whatever the brackets are, the steps are these or the call is not read.
+        let mut runs = vec![String::new()];
+        for _ in 0..7 {
+            runs = runs
+                .iter()
+                .flat_map(|run| [format!("{run}}}"), format!("{run}]")])
+                .collect();
+            for run in &runs {
+                for text in [
+                    format!(r#"{first}{run},"when":"by hand"}}}}"#),
+                    format!("{last}{run}"),
+                ] {
+                    if let Some(args) = read(&text) {
+                        assert_eq!(args["steps"], steps, "{text}");
+                    }
+                }
+            }
+        }
+        // What comes next could be a step after the If or one more under it.
+        for next in [r#",{"stop":"Done."}]}}"#, r#","otherwise":[]}]}}"#] {
+            assert_eq!(read(&format!("{first}}}]}}}}{next}")), None, "{next}");
+        }
+    }
+
     /// Every one of them seen live with qwen2.5-coder:7b.
     #[test]
     fn a_turn_with_careful_tools_reads_a_call_that_is_not_quite_one() {
         let known_by = [("lines", "make_a_plan"), ("steps", "write_steps")];
         let offered = ["make_a_plan", "write_steps"];
-        let read = |text: &str| split_loose_tool_call(text, &offered, &known_by);
+        let read = |text: &str| split_loose_tool_call(text, &offered, &known_by, &["when"]);
         let plan = json!({ "lines": ["One", "Two"] });
         for (text, lead_in) in [
             // Without its last brace, bare and in marks.
@@ -488,7 +645,7 @@ mod tests {
             r#"<tool_response>{"what":"Show a notification"}</tool_response>"#,
             "It takes {lines} of text.",
             "{lines} is what it takes.",
-            r#"{"lines":["One"]]"#,
+            r#"{"lines":["One"],"Two"]}"#,
         ] {
             assert_eq!(read(text), None, "{text}");
         }

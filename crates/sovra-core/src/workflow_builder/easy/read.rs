@@ -141,6 +141,8 @@ pub(super) struct Reader<'a> {
     /// What the steps before the one that is read give back.
     pub(super) before: Vec<Known>,
     pub(super) wrong: Vec<Wrong>,
+    /// The names of steps that something is wrong with, so they give nothing here.
+    not_read: BTreeSet<StepId>,
     /// A start time that was written inside a step.
     pub(super) starts: Vec<Json>,
     /// Where each step stands in the call.
@@ -260,6 +262,46 @@ fn with_its_otherwise(items: &[Json]) -> Vec<Json> {
     read
 }
 
+/// Whether an **If** only asks for the yes of the question right before it. A no ends
+/// the workflow by itself, so what is under such an **If** simply comes next, and what
+/// is under its "otherwise" never comes. One with a name of its own may be in the
+/// workflow already and is left as it is.
+fn goes_on_after(before: Option<&Step>, asks: &IfStep, item: &Json) -> bool {
+    let Some(Step::AskMeFirst(question)) = before else {
+        return false;
+    };
+    question.answer == AskKind::Approval
+        && asks.left == Reference::new(question.id.as_str(), ["approved"])
+        && asks.test
+            == Comparison::Equals {
+                value: Input::Value(Value::YesNo(true)),
+            }
+        && opened(item).get("id").is_none()
+        && !asks.then.is_empty()
+        && asks
+            .otherwise
+            .iter()
+            .all(|step| matches!(step, Step::Stop(_)))
+}
+
+/// Whether nothing was written where something is looked for.
+fn says_nothing(value: &Json) -> bool {
+    match value {
+        Json::Null => true,
+        Json::String(text) => text.trim().is_empty(),
+        Json::Bool(_) | Json::Number(_) | Json::Array(_) | Json::Object(_) => false,
+    }
+}
+
+/// Whether a value says yes.
+fn is_yes(value: &Json) -> bool {
+    match value {
+        Json::Bool(yes) => *yes,
+        Json::String(text) => fixed(&Shape::YesNo, text) == Some(Value::YesNo(true)),
+        Json::Null | Json::Number(_) | Json::Array(_) | Json::Object(_) => false,
+    }
+}
+
 /// The words of a value, for a sentence.
 fn shown(value: &Json) -> String {
     let words = match value {
@@ -313,6 +355,7 @@ impl<'a> Reader<'a> {
             called: BTreeSet::new(),
             before: Vec::new(),
             wrong: Vec::new(),
+            not_read: BTreeSet::new(),
             starts: Vec::new(),
             places: BTreeMap::new(),
         }
@@ -343,7 +386,20 @@ impl<'a> Reader<'a> {
         }
         let mut read = Vec::new();
         for (index, item) in items.iter().enumerate() {
-            if let Some(step) = self.step(item, &at(index + 1), depth) {
+            let mistakes = self.wrong.len();
+            let Some(step) = self.step(item, &at(index + 1), depth) else {
+                if let Some(id) = item.get("id").and_then(Json::as_str)
+                    && self.wrong.len() > mistakes
+                {
+                    self.not_read.insert(as_name(id));
+                }
+                continue;
+            };
+            let steps = match step {
+                Step::If(asks) if goes_on_after(read.last(), &asks, item) => asks.then,
+                step => vec![step],
+            };
+            for step in steps {
                 self.before.extend(Known::of(&step, self.catalogue));
                 read.push(step);
             }
@@ -1206,22 +1262,81 @@ impl<'a> Reader<'a> {
         if self.strays(&parts, &takes, at) {
             return None;
         }
-        let (left, shape) = match looked_at {
+        let (mut left, mut shape) = match looked_at {
             Ok(found) => found,
             Err(why) => {
-                let first = self.usable().into_iter().next();
-                let write = first.map(|first| {
-                    parts.insert("if".to_owned(), json!(first));
-                    Json::Object(parts)
+                let named = parts.get("if").and_then(Json::as_str).unwrap_or_default();
+                let step = named.trim_start_matches('{').split(['.', '}']).next();
+                let step = as_name(step.unwrap_or_default());
+                // That step was not read, and why is said where it is.
+                if self.not_read.contains(&step) {
+                    return None;
+                }
+                let reads = (tests == ["contains"])
+                    .then(|| self.read_first(&step, &parts))
+                    .flatten();
+                let write = reads.or_else(|| {
+                    let fits = self.usable().into_iter().find(|one| {
+                        let inside = one.trim_matches(['{', '}']);
+                        let from = self.found(inside);
+                        let shape = from.as_ref().and_then(|from| self.shape_of(from));
+                        match shape {
+                            Some(Shape::Text | Shape::List(_)) => tests != ["is_more_than"],
+                            Some(Shape::Number) => tests != ["contains"],
+                            Some(Shape::YesNo | Shape::Record(_)) | None => {
+                                !["contains", "is_more_than"]
+                                    .iter()
+                                    .any(|test| tests == [*test])
+                            }
+                        }
+                    })?;
+                    parts.insert("if".to_owned(), json!(fits));
+                    Some(Json::Object(parts))
                 });
                 self.no(at, why, write);
                 return None;
             }
         };
-        if let (["contains"], Some(write)) = (tests.as_slice(), self.read_first(&left, &parts)) {
+        // A number holds no text, so a yes that is looked for in it right after a
+        // question is the answer to that question.
+        if shape == Shape::Number
+            && let [test @ ("contains" | "equals")] = tests.as_slice()
+            && let Some(answer) = self.yes_or_no_before()
+        {
+            if is_yes(&parts[*test]) {
+                (left, shape) = (answer, Shape::YesNo);
+            } else if says_nothing(&parts[*test]) {
+                let mut next = parts.get("then").map(listed).unwrap_or_default();
+                let write = match next.len() {
+                    0 => None,
+                    1 => next.pop(),
+                    _ => Some(Json::Array(next)),
+                };
+                self.no(
+                    at,
+                    "looks for a text in a number. A no ends the workflow by itself, so there \
+                     is no \"if\" for the answer. Write what comes after a yes as the next step.",
+                    write,
+                );
+                return None;
+            }
+        }
+        let is_a_list = match &shape {
+            Shape::List(of) => matches!(**of, Shape::Record(_)),
+            Shape::Text | Shape::Number | Shape::YesNo | Shape::Record(_) => false,
+        };
+        if (is_a_list || shape == Shape::Number)
+            && tests == ["contains"]
+            && let Some(write) = self.read_first(&left.step, &parts)
+        {
             let read = READS_A_FILE.0;
+            let what = if is_a_list {
+                "a list of files"
+            } else {
+                "the number of files"
+            };
             let why = format!(
-                "looks for a text in {{{}}}, which is a list of files and not what is in them. \
+                "looks for a text in {{{}}}, which is {what} and not what is in them. \
                  {read} reads one file. Use it in place of files.list, or before this step.",
                 name_of(&left)
             );
@@ -1284,19 +1399,26 @@ impl<'a> Reader<'a> {
         }))
     }
 
+    /// The answer of the yes-or-no question that is the last thing before this step
+    /// that gave anything.
+    fn yes_or_no_before(&self) -> Option<Reference> {
+        let known = self.before.last()?;
+        (known.answer()? == "approved").then(|| Reference::new(known.id.as_str(), ["approved"]))
+    }
+
     /// The step that reads a file and this **If** after it, when it looks for
-    /// words in the list of the files.
-    fn read_first(&self, left: &Reference, parts: &Map<String, Json>) -> Option<Json> {
+    /// words in what `step` gives, and that step lists the files of a folder.
+    fn read_first(&self, step: &StepId, parts: &Map<String, Json>) -> Option<Json> {
         let (read, text) = READS_A_FILE;
         let spec = self.catalogue.get(&ActionName::from(read))?;
-        let listed = self
-            .before
-            .iter()
-            .rev()
-            .find(|known| known.id == left.step)?;
-        let of_files = listed.folder.as_ref().filter(|_| {
-            matches!(self.shape_of(left), Some(Shape::List(of)) if matches!(**of, Shape::Record(_)))
-        })?;
+        let known = self.before.iter().rev().find(|known| known.id == *step)?;
+        let Shape::Record(gives) = &known.gives else {
+            return None;
+        };
+        let lists = gives
+            .values()
+            .any(|shape| matches!(shape, Shape::List(of) if matches!(**of, Shape::Record(_))));
+        let of_files = known.folder.as_ref().filter(|_| lists)?;
         let id = short_name(&spec.name);
         let file = the_file_named_in(parts)
             .map_or_else(|| json!({ "blank": "Which file?" }), |file| json!(file));
@@ -1411,7 +1533,11 @@ fn the_file_named_in(parts: &Map<String, Json>) -> Option<&str> {
         match value {
             Json::String(text) => found.push(text),
             Json::Array(items) => items.iter().for_each(|item| texts(item, found)),
-            Json::Object(parts) => parts.values().for_each(|value| texts(value, found)),
+            // "chat.say" is an action and no file.
+            Json::Object(parts) => parts
+                .iter()
+                .filter(|(name, _)| !["do", "action"].contains(&name.as_str()))
+                .for_each(|(_, value)| texts(value, found)),
             Json::Null | Json::Bool(_) | Json::Number(_) => {}
         }
     }
@@ -1474,7 +1600,7 @@ fn in_words(rest: &str) -> Option<(&'static str, Json)> {
         ("contains ", "contains"),
         ("includes ", "contains"),
         ("equals ", "equals"),
-        ("== ", "equals"),
+        ("==", "equals"),
         ("= ", "equals"),
         ("is not ", ""),
         ("is empty", "is_empty"),

@@ -19,3 +19,5 @@
   right by the end of the reply.
 - **No step twice without asking you.** When Sovra's helper wants to add a step that your workflow has already, with the same words and settings, it has to ask you in the chat first. When it writes the steps of a workflow again, Sovra sees which of them you have already, whatever it calls them.
 - **A step the helper forgets is not lost.** When Sovra's helper changes something in your steps and leaves one out, Sovra changes nothing at first and tells it which one is missing. It is only taken out when the helper leaves it out again, and then the helper is told to say so.
+- **A yes is asked for once.** After a yes-or-no question a smaller AI often asked again whether you said yes, and was refused. Sovra now understands that and puts the steps right after your yes. A no still ends the workflow.
+- **A workflow is not lost over a bracket.** When a smaller AI writes every step right and only mixes up the brackets at the end, Sovra now reads what it wrote where there is one way to read it.
