@@ -21,10 +21,20 @@ pub enum ProjectSection {
     Coding,
 }
 
+/// What the AI is told about the project a chat is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectGuidance {
+    /// The project's name, what the person wrote about it and how to use the rest.
+    /// Reads the same on every message until the person changes the project.
+    pub standing: String,
+    /// The project's files, board and saved work as they are now, as JSON.
+    pub now: String,
+}
+
 /// A reader is created for one chat and cannot select another project.
 #[async_trait::async_trait]
 pub trait ChatProject: Send + Sync {
-    async fn guidance(&self, documents_only: bool) -> Result<String, String>;
+    async fn guidance(&self, documents_only: bool) -> Result<ProjectGuidance, String>;
     async fn list(
         &self,
         section: ProjectSection,

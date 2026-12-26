@@ -1,7 +1,7 @@
 //! Real tool rounds must refresh every query in a batch without persisting evidence.
 
 use super::*;
-use adk_core::{LlmResponse, Part};
+use adk_core::{Content, LlmResponse, Part};
 use sovra_core::{
     AgentConfig, Episode, EpisodeId, EpisodeKind, Fact, FactId, MemoryError, Timestamp,
 };

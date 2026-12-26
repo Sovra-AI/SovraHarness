@@ -239,6 +239,20 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
 - **Return borrowed text when nothing changes.** `hide_memory_citation_tokens`
   returns a `Cow` and copies only replies that hold citation tokens.
 
+- **Keep the front of a request to an AI the same.** An AI service, on this computer
+  or online, goes on from the part it has already read, up to the first difference.
+  Anything that changes from one message to the next goes through
+  `admission::lead` as `now`, which places it in one note directly before the
+  person's message. Instructions, tools and earlier messages stay byte for byte the
+  same; the test `everything_before_the_new_message_reads_the_same_as_last_time`
+  checks it.
+- **Search once a message, check on every step.** A message is several model calls.
+  Folder passages and saved details are found once and only their right to be read is
+  checked again (`file_index/evidence.rs`).
+- **Nothing runs while nothing happens.** A timer that has nothing to do waits
+  longer, and a scan reads again only the files that changed
+  (`cli_activity/remembered.rs`). Hardware is opened by the page that needs it.
+
 | Benchmark (median, one laptop) | Before | After |
 | --- | --- | --- |
 | `models_facets` | 5.69 ms | 0.25 ms |

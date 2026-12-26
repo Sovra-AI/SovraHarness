@@ -29,8 +29,8 @@ mod chat;
 mod code;
 pub use chat::{
     ChatProject, NoteRequest, OperationRequest, PROJECT_HELP, ProjectAction, ProjectEdit,
-    ProjectRequest, ProjectSection, asks_to_change_board, documents_only, note_request,
-    operation_request, project_action,
+    ProjectGuidance, ProjectRequest, ProjectSection, asks_to_change_board, documents_only,
+    note_request, operation_request, project_action,
 };
 
 mod sharing;

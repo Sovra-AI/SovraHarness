@@ -1130,7 +1130,7 @@ async fn when_no_passage_matches_the_model_still_sees_related_findings() {
     assert!(seen.contains("findings Sovra read automatically"));
     // Beside the question, not above the instructions, where a small model skipped it.
     let evidence = seen
-        .find("Indexed folder passages follow")
+        .find("Indexed folder passages chosen for this message follow")
         .expect("evidence");
     let question = seen
         .rfind("How has Sam's weight changed lately?")
