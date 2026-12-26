@@ -532,6 +532,12 @@ impl<'a> Reader<'a> {
     /// The result a pair of braces names.
     pub(super) fn result(&self, inside: &str) -> Result<Reference, String> {
         self.found(inside).ok_or_else(|| {
+            if let Some(apart) = self.worked_out(inside) {
+                return format!(
+                    "has {{{inside}}}, and Sovra works nothing out in a text. Name each result by \
+                     itself, like \"{apart}\"."
+                );
+            }
             let usable = self.usable();
             let what = if inside.is_empty() {
                 "has {} with nothing in it".to_owned()
@@ -550,6 +556,16 @@ impl<'a> Reader<'a> {
                     None => what,
                 }
             }
+        })
+    }
+
+    /// The results that a sum or the like in braces is made of, each in its own.
+    fn worked_out(&self, inside: &str) -> Option<String> {
+        let parts: Vec<&str> = inside.split(['+', '-', '*', '/']).map(str::trim).collect();
+        let named = parts.iter().all(|part| self.found(part).is_some());
+        (parts.len() > 1 && named).then(|| {
+            let apart: Vec<String> = parts.iter().map(|part| format!("{{{part}}}")).collect();
+            apart.join(" and ")
         })
     }
 
@@ -953,10 +969,15 @@ impl<'a> Reader<'a> {
             let file = value.as_str().and_then(folder_and_file);
             return file.map_or_else(|| blank_for(name, wanted), |(_, file)| json!(file));
         }
-        if wanted.shape == Shape::Text
-            && wanted.place.is_none()
-            && let Some(first) = self.usable().first()
+        let is_text = wanted.shape == Shape::Text && wanted.place.is_none();
+        if is_text
+            && let Some((before, rest)) = value.as_str().and_then(|text| text.split_once('{'))
+            && let Some((inside, after)) = rest.split_once('}')
+            && let Some(apart) = self.worked_out(inside)
         {
+            return json!(format!("{before}{apart}{after}"));
+        }
+        if is_text && let Some(first) = self.usable().first() {
             return json!(first);
         }
         blank_for(name, wanted)
@@ -1446,6 +1467,14 @@ fn fixed(shape: &Shape, text: &str) -> Option<Value> {
 /// "is more than 10" and "contains milk" as the word for the question and
 /// what is looked for. `None` for anything else, and for its opposite.
 fn in_words(rest: &str) -> Option<(&'static str, Json)> {
+    // As a program would write it: ".includes('milk')".
+    let called = rest
+        .strip_prefix('.')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .and_then(|rest| rest.split_once('('))
+        .filter(|(asks, _)| ["includes", "contains"].contains(asks))
+        .map(|(asks, value)| format!("{asks} {value}"));
+    let rest = called.as_deref().unwrap_or(rest);
     const SAID: [(&str, &str); 11] = [
         ("is more than ", "is_more_than"),
         ("is greater than ", "is_more_than"),

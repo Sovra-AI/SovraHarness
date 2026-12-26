@@ -26,18 +26,19 @@
 //! `workflow_plan` answers with the card the chat shows ([`widgets`]), as
 //! `ask_about_screen` does with its form.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use adk_core::{Tool, ToolContext};
 use serde_json::{Value, json};
 use sovra_core::AgUiWidget;
 use sovra_core::workflow_builder::{
-    BuilderAnswer, BuilderRequest, ChangeAsked, MAX_ASSUMPTIONS, MAX_DESCRIPTION_CHARS,
-    MAX_NAME_CHARS, MAX_PLAN_LINES, MIN_PLAN_LINES, Plan, PlanAsk, PlanCard, ReadAsk, Refused,
-    TurnFacts, WorkflowBuilder, listing, reading,
+    BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, MAX_ASSUMPTIONS,
+    MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, MAX_PLAN_LINES, MIN_PLAN_LINES, Plan, PlanAsk, PlanCard,
+    ReadAsk, Refused, TurnFacts, WorkflowBuilder, listing, reading,
 };
 use sovra_core::workflow_desk::{MAX_EDITS_PER_CHANGE, WorkflowView};
-use sovra_core::workflows::{FindingKind, Severity, StepId, WorkflowId, in_quotes};
+use sovra_core::workflows::{FindingKind, StepId, WorkflowId, in_quotes};
 
 use crate::asked_again::Wanted;
 
@@ -131,6 +132,9 @@ pub(crate) enum Given {
         /// cannot be right.
         empty: bool,
     },
+    /// The same tools, for a message about the one workflow the person has in
+    /// front of them.
+    ToChangeOne,
 }
 
 impl Given {
@@ -142,6 +146,8 @@ impl Given {
                     .as_ref()
                     .is_some_and(|workflow| workflow.steps.is_empty()),
             }
+        } else if facts.changes().is_some() {
+            Self::ToChangeOne
         } else if facts.only_workflows() {
             Self::OnlyWorkflows {
                 planning: facts.planning(),
@@ -155,7 +161,7 @@ impl Given {
     pub(crate) fn is_everything(self) -> bool {
         match self {
             Self::Everything => true,
-            Self::OnlyWorkflows { .. } | Self::ToFillOne { .. } => false,
+            Self::OnlyWorkflows { .. } | Self::ToFillOne { .. } | Self::ToChangeOne => false,
         }
     }
 
@@ -164,7 +170,7 @@ impl Given {
         let given: &[&str] = match self {
             Self::Everything => return,
             Self::OnlyWorkflows { .. } => &TOOL_NAMES,
-            Self::ToFillOne { .. } => &FILLING,
+            Self::ToFillOne { .. } | Self::ToChangeOne => &FILLING,
         };
         tools.retain(|tool| given.contains(&tool.name()));
     }
@@ -200,6 +206,16 @@ impl Given {
                 may_ask: false,
                 instead: "I could not write the steps of this workflow.",
             }),
+            // It can be a question about the workflow, which needs no call.
+            Self::ToChangeOne => Some(Wanted {
+                tool: EDIT,
+                not_called: None,
+                refused: "Sovra: that call was refused, so nothing was changed. Put right what the \
+                          answer says and send the whole call again. Reply with the call and \
+                          nothing else.",
+                may_ask: true,
+                instead: "I could not make this change to the workflow.",
+            }),
             Self::OnlyWorkflows {
                 ask_again: false, ..
             }
@@ -211,7 +227,7 @@ impl Given {
     pub(crate) fn planning(self) -> Option<PlanAsk> {
         match self {
             Self::OnlyWorkflows { planning, .. } => planning,
-            Self::ToFillOne { .. } | Self::Everything => None,
+            Self::ToFillOne { .. } | Self::ToChangeOne | Self::Everything => None,
         }
     }
 }
@@ -350,6 +366,7 @@ impl Job {
     fn means(self, name: &str) -> &str {
         match (self, name) {
             (Self::Edit, "title") => "name",
+            (Self::Edit | Self::Read, "id") => "workflow",
             (Self::Edit, "step" | "add") => "steps",
             _ => name,
         }
@@ -432,15 +449,38 @@ fn with_reading(result: &str, mut told: Value, extra: Value) -> Value {
     told
 }
 
+/// Said once in a turn that builds a plan, and only when something may be missing: the
+/// numbers, so that a model looks again, and the way on in the same reply.
+fn to_compare(compare: &ComparePlan) -> String {
+    let steps = match compare.steps {
+        1 => "1 step".to_owned(),
+        more => format!("{more} steps"),
+    };
+    let mut words = format!(
+        "The change is made, but look again: the approved plan has {} lines, and the workflow \
+         has {steps} so far.",
+        compare.lines.len()
+    );
+    for step in &compare.unused {
+        let _ = write!(
+            words,
+            " Nothing uses what the step {0} gives: when no line needs that step, take it out \
+             with {{\"remove\":{0}}} in \"edits\".",
+            in_quotes(step.as_str())
+        );
+    }
+    words.push_str(
+        " Go through the lines under quoted.plan. When the workflow does not do one of them yet, \
+         add it now with one more call of workflow_edit, with only the new steps in \"steps\".",
+    );
+    words
+}
+
 /// What comes after a change that was made. The workflow is done when nothing
 /// in it is wrong, and then the person is told and the reply ends: a model that
 /// is not told so changes it once more.
-fn applied_next(view: &WorkflowView, newly: bool) -> String {
-    let wrong = view.report.findings.iter().any(|finding| {
-        finding.severity == Severity::Error
-            && !matches!(finding.kind, FindingKind::Blank | FindingKind::NoSteps)
-    });
-    if wrong {
+fn applied_next(view: &WorkflowView, newly: bool, compare: Option<&ComparePlan>) -> String {
+    if view.report.needs_mending() {
         return "The change is made. Something in the workflow still has to be put right: see \
                 what is under quoted.findings, and do that with one more call."
             .to_owned();
@@ -450,9 +490,11 @@ fn applied_next(view: &WorkflowView, newly: bool) -> String {
         .findings
         .iter()
         .any(|finding| finding.kind == FindingKind::Blank);
-    let mut next = "The change is made. Tell the person in one or two short sentences what the \
-                    workflow does now"
-        .to_owned();
+    let mut next = compare.map_or_else(
+        || "The change is made. Tell".to_owned(),
+        |compare| format!("{} When everything is there, tell", to_compare(compare)),
+    );
+    next.push_str(" the person in one or two short sentences what the workflow does now");
     if newly {
         next.push_str(", with what it is newly let do as newly_lets_it says it");
     }
@@ -492,17 +534,25 @@ fn answered(answer: BuilderAnswer, ask: &ReadAsk<'_>, find: Option<&str>) -> Val
             told["quoted"]["approved_plan"] = json!(from);
             told
         }
-        BuilderAnswer::Applied { view, widened } => {
+        BuilderAnswer::Applied {
+            view,
+            widened,
+            compare,
+        } => {
             let newly: Vec<&str> = widened
                 .iter()
                 .map(|widening| widening.words.as_str())
                 .collect();
-            let next = applied_next(&view, !newly.is_empty());
-            with_reading(
+            let next = applied_next(&view, !newly.is_empty(), compare.as_ref());
+            let mut told = with_reading(
                 "applied",
                 reading(&view, None, ask),
                 json!({ "changed": true, "newly_lets_it": newly, "next": next }),
-            )
+            );
+            if let Some(compare) = compare {
+                told["quoted"]["plan"] = json!(compare.lines);
+            }
+            told
         }
         BuilderAnswer::WaitingForPerson { view } => with_reading(
             "waiting_for_person",
@@ -851,7 +901,7 @@ impl Tool for WorkflowTool {
                     "assumptions": {
                         "type": "array", "maxItems": MAX_ASSUMPTIONS,
                         "items": { "type": "string" },
-                        "description": "What you took for granted, one short line each. Leave it out when there is nothing."
+                        "description": "What you took for granted and the person did not say, one short line each. Leave it out when there is nothing."
                     }
                 }
             }),
@@ -875,7 +925,9 @@ impl Tool for WorkflowTool {
                         "when": text("What starts it, like \"by hand\" or \"every weekday at 9:00\"."),
                         "steps": {
                             "type": "array", "items": step,
-                            "description": "The steps to add, in order. They go to the end."
+                            "description": "The steps, in order. In a workflow that has steps: \
+                                            every step as it is to be, or only new ones, which go \
+                                            to the end."
                         },
                         "after": text("Adds the steps after the step with this id instead."),
                         "before": text("Adds the steps before the step with this id instead."),

@@ -4,8 +4,13 @@
   plan. Before, a smaller AI had to write the form Sovra saves, was refused again and again,
   and gave up. Sovra checks every step as before, and only you turn a workflow on. See
   [Workflow internals](docs/workflow-internals.md#the-easy-form).
-- **"This workflow" is the one you have open.** Write in the chat beside a workflow, and
-  Sovra's helper knows which one you mean and what is in it.
+- **See what your message is about.** With a workflow open beside the chat, **About** and its
+  name stand over the message box. What you write changes that workflow and does nothing
+  else. Take the mark off to ask about anything else.
+- **The helper checks its work against the plan.** When a workflow has less in it than the
+  plan you approved, Sovra's helper is asked to look again before it ends its reply.
+- **A time you did not name is an assumption.** It stands under **What I assumed** on the
+  plan, where you can take it out.
 - **A typed yes is answered at once.** When a plan waits and you write "yes, build it",
   Sovra tells you to press **Build it** and shows you the card. It no longer sends that to
   the AI, and it still starts nothing.

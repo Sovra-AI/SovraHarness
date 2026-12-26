@@ -1587,6 +1587,8 @@ impl Shell {
             self.state.workflow_runs.close_run();
             self.state.workflow_runs.close_runs();
         }
+        // The person opens it to work on it.
+        self.not_about = None;
         // What the person opens takes the place of a build in the same chat.
         self.workflows.builds.put_away(&self.state.session_id);
         let sent = cx
@@ -1649,20 +1651,13 @@ impl Shell {
     pub(crate) fn close_workflow(&mut self, cx: &mut Context<Self>) {
         let beside = self.workflow_pane.read(cx).beside().to_owned();
         self.workflows.builds.put_away(&beside);
+        self.not_about = None;
         self.state.workflow_desk.close();
         self.state.workflow_runs.close_run();
         self.state.workflow_runs.close_runs();
         self.side.close(SidePane::Workflow);
         self.workflow_pane.update(cx, WorkflowPane::clear);
         cx.notify();
-    }
-
-    /// The workflow the pane shows, and the chat it is beside. It goes along with
-    /// what the person writes there, so that "this workflow" says which one.
-    pub(crate) fn workflow_beside(&self, cx: &App) -> Option<(String, WorkflowId)> {
-        let pane = self.workflow_pane.read(cx);
-        let shown = pane.wanted()?.clone();
-        Some((pane.beside().to_owned(), shown))
     }
 
     /// The pane, when a workflow is open beside the chat on screen, or is being

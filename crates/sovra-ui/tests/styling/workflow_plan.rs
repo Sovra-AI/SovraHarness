@@ -1307,7 +1307,8 @@ fn a_typed_yes_starts_nothing_and_brings_the_plan_into_sight(cx: &mut TestAppCon
     }
 }
 
-/// "This workflow" is the one that is open beside the chat it is written in.
+/// What a message is about stands at the message box, and the person changes it there.
+/// Nothing is guessed from their words.
 #[gpui_kit::test]
 fn a_message_says_which_workflow_is_open_beside_it(cx: &mut TestAppContext) {
     let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
@@ -1335,12 +1336,87 @@ fn a_message_says_which_workflow_is_open_beside_it(cx: &mut TestAppContext) {
     // The reply that built it is over.
     desk.replies(cx, "It counts your files.");
     let _ = desk.sent();
-    desk.says(cx, "In this workflow, also list my letters");
+    let marked = |desk: &Desk, cx: &mut TestAppContext| {
+        desk.with(cx, |window, _| {
+            window
+                .try_find("chat-about-workflow")
+                .map(|mark| mark.label().unwrap().to_owned())
+        })
+    };
+    let says = marked(&desk, cx).expect("the mark is on by itself");
+    assert!(
+        says.starts_with("Your message is about the workflow \""),
+        "{says}"
+    );
+    desk.says(cx, "Also list my letters");
+    assert_eq!(told(&desk), Some(one.clone()));
+    desk.replies(cx, "Done.");
+    // Taken off, the chat is an ordinary one, until the person puts it on again.
+    desk.with(cx, |window, cx| window.click("chat-about-workflow-off", cx));
+    assert_eq!(marked(&desk, cx), None);
+    let _ = desk.sent();
+    desk.says(cx, "What is the weather like in this workflow?");
+    assert_eq!(told(&desk), None);
+    desk.replies(cx, "Sunny.");
+    desk.with(cx, |window, cx| window.click("chat-about-workflow-on", cx));
+    assert_eq!(marked(&desk, cx), Some(says));
+    let _ = desk.sent();
+    desk.says(cx, "Take the last step out");
     assert_eq!(told(&desk), Some(one));
     desk.replies(cx, "Done.");
+    // While a new plan waits in the chat, what is written is for the plan.
+    desk.shows(cx, "b", &LINES, &[]);
+    assert_eq!(marked(&desk, cx), None);
+    desk.stands(cx, "b", PlanStanding::Declined);
+    assert!(marked(&desk, cx).is_some());
     // Put away, it is not the one that is meant.
     desk.click(cx, "workflow-close");
     let _ = desk.sent();
     desk.says(cx, "And what is the weather like?");
     assert_eq!(told(&desk), None);
+}
+
+/// The mark is one line at the message box, also with a long name, large text and a
+/// narrow chat, and its cross can be reached.
+#[gpui_kit::test]
+fn the_mark_of_a_workflow_fits_over_the_message_box(cx: &mut TestAppContext) {
+    for screen in [(2560., 1440., 100), (1280., 820., 100), (1600., 1000., 200)] {
+        for mode in MODES {
+            let desk = desk(cx, screen, mode);
+            desk.shows(cx, "a", &LINES, &[]);
+            desk.stands(cx, "a", PlanStanding::Approved);
+            let here = desk.session(cx);
+            desk.helper_builds(cx, &here, "a", "w1");
+            let mut view = draft("w1");
+            view.definition.title = "Count the invoices of every customer ".repeat(3);
+            desk.tell(cx, Event::WorkflowDesk(DeskEvent::Opened { view }));
+            desk.stands(cx, "a", made(BuildReply::Ended));
+            desk.replies(cx, "It counts your files.");
+            desk.with(cx, |window, _| {
+                if !there(window, "chat-composer-input") {
+                    return;
+                }
+                let area = window.find("sovra-composer-container").bounds();
+                let mark = window.find("chat-about-workflow").bounds();
+                let cross = window.find("chat-about-workflow-off");
+                let words = cross.label().unwrap_or_default();
+                assert!(
+                    words.starts_with("Write about something other than"),
+                    "{words}"
+                );
+                let cross = cross.bounds();
+                for one in [mark, cross] {
+                    assert!(
+                        one.left() >= area.left() - px(1.) && one.right() <= area.right() + px(1.),
+                        "{screen:?}: {one:?} in {area:?}"
+                    );
+                }
+                assert!(cross.size.width > px(0.) && cross.right() <= mark.right() + px(1.));
+                assert!(
+                    mark.size.height <= cross.size.height * 2.,
+                    "one line: {mark:?}"
+                );
+            });
+        }
+    }
 }

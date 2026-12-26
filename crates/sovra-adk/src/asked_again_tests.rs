@@ -268,3 +268,30 @@ fn what_was_meant_for_a_tool_is_never_shown_to_the_person() {
         assert_eq!(turn.times_asked(), 2);
     }
 }
+
+/// Seen live with `qwen2.5-coder:7b`: asked to put a question before the notification of
+/// the open workflow, it wrote the step alone, and no call.
+#[test]
+fn a_step_that_is_no_call_is_asked_for_once_more_where_words_would_do() {
+    let step = "{\"ask\":\"Is the number { list.count} correct?\"}";
+    let turn = Turn::new(Given::ToChangeOne, vec![says(step), call(EDIT)]);
+    assert_eq!(turn.next(person()), "call workflow_edit");
+    let asked = turn.model.asked.lock().unwrap();
+    assert!(json!(asked[1].last()).to_string().contains(EDIT));
+    drop(asked);
+    // It was only asked something, and says so on the second ask.
+    let turn = Turn::new(
+        Given::ToChangeOne,
+        vec![says(step), says("It counts your invoices.")],
+    );
+    assert_eq!(turn.next(person()), "It counts your invoices.");
+    // Words for the person are never asked about.
+    let turn = Turn::new(Given::ToChangeOne, vec![says("It counts your invoices.")]);
+    assert_eq!(turn.next(person()), "It counts your invoices.");
+    assert_eq!(turn.times_asked(), 1);
+    let turn = Turn::new(Given::ToChangeOne, vec![says(step), says(step)]);
+    assert_eq!(
+        turn.next(person()),
+        "I could not make this change to the workflow."
+    );
+}

@@ -511,8 +511,9 @@ pub struct WorkspaceState {
     /// Saved workflows and the one that is open, folded from
     /// [`Event::WorkflowDesk`].
     pub workflow_desk: crate::workflow_desk::DeskState,
-    /// The workflow that is on the screen beside a chat, and that chat. The
-    /// window says so; it goes along with what the person writes there.
+    /// The workflow that is on the screen beside a chat, and that chat, while the
+    /// mark is on that says the person's messages there are about it. The window says
+    /// so; it goes along with what they write.
     pub workflow_beside: Option<(String, crate::workflows::WorkflowId)>,
     /// Where the plans of this run of Sovra stand, folded from
     /// [`Event::WorkflowPlan`]. Not saved, so a card from before a restart is
@@ -2196,9 +2197,11 @@ impl WorkspaceState {
     }
 
     /// Whether what is written in the open chat is about a workflow: it is a
-    /// workflow's own chat, or a plan for one is open in it or still to come.
+    /// workflow's own chat, one is marked as what it is about, or a plan for one is
+    /// open in it or still to come.
     pub fn talks_about_a_workflow(&self) -> bool {
         crate::workflow_chat::is_workflow_chat(&self.session_id)
+            || self.marked_workflow().is_some()
             || self.workflow_plans.open_in(&self.session_id)
             || crate::workflow_builder::still_planning(&self.messages).is_some()
     }

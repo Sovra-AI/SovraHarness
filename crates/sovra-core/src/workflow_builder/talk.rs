@@ -146,6 +146,13 @@ pub fn asks_for_a_plan(message: &str, open: Option<PlanAsk>) -> Option<PlanAsk> 
     }
 }
 
+/// Whether `message` is only words: it calls no skill by its shortcut, and does not
+/// ask for a plan. Beside the mark that says which workflow a message is about,
+/// such a message is about that workflow.
+pub fn is_only_words(message: &str) -> bool {
+    matches!(Message::of(message), Message::Words)
+}
+
 /// What `chat` is still to have a plan for. `chat` ends before the message that
 /// is about to be answered.
 ///

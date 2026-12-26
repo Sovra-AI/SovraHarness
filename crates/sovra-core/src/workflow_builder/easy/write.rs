@@ -26,6 +26,14 @@ pub struct EasyWorkflow {
 }
 
 impl EasyWorkflow {
+    /// Whether it is short enough that a change is asked for as every step it is to
+    /// have: a small AI copies what it sees and changes it on the way. That is about
+    /// ten steps.
+    pub fn is_written_again(&self) -> bool {
+        const MOST_BYTES: usize = 2_000;
+        !self.steps.is_empty() && serde_json::json!(self).to_string().len() <= MOST_BYTES
+    }
+
     pub fn of(definition: &Definition, catalogue: &ActionCatalogue) -> Self {
         Self {
             when: easy_start(definition.when),

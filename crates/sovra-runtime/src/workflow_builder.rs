@@ -45,14 +45,14 @@ use async_channel::Sender;
 use async_trait::async_trait;
 use sovra_core::skills::{SkillAction, SkillCatalog, SkillKind};
 use sovra_core::workflow_builder::{
-    ApprovedPlan, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked, EasyWorkflow,
+    ApprovedPlan, BUILD_IT, BuilderAnswer, BuilderRequest, ChangeAsked, ComparePlan, EasyWorkflow,
     MAX_PLANS_KEPT, NamedWorkflow, On, Plan, PlanAsk, PlanCommand, PlanEvent, PlanFact, PlanId,
     PlanStanding, Planning, Refused, TurnFacts, WorkflowBuilder, asks_for_a_plan, easy_guide,
-    easy_step_schema, edits_asked, guide, place_faults,
+    easy_step_schema, edits_asked, guide, is_only_words, place_faults,
 };
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::{HelperAnswer, HelperRequest, WorkflowView};
-use sovra_core::workflows::{WorkflowId, pickable_actions};
+use sovra_core::workflows::{ActionCatalogue, WorkflowId, pickable_actions};
 use sovra_core::{ConversationContext, Event};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
@@ -339,8 +339,9 @@ impl ChatBuilders {
                 .filter(|_| asks_for_a_plan(prompt, None).is_none());
             let goes_on = prompt.trim() == BUILD_IT;
             let beside = context.and_then(ConversationContext::open_workflow);
+            let about_it = beside.is_some() && is_only_words(prompt);
             WorkflowTurn {
-                builder: Arc::new(self.port(session_id, goes_on, beside.cloned())),
+                builder: Arc::new(self.port(session_id, goes_on, beside.cloned(), about_it)),
                 words: asked_for(skills, prompt),
                 plans: asks_for_a_plan(prompt, open.map(|open| open.ask)),
                 before: open.map(|open| open.said.clone()),
@@ -360,7 +361,7 @@ impl ChatBuilders {
         context: Option<&ConversationContext>,
     ) -> bool {
         self.for_turn(session_id, skills, unattended, prompt, context)
-            .is_some_and(|turn| turn.builds())
+            .is_some_and(|turn| turn.builds() || turn.builder.turn.about_it)
     }
 
     /// The person answered a plan on its card. This is the only way a plan is
@@ -436,7 +437,13 @@ impl ChatBuilders {
         }
     }
 
-    fn port(&self, session_id: &str, goes_on: bool, beside: Option<WorkflowId>) -> ChatPort {
+    fn port(
+        &self,
+        session_id: &str,
+        goes_on: bool,
+        beside: Option<WorkflowId>,
+        about_it: bool,
+    ) -> ChatPort {
         ChatPort {
             shared: Arc::clone(&self.shared),
             session: session_id.to_owned(),
@@ -445,6 +452,8 @@ impl ChatBuilders {
                 over: AtomicBool::new(false),
                 goes_on,
                 beside,
+                about_it,
+                compared: AtomicBool::new(false),
             }),
         }
     }
@@ -460,8 +469,13 @@ struct Turn {
     /// sends. It approves nothing: it says which message an approval is for.
     goes_on: bool,
     /// The workflow that was on the screen beside the chat when the message
-    /// was sent.
+    /// was sent, with the mark on that says the message is about it.
     beside: Option<WorkflowId>,
+    /// Whether the message is about that workflow and nothing else.
+    about_it: bool,
+    /// Whether the helper was asked in this turn to compare the plan with what it
+    /// made. Once is enough.
+    compared: AtomicBool,
 }
 
 /// The reply of one turn while it is being written. Whatever ends it ends
@@ -550,6 +564,7 @@ impl WorkflowTurn {
     /// is not taken for a request to write a program.
     pub(crate) fn about_a_workflow(&self) -> bool {
         self.builds()
+            || self.builder.turn.about_it
             || is_workflow_chat(&self.builder.session)
             || self
                 .builder
@@ -678,6 +693,7 @@ impl WorkflowTurn {
         let mut facts = TurnFacts {
             plans: self.plans,
             build_now,
+            about_it: turn.about_it,
             plan,
             ..TurnFacts::default()
         };
@@ -797,40 +813,51 @@ impl ChatPort {
             .find(|id| workflow_chat_id(id) == self.session)
     }
 
+    /// The workflow that was made from this chat's plan.
+    fn made_here(&self) -> Option<WorkflowId> {
+        self.shared
+            .plans()
+            .get(&self.session)
+            .and_then(|planning| planning.workflow().cloned())
+    }
+
+    /// The one workflow this turn is there for: the one of the plan it builds, or the
+    /// one the person's message is about.
+    fn for_one(&self) -> Option<WorkflowId> {
+        if self.turn.goes_on {
+            self.made_here()
+        } else {
+            self.turn.beside.clone().filter(|_| self.turn.about_it)
+        }
+    }
+
     /// The workflow a call is for: the one it names, and otherwise the only one
     /// "it" can mean here. When this chat has two, the helper has to say which.
     async fn meant(&self, named: Option<WorkflowId>) -> Result<Box<WorkflowView>, BuilderAnswer> {
-        let made = self
-            .shared
-            .plans()
-            .get(&self.session)
-            .and_then(|planning| planning.workflow().cloned());
-        let read = match named {
-            Some(named) => {
-                let read = self.shared.read(&named).await;
-                if read.is_ok() || !self.turn.goes_on || made.is_none() {
-                    return read;
+        let made = self.made_here();
+        let mut meant: Vec<WorkflowId> = Vec::new();
+        let for_one = self.for_one();
+        let has_one = for_one.is_some();
+        if let Some(one) = for_one {
+            meant.push(one);
+        } else {
+            let own = self.own_workflow().await;
+            for one in [own, self.turn.beside.clone(), made].into_iter().flatten() {
+                if !meant.contains(&one) {
+                    meant.push(one);
                 }
-                // This turn is there to fill one workflow, and no other has the
-                // name that was given: an id is long, and easily copied wrong.
-                return match made {
-                    Some(made) => self.shared.read(&made).await,
-                    None => read,
-                };
             }
-            None if self.turn.goes_on && made.is_some() => made.into_iter().collect(),
-            None => {
-                let mut meant: Vec<WorkflowId> = Vec::new();
-                let own = self.own_workflow().await;
-                for one in [own, self.turn.beside.clone(), made].into_iter().flatten() {
-                    if !meant.contains(&one) {
-                        meant.push(one);
-                    }
-                }
-                meant
-            }
-        };
-        match read.as_slice() {
+        }
+        if let Some(named) = named {
+            let read = self.shared.read(&named).await;
+            // This turn is there for one workflow, and no other has the name that
+            // was given: an id is long, and easily copied wrong.
+            return match meant.as_slice() {
+                [one] if read.is_err() && has_one => self.shared.read(one).await,
+                _ => read,
+            };
+        }
+        match meant.as_slice() {
             [one] => self.shared.read(one).await,
             several => {
                 let reason = if several.is_empty() {
@@ -854,6 +881,18 @@ impl ChatPort {
             Ok(view) => view,
             Err(answer) => return answer,
         };
+        // Another one can be read. The person sees which one is changed.
+        if self.for_one().is_some_and(|one| one != view.id) {
+            return BuilderAnswer::Refused(
+                Refused::plain(
+                    "This message is about one workflow, and the call names another one in \
+                     \"workflow\".",
+                )
+                .with_fix(
+                    "Leave \"workflow\" out. To change the other one, the person opens it first.",
+                ),
+            );
+        }
         let desk = &self.shared.desk;
         // The list of actions the desk will decide this change with.
         let catalogue = desk.catalogue();
@@ -862,6 +901,9 @@ impl ChatPort {
             catalogue: &catalogue,
             now: crate::now(),
             zone: &crate::local_zone().unwrap_or_else(sovra_core::LocalZone::utc),
+            // As the words of this turn say it (`TurnFacts::words`).
+            steps_are_all: self.turn.about_it
+                && EasyWorkflow::of(&view.definition, &catalogue).is_written_again(),
         };
         let edits = match edits_asked(asked, &on) {
             Ok(edits) => edits,
@@ -890,7 +932,30 @@ impl ChatPort {
                 self.worked_on(false).await;
             }
         }
-        self.shared.in_words(answer)
+        let mut told = self.shared.in_words(answer);
+        if let BuilderAnswer::Applied { view, compare, .. } = &mut told {
+            *compare = self.to_compare(view, &catalogue);
+        }
+        told
+    }
+
+    /// The plan this turn builds, when the workflow may not do all of it yet and the
+    /// helper was not asked to look at that before. What is wrong in it comes first.
+    fn to_compare(&self, view: &WorkflowView, catalogue: &ActionCatalogue) -> Option<ComparePlan> {
+        if !self.turn.goes_on || view.report.needs_mending() {
+            return None;
+        }
+        let compare = {
+            let plans = self.shared.plans();
+            let planning = plans.get(&self.session)?;
+            let built = planning.workflow() == Some(&view.id);
+            ComparePlan::of(
+                planning.to_build().filter(|_| built)?,
+                &view.definition,
+                catalogue,
+            )?
+        };
+        (!self.turn.compared.swap(true, Ordering::Relaxed)).then_some(compare)
     }
 }
 

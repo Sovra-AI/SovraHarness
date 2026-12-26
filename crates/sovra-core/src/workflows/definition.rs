@@ -25,7 +25,7 @@ use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::WorkflowError;
-use super::effects::ActionName;
+use super::effects::{ActionCatalogue, ActionName, EffectClass};
 use super::shown::in_quotes;
 use super::start_time::StartTime;
 use crate::Timestamp;
@@ -1105,6 +1105,27 @@ pub(super) fn references_of(step: &Step) -> Vec<&Reference> {
         Step::Stop(step) => template_references(&step.message, &mut found),
     }
     found
+}
+
+/// The steps that only read something, and whose result no other step uses: they
+/// do nothing for anybody. In reading order.
+pub fn unused_results(definition: &Definition, catalogue: &ActionCatalogue) -> Vec<StepId> {
+    let rows = definition.outline();
+    let used: BTreeSet<&StepId> = rows
+        .iter()
+        .flat_map(|row| references_of(row.step))
+        .map(|reference| &reference.step)
+        .collect();
+    let only_reads = |step: &Step| match step {
+        Step::Do(step) => catalogue
+            .get(&step.action)
+            .is_some_and(|spec| spec.class() == EffectClass::Reads),
+        Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => false,
+    };
+    rows.iter()
+        .filter(|row| only_reads(row.step) && !used.contains(row.step.id()))
+        .map(|row| row.step.id().clone())
+        .collect()
 }
 
 /// Whether `input` is taken from what `step` gives back, or from text built

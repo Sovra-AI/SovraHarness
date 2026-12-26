@@ -254,6 +254,9 @@ pub struct Shell {
     projects_view: Entity<crate::projects_view::ProjectsView>,
     /// The list of what a project chat can use is open above the message box.
     pub(crate) project_uses_open: bool,
+    /// The workflow beside this chat that the person's messages are not about: they
+    /// took the mark off (`workflow_panel/about.rs`).
+    pub(crate) not_about: Option<(String, sovra_core::workflows::WorkflowId)>,
     /// The project a file was last dropped into from its chat. What came of
     /// it is said in that chat, and nowhere else.
     pub(crate) project_drop: Option<String>,
@@ -1782,6 +1785,7 @@ impl Shell {
             decisions_view,
             projects_view,
             project_uses_open: false,
+            not_about: None,
             project_drop: None,
             records_view,
             saved_page: SavedPage::Work,

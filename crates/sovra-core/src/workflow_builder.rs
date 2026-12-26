@@ -68,11 +68,11 @@ pub use plan::{
 };
 pub use reading::{ReadAsk, listing, reading};
 pub use talk::{
-    OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, note_without_a_plan,
-    only_asks, still_planning,
+    OpenAsk, PRESS_BUILD_IT, PlanAsk, answers_the_plan, asks_for_a_plan, is_only_words,
+    note_without_a_plan, only_asks, still_planning,
 };
 pub use watching::{
-    BUILDING_TITLE, BuildView, Building, ChatNow, FallsShort, FirstLook, FirstThing,
+    BUILDING_TITLE, BuildView, Building, ChatNow, ComparePlan, FallsShort, FirstLook, FirstThing,
     QUIET_AFTER_SECONDS, ToChoose, Watched, chat_now, first_look, to_choose, watching,
 };
 
@@ -184,6 +184,8 @@ pub enum BuilderAnswer {
     Applied {
         view: Box<WorkflowView>,
         widened: Vec<Widening>,
+        /// The plan it was built from, when the workflow may not do all of it yet.
+        compare: Option<ComparePlan>,
     },
     /// The change lets the workflow do more, so it was not made. It has been
     /// put in front of the person to accept or decline.
@@ -212,7 +214,11 @@ impl BuilderAnswer {
             // The desk knows nothing of plans: whoever holds the approval
             // adds the plan this was made from.
             HelperAnswer::Created { view } => Self::Created { view, from: None },
-            HelperAnswer::Changed { view, widened } => Self::Applied { view, widened },
+            HelperAnswer::Changed { view, widened } => Self::Applied {
+                view,
+                widened,
+                compare: None,
+            },
             HelperAnswer::WaitingForPerson { view, .. } => Self::WaitingForPerson { view },
             HelperAnswer::Refused(refusal) => Self::Refused(refusal.into()),
             HelperAnswer::Failed { message, .. } => Self::Failed { message },

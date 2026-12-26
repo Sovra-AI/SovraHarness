@@ -181,6 +181,7 @@ impl WorkflowBuilder for FakeBuilder {
                     catalogue: &builtin_actions(),
                     now: Timestamp(1),
                     zone: &LocalZone::utc(),
+                    steps_are_all: false,
                 };
                 match edits_asked(&asked, &on) {
                     Ok(edits) => self.edits.lock().unwrap().extend(edits),
@@ -193,6 +194,7 @@ impl WorkflowBuilder for FakeBuilder {
                     .unwrap_or_else(|| BuilderAnswer::Applied {
                         view: seen(&[say("hello", "Hello")]),
                         widened: Vec::new(),
+                        compare: None,
                     })
             }
         }
@@ -671,6 +673,7 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
             steps: vec![StepId::from("hello")],
             words: "Step 1 can now say something in this workflow's chat.".into(),
         }],
+        compare: None,
     });
     let widened = call(
         &builder,
@@ -687,6 +690,34 @@ async fn each_tool_answers_in_one_shape_a_model_can_act_on() {
             .as_str()
             .is_some_and(|next| next.contains("Tell the person"))
     );
+
+    // A plan that may not be done yet: what it says, and the way on.
+    builder.answer_edits_with(BuilderAnswer::Applied {
+        view: seen(&[say("hello", "Hello")]),
+        widened: Vec::new(),
+        compare: Some(ComparePlan {
+            lines: vec![
+                "Read the list".into(),
+                "If it says \"paid\", tell you".into(),
+            ],
+            steps: 1,
+            unused: vec![StepId::from("read")],
+        }),
+    });
+    let short = call(&builder, Job::Edit, json!({"edits": ["tidy"]})).await;
+    assert_eq!(
+        short["quoted"]["plan"],
+        json!(["Read the list", "If it says \"paid\", tell you"])
+    );
+    let next = short["next"].as_str().unwrap();
+    for said in [
+        "the approved plan has 2 lines, and the workflow has 1 step so far",
+        "Nothing uses what the step \"read\" gives: when no line needs that step, take it out",
+        "one more call of workflow_edit",
+        "When everything is there, tell the person",
+    ] {
+        assert!(next.contains(said), "{said}: {next}");
+    }
 
     builder.answer_edits_with(BuilderAnswer::WaitingForPerson { view: seen(&[]) });
     let waiting = call(
@@ -1454,8 +1485,61 @@ async fn a_turn_that_fills_a_workflow_has_three_tools_and_all_it_needs_in_front_
     assert_eq!(builder.edits.lock().unwrap().len(), 3);
 }
 
-/// The workflow beside the chat is told on an ordinary turn, which has every
-/// tool: the person may ask for something else.
+/// A message about the workflow that is open: it is in front of the helper, with what
+/// changes it. Nothing else is there, so nothing else can be done by mistake.
+#[tokio::test]
+async fn a_message_about_the_open_workflow_has_that_workflow_and_what_changes_it() {
+    let model: Arc<ScriptedModel> = Arc::default();
+    let builder: Arc<FakeBuilder> = Arc::default();
+    let view = seen(&[say("hello", "Hello")]);
+    let facts = TurnFacts {
+        about_it: true,
+        open: Some(NamedWorkflow {
+            id: view.id.clone(),
+            title: view.definition.title.clone(),
+            is: Some(EasyWorkflow::of(&view.definition, &builtin_actions())),
+        }),
+        ..TurnFacts::default()
+    };
+    let port = Arc::clone(&builder) as Arc<dyn WorkflowBuilder>;
+    let turn = |replies: Vec<Part>| {
+        let made = with_everything_else(&with_tools(&model, &builder))
+            .with_workflow_builder(&port, &facts)
+            .unwrap();
+        model.offered.lock().unwrap().clear();
+        model.will(replies);
+        with_everything_else(&made)
+    };
+    let (events, _heard) = async_channel::unbounded();
+    let step = json!({ "do": "chat.say", "id": "bye", "text": "Goodbye" });
+    let changed = turn(vec![
+        calls(EDIT, json!({ "steps": [step] })),
+        says("It says goodbye as well."),
+    ]);
+    assert!(
+        changed
+            .run_prompt("chat-1", "And say goodbye", &events)
+            .await
+    );
+    let three: BTreeSet<String> = FILLING.map(str::to_owned).into();
+    assert_eq!(*model.offered.lock().unwrap(), vec![three.clone(); 2]);
+    let read = model.instructions.lock().unwrap()[0].clone();
+    assert!(read.contains("The person's message is about the workflow below"));
+    assert!(read.contains(r#"\"id\":\"hello\""#), "{read}");
+    assert!(!read.contains("workflow_plan"), "{read}");
+
+    // A question about it needs no call, and is asked once.
+    let asked = turn(vec![says("It greets you.")]);
+    assert!(
+        asked
+            .run_prompt("chat-1", "What does it do?", &events)
+            .await
+    );
+    assert_eq!(*model.offered.lock().unwrap(), vec![three]);
+}
+
+/// With a shortcut of another skill the turn is an ordinary one, and is still told what
+/// is open: the person may ask for something about it.
 #[tokio::test]
 async fn an_ordinary_turn_is_told_of_the_workflow_that_is_open() {
     let model: Arc<ScriptedModel> = Arc::default();

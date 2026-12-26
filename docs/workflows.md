@@ -867,10 +867,20 @@ You stay in the same chat and on the same page:
 - In another chat nothing opens. The pane is there when you come back to the chat
   the plan is in.
 
-With a workflow open beside the chat, "this workflow" is that one. In the chat where
-it was built, and in the workflow's own chat, the helper knows which workflow you
-mean: "start at ten instead of nine" changes that one. Changing
-a workflow needs no plan.
+### Change it by writing
+
+With a workflow open beside the chat, a mark stands over the message box: **About
+"Count my invoices"**. What you write is then about that workflow. "Start at ten
+instead of nine" changes it, and "What does it do?" is answered. Sovra's helper changes
+that workflow and does nothing else. No plan is needed for a change.
+
+- **To ask about anything else**, take the mark off with its cross. **Write about
+  "Count my invoices"** in the same place puts it on again.
+- The mark is on by itself each time you open a workflow.
+- It is not there while a plan waits in the chat, because what you write is then for
+  the plan. It is not there either when you attach a file or begin with a shortcut.
+- With the workflow closed, the helper still knows which one you mean in the chat
+  where it was built and in the workflow's own chat.
 
 ### When it cannot start
 

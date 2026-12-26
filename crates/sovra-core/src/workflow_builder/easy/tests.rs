@@ -90,6 +90,11 @@ fn asked(call: &Json) -> ChangeAsked {
 }
 
 fn read_on(workflow: &Definition, call: &Json) -> Result<Vec<Edit>, Refused> {
+    read_as(workflow, call, false)
+}
+
+/// `all` is whether the helper was told that its steps are the whole workflow.
+fn read_as(workflow: &Definition, call: &Json, all: bool) -> Result<Vec<Edit>, Refused> {
     edits_asked(
         &asked(call),
         &On {
@@ -97,6 +102,7 @@ fn read_on(workflow: &Definition, call: &Json) -> Result<Vec<Edit>, Refused> {
             catalogue: &builtin_actions(),
             now: Timestamp(1_800_000_000_000),
             zone: &LocalZone::utc(),
+            steps_are_all: all,
         },
     )
 }
@@ -1122,10 +1128,12 @@ fn the_same_steps_sent_again_are_not_there_twice() {
         "{refused:?}"
     );
     // By a name that is taken, the way to change that step is shown.
-    let refused = read_on(&there, &json!({ "steps": [list_step()] })).unwrap_err();
+    let mut other = list_step();
+    other["folder"] = json!("/home/sam/Bills");
+    let refused = read_on(&there, &json!({ "steps": [other] })).unwrap_err();
     assert_eq!(
         refused.wrong[0].write,
-        Some(json!({ "do": "files.list", "folder": "/home/sam/Invoices", "change": "list" }))
+        Some(json!({ "do": "files.list", "folder": "/home/sam/Bills", "change": "list" }))
     );
 }
 
@@ -1817,4 +1825,206 @@ fn the_schema_of_a_step_names_what_is_read() {
         "{}",
         schema.to_string().len()
     );
+}
+
+// ---------------------------------------------------------------------------
+// The steps of a workflow, written again as they are to be
+// ---------------------------------------------------------------------------
+
+fn counts() -> Definition {
+    changed(
+        &empty(),
+        &json!({ "name": "Count my invoices", "steps": [
+            list_step(),
+            { "do": "notify.show", "id": "tell", "title": "Invoices", "text": "{list.count}" },
+        ]}),
+    )
+}
+
+/// The workflow a call makes out of `workflow` when its steps are all of them.
+#[track_caller]
+fn rewritten(workflow: &Definition, call: &Json) -> Definition {
+    let edits = read_as(workflow, call, true).unwrap_or_else(|refused| panic!("{refused:#?}"));
+    apply_edits(workflow, &edits, &builtin_actions())
+        .unwrap_or_else(|refusal| panic!("{refusal:?}"))
+        .definition
+}
+
+/// The steps of `counts` as the helper reads them.
+fn written_steps(workflow: &Definition) -> Vec<Json> {
+    EasyWorkflow::of(workflow, &builtin_actions()).steps
+}
+
+#[test]
+fn steps_that_are_written_again_are_the_workflow_as_it_is_to_be() {
+    let was = counts();
+    let [list, tell] = written_steps(&was).try_into().unwrap();
+    let paid = json!({ "do": "files.list", "id": "paid", "folder": "/home/sam/Paid" });
+    let ask = json!({ "ask": "There are {list.count}. Is that right?" });
+    let note = json!({ "do": "note.save", "title": "Invoices", "text": "{list.count}" });
+
+    // One more between the two, one more at the end, and one in place of another.
+    let made = rewritten(&was, &json!({ "steps": [list, paid, tell] }));
+    assert_eq!(ids(&made), ["list", "paid", "tell"]);
+    assert_eq!(made.steps[2], was.steps[1], "what stays is as it was");
+    assert_eq!(
+        ids(&rewritten(&was, &json!({ "steps": [list, ask, tell] }))),
+        ["list", "ask", "tell"]
+    );
+    let made = rewritten(&was, &json!({ "steps": [list, note] }));
+    assert_eq!(ids(&made), ["list", "save"]);
+
+    // Only its name says that a step stays.
+    let made = rewritten(
+        &was,
+        &json!({ "steps": [{ "id": "list" }, paid, { "id": "tell" }] }),
+    );
+    assert_eq!(ids(&made), ["list", "paid", "tell"]);
+
+    // A part of one is different, another order, and one that goes into an If.
+    let mut louder = tell.clone();
+    louder["title"] = json!("Look");
+    let asked = json!({ "steps": [list, louder] });
+    assert_eq!(
+        read_as(&was, &asked, true).unwrap(),
+        vec![Edit::SetInput {
+            step: StepId::from("tell"),
+            input: "title".into(),
+            give: text("Look"),
+        }]
+    );
+    let first = json!({ "do": "chat.say", "id": "hello", "text": "Good morning." });
+    let made = rewritten(&was, &json!({ "steps": [first, list, tell] }));
+    assert_eq!(ids(&made), ["hello", "list", "tell"]);
+    let made = rewritten(
+        &made,
+        &json!({ "steps": [{ "id": "list" }, { "id": "hello" }, tell] }),
+    );
+    assert_eq!(ids(&made), ["list", "hello", "tell"]);
+    let made = rewritten(
+        &was,
+        &json!({ "steps": [list, { "if": "{list.count}", "is_more_than": 10, "then": [tell] }] }),
+    );
+    assert_eq!(ids(&made), ["list", "check", "tell"]);
+    // And out of it again.
+    let made = rewritten(&made, &json!({ "steps": [list, tell] }));
+    assert_eq!(made.steps, was.steps);
+}
+
+/// "What is left out is taken out" is said where a change is asked for, and it
+/// holds for a call about the steps. A call for something else that copies half of them is
+/// asked what it means.
+#[test]
+fn steps_that_are_only_half_copied_are_not_taken_for_a_removal() {
+    let was = counts();
+    let [list, tell] = written_steps(&was).try_into().unwrap();
+    assert_eq!(ids(&rewritten(&was, &json!({ "steps": [list] }))), ["list"]);
+    let refused = read_as(
+        &was,
+        &json!({ "when": "every Monday at 10:00", "steps": [list] }),
+        true,
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.reasons,
+        [
+            "\"steps\" leaves out \"tell\". To take it out, send {\"remove\":\"tell\"} in \
+          \"edits\". To keep everything as it is, leave \"steps\" out of the call."
+        ]
+    );
+    // Copied whole, they change nothing beside it.
+    let edits = read_as(
+        &was,
+        &json!({ "when": "every Monday at 10:00", "steps": [list, tell] }),
+        true,
+    )
+    .unwrap();
+    assert!(
+        matches!(edits.as_slice(), [Edit::SetWhen { .. }]),
+        "{edits:?}"
+    );
+    // A helper that was not told that its steps are all of them takes none out so.
+    let paid = json!({ "do": "files.list", "id": "paid", "folder": "/home/sam/Paid" });
+    let refused = read_on(&was, &json!({ "steps": [list, paid] })).unwrap_err();
+    assert!(
+        refused.reasons[0].contains("\"list\" once more, which is in the workflow already"),
+        "{refused:?}"
+    );
+    let made = changed(&was, &json!({ "steps": [list, tell, paid] }));
+    assert_eq!(
+        ids(&made),
+        ["list", "tell", "paid"],
+        "and copies are no harm"
+    );
+    // The same step once more at the end is one more step.
+    let mut again = tell;
+    again.as_object_mut().unwrap().remove("id");
+    let made = changed(&was, &json!({ "steps": [again] }));
+    assert_eq!(ids(&made), ["list", "tell", "show"]);
+}
+
+/// A step that only has the name of one that is there says nothing about the
+/// others, and none is taken out for it.
+#[test]
+fn a_new_step_is_never_the_whole_workflow() {
+    let was = counts();
+    let paid = json!({ "do": "files.list", "id": "paid", "folder": "/home/sam/Paid" });
+    let made = changed(&was, &json!({ "steps": [paid], "before": "tell" }));
+    assert_eq!(ids(&made), ["list", "paid", "tell"]);
+    let taken = json!({ "do": "files.list", "id": "list", "folder": "/home/sam/Paid" });
+    let refused = read_on(&was, &json!({ "steps": [taken] })).unwrap_err();
+    assert!(
+        refused.reasons[0].contains("already in the workflow"),
+        "{refused:?}"
+    );
+}
+
+/// Seen with a small AI: a sum in braces. Sovra shows both numbers, and says that it
+/// adds nothing up.
+#[test]
+fn a_sum_in_a_text_is_shown_as_its_parts() {
+    let paid = json!({ "do": "files.list", "id": "paid", "folder": "/home/sam/Paid" });
+    let tell = json!({ "do": "chat.say", "text": "In all {list.count + paid.count} files." });
+    let refused = read_on(&empty(), &json!({ "steps": [list_step(), paid, tell] })).unwrap_err();
+    assert!(
+        refused.reasons[0].contains(
+            "has {list.count + paid.count}, and Sovra works nothing out in a text. Name each \
+             result by itself, like \"{list.count} and {paid.count}\"."
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.wrong[0].write.as_ref().unwrap()["text"],
+        "In all {list.count} and {paid.count} files."
+    );
+    // Part of a name is no minus.
+    let dashed = json!({ "do": "files.list", "id": "to-pay", "folder": "/home/sam/Pay" });
+    let tell = json!({ "do": "chat.say", "text": "{to-pay.count}" });
+    assert_eq!(steps(&json!([dashed, tell])).len(), 2);
+}
+
+#[test]
+fn what_an_if_asks_can_be_written_as_a_program_does() {
+    let read = json!({
+        "do": "files.read_text", "id": "read", "file": "list.txt", "folder": "/home/sam/shopping"
+    });
+    for asks in [
+        "{read.text}.includes('milk')",
+        "{read.text}.contains(\"milk\")",
+    ] {
+        let looks = json!({ "if": asks, "then": [{ "do": "chat.say", "text": "Milk." }] });
+        let made = steps(&json!([read, looks]));
+        let Step::If(step) = &made[1] else {
+            panic!("{made:?}");
+        };
+        assert_eq!(
+            step.test,
+            Comparison::Contains {
+                value: text("milk")
+            },
+            "{asks}"
+        );
+    }
+    let looks = json!({ "if": "{read.text}.startsWith('milk')", "then": [{ "stop": "Milk." }] });
+    assert!(read_on(&empty(), &json!({ "steps": [read, looks] })).is_err());
 }

@@ -2542,6 +2542,11 @@ So the helper writes a workflow in a flat form that reads like the plan:
   reads.
 - **A change of a workflow that is there** is `{"change": "list", "folder": "…"}`,
   `{"remove": "ask"}` or `{"move": "ask", "before": "tell"}` in `edits`.
+- **Steps that are there already are not added twice.** `steps` that hold a copy of a
+  step of the workflow, or only its name, are read as the steps it is to have: with an
+  edit for each that is new, different or somewhere else. One that is left out is taken
+  out only when the helper was told so for this turn (`On::steps_are_all`). Otherwise
+  the call is refused.
 - **At most two mistakes are named at once**, each with the place ("Step 2, in
   "then"") and a step to copy.
 - **It is generated too.** The names and lines of the actions, and the schema of a
@@ -2573,9 +2578,15 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   (`Given::ToFillOne`). The plan is approved and the draft is there, so there is
   nothing to plan and nothing to make. In place of the general advice the helper is
   given the plan, the draft, and how steps are written.
+- **A message about the workflow that is open** has the same three
+  (`Given::ToChangeOne`), with that workflow in front of the helper. One of up to about
+  ten steps is written again as it is to be, because a small AI copies what it sees and
+  changes it on the way. Of a longer one only the changes are asked for, and one that is
+  too long to send is read first.
 - **Which turns.** `TurnFacts::only_workflows`: the message is there to plan a
-  workflow (`plans`), or it is the one **Build it** or **Carry on** sends
-  (`build_now`). A message that only sounds like a workflow is an ordinary turn.
+  workflow (`plans`), it is the one **Build it** or **Carry on** sends
+  (`build_now`), or it was written with the mark on that says which workflow it is about
+  (`changes`). A message that only sounds like a workflow is an ordinary turn.
 - **What is there to plan** (`workflow_builder/talk.rs`, pure). A message asks for a
   plan by itself when it uses the shortcut, begins with "Change the plan:" or holds
   what **Ask for it again** writes. Any other words are for a plan while the chat is
@@ -2616,6 +2627,12 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
   turn. A question counts only when it is all the reply says (`only_asks`): "There are
   12 files. Is that right?" was never looked up. Nothing is planned, approved or built
   by this. A second reply that holds no words for a person is replaced with a sentence.
+- **Compared with the plan once.** After the first change on the turn that builds a plan,
+  Sovra counts (`ComparePlan`): fewer steps than lines, or a step that reads something no
+  other step uses. The answer then holds the lines of the plan and asks the helper to add
+  what is missing in the same reply. Nobody can tell from outside whether a step does what a
+  line says, so this is a question and refuses nothing. It is asked once in a turn. A
+  workflow that still falls far short is told to the person (`FallsShort`).
 - **A call that is not quite one.** All tools of such a turn check the whole of a call
   before they do anything, so its text is read more forgivingly
   (`split_loose_tool_call`): a call without its last braces, one with more written after
@@ -2674,15 +2691,29 @@ do it, ran `ls` and answered. So on such a turn the other tools are not there.
 The advice on how to use the tools is added to the helper's instruction only
 while it has them.
 
-### Which workflow "this workflow" is
+### Which workflow a message is about
 
-The window says which workflow is open beside the chat
-(`WorkspaceState::workflow_beside`), and the message carries it
-(`ConversationContext::beside_workflow`). Before the turn begins the runtime reads that
-workflow, the one whose own chat it is and the one made from the chat's plan. Each is
-told once, with its id and its steps in the easy form, and with how steps are written.
-So "add a step before the notification" needs no call to find out what is meant. The
-desk is asked quietly, as for any read: no screen is told.
+The person decides, at the message box (`workflow_panel/about.rs`). While a workflow is
+open beside the chat, the mark **About "…"** is on, and a cross takes it off. Nothing is
+read out of the words, and the model is not asked. With every tool of an ordinary turn in
+front of it, a local AI that was told "also list the files in …" listed them, or planned a
+second workflow.
+
+- The window says which workflow it is, while the mark is on
+  (`WorkspaceState::workflow_beside`), and the message carries it
+  (`ConversationContext::beside_workflow`).
+- The mark is not there while a plan waits in the chat, is being built or is still to come
+  (`WorkspaceState::can_be_about_a_workflow`), nor in a chat with a team.
+- A message that brings files is about the files. One that begins with a skill's shortcut
+  is for that skill (`is_only_words`), and that turn is an ordinary one which is told what
+  is open.
+- Before the turn begins the runtime reads the workflow, quietly as for any read, and the
+  helper has its id and its steps in the easy form. An id that was copied wrong is still
+  taken for this workflow. A change of another workflow that exists is refused, because the
+  person sees which one is changed (`ChatPort::for_one`).
+
+On an ordinary turn the helper is told of the workflow whose own chat it is and of the one
+made from the chat's plan in the same way.
 
 ### Approved before built
 

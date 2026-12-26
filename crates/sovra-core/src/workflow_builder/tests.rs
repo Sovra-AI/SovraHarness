@@ -961,6 +961,7 @@ fn the_desks_answer_is_passed_on_as_it_is() {
         BuilderAnswer::Applied {
             view: seen.clone(),
             widened: Vec::new(),
+            compare: None,
         }
     );
     assert_eq!(

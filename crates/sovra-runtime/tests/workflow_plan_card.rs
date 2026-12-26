@@ -965,7 +965,8 @@ async fn in_a_workflows_own_chat_the_helper_knows_which_one_is_meant() {
 }
 
 /// The person has a workflow open on the screen and writes in the chat beside
-/// it. The helper is told which one that is, as it is now, with the message.
+/// it, with the mark on. The helper is told which one that is, as it is now, and has what
+/// changes it.
 #[tokio::test]
 async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
     let chat = Chat::start().await;
@@ -980,7 +981,7 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
     window
         .says(
             &chat,
-            "In this workflow, count the invoices and tell me.",
+            "Count the invoices and tell me.",
             vec![change(json!({ "steps": steps })), Says::Words("Done.")],
         )
         .await;
@@ -989,7 +990,7 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
     window
         .says(
             &chat,
-            "In this workflow, also list the files in Paid, before the notification.",
+            "Also list the files in Paid, before the notification.",
             vec![
                 change(json!({ "steps": more, "before": "tell" })),
                 Says::Words("Done."),
@@ -998,15 +999,21 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
         .await;
     let requests = chat.requests();
     let told = read_by_the_model(&requests[before]);
-    assert!(told.contains("is open on the screen beside this chat"));
+    assert!(told.contains("The person's message is about the workflow below"));
     assert!(
         told.contains(id.as_str()) && told.contains("\"id\":\"tell\""),
         "{told}"
     );
-    assert!(told.contains("In \"edits\" you can"), "how it is changed");
+    assert!(
+        told.contains("every step as the workflow is to be"),
+        "how it is changed"
+    );
     assert!(!told.contains(other.as_str()));
-    // It is an ordinary message: the helper can still look something up.
-    assert_eq!(offered_in(&requests[before]), offered_in(&requests[0]));
+    let given = ["workflow_actions", "workflow_edit", "workflow_read"];
+    assert_eq!(
+        offered_in(&requests[before]),
+        given.map(str::to_owned).into()
+    );
     let steps: Vec<String> = chat
         .open(&id)
         .await
@@ -1018,14 +1025,31 @@ async fn this_workflow_is_the_one_that_is_open_beside_the_chat() {
     assert_eq!(steps, ["list", "paid", "tell"]);
     assert_eq!(chat.open(&other).await.definition.steps, Vec::new());
 
-    // Closed again, "this workflow" is nobody's guess: nothing is changed.
+    // Every step as it is to be, with one left out: it is taken out.
+    let is = json!([
+        { "id": "list" },
+        { "do": "files.list", "id": "paid", "folder": folder("Paid") },
+        { "do": "chat.say", "id": "say", "text": "{paid.count}" },
+    ]);
+    window
+        .says(
+            &chat,
+            "Say the number of paid ones here, and leave the notification out.",
+            vec![change(json!({ "steps": is })), Says::Words("Done.")],
+        )
+        .await;
+    let now = chat.open(&id).await.definition;
+    let steps: Vec<&str> = now.steps.iter().map(|step| step.id().as_str()).collect();
+    assert_eq!(steps, ["list", "paid", "say"]);
+
+    // With the mark off, "this workflow" is nobody's guess: nothing is changed.
     window.state.workflow_beside = None;
     window
         .says(
             &chat,
             "In this workflow, take the last step out.",
             vec![
-                change(json!({ "edits": [{ "remove": "tell" }] })),
+                change(json!({ "edits": [{ "remove": "say" }] })),
                 Says::Words("Which workflow?"),
             ],
         )

@@ -64,6 +64,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         .as_ref()
         .filter(|(_, range)| draft[range.end..].trim().is_empty())
         .and_then(|(skill, _)| skill.placeholder());
+    let for_a_skill = leading.is_some();
     let selected_skill = leading.map(|(skill, range)| {
         (
             range,
@@ -211,6 +212,11 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         }))
         .children(asking)
         .children(crate::projects_view::composer_strip(shell, cx))
+        .children(
+            (!has_files)
+                .then(|| crate::workflow_panel::about_strip(shell, for_a_skill, cx))
+                .flatten(),
+        )
         .children((!state.queued_prompts.is_empty()).then(|| {
             div()
                 .id("composer-queue-strip")

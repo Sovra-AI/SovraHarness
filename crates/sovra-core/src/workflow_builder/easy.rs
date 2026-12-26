@@ -104,6 +104,10 @@ pub struct On<'a> {
     /// For a start such as "tomorrow at 9".
     pub now: Timestamp,
     pub zone: &'a LocalZone,
+    /// Whether the helper was told that "steps" is every step as the workflow is to
+    /// be, and that one it leaves out is taken out. Nobody else's silence about a step
+    /// takes it out.
+    pub steps_are_all: bool,
 }
 
 /// One mistake in a call, with what to write in its place.
@@ -157,7 +161,9 @@ pub fn edits_asked(asked: &ChangeAsked, on: &On<'_>) -> Result<Vec<Edit>, Refuse
         wrong: Vec::new(),
         starts: Vec::new(),
         places: Vec::new(),
+        only_steps: false,
     };
+    work.only_steps = asked.name.is_null() && asked.when.is_null();
     work.rename(&asked.name);
     for (index, item) in listed(&edits).iter().enumerate() {
         work.change(item, &format!("Edit {}", index + 1));
@@ -264,6 +270,8 @@ struct Work<'a> {
     starts: Vec<Json>,
     /// Where in the call each new step stands.
     places: Vec<(StepId, String)>,
+    /// Whether the call says nothing of the workflow's name and its start.
+    only_steps: bool,
 }
 
 impl Work<'_> {
@@ -429,51 +437,144 @@ impl Work<'_> {
         if items.is_empty() {
             return;
         }
+        if after.is_null()
+            && before.is_null()
+            && let Some(items) = self.written_again(&items)
+        {
+            self.write_again(&items);
+            return;
+        }
         let Some(slot) = self.gap(after, before, "\"after\"") else {
             return;
         };
-        let at_the_end = slot.sequence == SequenceRef::Top && slot.index == self.now.steps.len();
         let read = self.read(&items, &slot, &|number| format!("Step {number}"));
-        if at_the_end && self.are_there(&read) {
-            let there = easy_steps(&self.now, self.on.catalogue);
-            self.no(
-                "Step 1",
-                "is in the workflow already, so these steps would be there twice. The workflow \
-                 has the steps under \"write\". To change one, send \"edits\" like \
-                 [{\"change\":\"its id\",…}].",
-                Some(Json::Array(there)),
-            );
-            return;
-        }
         self.put(read, &slot);
     }
 
-    /// Whether steps that go to the end are the ones the workflow has.
-    fn are_there(&self, read: &[Step]) -> bool {
-        let same = |one: &Step, other: &Step| match (one, other) {
-            (Step::Do(one), Step::Do(other)) => {
-                one.action == other.action && one.inputs == other.inputs
-            }
-            (Step::AskMeFirst(one), Step::AskMeFirst(other)) => {
-                one.question == other.question && one.answer == other.answer
-            }
-            (Step::Wait(one), Step::Wait(other)) => one.wait == other.wait,
-            (
-                Step::Do(_) | Step::AskMeFirst(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_),
-                _,
-            ) => false,
+    /// `items`, when they are the steps of the workflow as they are to be and not
+    /// steps to add to it: they hold copies of steps that are there. A copy comes back
+    /// as the step it was copied from, and so does one that is only named.
+    ///
+    /// A helper that was not told to write all of them can want a step once more. So
+    /// there it takes every step, or the first one and with it the start of a list that
+    /// was begun again.
+    fn written_again(&self, items: &[Json]) -> Option<Vec<Json>> {
+        let there = easy_steps(&self.now, self.on.catalogue);
+        let mut left: Vec<&Json> = there.iter().collect();
+        let mut found = false;
+        let from_the_start = items
+            .first()
+            .zip(there.first())
+            .is_some_and(|(item, step)| is_a_copy(&opened(item), step));
+        let items: Vec<Json> = items
+            .iter()
+            .map(|item| {
+                let item = opened(item);
+                let copied = left.iter().position(|step| is_a_copy(&item, step));
+                found |= copied.is_some();
+                copied.map_or(item, |at| left.remove(at).clone())
+            })
+            .collect();
+        let all = left.iter().all(|step| {
+            let named = |item: &Json| item.get("id").is_some() && item.get("id") == step.get("id");
+            items.iter().any(named)
+        });
+        (found && (self.on.steps_are_all || all || from_the_start)).then_some(items)
+    }
+
+    /// Makes the steps of the workflow what `items` say, with an edit for each
+    /// that is new, different, somewhere else or gone.
+    fn write_again(&mut self, items: &[Json]) {
+        let named = |step: &&Step| {
+            let id = json!(step.id());
+            items.iter().any(|item| item.get("id") == Some(&id))
         };
-        read.len() > 1
-            && read
-                .iter()
-                .zip(&self.now.steps)
-                .take(1)
-                .any(|(one, other)| same(one, other))
+        if !self.on.steps_are_all
+            && !self.now.steps.iter().all(|step| named(&step))
+            && let Some(copied) = self.now.steps.iter().find(named)
+        {
+            let copied = in_quotes(copied.id().as_str());
+            self.no(
+                "\"steps\"",
+                format!(
+                    "holds {copied} once more, which is in the workflow already. Send only the \
+                     new steps, with \"after\" or \"before\" and the id of a step. To change or \
+                     take out one that is there, use \"edits\"."
+                ),
+                None,
+            );
+            return;
+        }
+        let mut emptied = self.now.clone();
+        emptied.steps.clear();
+        let mistakes = self.wrong.len();
+        let read = self.read_into(&emptied, Vec::new(), items, &|number| {
+            format!("Step {number}")
+        });
+        if self.wrong.len() > mistakes {
+            return;
+        }
+        let was = self.now.steps.clone();
+        let stays = |step: &&Step| read.iter().any(|read| read.id() == step.id());
+        let gone: Vec<StepId> = was
+            .iter()
+            .filter(|step| !stays(step))
+            .map(|step| step.id().clone())
+            .collect();
+        if let Some(step) = gone.first()
+            && !self.only_steps
+            && read.iter().all(|step| was.contains(step))
+        {
+            let name = in_quotes(step.as_str());
+            self.no(
+                "\"steps\"",
+                format!(
+                    "leaves out {name}. To take it out, send {{\"remove\":{name}}} in \"edits\". To \
+                     keep everything as it is, leave \"steps\" out of the call."
+                ),
+                None,
+            );
+            return;
+        }
+        for step in gone {
+            self.make("\"steps\"", Edit::RemoveStep { step });
+        }
+        let place = |index: usize| format!("Step {}", index + 1);
+        for (index, step) in read.iter().enumerate() {
+            let old = was.iter().find(|old| old.id() == step.id());
+            for edit in old.map_or_else(Vec::new, |old| narrow(old, step.clone())) {
+                self.make(&place(index), edit);
+            }
+        }
+        for (index, step) in read.into_iter().enumerate() {
+            let to = Slot::new(SequenceRef::Top, index);
+            let mut there = self.now.steps.iter();
+            match there.position(|one| one.id() == step.id()) {
+                Some(at) if at == index => {}
+                Some(_) => {
+                    let step = step.id().clone();
+                    self.make(&place(index), Edit::MoveStep { step, to });
+                }
+                None => self.make(&place(index), Edit::AddStep { at: to, step }),
+            }
+        }
     }
 
     fn read(&mut self, items: &[Json], slot: &Slot, at: &dyn Fn(usize) -> String) -> Vec<Step> {
-        let mut reader = Reader::new(self.on.catalogue, &self.now);
-        reader.before = self.reader_at(slot);
+        let now = self.now.clone();
+        self.read_into(&now, self.reader_at(slot), items, at)
+    }
+
+    /// Reads steps that go into `workflow`, after the ones that gave `before`.
+    fn read_into(
+        &mut self,
+        workflow: &Definition,
+        before: Vec<Known>,
+        items: &[Json],
+        at: &dyn Fn(usize) -> String,
+    ) -> Vec<Step> {
+        let mut reader = Reader::new(self.on.catalogue, workflow);
+        reader.before = before;
         let read = reader.steps(items, at, 0);
         let Reader {
             wrong,
@@ -769,6 +870,27 @@ impl Work<'_> {
             .find(|(id, _)| id == step)
             .map(|(_, at)| at.clone())
     }
+}
+
+/// Whether `item` is `step` once more: every part of it as it was, or its name and
+/// nothing else. How long a question waits may be left out.
+fn is_a_copy(item: &Json, step: &Json) -> bool {
+    let (Some(item), Some(step)) = (item.as_object(), step.as_object()) else {
+        return false;
+    };
+    let named = item.get("id").is_some_and(|id| step.get("id") == Some(id));
+    if item.len() == 1 {
+        return named;
+    }
+    // Sovra shows a model "{ list.count}", with a space the harness needs.
+    let plain = |value: &Json| value.to_string().replace("{ ", "{");
+    let same = |(name, value): (&String, &Json)| match item.get(name) {
+        Some(given) => plain(given) == plain(value),
+        None => name == "id" || name == "within",
+    };
+    (named || !item.contains_key("id"))
+        && step.iter().all(same)
+        && item.keys().all(|name| step.contains_key(name))
 }
 
 /// The smallest edits that turn `was` into `now`: one for each input of an

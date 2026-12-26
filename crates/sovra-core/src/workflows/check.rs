@@ -132,6 +132,13 @@ impl Report {
             .filter(|finding| finding.severity == Severity::Error)
     }
 
+    /// Whether something is wrong that whoever built it has to put right. A choice left
+    /// open for the person is none, and neither is a workflow with no step yet.
+    pub fn needs_mending(&self) -> bool {
+        self.errors()
+            .any(|finding| !matches!(finding.kind, FindingKind::Blank | FindingKind::NoSteps))
+    }
+
     /// What the person should know and may leave as it is.
     pub fn warnings(&self) -> impl Iterator<Item = &Finding> {
         self.findings

@@ -116,7 +116,7 @@ pub use definition::{
     MAX_RESULT_BYTES, MAX_RESULT_DEPTH, MAX_RUN_TIME_MS, MAX_RUNS_PER_DAY, MAX_SAID_BYTES,
     MAX_SENDS, MAX_STEP_NAME_CHARS, MAX_STEP_TIME_MS, MAX_STEPS, MAX_TRIES, MAX_WAIT_MS, Number,
     OnExpiry, OutlineRow, Overlap, Part, Place, Reference, SCHEMA_VERSION, Shape, Step, StepId,
-    StepPath, StopStep, Template, Value, WaitFor, WaitStep, When, Who, WorkflowId,
+    StepPath, StopStep, Template, Value, WaitFor, WaitStep, When, Who, WorkflowId, unused_results,
 };
 pub use earlier::{EarlierResult, EarlierStep, Wanted, earlier_results};
 pub use edit::{

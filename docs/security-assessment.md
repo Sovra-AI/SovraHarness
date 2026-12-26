@@ -1026,6 +1026,18 @@ Three of these only put another back and cannot be steps.
   answered by Sovra with "Press Build it on the plan to start." and reaches no AI. Test:
   `a_plain_yes_to_a_plan_is_answered_by_sovra_and_starts_nothing`,
   `only_a_message_that_is_nothing_but_a_yes_is_a_plain_yes`.
+- **A message about the open workflow has three tools.** While the mark **About "…"** is on
+  at the message box, the helper has the tools that list the actions, read a workflow and
+  change one, and no others. The mark only takes tools away. It gives no approval: a change
+  that lets a workflow that is on do more still waits for the person's **Accept**. A step is
+  taken out by being left out of the call only on such a turn, where the helper is told so,
+  and **Undo** brings it back. A call that names another workflow changes nothing. A paired phone types into the same message box, so the mark
+  holds for that message too. Tests:
+  `a_message_with_the_mark_on_is_about_that_workflow_and_nothing_else`,
+  `a_message_about_the_open_workflow_has_that_workflow_and_what_changes_it`,
+  `a_message_says_which_workflow_is_open_beside_it`,
+  `a_change_without_a_name_is_for_the_one_workflow_it_can_mean`,
+  `steps_that_are_only_half_copied_are_not_taken_for_a_removal`.
 - **A turn that plans or builds has six tools at most.** For a message sent with the shortcut of
   **Automate a task**, for **Change the plan** and **Ask for it again**, and for the one
   **Build it** or **Carry on** sends, the helper is given the workflow tools and no others: no commands, files, web, messages, saved work or connected

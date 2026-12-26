@@ -226,8 +226,8 @@ impl ConversationContext {
         self.open_ask.as_ref()
     }
     /// The workflow the person had open beside this chat when they sent the
-    /// current message. It says which one "this workflow" is, and allows
-    /// nothing.
+    /// current message, with the mark on that says it is about that one. It can
+    /// only narrow what the helper is given, and allows nothing.
     #[must_use]
     pub fn beside_workflow(mut self, open: Option<&WorkflowId>) -> Self {
         self.open_workflow = open.cloned();

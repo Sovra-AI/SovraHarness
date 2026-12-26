@@ -25,6 +25,7 @@
 //! - `words` and `parts`: the plain words and the small pieces the pane and
 //!   the Workflows page share.
 
+mod about;
 pub(crate) mod builds;
 mod fixes;
 pub mod flow_canvas;
@@ -38,6 +39,7 @@ mod step_words;
 pub mod steps_list;
 pub(crate) mod words;
 
+pub(crate) use about::about_strip;
 pub use flow_canvas::{FlowCanvas, FlowCanvasEvent, StepState};
 
 /// Where the person who is pressing something is: at this computer, or at the

@@ -538,6 +538,7 @@ impl Chat {
             catalogue: &builtin_actions(),
             now: Timestamp(1),
             zone: &LocalZone::utc(),
+            steps_are_all: false,
         };
         let asked: Value = serde_json::from_str(easy).unwrap();
         let edits = edits_asked(&ChangeAsked::of(asked.as_object().unwrap()), &on).unwrap();

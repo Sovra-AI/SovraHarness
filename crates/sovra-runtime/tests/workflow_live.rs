@@ -457,7 +457,9 @@ fn tasks() -> Vec<Task> {
         },
         Task {
             name: "many",
-            tuned: false,
+            // What a plan is told about a time nobody named was written after this
+            // one had gone wrong.
+            tuned: true,
             beside: None,
             words: "Count the PDF files in /home/sam/scans. If there are more than 20, show me a \
                     notification that the folder is getting full. Otherwise do nothing.",
@@ -501,6 +503,76 @@ fn tasks() -> Vec<Task> {
             },
         },
         Task {
+            name: "receipts",
+            tuned: false,
+            beside: None,
+            words: "List the .txt files in /home/sam/receipts and save a note with how many \
+                    there are.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                by_hand(workflow)?;
+                steps_are(steps, &[&["files.list"], &["note.save"]])?;
+                let list = done(steps, "files.list")?;
+                is_text(list, "folder", "/home/sam/receipts")?;
+                is_text(list, "ending", ".txt")?;
+                says(done(steps, "note.save")?, "text", "count")
+            },
+        },
+        Task {
+            name: "todo",
+            tuned: false,
+            beside: None,
+            words: "Every day at 7 in the morning, read todo.txt in /home/sam/desk and write what \
+                    it says in the chat.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                starts(workflow, StartTime::Daily { hour: 7, minute: 0 })?;
+                steps_are(steps, &[&["files.read_text"], &["chat.say"]])?;
+                let read = done(steps, "files.read_text")?;
+                is_text(read, "file", "todo.txt")?;
+                is_text(read, "folder", "/home/sam/desk")?;
+                says(done(steps, "chat.say")?, "text", "text")
+            },
+        },
+        Task {
+            name: "keep",
+            tuned: false,
+            beside: None,
+            words: "Ask me whether to keep a copy of report.docx. When I say yes, copy it from \
+                    /home/sam/work into /home/sam/keep and tell me with a notification.",
+            judge: |workflow| {
+                let steps = &workflow.steps;
+                by_hand(workflow)?;
+                steps_are(steps, &[&["ask"], &["files.copy"], &["notify.show"]])?;
+                let copy = done(steps, "files.copy")?;
+                is_text(copy, "file", "report.docx")?;
+                is_text(copy, "from", "/home/sam/work")?;
+                is_text(copy, "into", "/home/sam/keep")
+            },
+        },
+        Task {
+            name: "open-wait",
+            tuned: false,
+            beside: Some(COUNTS),
+            words: "Wait ten minutes before it shows the notification.",
+            judge: |workflow| {
+                steps_are(
+                    &workflow.steps,
+                    &[&["files.list"], &["wait"], &["notify.show"]],
+                )
+            },
+        },
+        Task {
+            name: "open-why",
+            tuned: false,
+            beside: Some(COUNTS),
+            words: "What does it do, and when does it start?",
+            judge: |workflow| {
+                by_hand(workflow)?;
+                steps_are(&workflow.steps, &[&["files.list"], &["notify.show"]])
+            },
+        },
+        Task {
             name: "open-add",
             tuned: true,
             beside: Some(COUNTS),
@@ -509,7 +581,9 @@ fn tasks() -> Vec<Task> {
             judge: |workflow| {
                 let steps = &workflow.steps;
                 steps_are(steps, &[&["files.list"], &["files.list"], &["notify.show"]])?;
-                let folders = given(steps, "files.list", "folder");
+                // "Before the notification" is said, and not which list comes first.
+                let mut folders = given(steps, "files.list", "folder");
+                folders.sort_unstable();
                 if folders != [Some("/home/sam/invoices"), Some("/home/sam/paid")] {
                     return Err(format!("it lists {folders:?}"));
                 }

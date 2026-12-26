@@ -382,3 +382,40 @@ fn the_foot_of_a_covering_pane_says_what_the_helper_says_now() {
     let cut = now(&[("Go", true), (long.as_str(), false)], false).unwrap();
     assert_eq!(cut.text.chars().count(), MAX_LINE_CHARS + 1);
 }
+
+/// Seen with two AIs: the file was read, and the If of the next line never came.
+#[test]
+fn a_plan_is_compared_when_something_may_be_missing() {
+    let list = || list_in(text("/home/sam/invoices"));
+    let plan = |lines: usize| ApprovedPlan {
+        lines: (1..=lines).map(|line| format!("Line {line}")).collect(),
+        assumptions: Vec::new(),
+        changed_by_the_person: Vec::new(),
+        taken_out_by_the_person: Vec::new(),
+    };
+    let compared = |lines, workflow: &Definition| {
+        ComparePlan::of(&plan(lines), workflow, &crate::workflows::builtin_actions())
+    };
+    let one = built(&[add(0, list())]);
+    let short = compared(3, &one).unwrap();
+    assert_eq!((short.lines.len(), short.steps), (3, 1));
+    assert_eq!(
+        short.unused,
+        [StepId::from("list")],
+        "nobody reads the list"
+    );
+    // As many steps as lines, and still nothing is done with what was read.
+    let two = built(&[add(0, list()), add(1, tell("tell"))]);
+    assert_eq!(compared(2, &two).unwrap().unused, [StepId::from("list")]);
+    // What starts it is a line too.
+    let alone = built(&[add(0, tell("tell"))]);
+    assert_eq!(compared(1, &alone), None);
+    assert!(compared(2, &alone).is_some());
+    let mut daily = alone;
+    daily.when = When::AtATime {
+        cadence: crate::workflows::StartTime::Daily { hour: 9, minute: 0 },
+    };
+    assert_eq!(compared(2, &daily), None);
+    // A workflow with nothing in it is told of by itself.
+    assert_eq!(compared(3, &built(&[])), None);
+}

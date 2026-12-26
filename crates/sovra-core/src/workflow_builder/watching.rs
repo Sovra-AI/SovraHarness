@@ -9,10 +9,13 @@
 //!
 //! Pure: the pane keeps the time and the picture.
 
-use super::{MAX_LINE_CHARS, PlanFace};
+use super::{ApprovedPlan, MAX_LINE_CHARS, PlanFace};
 use crate::agui::{ChatMessage, MessageRole};
 use crate::workflow_desk::{NextStep, StaysOff, WorkflowRow, WorkflowView};
-use crate::workflows::{Definition, Finding, FindingKind, Input, Step, StepId, in_quotes};
+use crate::workflows::{
+    ActionCatalogue, Definition, Finding, FindingKind, Input, Step, StepId, When, in_quotes,
+    unused_results,
+};
 
 /// How long nothing new comes before the pane says that this can take a while.
 pub const QUIET_AFTER_SECONDS: u64 = 20;
@@ -191,6 +194,44 @@ impl FallsShort {
             in_quotes(&made.shown_as),
             self.counts()
         )
+    }
+}
+
+/// A plan and what was made of it, for the helper to compare once before it ends its
+/// reply.
+///
+/// Nobody can tell from outside whether a step does what a line says. So this counts
+/// like [`FallsShort`], only more closely: a small AI that is asked once too often says
+/// that everything is there, and one that stops halfway goes on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComparePlan {
+    pub lines: Vec<String>,
+    pub steps: usize,
+    /// Steps that read something no other step uses.
+    pub unused: Vec<StepId>,
+}
+
+impl ComparePlan {
+    /// `None` when there is nothing to compare: no step yet, or something for every
+    /// line and a use for everything that is read.
+    pub fn of(
+        plan: &ApprovedPlan,
+        workflow: &Definition,
+        catalogue: &ActionCatalogue,
+    ) -> Option<Self> {
+        let steps = workflow.outline().len();
+        // "Every weekday at nine" is a line of its own.
+        let starts = match workflow.when {
+            When::ByHand => 0,
+            When::AtATime { .. } => 1,
+        };
+        let unused = unused_results(workflow, catalogue);
+        let short = steps + starts < plan.lines.len() || !unused.is_empty();
+        (steps > 0 && short).then(|| Self {
+            lines: plan.lines.clone(),
+            steps,
+            unused,
+        })
     }
 }
 

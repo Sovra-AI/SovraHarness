@@ -406,3 +406,21 @@ fn a_question_is_told_from_a_plan_that_ends_with_one() {
         assert!(!only_asks(more), "{more}");
     }
 }
+
+#[test]
+fn a_shortcut_says_itself_what_a_message_is_for() {
+    for message in [
+        "Also list the files in /home/sam/paid",
+        "What is this?",
+        "1/2",
+    ] {
+        assert!(is_only_words(message), "{message}");
+    }
+    for message in [
+        "/summarise this",
+        "/workflows count my files",
+        "Change the plan: no notification",
+    ] {
+        assert!(!is_only_words(message), "{message}");
+    }
+}

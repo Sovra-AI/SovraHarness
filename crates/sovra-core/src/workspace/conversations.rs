@@ -186,11 +186,32 @@ impl WorkspaceState {
             })
     }
 
-    /// The workflow the person has on the screen beside the open chat.
+    /// Whether a message in the open chat can be about the workflow beside it. Not
+    /// while a plan waits here, is still to come or is being built: what is written then
+    /// is for the plan. Nor in a chat with a team, whose helpers have no such tools.
+    pub fn can_be_about_a_workflow(&self) -> bool {
+        !self.workflow_plans.open_in(&self.session_id)
+            && !self.room.is_team_chat()
+            && crate::workflow_builder::still_planning(&self.messages).is_none()
+    }
+
+    /// The workflow the latest message is about: the one beside the open chat, with the
+    /// mark for it on. A message that brought files is about the files.
     fn open_workflow(&self) -> Option<&crate::workflows::WorkflowId> {
+        let brought_files = self
+            .messages
+            .iter()
+            .rfind(|message| message.role == crate::MessageRole::User)
+            .is_some_and(|message| !message.attachments.is_empty());
+        self.marked_workflow().filter(|_| !brought_files)
+    }
+
+    /// The workflow beside the open chat, with the mark for it on.
+    pub(super) fn marked_workflow(&self) -> Option<&crate::workflows::WorkflowId> {
         self.workflow_beside
             .as_ref()
             .filter(|(chat, _)| *chat == self.session_id)
+            .filter(|_| !self.workflow_plans.open_in(&self.session_id))
             .map(|(_, workflow)| workflow)
     }
 
@@ -917,18 +938,45 @@ mod tests {
 
     #[test]
     fn what_is_written_beside_a_workflow_says_which_one_is_open() {
+        use crate::workflow_builder::PlanStanding;
         let mut state = WorkspaceState::new(1);
         let session = state.session_id.clone();
         let open = |state: &WorkspaceState| match state.prompt_command("add a step") {
-            Command::RunPrompt { context, .. } => context.unwrap().open_workflow().cloned(),
+            Command::RunPrompt { context, .. } | Command::RunWithFiles { context, .. } => {
+                context.unwrap().open_workflow().cloned()
+            }
             other => panic!("{other:?}"),
         };
         assert_eq!(open(&state), None);
         let workflow = crate::workflows::WorkflowId::from("art-1");
         state.workflow_beside = Some((session, workflow.clone()));
         assert_eq!(open(&state), Some(workflow));
+        assert!(state.talks_about_a_workflow(), "it is no program to write");
+        // A message that brings files is about the files, and the next one is not.
+        let file = crate::files::Attachment {
+            id: "a-file".into(),
+            name: "list.txt".into(),
+            mime_type: "text/plain".into(),
+            size_bytes: 3,
+            purpose: crate::files::ModelPurpose::Documents,
+            sections: 1,
+            note: None,
+            thumbnail: Vec::new(),
+        };
+        assert!(state.submit_file_prompt("What is this?", vec![file]));
+        assert_eq!(open(&state), None);
+        state.is_generating = false;
+        assert!(state.submit_prompt("Add a step").is_some());
+        assert!(open(&state).is_some());
+        // While a plan waits here, what is written is for the plan.
+        assert!(state.can_be_about_a_workflow());
+        let here = state.session_id.clone();
+        state.apply_event(&plan_told(&here, "a", PlanStanding::Waiting));
+        assert!(!state.can_be_about_a_workflow());
+        assert_eq!(open(&state), None);
+        state.apply_event(&plan_told(&here, "a", PlanStanding::Declined));
+        assert!(open(&state).is_some());
         // Another chat has nothing beside it.
-        state.submit_prompt("Hello");
         let _ = state.start_new_chat();
         assert_eq!(open(&state), None);
     }

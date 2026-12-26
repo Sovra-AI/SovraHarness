@@ -1146,3 +1146,95 @@ fn a_turn_that_plans_is_told_what_it_ends_with_and_how_the_person_leaves_it() {
     assert!(!said.contains("workflow_plan"), "{said}");
     assert!(said.ends_with(&chat), "{said}");
 }
+
+/// The person sees at the message box which workflow a message is about. So nothing
+/// is read out of their words, and the helper has what changes it and nothing else.
+#[test]
+fn a_message_with_the_mark_on_is_about_that_workflow_and_nothing_else() {
+    let open = |steps: Vec<serde_json::Value>| NamedWorkflow {
+        id: workflow("w1"),
+        title: "Count my invoices".into(),
+        is: Some(EasyWorkflow {
+            when: serde_json::json!("by hand"),
+            steps,
+        }),
+    };
+    let pause = serde_json::json!({ "id": "pause", "wait": "1 minute" });
+    let facts = TurnFacts {
+        about_it: true,
+        open: Some(open(vec![pause.clone()])),
+        made_here: Some(NamedWorkflow {
+            id: workflow("w2"),
+            ..open(vec![])
+        }),
+        guide: Some(easy_guide(
+            &crate::workflows::builtin_actions(),
+            &crate::workflows::pickable_actions(),
+            None,
+        )),
+        ..TurnFacts::default()
+    };
+    assert!(facts.only_workflows() && facts.say_it_all());
+    assert_eq!(facts.changes().unwrap().id, workflow("w1"));
+    assert_eq!(facts.planning(), None);
+    let words = facts.words().unwrap();
+    for said in [
+        "your whole reply is one call of workflow_edit",
+        "every step as the workflow is to be",
+        "that they can take it off there",
+        "\"do\":\"files.list\"",
+    ] {
+        assert!(words.contains(said), "{said}: {words}");
+    }
+    let quoted = quoted_lines(&words);
+    assert_eq!(quoted.len(), 1, "no other workflow is named: {words}");
+    assert_eq!(quoted[0]["quoted"]["as_it_is"]["steps"][0], pause);
+
+    // Of a long one only the changes are written, and a very long one is read first.
+    let long = |count: usize| TurnFacts {
+        open: Some(open(vec![pause.clone(); count])),
+        ..facts.clone()
+    };
+    let words = long(80).words().unwrap();
+    assert!(!words.contains("every step as the workflow is to be"));
+    assert!(
+        words.contains("For the steps that are there, \"edits\"") && !words.contains("too long")
+    );
+    let words = long(2_000).words().unwrap();
+    assert!(words.contains("read the steps you need with workflow_read first"));
+    assert!(!words.contains("\"pause\"") && words.contains("w1"));
+
+    // What asks for a plan, the press on Build it and a shortcut are what they say.
+    for other in [
+        TurnFacts {
+            plans: Some(PlanAsk::New),
+            ..facts.clone()
+        },
+        TurnFacts {
+            build_now: true,
+            ..facts.clone()
+        },
+        TurnFacts {
+            about_it: false,
+            ..facts.clone()
+        },
+        TurnFacts {
+            open: None,
+            ..facts
+        },
+    ] {
+        assert!(other.changes().is_none(), "{other:?}");
+    }
+}
+
+/// "Every day at 8:00", which nobody had asked for, was the first line of a plan.
+#[test]
+fn a_time_nobody_named_is_an_assumption_and_no_line() {
+    let facts = TurnFacts {
+        plans: Some(PlanAsk::New),
+        ..TurnFacts::default()
+    };
+    let words = facts.words().unwrap();
+    assert!(words.contains("They start the workflow themselves unless they said when"));
+    assert!(words.contains("goes under \"assumptions\", never into the lines"));
+}

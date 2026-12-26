@@ -33,6 +33,11 @@ pub(crate) struct Wanted {
     pub instead: &'static str,
 }
 
+/// Said when a turn can be right without a call, and the reply was neither a call nor
+/// words: a step alone, or a call that nobody could read.
+const NOT_READ: &str = "Sovra: that was no call, and the person cannot read it. For a change of the \
+     workflow, send one call of workflow_edit. Otherwise answer in one or two short sentences.";
+
 /// How much of the first reply the model is shown again.
 const MAX_SHOWN_CHARS: usize = 1_000;
 
@@ -52,9 +57,9 @@ impl AskedAgain {
         })
     }
 
-    /// What to say when this request brings no call, or `None` when the call the
-    /// turn is there for was made.
-    fn due(&self, request: &LlmRequest) -> Option<&'static str> {
+    /// What to say when this request brings no call, and whether words for the person
+    /// will do instead of one. `None` when the call the turn is there for was made.
+    fn due(&self, request: &LlmRequest) -> Option<(&'static str, bool)> {
         let answers = || {
             request
                 .contents
@@ -83,8 +88,11 @@ impl AskedAgain {
             .filter(|answer| answer.name == self.wanted.tool)
             .last();
         match last.map(|answer| went(self.wanted.tool, &answer.response)) {
-            None => self.wanted.not_called,
-            Some(Went::TurnedDown) => Some(self.wanted.refused),
+            None => Some(match self.wanted.not_called {
+                Some(say) => (say, false),
+                None => (NOT_READ, true),
+            }),
+            Some(Went::TurnedDown) => Some((self.wanted.refused, false)),
             Some(Went::Well | Went::Badly) => None,
         }
     }
@@ -119,7 +127,7 @@ impl Llm for AskedAgain {
         request: LlmRequest,
         stream: bool,
     ) -> adk_core::Result<LlmResponseStream> {
-        let Some(say) = self.due(&request) else {
+        let Some((say, words_will_do)) = self.due(&request) else {
             return self.inner.generate_content(request, stream).await;
         };
         let mut again = request.clone();
@@ -136,7 +144,7 @@ impl Llm for AskedAgain {
                 _ => return first.map(given),
             },
         };
-        if self.wanted.may_ask && only_asks(&words) {
+        if (self.wanted.may_ask && only_asks(&words)) || (words_will_do && can_be_read(&words)) {
             return first.map(given);
         }
         if self.asked.swap(true, Ordering::Relaxed) {
@@ -164,9 +172,7 @@ impl AskedAgain {
     /// `chunks`, unless they hold nothing a person can read: no words at all, or
     /// what was meant for a tool.
     fn readable(&self, chunks: Vec<LlmResponse>) -> Vec<LlmResponse> {
-        let words = text_of(&chunks);
-        let words = words.trim();
-        if !words.is_empty() && !words.starts_with(['{', '[', '<']) && !words.starts_with("```") {
+        if can_be_read(&text_of(&chunks)) {
             return chunks;
         }
         vec![LlmResponse {
@@ -177,6 +183,12 @@ impl AskedAgain {
             ..LlmResponse::default()
         }]
     }
+}
+
+/// Whether `words` are for a person: not nothing, and not what was meant for a tool.
+fn can_be_read(words: &str) -> bool {
+    let words = words.trim();
+    !words.is_empty() && !words.starts_with(['{', '[', '<']) && !words.starts_with("```")
 }
 
 fn given(chunks: Vec<LlmResponse>) -> LlmResponseStream {
