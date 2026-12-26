@@ -537,10 +537,14 @@ and nothing starts until you open Sovra again.
 when Sovra is open again, however many times were missed. A missed start comes
 about a minute after Sovra opens, so that a clock that is still being set
 cannot start anything. Until then the workflow says "Due at 8:00. Starts in a
-moment." The run says why it is late: "Started by itself at 20:00. It was due
-at 8:00, when Sovra was closed or the computer was asleep." When many workflows
-were missed, a few start at a time, the one that was due first before the
-others. Pressing **Run** never waits for any of this.
+moment." When many workflows were missed, a few start at a time, the one that
+was due first before the others. Pressing **Run** never waits for any of this.
+
+**A run says when it started**, and when it was due if that is another minute:
+"Started by itself at 5:50. It was due at 5:48." When it is more than five
+minutes late, it adds the likely reason: "Started by itself at 20:00. It was due
+at 8:00. Most likely Sovra was closed or the computer was asleep then." Sovra
+cannot be sure of the reason: a clock that was set forward looks the same.
 
 **A start that does not happen is written down**, with its time and the reason,
 in the list of the workflow's runs and in its row on the Workflows page. The
@@ -551,8 +555,8 @@ reasons are:
 - the workflow had reached its limit on runs for that day, or too many of its
   runs were already waiting their turn;
 - it was turned off just before;
-- Sovra was closed or the computer was asleep, and one run made up for several
-  times;
+- most likely Sovra was closed or the computer was asleep, and one run made up
+  for several times;
 - Sovra could not find the version that was turned on, or could not start it.
 
 The newest 50 are kept for each workflow. A folder that is no longer there does

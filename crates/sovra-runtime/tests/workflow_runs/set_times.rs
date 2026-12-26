@@ -358,8 +358,9 @@ fn a_computer_that_slept_over_three_times_makes_up_for_them_once() {
     };
     assert_eq!(at.0, first.0 + DAY);
     assert!(
-        why.starts_with("Sovra was closed or the computer was asleep, at this time and at every")
-            && why.ends_with("Missed times are made up for by one run."),
+        why.starts_with(
+            "Most likely Sovra was closed or the computer was asleep, at this time and at every"
+        ) && why.ends_with("Missed times are made up for by one run."),
         "{why}"
     );
     let listed = screen.runs.listed.as_ref().expect("its runs are listed");
@@ -372,8 +373,8 @@ fn a_computer_that_slept_over_three_times_makes_up_for_them_once() {
         .expect("it says what started it");
     assert_eq!(
         words,
-        "Started by itself at 12:00. It was due at 8:00, when Sovra was closed or the computer \
-         was asleep."
+        "Started by itself at 12:00. It was due at 8:00. Most likely Sovra was closed or the \
+         computer was asleep then."
     );
     screen.close();
 }

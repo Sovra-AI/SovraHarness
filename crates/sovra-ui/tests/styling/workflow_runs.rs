@@ -662,24 +662,31 @@ fn a_workflow_with_a_set_time_says_when_it_starts_next(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn a_run_that_started_late_says_when_it_was_due_and_why(cx: &mut TestAppContext) {
+fn a_run_that_started_late_says_when_it_was_due(cx: &mut TestAppContext) {
     let desk = desk(cx, WIDE, ThemeMode::Light);
     let model = morning();
     desk.open(cx, &model);
     click(&desk, cx, "workflow-tab-runs");
-    let late = RunRow {
+    let late = |run, by_ms| RunRow {
         started_by: Some(StartedBy::AtATime {
             due_at: Timestamp(DAY),
         }),
-        ..ended("r1", DAY + 12 * 3_600_000)
+        ..ended(run, DAY + by_ms)
     };
-    hear(&desk, cx, list(&model, vec![late], 0, Vec::new()));
+    let runs = vec![late("r2", 12 * 3_600_000), late("r1", 2 * 60_000)];
+    hear(&desk, cx, list(&model, runs, 0, Vec::new()));
     desk.with(cx, |window, _| {
         assert_eq!(
             label(window, ("workflow-run-row", 0usize)),
-            "It ran to its end. Started by itself at 20:00. It was due at 8:00, when Sovra was \
-             closed or the computer was asleep. 15 January 2027 · 20:00. It took 3 seconds. \
-             Open this run"
+            "It ran to its end. Started by itself at 20:00. It was due at 8:00. Most likely \
+             Sovra was closed or the computer was asleep then. 15 January 2027 · 20:00. It took \
+             3 seconds. Open this run"
+        );
+        // Two minutes late has no known reason, and both times still agree with the clock.
+        assert_eq!(
+            label(window, ("workflow-run-row", 1usize)),
+            "It ran to its end. Started by itself at 8:02. It was due at 8:00. 15 January 2027 \
+             · 08:02. It took 3 seconds. Open this run"
         );
     });
 }

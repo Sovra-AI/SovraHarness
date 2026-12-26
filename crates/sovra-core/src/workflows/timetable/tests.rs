@@ -857,22 +857,73 @@ fn the_next_start_is_said_with_its_day() {
 }
 
 #[test]
-fn a_late_run_says_when_it_was_due_and_why_it_is_late() {
+fn a_run_says_when_it_started_and_when_it_was_due() {
     let zone = dubai();
-    let due = at(&zone, "2026-12-28T08:00");
-    let words = |clock| started_by_itself_words(due, at(&zone, clock), &zone);
-    assert_eq!(words("2026-12-28T08:00"), "Started by itself at 8:00.");
-    // A minute for the clock to settle, and a few for its turn, are not late.
-    assert_eq!(words("2026-12-28T08:04"), "Started by itself at 8:00.");
+    let words = |due, started: Timestamp| started_by_itself_words(at(&zone, due), started, &zone);
+    let due = "2026-12-28T08:00";
+    // The same minute on the clock needs no second time, a few seconds later too.
+    let on_time = at(&zone, due);
+    for late_by in [0, 1, 59_999] {
+        let started = Timestamp(on_time.0 + late_by);
+        assert_eq!(
+            words(due, started),
+            "Started by itself at 8:00.",
+            "{late_by}"
+        );
+    }
+    // Any later, and it says when it was. For a few minutes Sovra knows no reason.
     assert_eq!(
-        words("2026-12-28T20:00"),
-        "Started by itself at 20:00. It was due at 8:00, when Sovra was closed or the computer \
-         was asleep."
+        words(due, Timestamp(on_time.0 + 60_000)),
+        "Started by itself at 8:01. It was due at 8:00."
     );
     assert_eq!(
-        words("2027-01-02T10:12"),
-        "Started by itself at 10:12. It was due on Monday 28 December 2026 at 8:00, when Sovra \
-         was closed or the computer was asleep."
+        words("2026-12-28T05:48", at(&zone, "2026-12-28T05:50")),
+        "Started by itself at 5:50. It was due at 5:48."
+    );
+    assert_eq!(
+        words(due, at(&zone, "2026-12-28T08:05")),
+        "Started by itself at 8:05. It was due at 8:00."
+    );
+    // Later than that there is a likely reason, and it is said as no more than that.
+    assert_eq!(
+        words(due, at(&zone, "2026-12-28T08:06")),
+        "Started by itself at 8:06. It was due at 8:00. Most likely Sovra was closed or the \
+         computer was asleep then."
+    );
+    assert_eq!(
+        words(due, at(&zone, "2026-12-28T20:00")),
+        "Started by itself at 20:00. It was due at 8:00. Most likely Sovra was closed or the \
+         computer was asleep then."
+    );
+    // The clock was set back meanwhile: it says what the clock said.
+    assert_eq!(
+        words(due, at(&zone, "2026-12-28T07:59")),
+        "Started by itself at 7:59. It was due at 8:00."
+    );
+}
+
+#[test]
+fn a_run_names_the_day_it_was_due_when_that_was_another() {
+    let zone = dubai();
+    let words = |due, started| started_by_itself_words(at(&zone, due), at(&zone, started), &zone);
+    assert_eq!(
+        words("2026-12-28T23:59", "2026-12-29T00:01"),
+        "Started by itself at 0:01. It was due on Monday 28 December at 23:59."
+    );
+    assert_eq!(
+        words("2026-12-31T23:58", "2027-01-01T00:02"),
+        "Started by itself at 0:02. It was due on Thursday 31 December 2026 at 23:58."
+    );
+    assert_eq!(
+        words("2026-12-28T08:00", "2027-01-02T10:12"),
+        "Started by itself at 10:12. It was due on Monday 28 December 2026 at 8:00. Most likely \
+         Sovra was closed or the computer was asleep then."
+    );
+    // The same time on another day is not the same minute.
+    assert_eq!(
+        words("2026-12-28T08:00", "2026-12-29T08:00"),
+        "Started by itself at 8:00. It was due on Monday 28 December at 8:00. Most likely Sovra \
+         was closed or the computer was asleep then."
     );
 }
 
@@ -890,19 +941,20 @@ fn every_reason_for_no_start_is_a_plain_sentence() {
     );
     assert_eq!(
         words(WhyNotStarted::Missed { since: due_at }),
-        "Did not start on Monday 28 December at 8:00. Sovra was closed or the computer was \
-         asleep. Missed times are made up for by one run."
+        "Did not start on Monday 28 December at 8:00. Most likely Sovra was closed or the \
+         computer was asleep then. Missed times are made up for by one run."
     );
     assert_eq!(
         words(WhyNotStarted::Missed { since }),
-        "Did not start on Monday 28 December at 8:00. Sovra was closed or the computer was \
-         asleep, at this time and at every one since Monday 21 December at 8:00. Missed times \
-         are made up for by one run."
+        "Did not start on Monday 28 December at 8:00. Most likely Sovra was closed or the \
+         computer was asleep, at this time and at every one since Monday 21 December at 8:00. \
+         Missed times are made up for by one run."
     );
     assert_eq!(
         words(WhyNotStarted::MissedAndOver { since: due_at }),
-        "Did not start on Monday 28 December at 8:00. Sovra was closed or the computer was \
-         asleep. The time it was to repeat for is over, so nothing makes up for it."
+        "Did not start on Monday 28 December at 8:00. Most likely Sovra was closed or the \
+         computer was asleep then. The time it was to repeat for is over, so nothing makes up \
+         for it."
     );
     for (why, said) in [
         (
