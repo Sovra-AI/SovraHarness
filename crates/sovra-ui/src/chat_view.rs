@@ -1393,7 +1393,7 @@ fn render_assistant_segment(
                 .mt(t.space.compact)
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child(format!("{} · {}", speaker.name, speaker.role)),
+                .child(signature(speaker)),
         );
     }
     if first {
@@ -1777,6 +1777,17 @@ pub(crate) fn message_words(state: &WorkspaceState, id: &str) -> Option<String> 
     })
 }
 
+/// Who wrote a reply, over it: the name and what the helper does. A workflow is named after
+/// what it does, and says it once.
+fn signature(speaker: &sovra_core::Speaker) -> String {
+    let (name, role) = (speaker.name.trim(), speaker.role.trim());
+    if role.is_empty() || role.eq_ignore_ascii_case(name) {
+        name.to_owned()
+    } else {
+        format!("{name} · {role}")
+    }
+}
+
 fn render_model_pill(
     model: &ResponseModel,
     index: usize,
@@ -1840,6 +1851,22 @@ mod tests {
     use sovra_core::Event;
     use sovra_core::models::{UiLanguage, chrome};
     use sovra_runtime::Client;
+
+    #[test]
+    fn a_writer_named_after_what_it_does_is_named_once() {
+        let signed = |name: &str, role: &str| {
+            signature(&sovra_core::Speaker {
+                member_id: String::new(),
+                name: name.into(),
+                icon: String::new(),
+                role: role.into(),
+            })
+        };
+        assert_eq!(signed("Priya", "Plans trips"), "Priya · Plans trips");
+        assert_eq!(signed("Workflow", "Workflow"), "Workflow");
+        assert_eq!(signed("Research", "research "), "Research");
+        assert_eq!(signed("Priya", ""), "Priya");
+    }
 
     #[gpui_kit::test]
     fn old_reviews_do_not_cover_the_next_report(cx: &mut TestAppContext) {
